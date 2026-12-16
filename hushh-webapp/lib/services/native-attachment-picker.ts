@@ -5,7 +5,19 @@
 import { Capacitor } from "@capacitor/core";
 
 import { normalizeClientMimeType } from "@/lib/agent/chat-attachments";
+import { nativeCardCapture } from "@/lib/capacitor/card-scanner";
 import { nativeDock } from "@/lib/capacitor/native-dock";
+import { walletOperationId } from "@/lib/wallet/wallet-operation-id";
+
+export class NativeAttachmentReadError extends Error {
+  constructor() { super("Could not read the selected attachment."); this.name = "NativeAttachmentReadError"; }
+}
+
+type SelectionOptions = { reportUnreadableSelection?: boolean };
+function readableSelection(files: Array<File | null>, options: SelectionOptions): File[] {
+  if (options.reportUnreadableSelection && files.some(file => file === null)) throw new NativeAttachmentReadError();
+  return files.filter((file): file is File => file !== null);
+}
 
 function isUserPickerCancel(error: unknown): boolean {
   const message =
@@ -50,8 +62,12 @@ async function localWebPathToFile(
   },
 ): Promise<File | null> {
   const response = await fetch(webPath);
-  if (!response.ok) return null;
+  const isCapacitorLocalZeroStatus =
+    response.status === 0 &&
+    (webPath.includes("/_capacitor_") || webPath.startsWith("capacitor://") || webPath.startsWith("App://"));
+  if (!response.ok && !isCapacitorLocalZeroStatus) return null;
   const blob = await response.blob();
+  if (isCapacitorLocalZeroStatus && blob.size === 0) return null;
   const ext =
     options.format && /^[a-z0-9]+$/i.test(options.format)
       ? options.format.toLowerCase()
@@ -70,12 +86,34 @@ async function localWebPathToFile(
 
 export async function captureNativeCameraPhoto(): Promise<File | null> {
   if (!Capacitor.isNativePlatform()) return null;
+  // On Android, HushhCardCapturePlugin decodes full-sensor 50MP+ JPEGs off the main
+  // thread with bounded inSampleSize <= 2400px + EXIF rotation + immediate temp cleanup,
+  // avoiding @capacitor/camera main-thread BitmapFactory OutOfMemoryError crashes.
+  if (Capacitor.getPlatform() === "android") {
+    const requestId = walletOperationId();
+    try {
+      const captured = await nativeCardCapture.takePhoto({ requestId });
+      if ("cancelled" in captured && captured.cancelled) return null;
+      if (captured.dataUrl) {
+        return dataUrlToFile(captured.dataUrl, "jpg", "one-camera");
+      }
+    } catch (error) {
+      if (isUserPickerCancel(error)) return null;
+      // Fall through to bounded @capacitor/camera if custom plugin isn't available
+    } finally {
+      void nativeCardCapture.cancel({ requestId }).catch(() => {});
+    }
+  }
   try {
     const { Camera: CapCamera, CameraResultType, CameraSource } = await import(
       "@capacitor/camera"
     );
     const photo = await CapCamera.getPhoto({
       quality: 86,
+      width: 2048,
+      height: 2048,
+      correctOrientation: true,
+      saveToGallery: false,
       allowEditing: false,
       resultType: CameraResultType.Uri,
       source: CameraSource.Camera,
@@ -97,7 +135,7 @@ export async function captureNativeCameraPhoto(): Promise<File | null> {
   }
 }
 
-export async function captureNativePhotos(limit: number): Promise<File[]> {
+export async function captureNativePhotos(limit: number, options: SelectionOptions = {}): Promise<File[]> {
   if (!Capacitor.isNativePlatform()) return [];
   try {
     const { Camera: CapCamera, CameraResultType, CameraSource } = await import(
@@ -106,6 +144,9 @@ export async function captureNativePhotos(limit: number): Promise<File[]> {
     if (typeof CapCamera.pickImages === "function") {
       const result = await CapCamera.pickImages({
         quality: 86,
+        width: 2048,
+        height: 2048,
+        correctOrientation: true,
         limit: Math.max(1, limit),
       });
       const selected = (result?.photos ?? []).slice(0, Math.max(1, limit));
@@ -120,10 +161,14 @@ export async function captureNativePhotos(limit: number): Promise<File[]> {
             : Promise.resolve(null),
         ),
       );
-      return converted.filter((file): file is File => file !== null);
+      return readableSelection(converted, options);
     }
     const single = await CapCamera.getPhoto({
       quality: 86,
+      width: 2048,
+      height: 2048,
+      correctOrientation: true,
+      saveToGallery: false,
       allowEditing: false,
       resultType: CameraResultType.Uri,
       source: CameraSource.Photos,
@@ -133,12 +178,13 @@ export async function captureNativePhotos(limit: number): Promise<File[]> {
         format: single.format,
         prefix: "one-photo",
       });
-      return file ? [file] : [];
+      return readableSelection([file], options);
     }
     if (single.dataUrl) {
       const file = dataUrlToFile(single.dataUrl, single.format, "one-photo");
-      return file ? [file] : [];
+      return readableSelection([file], options);
     }
+    if (options.reportUnreadableSelection) throw new NativeAttachmentReadError();
     return [];
   } catch (error) {
     if (isUserPickerCancel(error)) return [];
@@ -146,7 +192,7 @@ export async function captureNativePhotos(limit: number): Promise<File[]> {
   }
 }
 
-export async function pickNativeIosFiles(limit: number): Promise<File[] | null> {
+export async function pickNativeIosFiles(limit: number, options: SelectionOptions = {}): Promise<File[] | null> {
   if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "ios") {
     return null;
   }
@@ -168,7 +214,7 @@ export async function pickNativeIosFiles(limit: number): Promise<File[] | null> 
           : Promise.resolve(null),
       ),
     );
-    return converted.filter((file): file is File => file !== null);
+    return readableSelection(converted, options);
   } catch (error) {
     if (isUserPickerCancel(error)) return [];
     return null;

@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import os
+import re
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any
@@ -18,6 +20,7 @@ from google.adk.agents import LlmAgent
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.events import Event
 from google.adk.tools.agent_tool import AgentTool
+from google.adk.tools.google_search_tool import GoogleSearchTool
 from google.genai import types
 
 from hushh_mcp.one_adk.email_answer import email_answer_events
@@ -62,15 +65,20 @@ def _append_grounded_sources(result: Any, grounding: Any) -> Any:
     Including verified ``https://`` grounding chunks in the tool result gives
     root ``One`` exact citations to link when synthesizing multi-tool turns.
     """
-    if not isinstance(result, str) or not result.strip() or "https://" in result:
+    if not isinstance(result, str) or not result.strip():
         return result
     chunks = getattr(grounding, "grounding_chunks", None) or ()
-    seen: set[str] = set()
+    # A link to a publisher's home page is not a citation for every page on
+    # that site. Keep distinct grounded links available to the planning agent.
+    seen = {link.rstrip(".,;:!?") for link in re.findall(r'https://[^\s<>()"\[\]]+', result)}
     lines: list[str] = []
     for chunk in chunks:
         web = getattr(chunk, "web", None)
         uri = str(getattr(web, "uri", "") or "").strip()
-        if not uri.startswith(("https://", "http://")) or uri in seen:
+        if not re.fullmatch(r'https://[^\s<>"\[\]\\]+', uri):
+            continue
+        uri = uri.replace("(", "%28").replace(")", "%29")
+        if uri in seen:
             continue
         seen.add(uri)
         raw_title = str(getattr(web, "title", "") or "Source").strip()
@@ -223,6 +231,8 @@ class SearchAnswerTool(AgentTool):
             "Use false for deeper research or when the entire request needs "
             "private information, further tools, actions, or follow-up work. "
             "The child's complete cited answer becomes your final answer unchanged."
+            if isinstance(self.agent, ManagedTextAgent)
+            else "Leave false. Search returns evidence to you for a response or further planning."
         )
         if declaration.parameters_json_schema is not None:
             declaration.parameters_json_schema["properties"]["finish_turn"] = {
@@ -445,18 +455,31 @@ class OneSearchAnswerAgent(ManagedTextAgent):
 
 
 def one_text_agent(**kwargs: Any) -> LlmAgent:
-    """Admit the optional delegation port only on managed chat's existing search tool."""
+    """Keep final-answer delegation managed-only and return grounded evidence to Dev Chat."""
     from hushh_mcp.runtime_providers.managed_text import managed_text_agent
 
-    if not isinstance(kwargs.get("model"), ManagedPrimaryTextModel) or kwargs.get("mode") != "chat":
+    if kwargs.get("mode") != "chat":
         return managed_text_agent(**kwargs)
+    managed = isinstance(kwargs.get("model"), ManagedPrimaryTextModel)
+    dev = os.getenv("HUSHH_DEPLOY_ENV", "").strip().lower() == "dev"
+
+    def supports_search(tool: Any) -> bool:
+        if not isinstance(tool, AgentTool) or tool.name != "google_search":
+            return False
+        if isinstance(tool.agent, ManagedTextAgent):
+            return managed and isinstance(tool.agent.model, ManagedPrimaryTextModel)
+        # Native Gemini also returns grounding chunks separately from its prose.
+        # Keep the public query isolated and leave other providers untouched.
+        return (
+            dev
+            and isinstance(tool.agent, LlmAgent)
+            and any(type(child) is GoogleSearchTool for child in tool.agent.tools)
+        )
+
     kwargs["tools"] = [
         SearchAnswerTool(agent=tool.agent, propagate_grounding_metadata=True)
-        if isinstance(tool, AgentTool)
-        and tool.name == "google_search"
-        and isinstance(tool.agent, ManagedTextAgent)
-        and isinstance(tool.agent.model, ManagedPrimaryTextModel)
+        if supports_search(tool)
         else tool
-        for tool in kwargs["tools"]
+        for tool in kwargs.get("tools", [])
     ]
-    return OneSearchAnswerAgent(**kwargs)
+    return OneSearchAnswerAgent(**kwargs) if managed else managed_text_agent(**kwargs)

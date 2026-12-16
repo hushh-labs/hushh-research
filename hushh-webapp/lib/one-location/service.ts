@@ -1,4 +1,9 @@
 import { Capacitor } from "@capacitor/core";
+import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
+import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import { OneLocationStateResource } from "./one-location-state-resource";
+import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
 
 import { HushhLocation } from "@/lib/capacitor";
 import {
@@ -15,6 +20,8 @@ import type { AutoApproveScope } from "@/lib/one-location/location-control-state
 import { resolveRuntimeFrontendUrl } from "@/lib/runtime/settings";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { ApiError, apiErrorCode, apiJson } from "@/lib/services/api-client";
+import { ApiService } from "@/lib/services/api-service";
+import { observeSpecialistChatTurn } from "@/lib/observability/product-activity-client";
 import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
 import { ownerContentIsPrivate, privateAgentSpecialistTurn } from "@/lib/services/private-agent-specialist-chat";
 import { trackNearbyCheckOutCompleted } from "@/lib/observability/location-events";
@@ -52,6 +59,7 @@ import type {
   OneLocationRateableVisit,
   OneLocationSosVoicePreference,
   OneLocationGrant,
+  OneLocationReplacedGrant,
   OneLocationMapPreferences,
   OneLocationGeofenceRule,
   OneLocationRequestBlock,
@@ -1365,16 +1373,19 @@ export class OneLocationService {
   }): Promise<LocationChatResponse> {
     // A private agent answers its own owner; the question never reaches the hub.
     if (await ownerContentIsPrivate()) return privateAgentSpecialistTurn({ focus: "location", ...params });
-    return apiJson<LocationChatResponse>("/api/one/location/chat", {
-      method: "POST",
-      headers: { ...jsonAuthHeaders(params.vaultOwnerToken), ...(await oneChatKeyHeaders(params.vaultKey)) },
-      body: JSON.stringify({
-        message: params.message ?? null,
-        conversationId: params.conversationId ?? null,
-        actionResult: params.actionResult ?? null,
-        selectionResult: params.selectionResult ?? null,
+    const chatKeyHeaders = await oneChatKeyHeaders(params.vaultKey);
+    return observeSpecialistChatTurn("chat:agent_location", async () =>
+      apiJson<LocationChatResponse>("/api/one/location/chat", {
+        method: "POST",
+        headers: { ...jsonAuthHeaders(params.vaultOwnerToken), ...chatKeyHeaders },
+        body: JSON.stringify({
+          message: params.message ?? null,
+          conversationId: params.conversationId ?? null,
+          actionResult: params.actionResult ?? null,
+          selectionResult: params.selectionResult ?? null,
+        }),
       }),
-    });
+    );
   }
 
   static async getActivity(params: {
@@ -1723,12 +1734,17 @@ export class OneLocationService {
     envelope: OneLocationEncryptedEnvelope;
     idempotentReplay: boolean;
     recipientAlerted?: boolean | null;
+    replacedGrants?: OneLocationReplacedGrant[];
   }> {
+    const actor = snapshotValidatedAuthSessionOwner();
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const revision = actor ? OneLocationStateResource.currentRevision(actor.userId) : undefined;
     const created = await apiJsonWithRetry<{
       grant: OneLocationGrant;
       envelope: OneLocationEncryptedEnvelope;
       idempotentReplay: boolean;
       recipientAlerted?: boolean | null;
+      replacedGrants?: OneLocationReplacedGrant[];
     }>(
       "/api/one/location/grants/with-envelope",
       {
@@ -1754,7 +1770,17 @@ export class OneLocationService {
       },
       1,
     );
-    announceFeedActivity();
+    if (actor && isValidatedAuthSessionOwnerCurrent(actor) && isVaultSessionEpochCurrent(vaultEpoch) &&
+      (!params.isEffectCurrent || params.isEffectCurrent())) {
+      const applied = created.replacedGrants !== undefined &&
+        OneLocationStateResource.applyCreatedOwnerGrant(
+          actor.userId, created.grant, created.replacedGrants, undefined, revision,
+        );
+      if (!applied) OneLocationStateResource.invalidate(actor.userId);
+      CacheSyncService.onConsentMutated(actor.userId);
+      dispatchConsentStateChanged({ reconcile: true, source: "location_share" });
+      announceFeedActivity();
+    }
     return created;
   }
 
@@ -1802,19 +1828,76 @@ export class OneLocationService {
   static async viewEnvelope(params: {
     vaultOwnerToken: string;
     grantId: string;
+    ifNoneMatch?: string | null;
+    lastEnvelopeId?: string | null;
   }): Promise<{
-    grant: OneLocationGrant;
+    grant: OneLocationGrant | null;
     envelope: OneLocationEncryptedEnvelope | null;
-    status?: "published" | "awaiting_first_publish" | string;
+    status?: "published" | "awaiting_first_publish" | "not_modified" | string;
+    etag?: string | null;
   }> {
-    return apiJson(
-      `/api/one/location/grants/${encodeURIComponent(
-        params.grantId,
-      )}/envelope?allow_empty=1`,
-      {
-        headers: jsonAuthHeaders(params.vaultOwnerToken),
-      },
-    );
+    const headers: Record<string, string> = {
+      ...jsonAuthHeaders(params.vaultOwnerToken),
+    };
+    const isConditional = Boolean(params.ifNoneMatch || params.lastEnvelopeId);
+    if (!isConditional) {
+      return apiJson(
+        `/api/one/location/grants/${encodeURIComponent(
+          params.grantId,
+        )}/envelope?allow_empty=1`,
+        { headers },
+      );
+    }
+    const query = new URLSearchParams({ allow_empty: "1" });
+    if (params.lastEnvelopeId) {
+      query.set("last_envelope_id", params.lastEnvelopeId);
+    }
+    if (params.ifNoneMatch) {
+      headers["If-None-Match"] = params.ifNoneMatch;
+    }
+    const path = `/api/one/location/grants/${encodeURIComponent(
+      params.grantId,
+    )}/envelope?${query.toString()}`;
+    const res = await ApiService.apiFetch(path, { headers });
+    const etag = res.headers.get("etag");
+    if (res.status === 304) {
+      return {
+        grant: null,
+        envelope: null,
+        status: "not_modified",
+        etag: etag ?? params.ifNoneMatch ?? null,
+      };
+    }
+    const contentType = res.headers.get("content-type") || "";
+    const payload = contentType.includes("application/json")
+      ? await res.json().catch(() => undefined)
+      : undefined;
+    if (!res.ok) {
+      const record =
+        payload && typeof payload === "object"
+          ? (payload as Record<string, unknown>)
+          : undefined;
+      const detail = record?.detail;
+      const detailObj =
+        detail && typeof detail === "object" && !Array.isArray(detail)
+          ? (detail as Record<string, unknown>)
+          : undefined;
+      const message =
+        (typeof record?.error === "string" && record.error.trim()) ||
+        (typeof record?.message === "string" && record.message.trim()) ||
+        (typeof detail === "string" && detail.trim()) ||
+        (typeof detailObj?.message === "string" && detailObj.message.trim()) ||
+        `Request failed: ${res.status}`;
+      throw new ApiError(message, res.status, payload);
+    }
+    return {
+      ...(payload as {
+        grant: OneLocationGrant;
+        envelope: OneLocationEncryptedEnvelope | null;
+        status?: "published" | "awaiting_first_publish" | string;
+      }),
+      etag: etag ?? null,
+    };
   }
 
   /**
@@ -2184,6 +2267,8 @@ export class OneLocationService {
     vaultOwnerToken: string;
     grantId: string;
   }): Promise<OneLocationGrant> {
+    const actor = snapshotValidatedAuthSessionOwner();
+    const vaultEpoch = snapshotVaultSessionEpoch();
     const response = await apiJson<{ grant: OneLocationGrant }>(
       `/api/one/location/grants/${encodeURIComponent(params.grantId)}`,
       {
@@ -2191,7 +2276,16 @@ export class OneLocationService {
         headers: jsonAuthHeaders(params.vaultOwnerToken),
       },
     );
-    announceFeedActivity();
+    if (actor && isValidatedAuthSessionOwnerCurrent(actor) && isVaultSessionEpochCurrent(vaultEpoch)) {
+      if (response.grant.id === params.grantId) {
+        OneLocationStateResource.mergeStoppedGrant(actor.userId, response.grant);
+      }
+      CacheSyncService.onConsentMutated(actor.userId);
+      // No generic revoke/scope: other peers and emergency grants share that
+      // scope. Consent Center must reconcile the owning ledger independently.
+      dispatchConsentStateChanged({ reconcile: true, source: "location_stop" });
+      announceFeedActivity();
+    }
     return response.grant;
   }
 
@@ -2290,6 +2384,8 @@ export class OneLocationService {
     clientOperationId?: string;
   }): Promise<OneLocationAccessRequest> {
     const durationHours = Number(params.requestedDurationHours);
+    const clientOperationId =
+      params.clientOperationId || newLocationMutationOperationId("loc_request");
     const response = await apiJsonWithRetry<{
       request: OneLocationAccessRequest;
     }>(
@@ -2299,7 +2395,7 @@ export class OneLocationService {
         headers: jsonAuthHeaders(params.vaultOwnerToken),
         body: JSON.stringify({
           ownerUserId: params.ownerUserId,
-          clientOperationId: params.clientOperationId,
+          clientOperationId,
           commandOperationId: params.commandOperationId,
           commandDirectiveId: params.commandDirectiveId,
           message: params.message,

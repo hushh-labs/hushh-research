@@ -94,7 +94,6 @@ def test_pod_surface_stays_within_reviewed_routes():
             "/api/one/agent-prompt",
             "/api/one/pod/files/worker",
             "/api/one/pod/gmail/push",
-            "/api/one/pod/information-exchange/prepare",
             "/api/one/pod/live",
             "/api/one/pod/maintenance/tick",
             "/api/one/pod/upgrade/prepare",
@@ -309,6 +308,34 @@ def test_the_app_surface_is_reachable_without_a_hub_identity(walled):
     assert client.post("/api/one/pod/session/challenge", json={"subjectId": "x"}).status_code != 404
 
 
+def test_exchange_prepare_requires_a_local_session_at_the_owner_ingress(walled, monkeypatch):
+    from unittest.mock import Mock
+
+    from fastapi.testclient import TestClient
+
+    from api.routes.one import pod_information_exchange, pod_session
+    from hushh_mcp.services.pod_session_authority import PodSessionAuthority
+
+    monkeypatch.setenv("HUSSH_POD_TURN_ENABLED", "1")
+    authority = PodSessionAuthority(
+        store=Mock(), lease=Mock(), dek=b"A" * 32, pod_key_id="test", pod_public_key="test"
+    )
+    monkeypatch.setattr(pod_session, "authority_or_503", lambda: authority)
+    dispatcher = Mock()
+    monkeypatch.setattr(pod_information_exchange, "_dispatcher", dispatcher)
+    client = TestClient(pod_server.app)
+    path = "/api/one/pod/information-exchange/prepare"
+    body = {"request_id": "test_request", "query": "files"}
+    for headers in ({}, {"Authorization": "Bearer foreign"}):
+        assert client.post(path, json=body, headers=headers).status_code == 401
+    assert client.post(path + "/other", json=body).status_code == 404
+    assert (
+        client.post("/api/one/pod/information-exchange/envelopes/allow", json=body).status_code
+        == 404
+    )
+    dispatcher.assert_not_called()
+
+
 def test_pod_info_is_no_longer_unauthenticated(walled):
     """The one that mattered: the build tag `dev-195de95d2` served this to the world."""
     from fastapi.testclient import TestClient
@@ -362,6 +389,7 @@ def test_the_wall_sits_inside_observability_and_outside_the_routes():
 OWNER_REACHABLE_PATHS = frozenset(
     {
         "/api/one/pod/answers/compose",
+        "/api/one/pod/information-exchange/prepare",
         "/api/one/pod/actions/gmail/proposals",
         "/api/one/pod/actions/gmail/attachments",
         "/api/one/pod/actions/gmail/attachments/discard",
@@ -410,8 +438,8 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/browser/tasks/{task_id}/captured-login/claim",
         "/api/one/pod/browser/tasks/{task_id}/captured-login/dismiss",
         "/api/one/pod/connectors/{connector_id}",
-        "/api/one/pod/connectors/gmail/accounts",
-        "/api/one/pod/connectors/gmail/accounts/{account_id}",
+        "/api/one/pod/connectors/{connector_id}/accounts",
+        "/api/one/pod/connectors/{connector_id}/accounts/{account_id}",
         "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/{operation}",
         "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/resolve",
         "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/sync-hint",
@@ -425,6 +453,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/calendar/schedule/brief",
         "/api/one/pod/calendar/invitations",
         "/api/one/pod/calendar/invitations/decision",
+        "/api/one/pod/calendar/invitations/day-view",
         "/api/one/pod/calendar/invitations/draft",
         "/api/one/pod/calendar/meetings/library",
         "/api/one/pod/calendar/meetings/files",
@@ -455,6 +484,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/agent-chat",
         "/api/one/pod/agent-chat/capabilities",
         "/api/one/pod/agent-chat/portfolio-context",
+        "/api/one/pod/agent-chat/plaid-context",
         "/api/one/pod/agent-chat/migration/import",
         "/api/one/pod/agent-chat/history/{conversation_id}/information-requests",
         "/api/one/pod/agent-chat/information-requests/{bundle_id}/conversation",
@@ -484,6 +514,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/files/chat-staging/complete",
         "/api/one/pod/files/chat-staging/content",
         "/api/one/pod/files/chat-staging/promote",
+        "/api/one/pod/files/chat-staging/unpromote",
         "/api/one/pod/files/wiki/overview",
         "/api/one/pod/files/wiki/page",
         "/api/one/pod/files/wiki/opt-in",
@@ -507,7 +538,10 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/turn",
         "/api/one/pod/turn/stream",
         "/api/one/pod/turn/cancel",
+        "/api/one/pod/puppy/conversations",
+        "/api/one/pod/puppy/conversations/{thread}",
         "/api/one/pod/puppy/models",
+        "/api/one/pod/puppy/probe",
         # NOT /api/one/pod/live: the Live websocket is walled on purpose, and
         # test_a_walled_websocket_is_closed_before_accept pins the 1008 close.
         "/api/one/puppy/relay",
@@ -550,6 +584,7 @@ def _concrete(path: str) -> str:
     import re
 
     values = {
+        "thread": "00000000-0000-4000-8000-000000000001",
         "task_id": "browser_" + "0" * 32,
         "account_id": "0" * 32,
         "state": "tracking",
@@ -572,7 +607,8 @@ def test_the_owner_reachable_surface_is_exactly_these_paths():
 
     # Path reachability does not authorize new verbs. Pin the ephemeral entry
     # and static history seams independently of their ingress regex/shared prefix.
-    credential_methods = {
+    owner_methods = {
+        "/api/one/pod/information-exchange/prepare": {"POST"},
         "/api/one/pod/browser/sessions/forget": {"POST"},
         "/api/one/pod/browser/tasks/{task_id}/events": {"GET"},
         "/api/one/pod/browser/tasks/{task_id}/credentials": {"GET"},
@@ -589,9 +625,9 @@ def test_the_owner_reachable_surface_is_exactly_these_paths():
             if getattr(route, "path", None) == path
             for method in getattr(route, "methods", ())
         }
-        for path in credential_methods
+        for path in owner_methods
     }
-    assert methods == credential_methods
+    assert methods == owner_methods
     mounted = _paths()
     assert not any(path.startswith("/api/one/pod/credentials") for path in mounted)
     expected = OWNER_REACHABLE_PATHS | QUEUE_REACHABLE_PATHS | PROVIDER_REACHABLE_PATHS

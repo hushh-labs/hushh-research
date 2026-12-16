@@ -61,13 +61,27 @@ async function readAdvisor(context: TaskReadContext, idToken: string): Promise<C
 }
 
 async function readMail(context: TaskReadContext, idToken: string): Promise<CapabilityRead> {
+  if (await ownerUsesPrivateConnectorCustody()) {
+    if (context.mailStatusKnown && !context.mailConnected) {
+      return result("gmail", 0, [], "not_connected");
+    }
+    try {
+      const mail = await privateMailTasks(context);
+      const rows = mail.items.map(item => evidence("gmail", `mail:${item.key}`, item.title, item.title));
+      return result("gmail", rows.length, rows, mail.complete ? "ready" : "incomplete");
+    } catch (error) {
+      if (
+        (error instanceof Error && error.name === "PrivateMailConnectionRequiredError") ||
+        (typeof (error as { code?: unknown })?.code === "string" &&
+          (error as { code: string }).code === "MAIL_CONNECTION_REQUIRED")
+      ) {
+        return result("gmail", 0, [], "not_connected");
+      }
+      throw error;
+    }
+  }
   if (!context.mailStatusKnown) return result("gmail", 0, [], "unavailable");
   if (!context.mailConnected) return result("gmail", 0, [], "not_connected");
-  if (await ownerUsesPrivateConnectorCustody()) {
-    const mail = await privateMailTasks(context);
-    const rows = mail.items.map(item => evidence("gmail", `mail:${item.key}`, item.title, item.title));
-    return result("gmail", rows.length, rows, mail.complete ? "ready" : "incomplete");
-  }
   const mail = await GmailReceiptsService.listNudges({ idToken, userId: context.userId, vaultOwnerToken: context.vaultOwnerToken, limit: 50 });
   const rows = await Promise.all(mail.nudges.filter(row => row.type === "needs_reply").map(async row =>
     evidence("gmail", `mail:${await sourceKey(context.userId, `${row.thread_id}:${row.message_id}`)}`, row.title,

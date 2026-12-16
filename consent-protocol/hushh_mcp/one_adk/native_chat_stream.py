@@ -20,6 +20,7 @@ from hushh_mcp.services.pod_upgrade_admission import (
     PodUpgradeInProgress,
     pod_incarnation,
 )
+from hushh_mcp.services.sandbox_timing import pod_phase
 
 _FINISHED = b"event: done\ndata: {}\n\n"
 _BUSY = b'event: error\ndata: {"code":"POD_CHAT_BUSY"}\n\n'
@@ -40,12 +41,14 @@ async def native_chat_frames(
     announce_start: bool = False,
     location_chat_review: bool = False,
     portfolio_offer: Callable[[Event], bytes | None] | None = None,
+    plaid_offer: Callable[[Event], bytes | None] | None = None,
 ) -> AsyncGenerator[bytes, None]:
     """Deliver read-only native output and report success after the session settles."""
 
     async def projected() -> AsyncGenerator[bytes, None]:
         await require_access()
         checked_at = time.monotonic()
+        opened = checked_at
         visible = False
         awaiting_review = False
         unfinished_work = False
@@ -80,9 +83,13 @@ async def native_chat_frames(
                     yield activity
                 if portfolio_offer is not None and (offer := portfolio_offer(event)):
                     yield offer
+                if plaid_offer is not None and (p_offer := plaid_offer(event)):
+                    yield p_offer
                 if frame := encode_native_chat_output(
                     event, location_chat_review=location_chat_review
                 ):
+                    if not visible:
+                        pod_phase("native_first_output", opened)
                     visible = True
                     yield frame
         if not awaiting_review and (not visible or unfinished_work):
@@ -91,6 +98,7 @@ async def native_chat_frames(
         await require_access()
         await settle()
         await require_access()
+        pod_phase("native_session_settled", opened)
         yield _REVIEW_REQUIRED if awaiting_review else _FINISHED
 
     async def admitted() -> AsyncGenerator[bytes, None]:

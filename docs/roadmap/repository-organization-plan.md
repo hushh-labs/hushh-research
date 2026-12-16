@@ -93,7 +93,7 @@ classification; relocation never activates imported writers or bypass commands.
 | `docs/` | Cross-cutting knowledge: current `reference/`, task `guides/`, durable `vision/`, explicit `future/`, active scoped `superpowers/` plans |
 | `consent-protocol/`, `hushh-webapp/`, `packages/` | Preserve package boundaries, standalone use and native build layouts; organize internal code at proven domain seams |
 | `scripts/`, `deploy/`, `config/`, `contracts/` | Preserve executable ownership; move only after checking callers, build contexts, permissions and generators |
-| Other root collections | Classify `archive/`, `artifacts/`, `.planning/`, `.qwen/`, `clawhub/`, `skillsagentic/` and root map generators/assets before retaining, consolidating or deleting |
+| Other root collections | Classify `archive/`, `artifacts/`, `.planning/`, `.qwen/`, `clawhub/`, and root map generators/assets before retaining, consolidating or deleting (`skillsagentic/` was distilled into canonical `.agents/skills/*/references/` and retired) |
 | Temporary/ignored material | Reconcile owner, source preservation and required evidence; dispose only finished task-owned resources |
 
 Use package → domain → responsibility → leaf structure where justified. A folder

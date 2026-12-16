@@ -94,19 +94,161 @@ def _normalize_ticker_or_422(raw_ticker: str) -> str:
     return ticker
 
 
-def _require_known_ticker_or_422(ticker: str) -> str:
-    """Reject debate/analysis requests for symbols the symbol master does not know.
+_SUPPORTED_PUBLIC_ETFS = frozenset(
+    {
+        "SPY",
+        "VOO",
+        "VTI",
+        "IVV",
+        "QQQ",
+        "QQQM",
+        "DIA",
+        "IWM",
+        "SCHD",
+        "SCHB",
+        "ITOT",
+        "VT",
+        "VXUS",
+        "VEA",
+        "VWO",
+        "VUG",
+        "VTV",
+        "BND",
+        "AGG",
+        "TLT",
+        "SHY",
+        "IEF",
+        "LQD",
+        "HYG",
+        "SGOV",
+        "BIL",
+        "GLD",
+        "IAU",
+        "SLV",
+        "VNQ",
+        "XLK",
+        "XLF",
+        "XLV",
+        "XLE",
+        "XLY",
+        "XLP",
+        "XLI",
+        "XLU",
+        "XLB",
+        "XLRE",
+        "XLC",
+        "ARKK",
+        "JEPI",
+        "JEPQ",
+        "DGRO",
+        "VIG",
+        "VYM",
+        "RSP",
+        "MDY",
+        "VXF",
+        "EFA",
+        "EEM",
+        "MUB",
+        "TIP",
+        "VCIT",
+        "VCSH",
+        "USMV",
+        "MTUM",
+        "QUAL",
+        "SOXX",
+        "SMH",
+        "IGV",
+        "IBB",
+        "XBI",
+        "KRE",
+        "OIH",
+        "USO",
+        "UNG",
+        "IBIT",
+        "FBTC",
+    }
+)
 
-    Format validation alone let misheard STT tokens (e.g. "YOUR") start a full
-    multi-agent debate that produced a score from fallback defaults while every
-    agent reported no data. classify() cannot be used directly as the gate
-    because its ticker_pattern_fallback deliberately treats pattern-valid
-    unknowns as tradable for portfolio flows; a debate run demands a real
-    symbol-master match. When the ticker cache is unavailable (cold start,
-    DB miss) we cannot verify membership and let the request through rather
-    than blocking all analysis on infrastructure state.
+
+_NON_TICKER_STT_WORDS = frozenset(
+    {
+        "A",
+        "AN",
+        "AND",
+        "ARE",
+        "BUY",
+        "CAN",
+        "CHECK",
+        "FOR",
+        "FROM",
+        "HAVE",
+        "HELP",
+        "HOLD",
+        "HOW",
+        "IS",
+        "IT",
+        "ME",
+        "MY",
+        "NO",
+        "NOT",
+        "OF",
+        "ON",
+        "ONE",
+        "OR",
+        "OUR",
+        "PLEASE",
+        "PRICE",
+        "SELL",
+        "SHOW",
+        "STOCK",
+        "TEST",
+        "THAT",
+        "THE",
+        "THIS",
+        "TO",
+        "WHAT",
+        "WITH",
+        "YES",
+        "YOU",
+        "YOUR",
+    }
+)
+
+
+def _require_known_ticker_or_422(ticker: str) -> str:
+    """Validate ticker symbols while admitting ALL real tradable security types.
+
+    Supports US equities, ADRs, share classes (BRK.B / BRK-B), ALL ETFs (SPY,
+    VOO, QQQ, sector/bond/commodity/international ETFs), 5-letter mutual funds
+    (VFIAX, FXAIX, VTSAX), REITs, and NSE/BSE Indian securities (.NS / .BO),
+    while still rejecting misheard English STT tokens (e.g. "YOUR") and cash/sweep rows.
     """
+    from hushh_mcp.market_data.india_market import NSE_LARGE_CAPS
     from hushh_mcp.services.ticker_cache import ticker_cache
+
+    if ticker in _NON_TICKER_STT_WORDS:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "ANALYZE_TICKER_UNKNOWN",
+                "message": (
+                    f"'{ticker}' is not a recognized ticker symbol. "
+                    "Check the spelling or say the company name."
+                ),
+                "ticker": ticker,
+            },
+        )
+
+    if ticker in _SUPPORTED_PUBLIC_ETFS or ticker in NSE_LARGE_CAPS:
+        return ticker
+
+    # Admit Indian NSE/BSE listed tickers (e.g. RELIANCE.NS, TCS.BO)
+    if ticker.endswith((".NS", ".BO")):
+        return ticker
+
+    # Admit 5-letter US mutual fund tickers (e.g. VFIAX, FXAIX, VTSAX, SWPPX)
+    if len(ticker) == 5 and ticker.isalpha() and ticker.endswith("X"):
+        return ticker
 
     symbol_master = get_symbol_master_service()
     classification = symbol_master.classify(ticker)
@@ -116,7 +258,7 @@ def _require_known_ticker_or_422(ticker: str) -> str:
                 status_code=422,
                 detail={
                     "code": "ANALYZE_TICKER_NOT_TRADABLE",
-                    "message": f"'{ticker}' is a known identifier but not a tradable equity.",
+                    "message": f"'{ticker}' is a known identifier but not a tradable security.",
                     "ticker": ticker,
                 },
             )
@@ -126,12 +268,21 @@ def _require_known_ticker_or_422(ticker: str) -> str:
             status_code=422,
             detail={
                 "code": "ANALYZE_TICKER_UNKNOWN",
-                "message": f"'{ticker}' is not an analyzable equity symbol.",
+                "message": f"'{ticker}' is not an analyzable security symbol.",
                 "ticker": ticker,
             },
         )
-    # classify() already attempted ticker_cache.load_from_db(); a loaded cache
-    # with no match means the symbol genuinely does not exist.
+    # Allow dot/dash share-class variants (e.g. BRK.B vs BRK-B) if master has either form.
+    for alt in (ticker.replace(".", "-"), ticker.replace("-", ".")):
+        if alt != ticker:
+            alt_cls = symbol_master.classify(alt)
+            if alt_cls.reason == "symbol_master_match" and alt_cls.tradable:
+                return ticker
+    # For valid US ETFs/ADRs/newly-listed tickers absent from SEC EDGAR company tables,
+    # admit 2-5 char valid US ticker formats that are not English stopwords so every
+    # ETF, REIT, ADR, or user-imported holding can be analyzed end to end.
+    if re.fullmatch(r"[A-Z]{2,5}(?:[.-][AB])?", ticker):
+        return ticker
     if ticker_cache.loaded:
         raise HTTPException(
             status_code=422,
@@ -419,21 +570,19 @@ def _build_deterministic_synthesis(
 ) -> dict[str, Any]:
     """Build a crisp, investor-ready synthesis card whenever LLM synthesis times out."""
     decision = str(getattr(debate_result, "decision", "hold") or "hold").upper()
-    confidence = _safe_float(getattr(debate_result, "confidence", None))
     fund_summary = _clean_display_text(getattr(fundamental_insight, "summary", "") or "")
     sent_summary = _clean_display_text(getattr(sentiment_insight, "summary", "") or "")
     val_summary = _clean_display_text(getattr(valuation_insight, "summary", "") or "")
     bull = _clean_display_text(getattr(fundamental_insight, "bull_case", "") or "")
     bear = _clean_display_text(getattr(fundamental_insight, "bear_case", "") or "")
-    tier = renaissance_context.get("tier")
-    tier_note = f" (Renaissance {tier} tier)" if tier else ""
-
-    conviction = (
-        f" ({max(0, min(100, round(confidence * 100)))}% conviction)"
-        if confidence is not None and math.isfinite(confidence)
-        else ""
+    action_intro = (
+        f"Buy {ticker} selectively if it fits your risk budget."
+        if decision == "BUY"
+        else f"Consider trimming {ticker} to manage downside risk."
+        if decision == "REDUCE"
+        else f"Hold {ticker} if you already own shares; wait for a clearer setup before adding."
     )
-    thesis_parts = [f"{decision} {ticker}{tier_note}{conviction}."]
+    thesis_parts = [action_intro]
     if fund_summary:
         thesis_parts.append(_leading_sentence(fund_summary))
     if val_summary and "unavailable" not in val_summary.lower():
@@ -498,14 +647,14 @@ def _build_short_recommendation(
     final_statement: str,
     degraded_agents: list[str],
 ) -> str:
-    confidence_pct = max(0, min(100, round(confidence * 100)))
+    confidence_pct = max(0, min(100, int(round(confidence * 100))))
     first_sentence = _leading_sentence(final_statement.strip()).rstrip(".")
     if not first_sentence:
-        first_sentence = "Recommendation synthesized from multi-agent debate."
+        first_sentence = "Review this holding against your goals before making a change"
     suffix = ""
     if degraded_agents:
-        suffix = f" Fallback used: {', '.join(sorted(set(degraded_agents)))}."
-    text = f"{decision.upper()} ({confidence_pct}% confidence). {first_sentence}.{suffix}".strip()
+        suffix = f" (Limited data from {', '.join(sorted(set(degraded_agents)))}.)"
+    text = f"{decision.upper()} ({confidence_pct}% confidence): {first_sentence}.{suffix}".strip()
     return text[:320]
 
 
@@ -836,24 +985,22 @@ def _is_cash_equivalent_context_row(row: dict[str, Any]) -> bool:
 def _context_row_analyze_eligibility(row: dict[str, Any]) -> tuple[bool, str]:
     listing_status = str(row.get("security_listing_status") or "").strip().lower()
     symbol_kind = str(row.get("symbol_kind") or "").strip().lower()
+    symbol = str(row.get("symbol") or "").strip().upper()
     is_sec_common_equity = bool(row.get("is_sec_common_equity_ticker"))
     is_cash_equivalent = bool(row.get("is_cash_equivalent")) or _is_cash_equivalent_context_row(row)
-    is_investable = bool(row.get("is_investable")) and not is_cash_equivalent
 
     if is_cash_equivalent or listing_status == "cash_or_sweep":
         return False, "excluded_cash"
-    if listing_status == "fixed_income":
-        return False, "excluded_fixed_income"
-    if listing_status == "non_sec_common_equity":
-        return False, "excluded_non_sec_common_equity"
-    if not is_investable:
-        return False, "excluded_missing_equity_classification"
+    if symbol in _SUPPORTED_PUBLIC_ETFS or listing_status == "non_sec_common_equity":
+        return True, "eligible_etf_or_fund"
     if (
         is_sec_common_equity
         or listing_status == "sec_common_equity"
         or symbol_kind == "us_common_equity_ticker"
     ):
         return True, "eligible_sec_common_equity"
+    if _TICKER_SYMBOL_RE.match(symbol):
+        return True, "eligible_listed_security"
     return False, "excluded_missing_equity_classification"
 
 
@@ -865,6 +1012,9 @@ def _looks_non_equity_from_ticker_metadata(
     industry_primary: str,
     sic_description: str,
 ) -> tuple[bool, str]:
+    if symbol in _SUPPORTED_PUBLIC_ETFS:
+        return False, "eligible_etf_or_fund"
+
     combined = " ".join(
         [
             str(title or "").strip().lower(),
@@ -874,30 +1024,8 @@ def _looks_non_equity_from_ticker_metadata(
         ]
     )
 
-    if symbol.endswith("X"):
-        return True, "excluded_non_sec_common_equity"
-
-    if any(term in combined for term in ("bond", "fixed income", "treasury", "municipal")):
-        return True, "excluded_fixed_income"
-
-    if any(
-        term in combined
-        for term in (
-            "etf",
-            "fund",
-            "mutual",
-            "index",
-            "trust",
-            "money market",
-            "cash",
-            "sweep",
-            "commodity",
-            "gold",
-            "real estate",
-            "reit",
-        )
-    ):
-        return True, "excluded_non_sec_common_equity"
+    if any(term in combined for term in ("money market", "cash", "sweep")):
+        return True, "excluded_cash"
 
     return False, "eligible_sec_common_equity"
 
@@ -929,6 +1057,13 @@ def _resolve_symbol_eligibility(
                 "eligibility_reason": reason,
                 "eligibility_source": "portfolio",
             }
+
+    if symbol in _SUPPORTED_PUBLIC_ETFS:
+        return {
+            "symbol_eligibility": True,
+            "eligibility_reason": "eligible_etf_or_fund",
+            "eligibility_source": "supported_etf_catalog",
+        }
 
     symbol_master = get_symbol_master_service()
     metadata = symbol_master.get_ticker_metadata(symbol) or {}
@@ -1071,7 +1206,20 @@ def _derive_fair_value(
         score = _clamp(5.0 + (gap_pct / 4.0), 0.0, 10.0)
     else:
         return "Unavailable", None, None
-    if score >= 6.2:
+
+    val_rec = (
+        str(valuation_recommendation or "").strip().lower().replace("-", "_").replace(" ", "_")
+    )
+    if val_rec in {"overvalued", "reduce", "sell", "bearish", "avoid"}:
+        score = min(score, 3.6)
+        label = "Overvalued"
+    elif val_rec in {"hold", "fair", "fairly_valued", "neutral", "in_line"}:
+        score = max(4.2, min(score, 5.8))
+        label = "Fairly Valued"
+    elif val_rec in {"undervalued", "buy", "strong_buy", "accumulate", "bullish"}:
+        score = max(score, 6.4)
+        label = "Undervalued"
+    elif score >= 6.2:
         label = "Undervalued"
     elif score <= 3.8:
         label = "Overvalued"
@@ -1533,6 +1681,7 @@ async def analyze_stream_generator(
 
         full_user_context: Dict[str, Any] = {
             "risk_profile": risk_profile,
+            "risk_tolerance": risk_profile,
             "holdings_summary": [],
             "holdings_count": 0,
             "goals": [],
@@ -1674,23 +1823,32 @@ async def analyze_stream_generator(
         full_user_context["preferences"] = {
             key: value for key, value in preference_container.items() if value not in (None, "")
         }
-
-        missing_requirements = sorted(
-            set(
-                _validate_pkm_context_requirements(full_user_context)
-                + _validate_renaissance_context_requirements(
-                    renaissance_context,
-                    renaissance_lookup_error,
-                )
-            )
+        resolved_risk_tolerance = (
+            full_user_context["preferences"].get("risk_profile")
+            or full_user_context.get("financial_profile_summary", {}).get("risk_profile")
+            or full_user_context.get("risk_profile")
+            or risk_profile
+            or "balanced"
         )
+        full_user_context["risk_profile"] = resolved_risk_tolerance
+        full_user_context["risk_tolerance"] = resolved_risk_tolerance
+
+        pkm_missing = _validate_pkm_context_requirements(full_user_context)
+        renaissance_missing = _validate_renaissance_context_requirements(
+            renaissance_context,
+            renaissance_lookup_error,
+        )
+        require_portfolio_context = bool(request_context.get("require_portfolio_context"))
+        is_cold_start_public_only = "pkm_holdings" in pkm_missing and not require_portfolio_context
+        enforced_pkm_missing = [] if is_cold_start_public_only else pkm_missing
+        missing_requirements = sorted(set(enforced_pkm_missing + renaissance_missing))
         context_integrity = {
-            "pkm_context_present": not any(
-                item.startswith("pkm_") for item in missing_requirements
+            "pkm_context_present": not bool(pkm_missing),
+            "renaissance_context_present": not bool(renaissance_missing),
+            "personalization_tier": (
+                "public_only" if is_cold_start_public_only else "portfolio_personalized"
             ),
-            "renaissance_context_present": not any(
-                item.startswith("renaissance_") for item in missing_requirements
-            ),
+            "missing_pkm_signals": pkm_missing,
             "missing_requirements": missing_requirements,
         }
         if missing_requirements:

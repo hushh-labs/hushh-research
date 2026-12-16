@@ -11,6 +11,7 @@ import { GiftIcon } from "@/components/icons/ui/detail-icons";
 
 import { PROFILE_ICONS } from "@/components/icons/profile-icons";
 import { ProfileAppearanceControls } from "@/components/profile/profile-appearance-controls";
+import { ProfileAppearancePreferences } from "@/components/profile/profile-appearance-preferences";
 import TrustedDevicesPage from "@/components/profile/trusted-devices-page";
 import type { TrustedDevicesModel } from "@/components/profile/use-trusted-devices-model";
 
@@ -116,9 +117,12 @@ it("keeps the actual shared Profile roster neutral with authored accent details"
   expect(icons).toHaveLength(entries.length);
   for (const [index, icon] of icons.entries()) {
     expect(icon.getAttribute("fill"), entries[index].id).not.toMatch(/^#/);
-    if (entries[index].id !== "developer-tools") {
-      expect(icon.querySelector(".profile-pane-icon-accent, .profile-pane-icon-accent-fill, .profile-account-icon-accent"), entries[index].id).not.toBeNull();
-    }
+    expect(
+      icon.querySelector(
+        ".profile-pane-icon-accent, .profile-pane-icon-accent-fill, .profile-account-icon-accent, [data-weave-loop='0']",
+      ),
+      entries[index].id,
+    ).not.toBeNull();
     expect(icon.querySelector('[opacity="0.2"]')).toBeNull();
   }
 });
@@ -146,7 +150,7 @@ it("discovers the icon skill through the canonical agents framework", () => {
 
 it("renders the approved outline artwork in the actual Preferences controls", () => {
   render(<ProfileAppearanceControls value="blue" nativeContext={{ owner: null, context: "test", eligible: false }} />);
-  for (const title of ["Appearance", "Accent"]) {
+  for (const title of ["Appearance", "Accent", "Reasoning & tools"]) {
     const row = screen.getByText(title).closest("[data-row-layout]");
     const svg = row?.querySelector("[data-slot=settings-row-icon] svg");
     expect(svg, title).toHaveAttribute("viewBox", "0 0 24 24");
@@ -154,14 +158,74 @@ it("renders the approved outline artwork in the actual Preferences controls", ()
     expect(svg, title).toHaveAttribute("stroke", "currentColor");
     expect(svg?.querySelector(".profile-pane-icon-accent, .profile-pane-icon-accent-fill"), title).not.toBeNull();
   }
+  const appearanceRow = screen.getByText("Appearance").closest("[data-row-layout]");
+  expect(appearanceRow?.querySelectorAll(".profile-pane-icon-accent-fill")).toHaveLength(3);
+});
+
+it("renders two-tone accented icons and single-cycle hover motion across pane-mode Preferences rows", () => {
+  vi.useFakeTimers();
+  try {
+    render(
+      <ProfileAppearancePreferences
+        accent="gold"
+        onAccentChange={vi.fn()}
+        onGeminiClick={vi.fn()}
+        onVoiceClick={vi.fn()}
+      />,
+    );
+    for (const title of ["Appearance", "Accent", "Reasoning & tools", "AI connection", "Voice"]) {
+      const label = screen.getByText(title);
+      const copy = label.parentElement!;
+      const container = copy.parentElement!;
+      const row = (label.closest("button") ??
+        (title === "Appearance" ? container.parentElement : container)) as HTMLElement;
+      const svg = row?.querySelector("svg");
+      expect(svg, title).toHaveAttribute("viewBox", "0 0 24 24");
+      expect(svg?.querySelector(".profile-pane-icon-accent, .profile-pane-icon-accent-fill"), title).not.toBeNull();
+      fireEvent.pointerEnter(row, { pointerType: "mouse" });
+      expect(row, title).toHaveAttribute("data-settings-icon-playing", "true");
+      vi.advanceTimersByTime(800);
+      expect(row, title).not.toHaveAttribute("data-settings-icon-playing");
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("latches and clears single-cycle SettingsRow icon motion across hover and touch tap-start", () => {
+  vi.useFakeTimers();
+  try {
+    render(<ProfileAppearanceControls value="gold" nativeContext={{ owner: null, context: "test", eligible: false }} />);
+    const row = screen.getByText("Reasoning & tools").closest("[data-row-layout]") as HTMLElement;
+    expect(row).not.toHaveAttribute("data-settings-icon-playing");
+
+    fireEvent.pointerEnter(row, { pointerType: "mouse" });
+    expect(row).toHaveAttribute("data-settings-icon-playing", "true");
+
+    vi.advanceTimersByTime(800);
+    expect(row).not.toHaveAttribute("data-settings-icon-playing");
+
+    fireEvent.pointerDown(row, { pointerType: "touch" });
+    expect(row).toHaveAttribute("data-settings-icon-playing", "true");
+
+    vi.advanceTimersByTime(800);
+    expect(row).not.toHaveAttribute("data-settings-icon-playing");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("restores the nested Devices artwork while retaining its unlink action", () => {
   const model: TrustedDevicesModel = {
     devices: [{ device_id: "synthetic-device", device_name: "Test computer", platform: "macos", status: "active" }],
     confirmation: null, busy: false, uncertain: false, loading: false, refreshing: false, error: "",
-    puppyAccess: {}, byocReady: false, changingPuppy: null, puppyNotice: "",
+    puppyAccess: {}, puppyReady: false, changingPuppy: null, puppyNotice: "",
+    showPuppyAccess: () => false, testPuppyRelay: vi.fn(),
     pendingPuppyWithdrawal: [], pendingPodRevocations: [], changePuppyAccess: vi.fn(),
+    currentBrowserDeviceId: null, pruningWeb: false, pruneWebConfirmOpen: false, pruneNotice: "",
+    openPruneWebConfirm: vi.fn(), closePruneWebConfirm: vi.fn(), confirmPruneWebBrowsers: vi.fn(),
+    cancellableVerification: false, verificationUnfinished: false, revocationConfirmed: false,
+    proof: { view: null, code: "", setCode: vi.fn(), send: vi.fn(), proof: vi.fn(), ownsOperation: () => false, clear: vi.fn() },
     refresh: vi.fn(), cancel: vi.fn(), choose: vi.fn(), confirm: vi.fn(),
   };
   render(<TrustedDevicesPage panePresentation model={model} />);
@@ -169,6 +233,7 @@ it("restores the nested Devices artwork while retaining its unlink action", () =
   const svg = row?.querySelector("[data-slot=settings-row-icon] svg");
   expect(svg).toHaveAttribute("viewBox", "0 0 24 24");
   expect(svg?.querySelector(".profile-pane-icon-accent, .profile-pane-icon-accent-fill")).not.toBeNull();
+  expect(screen.queryByRole("button", { name: "Enable Puppy" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Unlink Test computer" }));
   expect(model.choose).toHaveBeenCalledWith("synthetic-device");
 });

@@ -20,6 +20,8 @@ from hushh_mcp.services.market_refresh_policy import (
     last_close_snapshot_usable,
     market_price_refresh_scope,
     price_cache_retention_seconds,
+    provider_company_facts_ttl_seconds,
+    provider_news_cache_ttl_seconds,
     provider_quote_cache_ttl_seconds,
     us_market_is_open,
     us_market_session_opened_at,
@@ -245,6 +247,32 @@ async def _resolve_closed_shared_quote_fallback(
             if found_tier == "postgres":
                 cache_tier = found_tier
 
+    # 4. Private Pods have no Postgres credentials for shared L2 cache reads.
+    #    When US markets are closed and local L1 is cold, read the Hub's public,
+    #    zero-PII `/api/market/quotes` last-close replay (which itself obeys the
+    #    closed-market rule and serves from Hub Postgres L2 without hitting live
+    #    external providers) and seed pod-local L1 for sub-millisecond repeat reads.
+    still_missing = [sym for sym in symbols if sym not in resolved]
+    if still_missing:
+        from hushh_mcp.runtime_settings import pod_mode
+
+        if pod_mode():
+            from hushh_mcp.operons.kai.fetchers import _fetch_hub_public_quotes
+
+            try:
+                hub_quotes = await _fetch_hub_public_quotes(still_missing)
+            except Exception:
+                hub_quotes = {}
+            for sym in still_missing:
+                hub_row = hub_quotes.get(sym)
+                if not _has_positive_price(hub_row):
+                    continue
+                stale_row = _quote_stale_view(hub_row, "market_closed", batch=False)
+                resolved[sym] = stale_row
+                market_insights_cache.seed_entry(f"quotes:pod_hub:{sym}", stale_row, now_ts)
+                if cache_tier == "memory":
+                    cache_tier = "hub_public_cache"
+
     if not resolved:
         return None
     if request.operation == "quotes":
@@ -265,9 +293,14 @@ async def cached_market_provider_read(
         f"{int(request.allow_slow_fallbacks)}"
     )
     price_sensitive = request.operation in PRICE_MARKET_OPERATIONS and request.exchange == "US"
-    fresh = provider_quote_cache_ttl_seconds(600) if price_sensitive else 21_600
-    if request.operation == "news":
-        fresh = 900
+    if price_sensitive:
+        fresh = provider_quote_cache_ttl_seconds(600)
+    elif request.operation == "news":
+        fresh = provider_news_cache_ttl_seconds()
+    elif request.operation in {"ratios", "price_targets"}:
+        fresh = provider_company_facts_ttl_seconds()
+    else:
+        fresh = 21_600
     stale = max(fresh * 4, 3_600)
     fence = us_market_session_opened_at() if price_sensitive else None
     return await cached_public_information(

@@ -8,13 +8,19 @@ import {
   SystemBarType,
 } from "@capacitor/core";
 import { useTheme } from "next-themes";
-import { getNativeChromeCapabilities, syncNativeCanvasAppearance } from "@/lib/capacitor/native-chrome";
+import {
+  getNativeChromeCapabilities,
+  getNativeSystemAppearance,
+  subscribeNativeSystemAppearance,
+  syncNativeCanvasAppearance,
+} from "@/lib/capacitor/native-chrome";
 import { getNativeDockCapabilities } from "@/lib/capacitor/native-dock";
 import { useNativeControlAppearance } from "@/lib/capacitor/native-control-appearance";
 import {
   AMBIENT_CHROME_TOP_SURFACE_ATTR,
   type AmbientChromeSurfaceTone,
 } from "@/lib/morphy-ux/ambient-chrome";
+import { commitPaletteTransition } from "@/lib/theme/theme-preference";
 
 /**
  * SystemBarsStyle describes the content foreground, not the bar background.
@@ -23,9 +29,13 @@ import {
 export function resolveNativeSystemBarStyle(
   topSurfaceTone: AmbientChromeSurfaceTone | null,
   fallbackTheme: string | undefined,
+  themePreference?: string,
 ): SystemBarsStyle {
   if (topSurfaceTone === "dark") return SystemBarsStyle.Dark;
   if (topSurfaceTone === "light") return SystemBarsStyle.Light;
+  if (themePreference === "system" && !fallbackTheme) {
+    return SystemBarsStyle.Default;
+  }
   return fallbackTheme === "dark"
     ? SystemBarsStyle.Dark
     : SystemBarsStyle.Light;
@@ -95,15 +105,62 @@ export function StatusBarManager() {
     setMounted(true);
   }, []);
 
-  // Icon contrast and the native backing canvas are different contracts.
-  // Follow committed app CSS on every route, not the device's OS preference or
-  // navigation admission. Never persist a second native theme preference.
+  // Real-time native System theme synchronization: on iOS 26+ and Android,
+  // clearing native trait overrides (.unspecified) and syncing live OS
+  // interface-style events guarantees Dark -> System reflects OS mode immediately.
   useEffect(() => {
-    if (!nativeAppearance || !Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "ios") return;
-    void syncNativeCanvasAppearance().catch(() => {
+    if (!Capacitor.isNativePlatform() || !mounted) return;
+    if (theme !== "system") return;
+    let active = true;
+    const applyOsAppearance = (appearance: "light" | "dark") => {
+      if (!active || typeof document === "undefined") return;
+      const root = document.documentElement;
+      const wantsDark = appearance === "dark";
+      if (root.classList.contains("dark") !== wantsDark) {
+        commitPaletteTransition(
+          () => {
+            root.classList.toggle("dark", wantsDark);
+            root.classList.toggle("light", !wantsDark);
+            root.style.colorScheme = appearance;
+          },
+          { targetScheme: appearance },
+        );
+      }
+      if (Capacitor.getPlatform() === "ios") {
+        void syncNativeCanvasAppearance("system").catch(() => undefined);
+      }
+    };
+    const reconcile = async () => {
+      if (Capacitor.getPlatform() === "ios") {
+        await syncNativeCanvasAppearance("system").catch(() => undefined);
+      }
+      const nativeOs = await getNativeSystemAppearance();
+      if (nativeOs) {
+        applyOsAppearance(nativeOs);
+      } else if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+        applyOsAppearance(
+          window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+        );
+      }
+    };
+    void reconcile();
+    const unsubscribe = subscribeNativeSystemAppearance(applyOsAppearance);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [theme, mounted]);
+
+  // Icon contrast and the native backing canvas are different contracts.
+  // Follow committed app CSS on every route, passing "system" through so
+  // native iOS clears overrideUserInterfaceStyle back to .unspecified.
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== "ios") return;
+    if (!nativeAppearance && theme !== "system") return;
+    void syncNativeCanvasAppearance(theme).catch(() => {
       console.warn("NATIVE_CANVAS_APPEARANCE_UNAVAILABLE");
     });
-  }, [nativeAppearance]);
+  }, [nativeAppearance, theme]);
 
   // The ambient chrome engine publishes the same sampled tone used to make
   // the web controls legible. Native status icons must follow that tone too,
@@ -160,10 +217,19 @@ export function StatusBarManager() {
     if (!Capacitor.isNativePlatform() || !mounted) return;
 
     async function updateSystemBars() {
-      const effectiveTheme = resolvedTheme || theme || "dark";
+      const domDark =
+        typeof document !== "undefined" &&
+        document.documentElement.classList.contains("dark");
+      const effectiveTheme =
+        theme === "system"
+          ? domDark
+            ? "dark"
+            : "light"
+          : resolvedTheme || theme || "dark";
       const requestedStyle = resolveNativeSystemBarStyle(
         ambientTopSurfaceTone,
         effectiveTheme,
+        theme,
       );
       if (
         requestedStyle === appliedStyleRef.current &&

@@ -1,5 +1,7 @@
 import { compactActivityReceipts, type CompactActivityReceipt } from "@/lib/agent/compact-activity-receipt";
+import type { A2uiSurfaces } from "@/lib/a2ui/surface-store";
 import type { ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
+import type { GoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
 import { legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import type { MeetingSelection } from "@/lib/services/calendar-insights-service";
 import type { AgentPkmCaptureStatus } from "@/lib/agent/agent-pkm-capture-runtime";
@@ -75,7 +77,8 @@ import type { LocationConversationScope } from "@/lib/agent/main-chat-location-c
 
 export type AgentMessage = {
   compactActivityReceipts?: CompactActivityReceipt[];
-  planningActivity?: { ownerId: string; epoch: number; outcomes: ChatPlanningOutcome[] };
+  // Live transcript only. Never serialize draft controls or proposals to chat history.
+  planningActivity?: { ownerId: string; epoch: number; outcomes: ChatPlanningOutcome[]; goalDraft?: GoalPlanProposal };
   locationChatProposal?: MainLocationProposal;
   locationChatText?: string;
   locationTextScope?: LocationConversationScope;
@@ -131,15 +134,20 @@ export type AgentMessage = {
   sources?: AgentSource[];
   structuredExperience?: AgentStructuredExperience | null;
   structuredExperiences?: AgentStructuredExperienceEntry[];
+  nativeSurfaces?: A2uiSurfaces;
   driveCompilation?: DriveCompilationUiState;
   /** Provider-authored thought summary (`husshThoughtSummary: true`) when generated. */
   thinkingSummary?: string;
   /** True while the model is actively streaming thought summary chunks. */
   isThinkingStreaming?: boolean;
+  /** End of this text segment, independent of receipts and action readiness. */
+  textSettled?: boolean;
   /** Why a partial answer stopped, shown below the text that did arrive. */
   errorNotice?: string;
   /** The stream was lost, not the turn: Retry checks history before resending. */
   lostTurn?: AgentLostTurn;
+  /** The server may still be executing this request. Never offer a blind replay. */
+  stopUnconfirmed?: boolean;
   /** One's 2-3 next questions for this answer; in memory only, shown while it is latest. */
   followUps?: string[];
   reaction?: AgentMessageReaction | null;
@@ -432,7 +440,7 @@ export type AgentWalletWidget =
   | { id: string; anchorMessageId?: string; kind: "add" }
   /** Secrets the device guard kept from an outgoing turn: ids and labels only. */
   | { id: string; anchorMessageId?: string; kind: "secrets"; items: KeptSecretRef[] }
-  | { id: string; anchorMessageId?: string; kind: "list"; summaries: WalletCardSummary[] }
+  | { id: string; anchorMessageId?: string; kind: "list"; summaries: WalletCardSummary[]; choose?: boolean }
   | {
       id: string;
       anchorMessageId?: string;
@@ -1695,6 +1703,40 @@ function toStoredSafeStructuredExperiences(
           },
         });
         break;
+      case "one.a2ui_surface.v1": {
+        const safeComponents = [...exp.surface.components.values()].map((node) =>
+          node.component === "OtpField" || node.component === "PasswordField"
+            ? {
+                id: node.id,
+                component: "StatusBadge" as const,
+                label: "Sensitive code expired",
+                semanticRole: "neutral" as const,
+              }
+            : node,
+        );
+        if (safeComponents.length > 0) {
+          out.push({
+            id: entry.id,
+            activityType: exp.type,
+            content: {
+              type: exp.type,
+              surfaceId: exp.surfaceId,
+              message: {
+                version: "1.0",
+                createSurface: {
+                  surfaceId: exp.surfaceId,
+                  catalogId: "hussh.ai:morphy-one/v1",
+                  components: safeComponents,
+                  ...(Object.keys(exp.surface.dataModel).length > 0
+                    ? { dataModel: exp.surface.dataModel }
+                    : {}),
+                },
+              },
+            },
+          });
+        }
+        break;
+      }
       default:
         break;
     }
@@ -1710,9 +1752,32 @@ export function agentMessagesToStoredMessages(
   for (const message of messages) {
     if (message.id === "agent-greeting" || message.hiddenContinuation) continue;
     const receipts = compactActivityReceipts(message.compactActivityReceipts);
+    const nativeSurfaceExperiences: AgentStructuredExperienceEntry[] =
+      message.role === "assistant" && message.nativeSurfaces?.size
+        ? [...message.nativeSurfaces.entries()]
+            .filter(
+              ([sid]) =>
+                !(message.structuredExperiences ?? []).some(
+                  (e) =>
+                    e.experience.type === "one.a2ui_surface.v1" &&
+                    e.experience.surfaceId === sid,
+                ),
+            )
+            .map(([surfaceId, surface]) => ({
+              id: `native:${message.id}:${surfaceId}`,
+              experience: {
+                type: "one.a2ui_surface.v1" as const,
+                surfaceId,
+                surface,
+              },
+            }))
+        : [];
     const storedExperiences =
       message.role === "assistant"
-        ? toStoredSafeStructuredExperiences(message.structuredExperiences)
+        ? toStoredSafeStructuredExperiences([
+            ...(message.structuredExperiences ?? []),
+            ...nativeSurfaceExperiences,
+          ])
         : [];
     const hasMetadata =
       receipts.length > 0 ||

@@ -161,7 +161,7 @@ export function AgentQueuedStack({
                       aria-label={`Save queued message ${index + 1}`}
                       onClick={() => onEditSave(prompt.id)}
                     >
-                      <Check className="h-4 w-4" />
+                      <Check className="size-4" />
                     </Button>
                     <Button
                       type="button"
@@ -171,7 +171,7 @@ export function AgentQueuedStack({
                       aria-label="Cancel editing"
                       onClick={onEditCancel}
                     >
-                      <X className="h-4 w-4" />
+                      <X className="size-4" />
                     </Button>
                   </>
                 ) : (
@@ -185,7 +185,7 @@ export function AgentQueuedStack({
                         aria-label={`Edit queued message ${index + 1}`}
                         onClick={() => onEditStart(prompt)}
                       >
-                        <Pencil className="h-4 w-4" />
+                        <Pencil className="size-4" />
                       </Button>
                     ) : null}
                     <Button
@@ -196,7 +196,7 @@ export function AgentQueuedStack({
                       aria-label={`Remove queued message ${index + 1}`}
                       onClick={() => onRemove(prompt.id)}
                     >
-                      <Trash2 className="h-4 w-4" />
+                      <Trash2 className="size-4" />
                     </Button>
                   </>
                 )}

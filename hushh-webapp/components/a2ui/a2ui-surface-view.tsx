@@ -138,6 +138,21 @@ const FinancePortfolioSwitchCard = dynamic(() =>
 const PlaidConnectorChatCard = dynamic(() =>
   import("@/components/agent/connector-read-receipt").then((module) => module.PlaidConnectorChatCard),
 );
+const FinancePortfolioOptimizerCard = dynamic(() =>
+  import("@/components/agent/finance-optimizer-and-decision-cards").then(
+    (module) => module.FinancePortfolioOptimizerCard,
+  ),
+);
+const FinanceStockDecisionCard = dynamic(() =>
+  import("@/components/agent/finance-optimizer-and-decision-cards").then(
+    (module) => module.FinanceStockDecisionCard,
+  ),
+);
+import {
+  A2uiConnectorSurfaceCard,
+  isConnectorStatusSurface,
+} from "@/components/a2ui/a2ui-connector-surface-card";
+import { humanizeA2uiCopy } from "@/lib/a2ui/humanize-a2ui";
 
 export type A2uiSurfaceActionHandler = (
   surfaceId: string,
@@ -155,6 +170,7 @@ interface SurfaceNodeProps {
   surface: A2uiSurface;
   id: string;
   inputCtx: A2uiInputContext;
+  onCancelPendingAction?: () => void;
   allowFinanceShare: boolean;
   portfolioConversationId?: string;
   financeActionOfferId?: string;
@@ -167,6 +183,7 @@ function SurfaceNode({
   surface,
   id,
   inputCtx,
+  onCancelPendingAction,
   allowFinanceShare,
   portfolioConversationId,
   financeActionOfferId,
@@ -186,6 +203,7 @@ function SurfaceNode({
       surface={surface}
       id={childId}
       inputCtx={inputCtx}
+      onCancelPendingAction={onCancelPendingAction}
       allowFinanceShare={allowFinanceShare}
       portfolioConversationId={portfolioConversationId}
       financeActionOfferId={financeActionOfferId}
@@ -202,8 +220,19 @@ function SurfaceNode({
 
   switch (node.component) {
     case "SurfaceCard": {
-      const title = readA2uiString(surface, node.title);
-      const subtitle = readA2uiString(surface, node.subtitle);
+      if (id === "root" && isConnectorStatusSurface(surface)) {
+        return (
+          <A2uiConnectorSurfaceCard
+            node={node}
+            surface={surface}
+            pendingIntent={inputCtx.pendingIntent}
+            onTriggerAction={inputCtx.triggerAction}
+            onCancelPendingAction={onCancelPendingAction}
+          />
+        );
+      }
+      const title = humanizeA2uiCopy(readA2uiString(surface, node.title));
+      const subtitle = humanizeA2uiCopy(readA2uiString(surface, node.subtitle));
       return (
         <SurfaceCard
           tone={resolveMorphySurfaceTone(node.surfaceTone, node.semanticRole)}
@@ -522,7 +551,11 @@ function SurfaceNode({
       );
     case "FinancePortfolioUpload":
       return financeActionOfferId ? (
-        <FinancePortfolioUploadCard offerId={financeActionOfferId} allowUpload />
+        <FinancePortfolioUploadCard
+          offerId={financeActionOfferId}
+          allowUpload
+          onFollowUpPrompt={inputCtx.triggerFollowUp}
+        />
       ) : (
         <RowDescription>Portfolio upload offered.</RowDescription>
       );
@@ -531,7 +564,9 @@ function SurfaceNode({
         <FinanceStockPreviewCard
           ticker={node.ticker}
           allowStart={Boolean(onConfirmFinanceAnalysis)}
+          defaultOpen={Boolean(onConfirmFinanceAnalysis)}
           onConfirm={onConfirmFinanceAnalysis}
+          onFollowUpPrompt={inputCtx.triggerFollowUp}
         />
       );
     case "MarketSnapshot":
@@ -548,9 +583,31 @@ function SurfaceNode({
       );
     case "SavedPortfolio":
       return portfolioConversationId ? (
-        <FinancePortfolioCard section={node.section} conversationId={portfolioConversationId} />
+        <FinancePortfolioCard
+          section={node.section}
+          conversationId={portfolioConversationId}
+          defaultOpen={node.section !== "sources" && Boolean(financeActionOfferId)}
+          onFollowUpPrompt={inputCtx.triggerFollowUp}
+        />
       ) : (
         <RowDescription>Saved portfolio requested.</RowDescription>
+      );
+    case "PortfolioOptimizerSurface":
+      return (
+        <FinancePortfolioOptimizerCard
+          riskProfile={node.riskProfile}
+          dataModel={surface.dataModel}
+          onFollowUpPrompt={inputCtx.triggerFollowUp}
+        />
+      );
+    case "FinanceStockDecision":
+      return (
+        <FinanceStockDecisionCard
+          ticker={node.ticker}
+          decision={node.decision}
+          dataModel={surface.dataModel}
+          onFollowUpPrompt={inputCtx.triggerFollowUp}
+        />
       );
     default:
       return null;
@@ -676,6 +733,13 @@ export function A2uiSurfaceView({
     return Boolean(val && val.length > 0);
   }, []);
 
+  const cancelPendingAction = useCallback(() => {
+    pendingIntentRef.current = null;
+    if (mountedRef.current) {
+      setPendingIntent(null);
+    }
+  }, []);
+
   const triggerAction = useCallback(
     (intent: string) => {
       if (pendingIntentRef.current) return;
@@ -692,9 +756,11 @@ export function A2uiSurfaceView({
         pendingIntentRef.current = intent;
         setPendingIntent(intent);
         void Promise.resolve(result).finally(() => {
-          pendingIntentRef.current = null;
-          if (mountedRef.current) {
-            setPendingIntent(null);
+          if (pendingIntentRef.current === intent) {
+            pendingIntentRef.current = null;
+            if (mountedRef.current) {
+              setPendingIntent(null);
+            }
           }
         });
       }
@@ -747,6 +813,7 @@ export function A2uiSurfaceView({
             surface={activeSurface}
             id="root"
             inputCtx={inputCtx}
+            onCancelPendingAction={cancelPendingAction}
             allowFinanceShare={allowFinanceShare}
             portfolioConversationId={portfolioConversationId}
             financeActionOfferId={financeActionOfferId}

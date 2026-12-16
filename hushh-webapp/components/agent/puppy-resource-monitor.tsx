@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { AlertTriangle, Cloud, Cpu, Loader2 } from "@/components/icons";
 import { PuppyMachineTrigger, PUPPY_MACHINE_LABEL } from "@/components/agent/puppy-chat-controls";
 
@@ -399,10 +400,13 @@ const PANEL_DESCRIPTION =
  */
 export function PuppyMachineSheet({
   className,
+  triggerHost,
   ribbon = false,
   active = true,
 }: {
   className?: string;
+  /** Keep warnings and the open sheet mounted when the picker closes. */
+  triggerHost?: HTMLDivElement | null;
   /** Place warnings across the ribbon, independently of its compact trigger. */
   ribbon?: boolean;
   /**
@@ -470,6 +474,9 @@ export function PuppyMachineSheet({
   }, [livePresentation, open]);
 
   const trigger = <PuppyMachineTrigger />;
+  const placeTrigger = (node: ReactNode) => triggerHost === undefined
+    ? node
+    : triggerHost ? createPortal(node, triggerHost) : null;
 
   // The container is already the boundary. A second bordered card inside it
   // would be a box drawn around a box.
@@ -498,10 +505,10 @@ export function PuppyMachineSheet({
     <div className={cn(ribbon ? "contents" : "flex min-w-0 flex-col gap-2", className)}>
       {notice ? <div className={cn("min-w-0 [overflow-wrap:anywhere]", ribbon && "col-span-2 row-start-2")}><LinkNotice state={notice} /></div> : null}
       {hasAnswer || readable || (!onMachine && link?.state === "unavailable") ? (
-      <div className={cn("flex justify-end", ribbon && "col-start-2 row-start-1 self-start")}>
+      <div className={cn(triggerHost !== undefined ? "contents" : "flex justify-end", ribbon && "col-start-2 row-start-1 self-start")}>
         {asSheet ? (
           <Sheet open={active && open} onOpenChange={setOpen} modal>
-            <SheetTrigger asChild>{trigger}</SheetTrigger>
+            {placeTrigger(<SheetTrigger asChild>{trigger}</SheetTrigger>)}
             <SheetContent
               side="bottom"
               // The primitive scrolls as a whole; here the HEADER stays put and
@@ -525,8 +532,8 @@ export function PuppyMachineSheet({
             </SheetContent>
           </Sheet>
         ) : (
-          <Dialog open={open} onOpenChange={setOpen} modal>
-            <DialogTrigger asChild>{trigger}</DialogTrigger>
+          <Dialog open={active && open} onOpenChange={setOpen} modal>
+            {placeTrigger(<DialogTrigger asChild>{trigger}</DialogTrigger>)}
             <DialogContent
               // Same pinned-header shape as the sheet: the primitive's own
               // overflow is turned off so the title and close control never

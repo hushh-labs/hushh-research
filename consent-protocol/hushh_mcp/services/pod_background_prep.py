@@ -376,7 +376,9 @@ async def run_pod_background_prep(
             drafts_prepared += 1
 
     return {
-        "status": "completed",
+        # A signal by itself carries no candidate. Count the wake against
+        # the daily cap without claiming any preparation took place.
+        "status": "completed" if connector_candidates or goals_prepared else "idle",
         "enabledSurfaces": list(allowed_surfaces),
         "quarantinedSurfaces": list(quarantined.surfaces),
         "admittedToolCount": len(quarantined.admitted_tools),

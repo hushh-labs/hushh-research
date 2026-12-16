@@ -159,6 +159,8 @@ function ProfilePaneShell() {
           <Skeleton className="h-3 w-52 motion-safe:animate-none" />
         </div>
       </div>
+      {/* Reserve Net Worth Score card geometry so cold open never pushes settings rows down. */}
+      <Skeleton className="h-[132px] w-full rounded-2xl motion-safe:animate-none" />
       <div className="flex flex-col">
         {Array.from({ length: PROFILE_PANE_SHELL_ROW_COUNT }, (_, index) => (
           <div key={index} className="flex h-12 items-center gap-3">
@@ -378,55 +380,104 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
   const focusOwner = useRef({ owner, open, isVaultUnlocked });
   useLayoutEffect(() => { focusOwner.current = { owner, open, isVaultUnlocked }; });
   useLayoutEffect(() => {
-    const preview = previewRef.current;
-    const scrim = previewScrimRef.current;
-    if (!preview || !scrim || open || !isVaultUnlocked) return;
+    const useLivePanel = Boolean(isRetainedDomWarm && panelRef.current && scrimRef.current);
+    const panel = useLivePanel ? panelRef.current : previewRef.current;
+    const scrim = useLivePanel ? scrimRef.current : previewScrimRef.current;
+    if (!panel || !scrim || open || !isVaultUnlocked) return;
     let timer = 0;
     let generation = 0;
     let committed = false;
     let dragOrigin: number | null = null;
     const clear = () => {
-      preview.hidden = true; scrim.hidden = true; previewOffset.current = null; dragOrigin = null;
+      if (useLivePanel) {
+        delete panel.dataset.profilePull;
+        delete scrim.dataset.profilePull;
+      } else {
+        panel.hidden = true;
+        scrim.hidden = true;
+      }
+      for (const prop of ["transform", "transition", "transition-duration", "transition-timing-function", "will-change"]) {
+        panel.style.removeProperty(prop);
+      }
+      for (const prop of ["opacity", "transition", "transition-duration", "transition-timing-function", "will-change"]) {
+        scrim.style.removeProperty(prop);
+      }
+      previewOffset.current = null;
+      dragOrigin = null;
       setPreviewing(false);
     };
     const onPreview = (event: Event) => {
       const detail = (event as CustomEvent<ProfilePanePreview>).detail;
       if (!detail || !Number.isFinite(detail.distance) || detail.distance < 0) return;
+      if (detail.phase === "cancel" && (dragOrigin === null || committed)) return;
       window.clearTimeout(timer);
       const current = ++generation;
+      const width = Math.max(1, panel.offsetWidth || Math.min(window.innerWidth, 430));
       if (detail.phase === "drag") {
         setPreviewing(true);
         committed = false;
-        const wasHidden = preview.hidden;
-        preview.hidden = false; scrim.hidden = false;
-        // Measure after un-hiding; a hidden surface reports width zero.
-        const width = preview.offsetWidth;
-        dragOrigin ??= wasHidden ? width : Math.max(0, Math.min(width, renderedDrawerOffset(preview)));
-        const offset = Math.max(0, dragOrigin - detail.distance);
-        preview.style.transition = "none";
-        scrim.style.transition = "none";
-        preview.style.transform = `translate3d(${offset}px,0,0)`;
-        scrim.style.opacity = String(1 - offset / Math.max(1, width));
+        if (dragOrigin === null) {
+          const liveOffset = !useLivePanel && panel.hidden ? width : renderedDrawerOffset(panel);
+          dragOrigin = liveOffset > 0 && liveOffset < width ? liveOffset : width;
+        }
+        const offset = Math.max(0, Math.min(width, dragOrigin - detail.distance));
+        if (useLivePanel) {
+          panel.dataset.profilePull = "drag";
+          scrim.dataset.profilePull = "drag";
+        } else {
+          panel.hidden = false;
+          scrim.hidden = false;
+          panel.style.transition = "none";
+          scrim.style.transition = "none";
+        }
+        panel.style.willChange = "transform";
+        scrim.style.willChange = "opacity";
+        panel.style.transform = `translate3d(${offset}px,0,0)`;
+        scrim.style.opacity = String(1 - offset / width);
       } else if (detail.phase === "commit") {
         committed = true;
-        previewOffset.current = Math.max(0, (dragOrigin ?? preview.offsetWidth) - detail.distance);
-        // Failed admission cannot leave a presentation-only preview behind.
-        timer = window.setTimeout(() => { if (generation === current) clear(); }, 500);
+        previewOffset.current = Math.max(0, (dragOrigin ?? width) - detail.distance);
+        if (useLivePanel) {
+          panel.dataset.profilePull = "settle";
+          scrim.dataset.profilePull = "settle";
+          panel.style.setProperty("transition-duration", "200ms", "important");
+          panel.style.setProperty("transition-timing-function", "cubic-bezier(0.22, 1, 0.36, 1)", "important");
+          scrim.style.setProperty("transition-duration", "200ms", "important");
+          scrim.style.setProperty("transition-timing-function", "cubic-bezier(0.22, 1, 0.36, 1)", "important");
+          panel.style.transform = "translate3d(0px,0,0)";
+          scrim.style.opacity = "1";
+          timer = window.setTimeout(() => { if (generation === current) clear(); }, 230);
+        } else {
+          panel.style.transition = "transform 200ms cubic-bezier(0.22, 1, 0.36, 1)";
+          scrim.style.transition = "opacity 200ms cubic-bezier(0.22, 1, 0.36, 1)";
+          panel.style.transform = "translate3d(0px,0,0)";
+          scrim.style.opacity = "1";
+          timer = window.setTimeout(() => { if (generation === current) clear(); }, 450);
+        }
       } else {
         dragOrigin = null;
-        preview.style.transition = "transform var(--motion-drawer-settle-duration) var(--motion-sheet-exit-ease)";
-        scrim.style.transition = "opacity var(--motion-drawer-settle-duration) var(--motion-sheet-exit-ease)";
-        preview.style.transform = "translate3d(100%,0,0)"; scrim.style.opacity = "0";
-        timer = window.setTimeout(() => { if (generation === current) clear(); }, presentationMotionDuration("--motion-drawer-settle-duration", 150));
+        if (useLivePanel) {
+          panel.dataset.profilePull = "settle";
+          scrim.dataset.profilePull = "settle";
+          panel.style.setProperty("transition-duration", "180ms", "important");
+          panel.style.setProperty("transition-timing-function", "cubic-bezier(0.22, 1, 0.36, 1)", "important");
+          scrim.style.setProperty("transition-duration", "180ms", "important");
+          scrim.style.setProperty("transition-timing-function", "cubic-bezier(0.22, 1, 0.36, 1)", "important");
+        } else {
+          panel.style.transition = "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)";
+          scrim.style.transition = "opacity 180ms cubic-bezier(0.22, 1, 0.36, 1)";
+        }
+        panel.style.transform = `translate3d(${width}px,0,0)`;
+        scrim.style.opacity = "0";
+        timer = window.setTimeout(() => { if (generation === current) clear(); }, 195);
       }
     };
     window.addEventListener(PROFILE_PANE_PREVIEW_EVENT, onPreview);
     return () => {
       generation += 1; window.clearTimeout(timer); window.removeEventListener(PROFILE_PANE_PREVIEW_EVENT, onPreview);
-      preview.hidden = true; scrim.hidden = true;
-      if (!committed) previewOffset.current = null;
+      if (!committed || focusOwner.current.owner !== owner || !focusOwner.current.isVaultUnlocked) clear();
     };
-  }, [open, owner, isVaultUnlocked]);
+  }, [open, owner, isVaultUnlocked, isRetainedDomWarm]);
   const pathname = usePathname() || "/";
   const searchParams = useSearchParams();
   const paneState = resolveProfilePaneUrlState(searchParams);
@@ -501,7 +552,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
               : location.panel === "software-updates"
                 ? "Agent updates"
                 : location.panel === "preferences"
-                  ? "Appearance & preferences"
+                  ? "Preferences"
                   : location.panel === "security"
                     ? "Security & privacy"
                     : location.panel === "referrals"
@@ -567,7 +618,16 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
             !nativeShellOverlayBlocked("profile-pane")) target.target.focus({ preventScroll: true });
       }}
     >
-      <ProfilePaneDrag open={open} presentationKey={JSON.stringify([owner, pathname, profilePaneLocationKey(location), isVaultUnlocked])} panelRef={panelRef} semanticRef={semanticRef} scrimRef={scrimRef} onClose={() => onOpenChange(false)} />
+      <ProfilePaneDrag
+        open={open}
+        canGoBack={canGoBack}
+        onBack={() => backProfilePane(pathname, searchParams)}
+        presentationKey={JSON.stringify([owner, pathname, profilePaneLocationKey(location), isVaultUnlocked])}
+        panelRef={panelRef}
+        semanticRef={semanticRef}
+        scrimRef={scrimRef}
+        onClose={() => onOpenChange(false)}
+      />
       <div
         data-slot="sheet-header"
         className={`profile-pane-header ${canGoBack ? "profile-pane-header--inner " : ""}flex shrink-0 flex-col gap-1.5 border-b border-border/60 pb-4 pl-[max(var(--page-inline-gutter-standard),calc(1rem+env(safe-area-inset-left)))] pr-[max(5rem,calc(var(--page-inline-gutter-standard)+4rem))] pt-[calc(1rem+env(safe-area-inset-top))] text-left`}
@@ -609,7 +669,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
             className={`${canGoBack ? "inline-flex min-w-0 items-center justify-center gap-2 whitespace-normal text-center" : "truncate"} text-foreground outline-none font-[family-name:var(--font-app-display)] text-[22px] font-bold leading-[27px] tracking-normal`}
           >
             {headerIcon}
-            <span className={canGoBack ? "min-w-0 truncate" : undefined}>{title}</span>
+            <span className={canGoBack ? "min-w-0" : undefined}>{title}</span>
           </h2>
         </div>
         {/* On a panel the page opens with its own description, so the

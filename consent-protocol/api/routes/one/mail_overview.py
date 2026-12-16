@@ -8,10 +8,15 @@ contract lives in ``hushh_mcp.services.mail_overview``.
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
+from collections.abc import AsyncGenerator
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from hushh_mcp.services import mail_overview, mail_overview_brief
@@ -95,6 +100,111 @@ async def brief(
     except MailOverviewError as exc:
         logger.warning("one.mail_overview.brief_failed code=%s", exc.code)
         raise _http(exc) from None
+
+
+# A quiet stretch longer than this is filled with a heartbeat so no proxy closes a slow read.
+_HEARTBEAT_SECONDS = 10
+
+
+def _frame(event: str, payload: dict[str, Any]) -> bytes:
+    """One named, self-describing SSE frame."""
+    body = json.dumps(jsonable_encoder({"event": event, **payload}), separators=(",", ":"))
+    return f"event: {event}\ndata: {body}\n\n".encode()
+
+
+async def _brief_stream(
+    *,
+    request: Request,
+    payload: BriefRequest,
+    owner: str,
+    consent_token: str,
+) -> AsyncGenerator[bytes, None]:
+    """The same verified brief as ``POST /brief``, announced step by step while it is built.
+
+    Frames: ``stage`` (a step and at most a count, never mail content), then exactly one ``result``
+    (the brief) or ``error`` (the same status, code and message the plain route would have answered).
+    """
+    events: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
+
+    async def on_stage(stage: str, detail: dict[str, Any]) -> None:
+        await events.put(("stage", {"stage": stage, **detail}))
+
+    async def run() -> None:
+        try:
+            result: dict[str, Any] = await mail_overview_brief.build_brief(
+                gmail=get_gmail_receipts_service(),
+                user_id=owner,
+                consent_token=consent_token,
+                expected_account=payload.expected_account,
+                scan_window_days=payload.scan_window_days,
+                on_stage=on_stage,
+            )
+        except asyncio.CancelledError:
+            raise
+        except MailOverviewError as exc:
+            logger.warning("one.mail_overview.brief_failed code=%s", exc.code)
+            await events.put(
+                ("error", {"status": exc.status_code, "code": exc.code, "message": exc.message})
+            )
+        except Exception as exc:  # noqa: BLE001 - after the stream starts only public copy is sent
+            logger.warning("one.mail_overview.brief_failed error=%s", type(exc).__name__)
+            await events.put(
+                (
+                    "error",
+                    {
+                        "status": 503,
+                        "code": "BRIEF_UNAVAILABLE",
+                        "message": "One can't check your mail right now. Try again.",
+                    },
+                )
+            )
+        else:
+            await events.put(("result", {"brief": result}))
+
+    task = asyncio.create_task(run())
+    try:
+        # The owner sees the first line at once, before Gmail is asked anything.
+        yield _frame("stage", {"stage": "connecting"})
+        while True:
+            if await request.is_disconnected():
+                return
+            try:
+                event, body = await asyncio.wait_for(events.get(), timeout=_HEARTBEAT_SECONDS)
+            except TimeoutError:
+                yield _frame("heartbeat", {})
+                continue
+            yield _frame(event, body)
+            if event in {"result", "error"}:
+                return
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@router.post("/brief/stream")
+async def brief_stream(
+    request: Request,
+    payload: BriefRequest,
+    token_data: dict[str, Any] = Depends(hub_content_owner),
+) -> StreamingResponse:
+    """``POST /brief`` with progress: the owner's wait is narrated instead of blank."""
+    return StreamingResponse(
+        _brief_stream(
+            request=request,
+            payload=payload,
+            owner=_owner(token_data),
+            consent_token=str(token_data.get("token") or ""),
+        ),
+        media_type="text/event-stream",
+        headers={
+            # Mail content: never cached by a proxy or a shared cache, never buffered or rewritten.
+            "Cache-Control": "private, no-store, no-cache, no-transform",
+            "Pragma": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/completed")

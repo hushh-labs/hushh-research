@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Globe,
   SpinnerGapIcon as Loader2,
   TrashIcon as Trash2,
 } from "@/components/icons";
@@ -34,17 +33,20 @@ import {
   deriveBrowserSessionDisplay,
   deriveSyncDisplay,
 } from "@/lib/trusted-device/sync-display";
+import { isPuppyLiveOnBuild } from "@/lib/one/owner-cloud";
 import { cn } from "@/lib/utils";
 import { TrustedDeviceProofFields } from "./trusted-device-proof-fields";
-import { UNLINK_WARNING, type TrustedDevicesModel } from "./use-trusted-devices-model";
+import { PuppyPairingCard } from "@/components/agent/puppy-pairing-card";
+import { PUPPY_SETUP, UNLINK_WARNING, type TrustedDevicesModel } from "./use-trusted-devices-model";
 
 /** Trusted devices is a recursive Profile-pane detail, not a standalone page. */
 export default function TrustedDevicesPage({
-  panePresentation = false, model, renderConfirmation = true,
+  panePresentation = false, model, renderConfirmation = true, showPuppySetup = true,
 }: {
   panePresentation?: boolean;
   model: TrustedDevicesModel;
   renderConfirmation?: boolean;
+  showPuppySetup?: boolean;
 }) {
   const {
     devices,
@@ -56,7 +58,7 @@ export default function TrustedDevicesPage({
     pruneNotice,
   } = model;
 
-  const { puppyAccess, byocReady, changingPuppy, puppyNotice, pendingPuppyWithdrawal, pendingPodRevocations } = model;
+  const { puppyAccess, puppyReady, changingPuppy, puppyNotice, pendingPuppyWithdrawal, pendingPodRevocations } = model;
   const nowMs = Date.now();
 
   const linkedDevices = devices.filter((device) => device.platform !== "web");
@@ -77,6 +79,12 @@ export default function TrustedDevicesPage({
     ? activeWebBrowsers.filter((device) => device.device_id !== currentBrowserDeviceId)
     : activeWebBrowsers;
   const hasVisibleDevices = linkedDevices.length > 0 || activeWebBrowsers.length > 0;
+  const hasActiveMac = linkedDevices.some(
+    (device) => device.platform === "macos" && device.status === "active",
+  );
+  const hasRevokedMac = linkedDevices.some(
+    (device) => device.platform === "macos" && device.status === "revoked",
+  );
 
   const pageContent = (
     <>
@@ -95,7 +103,7 @@ export default function TrustedDevicesPage({
           {loading ? (
             <div
               className={cn(
-                "flex items-center gap-2 text-sm text-muted-foreground",
+                "flex min-h-[168px] items-start gap-2 pt-2 text-sm text-muted-foreground",
                 panePresentation && typographyStyles.status,
               )}
             >
@@ -115,8 +123,14 @@ export default function TrustedDevicesPage({
           ) : null}
           {!visibleError && pendingPodRevocations.length > 0 ? <Button type="button" variant="outline" disabled={revoking || model.refreshing} onClick={() => void model.refresh()}>Refresh</Button> : null}
           {pendingPodRevocations.length > 0 ? <p role="status" className="text-sm text-muted-foreground">Device access is removed from your account. Pod access revocation is still pending; reconnect to your pod and try again.</p> : null}
+          {puppyReady && hasActiveMac ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm text-muted-foreground">{PUPPY_SETUP}</p>
+              <Button type="button" size="sm" variant="outline" disabled={model.refreshing || revoking} onClick={() => void model.refresh()}>Refresh devices</Button>
+            </div>
+          ) : null}
           {puppyNotice ? (
-            <p className="text-sm text-muted-foreground">{puppyNotice}</p>
+            <p role="status" className="text-sm text-muted-foreground">{puppyNotice}</p>
           ) : null}
           {pruneNotice ? (
             <p role="status" className="text-sm text-muted-foreground">{pruneNotice}</p>
@@ -142,9 +156,13 @@ export default function TrustedDevicesPage({
                       trailing={
                         isActive ||
                         pendingPodRevocations.includes(device.device_id) ? (
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {isActive && puppyReady && device.platform === "macos" && puppyAccess[device.device_id] ? (
+                              <Button size="sm" variant="outline" disabled={changingPuppy !== null || revoking || model.uncertain}
+                                onClick={() => void model.testPuppyRelay(device.device_id)}>Test model</Button>
+                            ) : null}
                             {isActive &&
-                            byocReady &&
+                            model.showPuppyAccess(device.device_id) &&
                             device.platform === "macos" &&
                             puppyAccess[device.device_id] !== undefined ? (
                               <Button
@@ -213,8 +231,8 @@ export default function TrustedDevicesPage({
                   return (
                     <SettingsRow
                       key={device.device_id}
-                      icon={Globe}
-                      iconTone="gray"
+                      icon={PROFILE_ICONS.globe}
+                      iconTone="capability"
                       title={
                         <span className="inline-flex items-center gap-2">
                           <span className="truncate">{device.device_name}</span>
@@ -256,6 +274,14 @@ export default function TrustedDevicesPage({
             >
               No trusted devices are connected.
             </p>
+          ) : null}
+          {showPuppySetup && isPuppyLiveOnBuild() && !loading && !model.error && !hasActiveMac ? (
+            <PuppyPairingCard
+              mode={hasRevokedMac ? "revoked" : "unlinked"}
+              checking={model.refreshing}
+              onCheckConnection={() => void model.refresh()}
+              className="mt-5 rounded-2xl border border-dashed p-6 text-center text-sm"
+            />
           ) : null}
         </SettingsPresentationProvider>
       </AppPageContentRegion>

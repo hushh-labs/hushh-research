@@ -139,14 +139,31 @@ def normalize_mime_type(mime_type: str | None, filename: str) -> str:
     if guessed:
         return guessed.lower()
     ext = _file_extension(filename)
-    if ext in {".md", ".markdown"}:
-        return "text/markdown"
-    if ext == ".jsonl":
-        return "application/json"
-    if ext in {".yaml", ".yml"}:
-        return "application/yaml"
-    if ext in {".ts", ".tsx"}:
-        return "application/typescript"
+    _ext_map = {
+        ".md": "text/markdown",
+        ".markdown": "text/markdown",
+        ".jsonl": "application/json",
+        ".yaml": "application/yaml",
+        ".yml": "application/yaml",
+        ".ts": "application/typescript",
+        ".tsx": "application/typescript",
+        ".js": "text/javascript",
+        ".jsx": "text/javascript",
+        ".py": "text/x-python",
+        ".sql": "text/x-sql",
+        ".sh": "text/x-shellscript",
+        ".swift": "text/x-swift",
+        ".kt": "text/x-kotlin",
+        ".go": "text/x-go",
+        ".rs": "text/x-rust",
+        ".java": "text/x-java-source",
+        ".log": "text/plain",
+        ".xml": "application/xml",
+        ".html": "text/html",
+        ".svg": "image/svg+xml",
+    }
+    if ext in _ext_map:
+        return _ext_map[ext]
     return raw or "application/octet-stream"
 
 
@@ -157,6 +174,8 @@ def classify_attachment_lane(mime_type: str | None, filename: str) -> Attachment
     mime = normalize_mime_type(mime_type, safe_name)
     if ext in _BLOCKED_EXTENSIONS or mime in _BLOCKED_MIMES:
         raise FilesRefused("CHAT_ATTACHMENT_TYPE_UNSUPPORTED", 415)
+    if mime == "image/svg+xml" or ext == ".svg":
+        return "workspace"
     if mime in _PERCEPTION_EXACT_MIMES or any(
         mime.startswith(prefix) for prefix in _PERCEPTION_MIME_PREFIXES
     ):
@@ -375,4 +394,61 @@ async def promote_staged_attachment(
         **library.public(entry),
         "promoted": True,
         "alreadyPromoted": False,
+    }
+
+
+async def unpromote_staged_attachment(
+    library: FilesLibrary,
+    file_id: str,
+    *,
+    thread_id: str = "",
+    message_id: str = "",
+) -> dict[str, Any]:
+    """O(1) undo of Save-to-Files: move a promoted attachment back into 90-day chat staging."""
+    safe_id = identifier(file_id)
+    path = library._path(safe_id)
+    entry, generation = await library._read(path)
+    if entry.get("kind") != "file" or entry.get("state") != "ready":
+        raise FilesRefused("CHAT_ATTACHMENT_NOT_READY", 409)
+
+    raw_staging = entry.get("chatStaging")
+    if not isinstance(raw_staging, dict):
+        raise FilesRefused("CHAT_ATTACHMENT_NOT_STAGED", 409)
+    if is_staged_entry_expired(entry):
+        raise FilesRefused("CHAT_ATTACHMENT_EXPIRED", 410)
+
+    staging = dict(raw_staging)
+    if entry.get("parent") == CHAT_STAGING_PARENT_ID and staging.get("promoted") is False:
+        return {
+            **library.public(entry),
+            "promoted": False,
+            "unpromoted": True,
+            "alreadyUnpromoted": True,
+        }
+
+    now_ms = int(time.time() * 1000)
+    expires_at = now_ms + CHAT_STAGING_RETENTION_MS
+    staging["promoted"] = False
+    staging.pop("promotedAt", None)
+    staging["unpromotedAt"] = now_ms
+    staging["expiresAt"] = expires_at
+    staging["retentionDays"] = CHAT_STAGING_RETENTION_DAYS
+    if thread_id and not staging.get("threadId"):
+        staging["threadId"] = thread_id[:128]
+    if message_id and not staging.get("messageId"):
+        staging["messageId"] = message_id[:128]
+
+    entry["chatStaging"] = staging
+    entry.pop("chatProvenance", None)
+    if entry.get("parent") != CHAT_STAGING_PARENT_ID:
+        await library._index(CHAT_STAGING_PARENT_ID, safe_id)
+        entry["parent"] = CHAT_STAGING_PARENT_ID
+    entry["revision"] = int(entry["revision"]) + 1
+    entry["updatedAt"] = now_ms
+    await library._write(path, entry, generation)
+    return {
+        **library.public(entry),
+        "promoted": False,
+        "unpromoted": True,
+        "alreadyUnpromoted": False,
     }

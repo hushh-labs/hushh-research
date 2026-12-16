@@ -13,6 +13,7 @@
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import {
   PkmWriteCoordinator,
+  PkmWriteReviewConflict,
   type PkmWriteCoordinatorResult,
 } from "@/lib/services/pkm-write-coordinator";
 import { normalizeInternalRouteHref } from "@/lib/navigation/routes";
@@ -512,6 +513,8 @@ async function write(
       if (updatedTasks === state.tasks && (source === "one_todo_list_task_reminder" || source === "one_todo_list_owner_reminder" ||
         source === "one_todo_list_focus_block" || source === "one_todo_list_meeting_followup" ||
         (source === "one_todo_list_gmail_follow_up" && selectedCapabilities === undefined))) {
+        // A prior attempt may have lost a race. Never sync its abandoned snapshot.
+        projectedDomain = null;
         return { unchanged: true, domainData: currentDomain, summary: {} };
       }
       const tasks = updatedTasks.map((task) => {
@@ -545,12 +548,14 @@ async function write(
       };
     },
   });
-  if (projectedDomain) {
+  if (projectedDomain && saved.success) {
     const snapshot = projectedDomain;
     void import("@/lib/services/pod-goals-plan-sync")
-      .then(({ syncGoalsPlanToPodCustodyBestEffort }) =>
-        syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData: snapshot }),
-      )
+      .then(({ syncGoalsPlanToPodCustodyBestEffort }) => {
+        if (!isCurrent || isCurrent()) {
+          return syncGoalsPlanToPodCustodyBestEffort({ userId: params.userId, domainData: snapshot });
+        }
+      })
       .catch(() => undefined);
   }
   return saved;
@@ -640,6 +645,26 @@ export const TodoListPkmService = {
     const task = { ...buildTodo({ id: input.id, title: input.title, type: "automatic", source: "calendar", sourceId: `meeting_followup:${input.id}`, notes: evidence.dueWording ? `Due: ${evidence.dueWording}` : null }), meetingFollowup: evidence };
     return write(persistence, "one_todo_list_meeting_followup", `one_todo_list:followup:${task.id}`,
       current => current.tasks.some(existing => existing.id === task.id) ? current.tasks : [task, ...current.tasks]);
+  },
+
+  addGmailFollowups(
+    persistence: TodoWriteParams,
+    proposalId: string,
+    items: readonly { id: string; title: string }[],
+  ) {
+    const tasks = items.map((item) => {
+      const input = gmailTodoInput(item);
+      // Reject normalized or truncated identities before admitting any of the selection.
+      if (!input || input.id !== `gmail_${item.id}`) {
+        throw new Error("That Gmail follow-up is no longer available.");
+      }
+      return buildTodo(input);
+    });
+    return write(persistence, "one_todo_list_gmail_follow_up", `one_todo_list:gmail:${proposalId}`, (current) => {
+      // Older clients could save a prefix. Preserve edits, completions and deletions on replay.
+      const missing = tasks.filter((task) => !current.tasks.some((row) => row.id === task.id));
+      return missing.length ? [...missing, ...current.tasks] : current.tasks;
+    });
   },
 
   trackMail(persistence: TodoWriteParams, finding: MailFollowup) {
@@ -876,6 +901,8 @@ export const TodoListPkmService = {
     params: TodoWriteParams & {
       task: TodoItem;
       status: Exclude<TodoStatus, "deleted">;
+      expectedRevision?: number;
+      isCurrent?: () => boolean;
     },
   ) {
     const updatedAt = new Date().toISOString();
@@ -884,9 +911,13 @@ export const TodoListPkmService = {
       "one_todo_list_owner_confirmed_status",
       `one_todo_list:status:${params.task.id}:${params.status}:${updatedAt}`,
       (current) => {
-        const latest =
-          current.tasks.find((task) => task.id === params.task.id) ??
-          (params.task.type === "automatic" ? params.task : null);
+        const persisted = current.tasks.find((task) => task.id === params.task.id);
+        if (params.expectedRevision !== undefined && (
+          !persisted || persisted.status === "deleted" || persisted.revision !== params.expectedRevision
+        )) {
+          throw new PkmWriteReviewConflict("This task changed. Refresh it before trying again.");
+        }
+        const latest = persisted ?? (params.task.type === "automatic" ? params.task : null);
         if (!latest || latest.status === "deleted") return current.tasks;
         const next = {
           ...latest,
@@ -902,6 +933,8 @@ export const TodoListPkmService = {
             )
           : [next, ...current.tasks];
       },
+      undefined,
+      params.isCurrent,
     );
   },
 

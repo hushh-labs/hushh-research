@@ -9,12 +9,13 @@ export type ComputerUseViewState = Readonly<{
   snapshot: ComputerUseSnapshot | null;
   pending: boolean;
   controlling: boolean;
-  verified: boolean;
+  /** null until the first observation, false after a failed request. Only true permits control. */
+  verified: boolean | null;
 }>;
 
 /** Transient view state only. The pod owns the task, control epoch and action ledger. */
 export class ComputerUseTaskController {
-  private state: ComputerUseViewState = { snapshot: null, pending: false, controlling: false, verified: false };
+  private state: ComputerUseViewState = { snapshot: null, pending: false, controlling: false, verified: null };
   private listeners = new Set<() => void>();
   private request: AbortController | null = null;
   private disposed = false;
@@ -112,6 +113,28 @@ export class ComputerUseTaskController {
   }
 
   refresh = (): Promise<void> => this.perform((signal) => this.transport.read(this.binding, signal), false, true);
+
+  /** The connected executor populates its tab cache only on a tab read. */
+  async refreshTabs(signal: AbortSignal) {
+    const { snapshot, verified } = this.state;
+    if (!snapshot || !verified || snapshot.review || snapshot.credentialEntryActive ||
+        isComputerUseTerminal(snapshot.phase) || this.disposed || signal.aborted) {
+      throw new Error("BROWSER_REQUEST_ENDED");
+    }
+    if (!this.transport.listTabs) return snapshot.tabs ?? [];
+    const tabs = await this.transport.listTabs(this.binding, signal);
+    const current = this.state.snapshot;
+    if (signal.aborted || this.disposed || !this.state.verified || !current ||
+        current.controlEpoch !== snapshot.controlEpoch || current.revision !== snapshot.revision ||
+        current.nextSequence !== snapshot.nextSequence || current.review || current.credentialEntryActive ||
+        isComputerUseTerminal(current.phase)) throw new Error("BROWSER_REQUEST_ENDED");
+    if (tabs.length > 6 || new Set(tabs.map((tab) => tab.tabId)).size !== tabs.length ||
+        (tabs.length && tabs.filter((tab) => tab.active).length !== 1)) {
+      throw new Error("BROWSER_RESPONSE_REFUSED");
+    }
+    this.publish({ ...this.state, snapshot: { ...current, tabs } });
+    return tabs;
+  }
 
   applyEvent = (snapshot: ComputerUseSnapshot): void => {
     if (this.disposed) return;
@@ -435,6 +458,14 @@ export class ComputerUseTaskController {
 
   acceptsFrame(frame: ComputerUseFrame): boolean {
     const { snapshot, verified } = this.state;
+    const isJpeg = frame.mimeType === "image/jpeg";
+    const validSignature = isJpeg
+      ? frame.png.byteLength >= 4 &&
+        frame.png[0] === 0xff &&
+        frame.png[1] === 0xd8 &&
+        frame.png[2] === 0xff
+      : frame.png.byteLength >= 8 &&
+        [137, 80, 78, 71, 13, 10, 26, 10].every((value, i) => frame.png[i] === value);
     return Boolean(snapshot && verified && !this.state.controlling && snapshot.capability === "ready"
       && !isComputerUseTerminal(snapshot.phase)
       && sameComputerUseBinding(this.binding, frame.binding)
@@ -443,8 +474,8 @@ export class ComputerUseTaskController {
       && Number.isSafeInteger(frame.width) && frame.width >= 320 && frame.width <= 1920
       && Number.isSafeInteger(frame.height) && frame.height >= 240 && frame.height <= 1080
       && (!snapshot.viewport || (frame.width === snapshot.viewport.width && frame.height === snapshot.viewport.height))
-      && frame.png.byteLength >= 8 && frame.png.byteLength <= 4 * 1024 * 1024
-      && [137, 80, 78, 71, 13, 10, 26, 10].every((value, i) => frame.png[i] === value));
+      && frame.png.byteLength <= 4 * 1024 * 1024
+      && validSignature);
   }
 
   dispose(): void {
@@ -453,6 +484,6 @@ export class ComputerUseTaskController {
     this.request = null;
     this.clearInputs();
     this.listeners.clear();
-    this.state = { snapshot: null, pending: false, controlling: false, verified: false };
+    this.state = { snapshot: null, pending: false, controlling: false, verified: null };
   }
 }

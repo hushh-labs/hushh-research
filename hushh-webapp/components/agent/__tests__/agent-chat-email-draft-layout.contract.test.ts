@@ -30,10 +30,10 @@ function renderedEmailDraft(input: {
   draft: EmailDraft; workflowId?: string; kycEnvelope?: { to: string; subject: string };
 }): ComponentProps<typeof EmailDraftCard> {
   const start = source.indexOf("  const renderEmailDraftCard = () => {");
-  const end = source.indexOf("  const latestRetryableAssistantId =", start);
+  const end = source.indexOf("\n  };", start);
   expect(start).toBeGreaterThan(-1);
   expect(end).toBeGreaterThan(start);
-  const compiled = ts.transpileModule(source.slice(start, end) + "\nreturn renderEmailDraftCard();", {
+  const compiled = ts.transpileModule(source.slice(start, end + "\n  };".length) + "\nreturn renderEmailDraftCard();", {
     fileName: "email-draft-render.tsx",
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None, jsx: ts.JsxEmit.React, jsxFactory: "element" },
   }).outputText;
@@ -59,15 +59,30 @@ function renderedEmailDraft(input: {
   return tree.children[0].props;
 }
 
+// Select the actual declarations once. Adjacent features and comment wording
+// must not change which callbacks run in the isolated history fixture.
+const historyProgram = (() => {
+  const file = ts.createSourceFile("workspace.tsx", source, ts.ScriptTarget.ES2022);
+  const workspace = file.statements.filter(ts.isFunctionDeclaration)
+    .find((fn) => fn.name?.text === "AgentChatWorkspace");
+  const names = new Set([
+    "historyListRequest", "historyActionRequest", "loadConversationList",
+    "handleRenameConversation", "handleDeleteConversation",
+  ]);
+  const statements = workspace?.body?.statements.filter(ts.isVariableStatement)
+    .filter((statement) => statement.declarationList.declarations.some(
+      (decl) => ts.isIdentifier(decl.name) && names.has(decl.name.text),
+    ));
+  if (statements?.length !== names.size) throw new Error("Workspace history declarations changed");
+  const program = statements.map((statement) => statement.getText(file)).join("\n");
+  return ts.transpileModule(program + "\nreturn { loadConversationList, handleRenameConversation, handleDeleteConversation };",
+    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
+})();
+
 // Execute the same workspace callbacks at their service ports. The native
 // workspace cannot be mounted here; no authorization logic is copied to this fixture.
 function historyCallbacks() {
   publishValidatedAuthSessionPrincipal({ firebaseUid: "history-owner", ownerId: "history-owner", accountGeneration: 0 });
-  const from = source.indexOf("  const historyListRequest =");
-  const list = source.slice(from >= 0 ? from : source.indexOf("  const loadConversationList ="), source.indexOf("  const handleSelectConversation ="));
-  const actions = source.slice(source.indexOf("  const handleRenameConversation ="), source.indexOf("  /**\n   * Reveal one card"));
-  const compiled = ts.transpileModule(list + actions + "\nreturn { loadConversationList, handleRenameConversation, handleDeleteConversation };",
-    { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   const deps = {
     useCallback: <T,>(callback: T) => callback,
     useRef: <T,>(value: T) => ({ current: value }),
@@ -83,6 +98,7 @@ function historyCallbacks() {
     clearAgentChatHistoryCache: vi.fn(),
     setConversations: vi.fn(), setIsLoadingHistory: vi.fn(), setHistoryActionPendingId: vi.fn(),
     toast: { success: vi.fn(), error: vi.fn(), promise: vi.fn() },
+    conversations: [{ id: "selected-chat", is_main_chat: false }],
     historyInteractionDisabled: false, conversationId: "selected-chat", conversationIdRef: { current: "selected-chat" },
     pinnedOneConversationIdRef: { current: null as string | null },
     pendingMainChatIdRef: { current: null as string | null },
@@ -91,7 +107,7 @@ function historyCallbacks() {
     chatMemory: { withdrawConversation: vi.fn(async () => undefined) },
     handleHistoryDrawerOpenChange: vi.fn(), handleCreateNewChat: vi.fn(),
   };
-  const callbacks = new Function(...Object.keys(deps), compiled)(...Object.values(deps)) as {
+  const callbacks = new Function(...Object.keys(deps), historyProgram)(...Object.values(deps)) as {
     loadConversationList: () => Promise<unknown>;
     handleRenameConversation: (id: string, title: string) => Promise<void>;
     handleDeleteConversation: (id: string) => Promise<void>;
@@ -128,6 +144,16 @@ describe("History caller authority", () => {
       expect(deps.setHistoryActionPendingId).not.toHaveBeenCalled();
       expect(deps.historyListOwner.current).toBeNull();
     }
+    publishValidatedAuthSessionPrincipal(null);
+  });
+
+  it("refuses unresolved and pinned targets before any local deletion effect", async () => {
+    const { callbacks, deps } = historyCallbacks();
+    await expect(callbacks.handleDeleteConversation("missing")).rejects.toThrow("CHAT_IDENTITY_PROTECTED");
+    deps.pinnedOneConversationIdRef.current = "selected-chat";
+    await expect(callbacks.handleDeleteConversation("selected-chat")).rejects.toThrow("CHAT_IDENTITY_PROTECTED");
+    expect(deps.deleteAgentChatConversation).not.toHaveBeenCalled();
+    expect(deps.chatMemory.withdrawConversation).not.toHaveBeenCalled();
     publishValidatedAuthSessionPrincipal(null);
   });
 
@@ -238,8 +264,7 @@ describe("Initial history warm return", () => {
         setConversations: vi.fn(), setMessages: vi.fn(), updateConversationId: vi.fn(),
         setHistoryReadyForSlot: vi.fn(), setIsLoadingHistory: vi.fn(), setSlotHistoryFailed: vi.fn(),
         restorePendingMcpReviews: vi.fn(async () => undefined),
-        isPinnedOneStreamConversation: (item: { title?: string }) =>
-          String(item.title ?? "").trim().toLowerCase() === "one",
+        isPinnedOneStreamConversation: (item: { is_main_chat?: boolean }) => item.is_main_chat === true,
         pendingMainChatIdRef: { current: null },
         setPendingMainChatId: vi.fn(),
         isOneStreamDraftRef: { current: true },

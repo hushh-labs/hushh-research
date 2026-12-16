@@ -1001,9 +1001,38 @@ jobs:
         if: steps.scope.outputs.deploy_backend == 'true' && (env.DEV_TARGET == 'shared-dev' || env.DEV_TARGET == '')
         shell: bash
         env:
-          HUSSH_EXPECTED_POD_TAG: dev-${{ steps.resolve-sha.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          BUILD_POD_IMAGE: ${{ inputs.build_pod_image && 'true' || 'false' }}
+          POD_SOURCE: ${{ steps.resolve-sha.outputs.sha }}
+          HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED: ${{ vars.HUSHH_SCHEDULE_RUN_NOTIFICATIONS_ENABLED || 'false' }}
         run: |
           set -euo pipefail
+          if [[ "$BUILD_POD_IMAGE" == true ]]; then
+            # Cloud Build archives the executable image, including reviewed image reuse.
+            # The sandbox mirror preserves that digest even when no new tag was created.
+            source_sha="$POD_SOURCE"
+            if [[ -f deploy/pod-release-reuse.json ]]; then
+              source_sha="$(jq -er '.sourceRevision' deploy/pod-release-reuse.json)"
+            fi
+            [[ "$source_sha" =~ ^[a-f0-9]{40}$ ]] || exit 1
+            release="gs://${GCP_PROJECT_ID}_cloudbuild/pod-releases/$source_sha/$GITHUB_RUN_ID/release.json"
+            image="$(gcloud storage cat "$release" | jq -er --arg sha "$source_sha" --arg run "$GITHUB_RUN_ID" '
+              select(.sourceRevision == $sha and .publisher.environment == "dev" and .publisher.runId == $run)
+              | .image')"
+            [[ "$image" =~ ^gcr\.io/hushh-pda-dev/consent-protocol-pod@(sha256:[a-f0-9]{64})$ ]] || {
+              echo "Expected the Dev Pod digest from this deployment." >&2
+              exit 1
+            }
+            image="us-central1-docker.pkg.dev/$GCP_PROJECT_ID/one-pod-release/consent-protocol-pod@${BASH_REMATCH[1]}"
+          else
+            # App-only releases must not install an independently prepared Pod.
+            region=(--project="$GCP_PROJECT_ID" --region="$GCP_REGION")
+            revision="$(gcloud run services describe sandbox-edge-gateway "${region[@]}" --format='json(status.traffic)' |
+              jq -er '[.status.traffic[] | select(.percent == 100) | .revisionName] | select(length == 1) | .[0]')"
+            [[ "$revision" =~ ^sandbox-edge-gateway-[a-z0-9-]+$ ]] || exit 1
+            image="$(gcloud run revisions describe "$revision" "${region[@]}" --format='value(status.imageDigest)')"
+          fi
+          [[ "$image" =~ ^us-central1-docker\.pkg\.dev/hushh-pda-dev/one-pod-release/consent-protocol-pod@sha256:[a-f0-9]{64}$ ]] || exit 1
+          export HUSSH_SANDBOX_EDGE_IMAGE="$image"
           bash scripts/deploy/reconcile-sandbox-cluster.sh
 
       - name: Capture managed provider readiness receipt
@@ -1937,6 +1966,24 @@ jobs:
             --cloudsql-instance "${{ env.DEV_CLOUDSQL_INSTANCE }}" --db-name "${DEV_DB_NAME}" \
             --fence-required true --evidence-prefix /tmp/dev-account-deletion
           echo "activated=true" >> "$GITHUB_OUTPUT"
+
+      - name: Reconcile account deletion fence after non-activated v201 settlement
+        id: reconcile-account-deletion-fence
+        if: always() && env.DEV_TARGET == 'shared-dev' && steps.scope.outputs.deploy_backend == 'true' && steps.activate-account-deletion.outcome != 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 deploy/account-deletion/activate_release.py \
+            --reconcile-stranded-fence \
+            --project "${{ env.GCP_PROJECT_ID }}" --region "${{ env.GCP_REGION }}" \
+            --backend-service "${{ env.BACKEND_SERVICE }}" \
+            --backend-url https://consent-protocol-621416509462.us-central1.run.app \
+            --oidc-audience https://consent-protocol-621416509462.us-central1.run.app \
+            --scheduler-job account-deletion-cleanup-dev --scheduler-service-account account-deletion-cleanup \
+            --expected-sha "${{ steps.resolve-sha.outputs.sha }}" --expected-run-id "${{ github.run_id }}" \
+            --cloudsql-instance "${{ env.DEV_CLOUDSQL_INSTANCE }}" --db-name "${DEV_DB_NAME}" \
+            --fence-required true --evidence-prefix /tmp/dev-account-deletion-reconcile
 
       - name: Write dev release status artifact
         if: always()

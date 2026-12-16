@@ -18,7 +18,6 @@ import { ROUTES } from "@/lib/navigation/routes";
 import {
   buildProfileGmailReturnPath,
   isRecoverableGmailOAuthReplayError,
-  sanitizeGmailUserMessage,
   stashProfileGmailReturnStatus,
 } from "@/lib/profile/mail-flow";
 import {
@@ -55,16 +54,12 @@ const GMAIL_OAUTH_RECONCILIATION_DELAY_MS = 2_000;
 
 class GmailOAuthCompletionPendingError extends Error {
   constructor() {
-    super("Mail connection is still being saved.");
+    super("Gmail verification is pending.");
   }
 }
 
-function resolveErrorMessage(error: unknown): string {
-  if (error instanceof Error && error.message.trim()) {
-    return error.message;
-  }
-  return "Mail connection could not be completed.";
-}
+const GMAIL_RETURN_FAILED = "We couldn’t verify Gmail access. Try signing in again.";
+const GMAIL_CANCELLED = "Gmail sign-in was cancelled. Try again when you’re ready.";
 
 async function completeGmailOAuth(params: {
   idToken: string;
@@ -198,7 +193,6 @@ export default function ProfileGmailOAuthReturnPageClient({
   initialCode,
   initialState,
   initialError,
-  initialErrorDescription,
 }: {
   initialCode: string;
   initialState: string;
@@ -230,14 +224,13 @@ export default function ProfileGmailOAuthReturnPageClient({
     if (loading || startedRef.current) return;
     startedRef.current = true;
 
-    const liveError = String(searchParams.get("error") || "").trim();
-    const liveErrorDescription = String(
-      searchParams.get("error_description") || "",
-    ).trim();
+    const liveError = searchParams.get("error");
     const liveCode = String(searchParams.get("code") || "").trim();
     const liveState = String(searchParams.get("state") || "").trim();
 
-    const oauthError = liveError || initialError;
+    const oauthError = liveError == null ? initialError.trim() : liveError.trim() || "provider_error";
+    const state = liveState || initialState;
+    const code = liveCode || initialCode;
     const onboardingIntent = readOnboardingConnectorIntent();
     setReturnToSetup(Boolean(onboardingIntent));
     // A connection started from the KYC screen comes back to it. Mail and setup
@@ -298,31 +291,23 @@ export default function ProfileGmailOAuthReturnPageClient({
       return;
     }
 
+    // Calendar can request Gmail read or send access for an invitation.
+    // Presentation identifies the originating surface, never a Calendar grant.
     if (popupAttempt) setCalendarOwner(popupAttempt.presentation === "calendar" ? userId : null);
 
     if (oauthError) {
-      const oauthErrorDescription =
-        liveErrorDescription || initialErrorDescription;
+      if (state.startsWith("byoc.")) {
+        router.replace(ROUTES.ONE_SETUP_CLOUD);
+        return;
+      }
+      const cancelled = oauthError.toLowerCase() === "access_denied";
+      const outcome = cancelled ? "cancelled" : "failed";
+      const message = cancelled ? GMAIL_CANCELLED : GMAIL_RETURN_FAILED;
       GmailReceiptsService.recordConsentFailure({
-        code:
-          oauthError.toLowerCase() === "access_denied"
-            ? "USER_CANCELLED"
-            : oauthError,
+        code: cancelled ? "USER_CANCELLED" : "PROVIDER_ERROR",
       }, userId);
       setStage("error");
-      setError(
-        oauthErrorDescription ||
-          oauthError ||
-          "Google OAuth authorization was denied.",
-      );
-      const outcome =
-        oauthError.toLowerCase() === "access_denied" ? "cancelled" : "failed";
-      const message = sanitizeGmailUserMessage(
-        oauthErrorDescription || oauthError,
-        {
-          fallback: "Mail connection could not be completed.",
-        },
-      );
+      setError(message);
       if (popupAttempt) {
         // Settle the opener immediately so it resumes gracefully without
         // blocking behind optional onboarding database writes.
@@ -333,8 +318,6 @@ export default function ProfileGmailOAuthReturnPageClient({
       return;
     }
 
-    const code = liveCode || initialCode;
-    const state = liveState || initialState;
     // The one-click cloud setup borrows this ALREADY-REGISTERED return door
     // (OAuth clients cannot be edited by API, and this is the URI the client
     // provably accepts for this origin). The byoc state prefix keeps the two
@@ -366,7 +349,7 @@ export default function ProfileGmailOAuthReturnPageClient({
             ? "This is taking longer than expected, and your cloud may still be " +
               "finishing in the background. Wait a moment, then press Continue " +
               "again; if it already finished, the setup list will show it."
-            : raw || "We could not finish setting up your cloud. Try again.";
+            : "We could not finish setting up your cloud. Try again.";
           router.replace(
             `/one/setup/cloud?authorize_error=${encodeURIComponent(reason)}`,
           );
@@ -378,13 +361,11 @@ export default function ProfileGmailOAuthReturnPageClient({
         code: "MALFORMED_CALLBACK",
       }, userId);
       setStage("error");
-      setError(
-        "Missing OAuth code or state. Start Connect Mail again from Mail.",
-      );
+      setError(GMAIL_RETURN_FAILED);
       if (popupAttempt) {
         settlePopupOpener({
           outcome: "failed",
-          message: "Mail connection could not be completed.",
+          message: GMAIL_RETURN_FAILED,
         });
         return;
       }
@@ -399,7 +380,12 @@ export default function ProfileGmailOAuthReturnPageClient({
       Awaited<ReturnType<typeof GmailReceiptsService.getStatus>>
     > =>
       Boolean(
-        status?.connected &&
+        status?.configured === true &&
+        status.connected === true &&
+        status.status === "connected" &&
+        status.revoked === false &&
+        status.needs_reauth !== true &&
+        (!status.connection_state || status.connection_state === "connected") &&
         (requestedPurpose !== "send" || status.send_permission_granted === true),
       );
     const completesInBackground = !popupAttempt;
@@ -472,11 +458,7 @@ export default function ProfileGmailOAuthReturnPageClient({
           state,
         });
         if (!statusSatisfiesPurpose(status)) {
-          throw new Error(
-            requestedPurpose === "send"
-              ? "Mail authorization did not grant sending permission."
-              : "Mail authorization did not create an active connection.",
-          );
+          throw new Error(GMAIL_RETURN_FAILED);
         }
         recordCompletionOutcome("success");
         primeConnectorStatus({
@@ -553,25 +535,19 @@ export default function ProfileGmailOAuthReturnPageClient({
           }
         }
         recordCompletionOutcome("error");
+        const message = completeError instanceof GmailOAuthCompletionPendingError
+          ? "Gmail verification is taking longer than expected. Check Gmail before trying again."
+          : requestedPurpose === "send"
+            ? "We couldn’t verify permission to send with Gmail. Try signing in again."
+            : GMAIL_RETURN_FAILED;
         if (completesInBackground) {
-          failGmailOAuthCompletion(
-            userId,
-            sanitizeGmailUserMessage(completeError, {
-              fallback:
-                "Mail connection could not be completed. Try again from Mail.",
-            }),
-          );
+          failGmailOAuthCompletion(userId, message);
           return;
         }
         setStage("error");
-        setError(resolveErrorMessage(completeError));
+        setError(message);
         if (popupAttempt) {
-          settlePopupOpener({
-            outcome: "failed",
-            message: sanitizeGmailUserMessage(completeError, {
-              fallback: "Mail connection could not be completed.",
-            }),
-          });
+          settlePopupOpener({ outcome: "failed", message });
           return;
         }
         const durableJourney = await PreVaultUserStateService.bootstrapState(
@@ -596,7 +572,6 @@ export default function ProfileGmailOAuthReturnPageClient({
   }, [
     initialCode,
     initialError,
-    initialErrorDescription,
     initialState,
     loading,
     router,
@@ -633,9 +608,11 @@ export default function ProfileGmailOAuthReturnPageClient({
             label={
               isCloudReturn
                 ? "Setting up your cloud. This can take a few minutes…"
-                : stage === "redirecting"
-                  ? "Opening Gmail…"
-                  : "Connecting your Gmail…"
+                : calendar
+                  ? "Checking Gmail access for Google Calendar…"
+                  : stage === "redirecting"
+                    ? "Opening Gmail…"
+                    : "Connecting Gmail…"
             }
           />
         </AppPageContentRegion>
@@ -661,7 +638,7 @@ export default function ProfileGmailOAuthReturnPageClient({
       <AppPageContentRegion className="flex min-h-[60vh] items-center justify-center">
         <div className="w-full max-w-md rounded-2xl border border-border/60 bg-card/80 p-5 text-center shadow-sm">
           <h1 className={calendar ? `${calendarType.setup} text-foreground` : "text-lg font-semibold text-foreground"}>
-            Mail connection needs attention
+            {calendar ? "Gmail sign-in for Google Calendar" : "Gmail connection needs attention"}
           </h1>
           <p className={`mt-2 text-muted-foreground ${calendar ? calendarType.support : "text-sm"}`}>{error}</p>
           <Button
@@ -672,12 +649,12 @@ export default function ProfileGmailOAuthReturnPageClient({
                   ? ROUTES.ONE_SETUP
                   : returnToKyc
                     ? ROUTES.ONE_KYC
-                    : buildProfileGmailReturnPath(),
+                    : calendar ? ROUTES.CALENDAR : buildProfileGmailReturnPath(),
               );
             }}
             className="mt-4 w-full"
           >
-            {returnToSetup ? "Back to setup" : returnToKyc ? "Back to KYC" : "Back to Mail"}
+            {returnToSetup ? "Back to setup" : returnToKyc ? "Back to KYC" : calendar ? "Back to Google Calendar" : "Back to Gmail"}
           </Button>
         </div>
       </AppPageContentRegion>

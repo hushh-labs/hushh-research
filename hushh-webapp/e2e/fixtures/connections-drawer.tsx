@@ -220,14 +220,14 @@ function Fixture() {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const transcriptRef = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
-  const [historyRows, setHistoryRows] = useState<AgentChatConversation[]>([{ id: "public-layout-chat", title: "A weekend idea", status: "active", message_count: 0,
+  const [historyRows, setHistoryRows] = useState<AgentChatConversation[]>([{ id: "public-layout-chat", is_main_chat: false, title: "A weekend idea", status: "active", message_count: 0,
     created_at: null, updated_at: null, last_message_at: (Date.now() - 5 * 60_000) / 1000 }]);
   const historySelections = useRef<string[]>([]);
   const newChatRequests = useRef(0);
   Object.assign(window, {
     __seedChatHistory: (title = "Weekly planning") => setHistoryRows([
-      { id: "history-one", title, status: "active", message_count: 2, updated_at: new Date().toISOString() },
-      { id: "history-two", title: "Draft email", status: "active", message_count: 1, updated_at: new Date().toISOString() },
+      { id: "history-one", is_main_chat: false, title, status: "active", message_count: 2, updated_at: new Date().toISOString() },
+      { id: "history-two", is_main_chat: false, title: "Draft email", status: "active", message_count: 1, updated_at: new Date().toISOString() },
     ]),
     __chatHistorySelections: historySelections.current,
     __newChatRequests: () => newChatRequests.current,
@@ -241,7 +241,8 @@ function Fixture() {
   const [oneProfileOpen, setOneProfileOpen] = useState(false);
   const [onePresenceWork, setOnePresenceWork] = useState(() => ({
     working: new URLSearchParams(window.location.search).get("initial-presence") === "working",
-    drafting: false, answering: false, thinking: false,
+    drafting: false, answering: false, thinking: false, done: false, waiting: false,
+    connecting: new URLSearchParams(window.location.search).get("initial-presence") === "connecting",
   }));
   Object.assign(window, { __setOnePresenceWork: setOnePresenceWork });
   const onePresenceState = resolveOnePresenceState(onePresenceWork);

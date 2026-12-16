@@ -90,6 +90,52 @@ const FIELD_LABELS: Record<string, string> = {
   visitedAt: "Visited", ratedAt: "Rated", rating: "Rating", note: "Note",
 };
 
+// Internal bookkeeping keys that may live under location PKM envelopes (e.g.
+// source_receipts -> home -> revision) and must never surface as user rows.
+const LOCATION_INTERNAL_KEYS = new Set([
+  "source_receipts",
+  "sourceReceipts",
+  "revision",
+]);
+
+const ISO_TIMESTAMP_PATTERN =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
+
+function formatLocationMemoryValue(value: unknown, path: PkmPathSegment[]): string {
+  const leafKey = String(path[path.length - 1] ?? "");
+  if (
+    typeof value === "number" &&
+    Number.isFinite(value) &&
+    (leafKey === "latitude" || leafKey === "longitude")
+  ) {
+    // Keep clean integers (e.g. 10) unchanged; trim noisy 14-digit GPS floats to 5 decimals (~1.1 m).
+    if (Number.isInteger(value)) return String(value);
+    const decimalPart = String(value).split(".")[1] ?? "";
+    return decimalPart.length > 5 ? value.toFixed(5) : String(value);
+  }
+  if (
+    typeof value === "string" &&
+    ISO_TIMESTAMP_PATTERN.test(value.trim()) &&
+    (leafKey === "savedAt" || leafKey === "visitedAt" || leafKey === "ratedAt" || leafKey.endsWith("At"))
+  ) {
+    const parsed = new Date(value);
+    if (!Number.isNaN(parsed.getTime())) {
+      return new Intl.DateTimeFormat(undefined, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        hour: "numeric",
+        minute: "2-digit",
+      }).format(parsed);
+    }
+  }
+  return String(value);
+}
+
+function shouldSkipLocationMemoryKey(key: string): boolean {
+  return shouldSkipPkmMemoryKey(key) || LOCATION_INTERNAL_KEYS.has(key);
+}
+
 /** A read projection only: it never rewrites or normalizes the stored domain. */
 export function buildLocationMemoryPresentation(params: {
   data: Record<string, unknown> | null;
@@ -114,8 +160,9 @@ export function buildLocationMemoryPresentation(params: {
       card,
       label: labels.join(" · ") || "Detail",
       // Cards keep their canonical path/fingerprint/policy. The read surface
-      // uses the full authorized scalar instead of the 180-character preview.
-      value: String(value),
+      // uses the full authorized scalar instead of the 180-character preview,
+      // formatting raw ISO timestamps and overly noisy GPS floats for humans.
+      value: formatLocationMemoryValue(value, path),
       selector: navigable ? opaqueKey(JSON.stringify(identity)) : null,
     });
   };
@@ -155,7 +202,7 @@ export function buildLocationMemoryPresentation(params: {
     if (!record(value)) return;
     for (const [key, child] of Object.entries(value)) {
       if (remaining <= 0) { incomplete = true; break; }
-      if (shouldSkipPkmMemoryKey(key)) continue;
+      if (shouldSkipLocationMemoryKey(key)) continue;
       const label = FIELD_LABELS[key] || (looksLikeOpaqueId(key) ? "Saved item" : humanizeMemorySegment(key));
       walk(section, child, [...path, key], [...identity, key], [...labels, label], depth + 1, navigable);
     }
@@ -183,7 +230,7 @@ export function buildLocationMemoryPresentation(params: {
       const represented: [string, unknown][] = [];
       for (const [key, value] of Object.entries(item)) {
         if (remaining <= 0) { incomplete = true; break; }
-        if (shouldSkipPkmMemoryKey(key)) continue;
+        if (shouldSkipLocationMemoryKey(key)) continue;
         // The composed address is the primary address. An identical street
         // copy and category label need no duplicate rows, but unique parts and
         // unfamiliar future fields remain readable.
@@ -208,7 +255,7 @@ export function buildLocationMemoryPresentation(params: {
       if (section.fields.length > 0) sections.push(section);
     }
     // Preserve extra sibling content on an evolved or legacy envelope.
-    const extra = Object.fromEntries(Object.entries(envelope).filter(([key]) => key !== listKey && !shouldSkipPkmMemoryKey(key)));
+    const extra = Object.fromEntries(Object.entries(envelope).filter(([key]) => key !== listKey && !shouldSkipLocationMemoryKey(key)));
     const section: LocationMemorySection = { key: `${branch}-other`, title: humanizeMemorySegment(branch), kind: "memory", fields: [] };
     walk(section, extra, [branch], [branch], []);
     if (section.fields.length > 0) sections.push(section);
@@ -219,7 +266,7 @@ export function buildLocationMemoryPresentation(params: {
   const visits = collection("visit_notes", "visits", "visit", "placeId");
   for (const [key, value] of Object.entries(data)) {
     if (remaining <= 0) { incomplete = true; break; }
-    if (shouldSkipPkmMemoryKey(key) || (key === "saved_places" && savedPlaces) || (key === "visit_notes" && visits)) continue;
+    if (shouldSkipLocationMemoryKey(key) || (key === "saved_places" && savedPlaces) || (key === "visit_notes" && visits)) continue;
     const section: LocationMemorySection = { key, title: key === "agent_memory" ? "Location details" : humanizeMemorySegment(key), kind: "memory", fields: [] };
     walk(section, value, [key], [key], typeof value === "object" ? [] : [section.title]);
     if (section.fields.length > 0) sections.push(section);

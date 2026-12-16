@@ -193,6 +193,26 @@ describe("AskForLocationFlow", () => {
     await waitFor(() => expect(harness.toast.success).toHaveBeenCalledWith("Location Request sent"));
   });
 
+  it("shows an immediate approval without offering to withdraw the request", async () => {
+    harness.getState.mockResolvedValue(stateWith([PRIYA]));
+    harness.requestAccess.mockResolvedValue({
+      id: "req-1",
+      ownerUserId: "u2",
+      requesterUserId: "me",
+      status: "approved",
+    });
+    render(<AskForLocationFlow personId="u2" />);
+    fireEvent.click(await screen.findByTestId("ask-send"));
+
+    expect(await screen.findByTestId("ask-approved")).toHaveTextContent(
+      "Priya Sharma approved your location request.",
+    );
+    expect(screen.getByRole("link", { name: "Open the map" })).toHaveAttribute(
+      "href", "/one/location/map",
+    );
+    expect(screen.queryByRole("button", { name: "Withdraw request" })).toBeNull();
+  });
+
   it("shows an existing pending request instead of a second Ask button", async () => {
     harness.getState.mockResolvedValue(
       stateWith(

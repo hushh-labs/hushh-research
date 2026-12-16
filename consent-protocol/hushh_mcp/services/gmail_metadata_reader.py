@@ -27,8 +27,13 @@ from weakref import WeakKeyDictionary
 import httpx
 from opentelemetry.instrumentation.utils import suppress_instrumentation
 
+from hushh_mcp.services.email_authentication_results import (
+    GMAIL_TRUSTED_AUTHSERV_IDS,
+    GMAIL_TRUSTED_RECEIVER_SUFFIXES,
+)
 from hushh_mcp.services.gmail_message_text import (
     MessageTextError,
+    _safe_mail_link,
     attachment_filenames,
     cap_utf8,
     message_text,
@@ -49,6 +54,7 @@ from hushh_mcp.services.gmail_semantic_ranker import (
 
 _BASE = "https://gmail.googleapis.com/gmail/v1/users/me"
 _ID = re.compile(r"[A-Za-z0-9_-]{1,200}\Z")
+_PLAIN_URL_RE = re.compile(r"https?://[^\s<>()\[\]\"']+")
 _SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
 _FIELDS = "id,threadId,internalDate,labelIds,payload/headers"
 _SNIPPET_FIELDS = "id,threadId,internalDate,labelIds,snippet,sizeEstimate,payload/headers"
@@ -236,6 +242,26 @@ def _label(value: Any, maximum: int) -> tuple[str, bool]:
     cleaned = " ".join(raw.split())
     encoded = cleaned.encode("utf-8")
     return encoded[:maximum].decode("utf-8", errors="ignore"), len(encoded) > maximum
+
+
+def _merge_plain_body_links(
+    body_text: str, existing: list[dict[str, str]], *, max_links: int = 8
+) -> list[dict[str, str]]:
+    """Preserve clickable plain-text HTTP(S) URLs alongside extracted HTML links."""
+    merged = list(existing[:max_links])
+    seen = {str(entry.get("url") or "") for entry in merged if isinstance(entry, dict)}
+    if len(merged) >= max_links or not body_text:
+        return merged
+    for match in _PLAIN_URL_RE.finditer(body_text):
+        raw = match.group(0).rstrip(".,;:!?")
+        safe = _safe_mail_link(raw)
+        if not safe or safe in seen:
+            continue
+        seen.add(safe)
+        merged.append({"text": safe[:120], "url": safe})
+        if len(merged) >= max_links:
+            break
+    return merged
 
 
 def _arguments(operation: str, arguments: dict[str, Any]) -> tuple[int, str, str, tuple[str, ...]]:
@@ -817,7 +843,7 @@ class GmailMetadataReader:
                     full_params = {"format": "full", "fields": _FULL_FIELDS}
                     body_sem = asyncio.Semaphore(8)
 
-                    async def fetch_body(idx: int) -> tuple[int, str | None]:
+                    async def fetch_body(idx: int) -> tuple[int, str | None, list[dict[str, str]]]:
                         mid = loaded_msg_ids[idx]
                         async with body_sem:
                             try:
@@ -830,20 +856,27 @@ class GmailMetadataReader:
                                     max_attempts=3,
                                 )
                                 if full_payload.get("id") != mid:
-                                    return idx, None
+                                    return idx, None, []
                                 _validate_message(full_payload, max_headers=400)
-                                text = message_text(full_payload["payload"])
+                                links: list[dict[str, str]] = []
+                                if self._expose_message_links:
+                                    text, links = message_text_with_links(full_payload["payload"])
+                                    links = _merge_plain_body_links(text, links)
+                                else:
+                                    text = message_text(full_payload["payload"])
                                 capped, _ = cap_utf8(text, 6000)
-                                return idx, capped
+                                return idx, capped, links
                             except (GmailMetadataError, MessageTextError):
-                                return idx, None
+                                return idx, None, []
 
                     await self.require_current()
                     body_results = await asyncio.gather(*(fetch_body(i) for i in hydrate_indices))
                     await self.require_current()
-                    for idx, text in body_results:
+                    for idx, text, links in body_results:
                         if text:
                             loaded_items[idx]["body"] = text
+                            if links:
+                                loaded_items[idx]["extracted_links"] = links
                             bodies_hydrated += 1
 
             # Offer up to top 25 scanned message IDs so follow-up "read #2" / "forward #3" works
@@ -896,7 +929,11 @@ class GmailMetadataReader:
                 raise GmailMetadataError("invalid_response")
             details = _extract_attachment_details(msg_payload.get("payload"))
             if not details:
-                return {"status": "no_attachments", "attachments": []}
+                return {
+                    "status": "no_attachments",
+                    "attachments": [],
+                    "message": "This email has no file attachments.",
+                }
 
             wanted_name = str(filename or "").strip().casefold()
             target: dict[str, Any] | None = None
@@ -916,6 +953,10 @@ class GmailMetadataReader:
                 return {
                     "status": "attachment_not_found",
                     "attachments": _public_attachment_details(details),
+                    "message": (
+                        "That attachment was not found on this email. "
+                        "Choose one of the listed attachments."
+                    ),
                 }
 
             att_id = str(target["attachment_id"])
@@ -1594,7 +1635,10 @@ class GmailMetadataReader:
         # One page, bounded concurrent reads in listing order. No best-effort
         # exception swallowing: an unavailable inbox is not an empty inbox.
         await self.require_current()
-        payloads = await in_listing_order(ids, fetch)
+        fetch_concurrency = (
+            _HYBRID_FETCH_CONCURRENCY if operation == "list_needs_reply" else _FETCH_CONCURRENCY
+        )
+        payloads = await in_listing_order(ids, fetch, concurrency=fetch_concurrency)
         await self.require_current()
         # "Last N" asked for exactly N newest messages, and a body read asked for
         # the newest matches, so older mail beyond the page is not an omission.
@@ -1987,6 +2031,10 @@ class GmailMetadataReader:
                     base["attachments"] = full_item["attachments"]
                 if full_item.get("attachment_details"):
                     base["attachment_details"] = full_item["attachment_details"]
+                if full_item.get("extracted_links"):
+                    base["extracted_links"] = full_item["extracted_links"]
+                if full_item.get("gmail_web_link") and not base.get("gmail_web_link"):
+                    base["gmail_web_link"] = full_item["gmail_web_link"]
 
             subject, cut_subject = _label(base["subject"], 320)
             sender, cut_sender = _label(base["sender"], 160)
@@ -2013,6 +2061,16 @@ class GmailMetadataReader:
                 projected["attachments"] = base["attachments"]
             if base.get("attachment_details"):
                 projected["attachment_details"] = base["attachment_details"]
+            if self._expose_message_links:
+                for key in (
+                    "gmail_web_link",
+                    "extracted_links",
+                    "rfc822_message_id",
+                    "in_reply_to",
+                    "references",
+                ):
+                    if key in base:
+                        projected[key] = base[key]
             if dedup_fused[idx]["thread_hits"] > 1:
                 projected["thread_hits"] = dedup_fused[idx]["thread_hits"]
             items.append(projected)
@@ -2201,6 +2259,16 @@ class GmailMetadataReader:
                 projected["headers_metadata"] = raw_item["headers_metadata"]
             if raw_item.get("auth_security"):
                 projected["auth_security"] = raw_item["auth_security"]
+            if self._expose_message_links:
+                for key in (
+                    "gmail_web_link",
+                    "extracted_links",
+                    "rfc822_message_id",
+                    "in_reply_to",
+                    "references",
+                ):
+                    if key in raw_item:
+                        projected[key] = raw_item[key]
             tid = str(msg.get("threadId") or "")
             if tid:
                 projected["thread_ref"] = thread_refs.setdefault(
@@ -2261,14 +2329,19 @@ class GmailMetadataReader:
         return result
 
     def _gmail_web_link(self, thread_id: Any) -> str | None:
-        account = self._account_email
         if (
             not self._expose_message_links
-            or not isinstance(account, str)
-            or len(account) > 320
-            or not re.fullmatch(r"[^\s@<>,]+@[^\s@<>,]+", account)
             or not isinstance(thread_id, str)
             or not _ID.fullmatch(thread_id)
+        ):
+            return None
+        account = self._account_email
+        if account is None or (isinstance(account, str) and not account.strip()):
+            return f"https://mail.google.com/mail/u/0/#all/{thread_id}"
+        if (
+            not isinstance(account, str)
+            or len(account) > 320
+            or not re.fullmatch(r"[^\s@<>,]+@[^\s@<>,]+", account)
         ):
             return None
         return f"https://mail.google.com/mail/u/{quote(account, safe='')}/#all/{thread_id}"
@@ -2323,6 +2396,7 @@ class GmailMetadataReader:
             try:
                 if self._expose_message_links:
                     item["body"], links = message_text_with_links(payload["payload"])
+                    links = _merge_plain_body_links(item["body"], links)
                     if links:
                         item["extracted_links"] = links
                 else:
@@ -2357,6 +2431,10 @@ class GmailMetadataReader:
                 "size_bytes": payload.get("sizeEstimate"),
             }
             item["auth_security"] = parse_auth_and_security_headers(
-                headers, received_headers=received_hops
+                headers,
+                received_headers=received_hops,
+                raw_headers=raw_hdr_list,
+                trusted_authserv_ids=GMAIL_TRUSTED_AUTHSERV_IDS,
+                trusted_receiver_suffixes=GMAIL_TRUSTED_RECEIVER_SUFFIXES,
             )
         return item

@@ -14,6 +14,7 @@ from api.middleware import (
 from api.middlewares.observability import get_request_id
 from api.middlewares.rate_limit import limiter
 from api.routes.one.calendar import _http
+from api.routes.one.calendar_booking_links import router as booking_router
 from api.routes.one.calendar_workspace_models import (
     CalendarAttendanceConfirm,
     CalendarAttendanceReview,
@@ -26,6 +27,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarHoldRelease,
     CalendarHolds,
     CalendarInsightsDay,
+    CalendarInvitationDayView,
     CalendarInvitationDecision,
     CalendarInvitationsWindow,
     CalendarMeetingDownload,
@@ -64,6 +66,7 @@ from hushh_mcp.services.owner_placement_guard import (
 )
 
 router = APIRouter(prefix="/api/one/calendar", tags=["One Calendar Workspace"])
+router.include_router(booking_router)
 
 
 # Schedule reads require Firebase identity and the owner's Google Calendar grant.
@@ -269,6 +272,27 @@ async def invitation_decision(
     try:
         response.headers["Cache-Control"] = "private, no-store"
         return await _selected_schedule(payload.account_id).invitation_decision(
+            user_id=firebase_uid, **payload.model_dump(exclude={"account_id"})
+        )
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/invitations/day-view")
+async def invitation_day_view(
+    payload: CalendarInvitationDayView,
+    response: Response,
+    firebase_uid: str = Depends(hub_content_firebase_read_only),
+):
+    """One local day for proposing a new time: the owner's busy time and the other people's.
+
+    Read only and free/busy only: it carries no title, body or place of anyone's calendar. A person
+    whose calendar cannot be read is ``unknown`` with a reason, never free, and never blocks the
+    day; an account of the owner that could not be read is named. It starts no reply.
+    """
+    try:
+        response.headers["Cache-Control"] = "private, no-store"
+        return await _selected_schedule(payload.account_id).invitation_day_view(
             user_id=firebase_uid, **payload.model_dump(exclude={"account_id"})
         )
     except Exception as exc:

@@ -114,6 +114,10 @@ export function useNativeConnectors(model: ConnectorsPanelPresentation | undefin
   if (model?.selectedConnector && detail) {
     let detailRows: NativeDrawerRow[] = [];
     if (detail.kind === "private-google" || detail.kind === "private-stripe") detailRows = [read("private-status", detail.status), ...text("private-purpose", detail.purpose),
+      ...pageRows("google-accounts", detail.accounts ?? [], account => [
+        read(`google-account:${account.key}`, account.email, account.status),
+        ...action(`google-account-action:${account.key}`, account.primaryAction),
+      ]),
       ...(detail.permissions ?? []).map(permission => read(`calendar-permission:${permission.id}`, permission.label, permission.status)),
       ...detail.notes.flatMap((note, index) => text(`private-note-${index}`, note)),
       ...(detail.background ? [read("private-background-state", "Background preparation", detail.background.description),
@@ -254,9 +258,11 @@ export function useNativeConnectors(model: ConnectorsPanelPresentation | undefin
     pages.push({ id: "connector-custom-detail", title: title(item?.displayName ?? "Custom connector"), sections: [{ id: "custom-detail-content", rows: content }] });
   }
   const confirmation = model?.confirmation;
+  // Two reviews can display identical text. Only the current review owns these choices.
+  const choiceKey = (action: string) => confirmation?.reviewId ? `${action}:${confirmation.reviewId}` : action;
   if (confirmation) pages.push({ id: "connector-confirm", title: title(confirmation.title), sections: [{ id: "connector-confirm-content", rows: [
-    ...text("confirmation-description", confirmation.description), bind("confirm-cancel", "Cancel", confirmation.cancel, { enabled: !confirmation.busy }),
-    bind("confirm-submit", confirmation.action, confirmation.confirm, { enabled: !confirmation.busy, destructive: true }),
+    ...text("confirmation-description", confirmation.description), bind(choiceKey("confirm-cancel"), "Cancel", confirmation.cancel, { enabled: !confirmation.busy }),
+    bind(choiceKey("confirm-submit"), confirmation.action, confirmation.confirm, { enabled: !confirmation.busy, destructive: true }),
   ] }] });
   if (custom?.removing || custom?.removingInvalid) pages.push({ id: "connector-custom-confirm", title: title(custom.removing ? `Remove ${custom.removing.displayName}?` : "Remove invalid connector?"), sections: [{ id: "custom-confirm-content", rows: [
     ...text("custom-confirm-copy", "This removes its saved settings from your vault. It does not revoke access at the provider or undo completed actions."),

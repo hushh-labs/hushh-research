@@ -910,6 +910,12 @@ export type BackgroundShareGrant = {
   grantId: string;
   recipientKeyId: string;
   recipientPublicKeyJwk: JsonWebKey;
+  expiresAtMs?: number;
+  precision?: "precise" | "approximate" | "city";
+  publicationContext?:
+    | "private_background"
+    | "private_foreground"
+    | "foreground_map_visible";
 };
 
 export type BackgroundShareSession = {
@@ -918,6 +924,11 @@ export type BackgroundShareSession = {
   grants: BackgroundShareGrant[];
   minMoveMeters: number;
   minIntervalMs: number;
+  precision?: "precise" | "approximate" | "city";
+  publicationContext?:
+    | "private_background"
+    | "private_foreground"
+    | "foreground_map_visible";
 };
 
 export interface HushhLocationPlugin {
@@ -930,6 +941,10 @@ export interface HushhLocationPlugin {
   /** iOS: prompt for the "Always Allow" upgrade. No-op elsewhere. */
   requestAlwaysAuthorization(): Promise<HushhLocationPermissionState>;
   openAppSettings(): Promise<{
+    opened: boolean;
+    sourcePlatform: "web" | "ios" | "android" | "native";
+  }>;
+  openNotificationSettings?(): Promise<{
     opened: boolean;
     sourcePlatform: "web" | "ios" | "android" | "native";
   }>;

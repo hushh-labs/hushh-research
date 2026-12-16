@@ -45,6 +45,26 @@ vi.mock("@/lib/capacitor", () => ({
   HushhAuth: { connectCalendar: mocks.connectCalendar },
 }));
 vi.mock("@/lib/observability/client", () => ({ trackEvent: mocks.trackEvent }));
+vi.mock("@/lib/one/connector-custody", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/one/connector-custody")>();
+  return {
+    ...actual,
+    ownerUsesPrivateConnectorCustody: async (uid?: string) => {
+      const target = uid ?? mocks.ownerId ?? "";
+      if (target && actual.hasPrivateConnectorCustody(target)) return true;
+      const status = await mocks.getPersonalAgentStatus();
+      if ((status as { testHubExchangeSeam?: boolean } | null)?.testHubExchangeSeam) return false;
+      return actual.ownerUsesPrivateConnectorCustody(uid);
+    },
+    sessionUsesPrivateConnectorCustody: async () => {
+      const target = mocks.ownerId ?? "";
+      if (target && actual.hasPrivateConnectorCustody(target)) return true;
+      const status = await mocks.getPersonalAgentStatus();
+      if ((status as { testHubExchangeSeam?: boolean } | null)?.testHubExchangeSeam) return false;
+      return actual.sessionUsesPrivateConnectorCustody();
+    },
+  };
+});
 vi.mock("@/lib/observability/product-activity-client", () => ({
   captureProductAttempt: (...args: unknown[]) => {
     mocks.captureAttempt(...args);

@@ -94,6 +94,62 @@ SYSTEM_PROMPT = str(_KAI_CHAT_MANIFEST.system_instruction)
 
 SAFE_FALLBACK_RESPONSE = "I'm unable to generate a reliable response right now."
 MIN_RESPONSE_CHARS = 24
+_NON_TICKER_UPPER_WORDS = frozenset(
+    {
+        "I",
+        "A",
+        "AN",
+        "THE",
+        "MY",
+        "ME",
+        "WE",
+        "US",
+        "YOU",
+        "IS",
+        "AM",
+        "ARE",
+        "DO",
+        "CAN",
+        "MAY",
+        "FOR",
+        "TO",
+        "IN",
+        "ON",
+        "AT",
+        "BY",
+        "OF",
+        "AND",
+        "OR",
+        "NOT",
+        "BUY",
+        "SELL",
+        "HOLD",
+        "WHAT",
+        "WHEN",
+        "WHY",
+        "HOW",
+        "WHO",
+        "THIS",
+        "THAT",
+        "STOCK",
+        "SHARE",
+        "ETF",
+        "IRA",
+        "ROTH",
+        "USD",
+        "INR",
+        "SEC",
+        "CEO",
+        "CFO",
+        "IPO",
+        "PE",
+        "PB",
+    }
+)
+_PERSONAL_FACT_RE = re.compile(
+    r"\b(i am|i'm|i have|i've|my |i earn|i prefer|i want|i plan|retire|horizon|risk|age|salary|income|goal)\b",
+    re.IGNORECASE,
+)
 GENERIC_FALLBACK_TEXTS = {
     "i'm having trouble generating a response right now. please try again.",
     "i apologize, but i encountered an issue processing your message. please try again.",
@@ -250,13 +306,14 @@ class KaiChatService:
                     tokens_used=tokens,
                 )
 
-            # 9. Fire attribute extraction in the background; the response does
-            # not need to wait for learned attributes to be persisted.
-            self._schedule_attribute_learning(
-                user_id=user_id,
-                user_message=message,
-                assistant_response=response_text,
-            )
+            # 9. Fire attribute extraction in the background only on substantive
+            # personal turns (skipping trivial greetings or bare ticker queries).
+            if self._should_learn_attributes(message):
+                self._schedule_attribute_learning(
+                    user_id=user_id,
+                    user_message=message,
+                    assistant_response=response_text,
+                )
 
             # 10. Store messages in chat history
             await self.chat_db.add_message(
@@ -299,6 +356,13 @@ class KaiChatService:
                 response="I apologize, but I encountered an issue processing your message. Please try again.",
                 learned_attributes=[],
             )
+
+    @staticmethod
+    def _should_learn_attributes(user_message: str) -> bool:
+        cleaned = str(user_message or "").strip()
+        if len(cleaned) < 16:
+            return False
+        return bool(_PERSONAL_FACT_RE.search(cleaned))
 
     def _schedule_attribute_learning(
         self,
@@ -825,13 +889,14 @@ class KaiChatService:
         if "analyze" in message_lower and any(
             word in message_lower for word in ["stock", "ticker", "company"]
         ):
-            # Try to extract ticker from message
-            ticker_match = re.search(r"\b([A-Z]{1,5})\b", user_message)
-            if ticker_match:
-                return UIComponent(
-                    type="analysis",
-                    data={"ticker": ticker_match.group(1)},
-                )
+            # Extract valid uppercase ticker while ignoring common uppercase English words ("I", "A", "CAN", etc.)
+            for candidate in re.findall(r"\$?([A-Z]{1,5}(?:\.[A-Z]{1,2})?)\b", user_message):
+                base_sym = candidate.split(".", 1)[0]
+                if base_sym not in _NON_TICKER_UPPER_WORDS:
+                    return UIComponent(
+                        type="analysis",
+                        data={"ticker": candidate},
+                    )
 
         # PKM summary trigger
         if any(

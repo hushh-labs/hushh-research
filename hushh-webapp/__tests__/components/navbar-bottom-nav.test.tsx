@@ -116,13 +116,13 @@ describe("Navbar bottom utilities", () => {
       within(routeNav)
         .getAllByRole("radio")
         .map((radio) => radio.textContent?.trim()),
-    ).toEqual(["Chat", "One", "Connect", "Feed"]);
+    ).toEqual(["One", "Dashboard", "Connect", "Feed"]);
     expect(screen.queryByRole("radio", { name: "Profile" })).toBeNull();
     expect(screen.queryByRole("radio", { name: "Search" })).toBeNull();
     unmount();
   });
 
-  it("keeps One selected inside Profile and routes the primary utilities", () => {
+  it("keeps Dashboard selected inside Profile and routes the primary utilities", () => {
     navigationMock.pathname = ROUTES.PROFILE;
     render(<Navbar />);
     const onNavigationRequest = vi.fn();
@@ -132,11 +132,11 @@ describe("Navbar bottom utilities", () => {
     );
 
     expect(
-      screen.getByRole("radio", { name: "One" }).getAttribute("aria-checked"),
+      screen.getByRole("radio", { name: "Dashboard" }).getAttribute("aria-checked"),
     ).toBe("true");
     expect(
       screen
-        .getByRole("radio", { name: "One" })
+        .getByRole("radio", { name: "Dashboard" })
         .querySelector('[data-segment-icon-variant="active"]'),
     ).toBeTruthy();
     expect(
@@ -144,7 +144,7 @@ describe("Navbar bottom utilities", () => {
         .getByRole("radio", { name: "Connect" })
         .querySelector('[data-segment-icon-variant="default"]'),
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole("radio", { name: "One" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Dashboard" }));
     expect(onNavigationRequest).toHaveBeenCalledTimes(1);
     expect(
       (onNavigationRequest.mock.calls[0][0] as CustomEvent).detail,
@@ -159,25 +159,25 @@ describe("Navbar bottom utilities", () => {
   });
 
   it.each([
-    [ROUTES.HOME, "Chat"],
-    [ROUTES.ONE_HOME, "One"],
-    [ROUTES.ONE_MESSAGES, "One"],
-    [`${ROUTES.ONE_MESSAGES}/`, "One"],
-    [`${ROUTES.ONE_MESSAGES}?conversation=synthetic-thread`, "One"],
-    [`${ROUTES.ONE_MESSAGES}?tab=circles&circle=synthetic-circle`, "One"],
+    [ROUTES.HOME, "One"],
+    [ROUTES.ONE_HOME, "Dashboard"],
+    [ROUTES.ONE_MESSAGES, "Dashboard"],
+    [`${ROUTES.ONE_MESSAGES}/`, "Dashboard"],
+    [`${ROUTES.ONE_MESSAGES}?conversation=synthetic-thread`, "Dashboard"],
+    [`${ROUTES.ONE_MESSAGES}?tab=circles&circle=synthetic-circle`, "Dashboard"],
   ])("selects %s under the %s primary tab", (pathname, activeLabel) => {
     navigationMock.pathname = pathname;
     render(<Navbar />);
     expect(screen.getByRole("radio", { name: activeLabel })).toHaveAttribute("aria-checked", "true");
-    expect(screen.getByRole("radio", { name: activeLabel === "One" ? "Chat" : "One" })).toHaveAttribute("aria-checked", "false");
+    expect(screen.getByRole("radio", { name: activeLabel === "Dashboard" ? "One" : "Dashboard" })).toHaveAttribute("aria-checked", "false");
   });
 
-  it("opens the root Chat workspace from the One dashboard", () => {
+  it("opens the root One workspace from the Dashboard", () => {
     render(<Navbar />);
     const onNavigationRequest = vi.fn();
     window.addEventListener(INTERNAL_APP_NAVIGATION_REQUEST_EVENT, onNavigationRequest);
     try {
-      fireEvent.click(screen.getByRole("radio", { name: "Chat" }));
+      fireEvent.click(screen.getByRole("radio", { name: "One" }));
       expect(onNavigationRequest).toHaveBeenCalledTimes(1);
       expect((onNavigationRequest.mock.calls[0][0] as CustomEvent).detail).toMatchObject({
         href: ROUTES.HOME,
@@ -195,7 +195,7 @@ describe("Navbar bottom utilities", () => {
       within(screen.getByRole("radiogroup", { name: "Route navigation" }))
         .getAllByRole("radio")
         .map((radio) => radio.textContent?.trim()),
-    ).toEqual(["Chat", "One", "Connect", "Feed"]);
+    ).toEqual(["One", "Dashboard", "Connect", "Feed"]);
     expect(
       screen.queryByRole("radiogroup", { name: "Workspace navigation" }),
     ).toBeNull();
@@ -269,5 +269,15 @@ describe("Navbar bottom utilities", () => {
 
     expect(screen.getByRole("radio", { name: "Feed" })).toBeInTheDocument();
     expect(screen.queryByText("New activity")).toBeNull();
+  });
+
+  it("uses the ChatCircle glyph (never Sparkle) for the One orchestrator bottom tab", () => {
+    expect(definitions.chat).toEqual({
+      glyph: "ChatCircle",
+      weight: "fill",
+      selectedWeight: "fill",
+    });
+    expect(renderNavigationArtwork(definitions.chat, false)).toContain("<svg");
+    expect(renderNavigationArtwork(definitions.chat, true)).toContain("<svg");
   });
 });

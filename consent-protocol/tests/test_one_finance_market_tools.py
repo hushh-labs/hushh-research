@@ -36,6 +36,7 @@ def test_tools_accept_tickers_only_and_cannot_reach_the_session() -> None:
     # the consent token, or the memory packet.
     assert list(inspect.signature(tools.get_market_quotes).parameters) == ["tickers"]
     assert list(inspect.signature(tools.get_ticker_news).parameters) == ["ticker"]
+    assert list(inspect.signature(tools.get_cached_stock_verdict).parameters) == ["ticker"]
 
 
 @pytest.mark.asyncio
@@ -127,3 +128,73 @@ async def test_news_failure_is_unavailable_without_provider_detail(monkeypatch) 
     )
     result = await tools.get_ticker_news("NVDA")
     assert result == {"status": "unavailable", "ticker": "NVDA", "articles": []}
+
+
+@pytest.mark.asyncio
+async def test_quotes_preserve_positive_valuation_multiples_when_available(monkeypatch) -> None:
+    monkeypatch.setattr(
+        tools,
+        "fetch_market_data",
+        AsyncMock(
+            return_value={
+                **_quote("AAPL", 224.5),
+                "pe_ratio": 31.42,
+                "pb_ratio": 45.1,
+                "dividend_yield": 0.0044,
+                "market_cap": 3420000000000,
+                "week_52_high": 260.1,
+                "week_52_low": 164.08,
+                "sector": "Technology",
+            }
+        ),
+    )
+    result = await tools.get_market_quotes(["AAPL"])
+    assert result["status"] == "ok"
+    quote = result["quotes"][0]
+    assert quote["pe_ratio"] == 31.42
+    assert quote["pb_ratio"] == 45.1
+    assert quote["dividend_yield"] == 0.0044
+    assert quote["sector"] == "Technology"
+
+
+@pytest.mark.asyncio
+async def test_cached_stock_verdict_combines_public_screening_and_quote_without_owner_leakage(
+    monkeypatch,
+) -> None:
+    class _FakeRenaissance:
+        def __init__(self) -> None:
+            self.seen: list[str] = []
+
+        async def get_analysis_context(self, symbol: str) -> dict:
+            self.seen.append(symbol)
+            return {
+                "is_investable": True,
+                "is_avoid": False,
+                "tier": "ACE",
+                "tier_description": "Top-tier FCF moat",
+                "conviction_weight": 1.0,
+                "recommendation_bias": "STRONG_BUY",
+                "investment_thesis": "Dominant AI compute platform with high FCF conversion.",
+                "fcf_billions": 60.8,
+                "sector": "Semiconductors",
+                "sector_peers": ["AMD", "AVGO"],
+            }
+
+    fake_ren = _FakeRenaissance()
+    fetch = AsyncMock(return_value={**_quote("NVDA", 138.25), "pe_ratio": 42.3})
+    monkeypatch.setattr(tools, "get_renaissance_service", lambda: fake_ren)
+    monkeypatch.setattr(tools, "fetch_market_data", fetch)
+
+    verdict = await tools.get_cached_stock_verdict("nvda")
+    assert verdict["status"] == "ok"
+    assert verdict["ticker"] == "NVDA"
+    assert fake_ren.seen == ["NVDA"]
+    assert fetch.await_args.args == ("NVDA", tools.PUBLIC_MARKET_AUDIENCE, None)
+    assert verdict["screening"]["quality_verdict"] == "investable"
+    assert verdict["screening"]["tier"] == "ACE"
+    assert verdict["screening"]["recommendation_bias"] == "STRONG_BUY"
+    assert verdict["quote"]["price"] == 138.25
+    assert verdict["quote"]["pe_ratio"] == 42.3
+
+    invalid = await tools.get_cached_stock_verdict("not a ticker")
+    assert invalid["status"] == "invalid_request"

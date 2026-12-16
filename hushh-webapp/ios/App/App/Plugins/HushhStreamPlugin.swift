@@ -49,13 +49,52 @@ public class HushhStreamPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDeleg
         }
     }
 
+    private final class WeakStreamSessionDelegate: NSObject, URLSessionDataDelegate {
+        weak var owner: HushhStreamPlugin?
+        init(owner: HushhStreamPlugin) {
+            self.owner = owner
+        }
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+        ) {
+            guard let owner = owner else {
+                completionHandler(.cancel)
+                return
+            }
+            owner.urlSession(session, dataTask: dataTask, didReceive: response, completionHandler: completionHandler)
+        }
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            owner?.urlSession(session, dataTask: dataTask, didReceive: data)
+        }
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            owner?.urlSession(session, task: task, didCompleteWithError: error)
+        }
+    }
+
+    private var activeSession: URLSession?
+
     private lazy var session: URLSession = {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = HushhStreamPlugin.requestTimeout
         config.timeoutIntervalForResource = HushhStreamPlugin.resourceTimeout
+        config.httpMaximumConnectionsPerHost = 6
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        return URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        config.allowsExpensiveNetworkAccess = true
+        let created = URLSession(
+            configuration: config,
+            delegate: WeakStreamSessionDelegate(owner: self),
+            delegateQueue: nil
+        )
+        activeSession = created
+        return created
     }()
+
+    deinit {
+        activeSession?.invalidateAndCancel()
+    }
 
     private let registryLock = NSLock()
     private var byTaskIdentifier: [Int: StreamState] = [:]
@@ -160,12 +199,20 @@ public class HushhStreamPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDeleg
     }
 
     @objc func cancel(_ call: CAPPluginCall) {
-        guard let streamId = call.getString("streamId"), let state = state(for: streamId) else {
+        guard let streamId = call.getString("streamId") else {
+            call.resolve(["cancelled": false])
+            return
+        }
+        registryLock.lock()
+        guard let state = byStreamId[streamId] else {
+            registryLock.unlock()
             call.resolve(["cancelled": false])
             return
         }
         state.cancelled = true
-        state.task?.cancel()
+        let taskToCancel = state.task
+        registryLock.unlock()
+        taskToCancel?.cancel()
         call.resolve(["cancelled": true])
     }
 
@@ -177,13 +224,8 @@ public class HushhStreamPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDeleg
         didReceive response: URLResponse,
         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
     ) {
-        guard let state = state(for: dataTask) else {
-            completionHandler(.cancel)
-            return
-        }
         let http = response as? HTTPURLResponse
         let status = http?.statusCode ?? 0
-        state.status = status
         var headers: [String: String] = [:]
         if let http = http {
             for (key, value) in http.allHeaderFields {
@@ -192,8 +234,16 @@ public class HushhStreamPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDeleg
                 }
             }
         }
+        registryLock.lock()
+        guard let state = byTaskIdentifier[dataTask.taskIdentifier], !state.cancelled else {
+            registryLock.unlock()
+            completionHandler(.cancel)
+            return
+        }
+        state.status = status
         let openCall = state.openCall
         state.openCall = nil
+        registryLock.unlock()
         DispatchQueue.main.async {
             openCall?.resolve(["status": status, "headers": headers])
         }
@@ -201,28 +251,44 @@ public class HushhStreamPlugin: CAPPlugin, CAPBridgedPlugin, URLSessionDataDeleg
     }
 
     public func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
-        guard let state = state(for: dataTask), !state.cancelled, !data.isEmpty else { return }
+        registryLock.lock()
+        guard let state = byTaskIdentifier[dataTask.taskIdentifier], !state.cancelled, !data.isEmpty else {
+            registryLock.unlock()
+            return
+        }
+        let streamId = state.streamId
+        registryLock.unlock()
         emit([
-            "streamId": state.streamId,
+            "streamId": streamId,
             "type": "chunk",
             "base64": data.base64EncodedString(),
         ])
     }
 
     public func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let state = state(for: task) else { return }
-        remove(state)
+        registryLock.lock()
+        guard let state = byTaskIdentifier[task.taskIdentifier] else {
+            registryLock.unlock()
+            return
+        }
+        if let activeTask = state.task {
+            byTaskIdentifier.removeValue(forKey: activeTask.taskIdentifier)
+        }
+        byStreamId.removeValue(forKey: state.streamId)
+        let openCall = state.openCall
+        state.openCall = nil
+        let wasCancelled = state.cancelled
+        registryLock.unlock()
 
         // A failure before the headers arrived settles the pending `open`.
-        if let openCall = state.openCall {
-            state.openCall = nil
+        if let openCall = openCall {
             DispatchQueue.main.async {
-                let code = state.cancelled ? "CANCELLED" : HushhStreamPlugin.errorCode(error)
+                let code = wasCancelled ? "CANCELLED" : HushhStreamPlugin.errorCode(error)
                 openCall.reject(error?.localizedDescription ?? "Stream request failed", code)
             }
         }
 
-        if state.cancelled {
+        if wasCancelled {
             emitEnd(state, error: "Cancelled", code: "CANCELLED")
             return
         }

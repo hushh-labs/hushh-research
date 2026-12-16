@@ -375,7 +375,7 @@ for (const width of [320, 390, 1440]) {
 }
 
 
-for (const width of [320, 390, 1440]) {
+for (const width of [320, 375, 390, 1440]) {
   test(`Invitations cards, compare times, clash confirmation and accept at ${width}px`, async ({ page }, testInfo) => {
     const { errors, unexpectedRequests, calls } = await openFixture(page, width);
     const cta = page.getByRole("button", { name: "Try Calendar Agent with One", exact: true });
@@ -412,11 +412,59 @@ for (const width of [320, 390, 1440]) {
     await expect(original.getByText("Synthetic event details for rendered QA.")).toBeVisible();
     await original.getByRole("button", { name: "Done", exact: true }).click();
     await card.getByRole("button", { name: "Offer 11:30 am" }).click();
-    const suggest = page.getByRole("dialog", { name: "Suggest a time" });
-    await expect(suggest.getByRole("button", { name: "Review suggestion" })).toBeEnabled();
-    await expect(suggest.getByLabel("Date")).toBeVisible();
-    await expect(suggest.getByLabel("Time")).toBeVisible();
+    const suggest = page.getByRole("dialog", { name: "Propose a new time" });
+    await expect(suggest.getByRole("button", { name: "Send proposal" })).toBeEnabled();
+    // One compact row: a start date with a start and an end time, the end following the start at the invitation's length.
+    await expect(suggest.getByLabel("Start date")).toBeVisible();
+    await expect(suggest.getByLabel("Start time")).toBeVisible();
+    await expect(suggest.getByLabel("End time")).toBeVisible();
+    await expect(suggest.getByLabel("End date")).toHaveCount(0);
+    await expect(suggest.getByText("Current event time")).toHaveCount(0);
+    await expect(suggest.getByText("Needs your reply")).toHaveCount(0);
+    await expect(suggest.getByText(/· From Priya Mehta$/)).toBeVisible();
+    await expect(suggest.getByRole("textbox", { name: "Add a note (optional)" })).toBeVisible();
+    await expect(suggest.getByTestId("proposal-timeline")).toBeVisible();
     await expect(suggest).not.toContainText(/UTC|IST|GMT/);
+    // Suggested times come first, above the time fields, as one-tap chips.
+    const chips = suggest.getByText("Suggested", { exact: true });
+    await expect(chips).toBeVisible();
+    expect((await chips.boundingBox())!.y, "Suggested sits above the time fields").toBeLessThan((await suggest.getByLabel("Start date").boundingBox())!.y);
+    // The one availability line, never a paragraph: you are free, and the one calendar nobody shared is counted, not drawn.
+    await expect(suggest.getByRole("status")).toContainText(/Free for you and 3 teammates · 1 calendar not shared|Overlaps with/);
+    // Four people do not become four stripes: the one that cannot be read is one pill, and the day keeps You and the three that can.
+    await expect(suggest.getByRole("group", { name: /^Manish:/ })).toHaveCount(0);
+    for (const name of ["You", "Priya Mehta", "Anoushka", "Divya"]) await expect(suggest.getByRole("group", { name: new RegExp(`^${name}:`) })).toBeVisible();
+    const pill = suggest.getByRole("button", { name: "1 calendar not shared" });
+    await expect(pill).toBeVisible();
+    await expect(suggest.getByText("Calendar not shared", { exact: true })).toHaveCount(0);
+    await pill.click();
+    await expect(suggest.getByText("Manish", { exact: true })).toBeVisible();
+    await expect(suggest.getByText("Calendar not shared", { exact: true })).toBeVisible();
+    await pill.click();
+    // The layout: the proposal beside the day from a tablet up, the day under the proposal on a phone, and never wider than the screen.
+    const panel = (await suggest.locator("form > div").first().boundingBox())!, day = (await suggest.getByTestId("proposal-timeline").boundingBox())!, frame = (await suggest.boundingBox())!;
+    expect(frame.width).toBeLessThanOrEqual(Math.min(1152, width - 32) + 1);
+    if (width >= 768) {
+      expect(day.x, "the day sits beside the proposal").toBeGreaterThanOrEqual(panel.x + panel.width - 1);
+      expect(frame.width).toBeGreaterThan(720);
+      expect(panel.width).toBeLessThanOrEqual(310);
+    } else {
+      expect(day.y, "the day sits under the proposal").toBeGreaterThanOrEqual(panel.y + panel.height - 1);
+      expect(day.x).toBeGreaterThanOrEqual(frame.x);
+      // Four people and you do not fit a phone: the columns scroll sideways inside the day, the page and the sheet never do.
+      expect(await suggest.getByTestId("proposal-timeline").evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+      for (const [name, control] of [["Start date", suggest.getByLabel("Start date")], ["Start time", suggest.getByLabel("Start time")], ["End time", suggest.getByLabel("End time")], ["Send proposal", suggest.getByRole("button", { name: "Send proposal" })], ["Cancel", suggest.getByRole("button", { name: "Cancel" })], ["Previous day", suggest.getByRole("button", { name: "Previous day" })], ["a suggestion", suggest.getByRole("button", { name: /\d–\d.* [ap]m$/ }).first()]] as const) {
+        // The sheet zooms in as it opens: measure once it has settled.
+        await expect.poll(async () => (await control.boundingBox())!.height, { message: `${name} target`, timeout: 3000 }).toBeGreaterThanOrEqual(44);
+      }
+    }
+    expect(await suggest.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    // The timeline answers a click: a time on the day becomes the proposal, and the fields follow it.
+    const before = await suggest.getByLabel("Start time").inputValue();
+    await suggest.getByRole("application", { name: /Day timeline/ }).focus();
+    await page.keyboard.press("ArrowDown");
+    expect(await suggest.getByLabel("Start time").inputValue()).not.toBe(before);
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-detail-${testInfo.project.name}-${width}.png`) });
     await page.keyboard.press("Escape");
     await expect(suggest).toBeHidden();
@@ -822,4 +870,28 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
   await removal.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(errors).toEqual([]);
   expect(unexpectedRequests).toEqual([]);
+});
+
+test("Schedule shows today's date on the view picker and returns to a remembered day without a loading state", async ({ page }) => {
+  test.setTimeout(60_000);
+  const { errors } = await openFixture(page, 1280, false, "standard", false, true);
+  // The mark carries the day of the month, not a fixed "12".
+  const glyph = page.locator("[data-today-glyph]");
+  await expect(glyph).toHaveText("14");
+  expect(await glyph.evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThanOrEqual(18);
+
+  // Leave Calendar and come back: the day is on screen at once while the re-check is still pending.
+  await page.getByTestId("calendar-fixture-toggle-mounted").evaluate(button => (button as HTMLButtonElement).click());
+  await expect(page.locator("[data-calendar-schedule]")).toHaveCount(0);
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let requested = 0;
+  await page.route("**/api/one/calendar/board/day", async route => { requested += 1; await gate; await route.fallback(); });
+  await page.getByTestId("calendar-fixture-toggle-mounted").evaluate(button => (button as HTMLButtonElement).click());
+  await expect(page.getByRole("button", { name: /^QA Design Review/ }).first()).toBeVisible({ timeout: 2000 });
+  await expect(page.getByRole("status", { name: "Checking all connected calendars" })).toHaveCount(0);
+  await expect(page.getByText("Checking calendars…")).toHaveCount(0);
+  await expect.poll(() => requested).toBeGreaterThan(0);
+  release();
+  expect(errors).toEqual([]);
 });

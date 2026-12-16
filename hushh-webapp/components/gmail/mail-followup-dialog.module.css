@@ -331,6 +331,16 @@
   display: grid;
   gap: 10px;
 }
+/* The words of a draft as they are written: the same size as the draft that replaces them. */
+.streamed {
+  margin: 0;
+  min-height: 48px;
+  color: var(--app-secondary-label);
+  font-size: 16px;
+  line-height: 24px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .skeleton i {
   display: block;
   height: 16px;

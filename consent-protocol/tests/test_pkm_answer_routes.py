@@ -39,6 +39,51 @@ def env(monkeypatch):
     monkeypatch.setenv("PKM_ANSWER_COMPOSER_ENABLED", "true")
 
 
+@pytest.mark.parametrize("option", [None, False, True])
+async def test_messages_pending_duplicate_option_is_explicit_and_default_off(monkeypatch, option):
+    service = Mock(create=AsyncMock(return_value={"requestId": str(uuid4())}))
+    monkeypatch.setattr(routes, "_requests", lambda: service)
+    body = {"ownerUserId": "owner", "question": "Please share the signed agreement."}
+    if option is not None:
+        body["preventPendingDuplicate"] = option
+    await _create_answer_request(Response(), body, "requester")
+    assert service.create.call_args.kwargs.get("prevent_pending_duplicate", False) is (
+        option is True
+    )
+    assert service.create.call_args.kwargs["requester_user_id"] == "requester"
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, "true", "false", {}])
+async def test_messages_pending_duplicate_option_rejects_non_booleans_before_creation(
+    monkeypatch, value
+):
+    service = Mock(create=AsyncMock())
+    monkeypatch.setattr(routes, "_requests", lambda: service)
+    with pytest.raises(HTTPException) as error:
+        await _create_answer_request(
+            Response(),
+            {
+                "ownerUserId": "owner",
+                "question": "Please share the signed agreement.",
+                "preventPendingDuplicate": value,
+            },
+            "requester",
+        )
+    assert error.value.status_code == 422
+    service.create.assert_not_called()
+
+
+def test_duplicate_request_conflict_has_a_content_free_typed_response():
+    from hushh_mcp.services.pkm_answer_request_service import AnswerRequestError
+
+    error = routes._http(AnswerRequestError("request_already_pending"))
+    assert error.status_code == 409
+    assert error.detail == {
+        "code": "ANSWER_REQUEST_ALREADY_PENDING",
+        "message": "This request is already waiting for a response.",
+    }
+
+
 async def test_unapproved_composer_blocks_the_paid_lane_only(monkeypatch):
     """An unreviewed composer closes checkout. It does not close intake.
 
@@ -910,7 +955,7 @@ async def test_shared_runtime_uses_configured_openai_only_with_matching_processi
 
     from hushh_mcp.services import answer_composition_receipt as receipts
 
-    shared_hub_owner.return_value = "shared"
+    shared_hub_owner.return_value = "hussh_pods"
     runtime = {
         "version": 1,
         "provider": "azure_openai",

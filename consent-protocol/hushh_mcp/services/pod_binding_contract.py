@@ -14,7 +14,6 @@ from typing import Any, Optional
 from hushh_mcp.services.compute_backend import (
     BACKEND_ACE,
     is_known_pod_target,
-    is_owner_cloud_target,
 )
 
 BINDING_KIND = "pod_binding_v1"
@@ -269,17 +268,20 @@ def verify_binding_capabilities(binding: PodBindingV1, *, now_ms: float) -> None
         and binding.environment == "dev"
     ):
         raise PodSessionRefused("foreign_hosting", "managed binding requires a managed runtime")
-    if SCOPE_PUPPY_INFERENCE in binding.scopes and not is_owner_cloud_target(
-        binding.deployment_target
-    ):
-        raise PodSessionRefused(
-            "non_byoc_puppy", "Puppy inference bindings require the owner's BYOC pod"
-        )
     expected_role = role_for_platform(binding.platform)
     if binding.role not in {ROLE_DEVICE, ROLE_APP} or binding.role != expected_role:
         raise PodSessionRefused("forged_role", "the role does not follow from the platform")
     if binding.subject_kind != binding.role:
         raise PodSessionRefused("forged_role", "the subject kind does not match the role")
+    if SCOPE_PUPPY_INFERENCE in binding.scopes:
+        from hushh_mcp.services.puppy_placement import puppy_runtime_matches
+
+        if binding.role != ROLE_DEVICE or binding.scopes != DEVICE_INFERENCE_SCOPES:
+            raise PodSessionRefused(
+                "invalid_puppy_scope", "Puppy requires a dedicated device binding"
+            )
+        if not puppy_runtime_matches(binding.to_dict()):
+            raise PodSessionRefused("non_byoc_puppy", "Puppy requires an eligible private pod")
     if now_ms >= binding.expires_at_ms:
         raise PodSessionRefused("expired", "the binding has expired")
 

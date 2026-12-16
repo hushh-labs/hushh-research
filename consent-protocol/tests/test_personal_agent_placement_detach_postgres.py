@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -145,12 +144,8 @@ def test_detach_keeps_identity_records_the_placement_and_frees_the_slot(pg):
             registry_read_ok=True,
             setup_job=None,
             setup_job_read_ok=True,
-            shared_choice={
-                "tier": "shared",
-                "chosen_at": after["updated_at"] + timedelta(seconds=2),
-            },
         )
-        == "shared"
+        == "unplaced"
     )
 
 

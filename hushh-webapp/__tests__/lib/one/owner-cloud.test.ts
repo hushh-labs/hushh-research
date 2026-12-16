@@ -120,6 +120,14 @@ describe("the owner-cloud question", () => {
     }
   });
 
+  it.each(["development", "dev", "uat", "production"])("honors the explicit Puppy release setting in %s", (lane) => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", lane);
+    vi.stubEnv("NEXT_PUBLIC_PUPPY_ONE_ENABLED", "0");
+    expect(isPuppyLiveOnBuild()).toBe(false);
+    vi.stubEnv("NEXT_PUBLIC_PUPPY_ONE_ENABLED", "1");
+    expect(isPuppyLiveOnBuild()).toBe(true);
+  });
+
   it("keeps BYOC and Puppy One live in dev while marking them coming soon on UAT and production", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     expect(isByocSelectableOnBuild()).toBe(true);

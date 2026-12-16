@@ -10,21 +10,30 @@ import { PublicProfileDiscoveryService, type PublicProfileDiscoveryJob } from "@
 import { Button } from "@/lib/morphy-ux/button";
 import { AdaptiveDetailSurface, SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 
+const discoveryObservationCache = new Map<string, PublicProfileDiscoveryJob | null>();
+
 /** The launcher stays compact; disclosure and consent belong to the opened flow. */
 export function usePublicProfileDiscoveryEntry(userId?: string | null) {
   const { user, userId: ownerId } = useAuth();
   const [open, setOpen] = useState(false);
-  const [observation, setObservation] = useState<{ ownerId: string; job: PublicProfileDiscoveryJob | null } | null>(null);
+  const [observation, setObservation] = useState<{ ownerId: string; job: PublicProfileDiscoveryJob | null } | null>(() => {
+    if (!ownerId || !discoveryObservationCache.has(ownerId)) return null;
+    return { ownerId, job: discoveryObservationCache.get(ownerId) ?? null };
+  });
   useEffect(() => {
     let current = true;
     if (!user || !ownerId || (userId && ownerId !== userId)) return;
+    if (discoveryObservationCache.has(ownerId)) {
+      setObservation({ ownerId, job: discoveryObservationCache.get(ownerId) ?? null });
+    }
     void (async () => {
       try {
         const job = await PublicProfileDiscoveryService.getStatus(await user.getIdToken());
+        discoveryObservationCache.set(ownerId, job);
         if (current) setObservation({ ownerId, job });
       } catch {
         // Optional discovery does not place an outage banner above the agents.
-        if (current) setObservation(null);
+        if (current && !discoveryObservationCache.has(ownerId)) setObservation(null);
       }
     })();
     return () => { current = false; };

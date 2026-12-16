@@ -82,10 +82,11 @@ export function groupHoldingPositions<T extends Holding>(rows: readonly T[], def
     const reportedGainPct = active.length === 1 ? number(first.unrealized_gain_loss_pct) : undefined;
     const price = number(first.price);
     const sameQuote = active.length > 0 && price !== undefined && active.every(row =>
-      number(row.price) === price && row.institution_price_as_of === first.institution_price_as_of);
+      !row.price_unavailable && number(row.price) === price && row.institution_price_as_of === first.institution_price_as_of);
     const income = sum("estimated_annual_income", true);
     return { ...first, client_id: `position:${key}`, entries, pending_delete: active.length === 0,
       quantity, market_value: marketValue, cost_basis: costBasis,
+      market_value_unavailable: active.some(row => row.market_value_unavailable || number(row.market_value) === undefined),
       unrealized_gain_loss: gain,
       unrealized_gain_loss_pct: reportedGainPct ??
         (gain !== undefined && costBasis !== undefined && costBasis !== 0 ? gain / costBasis * 100 : undefined),

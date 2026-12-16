@@ -11,7 +11,16 @@ import { SANDBOX_IOS_APP_ID, SANDBOX_ANDROID_APP_ID, sandboxNativeFrontendOrigin
  * `lib/navigation/use-deep-link-return.ts` already routes in place.
  */
 const NATIVE_APP_LINK_HOSTS = new Set([
+  "one.hussh.si",
+  "stage.one.hussh.si",
+  "uat.one.hussh.si",
+  "dev.one.hussh.si",
+  "one.hushh.si",
+  "stage.one.hushh.si",
+  "uat.one.hushh.si",
+  "dev.one.hushh.si",
   "one.hushh.ai",
+  "stage.one.hushh.ai",
   "uat.one.hushh.ai",
   "dev.one.hushh.ai",
   "one.hussh.ai",

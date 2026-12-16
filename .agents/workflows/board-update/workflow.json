@@ -1,7 +1,7 @@
 {
   "id": "board-update",
   "title": "Board Update",
-  "goal": "Summarize, create, or update Hussh Engineering Core or Hussh Action Items board items with consistent project metadata.",
+  "goal": "Summarize, create, or update Hussh Action Items (Project 79) board items, or inspect historical Hussh Engineering Core (Project 73) records, with consistent project metadata.",
   "owner_skill": "planning-board",
   "default_spoke": null,
   "task_type": "board-update",
@@ -10,6 +10,7 @@
     "docs/development/repository-map.md"
   ],
   "required_reads": [
+    ".agents/skills/planning-board/references/action-items-board.md",
     ".agents/skills/planning-board/references/engineering-core-board.md",
     "docs/operations/coding-agent-mcp.md"
   ],

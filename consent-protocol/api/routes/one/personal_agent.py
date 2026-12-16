@@ -578,19 +578,9 @@ async def resolve_personal_agent_status(
 
     status = str((row or {}).get("status") or "").strip()
 
-    # This GET is now a PURE READER, and that is a security property, not tidiness.
-    # It used to call `collect_pod_key_if_pending` here, which on a `connecting`
-    # row performed an ID-token fetch, a 5s pod GET, two registry writes, a
-    # 24-hour standing `pkm.read` HCT mint with a visible consent_audit event,
-    # and a feed insert -- per poll, per open tab, every 6 seconds. A status read
-    # must not mint consent authority, and a lifecycle stream polling this shape
-    # would have multiplied the writes by every open segment.
-    #
-    # Where the handshake lives instead: the pod's own first heartbeat
-    # (`pod_heartbeat.py`, the primary writer, already inline for the CPU-throttle
-    # reason documented there) and the reconcile worker's key-collection fallback
-    # for rows a heartbeat never reached. A row stuck in `connecting` is now the
-    # reconcile pass's problem on a 300s cadence, not the browser's on a 6s one.
+    # Eligible first-use placement above may establish a guarded standing grant.
+    # Polling never reapproves revoked access or collects a connecting pod's key.
+    # The heartbeat and reconcile worker own the latter handshake.
 
     # Nothing else in the system watches a row parked in `connecting`. The retry sweep
     # deliberately excludes it (re-provisioning would replace a running service --
@@ -635,15 +625,11 @@ async def resolve_personal_agent_status(
         row=row,
         registry_read_ok=registry_read_ok,
     )
-    from hushh_mcp.services.google_connector_transition_store import (  # noqa: PLC0415
-        legacy_publication_closed,
-    )
+    from hushh_mcp.services.puppy_placement import puppy_sandbox_ready
 
-    result["connectorCustody"] = (
-        "shared_hub"
-        if result["hostingMode"] == "shared" and not legacy_publication_closed(row)
-        else "private_agent"
-    )
+    if result["hostingMode"] == "hussh_pods" and puppy_sandbox_ready(row):
+        result["puppySandboxRelayEnabled"] = True
+    result["connectorCustody"] = "private_agent"
     credential_mode = str((row or {}).get("model_credential_mode") or "").strip()
     if credential_mode:
         result["credentialMode"] = credential_mode
@@ -706,16 +692,6 @@ async def resolve_personal_agent_status(
     # Installed version ("an upgrade is a software update at login"), once a pod serves.
     if result.get("state") == "active":
         result.update(describe_pod_update(row))
-
-    if result.get("hostingMode") == "shared":
-        shared_revision = str(os.getenv("HUSHH_DEPLOY_SHA") or "").strip()
-        if len(shared_revision) == 40 and all(
-            char in "0123456789abcdef" for char in shared_revision
-        ):
-            result["installedRelease"] = {
-                "version": "Managed service " + shared_revision[:12],
-                "sourceRevision": shared_revision,
-            }
 
     # A `reason` field belongs here too -- `reserved` covers both "your identity is
     # held, nothing is building yet" and "we are at capacity, your place is queued",

@@ -264,7 +264,11 @@ export const AppBottomShell = memo(function AppBottomShell({ model }: { model: B
               className="flex w-full justify-center"
               style={agentBarMounted ? undefined : { minHeight: 48 }}
             >
-              {agentBarMounted ? <AgentDockVoiceBoundary><AgentBar layout="slot" /></AgentDockVoiceBoundary> : null}
+              {agentBarMounted ? (
+                <AgentDockVoiceBoundary expectsComposer={Boolean(model.agentBarHidden)}>
+                  <AgentBar layout="slot" />
+                </AgentDockVoiceBoundary>
+              ) : null}
             </div>
             ) : null}
           <div

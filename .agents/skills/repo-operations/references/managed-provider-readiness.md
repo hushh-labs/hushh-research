@@ -45,10 +45,10 @@ Each rule names the check that enforces it today, or its gap.
    Editing an anchor selects its affected offline contracts.
    - Enforced: `consent-protocol/config/readiness-exam-manifest.v1.json` lists
      every exam case with its grader, provider references, anchors and code paths.
-     `tests/scripts/test_readiness_exam_manifest.py` requires every anchor to
+     `consent-protocol/tests/scripts/test_readiness_exam_manifest.py` requires every anchor to
      resolve, every marker to name its cases, no stray markers, and full coverage of
      the required capabilities and managed text scopes. Check locally with
-     `python scripts/readiness_exam_manifest.py --check`.
+     `cd consent-protocol && uv run python scripts/readiness_exam_manifest.py --check`.
    - Live grading is requested explicitly; it is not an automatic PR review.
 3. **Same model, same settings.** A check that predicts a gate uses that gate's
    provider, deployment, reasoning setting and output schema. A pass on another

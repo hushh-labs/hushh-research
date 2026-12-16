@@ -1,5 +1,7 @@
 "use client";
 
+import type { PuppyConversation, PuppyOwner } from "@/lib/services/puppy-history";
+import { supportsPuppyRelay } from "@/lib/one/owner-cloud";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "@/lib/firebase";
@@ -73,7 +75,7 @@ function withoutExchange(turns: readonly PuppyChatTurn[], questionId: string): P
 async function confirmPuppyTarget(signal: AbortSignal, onConnecting: () => void): Promise<TurnTarget> {
   const status = await ApiService.getPersonalAgentStatus({ signal });
   signal.throwIfAborted();
-  if (status.hostingMode !== "byoc") throw new Error("PUPPY_REQUIRES_BYOC_POD");
+  if (!supportsPuppyRelay(status)) throw new Error("PUPPY_REQUIRES_BYOC_POD");
   if (status.state !== "active" || !status.hushhId) throw new Error("PRIVATE_AGENT_UNAVAILABLE");
   onConnecting();
   window.performance.mark("puppy.turn.hosting-confirmed");
@@ -119,6 +121,7 @@ function streamCallbacks(input: {
   painter: ReturnType<typeof createPainter>;
   enterStage: (stage: PuppyTurnStage) => void;
   onDispatched: () => void;
+  onFirstToken?: () => void;
 }) {
   const { signal, painter, enterStage } = input;
   let thinkingStartedAt = 0;
@@ -130,7 +133,7 @@ function streamCallbacks(input: {
       window.performance.mark("puppy.turn.dispatched");
     },
     onThinking: (text: string) => {
-      if (signal.aborted || painter.live.text) return;
+      if (signal.aborted || !text || painter.live.text) return;
       if (!painter.live.thinking) {
         thinkingStartedAt = Date.now();
         painter.live.thoughtMs = null;
@@ -141,11 +144,12 @@ function streamCallbacks(input: {
       painter.schedule();
     },
     onToken: (text: string) => {
-      if (signal.aborted) return;
+      if (signal.aborted || !text) return;
       if (!painter.live.text) {
         if (thinkingStartedAt) painter.live.thoughtMs = Date.now() - thinkingStartedAt;
         enterStage("answering");
         window.performance.mark("puppy.turn.first-token");
+        input.onFirstToken?.();
       }
       painter.live.text += text;
       painter.schedule();
@@ -161,7 +165,15 @@ function recordFailure(update: TurnUpdate, ids: { user: string; assistant: strin
 }
 
 /** Everything one turn needs once its question is on screen. */
+export type SavedPuppyTurn = {
+  owner: PuppyOwner;
+  revision: number;
+  initialTurns: PuppyChatTurn[];
+  onSaved: (row: PuppyConversation) => void;
+};
+
 type TurnRun = {
+  saved?: SavedPuppyTurn;
   controller: AbortController;
   ids: { user: string; assistant: string };
   message: string;
@@ -176,10 +188,11 @@ type TurnRun = {
   progress: { phase: PuppyTurnPhase };
   /** The request reached the Mac: swap the preparation deadline for the inference one. */
   onDispatched: () => void;
+  onFirstToken?: () => void;
 };
 
 /** Confirm the target, stream the answer, and name the model only when the response reports it. */
-async function runPuppyTurn(run: TurnRun): Promise<void> {
+async function runPuppyTurn(run: TurnRun): Promise<PuppyConversation | undefined> {
   const { controller, painter } = run;
   const target = await whileNotAborted(
     confirmPuppyTarget(controller.signal, () => run.enterStage("connecting")), controller.signal,
@@ -191,6 +204,7 @@ async function runPuppyTurn(run: TurnRun): Promise<void> {
     message: run.message,
     conversationId: run.conversationId,
     history: run.history,
+    saved: run.saved ? { owner: run.saved.owner, revision: run.saved.revision } : undefined,
     puppyDeviceId: target.deviceId,
     puppyModel: run.chatModel?.model,
     puppyCatalogVersion: run.chatModel?.catalogVersion,
@@ -198,6 +212,7 @@ async function runPuppyTurn(run: TurnRun): Promise<void> {
     ...streamCallbacks({
       signal: controller.signal, painter, enterStage: run.enterStage,
       onDispatched: () => { run.progress.phase = "dispatched"; run.onDispatched(); },
+      onFirstToken: run.onFirstToken,
     }),
   });
   painter.flush();
@@ -206,7 +221,13 @@ async function runPuppyTurn(run: TurnRun): Promise<void> {
   // answered this turn. Name a model only when this response reports it.
   if (response.modelReported)
     run.update((turns) => turns.map((turn) => turn.id === run.ids.assistant ? { ...turn, model: response.model } : turn));
-  window.performance.mark("puppy.turn.complete");
+  if (run.saved && !response.degraded) {
+    if (!response.conversation || response.conversation.id !== run.conversationId ||
+        response.conversation.revision !== run.saved.revision + 1) throw new Error("PUPPY_SAVE_FAILED");
+    window.performance.mark("puppy.turn.saved");
+    return response.conversation;
+  }
+  return undefined;
 }
 
 /** The live phase and how long it has lasted, counted only while a turn runs. */
@@ -235,15 +256,20 @@ export function usePuppyTurn({
   conversationId,
   chatModel,
   machine,
+  saved,
+  onFirstToken,
 }: {
+  saved?: SavedPuppyTurn;
   conversationId: string;
   chatModel: PuppyChatModel;
   machine: string;
+  /** Fires once per turn, on the first answer token, before any paint. */
+  onFirstToken?: () => void;
 }) {
   const { userId } = useAuth();
   const { vaultOwnerToken } = useVault();
-  const [turns, setTurns] = useState<PuppyChatTurn[]>([]);
-  const turnsRef = useRef<PuppyChatTurn[]>([]);
+  const [turns, setTurns] = useState<PuppyChatTurn[]>(saved?.initialTurns ?? []);
+  const turnsRef = useRef<PuppyChatTurn[]>(turns);
   const [busy, setBusy] = useState(false);
   const { stage, setStage, elapsedSeconds, enterStage } = useTurnStage(busy);
   const requestRef = useRef<AbortController | null>(null);
@@ -274,17 +300,21 @@ export function usePuppyTurn({
     const painter = createPainter(ids.assistant, update);
     try {
       if (!userId || !vaultOwnerToken) throw new Error("PRIVATE_AGENT_UNLOCK_REQUIRED");
-      await runPuppyTurn({
-        controller, ids, message, history: puppyModelHistory(prior), conversationId, chatModel,
-        vaultOwnerToken, painter, enterStage, update, progress,
+      const row = await runPuppyTurn({
+        saved, controller, ids, message, history: saved ? [] : puppyModelHistory(prior), conversationId, chatModel,
+        vaultOwnerToken, painter, enterStage, update, progress, onFirstToken,
         onDispatched: () => {
           window.clearTimeout(deadline);
           deadline = window.setTimeout(abortAtDeadline, PUPPY_INFERENCE_DEADLINE_MS);
         },
       });
+      controller.signal.throwIfAborted();
+      if (saved && row) saved.onSaved(row);
+      window.performance.mark("puppy.turn.complete");
     } catch (cause) {
       const { reason, ...outcome } = classifyFailure(cause, controller.signal, progress.phase);
-      window.performance.mark("puppy.turn.failed");
+      window.performance.mark(outcome.timedOut ? "puppy.turn.timed-out" :
+        outcome.cancelled ? "puppy.turn.cancelled" : "puppy.turn.failed");
       painter.flush();
       recordFailure(update, ids, {
         message: puppyFailureMessage(reason, outcome, machine),
@@ -295,13 +325,14 @@ export function usePuppyTurn({
       if (requestRef.current === controller) requestRef.current = null;
       setBusy(false);
     }
-  }, [chatModel, conversationId, enterStage, machine, update, userId, vaultOwnerToken]);
+  }, [chatModel, conversationId, enterStage, machine, onFirstToken, saved, update, userId, vaultOwnerToken]);
 
   const stop = useCallback(() => {
-    if (!requestRef.current) return;
+    if (!requestRef.current || requestRef.current.signal.aborted) return;
+    window.performance.mark("puppy.turn.stop-requested");
     setStage("stopping");
     requestRef.current.abort();
   }, [setStage]);
 
-  return { turns, busy, stage, elapsedSeconds, send, stop };
+  return { turns, busy, stage, elapsedSeconds, send, stop, prepend: (older: PuppyChatTurn[]) => update(prior => [...older, ...prior]) };
 }

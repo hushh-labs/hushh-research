@@ -64,6 +64,7 @@ COPY . .
 # Bake against this image's generated catalog. The existing bake verifies its
 # output with the runtime reader and fails if the catalog is absent or invalid.
 RUN HF_HUB_OFFLINE=1 python -m scripts.ops.bake_action_catalog_vectors
+RUN HF_HUB_OFFLINE=1 python -m scripts.ops.bake_finance_router_vectors
 RUN python -m compileall -q .
 # Fixed Browser worker imports; these paths do not isolate it from One.
 COPY hushh_mcp/services/pod_browser/launch_protocol.py \

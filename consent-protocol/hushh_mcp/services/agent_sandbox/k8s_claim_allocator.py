@@ -12,6 +12,7 @@ import ssl
 import time
 import urllib.parse
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -28,6 +29,15 @@ class ClaimedSandboxEndpoint:
     pod_ip: str
     port: int = 8080
     ready: bool = True
+    claim_uid: str | None = None
+
+
+class ClaimDeletion(Enum):
+    """Only a provider that owns the entire workload can attest termination."""
+
+    ACCEPTED = "accepted"
+    UNKNOWN = "unknown"
+    TERMINATED = "terminated"
 
 
 class SandboxClaimPort(Protocol):
@@ -88,9 +98,20 @@ class InMemorySandboxClaimClient:
         self.active_claims[claim_name] = endpoint
         return endpoint
 
+    def delete_allocated_claim(self, endpoint: ClaimedSandboxEndpoint) -> ClaimDeletion:
+        # This exact in-memory object is the entire simulated workload.
+        if self.active_claims.get(endpoint.claim_name) is not endpoint:
+            return ClaimDeletion.UNKNOWN
+        self.delete_claim(endpoint.claim_name)
+        return ClaimDeletion.TERMINATED
+
     def delete_claim(self, claim_name: str) -> None:
         self.active_claims.pop(claim_name, None)
         self.deleted_claims.append(claim_name)
+
+
+class SandboxClaimCleanupPending(RuntimeError):
+    """The API accepted this claim but rollback failed. Retry by the exact name."""
 
 
 class LiveK8sSandboxClaimClient:
@@ -275,52 +296,77 @@ class LiveK8sSandboxClaimClient:
                 scaled_from_zero = True
 
         base = f"/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/{self.namespace}/sandboxclaims"
+        acknowledged = False
         try:
-            status, created = self._request_json("POST", base, manifest)
-            if status not in {200, 201, 202}:
-                raise RuntimeError(f"SandboxClaim create failed ({status}): {created}")
+            try:
+                status, created = self._request_json("POST", base, manifest)
+                if status not in {200, 201, 202}:
+                    raise RuntimeError(f"SandboxClaim create failed ({status}): {created}")
 
-            deadline = time.monotonic() + max(2.0, float(timeout_s))
-            latest = created
-            while time.monotonic() < deadline:
-                sandbox_name = str(
-                    ((latest.get("status") or {}).get("sandbox") or {}).get("name") or ""
-                ).strip()
-                if sandbox_name and scaled_from_zero:
-                    # Reset pool target back to 0 as soon as the controller adopts a sandbox
-                    # so no second idle standby instance is left running.
+                acknowledged = True
+                deadline = time.monotonic() + max(2.0, float(timeout_s))
+                claim_uid = (created.get("metadata") or {}).get("uid")
+                latest = created
+                while time.monotonic() < deadline:
+                    sandbox_name = str(
+                        ((latest.get("status") or {}).get("sandbox") or {}).get("name") or ""
+                    ).strip()
+                    if sandbox_name and scaled_from_zero:
+                        # Reset pool target back to 0 as soon as the controller adopts a sandbox
+                        # so no second idle standby instance is left running.
+                        self._set_warm_pool_replicas(warm_pool_name, 0)
+                        scaled_from_zero = False
+                    if sandbox_name and self._is_ready(latest):
+                        pod_ip = self._extract_pod_ip(sandbox_name, latest)
+                        if pod_ip:
+                            return ClaimedSandboxEndpoint(
+                                claim_name=claim_name,
+                                namespace=self.namespace,
+                                sandbox_name=sandbox_name,
+                                pod_ip=pod_ip,
+                                ready=True,
+                                claim_uid=claim_uid,
+                            )
+                    time.sleep(self.poll_interval_s)
+                    get_status, latest = self._request_json("GET", f"{base}/{claim_name}")
+                    if get_status != 200:
+                        latest = {}
+                raise TimeoutError(
+                    f"SandboxClaim {claim_name} did not become Ready within {timeout_s}s"
+                )
+            finally:
+                if scaled_from_zero:
                     self._set_warm_pool_replicas(warm_pool_name, 0)
-                    scaled_from_zero = False
-                if sandbox_name and self._is_ready(latest):
-                    pod_ip = self._extract_pod_ip(sandbox_name, latest)
-                    if pod_ip:
-                        return ClaimedSandboxEndpoint(
-                            claim_name=claim_name,
-                            namespace=self.namespace,
-                            sandbox_name=sandbox_name,
-                            pod_ip=pod_ip,
-                            ready=True,
-                        )
-                time.sleep(self.poll_interval_s)
-                get_status, latest = self._request_json("GET", f"{base}/{claim_name}")
-                if get_status != 200:
-                    latest = {}
-            raise TimeoutError(
-                f"SandboxClaim {claim_name} did not become Ready within {timeout_s}s"
-            )
-        finally:
-            if scaled_from_zero:
-                self._set_warm_pool_replicas(warm_pool_name, 0)
+        except Exception:
+            # A conflict is not our claim. Only an accepted POST transfers ownership.
+            if acknowledged:
+                try:
+                    self.delete_claim(claim_name)
+                except Exception as cleanup_error:
+                    raise SandboxClaimCleanupPending(
+                        "Sandbox claim rollback pending"
+                    ) from cleanup_error
+            raise
 
     def delete_claim(self, claim_name: str) -> None:
+        self._delete_claim(claim_name)
+
+    def delete_allocated_claim(self, endpoint: ClaimedSandboxEndpoint) -> ClaimDeletion:
+        if not endpoint.claim_uid or endpoint.namespace != self.namespace:
+            # A name alone cannot distinguish a replacement on an uncertain retry.
+            return ClaimDeletion.UNKNOWN
+        return self._delete_claim(endpoint.claim_name, endpoint.claim_uid)
+
+    def _delete_claim(self, claim_name: str, uid: str | None = None) -> ClaimDeletion:
         base = f"/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/{self.namespace}/sandboxclaims"
-        status, body = self._request_json(
-            "DELETE",
-            f"{base}/{claim_name}",
-            {"propagationPolicy": "Foreground"},
-        )
+        options: dict[str, Any] = {"propagationPolicy": "Foreground"}
+        if uid:
+            options["preconditions"] = {"uid": uid}
+        status, body = self._request_json("DELETE", f"{base}/{claim_name}", options)
         if status not in {200, 202, 404}:
             raise RuntimeError(f"SandboxClaim delete failed ({status}): {body}")
+        # Even a missing claim says nothing about its former pod or guest.
+        return ClaimDeletion.UNKNOWN if status == 404 else ClaimDeletion.ACCEPTED
 
     def inspect_pod_termination(self, sandbox_name: str) -> str | None:
         """Return a value-free termination reason if the claimed pod exited or crashed."""
@@ -436,12 +482,17 @@ class SentinelControlClient:
         return self._call_named(method, path, payload)[0]
 
     def _spread(
-        self, method: str, path: str, payload: dict[str, Any] | None = None
+        self,
+        method: str,
+        path: str,
+        payload: dict[str, Any] | None = None,
+        *,
+        retiring: str | None = None,
     ) -> dict[str, Any]:
         """Repeat an idempotent call until every expected replica has applied it.
 
-        A Sentinel that does not name its replica is a single instance, so one call is enough.
-        Replicas that were not reached after the last try are healed by the next lease sync.
+        Ordinary policy updates can heal on the next sync. Retirement is terminal:
+        require a positive matching receipt from every configured replica.
         """
         reached: set[str] = set()
         answer: dict[str, Any] | None = None
@@ -452,12 +503,22 @@ class SentinelControlClient:
             except Exception as exc:  # noqa: BLE001 - another replica may still answer
                 failure = exc
                 continue
+            if retiring is not None:
+                if body.get("deleted") is not True or body.get("lease_id") != retiring:
+                    continue
+                if not replica and self._expected_replicas > 1:
+                    continue
             answer = body if answer is None else answer
             if not replica:
                 break
             reached.add(replica)
             if len(reached) >= self._expected_replicas:
                 break
+        if retiring is not None and (
+            answer is None
+            or (self._expected_replicas > 1 and len(reached) < self._expected_replicas)
+        ):
+            raise RuntimeError("Sentinel retirement unconfirmed") from failure
         if answer is None:
             raise failure or RuntimeError("Sentinel control unreachable")
         return answer
@@ -575,7 +636,7 @@ class SentinelControlClient:
 
     def delete_lease(self, lease_id: str) -> bool:
         encoded_lease = urllib.parse.quote(str(lease_id).strip(), safe="")
-        res = self._spread("DELETE", f"/v1/leases/{encoded_lease}")
+        res = self._spread("DELETE", f"/v1/leases/{encoded_lease}", retiring=str(lease_id).strip())
         return bool(res.get("deleted"))
 
     def verify_audit(self, lease_id: str | None = None) -> dict[str, Any]:

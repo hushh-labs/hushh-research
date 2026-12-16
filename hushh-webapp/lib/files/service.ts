@@ -615,6 +615,7 @@ export const FilesService = {
   },
   sharedWiki: () => sharedWikiLibrary(),
   wikiOverview: async (signal?: AbortSignal): Promise<WikiOverview> => {
+    // The capture checkpoint applies the default. A read must preserve another device's choice.
     const raw = await json<WikiOverview>(
       "wiki/overview",
       undefined,
@@ -686,13 +687,14 @@ export const FilesService = {
     return detail;
   },
   wikiSetOptIn: async (enabled: boolean, signal?: AbortSignal) => {
+    const owner = filesCacheOwner();
     const res = await json<{ captureOptIn: boolean }>(
       "wiki/opt-in",
       { enabled },
       "POST",
       signal,
     );
-    invalidateFilesMutationCache(filesCacheOwner());
+    invalidateFilesMutationCache(owner);
     return res;
   },
   wikiSavePage: async (

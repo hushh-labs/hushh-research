@@ -22,6 +22,7 @@ import logging
 import os
 import secrets
 import time
+from collections.abc import Awaitable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Callable, Iterator, Literal, Optional, TypedDict
@@ -71,7 +72,9 @@ class PodActionProposalStore:
         log_resolver: Optional[Callable[[], Any]] = None,
         clock: Callable[[], float] = time.time,
         hushh_id: Optional[str] = None,
+        verified_history: Callable[[], Awaitable[tuple[list[dict], int]]] | None = None,
     ) -> None:
+        self._verified_history = verified_history
         self._log_resolver = log_resolver
         self._clock = clock
         self._explicit_hushh_id = (hushh_id or "").strip() or None
@@ -92,7 +95,12 @@ class PodActionProposalStore:
 
     async def _snapshot(self, log: Any) -> tuple[dict[str, dict[str, Any]], int]:
         """(proposal id -> {payload, status}, last seq) for this agent's owner."""
-        records = await log.replay()
+        if self._verified_history is None:
+            records = await log.replay()
+            last_seq = int(records[-1]["seq"]) if records else 0
+        else:
+            # The global head, not the last proposal, fences concurrent claims.
+            records, last_seq = await self._verified_history()
         hushh_id = self._hushh_id()
         state: dict[str, dict[str, Any]] = {}
         for record in records or []:
@@ -120,7 +128,7 @@ class PodActionProposalStore:
                         "at_ms": payload.get("atMs"),
                         "sequence": record["seq"],
                     }
-        return state, int(records[-1]["seq"]) if records else 0
+        return state, last_seq
 
     async def issue(
         self, *, kind: str, owner_id: str, payload: dict[str, Any], ttl_s: int = DEFAULT_TTL_S

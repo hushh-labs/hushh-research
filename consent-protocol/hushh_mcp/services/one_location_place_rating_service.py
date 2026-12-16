@@ -537,6 +537,7 @@ class PostgresPlaceRatingStore:
                   = ANY(:sensitive_categories)
                 )
                 AND EXISTS (SELECT 1 FROM removed)
+              HAVING EXISTS (SELECT 1 FROM removed)
               ON CONFLICT (place_id) DO UPDATE SET
                 rating_count = EXCLUDED.rating_count,
                 rating_sum = EXCLUDED.rating_sum,

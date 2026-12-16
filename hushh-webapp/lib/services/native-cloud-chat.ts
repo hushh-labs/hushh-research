@@ -1,13 +1,16 @@
-import { readNativeAdkTurn } from "@/lib/a2ui/native-adk-visual-stream";
-import { sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
+import { readNativeAdkTurn, type NativeAdkTurnOutput } from "@/lib/a2ui/native-adk-visual-stream";
+import { PodNotReachedError, sendWhileAgentWakes, waitForOwnerPod } from "@/lib/agent/owner-pod-wake";
+import { isGmailTodoReview } from "@/lib/agent/gmail-todo-directive-runtime";
 import { browserTaskProgress } from "@/lib/computer-use/chat-progress";
 import { parsePortfolioContextRequest, readPortfolioContext } from "@/lib/kai/portfolio-chat-context";
+import { executePlaidConnectorClientTool, normalizePlaidToolRequest } from "@/lib/kai/plaid-vault/plaid-chat-client-tools";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { ApiService } from "./api-service";
 import { boundedAgentEvents } from "./agent-event-boundary";
 import { createAgentStreamLiveness } from "./agent-chat-liveness";
 import {
   buildNativeAdkToolEvent,
+  parseNativeClientDirectiveToToolEvent,
   parseSafeAdkTrace,
   type AgentChatStreamHandlers,
 } from "./agent-chat-client";
@@ -15,18 +18,31 @@ import {
 export const NATIVE_CLOUD_CHAT_TRANSPORT = "native-adk-v1" as const;
 export const DEV_FINANCE_VISUAL_MODE = "finance-dev" as const;
 
+// Stop acknowledges the request before the preceding producer has released its lane.
+const BUSY_DELAYS_MS = [500, 1_500, 4_000] as const;
+
 /** Contact the owner's pod directly. A caller decides compatibility before sending a turn. */
 export async function admitsNativeCloudChat(
   headers: HeadersInit, isCurrent: () => boolean, signal?: AbortSignal,
   locationChatReview = false,
   locationChatConversation = false,
   visualMode?: typeof DEV_FINANCE_VISUAL_MODE,
+  onWaking?: () => void,
 ): Promise<boolean> {
-  const response = await ApiService.ownerPodRequest("agent-chat/capabilities", {
-    headers, signal, cache: "no-store",
-  }, false, undefined, undefined, isCurrent);
+  const active = () => !signal?.aborted && isCurrent();
+  const response = await sendWhileAgentWakes(
+    () => {
+      signal?.throwIfAborted();
+      if (!active()) throw new DOMException("Agent turn cancelled", "AbortError");
+      return ApiService.ownerPodRequest("agent-chat/capabilities", {
+        headers, signal, cache: "no-store",
+      }, false, undefined, undefined, active);
+    },
+    { signal, isOwnerAgent: async () => active(), onWaking: () => onWaking?.() },
+  );
   if (!response.ok) {
-    await response.body?.cancel().catch(() => undefined);
+    void response.body?.cancel().catch(() => undefined);
+    if (response.status >= 500) throw new PodNotReachedError();
     return false;
   }
   const payload = await response.json().catch(() => null) as {
@@ -46,8 +62,10 @@ export async function streamNativeCloudChat(input: {
   ownerId: string;
   isCurrent: () => boolean;
   handlers: AgentChatStreamHandlers;
+  markTiming?: (phase: "wire-start" | "response-headers") => void;
   locationChatReview?: boolean;
   portfolio?: { userId: string; vaultKey: string; vaultOwnerToken: string; runId: string };
+  plaid?: { userId: string; vaultKey: string; vaultOwnerToken: string; runId: string };
 }) {
   const { request, conversationId, ownerId, isCurrent, handlers } = input;
   const watchdog = new AbortController();
@@ -57,7 +75,7 @@ export async function streamNativeCloudChat(input: {
   const liveness = createAgentStreamLiveness(
     () => sendWhileAgentWakes(
       () => ApiService.ownerPodRequest("agent-chat", { ...request, signal }, true,
-        hushhId => { admittedPod = hushhId; }, undefined, active),
+        hushhId => { admittedPod = hushhId; }, admittedPod, active),
       { signal, isOwnerAgent: async () => active(), onWaking: () => handlers.onStreamHealth?.({ kind: "waking" }) },
     ),
     () => watchdog.abort(),
@@ -67,13 +85,23 @@ export async function streamNativeCloudChat(input: {
   let started = false;
   let lastMessageId: string | undefined;
   const browserReceipts = new Set<string>();
+  const deliveredDirectives = new Set<string>();
   let lastLocationProposalId: string | undefined;
-  let goalPlanDelivered = false;
   let fileScheduleDelivered = false;
+  let podScheduleDelivered = false;
   let sentPortfolioResult = false;
-  liveness.start();
-  try {
+  const sentPlaidRequests = new Set<string>();
+  let retryIndex = 0;
+  // The private pod emits this refusal before opening the run. Never resend
+  // after start, on a lost response, or across a change in owner or pod.
+  const retryDelay = (turn: NativeAdkTurnOutput) =>
+    !started && !turn.sessionId && turn.status === "error" && turn.errorCode === "POD_CHAT_BUSY" &&
+    admittedPod && typeof request.body === "string"
+      ? BUSY_DELAYS_MS[retryIndex] : undefined;
+  const attempt = async () => {
+    if (active()) input.markTiming?.("wire-start");
     const response = await liveness.fetch({ ...request, signal });
+    if (active()) input.markTiming?.("response-headers");
     if (!response.ok) {
       const body = await response.json().catch(() => null) as { detail?: { code?: unknown } } | null;
       const value = body?.detail?.code;
@@ -170,14 +198,14 @@ export async function streamNativeCloudChat(input: {
       })();
     }
     const result = await readNativeAdkTurn(visualResponse, output => {
-      if (!active()) return;
+      if (!active() || retryDelay(output) !== undefined) return;
       if (output.sessionId && output.sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
       if (!started && output.sessionId) {
         started = true;
         handlers.onStart?.({ conversationId });
       }
       if (!started && output.status !== "error") throw new Error("POD_CHAT_REQUEST_INVALID");
-      const { portfolioContext, goalPlanProposal, fileScheduleProposal, ...visible } = output;
+      const { portfolioContext, plaidContext, goalPlanProposal, fileScheduleProposal, podScheduleProposal, ...visible } = output;
       if (portfolioContext && input.portfolio && !sentPortfolioResult) {
         sentPortfolioResult = true;
         handlers.onReceiptPrivate?.("portfolio");
@@ -202,6 +230,38 @@ export async function streamNativeCloudChat(input: {
             }).catch(() => undefined); // The admitted tool has a bounded timeout.
         }
       }
+      if (plaidContext && input.plaid && !sentPlaidRequests.has(plaidContext.requestId)) {
+        sentPlaidRequests.add(plaidContext.requestId);
+        const { userId, vaultKey, vaultOwnerToken, runId } = input.plaid;
+        const normalizedReq = normalizePlaidToolRequest(plaidContext.tool, plaidContext.request);
+        void (normalizedReq
+          ? executePlaidConnectorClientTool(plaidContext.tool, normalizedReq, {
+              userId,
+              vaultKey,
+              vaultOwnerToken,
+              signal,
+              isCurrent: active,
+            })
+          : Promise.resolve({ status: "unavailable" as const, code: "invalid_plaid_request" }))
+          .catch(() => ({ status: "unavailable" as const, code: "plaid_client_failed" }))
+          .then(async result => {
+            if (!active() || !admittedPod) return;
+            const reply = await ApiService.ownerPodRequest("agent-chat/plaid-context", {
+              method: "POST",
+              headers: request.headers,
+              signal,
+              cache: "no-store",
+              body: JSON.stringify({
+                threadId: conversationId,
+                runId,
+                requestId: plaidContext.requestId,
+                result,
+              }),
+            }, false, undefined, admittedPod, active);
+            await reply.body?.cancel().catch(() => undefined);
+          })
+          .catch(() => undefined);
+      }
       handlers.onStreamHealth?.({ kind: "activity" });
       if (output.serverMessageId && output.serverMessageId !== lastMessageId) {
         lastMessageId = output.serverMessageId;
@@ -211,13 +271,16 @@ export async function streamNativeCloudChat(input: {
         lastLocationProposalId = output.locationChatProposal.id;
         handlers.onLocationProposal?.(output.locationChatProposal);
       }
-      if (goalPlanProposal && !goalPlanDelivered) {
-        goalPlanDelivered = true;
+      if (goalPlanProposal && (output.status === "complete" || output.status === "awaiting_review")) {
         handlers.onGoalPlanProposal?.(goalPlanProposal);
       }
       if (fileScheduleProposal && !fileScheduleDelivered) {
         fileScheduleDelivered = true;
         handlers.onFileScheduleProposal?.(fileScheduleProposal);
+      }
+      if (podScheduleProposal && !podScheduleDelivered) {
+        podScheduleDelivered = true;
+        handlers.onPodScheduleProposal?.(podScheduleProposal);
       }
       handlers.onNativeOutput?.(visible);
     }, (receipt, sessionId) => {
@@ -231,10 +294,50 @@ export async function streamNativeCloudChat(input: {
       if (browserReceipts.has(key) || !active()) return;
       browserReceipts.add(key);
       handlers.onBrowserTaskCreated?.(progress.taskId);
-    }, input.locationChatReview);
+    }, input.locationChatReview, (directive, sessionId) => {
+      if (!active()) return;
+      if (sessionId !== conversationId) throw new Error("POD_CHAT_REQUEST_INVALID");
+      if (!started) {
+        started = true;
+        handlers.onStart?.({ conversationId });
+      }
+      if (!active() || deliveredDirectives.has(directive.id)) return;
+      deliveredDirectives.add(directive.id);
+      if (directive.payload.type === "gmail.create_todos") {
+        if (directive.kind === "action" && isGmailTodoReview(directive.payload)) {
+          handlers.onSpecialistDirective?.({
+            delegateAgentId: "agent_email",
+            directive: { kind: "action", payload: directive.payload },
+            message: "Review email follow-ups",
+            stateChanged: false,
+          });
+        }
+        return;
+      }
+      if (sessionId === conversationId && (directive.payload.type === "calendar.booking_requests" || (directive.payload.type === "calendar.review_booking" && typeof directive.payload.reviewId === "string"))) {
+        handlers.onSpecialistDirective?.({delegateAgentId: "agent_calendar", directive: {kind: "action", payload: directive.payload}, message: "Review your Calendar settings", stateChanged: false});
+        return;
+      }
+      const toolEvent = parseNativeClientDirectiveToToolEvent(directive, conversationId);
+      if (toolEvent) {
+        handlers.onToolWaiting?.(toolEvent);
+      }
+    });
     await activityObserver?.catch(() => undefined);
     if (!active()) throw new DOMException("Agent turn cancelled", "AbortError");
     return result;
+  };
+  try {
+    while (active()) {
+      liveness.start();
+      const result = await attempt();
+      const delay = retryDelay(result);
+      if (delay === undefined) return result;
+      liveness.stop();
+      retryIndex++;
+      await waitForOwnerPod(delay, signal);
+    }
+    throw new DOMException("Agent turn cancelled", "AbortError");
   } catch (error) {
     if (watchdog.signal.aborted) throw new Error("AGENT_STREAM_INCOMPLETE");
     throw error;

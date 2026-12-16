@@ -764,6 +764,7 @@ export function LocationImmersiveMap({
   const [trayHeaderHeight, setTrayHeaderHeight] = useState(0);
   const [trayContentHeight, setTrayContentHeight] = useState(0);
   const markerIdsRef = useRef<string[]>([]);
+  const lastMarkerBatchFingerprintRef = useRef<string | null>(null);
   const markerGenerationRef = useRef(0);
   const markerCommandRef = useRef<Promise<void>>(Promise.resolve());
   // The owner's renderer-owned centre dot has a separate lifecycle from every
@@ -1023,6 +1024,7 @@ export function LocationImmersiveMap({
     nearbyCircleCommandRef.current = Promise.resolve();
     nativeMapPaddingCommandRef.current = Promise.resolve();
     markerIdsRef.current = [];
+    lastMarkerBatchFingerprintRef.current = null;
     selfCircleIdRef.current = null;
     nearbyCircleIdsRef.current = [];
     nearbyConnectorIdsRef.current = [];
@@ -1553,11 +1555,12 @@ export function LocationImmersiveMap({
   useEffect(() => {
     if (!auth.userId || !vaultOwnerToken || demoMode) return;
     return subscribeToOneLocationStateChanges((detail) => {
-      if (
-        detail.userId !== auth.userId ||
-        !detail.domains.includes("map_preferences")
-      )
-        return;
+      if (detail.userId !== auth.userId) return;
+      if (detail.domains.includes("workspace")) {
+        void refreshShareCount();
+        void refreshRef.current?.();
+      }
+      if (!detail.domains.includes("map_preferences")) return;
       const revision = ++preferenceRevisionRef.current;
       void OneLocationService.getMapPreferences(vaultOwnerToken)
         .then((next) => {
@@ -1578,7 +1581,7 @@ export function LocationImmersiveMap({
           setRendererPreparationError("Your map could not be prepared. Check your connection and try again.");
         });
     });
-  }, [auth.userId, demoMode, vaultOwnerToken]);
+  }, [auth.userId, demoMode, refreshShareCount, vaultOwnerToken]);
 
   useEffect(() => {
     if (!sharingPopoverOpen) return;
@@ -1599,6 +1602,7 @@ export function LocationImmersiveMap({
     return () => {
       mountedRef.current = false;
       markerIdsRef.current = [];
+      lastMarkerBatchFingerprintRef.current = null;
       selfCircleIdRef.current = null;
       nearbyCircleIdsRef.current = [];
       markerIndex.clear();
@@ -2060,6 +2064,7 @@ export function LocationImmersiveMap({
       const staleMap = mapRef.current;
       mapRef.current = null;
       markerIdsRef.current = [];
+      lastMarkerBatchFingerprintRef.current = null;
       selfCircleIdRef.current = null;
       nearbyCircleIdsRef.current = [];
       nearbyConnectorIdsRef.current = [];
@@ -3108,6 +3113,33 @@ export function LocationImmersiveMap({
       };
       initialFrameCommandRef.current = initialFrameCommand;
     }
+    // Avoid tearing down and re-adding identical markers on periodic staleness
+    // clock ticks or stationary map polls when neither coordinates, staleness,
+    // avatar hosts, nor clustering changed.
+    const nextBatchFingerprint = [
+      clusteringActive ? "cluster" : "plain",
+      webAvatarOverlay ? "web-avatar" : "default",
+      rendererReady ? "ready" : "pending",
+      isNative() ? "native" : "web",
+      ...rendererMarkers.map((marker) =>
+        [
+          marker.key,
+          marker.kind,
+          marker.point.latitude.toFixed(6),
+          marker.point.longitude.toFixed(6),
+          isStaleAt(marker.capturedAt, freshnessSeconds, staleClockMs) ? "1" : "0",
+          marker.tint ? tintHex(marker.tint) : "",
+          marker.avatarUrl ?? "",
+        ].join(":"),
+      ),
+    ].join("|");
+    if (
+      !initialFrameCommand &&
+      lastMarkerBatchFingerprintRef.current === nextBatchFingerprint &&
+      markerIdsRef.current.length === rendererMarkers.length
+    ) {
+      return;
+    }
     let cancelled = false;
     const avatarController = new AbortController();
     const enqueue = (command: () => Promise<void>): Promise<void> => {
@@ -3119,6 +3151,7 @@ export function LocationImmersiveMap({
     };
     void enqueue(async () => {
       if (cancelled || generation !== markerGenerationRef.current || mapRef.current !== map) return;
+      lastMarkerBatchFingerprintRef.current = null;
       webPersonAvatarBatchRef.current?.destroy();
       webPersonAvatarBatchRef.current = null;
       setWebPersonAvatarHosts(new Map());
@@ -3203,6 +3236,7 @@ export function LocationImmersiveMap({
       webPersonAvatarBatchRef.current = batch;
       setWebPersonAvatarHosts(batch?.hosts ?? new Map());
       markerIdsRef.current = ids;
+      lastMarkerBatchFingerprintRef.current = nextBatchFingerprint;
       // Indexed against `rendererMarkers`, not `visibleMarkers`: the owner is
       // a separately managed renderer circle and has no marker-click id.
       ids.forEach((id, index) => {
@@ -4554,7 +4588,7 @@ export function LocationImmersiveMap({
                     className="h-11 rounded-full border-border/60 bg-muted/80 pl-9 pr-4 focus-visible:ring-2 focus-visible:ring-inset"
                     data-testid="one-location-map-search"
                     inputMode="search"
-                    placeholder="Search"
+                    placeholder="Search people"
                     value={searchQuery}
                     onChange={(event) => setSearchQuery(event.target.value)}
                   />
@@ -4867,7 +4901,12 @@ export function LocationImmersiveMap({
                     data-testid="one-location-map-ghost"
                   >
                     <span
-                      className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--app-accent-surface)] text-[var(--app-accent-deep)] dark:text-[var(--app-accent-bright)]"
+                      className={cn(
+                        "grid h-9 w-9 shrink-0 place-items-center rounded-full transition-colors duration-[160ms]",
+                        isGhostMode
+                          ? "bg-[var(--app-accent-surface)] text-[var(--app-accent-deep)] dark:text-[var(--app-accent-bright)]"
+                          : "bg-foreground/[0.06] text-muted-foreground dark:bg-white/[0.08]",
+                      )}
                       aria-hidden="true"
                     >
                       {isGhostMode ? (
@@ -4886,7 +4925,6 @@ export function LocationImmersiveMap({
                       id="one-location-map-ghost-toggle"
                       data-testid="one-location-map-ghost-toggle"
                       checked={isGhostMode}
-                      disabled={busy === "presence"}
                       onCheckedChange={() => void setPresence()}
                     />
                   </div>

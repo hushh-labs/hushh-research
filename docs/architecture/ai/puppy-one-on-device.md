@@ -6,7 +6,7 @@
 toggle wiring audited and repaired 2026-09-02 (see the last section).
 
 The measurements below concern local execution. Dev also has a bounded remote
-inference path through the owner's BYOC pod and sealed device relay; the loopback
+inference path through a private pod and sealed device relay. The loopback
 bridge described here remains local-only. See the
 [canonical relay view](../views/deployment.md#puppy-and-direct-connections)
 and [current acceptance evidence](../../operations/acceptance/private-agents.md).
@@ -262,13 +262,12 @@ turn must never look like it happened on the owner's machine:
   speaking, so the effect sets the surface back to One before it enqueues a
   prompt, appends a confirmation turn, or opens the vault dialog.
 
-One's own header controls do not cross the switch. The model picker names the
-CLOUD model and writes One's preference, so it is gated on the surface (and
-its slot keeps its width, so the chip the reader just pressed does not slide
-sideways). One's status word is suppressed too, with one exception: work of
-One's that is still running or still waiting on the person is named
-("One is still working", "One needs you"), because it would otherwise happen
-entirely unseen behind `display:none`.
+The header model slot follows the selected agent. Puppy reads the trusted
+machine's catalog and changes the selection for this conversation or the
+machine default. Cloud retains its own preference. The compact layout
+places the same control in the character sheet. See the
+[private conversation contract](../modules/puppy.md#conversation-context)
+for saved history and model readiness.
 
 The mode is not persisted, but the scope is narrower than "every open": it
 resets to One every time the workspace MOUNTS, and the popover keeps the
@@ -382,37 +381,25 @@ Neither is reachable from a control the owner can see.
 
 What a phone could read today without new plumbing is exactly the heartbeat
 record: model, sessions, busy, version, machine specs and power, and the seal
-state. Puppy inference now has a pod-local relay contract and a focused-tested
-direct client in the local Hermes checkout. The serving dev backend still lacks
-its binding route, so direct inference is not a live end-to-end integration.
+state. Dev supports the signed sandbox binding and direct inference through
+the private pod. A successful device heartbeat alone does not verify that path.
 Other device state (gate, doctor, ledger, job audit, and
 `hussh_one.*` toggles) still needs heartbeat fields or a separate device control
 channel.
 
-## Private-agent inference relay (source status, 2026-09-24)
+## Private-agent inference relay
 
-The authorized inference path is the owner's verified BYOC pod. The app sends the
-turn to its pinned pod endpoint. The pod accepts Puppy only when the request has a
-local owner session and an active device binding that carries `puppy.inference`,
-names the same owner and HusshID, and records `deployment_target: user_gcp`. The
-pod then requires that device to be connected to its own broker. A missing or
-mismatched binding, a Shared or Hussh Pods deployment, or an unavailable local
-relay fails closed; the app does not fall back to a hub turn. The binding is
-issued from the owner's registry placement, and the inference scope is not issued
-for other deployment targets.
-
-The server-side path is source-verified. The local Hermes checkout now has a
-direct client that reuses an active trusted-device identity, requests a BYOC-only
-binding, and connects to the pod with sealed frames; its focused relay tests pass.
-The serving dev backend returned HTTP 404 for binding issuance on 2026-09-24.
-The client is not published through the Hermes remote, and a real owner/device
-relay rehearsal remains unverified. Do not describe Puppy as currently usable
-through the direct BYOC relay until deployment and device acceptance are complete.
+See [Puppy setup and qualification](../modules/puppy.md) for the Dev Confidential
+Sandbox pilot and the owner-cloud path. The app sends turns to its pinned pod.
+The pod requires a local owner session and a linked, approved device bound to
+the same placement. A missing device or unavailable local model fails closed.
+The Mac exposes inference only. Installed-device qualification is tracked in
+[private-agent acceptance](../../operations/acceptance/private-agents.md).
 
 ### Legacy hub relay compatibility
 
 The hub WebSocket at `/api/one/puppy/relay` remains for compatibility. Its server
-checks an active device, a provisioned `user_gcp` registry entry, the HTTPS pod
+checks an active device, a provisioned owner-cloud registry entry, the HTTPS pod
 URL, and pod identity before admitting inference. That is a BYOC gate, but it is
 not proof that the device and app are connected directly to the same pod. Shared
 and Hussh Pods are refused. Keep this route out of the current direct-path diagram

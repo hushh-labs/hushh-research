@@ -805,10 +805,33 @@ def collect(
     )
 
 
+def dark_api_pair(profile: dict[str, Any], args: Any) -> dict[str, Any]:
+    """Only the isolated main-owned dark lane deploys this two-revision shape."""
+    if (
+        args.environment != "production"
+        or args.phase != "pre-deploy"
+        or args.candidate_service != ["consent-protocol"]
+        or args.additional_candidate_service != ["consent-protocol"]
+        or args.frontend_only
+        or args.resolve_profile_only
+        or args.profile != DEFAULT_PROFILE
+    ):
+        raise BudgetError("dark API pair requires both production candidates")
+    effective = copy.deepcopy(profile)
+    api = effective["environments"]["production"]["services"]["consent-protocol"]
+    # Keep retained revisions, job reservations, pools and headroom unchanged.
+    if positive_int(api["candidate"]["max_instances"], "production API ceiling") < 2:
+        raise BudgetError("dark API pair exceeds the production ceiling")
+    api["candidate"]["max_instances"] = 2
+    return effective
+
+
 def main() -> int:
     args = _cli.parse_args(__doc__, CAPACITY_PHASES, DEFAULT_PROFILE)
     try:
         profile = json.loads(args.profile.read_text())
+        if args.dark_api_pair:
+            profile = dark_api_pair(profile, args)
         if args.target_sha:
             if args.environment != "uat":
                 raise BudgetError("source-bound worker capacity is UAT-only")

@@ -23,6 +23,7 @@ import {
 import { AnswerRequestCard } from "@/components/consent/answer-request-card";
 import { DirectMessageInfoRequestCard } from "./direct-message-info-request-card";
 import { DirectMessageLocationShareCard } from "./direct-message-location-share-card";
+import { messageSearchRanges } from "@/lib/direct-messages/message-search";
 
 /** Per-card crash isolation so a stale or malformed authorization card never crashes a conversation. */
 class SharedCardErrorBoundary extends Component<
@@ -60,17 +61,35 @@ export function directMessagePlainText(content: string): string | null {
   return content;
 }
 
+/** React text nodes keep message content inert even when a search contains HTML or regex characters. */
+export function MessageSearchText({ text, query = "", className }: { text: string; query?: string; className?: string }) {
+  const ranges = messageSearchRanges(text, query);
+  if (!ranges.length) return text;
+  const parts: ReactNode[] = [];
+  let previous = 0;
+  for (const { start, end } of ranges) {
+    parts.push(text.slice(previous, start), <mark key={start} className={className}>{text.slice(start, end)}</mark>);
+    previous = end;
+  }
+  parts.push(text.slice(previous));
+  return <>{parts}</>;
+}
+
 /** Opaque share messages resolve through their own live authorization owner. */
 export function DirectMessageSharedContent({
   content,
   senderIsViewer,
   peerPersonRef,
   textClassName,
+  searchQuery,
+  highlightClassName,
 }: {
   content: string;
   senderIsViewer: boolean;
   peerPersonRef?: string | null;
   textClassName?: string;
+  searchQuery?: string;
+  highlightClassName?: string;
 }) {
   const answerRequest = answerRequestReference(content);
   if (answerRequest) {
@@ -137,7 +156,7 @@ export function DirectMessageSharedContent({
     );
   return content ? (
     <p className={`${textClassName ?? ""} whitespace-pre-wrap break-words`}>
-      {content}
+      <MessageSearchText text={content} query={searchQuery} className={highlightClassName} />
     </p>
   ) : null;
 }

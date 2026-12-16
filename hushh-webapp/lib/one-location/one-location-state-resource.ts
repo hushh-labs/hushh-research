@@ -2,6 +2,7 @@ import type {
   OneLocationAutoApprovePreference,
   OneLocationAccessRequest,
   OneLocationGrant,
+  OneLocationReplacedGrant,
   OneLocationState,
 } from "@/lib/one-location/types";
 import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
@@ -148,6 +149,75 @@ export const OneLocationStateResource = {
 
     this.invalidate(userId);
     this.write(userId, { ...current, ownerGrants });
+    return true;
+  },
+
+  /** Apply one server-confirmed replacement atomically, without guessing by peer. */
+  applyCreatedOwnerGrant(
+    userId: string,
+    grant: OneLocationGrant,
+    replacedGrants: OneLocationReplacedGrant[],
+    fallbackState?: OneLocationState,
+    expectedRevision?: number,
+  ): boolean {
+    if (expectedRevision !== undefined && expectedRevision !== revisionFor(userId)) return false;
+    const current = this.readPresentation(userId) ?? fallbackState;
+    if (!current || grant.ownerUserId !== userId) return false;
+    // A missing predecessor may itself have replaced a card still in this
+    // snapshot. Reconcile that gap instead of publishing two Active cards.
+    if (replacedGrants.some(row => !current.ownerGrants.some(known => known.id === row.id))) return false;
+    if (replacedGrants.some(row => row.id === grant.id || row.status !== "revoked" ||
+      !row.id || !Number.isFinite(Date.parse(row.revokedAt)) || !Number.isFinite(Date.parse(row.updatedAt)))) return false;
+    const replacements = new Map(replacedGrants.map((row) => [row.id, row]));
+    const existing = current.ownerGrants.find((row) => row.id === grant.id);
+    const keepExisting = existing && (existing.status !== "active" || (
+      existing.updatedAt && (!grant.updatedAt || Date.parse(existing.updatedAt) > Date.parse(grant.updatedAt))
+    ));
+    const confirmed = keepExisting ? existing : existing ? {
+      ...existing, ...grant,
+      ownerDisplayName: grant.ownerDisplayName ?? existing.ownerDisplayName,
+      ownerPhotoUrl: grant.ownerPhotoUrl ?? existing.ownerPhotoUrl,
+      ownerMaskedPhone: grant.ownerMaskedPhone ?? existing.ownerMaskedPhone,
+      recipientDisplayName: grant.recipientDisplayName ?? existing.recipientDisplayName,
+      recipientPhotoUrl: grant.recipientPhotoUrl ?? existing.recipientPhotoUrl,
+      recipientMaskedPhone: grant.recipientMaskedPhone ?? existing.recipientMaskedPhone,
+    } : grant;
+    const ownerGrants = current.ownerGrants.map((row) => {
+      if (row.id === grant.id) return confirmed;
+      const replaced = replacements.get(row.id);
+      // The receipt only narrows already-known grants belonging to this owner.
+      // Unknown IDs never become invented history rows.
+      return replaced && row.ownerUserId === userId ? { ...row, ...replaced } : row;
+    });
+    if (!existing) ownerGrants.unshift(confirmed);
+    this.invalidate(userId);
+    this.write(userId, { ...current, ownerGrants });
+    return true;
+  },
+
+  /** Either party may stop; patch only that actor's already-known exact grant. */
+  mergeStoppedGrant(userId: string, grant: OneLocationGrant): boolean {
+    const current = this.readPresentation(userId);
+    if (!current || grant.status !== "revoked") return false;
+    let matched = false;
+    const patch = (row: OneLocationGrant) => {
+      if (row.id !== grant.id || row.ownerUserId !== grant.ownerUserId ||
+        row.recipientUserId !== grant.recipientUserId) return row;
+      matched = true;
+      return { ...row, ...grant,
+        ownerDisplayName: grant.ownerDisplayName ?? row.ownerDisplayName,
+        ownerPhotoUrl: grant.ownerPhotoUrl ?? row.ownerPhotoUrl,
+        ownerMaskedPhone: grant.ownerMaskedPhone ?? row.ownerMaskedPhone,
+        recipientDisplayName: grant.recipientDisplayName ?? row.recipientDisplayName,
+        recipientPhotoUrl: grant.recipientPhotoUrl ?? row.recipientPhotoUrl,
+        recipientMaskedPhone: grant.recipientMaskedPhone ?? row.recipientMaskedPhone,
+      };
+    };
+    const ownerGrants = current.ownerGrants.map(row => row.ownerUserId === userId ? patch(row) : row);
+    const receivedGrants = current.receivedGrants.map(row => row.recipientUserId === userId ? patch(row) : row);
+    if (!matched) return false;
+    this.invalidate(userId);
+    this.write(userId, { ...current, ownerGrants, receivedGrants });
     return true;
   },
 

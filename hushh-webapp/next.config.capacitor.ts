@@ -44,6 +44,7 @@ const capacitorConfig: NextConfig = {
   output: "export",
 
   experimental: {
+    cpus: 2,
     optimizePackageImports: ["@phosphor-icons/react"],
   },
 

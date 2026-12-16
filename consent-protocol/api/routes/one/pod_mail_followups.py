@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import time
 import traceback
 from typing import Literal
 
@@ -87,7 +88,35 @@ async def mail_followups(
                 selection = REQUEST_TYPES[operation].model_validate_json(data)
             except ValidationError:
                 raise _refuse(422, "INVALID_MAIL_REQUEST") from None
-            stream = operation == "brief" and request.headers.get("accept") == "text/event-stream"
+
+            async def free_time(day: str, zone: str):
+                from api.routes.one.pod_calendar_schedule import FreeTime, run_free_time
+
+                result = await run_free_time(
+                    FreeTime(date=day, time_zone=zone, all_windows=True), **door
+                )
+                return result["windows"]
+
+            wants_stream = request.headers.get("accept") == "text/event-stream"
+            stream = operation == "brief" and wants_stream
+            if operation == "draft" and wants_stream:
+                # The draft is written while the owner watches: stages and words as they happen, then
+                # the same answer a plain request returns. Admission has already happened above.
+                return StreamingResponse(
+                    draft_events(
+                        lambda: run_mail(
+                            operation,
+                            selection,
+                            owner=owner,
+                            free_time=free_time,
+                            check=check,
+                            consent_token=door["consent_token"],
+                            model_factory=private_workspace_model,
+                        )
+                    ),
+                    media_type="text/event-stream",
+                    headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"},
+                )
             result = await run_mail(
                 operation,
                 selection,
@@ -95,6 +124,7 @@ async def mail_followups(
                 check=check,
                 consent_token=door["consent_token"],
                 model_factory=private_workspace_model,
+                **({"free_time": free_time} if operation == "draft" else {}),
                 **({"progressive": True} if stream else {}),
             )
             if stream:
@@ -164,6 +194,78 @@ async def brief_events(batches):
         yield f"event: error\ndata: {json.dumps({'code': code})}\n\n"
     finally:
         await batches.aclose()
+
+
+_DRAFT_STREAM_SECONDS = 100
+
+
+def _error_code(exc: BaseException) -> str:
+    if isinstance(exc, GmailMetadataError):
+        return "MAIL_" + str(exc.code).upper()
+    if isinstance(exc, MailOverviewError):
+        return str(exc.code)
+    if isinstance(exc, HTTPException) and exc.status_code in {401, 403, 409}:
+        return "MAIL_CONNECTION_CHANGED"
+    return "MAIL_FOLLOWUP_UNAVAILABLE"
+
+
+async def draft_events(run):
+    """One draft as it is written: `stage` events (reading, writing, reviewing), `text` events (the
+    words so far), then `draft` with the finished answer, or `error`. A cancelled stream cancels the
+    work; nothing is kept for a draft that was never finished."""
+    from hushh_mcp.services import pod_mail_draft as drafting
+
+    queue: asyncio.Queue[tuple[str, dict]] = asyncio.Queue()
+
+    def progress(kind: str, data: dict) -> None:
+        queue.put_nowait((kind, data))
+
+    async def work():
+        token = drafting.bind_progress(progress)
+        try:
+            return await run()
+        finally:
+            drafting.release_progress(token)
+
+    started = time.monotonic()
+    marks: dict[str, int] = {}
+
+    def elapsed() -> int:
+        return int(round((time.monotonic() - started) * 1000))
+
+    task = asyncio.create_task(work())
+    task.add_done_callback(lambda _: queue.put_nowait(("done", {})))
+    try:
+        yield 'event: stage\ndata: {"stage":"reading"}\n\n'
+        async with asyncio.timeout(_DRAFT_STREAM_SECONDS):
+            while True:
+                kind, data = await queue.get()
+                if kind == "done":
+                    answer = task.result()
+                    # Where the time went, as this pod saw it, so the owner's screen can show the same numbers.
+                    marks["total"] = elapsed()
+                    yield f"event: stage\ndata: {json.dumps({'stage': 'ready', 'ms': marks})}\n\n"
+                    yield f"event: draft\ndata: {json.dumps(answer)}\n\n"
+                    return
+                if kind == "stage" and data.get("stage") == "writing":
+                    marks.setdefault("reading", elapsed())
+                elif kind == "stage" and data.get("stage") == "reviewing":
+                    marks["firstWrite"] = elapsed()
+                elif kind == "text":
+                    marks.setdefault("firstWords", elapsed())
+                yield f"event: {kind}\ndata: {json.dumps(data)}\n\n"
+    except Exception as exc:
+        code = _error_code(exc)
+        logging.getLogger(__name__).warning(
+            "private_mail_read operation=draft_stream code=%s %s",
+            code,
+            _failure_of(exc) if code == "MAIL_FOLLOWUP_UNAVAILABLE" else "",
+        )
+        yield f"event: error\ndata: {json.dumps({'code': code})}\n\n"
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
 
 def register(operation: MailOperation) -> None:

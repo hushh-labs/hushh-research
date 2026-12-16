@@ -13,8 +13,7 @@ import {
 } from "@/lib/kai/price-history";
 import { cn } from "@/lib/utils";
 
-import { formatDisplayMoney, formatMoney } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatMoney } from "@/lib/kai/market-value-format";
 
 /** Shared, non-smoothed area chart: never manufactures candles or a trend. */
 export function PriceHistoryChart({
@@ -40,17 +39,15 @@ export function PriceHistoryChart({
   formatValue?: (value: number, compact: boolean) => string;
   stockDetail?: boolean;
 }) {
-  useMarketCurrency();
+  void stockDetail;
   const normalizedCurrency = currency.trim().toUpperCase();
   const money = (value: number, compact = false) =>
     formatValue?.(value, compact) ??
-    (stockDetail
-      ? formatMoney(
-          value,
-          { region: normalizedCurrency === "INR" ? "IN" : "US", rate: null },
-          { source: normalizedCurrency, notation: compact ? "compact" : "standard", maximumFractionDigits: compact ? 1 : 2 },
-        )
-      : formatDisplayMoney(value, { source: currency, notation: compact ? "compact" : "standard", maximumFractionDigits: compact ? 1 : 2 }));
+    formatMoney(
+      value,
+      { region: normalizedCurrency === "INR" ? "IN" : "US", rate: null },
+      { source: normalizedCurrency, notation: compact ? "compact" : "standard", maximumFractionDigits: compact ? 1 : 2 },
+    );
 
   const fillId = `price-${useId().replace(/:/g, "")}`;
 

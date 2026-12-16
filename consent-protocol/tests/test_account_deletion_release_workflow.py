@@ -1293,3 +1293,157 @@ def test_production_deploys_share_one_global_concurrency_group() -> None:
         "cancel-in-progress": False,
         "queue": "max",
     }
+
+
+@pytest.mark.parametrize(
+    ("project", "fence_count", "failure_mode", "expected_status"),
+    [
+        ("hushh-pda-uat", "2", None, "reconciled_unfenced"),
+        ("hushh-pda-uat", "0", None, "already_unfenced"),
+        ("hushh-pda-uat", "2", "database_contract", "blocked"),
+        ("hushh-pda-uat", "2", "split_traffic", "blocked"),
+        ("hushh-pda-uat", "2", "routable_legacy_tag", "blocked"),
+        ("hushh-pda", "2", "zero_traffic_legacy_inventory", "blocked"),
+        ("hushh-pda", "2", None, "reconciled_unfenced"),
+    ],
+)
+def test_reconcile_stranded_fence_reopens_only_when_serving_v201_and_db_contract_are_proven(
+    monkeypatch,
+    tmp_path: Path,
+    project: str,
+    fence_count: str,
+    failure_mode: str | None,
+    expected_status: str,
+) -> None:
+    module = _activation_module()
+    rolled_back_sha = "b" * 40
+    candidate_sha = "a" * 40
+    legacy_sha = "d" * 40
+    args = SimpleNamespace(
+        project=project,
+        region="us-central1",
+        backend_service="consent-protocol",
+        backend_url="https://api.hushh.ai"
+        if project == "hushh-pda"
+        else "https://api.uat.hushh.ai",
+        oidc_audience="https://api.hushh.ai"
+        if project == "hushh-pda"
+        else "https://api.uat.hushh.ai",
+        scheduler_job="account-deletion-cleanup",
+        scheduler_service_account="account-deletion-cleanup",
+        expected_sha=candidate_sha,
+        expected_run_id="123",
+        fence_required=True,
+        reconcile_stranded_fence=True,
+        production_restoration=False,
+        evidence_prefix=str(tmp_path / "reconcile"),
+    )
+    traffic = [{"revisionName": "consent-protocol-serving", "percent": 100}]
+    if failure_mode == "split_traffic":
+        traffic = [
+            {"revisionName": "consent-protocol-serving", "percent": 90},
+            {"revisionName": "consent-protocol-other", "percent": 10},
+        ]
+    elif failure_mode == "routable_legacy_tag":
+        traffic.append({"revisionName": "consent-protocol-legacy", "percent": 0, "tag": "canary"})
+
+    revisions = [
+        {
+            "metadata": {
+                "name": "consent-protocol-serving",
+                "uid": "uid-serving",
+                "labels": {
+                    "deploy-sha": rolled_back_sha,
+                    "account-deletion-contract": "v201",
+                },
+            }
+        }
+    ]
+    if failure_mode in {"routable_legacy_tag", "zero_traffic_legacy_inventory"}:
+        revisions.append(
+            {
+                "metadata": {
+                    "name": "consent-protocol-legacy",
+                    "uid": "uid-legacy",
+                    "labels": {
+                        "deploy-sha": legacy_sha,
+                        "account-deletion-contract": "v201",
+                    },
+                }
+            }
+        )
+
+    service = {"metadata": {"uid": "svc-uid"}, "status": {"traffic": traffic}}
+    calls = []
+
+    monkeypatch.setattr(
+        module,
+        "supports_current_contract",
+        lambda sha, rollback=False: sha in {candidate_sha, rolled_back_sha},
+    )
+
+    @contextmanager
+    def _db(_args):
+        yield {"PGDATABASE": "postgres"}
+
+    monkeypatch.setattr(module, "database", _db)
+
+    def _run(argv, **_kwargs):
+        calls.append(argv)
+        if argv[:4] == ["gcloud", "run", "services", "describe"]:
+            return json.dumps(service)
+        if argv[:4] == ["gcloud", "run", "revisions", "list"]:
+            return json.dumps(revisions)
+        if argv[0] == "psql" and "--command" in argv:
+            sql = argv[-1]
+            if "contract_version()" in sql:
+                return "1" if failure_mode == "database_contract" else "2"
+            if "trg_block_account_deletion_during_release" in sql:
+                return fence_count
+            return "{}"
+        return ""
+
+    monkeypatch.setattr(module, "run", _run)
+    evidence = {"status": "blocked"}
+
+    if expected_status == "blocked":
+        with pytest.raises((ValueError, RuntimeError)):
+            module.reconcile_stranded_fence(args, evidence)
+        assert not any("remove_release_fence.sql" in arg for call in calls for arg in call)
+    else:
+        module.reconcile_stranded_fence(args, evidence)
+        assert evidence["status"] == expected_status
+        removed = any("remove_release_fence.sql" in arg for call in calls for arg in call)
+        assert removed is (fence_count == "2")
+        assert evidence["fence_removal"] == (
+            "confirmed_absent" if fence_count == "2" else "already_absent"
+        )
+        assert "expected_fence_count=0" in calls[-1]
+
+
+def test_deploy_workflows_reconcile_stranded_fence_after_non_activated_release() -> None:
+    uat_reconcile = _step("Reconcile account deletion fence after non-activated v201 settlement")
+    assert "always()" in uat_reconcile["if"]
+    assert "steps.activate-account-deletion.outcome != 'success'" in uat_reconcile["if"]
+    assert "--reconcile-stranded-fence" in uat_reconcile["run"]
+
+    prod_reconcile = _production_step(
+        "Reconcile account deletion fence after non-activated v201 settlement"
+    )
+    assert "always()" in prod_reconcile["if"]
+    assert "steps.activate-account-deletion.outcome != 'success'" in prod_reconcile["if"]
+    assert "--reconcile-stranded-fence" in prod_reconcile["run"]
+    _assert_no_uat_target(prod_reconcile["run"])
+
+    dev_workflow = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / "deploy-dev-implementation.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    dev_steps = {step.get("name"): step for step in dev_workflow["jobs"]["deploy"]["steps"]}
+    dev_reconcile = dev_steps[
+        "Reconcile account deletion fence after non-activated v201 settlement"
+    ]
+    assert "always()" in dev_reconcile["if"]
+    assert "steps.activate-account-deletion.outcome != 'success'" in dev_reconcile["if"]
+    assert "--reconcile-stranded-fence" in dev_reconcile["run"]

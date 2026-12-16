@@ -33,7 +33,7 @@ row and the orchestrator replays the set through the same validated writer:
 
 ```
 {"id":"<row id>","verdict":"correct|wrong|unsure","rule":"<rule>","citation":"<quote>"}
-uv run python scripts/ops/memory_judge.py --run-dir <run dir> replay --from <grader jsonl>
+cd consent-protocol && uv run python scripts/ops/memory_judge.py --run-dir <run dir> replay --from <grader jsonl>
 ```
 
 An earlier version told the grader to run `record` itself while the same lane

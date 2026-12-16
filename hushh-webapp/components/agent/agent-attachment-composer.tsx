@@ -51,6 +51,7 @@ import {
 } from "@/lib/agent/chat-attachments";
 import { activeFilesAccess } from "@/lib/files/connection";
 import {
+  peekFilesListCache,
   peekFilesWikiOverviewCache,
   peekFilesWikiPageCache,
 } from "@/lib/files/files-cache";
@@ -170,10 +171,12 @@ export function AgentAttachmentLeadingControls({
   const [wikiPages, setWikiPages] = useState<WikiSummaryPage[]>([]);
   const [wikiError, setWikiError] = useState<string | null>(null);
   const [wikiAttachingId, setWikiAttachingId] = useState<string | null>(null);
+  const [submenuHistoryCount, setSubmenuHistoryCount] = useState(0);
   const handledOpenSignalRef = useRef(openSignal ?? 0);
   const handledAttachSeqRef = useRef(nativeAttachRequest?.seq ?? 0);
   const oneFilesAbortRef = useRef<AbortController | null>(null);
   const wikiAbortRef = useRef<AbortController | null>(null);
+  const closeResetTimerRef = useRef<number | null>(null);
   const triggerPointerActivatedAtRef = useRef(0);
 
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
@@ -195,9 +198,26 @@ export function AgentAttachmentLeadingControls({
     oneFilesAbortRef.current?.abort();
     const controller = new AbortController();
     oneFilesAbortRef.current = controller;
+    setWikiView(false);
     setOneFilesView(true);
-    setOneFilesLoading(true);
+    setSubmenuHistoryCount((count) => count + 1);
     setOneFilesError(null);
+    const cacheKey = ownerId ?? "default";
+    const warm =
+      typeof peekFilesListCache === "function"
+        ? peekFilesListCache(cacheKey, "root")
+        : null;
+    const warmReady = Array.isArray(warm?.entries)
+      ? warm.entries.filter((entry: FileEntry) => entry.kind === "file" && entry.state === "ready")
+      : null;
+    if (warmReady && warmReady.length > 0) {
+      setOneFilesEntries(warmReady);
+      setOneFilesLoading(false);
+    } else if (oneFilesEntries.length > 0) {
+      setOneFilesLoading(false);
+    } else {
+      setOneFilesLoading(true);
+    }
     const listRoot = async () => {
       if (activeFilesAccess()) {
         return FilesService.list("root", "", false, controller.signal);
@@ -254,14 +274,16 @@ export function AgentAttachmentLeadingControls({
       );
     } catch {
       if (controller.signal.aborted) return;
-      setOneFilesError("Could not load your encrypted One Files library right now.");
-      setOneFilesEntries([]);
+      if (!warmReady?.length && oneFilesEntries.length === 0) {
+        setOneFilesError("Could not load your encrypted One Files library right now.");
+        setOneFilesEntries([]);
+      }
     } finally {
       if (!controller.signal.aborted) {
         setOneFilesLoading(false);
       }
     }
-  }, [ownerId, vaultKey, vaultOwnerToken]);
+  }, [oneFilesEntries.length, ownerId, vaultKey, vaultOwnerToken]);
 
   const triggerCamera = useCallback(async () => {
     if (disabled || atLimit || !ensureUnlocked()) return;
@@ -286,7 +308,12 @@ export function AgentAttachmentLeadingControls({
       try {
         const files = await captureNativePhotos(remainingSlots);
         if (files.length > 0) onSelectLocalFiles(files, "photos");
-      } catch {
+      } catch (err) {
+        const msg = err instanceof Error ? err.message.toLowerCase() : String(err ?? "").toLowerCase();
+        if (Capacitor.getPlatform() === "android" && (msg.includes("no such image") || msg.includes("filenotfound"))) {
+          photosInputRef.current?.click();
+          return;
+        }
         toast.error("Could not open Photos. Check photo library permissions in Settings.");
       }
       return;
@@ -304,7 +331,7 @@ export function AgentAttachmentLeadingControls({
         if (picked.length > 0) onSelectLocalFiles(picked, "device");
         return;
       }
-      deviceFileInputRef.current?.click();
+      toast.error("Could not read the selected file. Try choosing it again from Files.");
       return;
     }
     // Trigger the hidden file input synchronously within the user click gesture
@@ -325,6 +352,7 @@ export function AgentAttachmentLeadingControls({
     wikiAbortRef.current = controller;
     setOneFilesView(false);
     setWikiView(true);
+    setSubmenuHistoryCount((count) => count + 1);
     setWikiError(null);
     const cacheKey = ownerId ?? "default";
     const warm = typeof peekFilesWikiOverviewCache === "function"
@@ -545,22 +573,39 @@ export function AgentAttachmentLeadingControls({
   ]);
 
   useEffect(() => {
-    if (!menuOpen) {
-      oneFilesAbortRef.current?.abort();
-      oneFilesAbortRef.current = null;
-      wikiAbortRef.current?.abort();
-      wikiAbortRef.current = null;
+    if (menuOpen) {
+      if (closeResetTimerRef.current !== null) {
+        window.clearTimeout(closeResetTimerRef.current);
+        closeResetTimerRef.current = null;
+      }
+      return;
+    }
+    oneFilesAbortRef.current?.abort();
+    oneFilesAbortRef.current = null;
+    wikiAbortRef.current?.abort();
+    wikiAbortRef.current = null;
+    setWikiAttachingId(null);
+    if (closeResetTimerRef.current !== null) {
+      window.clearTimeout(closeResetTimerRef.current);
+    }
+    // Retain the active sub-view across the 110ms Popover / 190ms Sheet exit
+    // animation so closing from One Files or Personal Wiki never snaps height mid-exit.
+    closeResetTimerRef.current = window.setTimeout(() => {
+      closeResetTimerRef.current = null;
       setOneFilesView(false);
       setOneFilesError(null);
       setWikiView(false);
       setWikiError(null);
-      setWikiAttachingId(null);
-    }
+      setSubmenuHistoryCount(0);
+    }, 200);
   }, [menuOpen]);
 
   useEffect(() => () => {
     oneFilesAbortRef.current?.abort();
     wikiAbortRef.current?.abort();
+    if (closeResetTimerRef.current !== null) {
+      window.clearTimeout(closeResetTimerRef.current);
+    }
   }, []);
 
   const handleFileInputChange = (
@@ -637,11 +682,14 @@ export function AgentAttachmentLeadingControls({
   const inSubmenu = oneFilesView || wikiView;
 
   const menuBody = wikiView ? (
-    <div className="space-y-2.5">
+    <div className="space-y-2.5 transform-gpu animate-in fade-in-0 slide-in-from-right-2 duration-150 ease-(--motion-curve-enter) motion-reduce:animate-none">
       <div className="flex items-center gap-2 border-b border-[color:var(--app-separator)] pb-2">
         <button
           type="button"
-          onClick={() => setWikiView(false)}
+          onClick={() => {
+            setWikiView(false);
+            setSubmenuHistoryCount((count) => count + 1);
+          }}
           className="relative inline-flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50"
           aria-label="Back to attachment sources"
         >
@@ -745,11 +793,14 @@ export function AgentAttachmentLeadingControls({
       </div>
     </div>
   ) : oneFilesView ? (
-    <div className="space-y-2.5">
+    <div className="space-y-2.5 transform-gpu animate-in fade-in-0 slide-in-from-right-2 duration-150 ease-(--motion-curve-enter) motion-reduce:animate-none">
       <div className="flex items-center gap-2 border-b border-[color:var(--app-separator)] pb-2">
         <button
           type="button"
-          onClick={() => setOneFilesView(false)}
+          onClick={() => {
+            setOneFilesView(false);
+            setSubmenuHistoryCount((count) => count + 1);
+          }}
           className="relative inline-flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/50"
           aria-label="Back to attachment sources"
         >
@@ -835,7 +886,11 @@ export function AgentAttachmentLeadingControls({
   ) : (
     <div
       data-ui-role="grouped-card"
-      className="divide-y divide-[color:var(--app-separator)] overflow-hidden rounded-[16px] border border-[color:var(--app-glass-border)] bg-background/60 dark:bg-white/[0.04]"
+      className={cn(
+        "divide-y divide-[color:var(--app-separator)] overflow-hidden rounded-[16px] border border-[color:var(--app-glass-border)] bg-background/60 dark:bg-white/[0.04]",
+        submenuHistoryCount > 0 &&
+          "transform-gpu animate-in fade-in-0 slide-in-from-left-2 duration-150 ease-(--motion-curve-enter) motion-reduce:animate-none",
+      )}
     >
       {showNativeCameraSource ? (
         <AttachSourceRow
@@ -996,7 +1051,7 @@ function AttachSourceRow({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "relative flex w-full items-center gap-3 overflow-hidden px-3 py-2.5 text-left transition-colors",
+        "relative flex w-full items-center gap-3 overflow-hidden rounded-[12px] px-3 py-2.5 text-left transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
         "hover:bg-foreground/[0.045] active:enabled:duration-0 active:enabled:bg-foreground/[0.075]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent)]/50",
         "disabled:cursor-not-allowed disabled:opacity-45",
@@ -1042,6 +1097,8 @@ export type ComposerAttachmentChipProps = {
   action?: ReactNode;
   removeLabel: string;
   onRemove: () => void;
+  onClick?: () => void;
+  clickLabel?: string;
   ariaLabel?: string;
   testId?: string;
   status?: string;
@@ -1060,6 +1117,8 @@ export function ComposerAttachmentChip({
   action,
   removeLabel,
   onRemove,
+  onClick,
+  clickLabel,
   ariaLabel,
   testId,
   status,
@@ -1069,20 +1128,8 @@ export function ComposerAttachmentChip({
   const isError = tone === "error";
   const showProgress = typeof progress === "number" && Number.isFinite(progress);
 
-  return (
-    <div
-      data-testid={testId}
-      data-attachment-status={status}
-      data-attachment-lane={lane}
-      aria-label={ariaLabel}
-      className={cn(
-        "relative flex max-w-[260px] min-w-0 items-center gap-2.5 overflow-hidden rounded-[14px] border px-2.5 py-1.5 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.03)]",
-        isError
-          ? "border-destructive/35 bg-destructive/[0.08] text-foreground"
-          : "border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-foreground",
-        className,
-      )}
-    >
+  const leadingAndText = (
+    <>
       {previewUrl ? (
         <Image
           src={previewUrl}
@@ -1101,7 +1148,7 @@ export function ComposerAttachmentChip({
           )}
         </span>
       )}
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 text-left">
         <div className="truncate text-[13px] font-medium leading-[17px] text-foreground">
           {title}
         </div>
@@ -1111,6 +1158,35 @@ export function ComposerAttachmentChip({
           </div>
         ) : null}
       </div>
+    </>
+  );
+
+  return (
+    <div
+      data-testid={testId}
+      data-attachment-status={status}
+      data-attachment-lane={lane}
+      aria-label={ariaLabel}
+      className={cn(
+        "relative flex max-w-[260px] min-w-0 items-center gap-2.5 overflow-hidden rounded-[14px] border px-2.5 py-1.5 text-xs shadow-[0_1px_2px_rgba(0,0,0,0.03)]",
+        isError
+          ? "border-destructive/35 bg-destructive/[0.08] text-foreground"
+          : "border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-foreground",
+        className,
+      )}
+    >
+      {onClick ? (
+        <button
+          type="button"
+          aria-label={clickLabel ?? `Preview ${title}`}
+          onClick={onClick}
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-[10px] text-left transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+        >
+          {leadingAndText}
+        </button>
+      ) : (
+        leadingAndText
+      )}
       {action}
       <button
         type="button"
@@ -1132,16 +1208,36 @@ export function ComposerAttachmentChip({
   );
 }
 
+function isStatementImportCandidate(item: PendingChatAttachment): boolean {
+  if (!item.file) return false;
+  const name = item.name.toLowerCase();
+  const mime = item.mimeType.toLowerCase();
+  return (
+    name.endsWith(".pdf") ||
+    name.endsWith(".csv") ||
+    name.endsWith(".xlsx") ||
+    mime === "application/pdf" ||
+    mime === "text/csv" ||
+    mime === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+  );
+}
+
 export function AgentAttachmentDraftTray({
   attachments,
   onRemove,
   onRetry,
   onPromote,
+  onUnpromote,
+  onPreview,
+  onImportPortfolioFile,
 }: {
   attachments: readonly PendingChatAttachment[];
   onRemove: (localId: string) => void;
   onRetry?: (localId: string) => void;
   onPromote?: (localId: string) => void;
+  onUnpromote?: (localId: string) => void;
+  onPreview?: (item: PendingChatAttachment) => void;
+  onImportPortfolioFile?: (localId: string, file: File) => void;
 }) {
   if (attachments.length === 0) return null;
   return (
@@ -1166,6 +1262,12 @@ export function AgentAttachmentDraftTray({
             onPromote &&
             !isCoreMarkdown &&
             item.source !== "one_files",
+        );
+        const canImportPortfolio = Boolean(
+          onImportPortfolioFile &&
+            item.file &&
+            !isError &&
+            isStatementImportCandidate(item),
         );
         const readyLabel = isCoreMarkdown
           ? "Core file"
@@ -1210,6 +1312,12 @@ export function AgentAttachmentDraftTray({
             progress={isBusy ? item.progress : null}
             tone={isError ? "error" : "default"}
             className="shrink-0"
+            onClick={
+              onPreview && !isError && (item.file || item.fileId)
+                ? () => onPreview(item)
+                : undefined
+            }
+            clickLabel={`Preview ${item.name}`}
             action={
               isError && onRetry ? (
                 <Button
@@ -1221,28 +1329,55 @@ export function AgentAttachmentDraftTray({
                 >
                   Retry
                 </Button>
-              ) : canPromote ? (
-                <button
-                  type="button"
-                  data-testid="agent-draft-attachment-save-to-files"
-                  aria-label={
-                    item.promoted
-                      ? `${item.name} saved to Files`
-                      : `Save ${item.name} to Files`
-                  }
-                  title={item.promoted ? "Saved in One Files" : "Save to Files"}
-                  disabled={Boolean(item.promoted || item.promoting)}
-                  onClick={() => onPromote?.(item.localId)}
-                  className="relative inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground disabled:opacity-80"
-                >
-                  {item.promoting ? (
-                    <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
-                  ) : item.promoted ? (
-                    <Check className="size-3.5 text-emerald-500" aria-hidden="true" />
-                  ) : (
-                    <FolderLock className="size-3.5" aria-hidden="true" />
-                  )}
-                </button>
+              ) : (canImportPortfolio || canPromote) ? (
+                <div className="flex shrink-0 items-center gap-1">
+                  {canImportPortfolio && item.file ? (
+                    <button
+                      type="button"
+                      data-testid="agent-draft-attachment-import-portfolio"
+                      aria-label={`Import ${item.name} to portfolio`}
+                      title="Import statement directly into Finance portfolio"
+                      onClick={() => onImportPortfolioFile?.(item.localId, item.file!)}
+                      className="inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-primary/12 px-2 text-[11px] font-semibold text-primary transition-colors hover:bg-primary/20"
+                    >
+                      <FileUp className="size-3" aria-hidden="true" />
+                      <span>Portfolio</span>
+                    </button>
+                  ) : null}
+                  {canPromote ? (
+                    <button
+                      type="button"
+                      data-testid="agent-draft-attachment-save-to-files"
+                      aria-label={
+                        item.promoted
+                          ? `Undo saving ${item.name} to Files`
+                          : `Save ${item.name} to Files`
+                      }
+                      title={
+                        item.promoted
+                          ? "Saved in One Files (click to undo)"
+                          : "Save to Files"
+                      }
+                      disabled={Boolean(item.promoting || (item.promoted && !onUnpromote))}
+                      onClick={() => {
+                        if (item.promoted) {
+                          onUnpromote?.(item.localId);
+                        } else {
+                          onPromote?.(item.localId);
+                        }
+                      }}
+                      className="relative inline-flex size-7 shrink-0 items-center justify-center overflow-hidden rounded-full text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground disabled:opacity-80"
+                    >
+                      {item.promoting ? (
+                        <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                      ) : item.promoted ? (
+                        <Check className="size-3.5 text-emerald-500" aria-hidden="true" />
+                      ) : (
+                        <FolderLock className="size-3.5" aria-hidden="true" />
+                      )}
+                    </button>
+                  ) : null}
+                </div>
               ) : null
             }
             removeLabel={`Remove ${item.name}`}

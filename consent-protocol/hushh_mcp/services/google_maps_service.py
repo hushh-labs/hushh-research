@@ -6,19 +6,26 @@ calls our own /api/one/location/maps/* endpoints, which call this service.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import math
 import os
 import time
+from contextlib import AbstractAsyncContextManager
 from typing import Any, Literal
 from urllib.parse import quote
+from weakref import WeakKeyDictionary
 
 import httpx
 from cachetools import TTLCache
 from redis import asyncio as redis_asyncio
 
 from hushh_mcp.config import GOOGLE_MAPS_API_KEY
+from hushh_mcp.runtime_providers.capability_health import (
+    record_capability_failure,
+    record_capability_success,
+)
 from hushh_mcp.services import place_taxonomy as _taxonomy
 from hushh_mcp.services.nearby_place_discovery import (
     DiscoveryLimits,
@@ -33,6 +40,14 @@ from hushh_mcp.services.place_geometry import (
 logger = logging.getLogger(__name__)
 
 _TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+_HTTP_LIMITS = httpx.Limits(
+    max_keepalive_connections=20,
+    max_connections=50,
+    keepalive_expiry=60.0,
+)
+_POOLED_HTTP_CLIENTS: WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient] = (
+    WeakKeyDictionary()
+)
 _PLACES_BASE = "https://places.googleapis.com"
 _PLACES_NEARBY_URL = f"{_PLACES_BASE}/v1/places:searchNearby"
 _PLACES_TEXT_URL = f"{_PLACES_BASE}/v1/places:searchText"
@@ -51,9 +66,10 @@ _NEARBY_DISCOVERY_CONCURRENCY = 6
 _NEARBY_DISCOVERY_TIMEOUT_SECONDS = 25.0
 
 # Repeat opens at the same spot reuse a short-lived response cache. Check-in
-# keys use the exact origin because shaped rows already carry distances and a
-# 500 m inclusion decision. The separate, wider-radius directory keeps its
-# existing coarse grid cache, at three decimal places (roughly 110 m).
+# keys snap to a fine 4-decimal grid (roughly 11 m) so normal stationary GPS
+# jitter hits the cache instead of re-sweeping Places, while a real 30+ m walk
+# still re-evaluates the 500 m radius edges. The separate, wider-radius
+# directory keeps its coarse 3-decimal grid cache (roughly 110 m).
 #
 # Google's Maps Platform terms permit exactly this: temporary caching for
 # Customer Application performance is allowed for under 30 consecutive
@@ -72,6 +88,7 @@ _NEARBY_DISCOVERY_TIMEOUT_SECONDS = 25.0
 #         nothing breaks.
 _PLACES_CACHE_TTL_SECONDS = 600.0
 _PLACES_CACHE_CELL_DECIMALS = 3
+_NEARBY_CACHE_CELL_DECIMALS = 4
 _PLACES_CACHE_MAX_ENTRIES = 2_000
 # Version shaped results with the taxonomy and discovery strategy so a rolling
 # deployment cannot mix old category assignments with this revision.
@@ -114,6 +131,7 @@ def clear_places_cache() -> None:
     global _redis_client
     _nearby_places_cache.clear()
     _directory_cache.clear()
+    _POOLED_HTTP_CLIENTS.clear()
     _redis_client = None
 
 
@@ -121,6 +139,13 @@ def _geo_cell(lat: float, lng: float) -> tuple[float, float]:
     return (
         round(float(lat), _PLACES_CACHE_CELL_DECIMALS),
         round(float(lng), _PLACES_CACHE_CELL_DECIMALS),
+    )
+
+
+def _nearby_geo_cell(lat: float, lng: float) -> tuple[float, float]:
+    return (
+        round(float(lat), _NEARBY_CACHE_CELL_DECIMALS),
+        round(float(lng), _NEARBY_CACHE_CELL_DECIMALS),
     )
 
 
@@ -418,9 +443,32 @@ def is_configured() -> bool:
     return bool(GOOGLE_MAPS_API_KEY)
 
 
-def _async_client() -> httpx.AsyncClient:
-    # Wrapped so tests can inject a MockTransport client.
-    return httpx.AsyncClient(timeout=_TIMEOUT)
+class _SharedAsyncClientLease(AbstractAsyncContextManager[httpx.AsyncClient]):
+    """Borrow the loop-local pooled AsyncClient without closing it on exit."""
+
+    def __init__(self, client: httpx.AsyncClient) -> None:
+        self._client = client
+
+    async def __aenter__(self) -> httpx.AsyncClient:
+        return self._client
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+
+def _async_client() -> AbstractAsyncContextManager[httpx.AsyncClient]:
+    # Wrapped so tests can inject a MockTransport client (`httpx.AsyncClient`
+    # itself is an AsyncContextManager). Production calls reuse a loop-scoped
+    # connection pool so repeated Google Maps requests avoid repeated TLS setup.
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return httpx.AsyncClient(timeout=_TIMEOUT, limits=_HTTP_LIMITS)
+    client = _POOLED_HTTP_CLIENTS.get(loop)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(timeout=_TIMEOUT, limits=_HTTP_LIMITS)
+        _POOLED_HTTP_CLIENTS[loop] = client
+    return _SharedAsyncClientLease(client)
 
 
 def _require_key() -> str:
@@ -646,13 +694,23 @@ class GoogleMapsService:
                     },
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError("Nearby place lookup failed.", status_code=502) from exc
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning(
                 "maps.reverse_geocode nearby upstream %s",
                 response.status_code,
             )
             raise GoogleMapsError("Nearby place lookup failed.", status_code=502)
+        record_capability_success("maps")
 
         places = response.json().get("places") or []
         if not places:
@@ -710,12 +768,22 @@ class GoogleMapsService:
                     json=body,
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError(
                     f"Places autocomplete failed: {exc}", status_code=502
                 ) from exc
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning("maps.autocomplete upstream %s", response.status_code)
             raise GoogleMapsError("Places autocomplete failed.", status_code=502)
+        record_capability_success("maps")
         data = _provider_object(response, "Places autocomplete")
         provider_suggestions = data.get("suggestions") or []
         if not isinstance(provider_suggestions, list):
@@ -803,13 +871,21 @@ class GoogleMapsService:
                 json=body,
             )
         except httpx.HTTPError as exc:
+            record_capability_failure("maps", "provider_unavailable", exc, provider="google_maps")
             raise GoogleMapsError(
                 f"Nearby places lookup failed: {exc}",
                 status_code=502,
             ) from exc
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning("maps.nearby_places upstream %s", response.status_code)
             raise GoogleMapsError("Nearby places lookup failed.", status_code=502)
+        record_capability_success("maps")
         payload = _provider_object(response, "Nearby places lookup")
         provider_places = payload.get("places") or []
         if not isinstance(provider_places, list):
@@ -894,7 +970,7 @@ class GoogleMapsService:
         category: NearbyPlaceCategory = "all",
     ) -> list[dict[str, Any]]:
         """Discover within 500 m; preserve partial results without caching them."""
-        cache_key_parts = (category, float(lat), float(lng))
+        cache_key_parts = (category, *_nearby_geo_cell(lat, lng))
         cached = await _places_cache_get(_nearby_places_cache, "nearby", cache_key_parts)
         if cached is not None:
             return cached
@@ -1014,15 +1090,25 @@ class GoogleMapsService:
                     json=body,
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError(
                     f"Directory lookup failed: {exc}",
                     status_code=502,
                 ) from exc
 
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             # Never log the category with coordinates alongside it.
             logger.warning("maps.directory upstream %s", response.status_code)
             raise GoogleMapsError("Directory lookup failed.", status_code=502)
+        record_capability_success("maps")
 
         payload = _provider_object(response, "Directory lookup")
         provider_places = payload.get("places") or []
@@ -1130,11 +1216,21 @@ class GoogleMapsService:
                     },
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError(f"Place details failed: {exc}", status_code=502) from exc
 
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning("maps.directory_details upstream %s", response.status_code)
             raise GoogleMapsError("Place details failed.", status_code=502)
+        record_capability_success("maps")
 
         data = _provider_object(response, "Place details lookup")
 
@@ -1198,10 +1294,20 @@ class GoogleMapsService:
                     },
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError(f"Place details failed: {exc}", status_code=502) from exc
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning("maps.place_details upstream %s", response.status_code)
             raise GoogleMapsError("Place details failed.", status_code=502)
+        record_capability_success("maps")
         data = _provider_object(response, "Place details lookup")
         location = data.get("location") or {}
         if not isinstance(location, dict):
@@ -1234,12 +1340,22 @@ class GoogleMapsService:
         display = str(display_name.get("text") or "").strip()[:160]
         address = str(data.get("formattedAddress") or "").strip()[:300]
         label = ", ".join(part for part in (display, address) if part) or display or address
+        types = _place_types(data)
+        raw_primary_type = str(data.get("primaryType") or "").strip()[:80] or None
+        if raw_primary_type is None:
+            from hushh_mcp.operons.location.place_rating_policy import SENSITIVE_PLACE_TYPES
+
+            raw_primary_type = next(
+                (t for t in types if t.lower() in SENSITIVE_PLACE_TYPES),
+                None,
+            )
         return {
             "placeId": str(data.get("id") or place_id),
             "label": label,
             "latitude": latitude,
             "longitude": longitude,
-            "categories": _place_categories(_place_types(data)),
+            "primaryType": raw_primary_type,
+            "categories": _place_categories(types),
         }
 
     async def reverse_geocode(self, *, lat: float, lng: float) -> dict[str, Any]:
@@ -1251,12 +1367,22 @@ class GoogleMapsService:
                     params={"latlng": f"{lat},{lng}", "key": key},
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError("Reverse geocode failed.", status_code=502) from exc
         if response.status_code == 403:
             return await self._nearest_place_address(key=key, lat=lat, lng=lng)
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning("maps.reverse_geocode upstream %s", response.status_code)
             raise GoogleMapsError("Reverse geocode failed.", status_code=502)
+        record_capability_success("maps")
         data = _provider_object(response, "Reverse geocode")
         results = data.get("results") or []
         if not results:
@@ -1320,10 +1446,20 @@ class GoogleMapsService:
                     json=body,
                 )
             except httpx.HTTPError as exc:
+                record_capability_failure(
+                    "maps", "provider_unavailable", exc, provider="google_maps"
+                )
                 raise GoogleMapsError(f"Route ETA failed: {exc}", status_code=502) from exc
         if response.status_code >= 400:
+            record_capability_failure(
+                "maps",
+                "provider_unavailable",
+                RuntimeError(f"upstream {response.status_code}"),
+                provider="google_maps",
+            )
             logger.warning("maps.route_eta upstream %s", response.status_code)
             raise GoogleMapsError("Route ETA failed.", status_code=502)
+        record_capability_success("maps")
         routes = response.json().get("routes") or []
         if not routes:
             raise GoogleMapsError("No route found.", status_code=502)

@@ -148,6 +148,28 @@ def _filters(patterns: dict[str, list[str]] | None = None) -> dict[str, _Filter]
     return {name: _Filter(list(lines)) for name, lines in source.items()}
 
 
+def test_dependency_review_filter_is_scoped_and_wired_to_preflight():
+    jobs = _workflow()["jobs"]
+    assert jobs["paths"]["outputs"]["dependencies"] == "${{ steps.filter.outputs.dependencies }}"
+    selected = _filters()["dependencies"].match_file
+    for path in (
+        "hushh-webapp/package-lock.json",
+        "packages/hushh-mcp/package.json",
+        "hushh-webapp/e2e/fixtures/direct-calls-relay/go.mod",
+        "hushh-webapp/e2e/fixtures/direct-calls-relay/go.sum",
+        "consent-protocol/requirements-dev.txt",
+        "consent-protocol/uv.lock",
+        "consent-protocol/pyproject.toml",
+        "hushh-webapp/ios/App/Package.resolved",
+        "hushh-webapp/android/app/build.gradle",
+        ".github/workflows/ci.yml",
+        "consent-protocol/.github/actions/setup-python-uv/action.yml",
+    ):
+        assert selected(path), path
+    for path in ("docs/guide.md", "hushh-webapp/app/page.tsx", "consent-protocol/app.py"):
+        assert not selected(path), path
+
+
 def _resolve_path_outputs(
     event: str, filter_outputs: dict[str, str], tmp_path: Path, *, override: bool, level="focused"
 ) -> dict[str, str]:
@@ -909,6 +931,7 @@ def test_release_controller_fixtures_keep_coverage_without_backend_database_lane
         "consent-protocol/tests/test_direct_uat_acceptance.py",
         "consent-protocol/tests/test_advisors_runtime_config_wiring.py",
         "consent-protocol/tests/test_cloudbuild_step_arg_limit.py",
+        "consent-protocol/tests/test_dark_sandbox_route.py",
         "consent-protocol/tests/test_dev_release_classification.py",
         "consent-protocol/tests/test_frontend_prebuilt_image_contract.py",
         "consent-protocol/tests/test_hushh_tech_runtime_config.py",

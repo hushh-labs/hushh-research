@@ -104,11 +104,18 @@ class _Registry:
         self.row.setdefault("backend_metadata", {}).setdefault("bindings", {})[device_id] = record
         return True
 
-    async def record_puppy_access(self, *, user_id, device_id, access):
-        self.row.setdefault("backend_metadata", {}).setdefault("puppyAccess", {})[device_id] = (
-            access
-        )
-        return 1
+    async def record_puppy_access(self, *, user_id, device_id, access, readiness, previous):
+        metadata = self.row["backend_metadata"]
+        if user_id != self.row["user_id"] or (
+            access["enabled"]
+            and (
+                metadata.get("directReadiness") != readiness
+                or metadata.get("puppyAccess", {}).get(device_id) != previous
+            )
+        ):
+            return None
+        metadata.setdefault("puppyAccess", {})[device_id] = access
+        return int(metadata.get("bindings", {}).get(device_id, {}).get("version", 0))
 
     async def record_endpoint(
         self, *, user_id, hushh_id, pod_key_id, pod_public_key, service_uid, url

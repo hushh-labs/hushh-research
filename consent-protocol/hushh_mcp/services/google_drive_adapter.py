@@ -248,6 +248,7 @@ class DriveReadError(RuntimeError):
         provider_reason: str | None = None,
     ):
         super().__init__(code)
+        self.code = code
         self.retryable = retryable
         self.status_code = status_code
         self.provider_reason = provider_reason

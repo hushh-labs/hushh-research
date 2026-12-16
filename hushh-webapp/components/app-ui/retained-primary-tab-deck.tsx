@@ -33,6 +33,7 @@ import {
 } from "@/components/observability/location-funnel-observer";
 import { RouteSuspenseFallback } from "@/components/system/route-suspense-fallback";
 import { VaultLockGuard } from "@/components/vault/vault-lock-guard";
+import { requestInfinityScrollScan } from "@/lib/morphy-ux/infinity-scroll-edge";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { VoiceSurfaceActivityBoundary } from "@/lib/kai/actions/voice-surface-activity";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -41,10 +42,10 @@ import { useRedeemReferralAttribution } from "@/lib/referral/use-redeem-referral
 export type PrimaryRetainedTabSlot = "chat" | "dashboard" | "connect" | "feed";
 
 const PREWARM_ORDER: readonly PrimaryRetainedTabSlot[] = [
+  "chat",
   "dashboard",
   "connect",
   "feed",
-  "chat",
 ];
 
 const INITIAL_PREWARM_QUIET_MS = 450;
@@ -104,8 +105,8 @@ const CHAT_SLOT_CONTAIN_STYLE: CSSProperties = {
 } as CSSProperties;
 
 const SLOT_SURFACE_LABELS: Record<PrimaryRetainedTabSlot, string> = {
-  chat: "Agent One",
-  dashboard: "One",
+  chat: "One",
+  dashboard: "Dashboard",
   connect: "Connect",
   feed: "Feed",
 };
@@ -175,6 +176,9 @@ function RetainedTabSlotPane({
         inert={!active}
         aria-hidden={!active || undefined}
         data-retained-tab-pane={paneId}
+        data-infinity-scroll-stage={
+          active && scrollMode === "standard" ? "route" : undefined
+        }
       >
         <div
           ref={scrollRef}
@@ -408,6 +412,11 @@ export const RetainedPrimaryTabDeck = memo(function RetainedPrimaryTabDeck({
       }
     };
   }, [effectiveWarmed, enabled]);
+
+  useEffect(() => {
+    if (!enabled || activeSlot === null) return;
+    requestInfinityScrollScan();
+  }, [activeSlot, enabled]);
 
   if (!enabled) return null;
 

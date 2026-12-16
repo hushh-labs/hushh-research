@@ -230,8 +230,11 @@ def _roster_tool_names() -> set[str]:
         if isinstance(tool, SkillToolset):
             names.update(getattr(tool, "exposed_tool_names", ()))
             continue
-        if isinstance(tool, WorkspaceDomainToolset):
-            names.update(tool.declared_names)
+        declared = getattr(tool, "declared_names", None)
+        if isinstance(tool, WorkspaceDomainToolset) or isinstance(
+            declared, (tuple, list, set, frozenset)
+        ):
+            names.update(str(item) for item in (declared or ()) if item)
             continue
         names.add(
             tool.agent.name
@@ -633,6 +636,10 @@ def test_session_category_projection_auto_and_custom():
         state={"hussh:thread_title": "One", STATE_THREAD_CATEGORY: "Finance"},
         events=[],
     )
+    assert _session_category_projection(pinned_one) == ("Finance", "custom")
+    pinned_one.state["hussh:is_main_chat"] = False
+    assert _session_category_projection(pinned_one) == ("Finance", "custom")
+    pinned_one.state = {"hussh:is_main_chat": True, "hussh:thread_title": "Different"}
     assert _session_category_projection(pinned_one) == (None, "pinned")
 
 
@@ -742,6 +749,8 @@ async def test_search_uses_visible_selection_labels_and_never_ended_answers(monk
 
     for term in ["hidden-seed-sentinel", "hidden-recipient-sentinel", "revoked-answer-sentinel"]:
         assert (await run(term))["results"] == []
+    session.state = {"hussh:is_main_chat": False, "hussh:thread_title": "One"}
+    assert (await run("One"))["results"][0]["conversation"]["is_main_chat"] is False
     assert (await run("Selected a meeting"))["results"][0]["excerpt"] == "Selected a meeting"
     assert (await run("Your selection"))["results"][0]["excerpt"] == "Your selection"
     assert "needle" in _excerpt("ß" * 260 + "needle", "needle")

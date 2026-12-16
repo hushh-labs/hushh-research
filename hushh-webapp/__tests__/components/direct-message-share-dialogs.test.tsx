@@ -1,17 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2026 Hussh
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import {
+  DirectMessageAnswerRequestDialog,
   DirectMessageInfoRequestLauncher,
   DirectMessageLocationShareDialog,
   DirectMessageWalletShareDialog,
 } from "@/components/direct-messages/direct-message-share-request-dialogs";
 import {
+  formatAnswerRequestReference,
   formatInfoRequestReference,
   formatLocationShareReference,
 } from "@/lib/direct-messages/shared-content-contract";
 import { PersonProfileService } from "@/lib/services/person-profile-service";
+import { AnswerRequestService, AnswerRequestAlreadyPendingError } from "@/lib/services/answer-request-service";
 import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
@@ -105,6 +110,7 @@ function buildCardSummary(overrides: Partial<WalletCardSummary> & { cardId: stri
 describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuthState.userId = "user-owner";
     OneLocationStateResource.discardAll();
     mockVaultState.isVaultUnlocked = true;
     mockVaultState.vaultKey = "test-vault-key";
@@ -120,10 +126,49 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
 
   afterEach(() => {
     cleanup();
+    publishValidatedAuthSessionOwner(null);
     OneLocationStateResource.discardAll();
   });
 
-  it("reuses the created info-request bundle on retry and displays a visible error when posting the chat card fails", async () => {
+  it.each(["vault", "account", "reopen"])("retires sharing without a stuck dialog or late card after %s changes", async boundary => {
+    vi.spyOn(OneLocationService, "listRecipientsPage").mockResolvedValue({
+      items: [{ userId: "user-peer", publicPersonRef: "peer-ref-1", displayName: "Bob",
+        canReceiveLocation: true, keyId: "peer-key-1", publicKeyJwk: { kty: "EC", crv: "P-256", x: "x", y: "y" } }],
+      page: 1, limit: 50, hasMore: false, total: 1,
+    } as Awaited<ReturnType<typeof OneLocationService.listRecipientsPage>>);
+    const point = { latitude: 37, longitude: -122, accuracyMeters: 12, capturedAt: "2026-12-14T12:00:00Z" };
+    let finishOldCapture!: (value: typeof point) => void;
+    vi.spyOn(OneLocationService, "captureCurrentPosition")
+      .mockImplementationOnce(() => new Promise(resolve => { finishOldCapture = resolve; }))
+      .mockResolvedValue(point);
+    const create = vi.spyOn(OneLocationService, "createGrantWithEnvelope").mockResolvedValue({
+      grant: { id: UUID_V7_GRANT, ownerUserId: "user-owner", recipientUserId: "user-peer", recipientKeyId: "peer-key-1",
+        status: "active", consentScope: "location.live", capabilityScopes: [], durationHours: 1 },
+    } as Awaited<ReturnType<typeof OneLocationService.createGrantWithEnvelope>>);
+    const props = { open: true, onOpenChange: vi.fn(), peerPersonRef: "peer-ref-1", peerDisplayName: "Bob", onSendOpaqueMessage: vi.fn().mockResolvedValue(undefined) };
+    const view = render(<DirectMessageLocationShareDialog {...props} />);
+    let submit = await screen.findByTestId("dm-location-share-submit");
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(submit);
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+    if (boundary === "reopen") {
+      view.rerender(<DirectMessageLocationShareDialog {...props} open={false} />);
+      view.rerender(<DirectMessageLocationShareDialog {...props} />);
+      submit = await screen.findByTestId("dm-location-share-submit");
+    } else act(() => {
+      if (boundary === "vault") advanceVaultSessionEpoch();
+      else { publishValidatedAuthSessionOwner("different-owner"); publishValidatedAuthSessionOwner("user-owner"); }
+    });
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(props.onSendOpaqueMessage).toHaveBeenCalledTimes(1));
+    await act(async () => { finishOldCapture(point); });
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(props.onSendOpaqueMessage).toHaveBeenCalledTimes(1);
+    expect(props.onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it.each([false, true])("reuses an info-request retry only for the same owner (owner changed=%s)", async (ownerChanged) => {
     vi.spyOn(PersonProfileService, "getViewer").mockResolvedValue({
       personRef: "peer-ref-1",
       displayName: "Bob",
@@ -147,7 +192,7 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       .mockResolvedValueOnce(undefined);
     const onOpenChange = vi.fn();
 
-    render(
+    const view = render(
       <DirectMessageInfoRequestLauncher
         open={true}
         onOpenChange={onOpenChange}
@@ -182,17 +227,26 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
     const [firstToken, firstClientMsgId] = onSendOpaqueMessage.mock.calls[0]!;
     expect(firstToken).toBe(formatInfoRequestReference(UUID_V7_BUNDLE));
 
+    if (ownerChanged) {
+      mockAuthState.userId = "second-owner";
+      mockInfoRequestHook.submitWithReceipt.mockResolvedValue({ bundle: { bundleId: UUID_V7_GRANT } });
+      view.rerender(<DirectMessageInfoRequestLauncher open onOpenChange={onOpenChange}
+        peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={onSendOpaqueMessage} />);
+    }
     // Attempt 2 (retry with unchanged draft): MUST NOT create a duplicate bundle; reuses bundleId + clientMessageId.
     fireEvent.click(submitButton);
     await waitFor(() => {
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
-    expect(mockInfoRequestHook.submitWithReceipt).toHaveBeenCalledTimes(1);
+    expect(mockInfoRequestHook.submitWithReceipt).toHaveBeenCalledTimes(ownerChanged ? 2 : 1);
     expect(onSendOpaqueMessage).toHaveBeenCalledTimes(2);
-    expect(onSendOpaqueMessage.mock.calls[1]).toEqual([firstToken, firstClientMsgId]);
+    if (ownerChanged) {
+      expect(onSendOpaqueMessage.mock.calls[1]![0]).toBe(formatInfoRequestReference(UUID_V7_GRANT));
+      expect(onSendOpaqueMessage.mock.calls[1]![1]).not.toBe(firstClientMsgId);
+    } else expect(onSendOpaqueMessage.mock.calls[1]).toEqual([firstToken, firstClientMsgId]);
   });
 
-  it("shares encrypted live location in-thread with persisted precision and idempotent retry without redirecting", async () => {
+  it.each(["timed", "until_stopped"] as const)("shares encrypted live location (%s) in-thread with persisted precision and idempotent retry without redirecting", async (durationMode) => {
     vi.spyOn(OneLocationService, "listRecipientsPage").mockResolvedValue({
       items: [
         {
@@ -228,9 +282,9 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
           status: "active",
           consentScope: "location.live",
           capabilityScopes: [],
-          durationMode: "timed",
-          durationHours: 1,
-          expiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+          durationMode,
+          durationHours: durationMode === "timed" ? 1 : null,
+          expiresAt: durationMode === "timed" ? new Date(Date.now() + 3_600_000).toISOString() : null,
         },
       } as Awaited<ReturnType<typeof OneLocationService.createGrantWithEnvelope>>);
 
@@ -255,6 +309,11 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       expect((submitButton as HTMLButtonElement).disabled).toBe(false);
     });
 
+    if (durationMode === "until_stopped") {
+      fireEvent.click(screen.getByRole("radio", { name: "Until stopped" }));
+      expect(screen.getByRole("radio", { name: "Until stopped" })).toHaveAttribute("aria-checked", "true");
+    }
+
     fireEvent.click(submitButton);
     await waitFor(() => {
       expect(screen.getByTestId("dm-location-share-error").textContent).toContain(
@@ -267,13 +326,16 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       recipientUserId: "user-peer",
       recipientKeyId: "peer-key-1",
       shareKind: "share",
-      durationMode: "timed",
-      durationHours: 1,
+      durationMode,
+      ...(durationMode === "timed" ? { durationHours: 1 } : {}),
       envelope: expect.objectContaining({
         publicationContext: "private_foreground",
         metadata: expect.objectContaining({ precision: "approximate" }),
       }),
     });
+    if (durationMode === "until_stopped") {
+      expect(createGrantSpy.mock.calls[0]![0]).not.toHaveProperty("durationHours");
+    }
 
     const [firstToken, firstClientMsgId] = onSendOpaqueMessage.mock.calls[0]!;
     expect(firstToken).toBe(formatLocationShareReference(UUID_V7_GRANT));
@@ -388,6 +450,92 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       expect.any(String),
       encryptedPayload,
     );
+  });
+
+  it.each([
+    { option: "Either", wire: "either", title: "Ask a question", intent: "question" },
+    { option: "Document", wire: "pdf", title: "Request a document", intent: "files" },
+    { option: "Answer", wire: "structured", title: "Ask a question", intent: "question" },
+  ] as const)("uses the shared request presentation while preserving the $wire request contract", async ({ option, wire, title, intent }) => {
+    const create = vi.spyOn(AnswerRequestService, "create").mockResolvedValue({
+      requestId: UUID_V7_BUNDLE,
+    } as Awaited<ReturnType<typeof AnswerRequestService.create>>);
+    const onSendOpaqueMessage = vi.fn(async () => undefined);
+    const onOpenChange = vi.fn();
+    render(<DirectMessageAnswerRequestDialog open onOpenChange={onOpenChange}
+      peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={onSendOpaqueMessage} />);
+    const send = screen.getByRole("button", { name: "Send request" });
+    expect(send).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: option, exact: true }));
+    expect(screen.getByRole("dialog", { name: title })).toHaveAttribute("data-request-dialog", intent);
+    expect(screen.getByText("To Bob", { exact: true })).toBeVisible();
+    expect(screen.getByText("They choose what to share.")).toBeVisible();
+    fireEvent.change(screen.getByTestId("dm-answer-request-input"), { target: { value: "Please share the latest statement." } });
+    expect(send).toBeEnabled();
+    fireEvent.click(send);
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(create).toHaveBeenCalledExactlyOnceWith("firebase-id-token", "peer-ref-1", {
+      question: "Please share the latest statement.",
+      periodStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      periodEnd: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      engagementMode: "owner_deferred",
+      formatPreference: wire,
+    }, { clientRequestId: expect.any(String), preventPendingDuplicate: true });
+    expect(onSendOpaqueMessage).toHaveBeenCalledExactlyOnceWith(formatAnswerRequestReference(UUID_V7_BUNDLE), expect.any(String));
+  });
+
+  it("keeps the reviewed document period, request key and card identity stable across a midnight retry", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-15T23:59:00Z"));
+      const create = vi.spyOn(AnswerRequestService, "create").mockResolvedValue({ requestId: UUID_V7_BUNDLE });
+      const send = vi.fn().mockRejectedValueOnce(new Error("Delivery unconfirmed")).mockResolvedValueOnce(undefined);
+      const close = vi.fn();
+      render(<DirectMessageAnswerRequestDialog open onOpenChange={close}
+        peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={send} />);
+      fireEvent.change(screen.getByTestId("dm-answer-request-input"), { target: { value: "Please share the signed agreement." } });
+      fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+      await screen.findByText("Delivery unconfirmed");
+      vi.setSystemTime(new Date("2026-12-16T00:01:00Z"));
+      fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+      await waitFor(() => expect(close).toHaveBeenCalledWith(false));
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+      expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("does not publish another card for an equivalent pending document request", async () => {
+    const create = vi.spyOn(AnswerRequestService, "create").mockRejectedValueOnce(new AnswerRequestAlreadyPendingError());
+    const onSendOpaqueMessage = vi.fn();
+    render(<DirectMessageAnswerRequestDialog open onOpenChange={() => {}}
+      peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={onSendOpaqueMessage} />);
+    const input = screen.getByTestId("dm-answer-request-input");
+    fireEvent.change(input, { target: { value: "Please share the signed agreement." } });
+    const send = screen.getByRole("button", { name: "Send request" });
+    fireEvent.click(send);
+    expect(await screen.findByText("This request is already waiting for a response.")).toBeVisible();
+    expect(send).toBeDisabled();
+    expect(input).toHaveValue("Please share the signed agreement.");
+    expect(onSendOpaqueMessage).not.toHaveBeenCalled();
+    fireEvent.click(send);
+    expect(create).toHaveBeenCalledOnce();
+    fireEvent.change(input, { target: { value: "Please share a different agreement." } });
+    expect(send).toBeEnabled();
+  });
+
+  it("explains a short request without sending it and keeps Cancel available", () => {
+    const create = vi.spyOn(AnswerRequestService, "create");
+    const onOpenChange = vi.fn();
+    render(<DirectMessageAnswerRequestDialog open onOpenChange={onOpenChange}
+      peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={vi.fn()} />);
+    const input = screen.getByRole("textbox", { name: "Your question" });
+    fireEvent.change(input, { target: { value: "Hi" } });
+    expect(input).toHaveAccessibleDescription("Use at least 8 characters.");
+    expect(screen.getByRole("button", { name: "Send request" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(create).not.toHaveBeenCalled();
   });
 
   it("blocks Wallet sharing fail-closed when all saved cards are private (shareable: false)", async () => {

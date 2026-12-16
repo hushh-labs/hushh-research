@@ -40,11 +40,20 @@ steps:
             exit 1
           fi
         }
-        require_non_negative_int "_CLOUD_RUN_MIN_INSTANCES" "${_CLOUD_RUN_MIN_INSTANCES}"
+        min_instances_raw="${_CLOUD_RUN_MIN_INSTANCES}"
+        min_instances_service="$${min_instances_raw%%:*}"
+        if [[ "$${min_instances_raw}" == *:* ]]; then
+          min_instances_revision="$${min_instances_raw#*:}"
+          if [[ "$${min_instances_revision}" != "0" && "$${min_instances_revision}" != "1" ]]; then
+            echo "_CLOUD_RUN_MIN_INSTANCES revision minScale must be 0 or 1, got '$${min_instances_revision}'." >&2
+            exit 1
+          fi
+        fi
+        require_non_negative_int "_CLOUD_RUN_MIN_INSTANCES" "$${min_instances_service}"
         require_positive_int "_CLOUD_RUN_MAX_INSTANCES" "${_CLOUD_RUN_MAX_INSTANCES}"
         require_positive_int "_CLOUD_RUN_CONCURRENCY" "${_CLOUD_RUN_CONCURRENCY}"
         require_positive_int "_CLOUD_RUN_TIMEOUT_SECONDS" "${_CLOUD_RUN_TIMEOUT_SECONDS}"
-        if [[ "${_CLOUD_RUN_MAX_INSTANCES}" -lt "${_CLOUD_RUN_MIN_INSTANCES}" ]]; then
+        if [[ "${_CLOUD_RUN_MAX_INSTANCES}" -lt "$${min_instances_service}" ]]; then
           echo "_CLOUD_RUN_MAX_INSTANCES must be greater than or equal to _CLOUD_RUN_MIN_INSTANCES." >&2
           exit 1
         fi
@@ -327,6 +336,7 @@ steps:
           --build-arg NEXT_PUBLIC_APP_URL=$$APP_FRONTEND_ORIGIN_VAL \
           --build-arg NEXT_PUBLIC_PASSKEY_RP_ID=$$PASSKEY_RP_ID \
           --build-arg NEXT_PUBLIC_APP_ENV=${_APP_ENV} \
+          --build-arg NEXT_PUBLIC_PUPPY_ONE_ENABLED=${_PUPPY_ONE_ENABLED} \
           --build-arg NEXT_PUBLIC_OBSERVABILITY_ENABLED=${_OBSERVABILITY_ENABLED} \
           --build-arg NEXT_PUBLIC_ONE_WALLET_CARD_ENABLED=${_ONE_WALLET_CARD_ENABLED} \
           --build-arg NEXT_PUBLIC_ONE_WALLET_ENABLED=${_ONE_WALLET_ENABLED} \
@@ -420,6 +430,22 @@ steps:
           fi
         fi
 
+        if [[ "${_TRAFFIC_POSTURE}" == stage_dark ]]; then
+          [[ "${_DEPLOY_ENV}" == production && "${_CLOUD_RUN_NO_TRAFFIC}" == true && -n "$stage_backend_env" ]] || exit 1
+          frontend_min_flags=("--min-instances=0")
+        elif [[ "${_CLOUD_RUN_MIN_INSTANCES}" == *:* ]]; then
+          frontend_raw_min="${_CLOUD_RUN_MIN_INSTANCES}"
+          frontend_min_flags=(
+            "--min=$${frontend_raw_min%%:*}"
+            "--min-instances=$${frontend_raw_min#*:}"
+          )
+        else
+          frontend_min_flags=(
+            "--min=${_CLOUD_RUN_MIN_INSTANCES}"
+            "--min-instances=0"
+          )
+        fi
+
         cmd=(
           gcloud run deploy "${_FRONTEND_SERVICE}"
           "--image=${image_reference}"
@@ -430,10 +456,8 @@ steps:
           "--cpu=1"
           "--timeout=${_CLOUD_RUN_TIMEOUT_SECONDS}"
           "--concurrency=${_CLOUD_RUN_CONCURRENCY}"
-          "--max=${_CLOUD_RUN_MAX_INSTANCES}"
-          "--min=${_CLOUD_RUN_MIN_INSTANCES}"
+          "$${frontend_min_flags[@]}"
           "--max-instances=${_CLOUD_RUN_MAX_INSTANCES}"
-          "--min-instances=0"
           "--labels=managed-by=hushh-github-actions,deploy-env=${_DEPLOY_ENV},deploy-source=${_DEPLOY_SOURCE},deploy-sha=${_DEPLOY_SHA},github-run-id=${_GITHUB_RUN_ID},github-run-attempt=${_GITHUB_RUN_ATTEMPT},account-deletion-contract=v201"
           "--set-env-vars=NEXT_PUBLIC_APP_ENV=${_APP_ENV},HUSHH_DEPLOY_ENV=${_DEPLOY_ENV},HUSHH_DEPLOY_SOURCE=${_DEPLOY_SOURCE},HUSHH_DEPLOY_SHA=${_DEPLOY_SHA},HUSHH_DEPLOY_RUN_ID=${_GITHUB_RUN_ID},HUSSH_TECH_CLIENT_ENABLED=${_HUSHH_TECH_CLIENT_ENABLED},HUSSH_TECH_PROXY_AUDIENCE=${_HUSHH_TECH_PROXY_AUDIENCE},HUSSH_TECH_FRONTEND_TRUSTED_PROXY_HOPS=${_HUSHH_TECH_FRONTEND_TRUSTED_PROXY_HOPS},RIA_ONBOARDING_PROXY_TIMEOUT_MS=90000,MAIL_API_ENDPOINT=${_MAIL_API_ENDPOINT}${stage_backend_env}"
           "--set-secrets=${secrets}"
@@ -441,7 +465,10 @@ steps:
 
         # Preview admission is verified by the workflow after application
         # promotion. Preserve private bootstrap and existing application IAM.
-        if [[ -z "${_SECRET_PREFIX}" ]]; then
+        if [[ "${_TRAFFIC_POSTURE}" != stage_dark ]]; then
+          cmd+=("--max=${_CLOUD_RUN_MAX_INSTANCES}")
+        fi
+        if [[ -z "${_SECRET_PREFIX}" && "${_TRAFFIC_POSTURE}" != stage_dark ]]; then
           cmd+=("--allow-unauthenticated")
         fi
         if [[ -n "${_VPC_CONNECTOR}" ]]; then
@@ -472,6 +499,7 @@ substitutions:
   _FRONTEND_RUNTIME_SERVICE_ACCOUNT: ""
   _REGION: us-central1
   _APP_ENV: production
+  _PUPPY_ONE_ENABLED: ""
   _SECRET_PREFIX: ""
   _OBSERVABILITY_ENABLED: "true"
   # The browser RP ID is derived from APP_FRONTEND_ORIGIN in the Cloud SDK
@@ -512,6 +540,7 @@ substitutions:
   # single endpoint serves UAT and production.
   _MAIL_API_ENDPOINT: "https://hushh-mail-api-646258530541.us-central1.run.app"
   _CLOUD_RUN_NO_TRAFFIC: "false"
+  _TRAFFIC_POSTURE: "live"
   _CLOUD_RUN_MEMORY: "512Mi"
   _CLOUD_RUN_TIMEOUT_SECONDS: "120"
   _CLOUD_RUN_CONCURRENCY: "80"

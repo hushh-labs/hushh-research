@@ -43,6 +43,15 @@ describe("getCapabilityStatusDisplay — location", () => {
       getCapabilityStatusDisplay(status({ id: "email", state: "not-started" })).label,
     ).toBe("Set up");
   });
+
+  it("marks skipped capabilities as non-actionable so skip never traps users in a setup loop", () => {
+    expect(
+      getCapabilityStatusDisplay(status({ id: "finance", state: "skipped" })),
+    ).toMatchObject({
+      label: "Set up later",
+      isActionable: false,
+    });
+  });
 });
 
 describe("isCapabilityOnboarded", () => {

@@ -342,7 +342,9 @@ class GoogleDriveWriteAdapter:
             json_body={"content": bounded_text(text, limit=MAX_COMMENT_CHARS)},
         )
         identifier = payload.get("id")
-        if not isinstance(identifier, str) or not FILE_ID.fullmatch(identifier):
+        if not isinstance(identifier, str) or not re.fullmatch(
+            r"[A-Za-z0-9_./+=-]{1,200}", identifier
+        ):
             raise DriveWriteError("write_outcome_unknown", outcome_unknown=True)
         created = payload.get("createdTime")
         return {

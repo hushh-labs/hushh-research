@@ -45,6 +45,7 @@ from hushh_mcp.services.contact_sync_contract import (
     contact_sync_preference_state,
     resolve_revoked_contact_match,
 )
+from hushh_mcp.services.directory_candidate_statement import dedupe_person_entries
 from hushh_mcp.services.directory_identity_service import (
     DirectoryIdentityUnavailableError,
     active_directory_user_ids,
@@ -3461,9 +3462,12 @@ class ConnectionsService:
                 **metadata[str(p.get("userId") or "")],
                 "isRia": str(p.get("userId") or "") in ria_user_ids,
                 **({"roleLabel": p.get("roleLabel")} if "roleLabel" in p else {}),
+                "_dedupe_phone": p.get("phoneNumber") if p.get("phoneVerified") else None,
+                "_dedupe_phone_verified": bool(p.get("phoneVerified")),
             }
             for p in people
         ]
+        items = dedupe_person_entries(items, viewer_user_id=user_id)
         if exclude_connected:
             items = [
                 item
@@ -3675,12 +3679,43 @@ class ConnectionsService:
               FROM connections c
               WHERE c.status = 'active'
                 AND (c.user_a_id = :user_id OR c.user_b_id = :user_id)
+                AND (CASE WHEN c.user_a_id = :user_id THEN c.user_b_id ELSE c.user_a_id END) <> :user_id
                 AND NOT EXISTS (
                   SELECT 1 FROM account_deletion_tombstones deletion
                   WHERE deletion.user_id_hash = 'sha256:' || encode(sha256(convert_to(
                     CASE WHEN c.user_a_id = :user_id THEN c.user_b_id ELSE c.user_a_id END,
                     'UTF8'
                   )), 'hex')
+                )
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM actor_identity_cache viewer_identity
+                  JOIN actor_identity_cache peer_identity
+                    ON peer_identity.user_id = CASE WHEN c.user_a_id = :user_id THEN c.user_b_id ELSE c.user_a_id END
+                  WHERE viewer_identity.user_id = :user_id
+                    AND (
+                      (
+                        viewer_identity.email_verified = TRUE
+                        AND peer_identity.email_verified = TRUE
+                        AND NULLIF(LOWER(BTRIM(viewer_identity.email)), '') IS NOT NULL
+                        AND LOWER(BTRIM(viewer_identity.email)) = LOWER(BTRIM(peer_identity.email))
+                      )
+                      OR (
+                        viewer_identity.phone_verified = TRUE
+                        AND peer_identity.phone_verified = TRUE
+                        AND NULLIF(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g'), '') IS NOT NULL
+                        AND (
+                          REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g')
+                            = REGEXP_REPLACE(COALESCE(peer_identity.phone_number, ''), '[^0-9]', '', 'g')
+                          OR (
+                            LENGTH(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                            AND LENGTH(REGEXP_REPLACE(COALESCE(peer_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                            AND RIGHT(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                              = RIGHT(REGEXP_REPLACE(COALESCE(peer_identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                          )
+                        )
+                      )
+                    )
                 )
             )
         """
@@ -3696,7 +3731,7 @@ class ConnectionsService:
             f"""
             {candidates_sql}
             SELECT c.id AS connection_id, c.user_id,
-                   a.display_name, COALESCE(NULLIF(BTRIM(a.custom_photo_url), ''), NULLIF(BTRIM(a.photo_url), '')) AS photo_url, a.email, a.email_verified, c.created_at,
+                   a.display_name, COALESCE(NULLIF(BTRIM(a.custom_photo_url), ''), NULLIF(BTRIM(a.photo_url), '')) AS photo_url, a.email, a.email_verified, a.phone_number, a.phone_verified, c.created_at,
                    EXISTS (
                      SELECT 1
                      FROM connection_origins contact_origin
@@ -3716,7 +3751,7 @@ class ConnectionsService:
         # existing connections; an empty list does not need a lookup.
         ria_user_ids = self._verified_ria_user_ids([str(r.get("user_id") or "") for r in rows])
         public_person_refs = self._public_person_refs([str(r.get("user_id") or "") for r in rows])
-        return [
+        raw_items = [
             {
                 "connectionId": str(r.get("connection_id") or ""),
                 "userId": str(r.get("user_id") or ""),
@@ -3728,9 +3763,12 @@ class ConnectionsService:
                 "createdAt": _iso(r.get("created_at")),
                 "isRia": str(r.get("user_id") or "") in ria_user_ids,
                 "connectedFromContacts": bool(r.get("connected_from_contacts")),
+                "_dedupe_phone": r.get("phone_number") if r.get("phone_verified") is True else None,
+                "_dedupe_phone_verified": r.get("phone_verified") is True,
             }
             for r in rows
         ]
+        return list(dedupe_person_entries(raw_items, viewer_user_id=user_id))
 
     def list_connections_page(
         self,
@@ -3761,7 +3799,7 @@ class ConnectionsService:
                   WHEN connection.user_a_id = :user_id THEN connection.user_b_id
                   ELSE connection.user_a_id
                 END AS user_id,
-                identity.display_name, COALESCE(NULLIF(BTRIM(identity.custom_photo_url), ''), NULLIF(BTRIM(identity.photo_url), '')) AS photo_url, identity.email, connection.created_at,
+                identity.display_name, COALESCE(NULLIF(BTRIM(identity.custom_photo_url), ''), NULLIF(BTRIM(identity.photo_url), '')) AS photo_url, identity.email, identity.email_verified, identity.phone_number, identity.phone_verified, connection.created_at,
                 LOWER(BTRIM(COALESCE(
                   NULLIF(identity.display_name, ''),
                   CASE
@@ -3779,6 +3817,40 @@ class ConnectionsService:
                 AND (
                   connection.user_a_id = :user_id
                   OR connection.user_b_id = :user_id
+                )
+                AND (
+                  CASE
+                    WHEN connection.user_a_id = :user_id THEN connection.user_b_id
+                    ELSE connection.user_a_id
+                  END
+                ) <> :user_id
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM actor_identity_cache viewer_identity
+                  WHERE viewer_identity.user_id = :user_id
+                    AND (
+                      (
+                        viewer_identity.email_verified = TRUE
+                        AND identity.email_verified = TRUE
+                        AND NULLIF(LOWER(BTRIM(viewer_identity.email)), '') IS NOT NULL
+                        AND LOWER(BTRIM(viewer_identity.email)) = LOWER(BTRIM(identity.email))
+                      )
+                      OR (
+                        viewer_identity.phone_verified = TRUE
+                        AND identity.phone_verified = TRUE
+                        AND NULLIF(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g'), '') IS NOT NULL
+                        AND (
+                          REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g')
+                            = REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')
+                          OR (
+                            LENGTH(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                            AND LENGTH(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g')) >= 10
+                            AND RIGHT(REGEXP_REPLACE(COALESCE(viewer_identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                              = RIGHT(REGEXP_REPLACE(COALESCE(identity.phone_number, ''), '[^0-9]', '', 'g'), 10)
+                          )
+                        )
+                      )
+                    )
                 )
                 AND NOT EXISTS (
                   SELECT 1 FROM account_deletion_tombstones deletion
@@ -3869,6 +3941,7 @@ class ConnectionsService:
             SELECT
               page_rows.connection_id, page_rows.user_id,
               page_rows.display_name, page_rows.photo_url, page_rows.email,
+              page_rows.email_verified, page_rows.phone_number, page_rows.phone_verified,
               page_rows.created_at, page_rows.normalized_name,
               total.total_count,
               CASE WHEN page_rows.connection_id IS NULL THEN FALSE ELSE EXISTS (
@@ -3903,7 +3976,7 @@ class ConnectionsService:
         public_person_refs = self._public_person_refs(
             [str(row.get("user_id") or "") for row in page_rows]
         )
-        items = [
+        raw_page_items = [
             {
                 "connectionId": str(row.get("connection_id") or ""),
                 "userId": str(row.get("user_id") or ""),
@@ -3914,14 +3987,21 @@ class ConnectionsService:
                 "createdAt": row.get("created_at"),
                 "isRia": bool(row.get("is_ria")),
                 "connectedFromContacts": bool(row.get("connected_from_contacts")),
+                "_dedupe_phone": row.get("phone_number")
+                if row.get("phone_verified") is True
+                else None,
+                "_dedupe_phone_verified": row.get("phone_verified") is True,
             }
             for row in page_rows
         ]
+        items = dedupe_person_entries(raw_page_items, viewer_user_id=viewer_id)
+        collapsed = len(raw_page_items) - len(items)
+        adjusted_total = max(len(items), total_count - collapsed)
         return {
             "items": items,
             "page": normalized_page,
-            "hasMore": offset + len(items) < total_count,
-            "totalCount": total_count,
+            "hasMore": offset + len(items) < adjusted_total,
+            "totalCount": adjusted_total,
             "audience": normalized_audience,
         }
 

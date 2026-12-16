@@ -27,6 +27,22 @@ vi.mock("@capacitor/core", async (importOriginal) => ({
   Capacitor: { isNativePlatform: () => false },
 }));
 vi.mock("@/lib/observability/client", () => ({ trackEvent: mocks.trackEvent }));
+vi.mock("@/lib/one/connector-custody", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/one/connector-custody")>();
+  return {
+    ...actual,
+    ownerUsesPrivateConnectorCustody: async (uid?: string) => {
+      const status = await mocks.getPersonalAgentStatus();
+      if ((status as { testHubExchangeSeam?: boolean } | null)?.testHubExchangeSeam) return false;
+      return actual.ownerUsesPrivateConnectorCustody(uid);
+    },
+    sessionUsesPrivateConnectorCustody: async () => {
+      const status = await mocks.getPersonalAgentStatus();
+      if ((status as { testHubExchangeSeam?: boolean } | null)?.testHubExchangeSeam) return false;
+      return actual.sessionUsesPrivateConnectorCustody();
+    },
+  };
+});
 vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({
     userId: "calendar-user",
@@ -59,7 +75,7 @@ describe("Calendar Add account popup", () => {
     publishValidatedAuthSessionPrincipal({
       firebaseUid: "calendar-user", ownerId: "calendar-user", accountGeneration: 0,
     });
-    mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "shared" });
+    mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active", testHubExchangeSeam: true });
     mocks.getIdToken.mockResolvedValue("synthetic-id-token");
     mocks.popupAttempt = "";
     mocks.status.mockResolvedValue({

@@ -26,6 +26,7 @@ import {
   JoinCircleFlow,
 } from "@/components/one-location/redesign/circles/named-circle-flows";
 import { CIRCLE_MEMBER_MENU_CLASSNAME } from "@/components/one-location/redesign/circles/circle-member-row-layout";
+import { MEMBER_ACTIONS_SHEET_QUERY } from "@/components/one-location/redesign/circles/circle-member-actions-menu";
 import { useCreateCirclePeopleModel } from "@/components/one-location/redesign/circles/create-circle-people-step";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -53,6 +54,7 @@ vi.mock("sonner", () => ({
   toast: {
     error: vi.fn(),
     success: vi.fn(),
+    warning: vi.fn(),
   },
 }));
 
@@ -163,7 +165,7 @@ function detailProps(
       pendingInvites: [],
       remainingCapacity: 0,
     })),
-    onInviteConnections: vi.fn(),
+    onInviteConnections: vi.fn(async (_circleId: string, userIds: string[]) => userIds),
     onCancelMemberInvite: vi.fn(),
     onConnectMember: vi.fn(async () => undefined),
     onLeave: vi.fn(),
@@ -172,6 +174,23 @@ function detailProps(
 }
 
 describe("named Circle flows", () => {
+  it.each([undefined, ROUTES.ONE_MESSAGES])("keeps a member profile fallback bound to its host (%s)", async (memberProfileOrigin) => {
+    const matchMedia = window.matchMedia;
+    const media = matchMedia(MEMBER_ACTIONS_SHEET_QUERY);
+    window.matchMedia = query => ({ ...media, media: query, matches: query === MEMBER_ACTIONS_SHEET_QUERY });
+    try {
+      const detail = circle("family", "Family");
+      detail.members.push({ userId: "friend", displayName: "Friend", publicPersonRef: "person-friend",
+        role: "member", phoneVerified: true, secureLocationReady: true });
+      detail.memberCount = 2;
+      render(<CircleDetailFlow circleId="family" memberProfileOrigin={memberProfileOrigin} {...detailProps(async () => detail)} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Actions for Friend" }));
+      const profile = await screen.findByRole("menuitem", { name: "View profile" });
+      expect(profile).toHaveAttribute("href", `/people/person-friend?from=${encodeURIComponent(memberProfileOrigin ?? ROUTES.ONE_LOCATION)}`);
+      expect(screen.getByText("Family", { exact: true })).toBeVisible();
+    } finally { window.matchMedia = matchMedia; }
+  });
+
   describe("Circle creation observations", () => {
     afterEach(() => vi.restoreAllMocks());
 
@@ -459,6 +478,33 @@ describe("named Circle flows", () => {
     expect(props.onSubmit).toHaveBeenCalledTimes(1);
   });
 
+  it("reports partial additions in one toast when only part of a selection is added", async () => {
+    const props = createProps();
+    props.onLoadPeople.mockResolvedValue({
+      eligibleConnections: [
+        { connectionId: "c-asha", userId: "asha", displayName: "Asha Meena", isRia: false },
+        { connectionId: "c-neel", userId: "neel", displayName: "Neel Rao", isRia: false },
+      ],
+      pendingInvites: [],
+      remainingCapacity: 10,
+      page: 1,
+      hasMore: false,
+      totalCount: 2,
+    });
+    props.onAddPeople.mockResolvedValue(["asha"]);
+
+    render(<CreateCircleFlow {...props} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add Asha Meena" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add Neel Rao" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add 2 people", exact: true }));
+
+    await waitFor(() => expect(props.onComplete).toHaveBeenCalledWith("new-circle"));
+    expect(toast.success).toHaveBeenCalledTimes(1);
+    expect(toast.success).toHaveBeenCalledWith("Added 1 of 2 people.", { className: connectTypography.toast });
+  });
+
   it("can defer people while contacts are loading or unavailable", async () => {
     const props = createProps();
     props.onLoadPeople.mockRejectedValue(new Error("Unavailable"));
@@ -631,11 +677,12 @@ describe("named Circle flows", () => {
     }));
     props.onInviteConnections = vi.fn()
       .mockRejectedValueOnce(new Error("Try again"))
-      .mockImplementation(async () => {
+      .mockImplementation(async (_circleId: string, userIds: string[]) => {
         current = { ...current, memberCount: 2, members: [...current.members, {
           userId: "asha", displayName: "Asha Rao", role: "member",
           phoneVerified: true, secureLocationReady: true,
         }] };
+        return userIds;
       });
     const onComplete = vi.fn();
     render(<CircleDetailFlow circleId="family" livingCircleExperience memberSetup
@@ -733,7 +780,7 @@ describe("named Circle flows", () => {
         pendingInvites: [],
         remainingCapacity: 20 - current.memberCount,
       }));
-      props.onInviteConnections = vi.fn(async () => {
+      props.onInviteConnections = vi.fn(async (_circleId: string, userIds: string[]) => {
         current = {
           ...current,
           memberCount: 2,
@@ -745,6 +792,7 @@ describe("named Circle flows", () => {
             secureLocationReady: true,
           }],
         };
+        return userIds;
       });
       render(<CircleDetailFlow circleId="family" livingCircleExperience {...props} />);
     await openCirclePeoplePicker();
@@ -810,7 +858,7 @@ describe("named Circle flows", () => {
       await slowRead;
       return { eligibleConnections: [people[2]], pendingInvites: [], remainingCapacity: 1 };
     });
-    props.onInviteConnections = vi.fn(() => new Promise<void>((resolve) => { finishSave = resolve; }));
+    props.onInviteConnections = vi.fn((_circleId: string, userIds: string[]) => new Promise<string[]>((resolve) => { finishSave = () => resolve(userIds); }));
     render(<CircleDetailFlow circleId="family" livingCircleExperience {...props} />);
     await openCirclePeoplePicker();
     const asha = await screen.findByRole("checkbox", { name: "Add Asha to Family" });
@@ -868,7 +916,7 @@ describe("named Circle flows", () => {
       eligibleConnections: [{ connectionId: "c-asha", userId: "asha", displayName: "Asha" }],
       pendingInvites: [], remainingCapacity: 19,
     }));
-    props.onInviteConnections = vi.fn(() => new Promise<void>((resolve) => { finishSave = resolve; }));
+    props.onInviteConnections = vi.fn((_circleId: string, userIds: string[]) => new Promise<string[]>((resolve) => { finishSave = () => resolve(userIds); }));
     const initial = { circleId: "family", currentUserId: "owner-user", sessionScope: "unlock-1" };
     const view = render(<CircleDetailFlow {...props} {...initial} livingCircleExperience />);
     await openCirclePeoplePicker();
@@ -915,8 +963,8 @@ describe("named Circle flows", () => {
       pendingInvites: [], remainingCapacity: 19,
     }));
     props.onInviteConnections = vi.fn()
-      .mockImplementationOnce(() => new Promise<void>((resolve) => { firstSave = resolve; }))
-      .mockImplementationOnce(() => new Promise<void>((resolve) => { secondSave = resolve; }));
+      .mockImplementationOnce((_circleId: string, userIds: string[]) => new Promise<string[]>((resolve) => { firstSave = () => resolve(userIds); }))
+      .mockImplementationOnce((_circleId: string, userIds: string[]) => new Promise<string[]>((resolve) => { secondSave = () => resolve(userIds); }));
     const initial = { circleId: "family", currentUserId: "owner-user", sessionScope: "unlock-1" };
     const view = render(<CircleDetailFlow {...props} {...initial} />);
     const submit = async () => {
@@ -1783,7 +1831,7 @@ describe("named Circle flows", () => {
       ],
       remainingCapacity: 2,
     }));
-    const onInviteConnections = vi.fn(async () => undefined);
+    const onInviteConnections = vi.fn(async (_circleId: string, userIds: string[]) => userIds);
     const onCancelMemberInvite = vi.fn(async () => undefined);
 
     render(
@@ -1853,7 +1901,7 @@ describe("named Circle flows", () => {
     };
     const onCopyCode = vi.fn(async () => undefined);
     const onShareCode = vi.fn(async () => undefined);
-    const onInviteConnections = vi.fn(async () => undefined);
+    const onInviteConnections = vi.fn(async (_circleId: string, userIds: string[]) => userIds);
 
     render(
       <CircleDetailFlow
@@ -2961,7 +3009,7 @@ describe("named Circle flows", () => {
       pendingInvites: [],
       remainingCapacity: 2,
     };
-    const onInviteConnections = vi.fn(async () => undefined);
+    const onInviteConnections = vi.fn(async (_circleId: string, userIds: string[]) => userIds);
 
     render(
       <CircleDetailFlow
@@ -3009,7 +3057,7 @@ describe("named Circle flows", () => {
       userId: `user-${index + 1}`,
       displayName: `Person ${String(index + 1).padStart(2, "0")}`,
     }));
-    const onInviteConnections = vi.fn(async () => undefined);
+    const onInviteConnections = vi.fn(async (_circleId: string, userIds: string[]) => userIds);
 
     render(
       <CircleDetailFlow
@@ -3060,7 +3108,7 @@ describe("named Circle flows", () => {
       userId: `sms-person-${index + 1}`,
       displayName: `SMS Person ${index + 1}`,
     }));
-    const onInviteConnections = vi.fn(async () => undefined);
+    const onInviteConnections = vi.fn(async (_circleId: string, userIds: string[]) => userIds);
     render(<CircleDetailFlow
       circleId="sms-circle"
       {...detailProps(async () => ({

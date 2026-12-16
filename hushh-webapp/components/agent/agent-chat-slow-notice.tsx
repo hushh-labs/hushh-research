@@ -88,19 +88,9 @@ export function useAgentChatSlowNotice(
     const controller: SlowTurnNotice = new SlowTurnNotice({
       show: (view) => {
         onStateChange?.(view.state);
-        // Routine thinking, startup, and stream reconnects belong inline in the
-        // chat turn and avatar status pill rather than a floating toast that
-        // collides over the agent header. Reserve the toast strictly for
-        // genuine server-declared capacity or unavailability notices.
-        if (
-          view.state === "slow" ||
-          view.state === "waking" ||
-          view.state === "connecting"
-        ) {
-          basePort.clear();
-          return;
-        }
-        basePort.show(view);
+        // Agent Chat uses append-only inline turn states and presence indicators
+        // exclusively — never floating or infinite-duration toast notifications over chat.
+        basePort.clear();
       },
       clear: () => {
         onStateChange?.(null);

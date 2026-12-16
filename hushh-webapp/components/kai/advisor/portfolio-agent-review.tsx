@@ -4,8 +4,7 @@ import { useId, useMemo, useState } from "react";
 import { TrendingDown, TrendingUp } from "@/components/icons";
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
 import type { DashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
-import { formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
 import { cn } from "@/lib/utils";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
@@ -99,7 +98,8 @@ function PortfolioScoreGauge({ score }: { score: number }) {
 }
 
 function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
-  useMarketCurrency();
+  const portfolioCurrency = model.canonicalModel.positions.find((p) => p.currency)?.currency || "USD";
+  const money = (amount: number) => formatSavedPortfolioMoney(amount, portfolioCurrency);
   const totalValue = model.hero.totalValue;
   const positions = model.canonicalModel.positions.filter((p) => p.marketValue > 0);
   const nonCashPositions = positions.filter((p) => !p.isCashEquivalent);
@@ -130,6 +130,8 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
           ? "text-amber-600 dark:text-amber-400"
           : "text-emerald-600 dark:text-emerald-400";
 
+  const canonicalCount = model.hero.holdingsCount || positions.length;
+
   return (
     <div
       className="grid grid-cols-2 gap-2.5 sm:grid-cols-4"
@@ -139,10 +141,10 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
         <SurfaceCardContent className="space-y-1 p-3.5">
           <p className="text-[11px] font-medium text-muted-foreground">Portfolio value</p>
           <p className="text-base font-semibold tabular-nums text-foreground">
-            {totalValue > 0 ? formatCurrency(totalValue) : "—"}
+            {totalValue > 0 ? money(totalValue) : "—"}
           </p>
           <p className="text-[11px] text-muted-foreground">
-            {nonCashPositions.length} holding{nonCashPositions.length === 1 ? "" : "s"}
+            {canonicalCount} position{canonicalCount === 1 ? "" : "s"}
           </p>
         </SurfaceCardContent>
       </SurfaceCard>
@@ -164,7 +166,15 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
             {top5Weight !== null ? `${top5Weight.toFixed(1)}%` : "—"}
           </p>
           <p className="text-[11px] text-muted-foreground">
-            {nonCashPositions.length <= 5 ? "All non-cash holdings" : `Of ${nonCashPositions.length} holdings`}
+            {top5Weight === null
+              ? "Unavailable"
+              : nonCashPositions.length <= 5
+                ? "All non-cash holdings"
+                : top5Weight >= 75
+                  ? `Most money is in top 5 of ${nonCashPositions.length}`
+                  : top5Weight >= 50
+                    ? `Balanced across top 5 of ${nonCashPositions.length}`
+                    : `Broadly spread across ${nonCashPositions.length} holdings`}
           </p>
         </SurfaceCardContent>
       </SurfaceCard>
@@ -176,7 +186,13 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
             {cashShare !== null ? `${cashShare.toFixed(1)}%` : "—"}
           </p>
           <p className="text-[11px] tabular-nums text-muted-foreground">
-            {cashValue > 0 ? formatCurrency(cashValue) : "Fully invested"}
+            {cashValue <= 0
+              ? "Fully invested · no cash buffer"
+              : cashShare !== null && cashShare > 15
+                ? `${money(cashValue)} · High cash drag`
+                : cashShare !== null && cashShare < 3
+                  ? `${money(cashValue)} · Thin buffer`
+                  : `${money(cashValue)} · Healthy cushion`}
           </p>
         </SurfaceCardContent>
       </SurfaceCard>
@@ -185,7 +201,6 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
 }
 
 function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
-  useMarketCurrency();
   const totalValue = model.hero.totalValue;
   const topPositions = useMemo(() => {
     if (totalValue <= 0) return [];
@@ -207,6 +222,15 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
 
   if (!topPositions.length) return null;
 
+  const largest = topPositions[0]!;
+  const spreadAssessment =
+    largest.weightPct >= 25
+      ? "heavily concentrated in one holding"
+      : largest.weightPct >= 12
+        ? "moderately concentrated"
+        : "well spread out, not concentrated";
+  const showScaleBars = largest.weightPct >= 12;
+
   return (
     <SurfaceCard>
       <SurfaceCardContent className="space-y-3 p-4">
@@ -214,6 +238,10 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
           <h3 className="ui-text-section-label">Position weights &amp; concentration</h3>
           <span className="text-xs text-muted-foreground">Top {topPositions.length} holdings</span>
         </div>
+        <p className="text-sm leading-snug text-foreground" data-testid="position-weights-plain-summary">
+          Your biggest holding is <strong>{largest.name}</strong> at{" "}
+          <strong>{largest.weightPct.toFixed(1)}%</strong>, which is {spreadAssessment}.
+        </p>
         <div className="space-y-2.5">
           {topPositions.map((row) => (
             <div key={row.symbol} className="space-y-1">
@@ -245,19 +273,21 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
                   <span className="font-semibold text-foreground">{row.weightPct.toFixed(1)}%</span>
                 </div>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                <div
-                  className={cn(
-                    "h-full rounded-full",
-                    row.weightPct >= 25
-                      ? "bg-rose-500"
-                      : row.weightPct >= 15
-                        ? "bg-amber-500"
-                        : "bg-primary",
-                  )}
-                  style={{ width: `${Math.min(100, Math.max(2, row.weightPct))}%` }}
-                />
-              </div>
+              {showScaleBars ? (
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                  <div
+                    className={cn(
+                      "h-full rounded-full",
+                      row.weightPct >= 25
+                        ? "bg-rose-500"
+                        : row.weightPct >= 15
+                          ? "bg-amber-500"
+                          : "bg-primary",
+                    )}
+                    style={{ width: `${Math.min(100, Math.max(0, row.weightPct)).toFixed(2)}%` }}
+                  />
+                </div>
+              ) : null}
             </div>
           ))}
         </div>
@@ -374,7 +404,12 @@ export function PortfolioAgentReview({
             ) : null}
             {review ? (
               <div className={styles.row}>
-                <h3 className="ui-text-section-label">Portfolio score</h3>
+                <div>
+                  <h3 className="ui-text-section-label">Portfolio score</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Overall fit across spread, concentration, and risk comfort
+                  </p>
+                </div>
                 {review.score !== null ? (
                   <PortfolioScoreGauge score={review.score} />
                 ) : missing && preferences ? (

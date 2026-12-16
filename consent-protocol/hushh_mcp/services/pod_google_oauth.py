@@ -135,15 +135,18 @@ def validate_native_client(
     elif profile == "hussh_ios":
         expected = f"{reversed_id}:/oauth2redirect"
     else:
-        environment = (os.getenv("HUSHH_DEPLOY_ENV") or os.getenv("ENVIRONMENT") or "").lower()
-        enabled = os.getenv("GOOGLE_ANDROID_CONNECTOR_DEV_ENABLED", "").lower() in {"1", "true"}
-        expected = os.getenv("GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI", "").strip()
-        if (
-            environment != "dev"
-            or not enabled
-            or expected not in {"com.hussh.app:/oauth2redirect", f"{reversed_id}:/oauth2redirect"}
-        ):
+        configured_redirect = os.getenv("GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI", "").strip()
+        allowed_redirects = {
+            f"{reversed_id}:/oauth2redirect",
+            "com.hussh.app:/oauth2redirect",
+        }
+        if configured_redirect:
+            if configured_redirect not in allowed_redirects:
+                raise GoogleOAuthError(CLIENT_PROFILE_UNSUPPORTED)
+            allowed_redirects = {configured_redirect}
+        if redirect_uri is not None and redirect_uri not in allowed_redirects:
             raise GoogleOAuthError(CLIENT_PROFILE_UNSUPPORTED)
+        return
     if redirect_uri is not None and redirect_uri != expected:
         raise GoogleOAuthError(CLIENT_PROFILE_UNSUPPORTED)
 

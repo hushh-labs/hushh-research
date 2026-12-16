@@ -17,9 +17,26 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.TimeUnit
+import kotlin.math.floor
 
-internal data class BackgroundGrant(val id: String, val keyId: String, val publicKey: ECPublicKey, val expiresAtMs: Long?)
-internal data class BackgroundSession(val token: String, val baseUrl: HttpUrl, val grants: List<BackgroundGrant>, val minMoveMeters: Double, val minIntervalMs: Long, val ownerUid: String)
+internal data class BackgroundGrant(
+    val id: String,
+    val keyId: String,
+    val publicKey: ECPublicKey,
+    val expiresAtMs: Long?,
+    val precision: String? = null,
+    val publicationContext: String? = null
+)
+internal data class BackgroundSession(
+    val token: String,
+    val baseUrl: HttpUrl,
+    val grants: List<BackgroundGrant>,
+    val minMoveMeters: Double,
+    val minIntervalMs: Long,
+    val ownerUid: String,
+    val precision: String = "precise",
+    val publicationContext: String = "foreground_map_visible"
+)
 
 /** Owns ciphertext transport; credentials and points never leave process memory in plaintext. */
 internal class BackgroundLocationPublisher(
@@ -55,23 +72,77 @@ internal class BackgroundLocationPublisher(
         if (current.grants.none { queue.active(BackgroundPublishQueue.Item(it.id, it.expiresAtMs, "")) }) stop()
         if (System.currentTimeMillis() >= retryAt) drain()
     }
+    companion object {
+        internal fun normalizePrecision(raw: String?): String = when (raw) {
+            "approximate", "city" -> raw
+            else -> "precise"
+        }
+
+        internal fun normalizePublicationContext(raw: String?): String = when (raw) {
+            "private_background", "private_foreground", "foreground_map_visible" -> raw
+            else -> "foreground_map_visible"
+        }
+
+        /** Matches JS `snapToGrid` (`lib/location/coarsen.ts`) bit-for-bit. */
+        internal fun snapToGrid(value: Double, gridDegrees: Double): Double {
+            if (!value.isFinite() || gridDegrees <= 0.0) return value
+            val snapped = floor(value / gridDegrees + 0.5) * gridDegrees
+            return floor(snapped * 1_000_000.0 + 0.5) / 1_000_000.0
+        }
+
+        private fun buildPoint(location: Location, capturedAt: String, precision: String): JSONObject {
+            var latitude = location.latitude
+            var longitude = location.longitude
+            val rawAccuracy = if (location.hasAccuracy()) location.accuracy.toDouble() else null
+            val accuracy: Any = if (precision == "approximate" || precision == "city") {
+                val grid = if (precision == "city") 0.1 else 0.01
+                val floorMeters = if (precision == "city") 10_000.0 else 1_000.0
+                latitude = snapToGrid(latitude, grid)
+                longitude = snapToGrid(longitude, grid)
+                maxOf(rawAccuracy ?: 0.0, floorMeters)
+            } else {
+                rawAccuracy ?: JSONObject.NULL
+            }
+            return JSONObject()
+                .put("latitude", latitude)
+                .put("longitude", longitude)
+                .put("accuracyM", accuracy)
+                .put("capturedAt", capturedAt)
+                .put("sourcePlatform", "android")
+                .put("precision", precision)
+        }
+    }
+
     @Synchronized fun handle(location: Location) {
         tick()
         val current = session ?: return
         val now = System.currentTimeMillis()
         val last = lastPoint
-        if (last != null && location.distanceTo(last) < current.minMoveMeters && now - lastAt < current.minIntervalMs) return
+        // Publish only when BOTH moved >= minMoveMeters AND elapsed >= minIntervalMs,
+        // matching LocationPublisherBridge.tsx and preventing stationary/1Hz storms.
+        if (last != null && (location.distanceTo(last) < current.minMoveMeters || now - lastAt < current.minIntervalMs)) return
         lastPoint = Location(location)
         lastAt = now
         val capturedAt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
             timeZone = TimeZone.getTimeZone("UTC")
         }.format(Date(location.time))
-        val point = JSONObject().put("latitude", location.latitude).put("longitude", location.longitude)
-            .put("accuracyM", if (location.hasAccuracy()) location.accuracy else JSONObject.NULL)
-            .put("capturedAt", capturedAt).put("sourcePlatform", "android")
+        val pointsByPrecision = mutableMapOf<String, JSONObject>()
         for (grant in current.grants) {
             if (!queue.active(BackgroundPublishQueue.Item(grant.id, grant.expiresAtMs, ""))) continue
-            val envelope = try { LocationEnvelopeCrypto.encrypt(point, grant.publicKey, grant.keyId) } catch (_: Exception) { continue }
+            val effectivePrecision = normalizePrecision(grant.precision ?: current.precision)
+            val effectiveContext = normalizePublicationContext(grant.publicationContext ?: current.publicationContext)
+            val point = pointsByPrecision.getOrPut(effectivePrecision) {
+                buildPoint(location, capturedAt, effectivePrecision)
+            }
+            val envelope = try {
+                LocationEnvelopeCrypto.encrypt(
+                    point,
+                    grant.publicKey,
+                    grant.keyId,
+                    effectivePrecision,
+                    effectiveContext
+                )
+            } catch (_: Exception) { continue }
             queue.offer(BackgroundPublishQueue.Item(grant.id, grant.expiresAtMs, JSONObject().put("envelope", envelope).toString()))
         }
         drain()

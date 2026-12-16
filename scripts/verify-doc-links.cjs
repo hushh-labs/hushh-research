@@ -100,7 +100,7 @@ function checkLinks({ workspaceRoot = repoRoot, targets = docTargets, codePaths 
     const source = fs.readFileSync(path.join(root, file), 'utf8');
     const text = withoutFences(source);
     const prose = text.replace(/`[^`\n]+`/g, ' ').replace(/\\[\[\]]/g, '');
-    const tokens = [...prose.matchAll(/\[[^\]\n]*\]\((<[^>]+>|[^\s)]+)(?:\s+["'][^\n]*["'])?\)/g)].map(match => match[1]);
+    const tokens = [...prose.matchAll(/\[(?:[^\]\n]|\n(?!\s*\n))*\]\((<[^>]+>|[^\s)]+)(?:\s+["'][^\n]*["'])?\)/g)].map(match => match[1]);
     const definitions = new Map([...text.matchAll(/^\s{0,3}\[([^\]]+)\]:\s*(<[^>]+>|\S+)/gm)]
       .map(match => [match[1].toLowerCase(), match[2]]));
     for (const match of prose.matchAll(/\[([^\]\n]+)\]\[([^\]\n]*)\]/g)) {
@@ -156,7 +156,9 @@ function selfTest() {
     assert(headingAnchors('<a id="explicit"></a>\n# Héllo, **world**!').has('héllo-world'));
     write('docs/module.md', '# New heading\n[relative][local]\n[local]: ../AGENTS.md\n');
     assert.deepEqual(checkLinks({ workspaceRoot: root }).errors, []);
-    console.log('OK: doc links controls pass (moved file, agent guidance, headings, duplicates and reference links)');
+    write('docs/module.md', '# New heading\nSee [wrapped\nlabel](missing-wrapped.md) for details.\n');
+    assert(checkLinks({ workspaceRoot: root }).errors.some(error => error.includes('missing-wrapped.md')));
+    console.log('OK: doc links controls pass (moved file, agent guidance, headings, duplicates, wrapped links and reference links)');
   } finally { fs.rmSync(root, { recursive: true }); }
 }
 

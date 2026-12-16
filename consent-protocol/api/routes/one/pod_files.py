@@ -1058,6 +1058,14 @@ class PromoteChatStagingBody(BaseModel):
     model_config = {"populate_by_name": True}
 
 
+class UnpromoteChatStagingBody(BaseModel):
+    file_id: str = Field(min_length=32, max_length=32, alias="fileId")
+    thread_id: str = Field(default="", max_length=128, alias="threadId")
+    message_id: str = Field(default="", max_length=128, alias="messageId")
+
+    model_config = {"populate_by_name": True}
+
+
 @router.post("/chat-staging/create")
 async def create_chat_staged_file(body: CreateChatStagingBody, owner: Owner):
     from hushh_mcp.services.pod_files.chat_staging import create_staged_attachment
@@ -1142,6 +1150,22 @@ async def promote_chat_staged_file(body: PromoteChatStagingBody, owner: Owner):
                 library,
                 body.file_id,
                 target_parent=body.target_parent,
+                thread_id=body.thread_id,
+                message_id=body.message_id,
+            )
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc
+
+
+@router.post("/chat-staging/unpromote")
+async def unpromote_chat_staged_file(body: UnpromoteChatStagingBody, owner: Owner):
+    from hushh_mcp.services.pod_files.chat_staging import unpromote_staged_attachment
+
+    try:
+        async with operation(mutation=True) as library:
+            return await unpromote_staged_attachment(
+                library,
+                body.file_id,
                 thread_id=body.thread_id,
                 message_id=body.message_id,
             )

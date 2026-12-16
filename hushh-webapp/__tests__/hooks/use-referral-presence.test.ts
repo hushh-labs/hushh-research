@@ -85,6 +85,29 @@ afterEach(async () => {
 });
 
 describe("useReferralPresence", () => {
+  it.each(["read_only", "preparation_only", "bounded_mutation"])(
+    "does not record ambient activity in a %s reviewer session",
+    async reviewerMutationPolicy => {
+      vi.stubGlobal("__HUSHH_NATIVE_TEST__", {
+        enabled: true, autoReviewerLogin: true, reviewerMutationPolicy,
+      });
+      const owner = user();
+      renderHook(() => useReferralPresence(owner));
+      await advance(300_000);
+      expect(owner.getIdToken).not.toHaveBeenCalled();
+      expect(mocks.recordPresence).not.toHaveBeenCalled();
+    },
+  );
+
+  it("keeps normal owner reporting when reviewer automation is disabled", async () => {
+    vi.stubGlobal("__HUSHH_NATIVE_TEST__", {
+      enabled: false, autoReviewerLogin: true, reviewerMutationPolicy: "read_only",
+    });
+    renderHook(() => useReferralPresence(user()));
+    await flush();
+    expect(mocks.recordPresence).toHaveBeenCalledTimes(1);
+  });
+
   it("does not create a reporter without an authenticated owner", async () => {
     renderHook(() => useReferralPresence(null));
     await advance(300_000);

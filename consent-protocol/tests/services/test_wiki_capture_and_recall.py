@@ -53,12 +53,17 @@ class _FakeToolContext:
 
 
 @pytest.mark.asyncio
-async def test_capture_opt_in_default_off_authority_posture_and_withdrawal(
+async def test_capture_opt_in_default_on_explicit_opt_out_authority_posture_and_withdrawal(
     wiki: WikiLibrary,
 ) -> None:
     writer = WikiKnowledgeWriter(wiki)
 
-    # 1. Opt-in defaults to False: zero sources or pages written.
+    # 1. Default is ON (`capture_opt_in=True`), while explicit owner opt-out disables capture cleanly.
+    default_cp = await wiki.read_capture_checkpoint()
+    assert default_cp.capture_opt_in is True
+
+    opted_out = await writer.set_capture_opt_in(False)
+    assert opted_out["capture_opt_in"] is False
     disabled_res = await writer.capture_events(
         [
             {
@@ -72,7 +77,7 @@ async def test_capture_opt_in_default_off_authority_posture_and_withdrawal(
     assert disabled_res["status"] == "disabled"
     assert await wiki.list_pages() == []
 
-    # 2. Opting in grants personal-wiki capture ONLY — never connectors, actions, sharing, or provider processing.
+    # 2. Re-enabling grants personal-wiki capture ONLY, never connectors, actions, sharing, or provider processing.
     opted = await writer.set_capture_opt_in(True)
     assert opted["capture_opt_in"] is True
     assert opted["authority"] == {

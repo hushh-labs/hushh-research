@@ -112,12 +112,12 @@ class AttachedRenderPerfTest {
             settle(1_500)
         }
 
-        for (label in listOf("One", "Connect", "Feed")) { tapNav(label); settle(1_200) }
+        for (label in listOf("Dashboard", "Connect", "Feed")) { tapNav(label); settle(1_200) }
         group("bottom-nav-switch") {
-            for (label in listOf("One", "Connect", "Feed")) { tapNav(label); settle(1_500) }
+            for (label in listOf("Dashboard", "Connect", "Feed")) { tapNav(label); settle(1_500) }
         }
 
-        tapNav("One")
+        tapNav("Dashboard")
         settle(1_500)
         // The pane is a full-width sheet here and the body swipe yields to the
         // agent rows, so the pane's own controls carry the open and dismiss.
@@ -139,7 +139,7 @@ class AttachedRenderPerfTest {
             log("PERF_SKIPPED name=profile-pane-open-dismiss reason=open_profile_not_found")
         }
 
-        if (tapNav("Chat")) {
+        if (tapNav("One")) {
             settle(2_500)
             gfxReset()
             gesture("chat-stream-30s", 0) {
@@ -247,11 +247,11 @@ class AttachedRenderPerfTest {
         return try { tapObject(node); true } catch (_: StaleObjectException) { false }
     }
 
-    /** One > Finance > Portfolio > Portfolio source, retrying the tab the way the iOS lane does. */
+    /** Dashboard > Finance > Portfolio > Portfolio source, retrying the tab the way the iOS lane does. */
     private fun openPortfolioSource(index: Int): Boolean {
         if (textObject("Portfolio source", contains = true) != null) return tapText("Portfolio source", contains = true)
         repeat(4) {
-            tapNav("One")
+            tapNav("Dashboard")
             settle(2_000)
             if (textObject("Finance") != null || textObject("Finance,", contains = true) != null) return@repeat
         }
@@ -765,7 +765,7 @@ class AttachedRenderPerfTest {
             ?: device.findObject(By.clazz("android.widget.EditText").pkg(pkg))
 
     private fun signedInBarPresent(): Boolean =
-        device.wait(Until.hasObject(By.text("One").clazz("android.widget.RadioButton")), 500)
+        device.wait(Until.hasObject(By.text("Dashboard").clazz("android.widget.RadioButton")), 500)
 
     private fun finishLaunch(route: String) {
         // 12 s idle lets the probe write its export; HOME fires one more
@@ -824,7 +824,7 @@ class AttachedRenderPerfTest {
      * (it goes stale after the gate unmounts); the tree wins when it answers.
      */
     private val navFractions = mapOf(
-        "Chat" to 0.15f, "One" to 0.325f, "Connect" to 0.5f, "Feed" to 0.675f, "Search" to 0.85f,
+        "One" to 0.15f, "Dashboard" to 0.325f, "Connect" to 0.5f, "Feed" to 0.675f, "Search" to 0.85f,
     )
 
     /** The bottom bar tab with this label: a RadioButton (segmented pill). */

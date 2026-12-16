@@ -36,6 +36,8 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 from uuid import uuid4
 
+from hushh_mcp.services.sandbox_timing import pod_phase
+
 logger = logging.getLogger(__name__)
 
 MAX_FRAME_BYTES = 1_048_576
@@ -105,21 +107,9 @@ class DeviceLink:
     catalog_default_model: str = ""
     catalog_models: tuple[str, ...] = ()
     catalog_version: str = ""
+    loaded_context_tokens: dict[str, int] = field(default_factory=dict)
     catalog_observed_at: int | None = None
     catalog_received_at: int | None = None
-
-
-async def _deliver_stop(link: DeviceLink, request_id: str) -> bool:
-    if link.replaced:
-        return False
-    try:
-        await asyncio.wait_for(
-            link.send({"type": "inference.cancel", "requestId": request_id}),
-            timeout=3.0,
-        )
-        return True
-    except Exception:  # noqa: BLE001 - never claim successful device delivery
-        return False
 
 
 class PuppyBroker:
@@ -285,6 +275,15 @@ class PuppyBroker:
                 raise ValueError("invalid Puppy model catalog version")
         elif models or raw_default or raw_version:
             raise ValueError("unavailable Puppy catalog must be empty")
+        # Optional device telemetry travels inside the sealed catalog. Keep it
+        # off the public selection surface and discard it with the link.
+        windows = frame.get("loadedContextTokens", {})
+        if not isinstance(windows, dict) or any(
+            model not in models or type(size) is not int or not 0 < size <= 1_048_576
+            for model, size in windows.items()
+        ):
+            raise ValueError("invalid Puppy context window")
+        link.loaded_context_tokens = dict(windows)
         link.catalog_status = status
         link.catalog_default_model = raw_default
         link.catalog_models = models
@@ -312,6 +311,19 @@ class PuppyBroker:
             "receivedAt": link.catalog_received_at,
         }
 
+    async def context_tokens(
+        self, key: tuple[str, str], model: str, catalog_version: str
+    ) -> int | None:
+        """Use only a live, matching device observation for the admitted selection."""
+        link = await self.get(key)
+        if link is None or link.replaced or link.status not in {"ready", "busy"}:
+            return None
+        if model == "local" and not catalog_version:
+            model, catalog_version = link.catalog_default_model, link.catalog_version
+        if self._model_refusal(link, model, catalog_version):
+            return None
+        return link.loaded_context_tokens.get(model)
+
     async def require_model(
         self, key: tuple[str, str], model: str, catalog_version: str
     ) -> str | None:
@@ -330,6 +342,28 @@ class PuppyBroker:
         return None
 
     # -- outbound from One -------------------------------------------------------------
+
+    async def _deliver_stop(self, link: DeviceLink, request_id: str) -> bool:
+        if link.replaced:
+            return False
+        try:
+            await asyncio.wait_for(
+                link.send({"type": "inference.cancel", "requestId": request_id}),
+                timeout=3.0,
+            )
+            return True
+        except Exception:  # noqa: BLE001 - the socket may have failed during delivery
+            if link.replaced:
+                return False
+            # The device could still be decoding. Disconnect just this link so
+            # its receive loop cancels inference, even if a replacement arrives.
+            link.replaced = True
+            await self.remove(link.key, link)
+            try:
+                await asyncio.wait_for(link.close(1011, "Puppy stop failed"), timeout=3.0)
+            except Exception:  # noqa: BLE001 - a failed link stays retired
+                logger.warning("puppy_broker.stop_close_failed generation=%s", link.generation)
+            return False
 
     async def _require_current(self, incarnation: Any) -> None:
         if incarnation is None:
@@ -376,6 +410,7 @@ class PuppyBroker:
         link.pending[request_id] = queue
         link.busy_request_id = request_id
         deadline = _InferenceResponseDeadline()
+        first_frame = True
         finished = False
         try:
             await link.send(frame)
@@ -383,7 +418,8 @@ class PuppyBroker:
                 try:
                     response = await deadline.receive(queue)
                 except asyncio.TimeoutError:
-                    await _deliver_stop(link, request_id)
+                    pod_phase("relay_timeout", deadline.started)
+                    await self._deliver_stop(link, request_id)
                     finished = True
                     yield {
                         "type": "inference.error",
@@ -392,13 +428,23 @@ class PuppyBroker:
                     }
                     return
                 await self._require_current(incarnation)
+                if first_frame:
+                    pod_phase("relay_first_frame", deadline.started)
+                    first_frame = False
                 finished = str(response.get("type") or "") in _TERMINAL
+                if finished:
+                    pod_phase(
+                        "relay_error"
+                        if response.get("type") == "inference.error"
+                        else "relay_finished",
+                        deadline.started,
+                    )
                 yield response
                 if finished:
                     return
         finally:
             try:
-                if not finished and not await _deliver_stop(link, request_id):
+                if not finished and not await self._deliver_stop(link, request_id):
                     raise PuppyBrokerOffline("device stop delivery was not confirmed")
             finally:
                 link.last_work_monotonic = time.monotonic()

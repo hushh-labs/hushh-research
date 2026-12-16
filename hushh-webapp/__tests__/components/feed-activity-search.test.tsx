@@ -22,6 +22,21 @@ const current = () => true, getToken = async () => "memory-only-token";
 const props = { ownerId: "qa_search", getToken, isCurrent: current, onOpen: vi.fn(), onModeChange: vi.fn() };
 const open = () => act(() => window.dispatchEvent(new Event(FEED_SEARCH_OPEN_EVENT)));
 describe("Server-backed Feed search", () => {
+    it("falls back to legacy search with the same scope after preview revocation", async () => {
+        const disabled = vi.fn();
+        mocks.search.mockRejectedValueOnce(Object.assign(new Error("disabled"), { code: "FEED_ATTENTION_DISABLED" }))
+            .mockResolvedValue({ items: [result], next_cursor: null });
+        render(<FeedActivitySearch {...props} attentionProof onAttentionDisabled={disabled} />);
+        open();
+        fireEvent.change(screen.getByRole("combobox", { name: "Agent scope" }), { target: { value: "location" } });
+        expect(await screen.findByRole("button", { name: "Ankit" })).toBeInTheDocument();
+        expect(disabled).toHaveBeenCalledOnce();
+        expect(mocks.search.mock.calls[0][0].query).toMatchObject({ attention_proof: true, scope: "location" });
+        expect(mocks.search.mock.calls[1][0].query).toMatchObject({ scope: "location", cursor: null });
+        expect(mocks.search.mock.calls[1][0].query.attention_proof).toBeUndefined();
+        expect(screen.queryByText("Couldn’t search Feed")).not.toBeInTheDocument();
+    });
+
     beforeEach(() => { vi.clearAllMocks(); clearFeedSearch(); clearFeedSearchCache(); mocks.search.mockResolvedValue({ items: [], next_cursor: null }); });
     it("starts calm with sticky search bar and scopes immediately when opened", async () => {
         render(<FeedActivitySearch {...props}/>);
@@ -29,8 +44,9 @@ describe("Server-backed Feed search", () => {
         expect(screen.queryByRole("combobox", { name: "Agent scope" })).toBeNull();
         expect(mocks.search).not.toHaveBeenCalled();
         open();
-        expect(screen.getByRole("option", {name:"Cards"})).toBeInTheDocument();
-        fireEvent.change(screen.getByRole("combobox", { name: "Agent scope" }), { target: { value: "wallet" } });
+        fireEvent.click(screen.getByRole("combobox", { name: "Agent scope" }));
+        expect(screen.getByRole("option", { name: "Cards" })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("option", { name: "Cards" }));
         await waitFor(() => expect(mocks.search.mock.calls.at(-1)[0].query.scope).toBe("wallet"));
         fireEvent.change(screen.getByRole("combobox", { name: "Agent scope" }), { target: { value: "location" } });
         await waitFor(() => expect(mocks.search).toHaveBeenCalledWith(expect.objectContaining({ query: expect.objectContaining({ scope: "location", query: "", cursor: null }) })));

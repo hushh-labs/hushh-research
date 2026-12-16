@@ -47,6 +47,11 @@ ENFORCEMENT = {
         "Only the anti-duplication half: agent_orchestration_check.py fails TOMLs that copy "
         "kernel text. Secrets covered separately by gitleaks. Craft itself is judgment.",
     ),
+    "Back navigation contracts": (
+        "partial",
+        "UI Contracts job and verify:ui-contracts enforce declared backVerification and ratcheted "
+        "history owners; interaction meaning still requires behavioral review.",
+    ),
     "Project-Wide Bacterial Software Architecture Gate": (
         "partial",
         "agent_orchestration_check.py string-checks the heading and markers. "
@@ -54,6 +59,11 @@ ENFORCEMENT = {
         "post-pilot --baseline and rejects new or worsened findings. Existing debt remains advisory.",
     ),
     "Project-Wide Runtime Telemetry Default & Chat Session Naming": ("asserted", "No automated enforcement."),
+    "Project-Wide Local Resource and Process Lifecycle Gate": (
+        "asserted",
+        "Worktree containment, symlink teardown, and shared host-budget discipline are operational "
+        "rules enforced by judgment and preflight helpers.",
+    ),
     "Project-Wide Agent Architecture Doctrine": (
         "partial",
         "Generated contracts and runtime tests enforce individual boundaries; no single "
@@ -84,10 +94,19 @@ ENFORCEMENT = {
         "Deploy authority enforced by assert-governed-actor.py. The 12 handoff tokens are "
         "string-checked by truth_first_smoke.py and skill_lint.py; neither proves runtime conduct.",
     ),
+    "Project-Wide Signed-in Browser Default": (
+        "asserted",
+        "Interactive browser session reuse and origin verification are runtime conduct obligations.",
+    ),
     "Project-Wide BYOK Reviewer Browser Gate": (
         "partial",
         "reviewer-app-testing-check.sh is required by reviewer-app-rehearsal; "
         "a routed check is not universal CI or proof of each browser session's conduct.",
+    ),
+    "Project-Wide Release Funnel, Feature Switching & Uniform Version Gate (HARD RULE)": (
+        "partial",
+        "verify-pr-base-policy.py blocks direct feature PRs to uat and release-version-parity "
+        "enforces config/release-version.json across manifests; Project 79 feature-switch registration is judgment.",
     ),
     "Project-Wide Branch Discipline Gate (HARD RULE)": (
         "asserted",
@@ -97,6 +116,11 @@ ENFORCEMENT = {
         "partial",
         "check-dco-signoff.sh verifies commit signoffs in CI and the local release gate. "
         "AI co-author prohibition is an asserted cross-host policy; DCO verifies signoff only -- see C4.",
+    ),
+    "Search web contracts": (
+        "partial",
+        "build:ui-contracts and verify:ui-contracts enforce contract freshness and CI rejects stale "
+        "outputs; semantic action quality requires review.",
     ),
 }
 
@@ -242,21 +266,41 @@ def c7_platform_authored_inventory(root: Path | None = None) -> None:
                "review_debt")
 
 
+def _is_ignored_cache_only_dir(directory: Path) -> bool:
+    """Return True when a skill directory holds only untracked bytecode/OS cache remnants."""
+    files = [p for p in directory.rglob("*") if p.is_file()]
+    if not files:
+        return True
+    return all(
+        "__pycache__" in p.relative_to(directory).parts
+        or p.suffix in {".pyc", ".pyo"}
+        or p.name == ".DS_Store"
+        for p in files
+    )
+
+
+def canonical_frontmatter_findings(skills_root: Path) -> list[str]:
+    offenders = []
+    for d in sorted(p for p in skills_root.iterdir() if p.is_dir()):
+        f = d / "SKILL.md"
+        if not f.is_file():
+            if _is_ignored_cache_only_dir(d):
+                continue
+            offenders.append(f"{d.name}: missing SKILL.md")
+            continue
+        m = re.search(r"^name:\s*(.+)$", f.read_text(encoding="utf-8"), flags=re.MULTILINE)
+        if not m or m.group(1).strip() != d.name:
+            offenders.append(f"{d.name}: frontmatter name is {m.group(1).strip() if m else '(absent)'}")
+    return offenders
+
+
 def c2_canonical_frontmatter() -> None:
     """Canonical skill frontmatter `name` must equal its directory name."""
     root = REPO_ROOT / ".agents/skills"
     if not root.is_dir():
         record("C2 canonical frontmatter matches dir", False, "Missing canonical .agents/skills directory.")
         return
-    offenders = []
-    for d in sorted(p for p in root.iterdir() if p.is_dir()):
-        f = d / "SKILL.md"
-        if not f.is_file():
-            offenders.append(f"{d.name}: missing SKILL.md")
-            continue
-        m = re.search(r"^name:\s*(.+)$", f.read_text(encoding="utf-8"), flags=re.MULTILINE)
-        if not m or m.group(1).strip() != d.name:
-            offenders.append(f"{d.name}: frontmatter name is {m.group(1).strip() if m else '(absent)'}")
+    offenders = canonical_frontmatter_findings(root)
     record(
         "C2 canonical frontmatter matches dir",
         not offenders,
@@ -281,59 +325,86 @@ def c4_commit_attribution_control() -> None:
 
 
 def c5_orchestrate_stages_reachable() -> None:
-    """Find direct CI stage calls; absent literals require indirect-caller review."""
+    """Verify CI stage reachability across direct workflow calls, delegated scripts, and local opt-in stages."""
     orch = REPO_ROOT / "scripts" / "ci" / "orchestrate.sh"
     wf_dir = REPO_ROOT / ".github" / "workflows"
     if not orch.is_file() or not wf_dir.is_dir():
         record("C5 orchestrate stages reachable from CI", True, "orchestrate.sh or workflows absent.")
         return
-    stages = set(re.findall(r"^\s*([a-z][a-z0-9-]*)\)", orch.read_text(encoding="utf-8"), flags=re.MULTILINE))
-    stages -= {"all", "*"}
+    orch_text = orch.read_text(encoding="utf-8")
+    stages = set(re.findall(r"^\s*([a-z][a-z0-9-]*)\)", orch_text, flags=re.MULTILINE))
+    # Meta-stages (`all`, `core`) compose individual stages for local runners.
+    stages -= {"all", "core", "*"}
     invoked = set()
+    local_opt_in = set()
+    if "INCLUDE_ADVISORY_CHECKS" in orch_text and "advisory" in stages:
+        local_opt_in.add("advisory")
     for wf in wf_dir.glob("*.yml"):
         text = wf.read_text(encoding="utf-8")
         for s in stages:
             if re.search(rf"orchestrate\.sh\s+{re.escape(s)}\b", text):
                 invoked.add(s)
-    dead = sorted(stages - invoked)
+        if "scripts/ci/integration-check.sh" in text and "integration" in stages:
+            invoked.add("integration")
+    dead = sorted(stages - invoked - local_opt_in)
     record(
         "C5 orchestrate stages reachable from CI",
         not dead,
         (
-            f"Stages without a direct literal workflow invocation: {dead}. Inspect indirect/all-stage callers before declaring a gate disconnected."
+            f"Stages without workflow or local-opt-in coverage: {dead}."
             if dead
-            else f"All {len(stages)} stage(s) invoked."
+            else f"All {len(invoked)} CI stage(s) reachable from workflows ({sorted(local_opt_in)} opt-in local via INCLUDE_ADVISORY_CHECKS=1)."
         ),
         "risk" if dead else "finding",
     )
 
 
 def c6_docs_parity_in_ci() -> None:
-    """docs-parity-check.sh carries 8 checks. Is it reachable from CI at all?"""
+    """docs-parity-check.sh carries 12 checks. Distinguish hosted CI from diagnostic governance."""
     wf_dir = REPO_ROOT / ".github" / "workflows"
     if not wf_dir.is_dir():
         record("C6 docs-parity-check.sh runs in CI", True, "No workflows directory.")
         return
     direct = [wf.name for wf in wf_dir.glob("*.yml") if "docs-parity-check.sh" in wf.read_text(encoding="utf-8")]
     governance = REPO_ROOT / "scripts/ci/repo-governance-check.sh"
+    plan = REPO_ROOT / "scripts/ci/repo_governance_plan.py"
     cli = REPO_ROOT / "bin/hushh"
     orchestrator = REPO_ROOT / "scripts/ci/orchestrate.sh"
     orchestrator_text = orchestrator.read_text(encoding="utf-8") if orchestrator.is_file() else ""
-    callers = [wf.name for wf in wf_dir.glob("*.yml")
-               if "repo-governance-check.sh" in wf.read_text(encoding="utf-8")
-               or ("orchestrate.sh governance" in wf.read_text(encoding="utf-8")
-                   and "scripts/ci/repo-governance-check.sh" in orchestrator_text)]
-    indirect = bool(callers and governance.is_file() and cli.is_file()
-                    and "./bin/hushh docs verify" in governance.read_text(encoding="utf-8")
-                    and "docs-parity-check.sh" in cli.read_text(encoding="utf-8"))
+    callers = sorted(
+        wf.name
+        for wf in wf_dir.glob("*.yml")
+        if "repo-governance-check.sh" in wf.read_text(encoding="utf-8")
+        or ("orchestrate.sh governance" in wf.read_text(encoding="utf-8")
+            and "scripts/ci/repo-governance-check.sh" in orchestrator_text)
+    )
+    cli_wired = cli.is_file() and "docs-parity-check.sh" in cli.read_text(encoding="utf-8")
+    plan_text = plan.read_text(encoding="utf-8") if plan.is_file() else ""
+    plan_match = re.search(r'_check\("docs-verify",[^\n]+', plan_text)
+    plan_diagnostic = bool(plan_match and "diagnostic=True" in plan_match.group(0))
+    indirect_hosted = bool(
+        callers
+        and cli_wired
+        and (
+            (governance.is_file() and "./bin/hushh docs verify" in governance.read_text(encoding="utf-8"))
+            or (plan_match and not plan_diagnostic)
+        )
+    )
     record(
         "C6 docs-parity-check.sh runs in CI",
-        bool(direct) or indirect,
+        bool(direct) or indirect_hosted,
         (
             f"Invoked directly by: {direct}."
             if direct
-            else f"Indirect invocation: {callers} -> repo-governance-check.sh -> bin/hushh docs verify -> docs-parity-check.sh."
-            if indirect else "No supported invocation chain found; inspect dynamic callers before declaring CI coverage absent."
+            else f"Indirect hosted invocation: {callers} -> repo_governance_plan.py -> bin/hushh docs verify -> docs-parity-check.sh."
+            if indirect_hosted
+            else (
+                "Wired in scripts/ci/repo_governance_plan.py ('docs-verify', diagnostic=True): runs in "
+                "CI_VALIDATION_LEVEL=diagnostic and `./bin/hushh docs verify`, intentionally omitted from "
+                f"hosted focused/release CI ({callers})."
+            )
+            if (plan_diagnostic and cli_wired)
+            else "No supported invocation chain found; inspect dynamic callers before declaring CI coverage absent."
         ),
         "risk",
     )
@@ -397,6 +468,17 @@ def self_test() -> int:
         assert not classification_findings(root)
         imported.write_text('name = "changed-resource"')
         assert any("worker.toml" in error and "changed" in error for error in classification_findings(root))
+        source.write_text("---\nname: example\ndescription: Example\n---\nBehavior.\n")
+        orch_skill = root / ".agents/skills/agent-orchestration-governance/SKILL.md"
+        orch_skill.write_text("---\nname: agent-orchestration-governance\ndescription: Fixture\n---\nBehavior.\n")
+        ghost_cache = root / ".agents/skills/retired-skill/scripts/__pycache__/stale.cpython-314.pyc"
+        ghost_cache.parent.mkdir(parents=True)
+        ghost_cache.write_bytes(b"pyc")
+        assert not canonical_frontmatter_findings(root / ".agents/skills")
+        real_broken = root / ".agents/skills/broken-skill/notes.txt"
+        real_broken.parent.mkdir(parents=True)
+        real_broken.write_text("untracked non-cache content")
+        assert any("broken-skill: missing SKILL.md" in e for e in canonical_frontmatter_findings(root / ".agents/skills"))
     print("Portable framework checks passed: canonical source, forbidden roots, malformed skills and imported authority.")
     return 0
 

@@ -45,6 +45,7 @@ from hushh_mcp.one_adk.connector_continuation import (
     STATE_CONNECTOR_CONTINUATION,
     admit_connector_continuation,
 )
+from hushh_mcp.one_adk.conversation_identity import REQUEST_MAIN_CHAT, main_chat_role, recent_chats
 from hushh_mcp.one_adk.conversation_search import (
     ConversationSearchRequest,
     InvalidSearchCursor,
@@ -103,6 +104,7 @@ from hushh_mcp.one_adk.pod_chat_tool_admission import (
 )
 from hushh_mcp.one_adk.pod_chat_transport import (
     attach_pod_chat_frames,
+    mark_turn_stopping,
     stop_preparing_turn,
     subscribe_owner_run_events,
     turn_is_preparing,
@@ -152,7 +154,7 @@ async def context(request: Request) -> PodChatContext:
     _require_enabled()
     result = PodChatContext(
         request.headers.get("authorization"),
-        needs_key=request.method != "DELETE",
+        needs_key=True,
         browser_runtime=getattr(request.app.state, "browser_task_runtime", None),
     )
     await result.require_access()
@@ -167,6 +169,7 @@ async def context(request: Request) -> PodChatContext:
                 pod_id=result.hushh_id,
                 incarnation=result._browser_incarnation,
                 expires_at=int(result.claims["exp"]),
+                environment="uat" if result.authority.environment == "uat" else "development",
                 check=result._browser_access,
             ),
         )
@@ -457,7 +460,7 @@ def _trusted_turn_state(
         STATE_PLAID_CLIENT_READY: plaid_client_ready,
         STATE_CHAT_ATTACHMENTS: validate_turn_attachments(forwarded.get("chatAttachments")),
         STATE_CONNECTOR_CONTINUATION: admit_connector_continuation(forwarded),
-        **({"hussh:thread_title": "One"} if forwarded.get("mainChat") is True else {}),
+        REQUEST_MAIN_CHAT: forwarded.get("mainChat") is True,
     }
     return state, options
 
@@ -501,15 +504,80 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
     state[_STATE_NATIVE_ADK_CHAT] = True
     state[STATE_DEV_FINANCE_VISUALS] = finance_only
     await owner.require_access()
+    in_pod_financial_mirror = None
+    from hushh_mcp.one_adk.native_portfolio_context import (
+        STATE_IN_POD_PORTFOLIO_MIRROR,
+        STATE_PORTFOLIO_THREAD_ID,
+    )
+    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+
+    state[STATE_PORTFOLIO_THREAD_ID] = input.thread_id
+    state["temp:one_authenticated_pod_owner"] = owner.owner
+    if one_finance_chat_semantic_brain_enabled() and (
+        input.portfolio_context or input.plaid_context
+    ):
+        try:
+            from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
+
+            pod_store = await resolve_pod_pkm_store(owner.owner)
+            if pod_store is not None:
+                in_pod_financial_mirror = await pod_store.read_financial_mirror(
+                    owner.owner, expected_owner_id=owner.owner
+                )
+        except PermissionError:
+            raise HTTPException(403, detail={"code": "POD_CHAT_PORTFOLIO_OWNER_REQUIRED"}) from None
+        except Exception:  # noqa: BLE001 - ordinary mirror absence falls back cleanly to device bridge
+            in_pod_financial_mirror = None
+
+    portfolio_snapshot_obj = (
+        in_pod_financial_mirror.get("portfolio_snapshot")
+        if isinstance(in_pod_financial_mirror, dict)
+        else None
+    )
+    portfolio_holdings_obj = (
+        portfolio_snapshot_obj.get("holdings") if isinstance(portfolio_snapshot_obj, dict) else None
+    )
+    has_in_pod_portfolio_positions = isinstance(portfolio_holdings_obj, dict) and bool(
+        portfolio_holdings_obj.get("positions")
+    )
+    portfolio_mirror = in_pod_financial_mirror if has_in_pod_portfolio_positions else None
+    plaid_mirror = (
+        in_pod_financial_mirror
+        if isinstance(in_pod_financial_mirror, dict)
+        and (
+            isinstance(in_pod_financial_mirror.get("financial.derived_v1"), dict)
+            or isinstance(in_pod_financial_mirror.get("nws_report"), dict)
+        )
+        else None
+    )
+
     portfolio = None
     if input.portfolio_context:
         state[STATE_PORTFOLIO_CONTEXT_ENABLED] = 2
         state[STATE_NATIVE_PORTFOLIO_READ] = True
+        if portfolio_mirror is not None:
+            state[STATE_IN_POD_PORTFOLIO_MIRROR] = portfolio_mirror
         portfolio = NativePortfolioContext(
-            owner.owner, input.thread_id, input.run_id, _portfolio_binding(owner)
+            owner.owner,
+            input.thread_id,
+            input.run_id,
+            _portfolio_binding(owner),
+            prefetched_mirror=portfolio_mirror,
+        )
+    plaid = None
+    if input.plaid_context:
+        from hushh_mcp.one_adk.native_plaid_context import NativePlaidContext
+
+        state[STATE_PLAID_CLIENT_READY] = True
+        plaid = NativePlaidContext(
+            owner.owner,
+            input.thread_id,
+            input.run_id,
+            _portfolio_binding(owner),
+            prefetched_mirror=plaid_mirror,
         )
     turn = AdmittedNativePodTurn(
-        input.thread_id, input.run_id, state, input.message, decision, portfolio
+        input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid
     )
     return _stream_response(owner.stream_native(options, turn))
 
@@ -564,6 +632,46 @@ async def finish_native_portfolio_read(
     return Response(status_code=204)
 
 
+@router.post("/plaid-context", status_code=204)
+async def finish_native_plaid_read(
+    request: Request, owner: PodChatContext = Depends(context)
+) -> Response:
+    from json import loads
+
+    from hushh_mcp.one_adk.native_plaid_context import resolve_native_plaid
+
+    await owner.require_access()
+    raw = bytearray()
+    try:
+        async with asyncio.timeout(15):
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > 131_072:
+                    raise HTTPException(413, detail={"code": "POD_CHAT_PLAID_RESULT_TOO_LARGE"})
+                raw.extend(chunk)
+    except TimeoutError:
+        raise HTTPException(408, detail={"code": "POD_CHAT_PLAID_REQUEST_EXPIRED"}) from None
+    try:
+        body = loads(raw)
+        if not isinstance(body, dict) or set(body) != {"threadId", "runId", "requestId", "result"}:
+            raise ValueError
+        if any(not isinstance(body[key], str) for key in ("threadId", "runId", "requestId")):
+            raise ValueError
+        await owner.require_access()
+        accepted = resolve_native_plaid(
+            owner=owner.owner,
+            thread=body["threadId"],
+            run=body["runId"],
+            request_id=body["requestId"],
+            binding=_portfolio_binding(owner),
+            result=body["result"],
+        )
+    except (ValueError, RecursionError):
+        raise HTTPException(400, detail={"code": "POD_CHAT_PLAID_RESULT_INVALID"}) from None
+    if not accepted:
+        raise HTTPException(409, detail={"code": "POD_CHAT_PLAID_REQUEST_EXPIRED"})
+    return Response(status_code=204)
+
+
 def _turn_transport(value: Any) -> str:
     if isinstance(value, NativePodChatRequest):
         return value.transport
@@ -591,7 +699,7 @@ async def _legacy_chat(input: RunAgentInput, owner: PodChatContext) -> EventSour
 
         input = await restore_resume(owner, input)
         state, options = trusted_state(input, owner)
-    except (ValidationError, owner_style.OwnerStyleError):
+    except (ValidationError, ValueError, owner_style.OwnerStyleError):
         raise HTTPException(400, detail={"code": "POD_CHAT_REQUEST_INVALID"}) from None
     except ActionDirectiveAuthorityError:
         raise HTTPException(409, detail={"code": "MCP_REVIEW_CHANGED"}) from None
@@ -688,15 +796,17 @@ async def conversations(
     if user_id != owner.owner:
         raise HTTPException(403, detail={"code": "POD_CHAT_OWNER_MISMATCH"})
     response = await owner.sessions.list_sessions(app_name=ONE_APP_NAME, user_id=owner.owner)
-    sessions = sorted(response.sessions, key=lambda item: item.last_update_time, reverse=True)[
-        :limit
-    ]
+    sessions = recent_chats(response.sessions, limit)
+    # Old clients could stamp multiple rows as Main. Keep all readable,
+    # without choosing one by recency or changing any sealed record.
+    conflict = sum(main_chat_role(item) is True for item in response.sessions) > 1
     return {
         "user_id": owner.owner,
         "conversations": [
             {
                 "id": session.id,
                 "title": _session_title(session),
+                "is_main_chat": None if conflict and role else role,
                 "category": category,
                 "category_source": category_source,
                 "status": "active",
@@ -707,6 +817,7 @@ async def conversations(
                 "last_message_at": session.last_update_time,
             }
             for session in sessions
+            for role in [main_chat_role(session)]
             for category, category_source in [_session_category_projection(session)]
         ],
     }
@@ -835,6 +946,16 @@ class Rename(BaseModel):
         return self
 
 
+async def _require_secondary(owner: PodChatContext, conversation_id: str) -> None:
+    session = await owner.sessions.get_session(
+        app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
+    )
+    if session is None:
+        raise HTTPException(404, detail="Conversation not found.")
+    if session.id != conversation_id or main_chat_role(session) is not False:
+        raise HTTPException(409, detail={"code": "CHAT_IDENTITY_PROTECTED"})
+
+
 @router.patch("/conversations/{conversation_id}")
 async def rename(conversation_id: str, payload: Rename, owner: PodChatContext = Depends(context)):
     from hushh_mcp.services.pod_upgrade_admission import ADMISSION, pod_incarnation
@@ -842,6 +963,7 @@ async def rename(conversation_id: str, payload: Rename, owner: PodChatContext = 
     update_category = "category" in payload.model_fields_set
     permit = await ADMISSION.acquire_turn(incarnation=pod_incarnation())
     try:
+        await _require_secondary(owner, conversation_id)
         if update_category and hasattr(owner.sessions, "update_conversation_metadata"):
             session = await owner.sessions.update_conversation_metadata(
                 app_name=ONE_APP_NAME,
@@ -866,6 +988,7 @@ async def rename(conversation_id: str, payload: Rename, owner: PodChatContext = 
     return {
         "id": session.id,
         "title": _session_title(session),
+        "is_main_chat": main_chat_role(session),
         "category": category,
         "category_source": category_source,
         "status": "active",
@@ -881,6 +1004,7 @@ async def delete(conversation_id: str, owner: PodChatContext = Depends(context))
 
     permit = await ADMISSION.acquire_turn(incarnation=pod_incarnation())
     try:
+        await _require_secondary(owner, conversation_id)
         deleted = await owner.sessions.delete_owned_session(
             app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
         )
@@ -987,6 +1111,7 @@ async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(
     settlement = queued_input_registry.request_stop(owner.owner, conversation_id)
     if settlement is None:
         return {"stopped": stop_preparing_turn(owner.owner, conversation_id), "returned": []}
+    mark_turn_stopping(owner.owner, conversation_id)
     return {"stopped": True, "returned": list(settlement.returned)}
 
 
