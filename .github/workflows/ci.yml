@@ -110,7 +110,8 @@ jobs:
       - name: Install gitleaks OSS CLI (license-free)
         run: |
           # Keep CI independent from licensed action wrappers by using the OSS binary directly.
-          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${{ env.GITLEAKS_VERSION }}/gitleaks_${{ env.GITLEAKS_VERSION }}_linux_x64.tar.gz" \
+          curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${{ env.GITLEAKS_VERSION }}/gitleaks_${{ env.GITLEAKS_VERSION }}_linux_x64.tar.gz" \
             | tar -xz
           sudo mv gitleaks /usr/local/bin/gitleaks
           gitleaks version
