@@ -89,7 +89,7 @@ for (const width of [360, 375, 430, 768, 1024, 1280, 1600]) {
         const edge = (await rail.boundingBox())!;
         expect(cards[1]!.x).toBeLessThan(edge.x + edge.width);
         expect(cards[1]!.right).toBeGreaterThan(edge.x + edge.width);
-        await expect(rail).toHaveCSS("scroll-snap-type", "none");
+        await expect(rail).toHaveCSS("scroll-snap-type", "x mandatory");
         await expect(rail).toHaveCSS("scrollbar-width", "none");
       }
       await expect(page.getByTestId("update-badge")).toHaveCount(0);
@@ -328,19 +328,24 @@ for (const width of [360, 393, 768, 1440]) {
       for (const card of (await cards.all()).slice(0, 2)) {
         const sender = card.getByTestId("attention-sender");
         await expect(sender).not.toContainText(/neha@hushh\.ai|neha\.personal@example\.com/);
-        const people = card.getByTestId("attention-people");
+        const senderAvatar = card.getByTestId("attention-sender-avatar");
+        const mailboxAvatar = card.getByTestId("attention-mailbox-avatar");
         if (brokenAvatar) {
-          await expect(people.locator('[data-slot="avatar-fallback"]')).toHaveText("N");
-          await expect(people.locator('[data-slot="avatar-image"]')).toHaveCount(0);
+          await expect(senderAvatar.locator('[data-slot="avatar-fallback"]')).toHaveText("PS");
+          await expect(mailboxAvatar.locator('[data-slot="avatar-fallback"]')).toHaveText("N");
+          await expect(card.getByTestId("attention-people").locator('[data-slot="avatar-image"]')).toHaveCount(0);
         } else {
-          const portrait = people.locator('[data-slot="avatar-image"]');
-          await expect(portrait).toBeVisible();
-          expect(await portrait.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+          await expect(senderAvatar.locator("img")).toHaveAttribute("src", /navy/);
+          await expect(mailboxAvatar.locator("img")).toBeVisible();
         }
         await card.getByTestId("attention-open").click();
         const origin = page.getByTestId("attention-detail").getByTestId("mail-origin");
         await expect(origin.getByText("Mailbox", { exact: true })).toBeVisible();
         const mailbox = (await origin.innerText()).replace(/^Mailbox\s*/, "").trim();
+        if (!brokenAvatar) {
+          await expect(page.getByTestId("attention-detail").getByTestId("attention-mailbox-avatar").locator("img"))
+            .toHaveAttribute("src", mailbox === "neha@hushh.ai" ? /purple/ : /teal/);
+        }
         firstTwo.push(mailbox);
         await page.keyboard.press("Escape");
         await expect(page.getByTestId("attention-detail")).toHaveCount(0);
@@ -349,6 +354,8 @@ for (const width of [360, 393, 768, 1440]) {
         }
       }
       expect(new Set(firstTwo)).toEqual(new Set(["neha@hushh.ai", "neha.personal@example.com"]));
+      const legacy = cards.filter({ hasText: "Confirm the venue booking" });
+      await expect(legacy.getByTestId("attention-sender-avatar").locator("img")).toHaveCount(0);
       for (const row of await page.getByTestId("update-row").all()) await expect(row.getByTestId("mail-origin")).toHaveCount(1);
       for (const row of await page.getByTestId("reminder-row").all()) await expect(row.getByTestId("mail-origin")).toHaveCount(1);
 

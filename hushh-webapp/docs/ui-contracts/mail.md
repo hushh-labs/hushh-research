@@ -365,6 +365,10 @@ With two or more readable mailboxes, Mail opens as **All Mail** unless the owner
 | Follow-ups and Receipts | Work in one mailbox at a time and show no list of mailboxes: the mailbox they work in is the working one (the last one acted on, otherwise the default), and the header menu changes it. Their tabs carry no **Follow-ups for** or **Receipts for** picker. |
 | Cost | Opening All Mail asks no model question. Each mailbox is read with its own cached check; a mailbox with nothing new costs one cheap read. |
 
+An intentional horizontal swipe on a phone advances one attention card and settles at the card's leading edge. Short incidental movement returns to the current card. Vertical scrolling stays with the page.
+
+The two attention card portraits match the received message's sender address and the connected mailbox address separately. The address-to-photo match uses active Hussh Connections and the viewer's verified account addresses. The join happens in the browser and uses the exact address attached to the card's source message. Initials cover older evidence without an address, unmatched people, and unavailable images. Viewing cards adds no Gmail reads.
+
 Sources: [All Mail model](../../lib/mail/mail-all-mail.ts),
 [session lanes](../../lib/mail/private-mail-session.tsx),
 [private Overview](../../components/gmail/private-mail-overview.tsx),

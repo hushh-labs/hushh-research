@@ -25,6 +25,7 @@ import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { MailFollowupsService, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
+import type { VerifiedAddressPeople } from "@/lib/profile/verified-address-people";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
@@ -114,7 +115,7 @@ function sourceEvidence(row: ReminderRow): BriefEvidence | null {
  */
 export function PrivateMailOverview({
   mailbox,
-  ownerAvatarUrl,
+  people,
   onDraft,
   onOpenFollowups,
   onOpenReceipt,
@@ -122,7 +123,7 @@ export function PrivateMailOverview({
   onUnlock,
 }: {
   mailbox: PrivateMailAccount;
-  ownerAvatarUrl?: string | null;
+  people?: VerifiedAddressPeople;
   onDraft: (request: PrivateDraftRequest) => void;
   onOpenFollowups: () => void;
   onOpenReceipt: (findingId: string) => void;
@@ -538,7 +539,8 @@ export function PrivateMailOverview({
         reminders={{ rows, actions: reminderActions, canWrite: persistence !== null }}
         scanWindow={{ onChoose: session.chooseScanWindow, updating: session.briefUpdating }}
         ownerInitial={ownerInitial}
-        ownerAvatarUrl={ownerAvatarUrl}
+        mailboxAddress={box.address}
+        people={people}
         draftBusy={null}
         draftFailure={null}
         onWhy={setWhy}

@@ -87,7 +87,7 @@ import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { roleSolid } from "@/lib/morphy-ux/tokens/semantic-roles";
 import { withDeadline } from "@/lib/utils/with-deadline";
 import { useAuth } from "@/hooks/use-auth";
-import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
+import { useVerifiedAddressPeople } from "@/lib/profile/use-verified-address-people";
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import { openMailComposeInChat, openMailReplyInChat } from "@/lib/mail/mail-compose-handoff";
@@ -249,7 +249,6 @@ function MailPageContent({
   const pathname = usePathname();
   const nativeFrame = useRef<HTMLDivElement>(null);
   const { user, loading, userId } = useAuth();
-  const ownerAvatarUrl = useEffectiveAvatarUrl({ fetchWhenCold: false });
   const { vaultKey, vaultOwnerToken, isVaultUnlocked } = useVault();
   const { confirmTransition, transitionDialog } = useGoogleConnectorTransitionReview(userId ?? undefined, snapshotVaultSessionEpoch());
   const [receipts, setReceipts] = useState<ReceiptListItem[]>([]);
@@ -875,6 +874,18 @@ function MailPageContent({
   }), [userId]);
 
   const isConnected = gmail.presentation.isConnected;
+  const mailboxAddress = gmail.status?.google_email ?? null;
+  const mailPeople = useVerifiedAddressPeople({
+    userId: userId ?? "",
+    accountKey: receiptAccountKey ?? "",
+    enabled: Boolean(user && isVaultUnlocked && isConnected && journeyVariant === "workspace" && !standaloneKyc),
+    getIdToken: async () => {
+      if (!user) throw new Error("Sign in to Mail.");
+      return user.getIdToken();
+    },
+    vaultOwnerToken,
+    fetchOwnerAvatarWhenCold: false,
+  });
   // Back from Recurring returns to All receipts before it leaves the workspace.
   useBackLayer(normalizeStaticExportPathname(pathname), receiptsWorkspaceActive && isConnected && receiptsView === "recurring" ? 1 : 0, () => { setReceiptsView("all"); return true; });
   // What needs the owner, what changed and what is confirmed done, for this one mailbox.
@@ -2447,7 +2458,8 @@ function MailPageContent({
     brief: mailBrief.brief,
     stage: mailBrief.stage,
     ownerInitial: (gmail.status?.google_email ?? "").trim().charAt(0).toUpperCase() || "Y",
-    ownerAvatarUrl,
+    mailboxAddress,
+    people: mailPeople,
     draftBusy,
     draftFailure,
     onWhy: setWhyTarget,
@@ -2670,7 +2682,7 @@ function MailPageContent({
               value={workspace}
               onValueChange={setWorkspace}
               panels={{
-                overview: privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox} ownerAvatarUrl={ownerAvatarUrl}
+                overview: privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox} people={mailPeople}
                     onDraft={requestPrivateDraft} onOpenFollowups={() => setWorkspace("followups")} onOpenReceipt={openReceiptFinding}
                     onReconnect={() => reconnectPrivateMailbox(privateMailbox)} onUnlock={() => setShowVaultUnlock(true)} /> : privateMailState) : (
                   <>
@@ -2700,7 +2712,8 @@ function MailPageContent({
                           fallback={<MailFollowups
                         brief={mailBrief.brief}
                         ownerInitial={briefProps.ownerInitial}
-                        ownerAvatarUrl={ownerAvatarUrl}
+                        mailboxAddress={mailboxAddress}
+                        people={mailPeople}
                         draftBusy={draftBusy}
                         draftFailure={draftFailure}
                         onWhy={setWhyTarget}
@@ -2716,7 +2729,8 @@ function MailPageContent({
                         <MailFollowups
                         brief={mailBrief.brief}
                         ownerInitial={briefProps.ownerInitial}
-                        ownerAvatarUrl={ownerAvatarUrl}
+                        mailboxAddress={mailboxAddress}
+                        people={mailPeople}
                         draftBusy={draftBusy}
                         draftFailure={draftFailure}
                         onWhy={setWhyTarget}

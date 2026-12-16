@@ -196,6 +196,7 @@ def test_a_supported_follow_up_keeps_the_mails_own_person_date_and_source():
     source = open_source_id(item["action"]["source_id"], owner_user_id=OWNER)
     assert (source.account, source.message_id) == (ACCOUNT, "g-promise")
     assert item["evidence"][0]["source_id"] == item["action"]["source_id"]
+    assert item["evidence"][0]["sender_address"] == _promise_rows()[0]["from_address"]
     assert "g-promise" not in json.dumps(item) and "th-a" not in json.dumps(item)
 
 
