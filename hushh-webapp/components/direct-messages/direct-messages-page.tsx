@@ -3250,17 +3250,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       </Dialog>
       {forwardRequest && user && userId === forwardRequest.ownerId && forwardIsCurrent() ? (
         <DirectMessageForwardDialog message={forwardRequest.message} ownerId={forwardRequest.ownerId} user={user} vaultKey={vault?.vaultKey ?? null}
-          isCurrent={forwardIsCurrent} onClose={() => setForwardRequest(null)} onOpenConversation={conversationId => {
-            if (!forwardIsCurrent()) return;
-            setForwardRequest(null);
-            if (onSelect) onSelect({ kind: "conversation", ref: conversationId });
-            else void navigateDirectMessage(router, { conversationId });
-          }} onBusyChange={busy => {
+          isCurrent={forwardIsCurrent} onClose={() => setForwardRequest(null)} onBusyChange={busy => {
             if (forwardRequestRef.current === forwardRequest) forwardBusy.current = busy;
           }} onSent={result => {
             if (!forwardIsCurrent()) return;
             dispatchDirectMessagesUpdated({ userId: forwardRequest.ownerId, conversationId: result.conversation.id,
               messageId: result.message.id, source: "send" });
+            toast.success("Message forwarded");
           }} />
       ) : null}
       {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "answer" ? (
