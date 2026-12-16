@@ -136,8 +136,8 @@ async def _fetch_quote(symbol: str) -> dict[str, Any] | None:
 async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
     """Get the latest public market price and today's percent change for ticker symbols.
 
-    Use this for any question about a current price, how a stock or holding is
-    doing today, or portfolio performance. Pass only ticker symbols (up to 10),
+    Use this for a current price, a session move or portfolio performance.
+    Quotes do not start a stock analysis or debate. Pass only ticker symbols (up to 10),
     for example ["NVDA", "AAPL"]; never pass names, amounts or anything else
     about the person. A symbol listed under ``unavailable`` has no quote right
     now: say so rather than estimating a price.
@@ -301,8 +301,8 @@ async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
     fundamental investment thesis, free-cash-flow tier, avoid-list status, or
     valuation snapshot looks like without waiting for a full multi-agent debate.
     Pass one ticker symbol only, for example "NVDA"; never pass personal details.
-    When the person asks to run a full fresh 3-specialist stock debate, also
-    offer the stock preview card in typed chat.
+    This does not run a fresh analysis or debate. For those requests, offer
+    the stock preview in typed Chat or use start_app_goal for the app journey.
     """
     symbols = normalize_tickers(ticker, limit=1)
     if not symbols:
