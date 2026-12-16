@@ -347,3 +347,99 @@ it("invalidates an awake observation when foreground re-entry fails", async () =
   });
   expect(result.current.livePresence).toBe("unknown");
 });
+
+describe("pending wake observations", () => {
+  const input = { userId: "owner-a", state: "active", health: "sleeping" };
+
+  it("delays checking, rejoins a pending request on resume and waits for a waking verdict", async () => {
+    vi.useFakeTimers();
+    let resolve!: (value: { state: string; etaMs: number }) => void;
+    wakePod.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const { result } = renderHook(() => useProactiveAgentWake(input));
+    await act(async () => { await vi.advanceTimersByTimeAsync(199); });
+    expect(result.current.isChecking).toBe(false);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(result.current.isChecking).toBe(true);
+    expect(result.current.isWaking).toBe(false);
+    expect(result.current.livePresence).not.toBe("awake");
+    for (const state of ["background", "active"]) {
+      getLifecycleSnapshot.mockReturnValue({ state });
+      await act(async () => {
+        lifecycleListeners.forEach(listener => listener());
+        await vi.advanceTimersByTimeAsync(200);
+      });
+      expect(result.current.isChecking).toBe(state === "active");
+    }
+    await act(async () => {
+      result.current.wakeNow("composer_focus");
+      resolve({ state: "waking", etaMs: 12_000 });
+    });
+    expect(result.current.isChecking).toBe(false);
+    expect(result.current.isWaking).toBe(true);
+    expect(wakePod).toHaveBeenCalledTimes(1);
+  });
+
+  it("discards checking and a late response on sign-out without waiting for a rerender", async () => {
+    vi.useFakeTimers();
+    let resolve!: (value: { state: string; etaMs: number }) => void;
+    wakePod.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+    const { result } = renderHook(() => useProactiveAgentWake(input));
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(result.current.isChecking).toBe(true);
+    act(() => publishValidatedAuthSessionOwner(null));
+    expect(result.current.isChecking).toBe(false);
+    await act(async () => { resolve({ state: "awake", etaMs: 0 }); });
+    expect(result.current.livePresence).toBeNull();
+  });
+
+  it("clears a slow healthy probe on error and never flashes checking for cooldown", async () => {
+    vi.useFakeTimers();
+    let reject!: (error: Error) => void;
+    wakePod.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+    const { result } = renderHook(() => useProactiveAgentWake({ ...input, health: "healthy" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+    expect(result.current.isChecking).toBe(true);
+    await act(async () => { reject(new Error("unavailable")); });
+    expect(result.current.isChecking).toBe(false);
+    expect(result.current.livePresence).toBe("unknown");
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await vi.advanceTimersByTimeAsync(60_000);
+    });
+    expect(result.current.isChecking).toBe(false);
+    expect(wakePod).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("keeps a fast verdict and subsequent healthy lifecycle-only signals quiet", async () => {
+  vi.useFakeTimers();
+  wakePod.mockResolvedValue({ state: "awake", etaMs: 0 });
+  const seen: boolean[] = [];
+  renderHook(() => {
+    const wake = useProactiveAgentWake({ userId: "owner-a", state: "active", health: "healthy" });
+    seen.push(wake.isChecking);
+  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  for (const state of ["background", "active"]) {
+    getLifecycleSnapshot.mockReturnValue({ state });
+    act(() => lifecycleListeners.forEach(listener => listener()));
+  }
+  expect(seen).not.toContain(true);
+  expect(wakePod).toHaveBeenCalledTimes(1);
+});
+
+it("handles visibility before native resume without probing in the background", async () => {
+  vi.useFakeTimers();
+  getLifecycleSnapshot.mockReturnValue({ state: "background" });
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const { result } = renderHook(() => useProactiveAgentWake({
+    userId: "owner-a", state: "active", health: "healthy",
+  }));
+  visibility.mockReturnValue("visible");
+  act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(wakePod).not.toHaveBeenCalled();
+  getLifecycleSnapshot.mockReturnValue({ state: "active" });
+  await act(async () => { lifecycleListeners.forEach(listener => listener()); });
+  expect(wakePod).toHaveBeenCalledTimes(1);
+  expect(result.current.isWaking).toBe(true);
+});

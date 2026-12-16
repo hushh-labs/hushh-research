@@ -16,7 +16,7 @@ import {
   formatLocationShareReference,
 } from "@/lib/direct-messages/shared-content-contract";
 import { PersonProfileService } from "@/lib/services/person-profile-service";
-import { AnswerRequestService } from "@/lib/services/answer-request-service";
+import { AnswerRequestService, AnswerRequestAlreadyPendingError } from "@/lib/services/answer-request-service";
 import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
@@ -110,6 +110,7 @@ function buildCardSummary(overrides: Partial<WalletCardSummary> & { cardId: stri
 describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockAuthState.userId = "user-owner";
     OneLocationStateResource.discardAll();
     mockVaultState.isVaultUnlocked = true;
     mockVaultState.vaultKey = "test-vault-key";
@@ -167,7 +168,7 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
   });
 
-  it("reuses the created info-request bundle on retry and displays a visible error when posting the chat card fails", async () => {
+  it.each([false, true])("reuses an info-request retry only for the same owner (owner changed=%s)", async (ownerChanged) => {
     vi.spyOn(PersonProfileService, "getViewer").mockResolvedValue({
       personRef: "peer-ref-1",
       displayName: "Bob",
@@ -191,7 +192,7 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       .mockResolvedValueOnce(undefined);
     const onOpenChange = vi.fn();
 
-    render(
+    const view = render(
       <DirectMessageInfoRequestLauncher
         open={true}
         onOpenChange={onOpenChange}
@@ -226,14 +227,23 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
     const [firstToken, firstClientMsgId] = onSendOpaqueMessage.mock.calls[0]!;
     expect(firstToken).toBe(formatInfoRequestReference(UUID_V7_BUNDLE));
 
+    if (ownerChanged) {
+      mockAuthState.userId = "second-owner";
+      mockInfoRequestHook.submitWithReceipt.mockResolvedValue({ bundle: { bundleId: UUID_V7_GRANT } });
+      view.rerender(<DirectMessageInfoRequestLauncher open onOpenChange={onOpenChange}
+        peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={onSendOpaqueMessage} />);
+    }
     // Attempt 2 (retry with unchanged draft): MUST NOT create a duplicate bundle; reuses bundleId + clientMessageId.
     fireEvent.click(submitButton);
     await waitFor(() => {
       expect(onOpenChange).toHaveBeenCalledWith(false);
     });
-    expect(mockInfoRequestHook.submitWithReceipt).toHaveBeenCalledTimes(1);
+    expect(mockInfoRequestHook.submitWithReceipt).toHaveBeenCalledTimes(ownerChanged ? 2 : 1);
     expect(onSendOpaqueMessage).toHaveBeenCalledTimes(2);
-    expect(onSendOpaqueMessage.mock.calls[1]).toEqual([firstToken, firstClientMsgId]);
+    if (ownerChanged) {
+      expect(onSendOpaqueMessage.mock.calls[1]![0]).toBe(formatInfoRequestReference(UUID_V7_GRANT));
+      expect(onSendOpaqueMessage.mock.calls[1]![1]).not.toBe(firstClientMsgId);
+    } else expect(onSendOpaqueMessage.mock.calls[1]).toEqual([firstToken, firstClientMsgId]);
   });
 
   it.each(["timed", "until_stopped"] as const)("shares encrypted live location (%s) in-thread with persisted precision and idempotent retry without redirecting", async (durationMode) => {
@@ -470,8 +480,48 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       periodEnd: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
       engagementMode: "owner_deferred",
       formatPreference: wire,
-    }, { clientRequestId: expect.any(String) });
+    }, { clientRequestId: expect.any(String), preventPendingDuplicate: true });
     expect(onSendOpaqueMessage).toHaveBeenCalledExactlyOnceWith(formatAnswerRequestReference(UUID_V7_BUNDLE), expect.any(String));
+  });
+
+  it("keeps the reviewed document period, request key and card identity stable across a midnight retry", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-15T23:59:00Z"));
+      const create = vi.spyOn(AnswerRequestService, "create").mockResolvedValue({ requestId: UUID_V7_BUNDLE });
+      const send = vi.fn().mockRejectedValueOnce(new Error("Delivery unconfirmed")).mockResolvedValueOnce(undefined);
+      const close = vi.fn();
+      render(<DirectMessageAnswerRequestDialog open onOpenChange={close}
+        peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={send} />);
+      fireEvent.change(screen.getByTestId("dm-answer-request-input"), { target: { value: "Please share the signed agreement." } });
+      fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+      await screen.findByText("Delivery unconfirmed");
+      vi.setSystemTime(new Date("2026-12-16T00:01:00Z"));
+      fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+      await waitFor(() => expect(close).toHaveBeenCalledWith(false));
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
+      expect(send.mock.calls[1]).toEqual(send.mock.calls[0]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("does not publish another card for an equivalent pending document request", async () => {
+    const create = vi.spyOn(AnswerRequestService, "create").mockRejectedValueOnce(new AnswerRequestAlreadyPendingError());
+    const onSendOpaqueMessage = vi.fn();
+    render(<DirectMessageAnswerRequestDialog open onOpenChange={() => {}}
+      peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={onSendOpaqueMessage} />);
+    const input = screen.getByTestId("dm-answer-request-input");
+    fireEvent.change(input, { target: { value: "Please share the signed agreement." } });
+    const send = screen.getByRole("button", { name: "Send request" });
+    fireEvent.click(send);
+    expect(await screen.findByText("This request is already waiting for a response.")).toBeVisible();
+    expect(send).toBeDisabled();
+    expect(input).toHaveValue("Please share the signed agreement.");
+    expect(onSendOpaqueMessage).not.toHaveBeenCalled();
+    fireEvent.click(send);
+    expect(create).toHaveBeenCalledOnce();
+    fireEvent.change(input, { target: { value: "Please share a different agreement." } });
+    expect(send).toBeEnabled();
   });
 
   it("explains a short request without sending it and keeps Cancel available", () => {
@@ -481,7 +531,7 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={vi.fn()} />);
     const input = screen.getByRole("textbox", { name: "Your question" });
     fireEvent.change(input, { target: { value: "Hi" } });
-    expect(input).toHaveAccessibleDescription("Use at least 6 characters.");
+    expect(input).toHaveAccessibleDescription("Use at least 8 characters.");
     expect(screen.getByRole("button", { name: "Send request" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
     expect(onOpenChange).toHaveBeenCalledWith(false);

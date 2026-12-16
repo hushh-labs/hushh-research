@@ -109,9 +109,6 @@ body {
   color-scheme: light;
   background-color: var(--background);
   color: var(--foreground);
-  transition:
-    background-color 150ms ease,
-    color 150ms ease;
 }
 
 html.dark,
@@ -796,7 +793,11 @@ html.native-keyboard-inset.kb-open
   --app-blur-frosted: saturate(180%) blur(20px);
 
   /* Safe area and fixed-bottom UI spacing tokens (single source of truth). */
-  --app-safe-area-bottom: env(safe-area-inset-bottom, 0px);
+  --app-safe-area-bottom: max(
+    var(--app-native-safe-area-bottom, 0px),
+    var(--safe-area-inset-bottom, 0px),
+    env(safe-area-inset-bottom, 0px)
+  );
   /* On-screen keyboard height, published by KeyboardInsetManager (native +
    * mobile web only). Stays 0px on desktop/laptop → every consumer below is a
    * no-op there. Fixed/bottom-anchored surfaces subtract/pad by this so inputs
@@ -893,8 +894,9 @@ html.native-keyboard-inset.kb-open
 :root {
   --app-top-safe-offset: 0px;
   --app-safe-area-top-probe: 0px;
-  --app-safe-area-top: var(
-    --safe-area-inset-top,
+  --app-safe-area-top: max(
+    var(--app-native-safe-area-top, 0px),
+    var(--safe-area-inset-top, 0px),
     env(safe-area-inset-top, 0px)
   );
   --app-system-safe-area-top: max(
@@ -1498,7 +1500,7 @@ html.native-keyboard-inset.kb-open
   --ios-account-utility-icon-glyph: var(--app-icon-tile-foreground, #ffffff);
   --ios-account-service-icon-tile-background: #1c1c20;
   --ios-account-service-icon-glyph: #ffffff;
-  --ios-account-accent: var(--app-accent, #0a84ff);
+  --ios-account-accent: var(--app-accent, #007aff);
   --ios-account-destructive: var(--app-destructive, #ff453a);
   --ios-account-on-accent: #ffffff;
   --ios-account-nav-material-background: rgba(24, 24, 28, 0.9);
@@ -2795,9 +2797,9 @@ html.kb-open [data-agent-history-drawer]:has([data-agent-history-search-controls
 }
 
 /* Inner views use the reference's balanced Back / title / Close header.
-   Share the exact top and inline-edge inset tokens used by `.profile-pane-close`
+   Share the exact flat 20px side-pane rail token used by `.profile-pane-close`
    so Back (←), centered title, and Close (×) stay dead-level with 0.0px drift. */
-:root { --profile-pane-inline-gutter: 28px; }
+:root { --profile-pane-inline-gutter: 20px; }
 .profile-pane-header--inner {
   display: grid !important;
   align-items: start;
@@ -3166,12 +3168,23 @@ html.kb-open [data-agent-history-drawer]:has([data-agent-history-search-controls
 /* Rows remain geometrically stationary on hover so neither Profile nor Chats bounces. */
 
 /* Share one clean concentric highlight across Profile and Chats rows. */
-.profile-pane-scroll-root [data-row-layout="settings"]:has(:is(button, input, textarea):not(:disabled):hover)::before,
-.profile-pane-scroll-root [data-row-layout="settings"]:has(:focus-visible)::before,
-.profile-pane-scroll-root [data-row-layout="settings"][data-state="active"]::before,
 [data-agent-history-drawer] [data-agent-history-row]:has(button:not(:disabled):hover)::before,
 [data-agent-history-drawer] [data-agent-history-row]:has(:focus-visible)::before,
 [data-agent-history-drawer] [data-agent-history-row][data-state="active"]::before {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--foreground) 4.8%, transparent);
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--foreground) 4%, transparent);
+  opacity: 1;
+  pointer-events: none;
+}
+
+.profile-pane-scroll-root [data-row-layout="settings"]:has(:is(button, input, textarea):not(:disabled):hover)::before,
+.profile-pane-scroll-root [data-row-layout="settings"]:has(:focus-visible)::before,
+.profile-pane-scroll-root [data-row-layout="settings"][data-state="active"]::before {
   content: "";
   position: absolute;
   z-index: 0;
@@ -3314,14 +3327,30 @@ html.kb-open [data-agent-history-drawer]:has([data-agent-history-search-controls
 .profile-pane-icon,
 .profile-account-line-icon {
   color: var(--ios-account-label);
+  stroke-width: 2.15px;
 }
 
 :is(.profile-pane-icon-accent, .profile-account-icon-accent) {
   stroke: var(--ios-account-accent);
+  stroke-width: 2.38px;
 }
 
 :is(.profile-pane-icon-accent-fill, .profile-account-icon-accent-fill) {
   fill: var(--ios-account-accent);
+  stroke: none;
+  stroke-width: 0;
+}
+
+.profile-pane-scroll-root [data-weave-loop] path {
+  stroke-width: 2.22px;
+}
+
+svg[data-profile-writing-icon="true"] > path,
+svg[data-profile-pattern-icon="true"] > path {
+  stroke: var(--profile-pattern-paint);
+  stroke-width: 3.6px;
+  stroke-linejoin: round;
+  paint-order: stroke fill;
 }
 
 .profile-pane-scroll-root .profile-pane-icon {
@@ -3336,10 +3365,425 @@ svg[data-trash-icon],
 
 .profile-pane-scroll-root :is(.profile-pane-icon-accent, .profile-account-icon-accent) {
   stroke: var(--ios-account-accent) !important;
+  stroke-width: 2.38px;
 }
 
 .profile-pane-scroll-root :is(.profile-pane-icon-accent-fill, .profile-account-icon-accent-fill) {
   fill: var(--ios-account-accent) !important;
+  stroke: none;
+  stroke-width: 0;
+}
+
+/* ── Single-cycle (720ms, 1 iteration) zero-rerender Profile & SettingsRow micro-motion ── */
+@media (prefers-reduced-motion: no-preference) {
+  [data-settings-icon-playing="true"] svg[data-profile-motion],
+  [data-settings-icon-playing="true"] svg[data-profile-motion] * {
+    transform-box: view-box;
+  }
+
+  /* Account / Name */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="account"] .profile-motion-head {
+    transform-origin: 12px 8px;
+    animation: profile-icon-head-nod 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="account"] .profile-motion-body {
+    transform-origin: 12px 18px;
+    animation: profile-icon-body-settle 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="account"] .profile-motion-node {
+    transform-origin: 18px 16px;
+    animation: profile-icon-core-pop 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Preferences vertical sliders */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="sliders-vertical"] .profile-motion-knob-1 {
+    animation: profile-icon-vknob-down 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="sliders-vertical"] .profile-motion-knob-2 {
+    animation: profile-icon-vknob-up 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="sliders-vertical"] .profile-motion-knob-3 {
+    animation: profile-icon-vknob-mid 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Appearance horizontal sliders */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="sliders-horizontal"] .profile-motion-hknob-1 {
+    animation: profile-icon-hknob-left 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="sliders-horizontal"] .profile-motion-hknob-2 {
+    animation: profile-icon-hknob-right 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="sliders-horizontal"] .profile-motion-hknob-3 {
+    animation: profile-icon-hknob-left-soft 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Accent droplet */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="droplet"] {
+    transform-origin: 50% 55%;
+    animation: profile-icon-droplet-swirl 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="droplet"] .profile-motion-crest {
+    transform-origin: 12px 15px;
+    animation: profile-icon-crest-slosh 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Reasoning & tools */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="reasoning"] .profile-motion-pulse {
+    transform-origin: 12px 12px;
+    animation: profile-icon-pulse-wave 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="reasoning"] .profile-motion-spark {
+    transform-origin: 18.6px 6.6px;
+    animation: profile-icon-core-pop 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* AI connection & fingerprint core */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="ai-connection"] {
+    transform-origin: 50% 50%;
+    animation: profile-icon-gentle-lift 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="ai-connection"] .profile-motion-core,
+  [data-settings-icon-playing="true"] svg[data-profile-motion="fingerprint"] .profile-motion-core,
+  [data-settings-icon-playing="true"] svg[data-profile-motion="link"] .profile-motion-core {
+    transform-origin: 12px 12px;
+    animation: profile-icon-core-pop 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Voice */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="voice"] .profile-motion-wave-l {
+    animation: profile-icon-wave-left 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="voice"] .profile-motion-wave-r {
+    animation: profile-icon-wave-right 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Writing preferences */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="writing"] {
+    transform-origin: 50% 50%;
+    animation: profile-icon-writing-hop 680ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Bell / Device alerts / Reminders */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="bell"] {
+    transform-origin: 50% 14%;
+    animation: profile-icon-bell-swing 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="bell"] .profile-motion-clapper {
+    transform-origin: 12px 16px;
+    animation: profile-icon-clapper-lag 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Message / Queue follow-up / Terms / Guides */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="message"] {
+    transform-origin: 50% 50%;
+    animation: profile-icon-gentle-lift 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="message"] .profile-motion-lines,
+  [data-settings-icon-playing="true"] svg[data-profile-motion="terms"] .profile-motion-lines {
+    animation: profile-icon-lines-glide 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Hosting */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="hosting"] .profile-motion-cloud {
+    animation: profile-icon-cloud-float 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="hosting"] .profile-motion-node {
+    transform-origin: 12px 14.5px;
+    animation: profile-icon-node-rise 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Security / Checkmark */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="security"] .profile-motion-check {
+    transform-origin: 12px 12px;
+    animation: profile-icon-core-pop 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Trusted devices */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="devices"] .profile-motion-lid {
+    animation: profile-icon-cloud-float 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="devices"] .profile-motion-cam {
+    transform-origin: 12px 8px;
+    animation: profile-icon-cam-gleam 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* World Model & Globe */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="world-model"] .profile-motion-orbit {
+    transform-origin: 12px 12px;
+    animation: profile-icon-satellite-orbit 740ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="globe"] .profile-motion-meridian {
+    transform-origin: 12px 12px;
+    animation: profile-icon-meridian-breathe 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Payouts Bank */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="bank"] .profile-motion-pillars {
+    transform-origin: 12px 15.5px;
+    animation: profile-icon-pillars-rise 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Request pricing tag */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="pricing"] {
+    transform-origin: 33% 35%;
+    animation: profile-icon-tag-swing 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Invite friends / People pair */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="people"] .profile-motion-person-lead {
+    animation: profile-icon-cloud-float 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="people"] .profile-motion-person-accent {
+    animation: profile-icon-friend-greet 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Agent updates / Refresh & Reset */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="refresh"] {
+    transform-origin: 50% 50%;
+    animation: profile-icon-spin-cw 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="reset"] {
+    transform-origin: 50% 50%;
+    animation: profile-icon-spin-ccw 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Help & feedback / Warning */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="help"] .profile-motion-qmark {
+    transform-origin: 12px 12px;
+    animation: profile-icon-qmark-tilt 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Developer tools */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="developer"] .profile-motion-bracket-l {
+    animation: profile-icon-wave-left 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="developer"] .profile-motion-bracket-r {
+    animation: profile-icon-wave-right 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="developer"] .profile-motion-slash {
+    transform-origin: 12px 12px;
+    animation: profile-icon-slash-tilt 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Privacy Policy keyhole */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="privacy"] .profile-motion-keyhole {
+    transform-origin: 12px 12px;
+    animation: profile-icon-core-pop 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Sign out */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="sign-out"] .profile-motion-exit {
+    animation: profile-icon-exit-glide 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  /* Mail, Phone, Wallet, Key, Delete, Location, Visibility, Timer, Inbox, Search, Unlink */
+  [data-settings-icon-playing="true"] svg[data-profile-motion="mail"] .profile-motion-flap {
+    transform-origin: 12px 8px;
+    animation: profile-icon-flap-fold 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="phone"] .profile-motion-waves {
+    animation: profile-icon-phone-ring 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="wallet"] .profile-motion-clasp {
+    animation: profile-icon-wave-left 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="key"] {
+    transform-origin: 50% 50%;
+    animation: profile-icon-key-turn 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="delete"] .profile-motion-lid,
+  [data-settings-icon-playing="true"] svg[data-profile-motion="briefcase"] .profile-motion-lid {
+    transform-origin: 6px 6.5px;
+    animation: profile-icon-lid-pop 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="location"] .profile-motion-pin {
+    animation: profile-icon-head-nod 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="visibility"] .profile-motion-iris {
+    animation: profile-icon-iris-glance 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="timer"] .profile-motion-hand {
+    transform-origin: 12px 12.5px;
+    animation: profile-icon-hand-sweep 720ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="inbox"] .profile-motion-tray {
+    animation: profile-icon-body-settle 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+  [data-settings-icon-playing="true"] svg[data-profile-motion="search"] .profile-motion-handle,
+  [data-settings-icon-playing="true"] svg[data-profile-motion="unlink"] .profile-motion-spark {
+    transform-origin: 12px 12px;
+    animation: profile-icon-core-pop 700ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+}
+
+@keyframes profile-icon-head-nod {
+  0%, 100% { transform: none; }
+  38% { transform: translateY(-1.4px) scale(1.05); }
+  72% { transform: translateY(0.35px); }
+}
+@keyframes profile-icon-body-settle {
+  0%, 100% { transform: none; }
+  40% { transform: translateY(0.75px); }
+}
+@keyframes profile-icon-core-pop {
+  0%, 100% { transform: none; }
+  38% { transform: scale(1.18); }
+  70% { transform: scale(0.96); }
+}
+@keyframes profile-icon-vknob-down {
+  0%, 100% { transform: none; }
+  44% { transform: translateY(3.4px); }
+}
+@keyframes profile-icon-vknob-up {
+  0%, 100% { transform: none; }
+  44% { transform: translateY(-3.8px); }
+}
+@keyframes profile-icon-vknob-mid {
+  0%, 100% { transform: none; }
+  48% { transform: translateY(2.6px); }
+}
+@keyframes profile-icon-hknob-left {
+  0%, 100% { transform: none; }
+  44% { transform: translateX(-3.2px); }
+}
+@keyframes profile-icon-hknob-right {
+  0%, 100% { transform: none; }
+  44% { transform: translateX(3.6px); }
+}
+@keyframes profile-icon-hknob-left-soft {
+  0%, 100% { transform: none; }
+  48% { transform: translateX(-2.6px); }
+}
+@keyframes profile-icon-droplet-swirl {
+  0%, 100% { transform: none; }
+  34% { transform: translateY(-1.1px) rotate(-7deg); }
+  68% { transform: rotate(4.5deg); }
+}
+@keyframes profile-icon-crest-slosh {
+  0%, 100% { transform: none; }
+  38% { transform: translateX(0.9px) scaleY(1.08); }
+  72% { transform: translateX(-0.6px); }
+}
+@keyframes profile-icon-pulse-wave {
+  0%, 100% { transform: none; }
+  38% { transform: scaleY(1.16); }
+  70% { transform: scaleY(0.92); }
+}
+@keyframes profile-icon-gentle-lift {
+  0%, 100% { transform: none; }
+  40% { transform: translateY(-1.15px); }
+}
+@keyframes profile-icon-wave-left {
+  0%, 100% { transform: none; }
+  42% { transform: translateX(-1.25px); }
+}
+@keyframes profile-icon-wave-right {
+  0%, 100% { transform: none; }
+  42% { transform: translateX(1.25px); }
+}
+@keyframes profile-icon-writing-hop {
+  0%, 100% { transform: none; }
+  36% { transform: translateY(-1.5px) scale(1.05); }
+  70% { transform: translateY(0.3px); }
+}
+@keyframes profile-icon-bell-swing {
+  0%, 100% { transform: none; }
+  25% { transform: rotate(-11deg); }
+  52% { transform: rotate(8deg); }
+  76% { transform: rotate(-3.5deg); }
+}
+@keyframes profile-icon-clapper-lag {
+  0%, 100% { transform: none; }
+  30% { transform: translateX(1.1px); }
+  58% { transform: translateX(-0.9px); }
+}
+@keyframes profile-icon-lines-glide {
+  0%, 100% { transform: none; }
+  42% { transform: translateX(1.15px); }
+}
+@keyframes profile-icon-cloud-float {
+  0%, 100% { transform: none; }
+  44% { transform: translateY(-1.1px); }
+}
+@keyframes profile-icon-node-rise {
+  0%, 100% { transform: none; }
+  42% { transform: translateY(-1.7px) scale(1.1); }
+}
+@keyframes profile-icon-cam-gleam {
+  0%, 100% { transform: none; }
+  42% { transform: scaleX(1.24); }
+}
+@keyframes profile-icon-satellite-orbit {
+  0%, 100% { transform: none; }
+  38% { transform: rotate(-19deg); }
+  74% { transform: rotate(8deg); }
+}
+@keyframes profile-icon-meridian-breathe {
+  0%, 100% { transform: none; }
+  42% { transform: scaleX(0.72); }
+  74% { transform: scaleX(1.06); }
+}
+@keyframes profile-icon-pillars-rise {
+  0%, 100% { transform: none; }
+  42% { transform: scaleY(1.16); }
+}
+@keyframes profile-icon-tag-swing {
+  0%, 100% { transform: none; }
+  30% { transform: rotate(-10deg); }
+  64% { transform: rotate(5.5deg); }
+}
+@keyframes profile-icon-friend-greet {
+  0%, 100% { transform: none; }
+  42% { transform: translate(-1.05px, -1.1px); }
+}
+@keyframes profile-icon-spin-cw {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+@keyframes profile-icon-spin-ccw {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(-360deg); }
+}
+@keyframes profile-icon-qmark-tilt {
+  0%, 100% { transform: none; }
+  34% { transform: translateY(-1px) rotate(-8deg); }
+  68% { transform: rotate(5deg); }
+}
+@keyframes profile-icon-slash-tilt {
+  0%, 100% { transform: none; }
+  42% { transform: rotate(8deg); }
+}
+@keyframes profile-icon-exit-glide {
+  0%, 100% { transform: none; }
+  44% { transform: translateX(2.2px); }
+}
+@keyframes profile-icon-flap-fold {
+  0%, 100% { transform: none; }
+  42% { transform: scaleY(0.78); }
+}
+@keyframes profile-icon-phone-ring {
+  0%, 100% { transform: none; }
+  38% { transform: translate(1px, -1px); }
+  70% { transform: translate(-0.3px, 0.3px); }
+}
+@keyframes profile-icon-key-turn {
+  0%, 100% { transform: none; }
+  36% { transform: rotate(-13deg); }
+  70% { transform: rotate(4.5deg); }
+}
+@keyframes profile-icon-lid-pop {
+  0%, 100% { transform: none; }
+  38% { transform: translateY(-1px) rotate(-10deg); }
+}
+@keyframes profile-icon-iris-glance {
+  0%, 100% { transform: none; }
+  35% { transform: translateX(1.3px); }
+  70% { transform: translateX(-0.9px); }
+}
+@keyframes profile-icon-hand-sweep {
+  0%, 100% { transform: none; }
+  44% { transform: rotate(34deg); }
+  76% { transform: rotate(-7deg); }
 }
 
 .profile-pane-scroll-root [data-profile-stack-content="true"] [data-slot="settings-row-chevron"] {
@@ -3359,7 +3803,7 @@ svg[data-trash-icon],
 }
 
 @media (max-width: 440px) {
-  :root { --profile-pane-inline-gutter: 12px; }
+  :root { --profile-pane-inline-gutter: 20px; }
 
   .profile-pane-scroll-root [data-profile-stack-content="true"] {
     padding-top: 17px !important;
@@ -4411,6 +4855,26 @@ html.native-ios {
   );
   /* On iOS onboarding screens, keep CTA comfortably above the bottom theme/nav pill. */
   --app-screen-footer-pad: calc(56px + var(--app-bottom-inset));
+}
+
+/* Capacitor Android runs full edge-to-edge behind transparent status and gesture
+ * navigation bars; consume native WindowInsets published by MainActivity alongside CSS env(). */
+html.native-android {
+  --app-safe-area-top: max(
+    var(--app-native-safe-area-top, 0px),
+    var(--safe-area-inset-top, 0px),
+    env(safe-area-inset-top, 0px)
+  );
+  --app-system-safe-area-top: max(
+    var(--app-safe-area-top),
+    env(safe-area-max-inset-top, 0px),
+    var(--app-safe-area-top-probe)
+  );
+  --app-safe-area-bottom-effective: max(
+    var(--app-native-safe-area-bottom, 0px),
+    var(--safe-area-inset-bottom, 0px),
+    env(safe-area-inset-bottom, 0px)
+  );
 }
 
 /* Full-screen Location onboarding owns its top navigation.
@@ -5612,8 +6076,8 @@ body:has([data-voice-mode="typing"]) .one-siri-edge-glow .one-siri-edge-pools {
      wordmark "ssh" read the same everywhere. Only the translucent washes
      (tint/surface) keep alpha form so they sit on dark canvases. */
   --app-accent: #007aff;
-  --app-accent-deep: #5caeff; /* WCAG AA (>=7.3:1) TEXT / icons on dark */
-  --app-accent-bright: #5caeff;
+  --app-accent-deep: #007aff;
+  --app-accent-bright: #007aff;
   --app-accent-tint: rgba(0, 122, 255, 0.15);
   --app-accent-soft: var(--app-accent-tint);
   --app-accent-surface: rgba(0, 122, 255, 0.15);
@@ -6522,11 +6986,6 @@ body:has([data-voice-mode="typing"]) .one-siri-edge-glow .one-siri-edge-pools {
     height: 100dvh;
 
     scrollbar-gutter: auto;
-    /* Smooth theme transitions - 200ms for snappy but visible effect */
-    transition:
-      background-color 200ms ease-in-out,
-      color 200ms ease-in-out,
-      border-color 200ms ease-in-out;
   }
   html.dark body,
   .dark body {
@@ -6755,31 +7214,26 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   --ambient-chrome-tail-wash: 0%;
 }
 
-/* Theme-calibrated perceptual top-edge dimming veil (zero white glow in Light,
- * deep obsidian #0e0e10 dissolve in Dark) driven at 120Hz by --infinity-shell-top-edge.
- * Mounted on ::after so .ambient-chrome-mask--top itself stays a zero-paint sentinel. */
+/* Seamless edge-to-edge top dimming veil unified with Agent Chat (.agent-chat-header::before):
+ * zero white emission in Light (12% neutral dim), zero heavy black wall in Dark (28% neutral dim),
+ * allowing scrolled content to glide edge-to-edge right behind floating pills and native system bars. */
 .ambient-chrome-mask--top::after {
   content: "";
   position: absolute;
-  inset: 0 0 calc(var(--ambient-chrome-top-fade-span, 44px) * -0.5) 0;
+  inset: 0;
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
+  --top-chrome-dim: 0.12;
   background: linear-gradient(
     to bottom,
-    rgba(15, 23, 42, 0.11) 0%,
-    rgba(15, 23, 42, 0.05) 48%,
-    rgba(15, 23, 42, 0) 100%
+    rgb(0 0 0 / var(--top-chrome-dim)) 0%,
+    rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.48)) 48%,
+    rgb(0 0 0 / 0) 100%
   );
 }
 
 .dark .ambient-chrome-mask--top::after {
-  background: linear-gradient(
-    to bottom,
-    rgba(14, 14, 16, 0.90) 0%,
-    rgba(14, 14, 16, 0.56) 52%,
-    rgba(14, 14, 16, 0.16) 80%,
-    rgba(14, 14, 16, 0) 100%
-  );
+  --top-chrome-dim: 0.28;
 }
 
 .ambient-chrome-mask--top-with-tabs {
@@ -6802,11 +7256,42 @@ html.native-android .ambient-chrome-mask--top {
   backdrop-filter: blur(22px) saturate(165%);
 }
 
+[data-top-bar-extension-content="true"] input,
+[data-top-bar-extension-content="true"] [role="combobox"] {
+  background-color: color-mix(
+    in srgb,
+    var(--app-layout-surface, var(--background)) 80%,
+    transparent
+  );
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(20px) saturate(140%);
+}
+
+.dark [data-top-bar-extension-content="true"] input,
+.dark [data-top-bar-extension-content="true"] [role="combobox"] {
+  background-color: color-mix(
+    in srgb,
+    var(--app-layout-surface, var(--background)) 74%,
+    rgba(34, 34, 40, 0.2)
+  );
+}
+
 html.native-android [data-app-top-bar] [data-ui-role="agent-tab-bar"] [role="tablist"],
 html.native-android [data-top-bar-extension-content="true"] [role="tablist"],
-html.native-android [data-top-bar-extension-content="true"] [role="radiogroup"] {
+html.native-android [data-top-bar-extension-content="true"] [role="radiogroup"],
+html.native-android [data-top-bar-extension-content="true"] input,
+html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+html.native-android [data-top-bar-extension-content="true"] input,
+html.native-android [data-top-bar-extension-content="true"] [role="combobox"] {
+  background-color: color-mix(
+    in srgb,
+    var(--app-layout-surface, var(--background)) 90%,
+    transparent
+  );
 }
 
 [data-top-bar-extension-content="true"] {
@@ -6965,10 +7450,9 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   --infinity-bottom-span: 40px;
 }
 
-/* Deep perceptual alpha-dimming weights (zero white/color emission):
- * Monotonic stops (0 <= 0.72c < 0.92c+0.16f < c+0.36f < c+0.58f < c+0.80f < c+f)
- * deliver pronounced optical dimming across both floating-pill headers (c = 0px)
- * and attached tab bars / composer docks (c > 0px) on Light and Dark surfaces. */
+/* Balanced perceptual alpha-dimming weights (zero white/color emission, zero
+ * pitch-black dead-zone shelf): continuous monotonic stops from the content-facing
+ * feather edge all the way through native system bars to 0px and 100%. */
 :root {
   --infinity-cut-1: 0.72;
   --infinity-cut-2: 0.48;
@@ -6977,10 +7461,10 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
 }
 
 .dark {
-  --infinity-cut-1: 0.97;
-  --infinity-cut-2: 0.88;
-  --infinity-cut-3: 0.72;
-  --infinity-cut-4: 0.40;
+  --infinity-cut-1: 0.76;
+  --infinity-cut-2: 0.52;
+  --infinity-cut-3: 0.28;
+  --infinity-cut-4: 0.10;
 }
 
 [data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
@@ -6991,60 +7475,118 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   -webkit-mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge))) 0px,
-    rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-chrome, 0px) * 0.72),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.90) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-chrome, 0px) * 0.92 + var(--infinity-top-feather, 40px) * 0.16),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.72) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.36),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.46) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.58),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.18) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.80),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.72) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.18),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.48) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.40),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.24) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.60),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.08) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.80),
     #000
-      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px)),
+      var(--infinity-top-span, 40px),
     #000
-      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px)),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.18) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px) * 0.80),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.46) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px) * 0.58),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.72) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px) * 0.36),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.90) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) * 0.92 - var(--infinity-bottom-feather, 40px) * 0.16),
-    rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) * 0.72),
+      calc(100% - var(--infinity-bottom-span, 40px)),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.08) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.80),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.24) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.60),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.48) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.40),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.72) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.18),
     rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%
   );
   mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge))) 0px,
-    rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-chrome, 0px) * 0.72),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.90) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-chrome, 0px) * 0.92 + var(--infinity-top-feather, 40px) * 0.16),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.72) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.36),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.46) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.58),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.18) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px) * 0.80),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.72) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.18),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.48) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.40),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.24) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.60),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.08) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.80),
     #000
-      calc(var(--infinity-top-chrome, 0px) + var(--infinity-top-feather, 40px)),
+      var(--infinity-top-span, 40px),
     #000
-      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px)),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.18) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px) * 0.80),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.46) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px) * 0.58),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.72) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) - var(--infinity-bottom-feather, 40px) * 0.36),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.90) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) * 0.92 - var(--infinity-bottom-feather, 40px) * 0.16),
-    rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-chrome, 0px) * 0.72),
+      calc(100% - var(--infinity-bottom-span, 40px)),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.08) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.80),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.24) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.60),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.48) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.40),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.72) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.18),
     rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%
+  );
+}
+
+/* Scroll-reactive frosted island protection for un-pilled top-bar breadcrumb
+ * titles ("Feed", "Vault", "Mail") and the One brand mark: 0px layout shift
+ * via negative pseudo-element inset, 0 opacity at rest (scrollTop = 0), and
+ * instant pill-scoped frosted glass matching Agent Chat's "One · Ready" island
+ * when content glides underneath so text never collides letter-on-letter. */
+[data-app-top-bar] [data-testid="top-app-bar-breadcrumb-trail"],
+[data-app-top-bar] [data-testid="top-app-bar-one-brand"] {
+  position: relative;
+  z-index: 0;
+}
+
+[data-app-top-bar] [data-testid="top-app-bar-breadcrumb-trail"]::before,
+[data-app-top-bar] [data-testid="top-app-bar-one-brand"]::before {
+  content: "";
+  position: absolute;
+  inset: -6px -12px;
+  z-index: -1;
+  border-radius: 9999px;
+  pointer-events: none;
+  opacity: var(--infinity-shell-top-edge, 0);
+  background: color-mix(
+    in srgb,
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 84%,
+    transparent
+  );
+  border: 1px solid rgba(15, 23, 42, 0.065);
+  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.10);
+  -webkit-backdrop-filter: blur(20px) saturate(125%);
+  backdrop-filter: blur(20px) saturate(125%);
+}
+
+[data-app-top-bar] [data-testid="top-app-bar-one-brand"]::before {
+  inset: -1px -12px;
+}
+
+.dark [data-app-top-bar] [data-testid="top-app-bar-breadcrumb-trail"]::before,
+.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"]::before {
+  background: color-mix(
+    in srgb,
+    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 76%,
+    rgba(34, 34, 40, 0.20)
+  );
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.72);
+}
+
+html.native-android [data-app-top-bar] [data-testid="top-app-bar-breadcrumb-trail"]::before,
+html.native-android [data-app-top-bar] [data-testid="top-app-bar-one-brand"]::before {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: color-mix(
+    in srgb,
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 90%,
+    transparent
+  );
+}
+
+html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-breadcrumb-trail"]::before,
+html.native-android.dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"]::before {
+  background: color-mix(
+    in srgb,
+    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 90%,
+    transparent
   );
 }
 
@@ -7695,7 +8237,7 @@ html.kb-open:not(.native-keyboard-inset) :is([data-agent-dock-chat], [data-messa
    greys. The accent (user bubbles, focus) stays One's own blue. */
 /* Subtle Quiet Obsidian / Porcelain surface edge craft on grouped cards
    app-wide without breaking flat standard-shadow contracts. */
-[data-ui-role="grouped-card"] {
+:where([data-ui-role="grouped-card"]:not([data-borderless="true"])) {
   box-shadow:
     inset 0 0 0 1px var(--app-card-border-standard),
     inset 0 1px 0 var(--app-card-specular);
@@ -8719,6 +9261,7 @@ html[data-accent="gold"] {
   --app-accent: #d4a574;
   --app-accent-deep: #b8894d;
   --app-accent-bright: #e6b366;
+  --ios-account-accent: var(--app-accent-deep);
   --app-accent-tint: rgba(212, 165, 116, 0.1);
   --app-accent-surface: #f7f1e8;
   --app-accent-surface-strong: #efe4d2;
@@ -8736,6 +9279,7 @@ html[data-accent="gold"].dark {
   --app-accent: #d4a574;
   --app-accent-deep: #e6b366;
   --app-accent-bright: #f0c890;
+  --ios-account-accent: var(--app-accent-bright);
   --app-accent-tint: rgba(212, 165, 116, 0.15);
   --app-accent-surface: rgba(212, 165, 116, 0.12);
   --app-accent-surface-strong: rgba(212, 165, 116, 0.2);
@@ -8788,7 +9332,7 @@ html.direct-messages-palette:not([data-accent="gold"]) {
 }
 
 html.dark.direct-messages-palette:not([data-accent="gold"]) {
-  --chat-ios-accent: #0a84ff;
+  --chat-ios-accent: #007aff;
   --chat-glass: rgba(30, 30, 36, 0.62);
   --chat-glass-edge: rgba(255, 255, 255, 0.14);
   --chat-text: #f5f5f7;
@@ -8799,20 +9343,20 @@ html.dark.direct-messages-palette:not([data-accent="gold"]) {
   --chat-sender-4: #5bd6d9;
   --chat-sender-5: #ff8a9a;
   --chat-sender-6: #a3a7ff;
-  --app-accent: #0a84ff;
-  --app-accent-deep: #0a84ff;
-  --app-accent-bright: #0a84ff;
-  --app-accent-hover: #409cff;
+  --app-accent: #007aff;
+  --app-accent-deep: #007aff;
+  --app-accent-bright: #007aff;
+  --app-accent-hover: #0070ea;
   --app-accent-fg: #ffffff;
-  --app-accent-tint: rgba(10, 132, 255, 0.15);
-  --app-accent-surface: rgba(10, 132, 255, 0.15);
-  --app-accent-surface-strong: rgba(10, 132, 255, 0.22);
-  --app-accent-border: rgba(10, 132, 255, 0.35);
-  --app-accent-ring: rgba(10, 132, 255, 0.4);
-  --app-accent-hero-from: #005aa9;
-  --app-accent-hero-mid: #0a84ff;
+  --app-accent-tint: rgba(0, 122, 255, 0.15);
+  --app-accent-surface: rgba(0, 122, 255, 0.15);
+  --app-accent-surface-strong: rgba(0, 122, 255, 0.24);
+  --app-accent-border: rgba(0, 122, 255, 0.35);
+  --app-accent-ring: rgba(0, 122, 255, 0.35);
+  --app-accent-hero-from: #0a2f5e;
+  --app-accent-hero-mid: #007aff;
   --app-accent-hero-to: #1b1b20;
-  --accent: #0a84ff;
+  --accent: #007aff;
 }
 
 html.direct-messages-palette:not([data-accent="gold"]) [data-app-bottom-shell] {
@@ -9264,6 +9808,11 @@ html.native-full-window-overlays:not([data-native-full-window-covered]) :is(
   html.native-full-window-overlays :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-header--inner {
     padding-top: calc(var(--agent-chat-header-control-top, 8px) + var(--agent-chat-header-safe-top, var(--app-safe-area-top-effective, env(safe-area-inset-top, 0px)))) !important;
     padding-right: max(var(--agent-chat-header-inline-gutter, 16px), env(safe-area-inset-right, 0px)) !important;
+  }
+  /* Drive detail has a Back control opposite Close. Match their gutters. */
+  html:not(.native-reserved-chrome) [data-chat-detail-pane] .profile-pane-header--inner,
+  html.native-full-window-overlays [data-chat-detail-pane] .profile-pane-header--inner {
+    padding-left: max(var(--agent-chat-header-inline-gutter, 16px), env(safe-area-inset-left, 0px)) !important;
   }
   html:not(.native-reserved-chrome) :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-close,
   html.native-full-window-overlays :is(.profile-pane-sheet, [data-chat-detail-pane]) .profile-pane-close {
@@ -9718,17 +10267,25 @@ html.native-android [data-app-pane-material="profile"] {
  * Smooth Radix collapsible disclosure + zero-JS @starting-style bridges for
  * streaming events, composer action morphs, follow-up prompts, and One status.
  * ========================================================================== */
-.app-collapsible-content {
+.app-collapsible-content,
+.app-accordion-content {
   overflow: hidden;
-  will-change: height, opacity, transform;
 }
 
 .app-collapsible-content[data-state="open"] {
-  animation: app-collapsible-down 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: app-collapsible-down 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .app-collapsible-content[data-state="closed"] {
-  animation: app-collapsible-up 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: app-collapsible-up 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.app-accordion-content[data-state="open"] {
+  animation: app-accordion-down 170ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.app-accordion-content[data-state="closed"] {
+  animation: app-accordion-up 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes app-collapsible-down {
@@ -9747,6 +10304,32 @@ html.native-android [data-app-pane-material="profile"] {
 @keyframes app-collapsible-up {
   from {
     height: var(--radix-collapsible-content-height);
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    height: 0;
+    opacity: 0;
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+@keyframes app-accordion-down {
+  from {
+    height: 0;
+    opacity: 0;
+    transform: translate3d(0, -3px, 0);
+  }
+  to {
+    height: var(--radix-accordion-content-height);
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes app-accordion-up {
+  from {
+    height: var(--radix-accordion-content-height);
     opacity: 1;
     transform: translate3d(0, 0, 0);
   }
@@ -11817,9 +12400,12 @@ html.native-android [data-agent-settled-row="true"] {
   contain-intrinsic-size: none;
 }
 
-/* Preserve the transcript colors under the floating controls. Masking its
-   top would reveal the page color through text and bubbles. The composer
-   still owns the lower fade. */
+/* Preserve full-bleed surface colors under floating top controls across both
+   Agent Chat and Route Stages (Feed, Vault, Portfolio, Calendar, Mail, etc.).
+   Erasing the top to alpha=0 turned dark-mode routes into a black curtain;
+   instead, content glides edge-to-edge to y=0 under the shared 12%/28% veil,
+   while the lower mask feathers smoothly through the bottom chrome and system bar. */
+[data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
 [data-one-chat-split-section="true"] :is([data-one-transcript-viewport="true"], [data-puppy-chat-viewport="true"])[data-infinity-scroll-active="true"] {
   --infinity-mask-top-edge: 0;
 }
@@ -11852,7 +12438,7 @@ html.native-android [data-agent-settled-row="true"] {
 [data-one-chat-split-section="true"] > .agent-chat-header::before {
   content: "";
   position: absolute;
-  inset: 0 0 calc(var(--one-chat-top-fade-span, 44px) * -0.75) 0;
+  inset: 0 0 calc(var(--one-chat-top-fade-skirt, 22px) * -1) 0;
   z-index: 0;
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
@@ -13072,4 +13658,36 @@ html:has([data-calendar-presentation]) [data-sonner-toast] [data-description] {
   font-size: 12px;
   line-height: 20px;
   font-weight: 400;
+}
+
+/* ==========================================================================
+ * ZERO-SNAPSHOT 0ms ATOMIC THEME COMMIT + LIVE 180ms SLIDING THUMB
+ * --------------------------------------------------------------------------
+ * Freezes per-element CSS color/border/shadow transitions during theme or
+ * accent commit so all 17 timing buckets flip in one single paint frame at
+ * 0ms (zero View Transition snapshot pause, zero dual-thumb ghost overlap,
+ * and zero backdrop-filter teardown flash), while keeping the single live
+ * segmented-control selection thumb gliding smoothly on GPU transform over
+ * 180ms cubic-bezier(0.22, 1, 0.36, 1).
+ * ========================================================================== */
+html[data-theme-transitioning="true"],
+html[data-theme-transitioning="true"] *,
+html[data-theme-transitioning="true"] *::before,
+html[data-theme-transitioning="true"] *::after {
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+}
+
+html[data-theme-transitioning="true"]
+  :is([data-slot="segmented-selection"], [data-segment-indicator]) {
+  transition-property: transform !important;
+  transition-duration: 180ms !important;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme-transitioning="true"]
+    :is([data-slot="segmented-selection"], [data-segment-indicator]) {
+    transition-duration: 0s !important;
+  }
 }

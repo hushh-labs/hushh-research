@@ -132,14 +132,14 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
               </div>
             ))}
             <div className="flex flex-wrap items-center gap-x-2">
-              <Button ref={addTaskButton} type="button" size="compact" className="min-h-11"
+              <Button ref={addTaskButton} type="button" size="compact"
                 variant="none" disabled={!hasRoom} onClick={addTask}>
                 <Plus className="size-4" aria-hidden="true" /> Add task
               </Button>
               {removedTask ? (
                 <div className="flex items-center gap-1">
                   <HelperText role="status">Task removed.</HelperText>
-                  <Button type="button" size="compact" className="min-h-11" variant="none"
+                  <Button type="button" size="compact" variant="none"
                     aria-label="Undo task removal" disabled={!hasRoom} onClick={undoRemove}>Undo</Button>
                 </div>
               ) : null}

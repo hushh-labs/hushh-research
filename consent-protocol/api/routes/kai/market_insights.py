@@ -1016,50 +1016,67 @@ async def _fetch_enriched_symbol_news(
     consent_token: str | None,
     days_back: int,
 ) -> tuple[list[dict[str, Any]], str]:
-    """Fetch and image-enrich public news for one symbol with shared L1 reuse.
+    """Fetch and image-enrich public news for one symbol with shared L1 singleflight reuse.
 
     Market Home and All News (/market/news) share the per-symbol cache so
     navigating from Home to All News does not cold-refetch headlines and photos.
     When tests monkeypatch ``fetch_market_news``, caching is bypassed to keep
     unit test doubles isolated.
     """
+    from hushh_mcp.services.market_refresh_policy import provider_news_cache_ttl_seconds
+
     use_symbol_cache = fetch_market_news is _ORIGINAL_FETCH_MARKET_NEWS
     sym_cache_key = f"news_sym:v2:{symbol}:{days_back}"
-    if use_symbol_cache:
-        cached_entry = market_insights_cache.peek(sym_cache_key)
-        if cached_entry and (time() - cached_entry.fetched_at) <= NEWS_FRESH_TTL_SECONDS:
-            cached_articles = cached_entry.value if isinstance(cached_entry.value, list) else []
-            if cached_articles:
-                return cached_articles, "ok"
+    fresh_ttl = max(NEWS_FRESH_TTL_SECONDS, provider_news_cache_ttl_seconds())
+
+    async def _load_one() -> list[dict[str, Any]]:
+        used_yahoo_fallback = False
+        try:
+            articles = await fetch_market_news(
+                symbol,
+                user_id,
+                consent_token,
+                days_back=days_back,
+            )
+        except Exception as exc:
+            if use_symbol_cache and not isinstance(exc, PermissionError):
+                fallback = await _fetch_yahoo_news_in_window(symbol, days_back)
+                if fallback:
+                    return fallback
+            raise
+        resolved = list(articles or [])
+        if not resolved and use_symbol_cache:
+            resolved = await _fetch_yahoo_news_in_window(symbol, days_back)
+            used_yahoo_fallback = True
+        if resolved and not used_yahoo_fallback:
+            resolved = await enrich_market_news_images(symbol, resolved)
+        return resolved
+
+    if not use_symbol_cache:
+        try:
+            direct_rows = await _load_one()
+        except Exception as exc:
+            logger.debug("[Kai Market] news failed for %s: %s", symbol, type(exc).__name__)
+            return [], _provider_status_from_exception(exc)
+        return direct_rows, ("ok" if direct_rows else "partial")
 
     try:
-        articles = await fetch_market_news(
-            symbol,
-            user_id,
-            consent_token,
-            days_back=days_back,
+        cached = await market_insights_cache.get_or_refresh(
+            sym_cache_key,
+            fresh_ttl_seconds=fresh_ttl,
+            stale_ttl_seconds=max(NEWS_STALE_TTL_SECONDS, fresh_ttl * 2),
+            fetcher=_load_one,
+            serve_stale_while_revalidate=True,
         )
+        resolved_rows = cached.value if isinstance(cached.value, list) else []
+        return resolved_rows, ("ok" if resolved_rows else "partial")
     except Exception as exc:
-        if use_symbol_cache and not isinstance(exc, PermissionError):
-            fallback = await _fetch_yahoo_news_in_window(symbol, days_back)
-            if fallback:
-                market_insights_cache.seed_entry(sym_cache_key, fallback, time())
-                return fallback, "ok"
         logger.debug(
             "[Kai Market] news failed for %s: %s",
             symbol,
             type(exc).__name__,
         )
         return [], _provider_status_from_exception(exc)
-
-    resolved = list(articles or [])
-    if not resolved and use_symbol_cache:
-        resolved = await _fetch_yahoo_news_in_window(symbol, days_back)
-    if resolved:
-        resolved = await enrich_market_news_images(symbol, resolved)
-        if use_symbol_cache:
-            market_insights_cache.seed_entry(sym_cache_key, resolved, time())
-    return resolved, ("ok" if resolved else "partial")
 
 
 async def _get_market_news_feed_page(
@@ -2883,7 +2900,7 @@ async def _get_market_insights_payload(
         aggregated_cache_hit = aggregated_cache_hit and movers_cache_hit
 
         news_symbols = list(dict.fromkeys(watchlist_symbols_for_cards))[:NEWS_SYMBOL_MAX]
-        news_key = f"news:v6:{','.join(news_symbols)}:{days_back}"
+        news_key = f"news:v6:{','.join(sorted(set(news_symbols)))}:{days_back}"
 
         async def fetch_news_bundle() -> dict[str, Any]:
             rows: list[dict[str, Any]] = []

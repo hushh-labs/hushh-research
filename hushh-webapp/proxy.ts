@@ -62,6 +62,13 @@ const LEGACY_ROUTE_REDIRECTS: Record<string, string> = {
   "/one/setup/hosting": ROUTES.ONE_SETUP_CLOUD,
   "/one/profile/hosting/setup": ROUTES.ONE_SETUP_CLOUD,
   "/profile/hosting/setup": ROUTES.ONE_SETUP_CLOUD,
+  [ROUTES.PROFILE_RECEIPTS]: ROUTES.GMAIL,
+  "/profile/receipts": ROUTES.GMAIL,
+  [ROUTES.PROFILE_PKM]: ROUTES.PKM,
+  "/profile/pkm": ROUTES.PKM,
+  [ROUTES.PROFILE_REFERRALS]: ROUTES.ONE_REFERRALS,
+  "/profile/referrals": ROUTES.ONE_REFERRALS,
+  [ROUTES.PKM_LOGINS]: "/one/vault?tab=logins",
 };
 
 function routeRequest(request: NextRequest) {

@@ -9,6 +9,7 @@ import { Capacitor } from "@capacitor/core";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { SessionVerificationRecovery } from "@/components/auth/session-verification-recovery";
 import { useAuth } from "@/hooks/use-auth";
+import { useSessionHydration } from "@/lib/auth/use-session-hydration";
 import {
   buildOneSetupCloudRoute,
   buildOneSetupRoute,
@@ -36,7 +37,6 @@ import { InitialContactsOnboardingService as InitialContacts } from "@/lib/servi
 import { safeWorldModelInvitationReturnPath } from "@/lib/world-model/invitation-handoff";
 
 const SETUP_REDIRECT_RETRY_MS = 1200;
-const subscribeToHydration = () => () => undefined;
 const pendingSession = {
   userId: null,
   loading: true,
@@ -135,9 +135,7 @@ export function OnboardingJourneyGuard({
   const router = useRouter();
   const auth = useAuth();
   const { retrySessionVerification, signOut } = auth;
-  // Firebase may settle before this streamed boundary hydrates. Match its
-  // pending server check only during hydration, never on client navigation.
-  const hydrating = useSyncExternalStore(subscribeToHydration, () => false, () => true);
+  const hydrating = useSessionHydration();
   const {
     userId,
     loading: authLoading,

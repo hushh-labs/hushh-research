@@ -7,11 +7,77 @@ early closes. Provider market status remains the preferred displayed source.
 from __future__ import annotations
 
 import math
+import os
 import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from datetime import time as dt_time
+from typing import Iterable
 from zoneinfo import ZoneInfo
+
+
+@dataclass(frozen=True)
+class MarketProviderTierPolicy:
+    """Declarative cache and quota policy by market-data provider tier.
+
+    Keep all session-aware TTLs and quota budgets behind one policy profile so
+    upgrading from free/basic feeds (Finnhub, FMP, Yahoo) to institutional
+    feeds (such as Bloomberg or BlackRock Aladdin) is a single tier selection
+    rather than scattered route constants.
+    """
+
+    tier_name: str
+    live_quote_open_ttl_seconds: int
+    live_quote_extended_ttl_seconds: int
+    batch_quote_open_ttl_seconds: int
+    quote_closed_ttl_seconds: int
+    news_open_ttl_seconds: int
+    news_closed_ttl_seconds: int
+    company_facts_ttl_seconds: int
+    logo_ttl_seconds: int
+    negative_quote_ttl_seconds: int
+    movers_open_ttl_seconds: int
+    fmp_prod_budget_share: float
+
+
+_PROVIDER_TIER_POLICIES: dict[str, MarketProviderTierPolicy] = {
+    "standard": MarketProviderTierPolicy(
+        tier_name="standard",
+        live_quote_open_ttl_seconds=15,
+        live_quote_extended_ttl_seconds=60,
+        batch_quote_open_ttl_seconds=120,
+        quote_closed_ttl_seconds=1_800,
+        news_open_ttl_seconds=900,
+        news_closed_ttl_seconds=3_600,
+        company_facts_ttl_seconds=86_400,
+        logo_ttl_seconds=86_400,
+        negative_quote_ttl_seconds=900,
+        movers_open_ttl_seconds=1_200,
+        fmp_prod_budget_share=0.80,
+    ),
+    "institutional": MarketProviderTierPolicy(
+        tier_name="institutional",
+        live_quote_open_ttl_seconds=5,
+        live_quote_extended_ttl_seconds=15,
+        batch_quote_open_ttl_seconds=30,
+        quote_closed_ttl_seconds=900,
+        news_open_ttl_seconds=300,
+        news_closed_ttl_seconds=1_800,
+        company_facts_ttl_seconds=43_200,
+        logo_ttl_seconds=86_400,
+        negative_quote_ttl_seconds=300,
+        movers_open_ttl_seconds=300,
+        fmp_prod_budget_share=0.80,
+    ),
+}
+
+
+def get_market_provider_tier_policy() -> MarketProviderTierPolicy:
+    tier = str(os.getenv("KAI_MARKET_PROVIDER_TIER", "standard") or "standard").strip().lower()
+    return _PROVIDER_TIER_POLICIES.get(tier, _PROVIDER_TIER_POLICIES["standard"])
+
 
 US_MARKET_OPEN_CACHE_TTL_SECONDS = 120
 US_MARKET_CLOSED_CACHE_TTL_SECONDS = 1_800
@@ -19,7 +85,48 @@ LAST_CLOSE_RETENTION_SECONDS = 7 * 24 * 60 * 60
 PRICE_MARKET_OPERATIONS = frozenset(
     {"quote", "quotes", "intraday", "session_history", "movers", "most_active", "sector_rotation"}
 )
+CACHED_NON_PRICE_MARKET_OPERATIONS = frozenset({"news", "ratios", "price_targets"})
 _price_refresh_exchange: ContextVar[str | None] = ContextVar("price_refresh_exchange", default=None)
+
+_INDIA_INDICES = frozenset({"^NSEI", "^BSESN", "^NSEBANK", "^CNXIT"})
+_EXCHANGE_HOURS_LOCAL: dict[str, tuple[str, dt_time, dt_time]] = {
+    "IN": ("Asia/Kolkata", dt_time(9, 15), dt_time(15, 30)),
+    "UK": ("Europe/London", dt_time(8, 0), dt_time(16, 30)),
+    "EU": ("Europe/Paris", dt_time(9, 0), dt_time(17, 30)),
+    "JP": ("Asia/Tokyo", dt_time(9, 0), dt_time(15, 30)),
+    "HK": ("Asia/Hong_Kong", dt_time(9, 30), dt_time(16, 0)),
+    "CA": ("America/Toronto", dt_time(9, 30), dt_time(16, 0)),
+    "SA": ("Asia/Riyadh", dt_time(10, 0), dt_time(15, 0)),
+    "CN": ("Asia/Shanghai", dt_time(9, 30), dt_time(15, 0)),
+}
+
+
+def infer_symbol_exchange(symbol: str) -> str:
+    """Classify a ticker symbol's primary market session clock."""
+    cleaned = str(symbol or "").strip().upper()
+    if not cleaned:
+        return "US"
+    if cleaned in _INDIA_INDICES or cleaned.endswith((".NS", ".BO")):
+        return "IN"
+    if cleaned.endswith("=X") or (
+        "-" in cleaned and cleaned.endswith(("-USD", "-USDT", "-EUR", "-INR"))
+    ):
+        return "24X7"
+    if cleaned.endswith(".L"):
+        return "UK"
+    if cleaned.endswith((".PA", ".DE", ".AS", ".MI", ".MC")):
+        return "EU"
+    if cleaned.endswith(".T"):
+        return "JP"
+    if cleaned.endswith(".HK"):
+        return "HK"
+    if cleaned.endswith((".TO", ".V")):
+        return "CA"
+    if cleaned.endswith(".SR"):
+        return "SA"
+    if cleaned.endswith((".SS", ".SZ")):
+        return "CN"
+    return "US"
 
 
 def _eastern_now(now: datetime | None = None) -> datetime:
@@ -110,7 +217,96 @@ def provider_quote_cache_ttl_seconds(
     now: datetime | None = None,
 ) -> int:
     """Tighten quote TTL during the session and relax it while it is closed."""
+    policy = get_market_provider_tier_policy()
     base_ttl = max(60, int(base_ttl_seconds))
     if us_market_is_open(now):
-        return min(base_ttl, US_MARKET_OPEN_CACHE_TTL_SECONDS)
-    return max(base_ttl, US_MARKET_CLOSED_CACHE_TTL_SECONDS)
+        return min(base_ttl, policy.batch_quote_open_ttl_seconds)
+    return max(base_ttl, policy.quote_closed_ttl_seconds)
+
+
+def us_extended_hours_is_open(now: datetime | None = None) -> bool:
+    """True during US pre-market (04:00-09:30 ET) or after-hours (16:00-20:00 ET) on XNYS sessions."""
+    eastern_now = _eastern_now(now)
+    window = us_market_session_window(eastern_now)
+    if window is None:
+        return False
+    ts = eastern_now.timestamp()
+    if window[0] <= ts < window[1]:
+        return False
+    pre_open = datetime.combine(
+        eastern_now.date(), dt_time(4, 0), tzinfo=eastern_now.tzinfo
+    ).timestamp()
+    post_close = datetime.combine(
+        eastern_now.date(), dt_time(20, 0), tzinfo=eastern_now.tzinfo
+    ).timestamp()
+    return (pre_open <= ts < window[0]) or (window[1] <= ts < post_close)
+
+
+def symbol_market_session_state(symbol: str, now: datetime | None = None) -> str:
+    """Return ``'open'``, ``'extended'``, or ``'closed'`` for ``symbol``'s primary exchange."""
+    exchange = infer_symbol_exchange(symbol)
+    if exchange == "24X7":
+        return "open"
+    if exchange == "US":
+        if us_market_is_open(now):
+            return "open"
+        if us_extended_hours_is_open(now):
+            return "extended"
+        return "closed"
+    spec = _EXCHANGE_HOURS_LOCAL.get(exchange)
+    if spec is None:
+        return "open" if us_market_is_open(now) else "closed"
+    tz_name, open_t, close_t = spec
+    zone = ZoneInfo(tz_name)
+    local_now = (now or datetime.fromtimestamp(time.time(), tz=zone)).astimezone(zone)
+    # Saudi Tadawul trades Sun-Thu (weekday 6,0,1,2,3); most exchanges trade Mon-Fri (0..4).
+    trading_weekdays = {6, 0, 1, 2, 3} if exchange == "SA" else {0, 1, 2, 3, 4}
+    if local_now.weekday() not in trading_weekdays:
+        return "closed"
+    current_t = local_now.timetz().replace(tzinfo=None)
+    return "open" if open_t <= current_t < close_t else "closed"
+
+
+def provider_live_quote_ttl_seconds(
+    symbols: Iterable[str] = (),
+    *,
+    now: datetime | None = None,
+) -> int:
+    """Session-aware fresh TTL for live quote views across US, extended, and global symbols."""
+    policy = get_market_provider_tier_policy()
+    states = {symbol_market_session_state(sym, now) for sym in symbols if str(sym or "").strip()}
+    if not states:
+        states = {
+            "open"
+            if us_market_is_open(now)
+            else ("extended" if us_extended_hours_is_open(now) else "closed")
+        }
+    if "open" in states:
+        return policy.live_quote_open_ttl_seconds
+    if "extended" in states:
+        return policy.live_quote_extended_ttl_seconds
+    return policy.quote_closed_ttl_seconds
+
+
+def provider_news_cache_ttl_seconds(*, now: datetime | None = None) -> int:
+    """Session-aware fresh TTL for ticker/market news and article thumbnail metadata."""
+    policy = get_market_provider_tier_policy()
+    if us_market_is_open(now) or us_extended_hours_is_open(now):
+        return policy.news_open_ttl_seconds
+    return policy.news_closed_ttl_seconds
+
+
+def provider_company_facts_ttl_seconds() -> int:
+    return get_market_provider_tier_policy().company_facts_ttl_seconds
+
+
+def provider_logo_ttl_seconds() -> int:
+    return get_market_provider_tier_policy().logo_ttl_seconds
+
+
+def provider_negative_quote_ttl_seconds() -> int:
+    return get_market_provider_tier_policy().negative_quote_ttl_seconds
+
+
+def provider_movers_open_ttl_seconds() -> int:
+    return get_market_provider_tier_policy().movers_open_ttl_seconds

@@ -22,6 +22,7 @@ import { connectionAvatarInitials as initialsFor } from "@/components/connection
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import {
   Crosshair,
   Eye,
@@ -137,7 +138,7 @@ export function LocationMapScreen() {
   const [focus, setFocus] = useState<MapFocus>({ kind: "self" });
   const [viewportResetKey, setViewportResetKey] = useState(0);
   const [locating, setLocating] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
+  const now = useCoarseClock(10_000);
   const [sealedCount, setSealedCount] = useState(0);
   const mountedRef = useRef(true);
   const undecryptableRef = useRef(new Set<string>());
@@ -150,11 +151,6 @@ export function LocationMapScreen() {
     return () => {
       mountedRef.current = false;
     };
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 10_000);
-    return () => window.clearInterval(timer);
   }, []);
 
   // Decrypted coordinates never outlive this account's screen.
