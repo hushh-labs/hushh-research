@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
 import { ArrowLeft, Check, Search, Send } from "lucide-react";
@@ -143,7 +144,8 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
     }
   };
 
-  return <main className="fixed inset-0 z-[100] flex flex-col bg-background text-foreground" aria-labelledby="forward-title">
+  if (typeof document === "undefined") return null;
+  return createPortal(<section className="fixed inset-0 z-[var(--z-feature-page)] flex flex-col bg-background text-foreground" aria-labelledby="forward-title">
     <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col">
       <header className="flex items-center gap-3 border-b border-border px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
         <button type="button" aria-label="Back to chat" disabled={sending} onClick={onClose}
@@ -195,5 +197,5 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
         </footer>
       </>}
     </div>
-  </main>;
+  </section>, document.body);
 }
