@@ -22,6 +22,7 @@ type Snapshot = { activity: InsightEvent[]; history: InsightEvent[]; complete: b
 type State = Record<string, Snapshot>;
 type HistoryFilter = "all" | "completed" | "cancelled";
 
+const emptyState: State = {};
 const hours = (minutes: number) => `${Math.round(minutes / 6) / 10} hrs`;
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 const civil = (day: string, options: Intl.DateTimeFormatOptions) =>
@@ -72,7 +73,7 @@ export function CalendarInsightsActivity({
   const [historyBusy, setHistoryBusy] = useState(false);
   const [visibleCount, setVisibleCount] = useState(40);
   const running = useRef(false);
-  const data = result.key === identity ? result.data : {};
+  const data = result.key === identity ? result.data : emptyState;
   const read = useRef<AbortController | null>(null);
   const retryRead = useRef<((account: Account) => Promise<void>) | null>(null);
 
