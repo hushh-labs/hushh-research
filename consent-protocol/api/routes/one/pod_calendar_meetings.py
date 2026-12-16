@@ -17,13 +17,14 @@ from __future__ import annotations
 
 import hashlib
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from api.routes.one.pod_calendar_schedule import (
+    _ACCOUNT,
     _HEADERS,
     EventDetail,
     _event,
@@ -47,6 +48,9 @@ class _Day(BaseModel):
 
 
 class MeetingLibraryRead(_Day):
+    account_id: str = Field(default="default", pattern=_ACCOUNT)
+    mode: Literal["files", "activity", "history"] = "files"
+    history_offset: int = Field(default=0, ge=0, le=1199)
     cursor: str | None = Field(default=None, min_length=40, max_length=40000)
 
 
@@ -137,7 +141,49 @@ def _files(detail: dict[str, Any], account: str) -> dict[str, Any]:
     }
 
 
+async def _read_activity(read: MeetingLibraryRead, **door: Any) -> dict[str, Any]:
+    from hushh_mcp.services.calendar_insights_activity import activity_event, read_activity
+    from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
+    from hushh_mcp.services.pod_connector_credentials import ensure_loaded
+
+    owner = await _admit(door)
+    await ensure_loaded()
+    calendar, schedule = _schedule(read.account_id)
+    try:
+        held = calendar.connections.require_current()
+        subject = held.account_subject
+        binding = await schedule._read_binding(owner)
+        result: dict[str, Any] = await read_activity(
+            CalendarInsightsService(schedule=schedule, account_id=read.account_id),
+            owner=owner,
+            day=read.date,
+            zone=read.time_zone,
+            mode="activity" if read.mode == "activity" else "history",
+            offset=read.history_offset,
+            present=lambda event: activity_event(
+                event,
+                event_id=_key(owner, subject, f"{event['calendar_id']}:{event['id']}"),
+                calendar_id=_key(owner, subject, f"calendar:{event['calendar_id']}"),
+                private=True,
+                owner=owner,
+            ),
+        )
+        await _admit(door)
+        await calendar._check_read_binding(owner, binding)
+        return result
+    except HTTPException:
+        raise
+    except ValueError:
+        raise _refuse(422, "CALENDAR_WINDOW_INVALID") from None
+    except Exception as exc:
+        raise _failure(exc) from None
+
+
 async def run_meeting_library(read: MeetingLibraryRead, **door: Any) -> dict[str, Any]:
+    if read.mode != "files":
+        return await _read_activity(read, **door)
+    if read.account_id != "default":
+        raise _refuse(409, "CALENDAR_MEETING_FILES_ACCOUNT_UNAVAILABLE")
     _require_enabled()
     owner = await _admit(door)
     calendar, schedule, _, account = _artifacts()

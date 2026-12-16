@@ -26,7 +26,15 @@ import re
 from typing import Any, Awaitable, Callable, Literal, Optional, Protocol
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictInt,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 from api.routes.one.pod_owner_door import admit_owner_local, owner_local_door
 from hushh_mcp.services.mail_attachment_staging import MAX_MESSAGE_FILES
@@ -88,15 +96,90 @@ class CalendarCreateProposal(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    title: str = Field(min_length=1, max_length=512)
-    start_at: str = Field(min_length=20, max_length=40)
-    end_at: str = Field(min_length=20, max_length=40)
+    title: str | None = Field(default=None, min_length=1, max_length=512)
+    start_at: str | None = Field(default=None, min_length=20, max_length=40)
+    end_at: str | None = Field(default=None, min_length=20, max_length=40)
+    account_id: str = Field(default="default", pattern=r"^(default|[a-f0-9]{32})$")
+    checked_account_ids: list[str] | None = Field(default=None, min_length=1, max_length=3)
+    action: Literal["create", "reschedule"] = "create"
+    focus_block: bool = False
+    event_ref: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    insights_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    insights_action: Literal["agenda", "shorten", "undo"] | None = None
     time_zone: str = Field(min_length=1, max_length=128)
     attendees: list[str] = Field(default_factory=list, max_length=50)
     description: str = Field(default="", max_length=8000)
     location: str = Field(default="", max_length=512)
     meeting_type: Literal["google_meet", "external_link", "in_person"] = "google_meet"
     meeting_link: str = Field(default="", max_length=2048)
+
+    @model_validator(mode="after")
+    def complete_review(self) -> CalendarCreateProposal:
+        if self.action == "create":
+            if (
+                not (self.title and self.start_at and self.end_at)
+                or self.event_ref
+                or self.insights_action
+            ):
+                raise ValueError("Calendar creation terms are incomplete")
+        elif not (self.event_ref and self.date and self.insights_action and self.insights_revision):
+            raise ValueError("Calendar update terms are incomplete")
+        return self
+
+
+class CalendarOutcomeWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    action: Literal["outcome"]
+    account_id: str = Field(pattern=r"^(default|[a-f0-9]{32})$")
+    event_ref: str = Field(pattern=r"^[a-f0-9]{64}$")
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    time_zone: str = Field(min_length=1, max_length=128)
+    outcome: str = Field(min_length=1, max_length=320)
+
+
+_calendar_action_body: TypeAdapter[CalendarCreateProposal | CalendarOutcomeWrite] = TypeAdapter(
+    CalendarCreateProposal | CalendarOutcomeWrite
+)
+
+
+async def _write_calendar_outcome(payload: CalendarOutcomeWrite, **door: Any) -> dict[str, str]:
+    from api.routes.one.pod_todo_sources import _key
+    from hushh_mcp.services.calendar_insights_activity import save_meeting_outcome
+    from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
+    from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
+    from hushh_mcp.services.pod_connector_credentials import ensure_loaded
+    from hushh_mcp.services.pod_google_connections import pod_calendar_service
+    from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
+
+    claims = await admit_owner_local(**door, scope=SCOPE_POD_ACT)
+    owner = str(claims.get("user_id") or "")
+    if not owner or owner != pod_owner_user_id():
+        raise _refused(403, "OWNER_MISMATCH")
+    await ensure_loaded()
+    calendar = pod_calendar_service(payload.account_id)
+    if calendar is None:
+        raise _refused(503, "OWNER_GOOGLE_READ_UNAVAILABLE")
+    try:
+        subject = calendar.connections.require_current().account_subject
+        result: dict[str, str] = await save_meeting_outcome(
+            CalendarInsightsService(
+                CalendarScheduleService(calendar=calendar), account_id=payload.account_id
+            ),
+            owner=owner,
+            day=payload.date,
+            zone=payload.time_zone,
+            text=payload.outcome,
+            matches=lambda event: (
+                bool(event.get("id") and event.get("calendar_id"))
+                and _key(owner, subject, f"{event['calendar_id']}:{event['id']}")
+                == payload.event_ref
+            ),
+        )
+        return result
+    except Exception as exc:
+        raise _explain(exc) from None
 
 
 class _GmailProposalPort(Protocol):
@@ -301,6 +384,72 @@ async def pod_gmail_attachment_discard_route(
     return {"discarded": attachment_staging().discard(owner=owner, ids=payload.ids)}
 
 
+async def _calendar_insights_terms(
+    payload: CalendarCreateProposal, calendar: Any, owner: str
+) -> dict[str, Any]:
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from api.routes.one.pod_todo_sources import _key
+    from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
+    from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService, day_window
+
+    if payload.action == "create":
+        terms = payload.model_dump(
+            exclude={"action", "date", "event_ref", "insights_action", "insights_revision"},
+            exclude_none=True,
+        )
+        terms["send_updates"] = bool(payload.attendees)
+        if payload.focus_block:
+            if payload.start_at is None:
+                raise _refused(422, "CALENDAR_PROPOSAL_INVALID")
+            start = datetime.fromisoformat(payload.start_at)
+            if start.tzinfo is None:
+                raise _refused(422, "CALENDAR_PROPOSAL_INVALID")
+            terms.update(
+                booking_source="board",
+                selected_date=start.astimezone(ZoneInfo(payload.time_zone)).date().isoformat(),
+            )
+        return terms
+    if payload.date is None:
+        raise _refused(422, "CALENDAR_PROPOSAL_INVALID")
+    subject = calendar.connections.require_current().account_subject
+    service = CalendarInsightsService(
+        CalendarScheduleService(calendar=calendar), account_id=payload.account_id
+    )
+    start, end = day_window(payload.date, payload.time_zone)
+    events, _ = await service.events(user_id=owner, start=start, end=end, canonical_primary=True)
+    for event in events:
+        event_id, calendar_id = event.get("id"), event.get("calendar_id")
+        if (
+            event_id
+            and calendar_id
+            and _key(owner, subject, f"{calendar_id}:{event_id}") == payload.event_ref
+        ):
+            return {
+                **payload.model_dump(
+                    include={
+                        "account_id",
+                        "time_zone",
+                        "start_at",
+                        "end_at",
+                        "insights_action",
+                        "insights_revision",
+                    },
+                    exclude_none=True,
+                ),
+                **(
+                    {"description": payload.description}
+                    if payload.insights_action == "agenda"
+                    else {}
+                ),
+                "event_id": event_id,
+                "calendar_id": calendar_id,
+                "send_updates": True,
+            }
+    raise _refused(404, "CALENDAR_EVENT_NOT_FOUND")
+
+
 async def run_calendar_proposal(
     payload: CalendarCreateProposal,
     *,
@@ -332,13 +481,31 @@ async def run_calendar_proposal(
         if calendar is None:
             from hushh_mcp.services.pod_google_connections import pod_calendar_service
 
-            calendar = pod_calendar_service()
+            calendar = (
+                pod_calendar_service(payload.account_id)
+                if payload.account_id != "default"
+                else pod_calendar_service()
+            )
         if calendar is None:
             raise _refused(503, "OWNER_GOOGLE_READ_UNAVAILABLE")
+        if payload.action != "create" or payload.focus_block or payload.account_id != "default":
+            from hushh_mcp.services.pod_connector_credentials import ensure_loaded
+
+            await ensure_loaded()
+            calendar.connections.require_current()
+        binding = (
+            await calendar.connections.read_grant_binding(user_id=owner, service="calendar")
+            if payload.action != "create"
+            else None
+        )
+        if payload.action != "create" and binding is None:
+            raise _refused(409, "CALENDAR_ACTION_REFUSED")
+        terms = await _calendar_insights_terms(payload, calendar, owner)
         proposal = await calendar.propose(
             user_id=owner,
-            action="create",
-            payload={**payload.model_dump(), "send_updates": bool(payload.attendees)},
+            action=payload.action,
+            payload=terms,
+            **({"expected_binding": binding} if binding else {}),
         )
         plan = proposal["plan"]
         overlaps = [
@@ -349,10 +516,13 @@ async def run_calendar_proposal(
             for item in plan.get("conflicts") or []
             if isinstance(item, dict)
         ]
+        if payload.focus_block:
+            overlaps = plan.get("board_conflicts") or []
         return {
             "proposal_id": proposal["proposal_id"],
             "expires_at": proposal["expires_at"],
             "confirmation_required": True,
+            **({"review_contract": 1} if plan.get("review_contract") == 1 else {}),
             "plan": {
                 "account_id": plan.get("account_id") or "default",
                 "title": plan.get("title"),
@@ -391,9 +561,11 @@ async def pod_calendar_proposal_route(
             raise _refused(413, "CALENDAR_PROPOSAL_TOO_LARGE")
         raw.extend(chunk)
     try:
-        payload = CalendarCreateProposal.model_validate_json(raw)
+        payload = _calendar_action_body.validate_json(raw)
     except ValidationError:
         raise _refused(422, "CALENDAR_PROPOSAL_INVALID") from None
+    if isinstance(payload, CalendarOutcomeWrite):
+        return await _write_calendar_outcome(payload, **door)
     return await run_calendar_proposal(payload, **door)
 
 
@@ -413,7 +585,11 @@ async def _run(
     if kind == "calendar":
         from hushh_mcp.services.pod_google_connections import pod_calendar_service
 
-        calendar = ports.get("calendar") or pod_calendar_service()
+        calendar = ports.get("calendar") or (
+            pod_calendar_service(account_id)
+            if account_id and account_id != "default"
+            else pod_calendar_service()
+        )
         return await calendar.execute(
             user_id=owner,
             proposal_id=proposal_id,
@@ -553,7 +729,10 @@ def _name_created_event(owner: str, result: Any, ports: dict[str, Any]) -> None:
         from api.routes.one.pod_todo_sources import _key
         from hushh_mcp.services.pod_google_connections import pod_calendar_service
 
-        calendar = ports.get("calendar") or pod_calendar_service()
+        account_id = result.get("account_id") or "default"
+        calendar = ports.get("calendar") or (
+            pod_calendar_service(account_id) if account_id != "default" else pod_calendar_service()
+        )
         held = calendar.connections.require_current()
         event["event_ref"] = _key(owner, held.account_subject, f"event:{event['id']}")
     except Exception:  # noqa: BLE001 - naming the event is a convenience, never a reason to fail

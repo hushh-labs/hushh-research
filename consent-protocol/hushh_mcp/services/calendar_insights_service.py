@@ -65,7 +65,7 @@ class CalendarInsightsService:
         summary = event if summarized else self.calendar._event_summary(event)
         return _occurrence_id({**summary, "calendar_id": calendar_id})
 
-    async def events(self, *, user_id, start, end):
+    async def events(self, *, user_id, start, end, show_deleted=False, canonical_primary=False):
         binding = await self.schedule._read_binding(user_id)
         calendars = await self.schedule._included_calendars(user_id, binding=binding)
         events, complete = [], True
@@ -88,10 +88,16 @@ class CalendarInsightsService:
                     max_results=250,
                     page_token=token,
                     expected_binding=binding,
+                    **({"show_deleted": True} if show_deleted else {}),
                 )
                 events.extend(
                     {
                         **event,
+                        **(
+                            {"calendar_id": "primary"}
+                            if canonical_primary and source.get("primary")
+                            else {}
+                        ),
                         "availability_default_included": source.get(
                             "availability_default_included", True
                         ),
@@ -125,7 +131,7 @@ class CalendarInsightsService:
                 )
             key = (
                 ("ical", event["ical_uid"], occurrence_id)
-                if event.get("ical_uid")
+                if event.get("ical_uid") and event.get("status") != "cancelled"
                 else ("event", event.get("calendar_id"), event.get("id"))
             )
             if key not in unique or (

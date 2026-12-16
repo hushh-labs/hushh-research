@@ -1915,6 +1915,7 @@ async def propose_calendar_cancellation(
     calendar_id: str | None = None,
     event_ordinal: int | None = None,
     recent_booking: bool = False,
+    cancel_reason: str | None = None,
 ) -> dict[str, Any]:
     """Prepare cancellation of the event selected from the latest Calendar list."""
     if getattr(tool_context, "tool_confirmation", None) is not None:
@@ -1934,6 +1935,7 @@ async def propose_calendar_cancellation(
             "event_ordinal": event_ordinal,
             "recent_booking": recent_booking,
             "send_updates": send_updates,
+            **({"cancel_reason": cancel_reason} if cancel_reason else {}),
         },
         tool_context=tool_context,
     )
@@ -2216,6 +2218,7 @@ async def _propose(
             user_id=user_id,
             action=action,
             payload=payload,
+            **({"agent_initiated": True} if action in {"reschedule", "cancel"} else {}),
             **({"expected_binding": source_binding} if source_binding else {}),
             **({"contact_selection": contact_selection} if contact_selection is not None else {}),
             **({"mail_grant": mail_grant} if mail_grant is not None else {}),

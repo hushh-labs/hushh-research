@@ -32,6 +32,7 @@ from api.routes.one.calendar_workspace_models import (
     CalendarInvitationsWindow,
     CalendarMeetingDownload,
     CalendarMeetingFileRequest,
+    CalendarMeetingOutcome,
     CalendarMeetingPage,
     CalendarMeetingRequiredSelection,
     CalendarMeetingSelection,
@@ -476,11 +477,57 @@ async def meeting_library(
 ):
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        result = await _insights(payload.account_id).library(
-            user_id=firebase_uid, **payload.model_dump(exclude={"account_id"})
-        )
+        service = _insights(payload.account_id)
+        if payload.mode in {"activity", "history"}:
+            from hushh_mcp.services.calendar_insights_activity import activity_event, read_activity
+
+            result = await read_activity(
+                service,
+                owner=firebase_uid,
+                day=payload.date,
+                zone=payload.time_zone,
+                mode=payload.mode,
+                offset=payload.history_offset,
+                present=lambda event: activity_event(
+                    event,
+                    event_id=event["id"],
+                    calendar_id=event["calendar_id"],
+                    private=False,
+                    owner=firebase_uid,
+                ),
+            )
+        else:
+            result = await service.library(
+                user_id=firebase_uid,
+                **payload.model_dump(exclude={"account_id", "mode", "history_offset"}),
+            )
         await admit_hub_content(firebase_uid, "one_calendar_meeting_library")
         return result
+    except Exception as exc:
+        raise _http(exc) from exc
+
+
+@router.post("/meetings/outcome")
+async def meeting_outcome(
+    payload: CalendarMeetingOutcome,
+    response: Response,
+    token: dict = Depends(hub_content_owner),
+):
+    from hushh_mcp.services.calendar_insights_activity import save_meeting_outcome
+
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await save_meeting_outcome(
+            _insights(payload.account_id),
+            owner=token["user_id"],
+            day=payload.date,
+            zone=payload.time_zone,
+            text=payload.outcome,
+            matches=lambda event: (
+                event.get("calendar_id") == payload.calendar_id
+                and event.get("id") == payload.event_id
+            ),
+        )
     except Exception as exc:
         raise _http(exc) from exc
 

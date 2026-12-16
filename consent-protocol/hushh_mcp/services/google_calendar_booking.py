@@ -110,6 +110,19 @@ async def board_booking_state(
     return conflicts
 
 
+def _board_schedule(account_id: str, owner: Any):
+    from hushh_mcp.services.calendar_account_board_service import account_schedule
+    from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
+    from hushh_mcp.services.pod_google_connections import PodGoogleConnections, pod_calendar_service
+
+    if isinstance(owner, PodGoogleConnections):
+        service = pod_calendar_service(account_id)
+        if service is None:
+            raise _account_status_error("Calendar account review is unavailable")
+        return CalendarScheduleService(calendar=service)
+    return account_schedule(account_id, owner)
+
+
 async def _account_snapshot(
     calendar: GoogleCalendarService,
     *,
@@ -121,10 +134,8 @@ async def _account_snapshot(
     start: datetime,
     end: datetime,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    from hushh_mcp.services.calendar_account_board_service import account_schedule
-
     account_id = account["account_id"]
-    schedule = account_schedule(account_id, owner)
+    schedule = _board_schedule(account_id, owner)
     binding = await schedule._read_binding(user_id)
     inventory = await schedule._included_calendars(user_id, binding=binding)
     selected, _options = schedule._availability_selection(inventory, override)
@@ -179,8 +190,6 @@ async def _verify_board_snapshot(
     snapshots: list[dict[str, Any]],
     reviewed: Any,
 ) -> None:
-    from hushh_mcp.services.calendar_account_board_service import account_schedule
-
     latest = await status_reader(user_id=user_id)
     if [
         (item.get("account_id"), item.get("google_email"), item.get("status"))
@@ -190,7 +199,7 @@ async def _verify_board_snapshot(
     ]:
         raise _account_status_error("Calendar accounts changed. Review the time again.")
     for item in snapshots:
-        current = await account_schedule(item["account_id"], owner)._read_binding(user_id)
+        current = await _board_schedule(item["account_id"], owner)._read_binding(user_id)
         if tuple(item["binding"]) != current:
             raise _account_status_error("Calendar account changed. Review the time again.")
     if reviewed is not None and snapshots != reviewed:
@@ -418,7 +427,17 @@ def validate_plan(
     if action == "create":
         meeting_type = str(payload.get("meeting_type") or "google_meet")
         meeting_link = str(payload.get("meeting_link") or "").strip()
-        if booking_source == "board" or payload.get("meeting_type") or meeting_link:
+        focus_block = payload.get("focus_block") is True
+        if focus_block:
+            if (
+                booking_source != "board"
+                or attendees
+                or meeting_type != "in_person"
+                or meeting_link
+            ):
+                raise options.invalid("A focus block must be a private booking without guests.")
+            plan["focus_block"] = True
+        elif booking_source == "board" or payload.get("meeting_type") or meeting_link:
             validate_meeting_place(meeting_type, meeting_link, location)
         plan.update(
             {
@@ -492,11 +511,8 @@ def validate_board_request(
     end_at = datetime.fromisoformat(end.replace("Z", "+00:00"))
     if start_at <= datetime.now(UTC):
         raise GoogleConnectionError("Choose a future time before reviewing", status_code=422)
-    if end_at - start_at not in {
-        timedelta(minutes=15),
-        timedelta(minutes=30),
-        timedelta(minutes=60),
-    }:
+    durations = {120} if payload.get("focus_block") is True else {15, 30, 60}
+    if end_at - start_at not in {timedelta(minutes=minutes) for minutes in durations}:
         raise GoogleConnectionError("Choose a 15, 30 or 60 minute meeting", status_code=422)
     try:
         zone = ZoneInfo(board_zone)
@@ -610,6 +626,7 @@ def booking_event_id(user_id: str, plan: dict[str, Any]) -> str:
             str(plan.get("title") or "").strip(),
             sorted(str(email).casefold() for email in plan.get("attendees") or []),
             plan.get("meeting_type", "google_meet"),
+            *(["focus"] if plan.get("focus_block") else []),
         ]
     )
     digest = hashlib.sha256(intent.encode()).digest()[:20]
@@ -792,6 +809,14 @@ def event_payload(plan: dict[str, Any]) -> dict[str, Any]:
         "end": {"dateTime": plan["end_at"], "timeZone": plan["time_zone"]},
         "attendees": [{"email": email} for email in plan["attendees"]],
     }
+    if plan.get("focus_block"):
+        from hushh_mcp.services.calendar_insights_memory import FOCUS_PROPERTY
+
+        body.update(
+            visibility="private",
+            transparency="opaque",
+            extendedProperties={"private": {FOCUS_PROPERTY: "1"}},
+        )
     if plan.get("all_day"):
         body["start"] = {"date": plan["start_date"]}
         body["end"] = {"date": plan["end_date"]}

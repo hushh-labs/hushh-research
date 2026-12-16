@@ -168,7 +168,7 @@ export class CalendarInsightsService {
     if (!url) throw new Error("Google did not return a safe file link.");
     return url;
   }
-  static async read<T>(path: "insights" | "meetings" | "meetings/detail" | "meetings/context", body: object, idToken: string, signal?: AbortSignal, vaultOwnerToken?: string): Promise<T> {
+  static async read<T>(path: "insights" | "meetings" | "meetings/detail" | "meetings/context", body: object, idToken: string, signal?: AbortSignal, vaultOwnerToken?: string, mode: "files" | "activity" = "files"): Promise<T> {
     const response = await ApiService.apiFetch(`/api/one/calendar/${path}`, {
       method: "POST", cache: "no-store", signal,
       headers: { Authorization: `Bearer ${idToken}`, ...(vaultOwnerToken ? { "X-Hushh-Consent": `Bearer ${vaultOwnerToken}` } : {}), "Content-Type": "application/json" },
@@ -182,7 +182,7 @@ export class CalendarInsightsService {
       );
     }
     const value: unknown = await response.json();
-    if ((path === "meetings" && !validLibrary(value)) || (path === "meetings/detail" && !validDetail(value))) {
+    if ((path === "meetings" && mode === "files" && !validLibrary(value)) || (path === "meetings/detail" && !validDetail(value))) {
       throw new Error("Meeting information was incomplete. Refresh and try again.");
     }
     return value as T;
