@@ -6,6 +6,8 @@
   "default_spoke": null,
   "task_type": "agent-orchestration-governance",
   "affected_surfaces": [
+    "AGENTS.md",
+    ".agents/instructions.md",
     ".agents/subagents",
     ".agents/routing",
     ".agents/skills/agent-orchestration-governance",
@@ -21,6 +23,7 @@
     "docs/operations/coding-agent-mcp.md"
   ],
   "required_commands": [
+    "python3 .agents/skills/agent-orchestration-governance/scripts/agent_router_smoke.py",
     "python3 .agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py",
     "./scripts/ci/repo-governance-check.sh",
     "python3 .agents/skills/skill-authoring/scripts/skill_lint.py",
@@ -31,6 +34,7 @@
   "verification_bundle": {
     "id": "agent-orchestration-governance",
     "commands": [
+      "python3 .agents/skills/agent-orchestration-governance/scripts/agent_router_smoke.py",
       "python3 .agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py",
       "python3 -m py_compile .agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py",
       "./scripts/ci/repo-governance-check.sh",
@@ -40,6 +44,7 @@
       "./bin/hushh docs verify"
     ],
     "tests": [
+      "python3 .agents/skills/agent-orchestration-governance/scripts/agent_router_smoke.py",
       "python3 .agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py",
       "python3 -m py_compile .agents/skills/agent-orchestration-governance/scripts/agent_orchestration_check.py",
       "./scripts/ci/repo-governance-check.sh",
@@ -50,7 +55,7 @@
   },
   "deliverables": [
     "repo-scoped custom-agent baseline",
-    "bounded subagent config",
+    "verified host capacity and independent assignments with ten-minute checkpoints",
     "delegation and authority contract",
     "validation report"
   ],

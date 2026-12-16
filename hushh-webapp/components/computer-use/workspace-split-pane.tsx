@@ -693,7 +693,7 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
                 onSelect={() => setActiveTab("terminal")}
               >
                 <Code2 className="size-3.5" aria-hidden />
-                Sandbox terminal
+                Workspace terminal
               </DropdownMenuItem>
               {typeof window !== "undefined" &&
               (window.location.hostname === "localhost" ||

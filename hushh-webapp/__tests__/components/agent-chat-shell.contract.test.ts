@@ -69,7 +69,9 @@ describe("private-agent chat shell contract", () => {
       workspace.indexOf("/>", workspace.indexOf("<AgentFollowUpSuggestions")),
     );
     expect(followUpUsage).toContain("onSelect={submitSuggestedPrompt}");
-    expect(followUpUsage).toContain("disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive || isChatLoading || isStreaming}");
+    expect(followUpUsage).toContain("disabled={suggestionsDisabled}");
+    expect(workspace).toContain("const suggestionBlocked = recoveryInspectionPending || isVoiceConnecting || voiceActive || responseActionBusy");
+    expect(workspace).toContain("const suggestionsDisabled = suggestionBlocked || pendingSuggestionScope === responseScope");
     expect(followUpUsage).not.toContain("onSelect={handlePromptDraftSelect}");
   });
 
