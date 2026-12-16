@@ -2069,6 +2069,7 @@ describe("DirectMessagesPage", () => {
     await screen.findByRole("menuitem", { name: "Reply" });
     expect(screen.queryByRole("menuitem", { name: "Edit" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "Copy text" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "Forward" })).toBeNull();
     fireEvent.click(screen.getByRole("menuitem", { name: "Reply" }));
     expect(document.body).not.toHaveTextContent("synthetic-encrypted-payload");
     fireEvent.click(screen.getByRole("button", { name: "Search messages" }));
@@ -2076,6 +2077,31 @@ describe("DirectMessagesPage", () => {
     expect(screen.getByRole("region", { name: "Shared payment card" })).toBeVisible();
     expect(screen.getByText("No matches in loaded messages")).toBeVisible();
     expect(screen.getByTestId("direct-message-list").querySelector("mark")).toBeNull();
+  });
+
+  it("opens the forward review from an ordinary message", async () => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage],
+      canSend: true, disconnectedNotice: null, nextBefore: null });
+    renderConnectionThread();
+    await screen.findByText(visibleMessage.content);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Forward" }));
+    expect(await screen.findByRole("heading", { name: "Forward message" })).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Choose Divya" })).toBeVisible();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("retires an open forward review when the same owner signs in again", async () => {
+    mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [visibleMessage],
+      canSend: true, disconnectedNotice: null, nextBefore: null });
+    renderConnectionThread();
+    await screen.findByText(visibleMessage.content);
+    fireEvent.keyDown(screen.getByRole("button", { name: "Message options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Forward" }));
+    await screen.findByRole("heading", { name: "Forward message" });
+    act(() => { publishValidatedAuthSessionOwner(null); publishValidatedAuthSessionOwner("viewer-1"); });
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Forward message" })).toBeNull());
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
   });
 
   it.each(["authentication", "response"] as const)(

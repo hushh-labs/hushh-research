@@ -54,6 +54,8 @@ _EVENT_KEYS = (
 
 _MAX_RANGE_DAYS = 41
 _MAX_ATTENDEES = 100
+# One of the owner's own Calendar accounts: the primary, or the public id the pod's account list shows.
+_ACCOUNT = r"^(default|[a-f0-9]{32})$"
 _RESPONSES = {"accepted", "declined", "tentative", "needsAction"}
 
 
@@ -68,6 +70,7 @@ class ScheduleDay(_Window):
     """One civil day, or the inclusive dates ``date`` through ``through`` (at most six weeks)."""
 
     through: str | None = Field(default=None, min_length=10, max_length=10)
+    account_id: str = Field(default="default", pattern=_ACCOUNT)
 
     @model_validator(mode="after")
     def bounded(self) -> ScheduleDay:
@@ -82,6 +85,7 @@ class ScheduleDay(_Window):
 
 
 class FreeTime(_Window):
+    account_id: str = Field(default="default", pattern=_ACCOUNT)
     start_time: Literal["00:00"] = "00:00"
     end_time: Literal["24:00"] = "24:00"
     duration_minutes: Literal[15, 30, 60] = 30
@@ -94,6 +98,12 @@ class EventDetail(_Window):
     """One meeting, named by the keyed digest an earlier day read returned."""
 
     id: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class ScheduleEvent(EventDetail):
+    """The single-event read, on the account whose day read produced the digest."""
+
+    account_id: str = Field(default="default", pattern=_ACCOUNT)
 
 
 def _sources(items: Any, keys: tuple[str, ...] = _SOURCE_KEYS) -> list[dict[str, Any]]:
@@ -176,11 +186,11 @@ def _failure(exc: Exception) -> HTTPException:
     )
 
 
-def _schedule() -> tuple[Any, Any]:
+def _schedule(account_id: str = "default") -> tuple[Any, Any]:
     from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
     from hushh_mcp.services.pod_google_connections import pod_calendar_service
 
-    calendar = pod_calendar_service()
+    calendar = pod_calendar_service(account_id)
     if calendar is None:
         raise _refuse(503, "OWNER_GOOGLE_READ_UNAVAILABLE")
     return calendar, CalendarScheduleService(calendar=calendar)
@@ -188,7 +198,7 @@ def _schedule() -> tuple[Any, Any]:
 
 async def run_schedule_today(day: ScheduleDay, **door: Any) -> dict[str, Any]:
     owner = await _admit(door)
-    calendar, schedule = _schedule()
+    calendar, schedule = _schedule(day.account_id)
     try:
         held = calendar.connections.require_current()
         result = await schedule.today(
@@ -221,7 +231,7 @@ async def run_schedule_today(day: ScheduleDay, **door: Any) -> dict[str, Any]:
 
 async def run_free_time(window: FreeTime, **door: Any) -> dict[str, Any]:
     owner = await _admit(door)
-    calendar, schedule = _schedule()
+    calendar, schedule = _schedule(window.account_id)
     try:
         calendar.connections.require_current()
         result = await schedule.free_windows(
@@ -261,14 +271,14 @@ async def run_free_time(window: FreeTime, **door: Any) -> dict[str, Any]:
         raise _failure(exc) from None
 
 
-async def run_schedule_event(ref: EventDetail, **door: Any) -> dict[str, Any]:
+async def run_schedule_event(ref: ScheduleEvent, **door: Any) -> dict[str, Any]:
     """One meeting's guests, notes and links for the owner's own session.
 
     The event is found by re-reading that civil day and matching the keyed digest, so a
     caller can only open an event the day read already showed it, on this pod's own login.
     """
     owner = await _admit(door)
-    calendar, schedule = _schedule()
+    calendar, schedule = _schedule(ref.account_id)
     try:
         held = calendar.connections.require_current()
         result = await schedule.today(user_id=owner, date=ref.date, time_zone=ref.time_zone)
@@ -355,5 +365,5 @@ async def calendar_schedule_event_route(
 ) -> JSONResponse:
     door = await _door(x_consent_token, authorization)
     await _admit(door)
-    ref = await _body(request, EventDetail)
+    ref = await _body(request, ScheduleEvent)
     return JSONResponse(await run_schedule_event(ref, **door), headers=_HEADERS)
