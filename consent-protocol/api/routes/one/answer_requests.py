@@ -81,6 +81,7 @@ _STATUS = {
     "invalid_question": 422,
     "invalid_request_key": 422,
     "retry_conflict": 409,
+    "request_already_pending": 409,
     "invalid_period": 422,
     "invalid_price": 422,
     "invalid_envelope": 422,
@@ -154,7 +155,12 @@ def _http(error: Exception) -> HTTPException:
         else ""
     )
     status = _STATUS.get(code, 503)
-    detail = _DETAIL.get(status, "Answers are temporarily unavailable.")
+    detail: str | dict[str, str] = _DETAIL.get(status, "Answers are temporarily unavailable.")
+    if code == "request_already_pending":
+        detail = {
+            "code": "ANSWER_REQUEST_ALREADY_PENDING",
+            "message": "This request is already waiting for a response.",
+        }
     return HTTPException(status_code=status, detail=detail, headers={"Cache-Control": "no-store"})
 
 
@@ -369,6 +375,11 @@ async def create_answer_request(
         if not isinstance(body["mirrorToPeople"], bool):
             raise HTTPException(status_code=422, detail="Check the conversation option.")
         retry_options["mirror_to_people"] = body["mirrorToPeople"]
+    if "preventPendingDuplicate" in body:
+        if type(body["preventPendingDuplicate"]) is not bool:
+            raise HTTPException(status_code=422, detail="Check the request details.")
+        if body["preventPendingDuplicate"]:
+            retry_options["prevent_pending_duplicate"] = True
     if body.get("clientRequestId") is not None:
         try:
             retry_options["client_request_id"] = str(UUID(str(body["clientRequestId"])))

@@ -10,7 +10,7 @@ vi.mock("@/lib/services/api-service", () => ({
   ApiService: { apiFetch: mocks.apiFetch, ownerPodRequest: mocks.ownerPodRequest },
 }));
 
-import { AnswerRequestService } from "@/lib/services/answer-request-service";
+import { AnswerRequestService, AnswerRequestAlreadyPendingError } from "@/lib/services/answer-request-service";
 
 const REQUEST = "11111111-2222-3333-4444-555555555555";
 
@@ -34,6 +34,23 @@ describe("Request scope submits to its own lane", () => {
     await AnswerRequestService.create("id-token", "person-ref", { question: "What is your age?" }, { mirrorToPeople });
     const body = JSON.parse(mocks.apiFetch.mock.calls[0][1].body);
     expect(body.mirrorToPeople).toBe(mirrorToPeople || undefined);
+  });
+  it.each([undefined, false, true])("sends pending-duplicate protection only for explicit opt-in (%s)", async (preventPendingDuplicate) => {
+    await AnswerRequestService.create("id-token", "person-ref", { question: "Please share the signed agreement." }, {
+      clientRequestId: REQUEST, preventPendingDuplicate,
+    });
+    const body = JSON.parse(mocks.apiFetch.mock.calls[0]![1].body);
+    expect(body.preventPendingDuplicate).toBe(preventPendingDuplicate === true ? true : undefined);
+    expect(body.clientRequestId).toBe(REQUEST);
+  });
+
+  it("distinguishes an existing pending request from an unsuccessful creation without treating either as success", async () => {
+    mocks.apiFetch.mockResolvedValue({ ok: false, status: 409,
+      json: async () => ({ detail: { code: "ANSWER_REQUEST_ALREADY_PENDING" } }) });
+    await expect(AnswerRequestService.create("id-token", "person-ref", { question: "Please share the signed agreement." }, {
+      clientRequestId: REQUEST, preventPendingDuplicate: true,
+    })).rejects.toBeInstanceOf(AnswerRequestAlreadyPendingError);
+    await expect(AnswerRequestService.create("id-token", "person-ref", { question: "Please share the signed agreement." })).rejects.toThrow("This request could not be sent. Try again.");
   });
   it("posts the question to the answer-request endpoint, never a Drive one", async () => {
     const result = await AnswerRequestService.create("id-token", "person-ref", {

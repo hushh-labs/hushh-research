@@ -31,6 +31,18 @@ describe("One presence moments", () => {
     expect(second.result.current).toBe(false);
   });
 
+  it("does not reconnect after a real turn or wake verdict interrupts the opening clip", () => {
+    const view = renderHook((active: boolean) => useAppOpening(active), { initialProps: false });
+    expect(view.result.current).toBe(true);
+    act(() => vi.advanceTimersByTime(150));
+    view.rerender(true);
+    expect(view.result.current).toBe(false);
+    view.rerender(false);
+    expect(view.result.current).toBe(false);
+    view.unmount();
+    expect(renderHook(() => useAppOpening()).result.current).toBe(false);
+  });
+
   it("holds Done for a finished reply with output, then lets go", () => {
     const view = renderHook(({ streaming, output }) => useCompletionHold(streaming, output),
       { initialProps: { streaming: true, output: true } });

@@ -21,11 +21,22 @@ test.beforeAll(async () => {
         if (!id.includes("node_modules") && /\.[tj]sx?$/.test(id))
           for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate);
       } }],
-      resolve: { alias: { "@": root } },
+      // Only the account-backed AgentChatHistoryDrawer wrapper imports search.
+      // This fixture mounts AgentConnectionsDrawer with a real, synthetic sidebar.
+      resolve: { alias: [
+        { find: "@/lib/agent/use-chat-history-search", replacement: path.join(root, "e2e/fixtures/history-motion-search.ts") },
+        { find: "@", replacement: root },
+      ] },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
-      build: { outDir, emptyOutDir: false, lib: {
-        entry: path.join(root, "e2e/fixtures/history-motion.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js",
-      } },
+      build: {
+        outDir,
+        emptyOutDir: false,
+        copyPublicDir: false,
+        rolldownOptions: { output: { codeSplitting: false } },
+        lib: {
+          entry: path.join(root, "e2e/fixtures/history-motion.tsx"), formats: ["es"], fileName: () => "fixture.js",
+        },
+      },
     });
     script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
     const { compile } = await import("tailwindcss");
@@ -48,7 +59,7 @@ test("History tap motion and interrupted pulls move the entire panel without shi
     contentType: "text/html", body: `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`,
   }));
   await page.goto("http://localhost/history-motion-fixture");
-  await page.addScriptTag({ content: script });
+  await page.addScriptTag({ type: "module", content: script });
   await awaitProductFont(page);
   await verifyHistoryMovement(page, true);
   expect(errors).toEqual([]);

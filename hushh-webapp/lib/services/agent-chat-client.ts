@@ -202,6 +202,8 @@ export function buildAgentUserMessageContent(
 }
 
 export type AgentChatConversation = {
+  /** Missing or null means the pod could not establish a role. */
+  is_main_chat?: boolean | null;
   id: string;
   title: string;
   category?: string | null;
@@ -322,6 +324,8 @@ export type AgentChatStreamHandlers = {
   /** Request ids a server tool reported as waiting on the owner; the workspace renders each as a pending-consent card. */
   onPendingConsentRequests?: (requestIds: string[]) => void;
   onToken?: (token: string) => void;
+  /** Prose ended. The run may still deliver tools, cards, or another message. */
+  onTextEnd?: () => void;
   /** Provider-authored thought summary only; never raw thoughts or continuation signatures. */
   onThinkingSummary?: (chunk: string) => void;
   /** Alias for bounded thought summaries across AG-UI and Native ADK transports. */
@@ -514,6 +518,7 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "preferences.set_agent_name": "Rename agent",
   "preferences.set_reasoning_trace": "Toggle reasoning trace",
   "preferences.enable_notifications": "Enable notifications",
+  "chat.rename_conversation": "Refresh chat title",
   "chat.switch_conversation": "Switch chat",
   "chat.start_new": "Start new chat",
   "chat.clear_main": "Clear Main Chat",
@@ -528,10 +533,11 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "circle_chat.send": "Send circle message",
   "advisor_reviews.create": "Send advisor request",
   "earnings.update_request_pricing": "Update request pricing",
-  "goals.save_direct": "Save goal",
 };
 
 const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
+  "chat.start_new",
+  "chat.switch_conversation",
   "chat.clear_main",
   "chat.delete_conversation",
   "chat.clear_conversation",
@@ -2330,6 +2336,11 @@ async function streamAgentChatAttempt(input: {
     // Fixed names only: no prompt, owner, conversation, key or connector detail.
     performance.mark(`hushh:agent-chat:${phase}`);
   };
+  const markFirstText = (text: string, partial?: string) => {
+    if (!recordedTimings.has("first-text") && (/\S/.test(text) || (partial && /\S/.test(partial)))) {
+      markTiming("first-text");
+    }
+  };
   const timezone = chatTurnTimeZone(input.timeZoneOverride);
   // Closed to the server's schema here, so a stale branch never refuses the turn.
   const communicationPreferences = ownerStyleRequestField(input.communicationPreferences);
@@ -2521,15 +2532,18 @@ async function streamAgentChatAttempt(input: {
       const current = () => turnSessionCurrent() && !transportAbort.signal.aborted;
       try {
         const output = await streamNativeCloudChat({
+          markTiming,
           request: { method: "POST", headers, body, signal: transportAbort.signal },
           conversationId: threadId, ownerId: input.userId, isCurrent: current, portfolio, plaid,
           handlers: {
             ...handlers,
             onStart(start) {
               admitted = true;
+              activityAttempt?.started();
               handlers.onStart?.(start);
             },
             onNativeOutput(output) {
+              markFirstText(output.settledText, output.partialText);
               // A review is recoverable until its approval card reaches the owner.
               terminal = output.status === "complete" || output.status === "error";
               handlers.onNativeOutput?.(output);
@@ -2537,7 +2551,10 @@ async function streamAgentChatAttempt(input: {
           },
           locationChatReview: !nativeResume && input.locationChatReview,
         });
-        if (output.status === "error") throw new Error(formatAgentChatErrorMessage("", output.errorCode));
+        if (output.status === "error") {
+          activityAttempt?.settled("failed");
+          throw new Error(formatAgentChatErrorMessage("", output.errorCode));
+        }
         if (!handlers.onNativeOutput && output.settledText) handlers.onToken?.(output.settledText);
         const interrupted = output.status === "awaiting_review";
         if (interrupted) {
@@ -2546,12 +2563,14 @@ async function streamAgentChatAttempt(input: {
             userId: input.userId, vaultOwnerToken: input.vaultOwnerToken, vaultKey: input.vaultKey,
             loadConnectorConfigurations: input.loadConnectorConfigurations, conversationId: threadId,
             transport: NATIVE_CLOUD_CHAT_TRANSPORT, handlers, isCurrent: current,
+            resumeTurn: (resumeInput) => streamAgentChatAttempt(resumeInput, activityAttempt),
           });
           if (!current() || !reviews.length) throw new Error("Reconnect to restore the connector review.");
           for (const review of reviews) handlers.onMcpReview?.(review);
           handlers.onInterrupt?.({ conversationId: threadId });
           terminal = true;
         } else {
+          activityAttempt?.settled("returned");
           handlers.onComplete?.({ conversationId: threadId });
         }
         return { conversationId: threadId, model: null, text: output.settledText, interrupted, detached: false };
@@ -3365,10 +3384,13 @@ async function streamAgentChatAttempt(input: {
       if (serverMessageId) handlers.onServerMessageId?.(serverMessageId);
       return publicOutputSubscriber.onMessagesSnapshotEvent?.(snapshot);
     },
+    onTextMessageEndEvent: () => {
+      if (!input.signal?.aborted) handlers.onTextEnd?.();
+    },
     onTextMessageContentEvent: ({ event }) => {
       if (event.delta.length > 0) {
         attemptProducedOutput = true;
-        markTiming("first-text");
+        markFirstText(event.delta);
       }
       text += event.delta;
       handlers.onToken?.(event.delta);
@@ -3566,7 +3588,8 @@ async function streamAgentChatAttempt(input: {
       }
       if (toolName === "propose_goal_plan" || toolName === "review_saved_goal_workspace") {
         const proposal = readGoalChatProposal(toolName, event.content);
-        if (proposal && turnSessionCurrent()) handlers.onGoalPlanProposal?.(proposal);
+        // Only the live, session-bound native tool stream can request a direct save.
+        if (proposal && !("directDraftId" in proposal) && turnSessionCurrent()) handlers.onGoalPlanProposal?.(proposal);
         emitToolResult(toolPayload(event.toolCallId, toolName));
         return;
       }
@@ -4440,6 +4463,9 @@ export async function streamAgentIntro(input: {
       if (serverMessageId) handlers.onServerMessageId?.(serverMessageId);
       return publicOutputSubscriber.onMessagesSnapshotEvent?.(snapshot);
     },
+    onTextMessageEndEvent: () => {
+      if (!input.signal?.aborted) handlers.onTextEnd?.();
+    },
     onTextMessageContentEvent: ({ event }) => {
       if (input.signal?.aborted) return;
       text += event.delta;
@@ -4578,6 +4604,7 @@ export async function getAgentChatHistory(input: {
     throw error;
   }
   const payload = (await response.json()) as {
+    conversation_id?: unknown;
     messages?: Array<Omit<AgentChatMessage, "metadata"> & {
       metadata?: {
         kind?: string;
@@ -4603,13 +4630,20 @@ export async function getAgentChatHistory(input: {
     /** Shared requests whose access has ended: {bundle_id: "revoked" | "expired"}. */
     consentAccessEnded?: unknown;
   };
-  if (!Array.isArray(payload.messages)) {
-    const empty: AgentChatHistoryList = [];
-    Object.defineProperty(empty, "_pageMeta", {
-      value: { hasMore: false, oldestCursor: null },
-      enumerable: false,
-    });
-    return empty;
+  // A pending turn may have no messages. Verify the envelope even then, and
+  // reject a mixed page before filtering roles or caching any of its rows.
+  if (
+    !input.conversationId ||
+    payload?.conversation_id !== input.conversationId ||
+    !Array.isArray(payload.messages) ||
+    payload.messages.some((message) =>
+      message?.conversation_id !== input.conversationId ||
+      typeof message.id !== "string" || !message.id.trim() ||
+      typeof message.role !== "string" ||
+      typeof message.content !== "string"
+    )
+  ) {
+    throw new Error("Invalid chat history response.");
   }
   const limitUsed = input.limit ?? 50;
   const inferredHasMore =
@@ -4959,8 +4993,9 @@ export async function renameAgentChatConversation(input: {
 export async function deleteAgentChatConversation(input: {
   conversationId: string;
   vaultOwnerToken: string;
+  vaultKey: string;
 }): Promise<{ conversation_id: string; deleted: boolean }> {
-  const response = await ApiService.deleteAgentChatConversation(input);
+  const response = await sendWithChatKey(() => ApiService.deleteAgentChatConversation(input));
   if (!response.ok) {
     throw new Error(await readError(response));
   }

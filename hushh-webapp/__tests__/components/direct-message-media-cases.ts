@@ -66,7 +66,7 @@ export function registerDirectMessageVideoCases({ mocks, visibleMessage, renderC
     fireEvent.click(await screen.findByRole("button", { name: "Open video", exact: true }));
     await waitFor(() => expect(mocks.getAttachment).toHaveBeenCalledOnce());
     const input = mocks.getAttachment.mock.calls[0]![0];
-    if (change === "lane") fireEvent.click(screen.getByRole("tab", { name: "Circles 0", exact: true }));
+    if (change === "lane") fireEvent.click(screen.getByRole("tab", { name: /^Circles/ }));
     else {
       if (change === "owner") mocks.user = { uid: "viewer-2", getIdToken: vi.fn().mockResolvedValue("second-token") };
       else mocks.search = "conversation=conversation-2";
@@ -76,6 +76,34 @@ export function registerDirectMessageVideoCases({ mocks, visibleMessage, renderC
     await act(async () => finish(new Blob(["retired video"], { type: "video/mp4" })));
     expect(create).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("Video: Clip.mp4")).not.toBeInTheDocument();
+    view.unmount();
+  });
+
+  it("retires video and hides attachment actions while a cached thread is reauthorized", async () => {
+    const create = vi.fn().mockReturnValue("blob:private-video"), revoke = vi.fn();
+    vi.stubGlobal("URL", class extends URL { static createObjectURL = create; static revokeObjectURL = revoke; });
+    const history = { conversation: mocks.conversation,
+      items: [{ ...visibleMessage, content: "Cached message", attachment: { kind: "video", name: "Clip.mp4", mimeType: "video/mp4", size: 24 } }],
+      canSend: true, disconnectedNotice: null, nextBefore: null };
+    mocks.getConversationMessages.mockResolvedValue(history);
+    mocks.getAttachment.mockResolvedValue(new Blob(["private video"], { type: "video/mp4" }));
+    const view = renderConnectionThread();
+    fireEvent.click(await screen.findByRole("button", { name: "Open video", exact: true }));
+    expect(await screen.findByLabelText("Video: Clip.mp4")).toHaveAttribute("src", "blob:private-video");
+    mocks.search = "conversation=another-thread";
+    mocks.getConversationMessages.mockImplementation(() => new Promise(() => {}));
+    view.rerender(connectionThread());
+    expect(revoke).toHaveBeenCalledWith("blob:private-video");
+    mocks.search = "person=person-1";
+    let admit!: (value: unknown) => void;
+    mocks.getConversationWithPerson.mockImplementation(() => new Promise(resolve => { admit = resolve; }));
+    view.rerender(connectionThread());
+    expect(screen.getByText("Cached message")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open video", exact: true })).toBeDisabled();
+    await waitFor(() => expect(admit).toBeTypeOf("function"));
+    mocks.getConversationMessages.mockResolvedValue(history);
+    await act(async () => admit(history));
+    expect(await screen.findByRole("button", { name: "Open video", exact: true })).toBeEnabled();
     view.unmount();
   });
 

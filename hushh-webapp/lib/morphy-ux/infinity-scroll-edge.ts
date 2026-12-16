@@ -91,6 +91,7 @@ export function resolveInfinityMaskTarget(
   scroller: HTMLElement,
 ): { target: HTMLElement; selfStage: boolean } | null {
   if (isIgnoredScrollTarget(scroller)) return null;
+  if (scroller.hidden || scroller.closest("[hidden]") !== null) return null;
 
   if (scroller.hasAttribute("data-app-scroll-root")) {
     const mode = scroller.getAttribute("data-app-scroll-mode");
@@ -188,6 +189,34 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
   const bottom = formatEdgeProgress(bottomProgress);
   const active = top !== "0" || bottom !== "0";
 
+  const syncShellTopChrome = () => {
+    if (clientHeight <= 0) return;
+    const chatSplit = target.closest<HTMLElement>('[data-one-chat-split-section="true"]');
+    if (chatSplit) {
+      // Both transcripts stay mounted. Their scroll positions are independent,
+      // and scrolling a nested card must never change the header.
+      if (target.dataset.oneTranscriptViewport === "true") {
+        if (chatSplit.style.getPropertyValue("--infinity-shell-top-edge") !== top) {
+          chatSplit.style.setProperty("--infinity-shell-top-edge", top);
+        }
+      } else if (target.dataset.puppyChatViewport === "true") {
+        if (chatSplit.style.getPropertyValue("--infinity-puppy-top-edge") !== top) {
+          chatSplit.style.setProperty("--infinity-puppy-top-edge", top);
+        }
+      }
+    } else if (!selfStage) {
+      const topShellNodes = document.querySelectorAll<HTMLElement>(
+        "[data-app-top-bar], .ambient-chrome-mask--top",
+      );
+      for (let i = 0; i < topShellNodes.length; i += 1) {
+        const node = topShellNodes[i]!;
+        if (node.style.getPropertyValue("--infinity-shell-top-edge") !== top) {
+          node.style.setProperty("--infinity-shell-top-edge", top);
+        }
+      }
+    }
+  };
+
   const previous = cachedStates.get(target);
   if (
     previous &&
@@ -196,23 +225,14 @@ export function syncInfinityScrollElement(scroller: HTMLElement): void {
     previous.active === active &&
     previous.selfStage === selfStage
   ) {
+    syncShellTopChrome();
     return;
   }
 
   cachedStates.set(target, { top, bottom, active, selfStage });
   target.style.setProperty("--infinity-top-edge", top);
   target.style.setProperty("--infinity-bottom-edge", bottom);
-  if (clientHeight > 0) {
-    const chatSplit = target.closest<HTMLElement>('[data-one-chat-split-section="true"]');
-    if (chatSplit) {
-      chatSplit.style.setProperty("--infinity-shell-top-edge", top);
-    } else if (!selfStage) {
-      const topMasks = document.querySelectorAll<HTMLElement>(".ambient-chrome-mask--top");
-      for (let i = 0; i < topMasks.length; i += 1) {
-        topMasks[i]!.style.setProperty("--infinity-shell-top-edge", top);
-      }
-    }
-  }
+  syncShellTopChrome();
 
   if (selfStage) {
     if (target.getAttribute(INFINITY_SCROLL_SELF_ATTR) !== "true") {

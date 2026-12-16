@@ -17,6 +17,7 @@ import { CalendarInsightsService, type MeetingContext, type MeetingSelection } f
 import { Capacitor } from "@capacitor/core";
 import { useTheme } from "next-themes";
 import { readAccent, writeAccent, type AppAccent } from "@/lib/theme/accent";
+import { commitThemeTransition } from "@/lib/theme/theme-preference";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import {
   Fragment,
@@ -57,10 +58,10 @@ import {
   type ExplicitPkmSaveJobResult,
 } from "@/lib/pkm/pkm-save-job";
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
+import { chatNavigation, chatRenameReceipt, openReviewedChat } from "@/lib/agent/chat-navigation";
 import { coreFileReplacement, describeDirectiveForOwner, nativeActionReview } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
-import { useRotatingWakeMessage } from "@/components/app-ui/boot-surface";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
 import { whileNotAborted } from "@/lib/agent/puppy-abort";
 import {
@@ -194,7 +195,6 @@ import {
   Send,
   StopSquare,
   User,
-  X,
   Zap,
 } from "@/components/icons";
 
@@ -426,9 +426,7 @@ import { calendarAccountStatus, calendarDirectiveAccountId } from "@/lib/calenda
 import { readFileScheduleProposal, type FileScheduleProposal } from "@/lib/agent/file-schedule-proposal";
 import { ChatGoalDraft, ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
 import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
-import { resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { ChatPlanningReceipt, type ChatPlanningOutcome } from "@/components/agent/chat-planning-preview";
-import { areGoalsAvailable } from "@/lib/goals/availability";
 import type { GoalChatProposal } from "@/lib/goals/goal-plan-proposal";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ChatFileScheduleCard } from "@/components/scheduled-tasks/chat-file-schedule-card";
@@ -1478,7 +1476,9 @@ export function AgentChatWorkspace({
     }
   }, []);
 
+  const draftTitleRef = useRef<string | null>(null);
   const chatSessionRef = useRef(new AgentChatSessionEpoch(() => {
+    draftTitleRef.current = null;
     // Release only this retired session's local wait. Provider outcomes remain
     // owned by its queue; an unknown receipt is never reported as delivery.
     liveTurnQueueRef.current?.stopAccepting();
@@ -1974,7 +1974,7 @@ export function AgentChatWorkspace({
     proposal: FileScheduleProposal | PodScheduleReview; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
   const [goalPlanReview, setGoalPlanReview] = useState<{
-    proposal: GoalChatProposal; assistantId: string; ownerId: string; epoch: number;
+    proposal: GoalChatProposal; receiptGoalId?: string; assistantId: string; ownerId: string; epoch: number;
   } | null>(null);
   const [goalEditorOpen, setGoalEditorOpen] = useState(false);
   const [scheduleEditorOpen, setScheduleEditorOpen] = useState(false);
@@ -2289,7 +2289,7 @@ export function AgentChatWorkspace({
   const queuedOfferChainRef = useRef<Promise<void>>(Promise.resolve());
   const queuedSettlementGateRef = useRef<{ promise: Promise<void>; release: () => void } | null>(null);
   const liveAssistantMessageIdRef = useRef<string | null>(null);
-  const stopActiveTurnRef = useRef<(() => Promise<void>) | null>(initialActiveSession?.stop ?? null);
+  const stopActiveTurnRef = useRef<ActiveAgentTurnSession["stop"]>(initialActiveSession?.stop ?? null);
   const calendarActionIdsRef = useRef<Set<string>>(new Set());
   const queuedMeetingRef = useRef<MeetingSelection | undefined>(undefined);
   const handoffPromptSubmitRef = useRef<
@@ -2394,13 +2394,16 @@ export function AgentChatWorkspace({
   const azureVoiceHosting =
     voiceReadiness.deploymentTarget === "user_azure" ||
     voiceReadiness.deploymentTarget === "azure";
+  const checkingVoice = voiceReadiness.status === "unknown" && voiceReadiness.microphoneOwner !== "none";
   const voiceUnavailableLabel = liveVoiceEnabled || voiceCommandsEnabled
     ? undefined
-    : voiceReadiness.status === "unknown" && voiceReadiness.microphoneOwner !== "none"
+    : checkingVoice
       ? "Checking voice connection…"
       : azureVoiceHosting
         ? "Live voice unavailable on Azure hosting"
-        : "Live voice unavailable. Type or check Hosting";
+        : voiceReadiness.status === "resolved" && voiceReadiness.serverStatus === "not_configured"
+          ? "Live voice isn’t set up"
+          : "Live voice unavailable. You can type instead.";
   const liveVoiceError = useVoiceSessionStore(state => state.state.error !== null);
   const liveVoicePlaying = useVoiceSessionStore(state => state.state.speaking);
   const showVoiceBar = voiceActive || (liveVoiceEnabled
@@ -2409,7 +2412,11 @@ export function AgentChatWorkspace({
   const isToolWorking = activeFrontendToolCount > 0;
   const isPkmMemoryWorking = activePkmToolCount > 0;
   const isVisiblePkmMemoryWorking = visiblePkmToolCount > 0;
-  const appOpening = useAppOpening();
+  const appOpening = useAppOpening(
+    isChatLoading || isStreaming || voiceActive || chatWake.isChecking ||
+      chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "awake" ||
+      chatWake.livePresence === "gone",
+  );
   const replyJustFinished = useCompletionHold(isStreaming, hasResponseOutput);
   const milestoneMoment = useMilestoneMoment();
   // Waiting on a helper (Google's sign-in) or on the person's confirmation.
@@ -2962,8 +2969,9 @@ export function AgentChatWorkspace({
     // Do not trim a potentially very large expanded attachment on every
     // keystroke. The submit path performs the authoritative empty check.
     (input.length > 0 || longPromptAttachment !== null || readyMediaAttachments.length > 0);
+  const composerVoiceStatus = applicationOwnerId && agentVoiceEnabled ? voiceUnavailableLabel : undefined;
   const canToggleVoice =
-    agentVoiceEnabled && !recoveryInspectionPending && !isVoiceConnecting && !emailDraftOpen;
+    agentVoiceEnabled && !composerVoiceStatus && !recoveryInspectionPending && !isVoiceConnecting && !emailDraftOpen;
   const createNewChatDisabled =
     isChatLoading ||
     isStreaming ||
@@ -2996,9 +3004,19 @@ export function AgentChatWorkspace({
       chatWake.isWaking ||
       chatWake.isWarmingUp ||
       chatWake.livePresence === "waking");
-  const rotatingWakeStatus = useRotatingWakeMessage(isAgentWaking);
+  const wakeStatus = chatWake.isChecking && !isTurnWaking && !chatWake.isWaking
+    ? "Checking connection…"
+    : "Starting your agent…";
 
-  const isWritingResponse = isStreaming && hasResponseOutput;
+  const liveReply = isStreaming
+    ? messages.findLast(message => message.role === "assistant" && message.status === "streaming")
+    : undefined;
+  const finishingResponse = Boolean(liveReply && (
+    (liveReply.textSettled && liveReply.text) ||
+    (!liveReply.text && (liveReply.nativeSurfaces?.size || liveReply.structuredExperiences?.length ||
+      liveReply.structuredExperience || liveReply.locationChatProposal))
+  ));
+  const isWritingResponse = isStreaming && hasResponseOutput && !finishingResponse;
   const isTurnReconnecting = isStreaming && slowNoticeState === "connecting";
   const headerToolCalls = isWritingResponse || isTurnReconnecting ? [] : activeToolCalls;
   const headerTool = headerToolCalls.at(-1);
@@ -3052,11 +3070,12 @@ export function AgentChatWorkspace({
     if (isToolWorking) return "Working";
     if (directiveConnectWaiting) return "Waiting";
     if (isVisiblePkmMemoryWorking) return "Saving to Memory";
+    if (finishingResponse) return "Finishing…";
     if (queuedPrompts.length > 0 && isQueueWarmingWait)
-      return `${rotatingWakeStatus} · ${queuedPrompts.length} queued`;
+      return `${wakeStatus} · ${queuedPrompts.length} queued`;
     if (queuedPrompts.length > 0) return `${queuedPrompts.length} queued`;
-    if (isQueueWarmingWait || isTurnWaking || slowNoticeState === "waking" || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking")
-      return rotatingWakeStatus;
+    if (isAgentWaking || chatWake.isChecking || slowNoticeState === "waking")
+      return wakeStatus;
     if (isChatLoading || isStreaming) return ONE_TURN_PHASE_LABELS.thinking;
     if (chatWake.livePresence === "gone") return "Not responding";
     if (milestoneMoment || replyJustFinished) return "Done";
@@ -3070,14 +3089,14 @@ export function AgentChatWorkspace({
     directiveConnectWaiting,
     replyJustFinished,
     milestoneMoment,
-    chatWake.isWaking,
-    chatWake.isWarmingUp,
     chatWake.livePresence,
     isChatLoading,
     isQueueWarmingWait,
     isTurnReconnecting,
-    isTurnWaking,
     isWritingResponse,
+    finishingResponse,
+    isAgentWaking,
+    chatWake.isChecking,
     isVisiblePkmMemoryWorking,
     emailDraftOpen,
     isPuppySurface,
@@ -3086,7 +3105,7 @@ export function AgentChatWorkspace({
     isVoiceConnecting,
     isVaultUnlocked,
     queuedPrompts.length,
-    rotatingWakeStatus,
+    wakeStatus,
     slowNoticeState,
     tokenIsFresh,
     applicationOwnerId,
@@ -3097,7 +3116,7 @@ export function AgentChatWorkspace({
 
   const pendingReplyPhase: OneTurnPendingPhase = isTurnReconnecting
     ? "reconnecting"
-    : isTurnWaking || chatWake.isWaking || slowNoticeState === "waking"
+    : isAgentWaking || slowNoticeState === "waking"
       ? "waking"
       : headerTool || isToolWorking || isVisiblePkmMemoryWorking
         ? "working"
@@ -3112,7 +3131,7 @@ export function AgentChatWorkspace({
     if (isPuppySurface || authLoading || !applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken || !tokenIsFresh) {
       return null;
     }
-    if (isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking") {
+    if (chatWake.isChecking || isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking") {
       return null;
     }
     if (chatWake.livePresence === "gone") {
@@ -3129,6 +3148,7 @@ export function AgentChatWorkspace({
     activeToolCalls.length,
     applicationOwnerId,
     authLoading,
+    chatWake.isChecking,
     chatWake.isWaking,
     chatWake.isWarmingUp,
     chatWake.livePresence,
@@ -3982,14 +4002,25 @@ export function AgentChatWorkspace({
     const scope = applicationOwnerId && thread && origin?.id === proposalId && origin.current()
       ? { ownerId: applicationOwnerId, vaultEpoch: vaultSessionEpoch, conversationId: thread } : undefined;
     if (handlingLocationReply.current === proposalId) handlingLocationReply.current = null;
-    setMessages(current => {
+    const applyLocationText = (current: AgentMessage[]) => {
       const answer = current.findLast(message => message.role === "assistant" &&
         (message.locationReplyFor === proposalId || message.locationChatProposal?.id === proposalId));
       if (!answer || answer.locationChatText === text || answer.receiptRedacted) return current;
       return current.map(message => message === answer ? { ...message, locationChatText: text,
         locationTextScope: scope,
         ...(message.locationReplyFor ? { text } : {}) } : message);
-    });
+    };
+    const activeSession = applicationOwnerId
+      ? peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)
+      : null;
+    if (activeSession && applicationOwnerId) {
+      applyActiveAgentTurnMessages<AgentMessage>(
+        applicationOwnerId,
+        activeSession.turnToken,
+        applyLocationText,
+      );
+    }
+    setMessages(applyLocationText);
   }, [applicationOwnerId, vaultSessionEpoch]);
   const lastCachedLocationText = useRef("");
   const openLocationHub = useCallback(() => router.push(ROUTES.ONE_LOCATION), [router]);
@@ -5972,6 +6003,7 @@ export function AgentChatWorkspace({
       token: string,
       isCurrent: () => boolean = () => true,
       preservePresentations = false,
+      switching = false,
     ) => {
       if (!applicationOwnerId) return;
       const chatEpoch = chatSessionRef.current.value;
@@ -5990,8 +6022,10 @@ export function AgentChatWorkspace({
           conversationId: nextConversationId,
           vaultOwnerToken: token,
           vaultKey: vaultKeyRef.current ?? "",
+          force: switching,
         });
       } catch (error) {
+        if (switching) throw error;
         if (error instanceof Error && (error as { status?: number }).status === 404) {
           if (!isCurrent() || !chatSessionRef.current.isCurrent(chatEpoch)) return;
           clearInAppChatSelection(applicationOwnerId);
@@ -6296,7 +6330,7 @@ export function AgentChatWorkspace({
       abortAgentTurnWork();
       setIsLoadingHistory(true);
       try {
-        await restoreConversationMessages(nextConversationId, token);
+        await restoreConversationMessages(nextConversationId, token, () => true, false, true);
       } catch {
         if (chatSessionRef.current.isCurrent(chatEpoch)) toast.error("Could not load Agent chat.");
       } finally {
@@ -6565,6 +6599,17 @@ export function AgentChatWorkspace({
     ],
   );
 
+  // Review cards outlive the render that started the turn. Read live busy
+  // state and callbacks so an old card cannot discard a new draft.
+  const chatControls = {
+    busy: historyInteractionDisabled || isLoadingHistory || isPuppySurface || !isCanonicalChatRoute ||
+      pendingMediaAttachments.length > 0 || !!pendingDriveSearchSelectionRef.current,
+    select: handleSelectConversation,
+    create: handleSidebarCreateNewChat,
+  };
+  const chatControlsRef = useRef(chatControls);
+  chatControlsRef.current = chatControls;
+
   const handleRenameConversation = useCallback(
     async (targetConversationId: string, title: string) => {
       const owner = snapshotValidatedAuthSessionOwner();
@@ -6677,35 +6722,23 @@ export function AgentChatWorkspace({
         isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch) && getVaultOwnerToken() === token;
       // Empty chats switch immediately. Never discard unsent text/attachments
       // before the server commits a deletion; a failure leaves that draft intact.
-      const isDeletingMainChat =
-        targetConversationId === pinnedOneConversationIdRef.current ||
-        targetConversationId === pendingMainChatIdRef.current;
-      const previousPendingMainChatId = pendingMainChatIdRef.current;
-      const removedConversationBox: { value: AgentChatConversation | null } = { value: null };
+      if (targetConversationId === pinnedOneConversationIdRef.current ||
+          targetConversationId === pendingMainChatIdRef.current ||
+          !conversations.some(row => row.id === targetConversationId && row.is_main_chat === false)) {
+        throw new Error("CHAT_IDENTITY_PROTECTED");
+      }
       void chatMemory.withdrawConversation(targetConversationId).catch(() => undefined);
       const hasDraft = currentDraftRef.current.input.length > 0 || currentDraftRef.current.attachment !== null;
-      if (isDeletingMainChat) {
-        // Detach the cleared main stream id before opening a fresh draft so an
-        // immediate follow-up turn mints a new session id instead of racing the
-        // in-flight DELETE on the cleared conversation.
-        pendingMainChatIdRef.current = null;
-        setPendingMainChatId(null);
-        pinnedOneConversationIdRef.current = null;
-        setConversations((current) => {
-          removedConversationBox.value =
-            current.find((item) => item.id === targetConversationId) ?? null;
-          return current.filter((item) => item.id !== targetConversationId);
-        });
-      }
       if (conversationIdRef.current === targetConversationId && !hasDraft) {
         handleHistoryDrawerOpenChange(false);
         handleCreateNewChat({
           triggerMemory: false,
-          oneStreamDraft: isDeletingMainChat,
+          oneStreamDraft: false,
         });
       }
       setHistoryActionPendingId(targetConversationId);
       const deletion = deleteAgentChatConversation({
+        vaultKey: vaultKeyRef.current ?? "",
         conversationId: targetConversationId,
         vaultOwnerToken: token,
       });
@@ -6714,15 +6747,11 @@ export function AgentChatWorkspace({
         if (!stillCurrent()) return;
         // Fence any pre-delete list/transcript read before warming again.
         clearAgentChatHistoryCache(owner.userId, { includeDevice: true });
-        if (isDeletingMainChat && pendingMainChatIdRef.current === targetConversationId) {
-          pendingMainChatIdRef.current = null;
-          setPendingMainChatId(null);
-        }
         if (conversationIdRef.current === targetConversationId) {
           handleHistoryDrawerOpenChange(false);
           handleCreateNewChat({
             triggerMemory: false,
-            oneStreamDraft: isDeletingMainChat,
+            oneStreamDraft: false,
           });
         }
         setConversations((current) => current.filter((item) => item.id !== targetConversationId));
@@ -6735,18 +6764,6 @@ export function AgentChatWorkspace({
         }).catch(() => undefined);
       } catch {
         if (stillCurrent()) {
-          if (isDeletingMainChat) {
-            if (previousPendingMainChatId === targetConversationId && !pendingMainChatIdRef.current) {
-              pendingMainChatIdRef.current = previousPendingMainChatId;
-              setPendingMainChatId(previousPendingMainChatId);
-            }
-            const restored = removedConversationBox.value;
-            if (restored) {
-              setConversations((current) =>
-                current.some((item) => item.id === restored.id) ? current : [restored, ...current],
-              );
-            }
-          }
           toast.error("Could not delete chat.");
         }
         throw new Error("CHAT_DELETE_FAILED");
@@ -6756,12 +6773,20 @@ export function AgentChatWorkspace({
     },
     [
       chatMemory,
+      conversations,
       getVaultOwnerToken,
       handleCreateNewChat,
       handleHistoryDrawerOpenChange,
       historyInteractionDisabled,
     ],
   );
+
+  const captureWalletChat = useCallback((owner: string, key: string, token: string) => {
+    const session = chatSessionRef.current.value;
+    return () => isWorkspaceMountedRef.current && chatSessionRef.current.isCurrent(session) &&
+      workspaceOwnerIdRef.current === owner && isVaultSessionEpochCurrent(vaultSessionEpoch) &&
+      vaultKeyRef.current === key && vaultOwnerTokenGetterRef.current() === token;
+  }, [vaultSessionEpoch]);
 
   /**
    * Reveal one card from the chat list widget. Decryption happens here, on the
@@ -6775,6 +6800,8 @@ export function AgentChatWorkspace({
         setVaultDialogOpen(true);
         return;
       }
+      const currentChat = captureWalletChat(applicationOwnerId, vaultKey, token);
+      if (!currentChat()) return;
       try {
         const full = await WalletService.getCard({
           userId: applicationOwnerId,
@@ -6782,7 +6809,7 @@ export function AgentChatWorkspace({
           vaultOwnerToken: token,
           cardId: summary.cardId,
         });
-        if (!full) return;
+        if (!full || !currentChat()) return;
         setWalletWidgets((current) => [
           ...current,
           {
@@ -6797,10 +6824,10 @@ export function AgentChatWorkspace({
         ]);
       } catch {
         // A failed decrypt must not surface card material in an error path.
-        setVaultDialogOpen(true);
+        if (currentChat()) setVaultDialogOpen(true);
       }
     },
-    [getVaultOwnerToken, applicationOwnerId, vaultKey],
+    [captureWalletChat, getVaultOwnerToken, applicationOwnerId, vaultKey],
   );
 
   const openInlineWalletAddWidget = useCallback((idPrefix = "inline-wallet") => {
@@ -6824,7 +6851,7 @@ export function AgentChatWorkspace({
       idPrefix: string,
       overrideContext?: { userId?: string; vaultKey?: string | null; token?: string | null },
     ): Promise<{
-      status: "succeeded" | "failed";
+      status: "started" | "succeeded" | "failed";
       summary: string;
       reason?: string;
     }> => {
@@ -6850,9 +6877,10 @@ export function AgentChatWorkspace({
         vaultKey: resolvedVaultKey,
         vaultOwnerToken: resolvedToken,
       };
-      if (actionId === "wallet.list") {
-        const summaries = await WalletService.listCardSummaries(cardsContext);
-        const described = WalletService.describeSummaries(summaries);
+      const currentChat = captureWalletChat(ownerId, resolvedVaultKey, resolvedToken);
+      const expired = { status: "failed", reason: "session_changed", summary: "Open your cards again in the current chat." } as const;
+      if (!currentChat()) return expired;
+      const showList = (summaries: WalletCardSummary[], choose = false) => {
         const anchorMessageId = messagesRef.current.findLast(
           (item) => item.id !== "agent-greeting",
         )?.id;
@@ -6863,12 +6891,15 @@ export function AgentChatWorkspace({
             anchorMessageId,
             kind: "list",
             summaries,
+            choose,
           },
         ]);
-        return {
-          status: "succeeded",
-          summary: described,
-        };
+      };
+      if (actionId === "wallet.list") {
+        const summaries = await WalletService.listCardSummaries(cardsContext);
+        if (!currentChat()) return expired;
+        showList(summaries);
+        return { status: "succeeded", summary: WalletService.describeSummaries(summaries) };
       }
       if (actionId === "wallet.add") {
         openInlineWalletAddWidget(idPrefix);
@@ -6878,38 +6909,31 @@ export function AgentChatWorkspace({
             "A secure add-card form was opened on this device. Card details go into the form, never into chat.",
         };
       }
-      const cardRef =
-        typeof slots.card_ref === "string"
-          ? slots.card_ref.trim().toLowerCase()
-          : "";
-      const summaries = await WalletService.listCardSummaries(cardsContext);
-      const match = summaries.find(
-        (card) =>
-          card.cardId.toLowerCase() === cardRef ||
-          card.nickname.trim().toLowerCase() === cardRef ||
-          card.last4 === cardRef.replace(/\D/g, "").slice(-4),
+      const result = await WalletService.resolveCardForReveal(
+        cardsContext, typeof slots.card_ref === "string" ? slots.card_ref : "",
       );
-      if (!match) {
+      if (!currentChat()) return expired;
+      if (result.status === "choose") {
+        showList(result.summaries, true);
+        return {
+          status: "started",
+          reason: "card_selection_required",
+          summary: "More than one card matches. Choose one on this device.",
+        };
+      }
+      if (result.status === "empty" || result.status === "not_found") {
         return {
           status: "failed",
-          summary:
-            summaries.length === 0
-              ? "No cards are stored yet."
-              : "No stored card matches that reference. Ask for the card list first.",
           reason: "card_not_found",
+          summary: result.status === "empty"
+            ? "No cards are stored yet."
+            : "No stored card matches that reference. Ask for the card list first.",
         };
       }
-      const full = await WalletService.getCard({
-        ...cardsContext,
-        cardId: match.cardId,
-      });
-      if (!full) {
-        return {
-          status: "failed",
-          summary: "That card could not be decrypted on this device.",
-          reason: "card_decrypt_failed",
-        };
+      if (result.status === "unavailable") {
+        return { status: "failed", reason: "card_decrypt_failed", summary: "That card could not be decrypted on this device." };
       }
+      const full = result.card;
       const revealAnchorMessageId = messagesRef.current.findLast(
         (item) => item.id !== "agent-greeting",
       )?.id;
@@ -6928,7 +6952,7 @@ export function AgentChatWorkspace({
         summary: `Card "${full.summary.nickname || full.summary.brand}" ending ${full.summary.last4} was shown privately on this device.`,
       };
     },
-    [applicationOwnerId, getVaultOwnerToken, openInlineWalletAddWidget, vaultKey],
+    [applicationOwnerId, captureWalletChat, getVaultOwnerToken, openInlineWalletAddWidget, vaultKey],
   );
 
   useLocalOnboardingActionHandler(
@@ -7513,7 +7537,7 @@ export function AgentChatWorkspace({
       } catch {
         if (!isCurrent()) return;
         appendMessage({ id: `meeting-request-${Date.now()}`, role: "user", text, calendarMeeting: options.calendarMeeting, ...stampNow(), status: "done" });
-        appendMessage({ id: `meeting-access-${Date.now()}`, role: "assistant", text: "Meeting access changed or could not be verified. Open Calendar and check the meeting again.", ...stampNow(), status: "done", renderAsPlainAssistantMessage: true });
+        appendMessage({ id: `meeting-access-${Date.now()}`, role: "assistant", text: "Meeting access changed or could not be verified. Open Calendar and check the meeting again.", ...stampNow(), status: "error", renderAsPlainAssistantMessage: true });
         return;
       } finally {
         pkmAbortControllersRef.current.delete(controller);
@@ -7569,6 +7593,7 @@ export function AgentChatWorkspace({
     const assistantMessageId = `msg-${turnId}-assistant`;
     const executedToolCalls = new Set<string>();
     const nativeReviews: AgentChatToolEvent[] = [];
+    const renamedChats = new Map<string, string>();
     const reviewIsCurrent = () =>
       isWorkspaceMountedRef.current && chatSessionRef.current.isCurrent(chatEpoch) &&
       turnOwner?.userId === userId && isValidatedAuthSessionOwnerCurrent(turnOwner) &&
@@ -7592,7 +7617,7 @@ export function AgentChatWorkspace({
       isChatLoading?: boolean;
       isStreaming?: boolean;
       stoppableTurn?: boolean;
-      stop?: (() => Promise<void>) | null;
+      stop?: ActiveAgentTurnSession["stop"];
       abort?: ((reason?: string) => void) | null;
       nativeVisual?: ActiveAgentTurnSession["nativeVisual"];
     }) => {
@@ -7676,7 +7701,7 @@ export function AgentChatWorkspace({
       );
     };
 
-    const flushAssistantDelta = () => {
+    const flushAssistantDelta = (textSettled = false) => {
       assistantFlushFrame = null;
       if (!isTurnSessionActive()) {
         pendingAssistantDelta = "";
@@ -7687,9 +7712,10 @@ export function AgentChatWorkspace({
       }
       const delta = pendingAssistantDelta;
       pendingAssistantDelta = "";
-      if (!delta) return;
-      updateMessage(assistantMessageId, (message) => message.receiptRedacted ? message : ({
+      if (!delta && !textSettled) return;
+      updateMessage(assistantMessageId, (message) => message.receiptRedacted || (!delta && !message.text) ? message : ({
         ...message,
+        textSettled,
         text: message.ephemeral ? delta : `${message.text}${delta}`,
         status: "streaming",
         isThinkingStreaming: false,
@@ -7707,7 +7733,7 @@ export function AgentChatWorkspace({
         return;
       }
       if (assistantFlushFrame !== null) return;
-      assistantFlushFrame = window.requestAnimationFrame(flushAssistantDelta);
+      assistantFlushFrame = window.requestAnimationFrame(() => flushAssistantDelta());
     };
 
     const cancelAssistantFlush = () => {
@@ -7723,10 +7749,22 @@ export function AgentChatWorkspace({
       pendingThinkingDelta = "";
     };
 
+    // A replacement may retire only its own empty placeholder. Preserve any
+    // answer already delivered, including non-text and pending review surfaces.
+    let replacingReply = false;
+    const removeReplacedPlaceholder = () => {
+      applyTurnMessages((current) => current.filter((message) =>
+        message.id !== assistantMessageId || message.stopUnconfirmed ||
+        message.receiptRedacted || message.text.trim().length > 0 ||
+        message.structuredExperience || message.structuredExperiences?.length ||
+        nativeHasSurfaces || message.nativeSurfaces?.size,
+      ));
+    };
     const finishCanceledTurn = (reason: "stopped" | "detached" = "stopped") => {
       if (!isTurnSessionActive()) return;
       flushThinkingDelta(false);
       flushAssistantDelta();
+      if (replacingReply) removeReplacedPlaceholder();
       updateMessage(assistantMessageId, (message) => {
         const hasRenderedSurface = Boolean(
           message.structuredExperiences?.length ||
@@ -7825,12 +7863,12 @@ export function AgentChatWorkspace({
             activeTheme === "light" || activeTheme === "dark" || activeTheme === "system"
               ? activeTheme
               : "system";
-          setTheme(nextTheme);
+          commitThemeTransition(nextTheme, () => setTheme(nextTheme));
           toast.success(`Switched theme to ${nextTheme}.`, {
             duration: 6000,
             action: {
               label: "Undo",
-              onClick: () => setTheme(previousTheme),
+              onClick: () => commitThemeTransition(previousTheme, () => setTheme(previousTheme)),
             },
           });
           return {
@@ -7955,34 +7993,24 @@ export function AgentChatWorkspace({
         }
       }
 
-      if (toolEvent.actionId === "chat.switch_conversation") {
-        const targetId = String(
-          toolEvent.slots?.conversationId ?? toolEvent.slots?.conversation_id ?? "",
-        ).trim();
-        const isMain = Boolean(toolEvent.slots?.isMainChat);
-        if (isMain) {
-          handleSidebarSelectOneStream();
-        } else if (targetId) {
-          void handleSelectConversation(targetId);
-        }
-        return {
-          status: "succeeded",
-          actionId: toolEvent.actionId,
-          label: toolEvent.label,
-          routeBefore: pathname,
-          resultSummary: isMain ? "Switched to Main Chat." : "Switched conversation.",
-        };
-      }
-
-      if (toolEvent.actionId === "chat.start_new") {
-        handleSidebarCreateNewChat();
-        return {
-          status: "succeeded",
-          actionId: toolEvent.actionId,
-          label: toolEvent.label,
-          routeBefore: pathname,
-          resultSummary: "Started a fresh chat.",
-        };
+      if (toolEvent.actionId === "chat.switch_conversation" || toolEvent.actionId === "chat.start_new") {
+        const result = await openReviewedChat(chatNavigation(toolEvent.actionId, toolEvent.slots), {
+          ready: () => reviewIsCurrent() && !chatControlsRef.current.busy &&
+            !currentDraftRef.current.input && !currentDraftRef.current.attachment,
+          current: () => conversationIdRef.current,
+          newDraft: (title) => {
+            chatControlsRef.current.create();
+            draftTitleRef.current = title || null;
+          },
+          select: async (id) => {
+            await chatControlsRef.current.select(id);
+            if (conversationIdRef.current === id && workspaceOwnerIdRef.current === userId) {
+              isOneStreamDraftRef.current = id === pinnedOneConversationIdRef.current;
+              setIsOneStreamDraft(isOneStreamDraftRef.current);
+            }
+          },
+        });
+        return { ...result, actionId: toolEvent.actionId, label: toolEvent.label, routeBefore: pathname };
       }
 
       if (
@@ -7990,33 +8018,12 @@ export function AgentChatWorkspace({
         toolEvent.actionId === "chat.delete_conversation" ||
         toolEvent.actionId === "chat.clear_conversation"
       ) {
-        const isMain = toolEvent.actionId === "chat.clear_main";
-        const targetId = String(
-          toolEvent.slots?.conversationId ??
-            toolEvent.slots?.conversation_id ??
-            (isMain
-              ? (pinnedOneConversationIdRef.current ??
-                  pendingMainChatIdRef.current ??
-                  conversationIdRef.current ??
-                  "")
-              : (conversationIdRef.current ?? "")),
-        ).trim();
-        if (!targetId) {
-          return {
-            status: "noop",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary: "There is no active chat to clear right now.",
-          };
-        }
-        await handleDeleteConversation(targetId);
         return {
-          status: "succeeded",
+          status: "blocked",
           actionId: toolEvent.actionId,
           label: toolEvent.label,
           routeBefore: pathname,
-          resultSummary: isMain ? "Cleared Main Chat." : "Removed conversation.",
+          resultSummary: "Use Chat History to review and confirm changes to saved chats.",
         };
       }
 
@@ -8402,82 +8409,6 @@ export function AgentChatWorkspace({
         }
       }
 
-      if (toolEvent.actionId === "goals.save_direct") {
-        const title = String(toolEvent.slots?.title ?? "").trim();
-        const outcome = String(toolEvent.slots?.outcome ?? "").trim();
-        const categoryRaw = String(toolEvent.slots?.category ?? "").trim();
-        const targetDateRaw = String(toolEvent.slots?.targetDate ?? "").trim();
-        const rawSteps = Array.isArray(toolEvent.slots?.steps)
-          ? toolEvent.slots.steps.map((s) => String(s ?? "").trim()).filter(Boolean)
-          : [];
-        if (!title || !vaultKey || !vaultOwnerToken) {
-          return {
-            status: "failed",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary: "Unlock One to save that private goal.",
-          };
-        }
-        try {
-          const { GoalsPkmService } = await import(
-            "@/lib/services/goals-pkm-service"
-          );
-          const created = await GoalsPkmService.create(
-            {
-              title,
-              outcome: outcome || title,
-              category: categoryRaw ? (categoryRaw as never) : undefined,
-              targetDate: targetDateRaw || undefined,
-              steps: rawSteps,
-            },
-            {
-              userId,
-              vaultKey,
-              vaultOwnerToken,
-              confirmedByUser: true,
-            },
-          );
-          toast.success(`Saved goal: ${title}`, {
-            action: {
-              label: "Undo",
-              onClick: () => {
-                void GoalsPkmService.setStatus({
-                  userId,
-                  vaultKey,
-                  vaultOwnerToken,
-                  confirmedByUser: true,
-                  goalId: created.goalId,
-                  expectedRevision: 1,
-                  status: "deleted",
-                }).then(() => {
-                  toast.success(`Undid saving "${title}".`);
-                });
-              },
-            },
-          });
-          return {
-            status: "succeeded",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary: `Saved private goal "${title}" with instant Undo available.`,
-          };
-        } catch (error) {
-          const reason =
-            error instanceof Error && error.message
-              ? error.message
-              : "Could not save that goal right now.";
-          return {
-            status: "failed",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary: reason,
-          };
-        }
-      }
-
       // Wallet actions execute entirely on this device: the browser decrypts
       // under the vault key and renders secure widgets. Only metadata (and
       // never PAN/CVV/PIN) flows back to the model through resultSummary.
@@ -8713,6 +8644,8 @@ export function AgentChatWorkspace({
       isOneStreamDraftRef.current &&
       !pinnedOneConversationIdRef.current;
     const turnConversationId = existingConversationId || crypto.randomUUID();
+    const draftTitle = !existingConversationId && !turnStartedInOneStreamDraft ? draftTitleRef.current : null;
+    draftTitleRef.current = null;
     const isMainChatTurn = Boolean(
       turnStartedInOneStreamDraft ||
         (pinnedOneConversationIdRef.current &&
@@ -8731,6 +8664,7 @@ export function AgentChatWorkspace({
         return [
           {
             id: turnConversationId,
+            is_main_chat: true,
             title: "One",
             status: "active",
             message_count: 1,
@@ -8792,9 +8726,8 @@ export function AgentChatWorkspace({
       if (streamAbortController.signal.aborted || !applicationOwnerId || !isCanonicalChatRoute || isPuppySurface ||
         !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
       if ("instruction" in proposal || "operation" in proposal) {
-        if (!areScheduledTasksAvailable() || resolveDiagnosticEnvironment() !== "development") return;
         hasPodScheduleReview = true;
-      }
+      } else if (!areScheduledTasksAvailable()) return;
       setScheduleReview({ proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
     };
     const receiveLocationProposal = (proposal: NonNullable<AgentMessage["locationChatProposal"]>) => {
@@ -8856,6 +8789,7 @@ export function AgentChatWorkspace({
             session.messages,
             finalConversationId,
           ),
+          isMainChat: isMainChatTurn ? true : undefined,
           title: isMainChatTurn
             ? "One"
             : userMessages[0]?.text?.trim().slice(0, 64) || undefined,
@@ -8881,6 +8815,7 @@ export function AgentChatWorkspace({
           return [
             {
               id: finalConversationId,
+              is_main_chat: true,
               title: "One",
               status: "active",
               message_count: 2,
@@ -8891,14 +8826,6 @@ export function AgentChatWorkspace({
             ...current,
           ];
         });
-        if (turnStartedInOneStreamDraft && token) {
-          void renameAgentChatConversation({
-            conversationId: finalConversationId,
-            title: "One",
-            vaultOwnerToken: token,
-            vaultKey: vaultKey ?? "",
-          }).catch(() => undefined);
-        }
       }
       if (
         notifyIfUnmounted &&
@@ -8913,8 +8840,9 @@ export function AgentChatWorkspace({
         settleWatchedAgentTurn(userId, finalConversationId, true);
       }
     };
-    const stopPreparing = async () => {
+    const stopPreparing = async (intent?: "replace") => {
       if (streamAbortControllerRef.current !== streamAbortController || streamAbortController.signal.aborted) return;
+      replacingReply = intent === "replace";
       streamAbortController.abort();
       finishCanceledTurn();
       patchTurnSessionState({ stoppableTurn: false, stop: null });
@@ -9101,7 +9029,7 @@ export function AgentChatWorkspace({
       // Disable Stop immediately. Only the server receipt can confirm a live
       // turn stopped. The queue also owns the IDs returned by that receipt.
       const requestStop = async () => {
-        const liveQueue = turnQueue?.liveConversationId ? turnQueue : null;
+        const liveQueue = turnQueue?.hasActiveTurn ? turnQueue : null;
         turnQueue?.stopAccepting();
         if (isTurnSessionActive()) {
           if (isWorkspaceMountedRef.current) slowNotice.finish("stopped");
@@ -9125,6 +9053,7 @@ export function AgentChatWorkspace({
           if (isWorkspaceMountedRef.current && outcome?.waiting.length) {
             setQueuedPlacement(outcome.waiting, "waiting");
           }
+          if (replacingReply && (!liveQueue || outcome?.stopped)) removeReplacedPlaceholder();
           updateMessage(assistantMessageId, (message) => {
             const settled = {
               ...message,
@@ -9140,22 +9069,23 @@ export function AgentChatWorkspace({
                 stopUnconfirmed: true,
               };
             }
-            return { ...settled, text: message.text || TURN_STOPPED_TEXT, status: "done" };
+            return { ...settled, text: message.text || (replacingReply ? "" : TURN_STOPPED_TEXT), status: "done" };
           });
           patchTurnSessionState({ isChatLoading: false, isStreaming: false, abort: null });
         }
-        // Let an acknowledged run drain its terminal event. Closing our reader
-        // must never submit a second conversation-scoped Stop.
+        // A replacement can release its local reader as soon as Stop is
+        // confirmed. Keep a plain Stop attached for its final receipt.
         const closeReader = () => {
           if (!streamAbortController.signal.aborted) {
             streamAbortController.abort(liveQueue ? AGENT_TURN_STOP_SENT_REASON : undefined);
           }
         };
-        if (outcome?.stopped) window.setTimeout(closeReader, 1500);
+        if (outcome?.stopped && !replacingReply) window.setTimeout(closeReader, 1500);
         else closeReader();
       };
-      const stopThisTurn = async () => {
+      const stopThisTurn = async (intent?: "replace") => {
         if (turnStopped || streamAbortController.signal.aborted || !isTurnSessionActive()) return;
+        replacingReply = intent === "replace";
         turnStopped = true;
         stopSettlement = requestStop();
         await stopSettlement;
@@ -9258,6 +9188,7 @@ export function AgentChatWorkspace({
             updateMessage(assistantMessageId, (message) => ({
               ...message,
               text: outputText,
+              textSettled: !output.partialText,
               ...(output.surfaces.size > 0
                 ? { nativeSurfaces: new Map(output.surfaces) }
                 : {}),
@@ -9405,6 +9336,13 @@ export function AgentChatWorkspace({
               }
               upsertTurnStreamEvent(agentToolEventToVisibleStreamEvent("waiting", toolEvent));
             }
+            // Rename is a server receipt, never a second write. Read the
+            // authoritative history once when the turn finishes.
+            if (toolEvent.actionId === "chat.rename_conversation") {
+              const receipt = chatRenameReceipt(toolEvent.slots);
+              if (receipt) renamedChats.set(receipt.id, receipt.title);
+              return;
+            }
             // Chat-first boundary: navigation directives (route.*, path === "route",
             // connected_system.crm.*) never silently push the user out of Chat.
             // Stage them behind the inline tap-to-open card; only inline, non-navigating
@@ -9452,6 +9390,9 @@ export function AgentChatWorkspace({
                       : toolEvent.message,
                   }
                 : toolEvent,
+              toolEvent.actionId && chatNavigation(toolEvent.actionId, toolEvent.slots)
+                ? nativeActionReview(toolEvent.actionId, toolEvent.slots) ?? undefined
+                : undefined,
             );
           },
           onPendingConsentRequests: (requestIds) => {
@@ -9463,13 +9404,14 @@ export function AgentChatWorkspace({
           onGoalPlanProposal: (proposal) => {
             if (streamAbortController.signal.aborted || !applicationOwnerId || !isCanonicalChatRoute || isPuppySurface ||
               !isVaultSessionEpochCurrent(vaultSessionEpoch) || workspaceOwnerIdRef.current !== applicationOwnerId) return;
-            const conversational = areGoalsAvailable() && resolveDiagnosticEnvironment() === "development";
-            if ("workspace" in proposal && !conversational) return;
-            if (admittedGoal) return;
-            if (conversational) admittedGoal = proposal;
+            if (admittedGoal || turnStopped || !isTurnSessionActive()) return;
+            admittedGoal = proposal;
+            // A live save request settles exactly once after the stream completes.
+            // Rendering a card, restoring history or replaying a partial never writes.
+            if ("directDraftId" in proposal) return;
             setGoalPlanReview(current => current?.assistantId === assistantMessageId ? current :
               { proposal, assistantId: assistantMessageId, ownerId: applicationOwnerId, epoch: vaultSessionEpoch });
-            if (conversational && !("workspace" in proposal)) {
+            if (!("workspace" in proposal)) {
               updateMessage(assistantMessageId, message => ({
                 ...message,
                 planningActivity: { ownerId: applicationOwnerId, epoch: vaultSessionEpoch, outcomes: [], goalDraft: proposal },
@@ -9603,6 +9545,11 @@ export function AgentChatWorkspace({
           onToken: (delta) => {
             if (streamAbortController.signal.aborted || turnStopped) return;
             queueAssistantDelta(delta);
+          },
+          onTextEnd: () => {
+            if (streamAbortController.signal.aborted || turnStopped || !isTurnSessionActive()) return;
+            if (assistantFlushFrame !== null) window.cancelAnimationFrame(assistantFlushFrame);
+            flushAssistantDelta(true);
           },
           onSources: (sources) => {
             if (streamAbortController.signal.aborted) return;
@@ -9837,19 +9784,75 @@ export function AgentChatWorkspace({
       if (streamResult.conversationId) {
         updateTurnConversationId(streamResult.conversationId);
       }
+      let goalReceipt: string | undefined;
+      if (admittedGoal && "directDraftId" in admittedGoal && admittedGoal.directDraftId) {
+        const { directDraftId: draftId, ...plan } = admittedGoal;
+        const current = () => reviewIsCurrent() && isTurnSessionActive() &&
+          !turnStopped && !streamAbortController.signal.aborted;
+        goalReceipt = "I couldn’t confirm this goal was saved. Check your saved goals before retrying.";
+        if (current() && planningCredentials?.userId === userId && options.source === "typed" &&
+            !options.connectorContinuation && !attachments.length && !mediaAttachments.length &&
+            userMessages.length === 1 && !nativeReviews.length && !hasPodScheduleReview) {
+          try {
+            const { GoalsPkmService } = await import("@/lib/services/goals-pkm-service");
+            const saved = await GoalsPkmService.saveChatGoal(plan, {
+              ...planningCredentials, confirmedByUser: true, draftId, isCurrent: current,
+            });
+            if (!current()) return;
+            goalReceipt = `Saved “${saved.title}”${saved.targetDate ? ` for ${saved.targetDate}` : ""}. ` +
+              (plan.steps?.length ? `0 of ${plan.steps.length} steps complete. Next, ${plan.steps[0]}` : "Would you like to add steps?");
+            recordPlanningOutcome({ assistantId: assistantMessageId, ownerId: userId, epoch: vaultSessionEpoch },
+              { kind: "goal", state: "saved", goalId: saved.id, confirmedInText: true });
+            toast.success("Private goal saved", {
+              action: { label: "Undo", onClick: () => {
+                if (!reviewIsCurrent()) return;
+                void GoalsPkmService.undoChatGoal({
+                  ...planningCredentials, confirmedByUser: true, draftId, isCurrent: reviewIsCurrent,
+                }).then(() => {
+                  if (!reviewIsCurrent()) return;
+                  setGoalPlanReview(review => review?.receiptGoalId === saved.id ? null : review);
+                  setMessages(rows => rows.map(row => row.id === assistantMessageId ?
+                    { ...row, text: "Goal save undone.", planningActivity: undefined } : row));
+                  toast.success("Goal save undone.");
+                }).catch(() => {
+                  if (reviewIsCurrent()) toast.error("Couldn’t verify Undo. Check your saved goals.");
+                });
+              } },
+            });
+          } catch {
+            // The save might have reached the vault. Do not create another draft.
+          }
+          if (!isTurnSessionActive() || streamAbortController.signal.aborted || turnStopped) return;
+        }
+      }
       updateMessage(assistantMessageId, (message) => {
         if (message.status === "error") return message;
         return {
           ...message,
-          text: settledChatText(message, admittedGoal, hasPodScheduleReview, nativeHasSurfaces),
+          text: goalReceipt ?? settledChatText(message, admittedGoal, hasPodScheduleReview, nativeHasSurfaces),
           status: "done",
         };
       });
       // Ongoing turns in the canonical Main chat already updated local state and
       // cache; skip hammering the single-worker pod with a forced conversation
       // list reload on every turn.
-      if (!isMainChatTurn || turnStartedInOneStreamDraft) {
-        void loadConversationList(true).catch(() => undefined);
+      if (draftTitle && preferredNameTurnCompleted && finalConversationId === turnConversationId &&
+          reviewIsCurrent() && !renamedChats.has(finalConversationId)) {
+        // A new draft has no durable id until the first successful turn.
+        // The existing rename path owns the subsequent history refresh.
+        void handleRenameConversation(finalConversationId, draftTitle).catch(() => undefined);
+      } else if (renamedChats.size || !isMainChatTurn || turnStartedInOneStreamDraft) {
+        const reportUnverified = () => {
+          if (renamedChats.size && reviewIsCurrent()) toast.error("Could not verify the new title in Chat History.");
+        };
+        void loadConversationList(true).then(rows => {
+          for (const [id, title] of renamedChats) {
+            if (!rows.some(row => row.id === id && row.title === title)) {
+              reportUnverified();
+              break;
+            }
+          }
+        }).catch(reportUnverified);
       }
       setActiveToolCalls([]);
       patchTurnSessionState({
@@ -10100,14 +10103,15 @@ export function AgentChatWorkspace({
 
     let pendingAssistantDelta = "";
     let assistantFlushFrame: number | null = null;
-    const flushAssistantDelta = () => {
+    const flushAssistantDelta = (textSettled = false) => {
       assistantFlushFrame = null;
       if (!chatSessionRef.current.isCurrent(chatEpoch)) { pendingAssistantDelta = ""; return; }
       const delta = pendingAssistantDelta;
       pendingAssistantDelta = "";
-      if (!delta) return;
-      updateMessage(assistantMessageId, (message) => message.receiptRedacted ? message : ({
+      if (!delta && !textSettled) return;
+      updateMessage(assistantMessageId, (message) => message.receiptRedacted || (!delta && !message.text) ? message : ({
         ...message,
+        textSettled,
         text: `${message.text}${delta}`,
         status: "streaming",
       }));
@@ -10116,7 +10120,7 @@ export function AgentChatWorkspace({
       markResponseOutput(delta);
       pendingAssistantDelta += delta;
       if (assistantFlushFrame !== null) return;
-      assistantFlushFrame = window.requestAnimationFrame(flushAssistantDelta);
+      assistantFlushFrame = window.requestAnimationFrame(() => flushAssistantDelta());
     };
     const cancelAssistantFlush = () => {
       if (assistantFlushFrame !== null) {
@@ -10212,6 +10216,11 @@ export function AgentChatWorkspace({
           onToken: (delta) => {
             if (streamAbortController.signal.aborted) return;
             queueAssistantDelta(delta);
+          },
+          onTextEnd: () => {
+            if (streamAbortController.signal.aborted) return;
+            if (assistantFlushFrame !== null) window.cancelAnimationFrame(assistantFlushFrame);
+            flushAssistantDelta(true);
           },
           onSources: (sources) => {
             if (streamAbortController.signal.aborted) return;
@@ -10375,14 +10384,15 @@ export function AgentChatWorkspace({
     // smoothly as the full agent tier (one commit per frame, not per token).
     let pendingAssistantDelta = "";
     let assistantFlushFrame: number | null = null;
-    const flushAssistantDelta = () => {
+    const flushAssistantDelta = (textSettled = false) => {
       assistantFlushFrame = null;
       if (!chatSessionRef.current.isCurrent(chatEpoch)) { pendingAssistantDelta = ""; return; }
       const delta = pendingAssistantDelta;
       pendingAssistantDelta = "";
-      if (!delta) return;
+      if (!delta && !textSettled) return;
       updateIntroMessage(assistantMessageId, (message) => ({
         ...message,
+        textSettled,
         text: `${message.text}${delta}`,
         status: "streaming",
       }));
@@ -10391,7 +10401,7 @@ export function AgentChatWorkspace({
       markResponseOutput(delta);
       pendingAssistantDelta += delta;
       if (assistantFlushFrame !== null) return;
-      assistantFlushFrame = window.requestAnimationFrame(flushAssistantDelta);
+      assistantFlushFrame = window.requestAnimationFrame(() => flushAssistantDelta());
     };
     const cancelAssistantFlush = () => {
       if (assistantFlushFrame !== null) {
@@ -10511,6 +10521,11 @@ export function AgentChatWorkspace({
             if (streamAbortController.signal.aborted) return;
             assistantHasToken = true;
             queueAssistantDelta(delta);
+          },
+          onTextEnd: () => {
+            if (streamAbortController.signal.aborted) return;
+            if (assistantFlushFrame !== null) window.cancelAnimationFrame(assistantFlushFrame);
+            flushAssistantDelta(true);
           },
           onToolWaiting: stageIntroNavigation,
           onComplete: () => {
@@ -11024,11 +11039,9 @@ export function AgentChatWorkspace({
     !voiceActive,
   );
 
-  /**
-   * Stop One at its next step and immediately club any waiting queued updates
-   * plus the current composer draft into one updated turn in chronological order.
-   */
-  const sendImmediately = async (nativeText?: string) => {
+  // Admit the replacement before stopping. Existing queued messages retain
+  // their own receipts and FIFO order.
+  const sendImmediately = async (nativeText?: string, trustedComposer = false) => {
     if (sendingImmediatelyRef.current || !canInterruptAndSend) return;
     const stop = stopActiveTurnRef.current;
     if (!stop) return;
@@ -11041,7 +11054,7 @@ export function AgentChatWorkspace({
     const editorText = nativeText ?? input;
     const draftText = attachment?.isExpanded ? "" : editorText;
     const attachmentText = attachment?.isExpanded ? editorText : attachment?.text ?? "";
-    const hasDraft = Boolean(draftText.trim() || attachmentText.trim());
+    const hasDraft = Boolean(draftText.trim() || attachmentText.trim() || readyMediaAttachments.length);
     const hasPendingEdit = Boolean(editingQueuedPromptId && editingQueuedPromptText.trim());
     const hasQueued = operationQueueRef.current.snapshot().some((item) => Boolean(item.prompt));
     if (!hasDraft && !hasPendingEdit && !hasQueued) return;
@@ -11063,6 +11076,7 @@ export function AgentChatWorkspace({
       if (hasDraft) {
         let draftAccepted = false;
         await submitComposerText(nativeText, {
+          trustedComposer,
           awaitGuard: true,
           offerToLiveTurn: false,
           onSettled: (accepted) => {
@@ -11078,9 +11092,10 @@ export function AgentChatWorkspace({
       queue?.stopAccepting();
       await queuedOfferChainRef.current;
       if (!currentReply()) { release(); return; }
-      await stop();
+      await stop("replace");
     } catch {
       release();
+      if (currentChat()) toast.error("Couldn’t send immediately. Check the queue before resending.");
     }
   };
 
@@ -11798,6 +11813,7 @@ export function AgentChatWorkspace({
     directLocationComposer,
     locationShareSubmission,
     offerToLiveTurn,
+    isSuggestionCurrent,
     onRefused,
   }: {
     typedText: string;
@@ -11808,12 +11824,13 @@ export function AgentChatWorkspace({
     directLocationComposer?: boolean;
     locationShareSubmission?: symbol;
     offerToLiveTurn?: boolean;
+    isSuggestionCurrent?: () => boolean;
     onRefused?: () => void;
   }) => {
     const chatEpoch = chatSessionRef.current.value;
     const kept = await keepSecretsFromTurn([typedText, ...attachments.map((item) => item.text)]);
     if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
-    if (!kept) {
+    if (!kept || isSuggestionCurrent?.() === false) {
       onRefused?.();
       return false;
     }
@@ -11906,9 +11923,15 @@ export function AgentChatWorkspace({
     return true;
   };
 
+  const queueWhileReplying = appSettings?.queueWhileReplying === true;
+  const sendComposer = (nativeText: string | undefined, trustedComposer: boolean) =>
+    canInterruptAndSend && !queueWhileReplying
+      ? sendImmediately(nativeText, trustedComposer)
+      : submitComposerText(nativeText, { trustedComposer });
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    await submitComposerText(undefined, { trustedComposer: event.nativeEvent.isTrusted });
+    await sendComposer(undefined, event.nativeEvent.isTrusted);
   };
 
   const captureComposerPaste = (pasted: string, selectionStart: number, selectionEnd: number) => {
@@ -11990,10 +12013,7 @@ export function AgentChatWorkspace({
     void handoffPromptSubmitRef.current?.(prompt, meeting, timeZoneOverride);
   }, [queuedHandoffPrompt, setQueuedHandoffPrompt]);
 
-  // Agent Chat never owns audio. Its microphone affordance delegates to the
-  // persistent Agent Bar, which is the sole owner of command capture, while
-  // mirroring Agent Bar's exact unavailability message and Hosting shortcut
-  // when live/command voice is unavailable on the current hosting tier.
+  // The persistent Agent Bar owns audio. Chat only displays readiness and opens Profile.
   const startConversationalVoice = requestAgentConversation;
   const openVoiceHostingPanel = useCallback(() => {
     if (typeof window === "undefined") return;
@@ -12005,31 +12025,13 @@ export function AgentChatWorkspace({
     );
   }, []);
 
-  const [voiceUnavailableNotice, setVoiceUnavailableNotice] = useState<string | null>(null);
-  useEffect(() => {
-    if (!voiceUnavailableLabel && voiceUnavailableNotice) {
-      setVoiceUnavailableNotice(null);
-    }
-  }, [voiceUnavailableLabel, voiceUnavailableNotice]);
-  useEffect(() => {
-    if (!voiceUnavailableNotice) return;
-    const timer = window.setTimeout(() => setVoiceUnavailableNotice(null), 6_000);
-    return () => window.clearTimeout(timer);
-  }, [voiceUnavailableNotice]);
-
   const handleComposerVoiceAction = useCallback(() => {
     if (voiceUnavailableLabel) {
-      setVoiceUnavailableNotice(voiceUnavailableLabel);
       toast.info(voiceUnavailableLabel);
       return;
     }
-    const result = startConversationalVoice();
-    if (result === "queued" && !liveVoiceEnabled && !voiceCommandsEnabled) {
-      const fallbackLabel = "Live voice unavailable. Type or check Hosting";
-      setVoiceUnavailableNotice(fallbackLabel);
-      toast.info(fallbackLabel);
-    }
-  }, [liveVoiceEnabled, startConversationalVoice, voiceCommandsEnabled, voiceUnavailableLabel]);
+    startConversationalVoice();
+  }, [startConversationalVoice, voiceUnavailableLabel]);
 
   // The single agent bar always works. Before the vault is unlocked it runs the
   // informational tier (help + navigation), so the access banner is a soft,
@@ -12173,23 +12175,21 @@ export function AgentChatWorkspace({
     () => (latestVisibleMessage ? chatStructuredExperienceItems(latestVisibleMessage) : []),
     [latestVisibleMessage],
   );
-  const conversationalGoals = resolveDiagnosticEnvironment() === "development";
-  const goalsInChat = areGoalsAvailable() && isCanonicalChatRoute && !isPuppySurface;
+  const goalsInChat = isCanonicalChatRoute && !isPuppySurface;
   const visibleGoalTurn = (message: AgentMessage) => message.role === "assistant" &&
     !message.receiptRedacted && !message.consentAccessEnded &&
-    (!conversationalGoals || (message.status === "done" && !message.restoredFromHistory && !redactedAnswerIds.has(message.id)));
+    message.status === "done" && !message.restoredFromHistory && !redactedAnswerIds.has(message.id);
   const showGoalReview = goalsInChat && goalPlanReview && planningCredentials &&
-    (conversationalGoals || (!("workspace" in goalPlanReview.proposal) && !goalPlanReview.proposal.clarification)) &&
     goalPlanReview.ownerId === planningCredentials.userId && goalPlanReview.epoch === vaultSessionEpoch &&
-    (conversationalGoals ? visibleMessages : messages).some(message =>
+    visibleMessages.some(message =>
       message.id === goalPlanReview.assistantId && visibleGoalTurn(message));
-  const activeGoalDraft = showGoalReview && (!conversationalGoals || latestVisibleMessage?.id === goalPlanReview.assistantId);
-  const showScheduleReview = areScheduledTasksAvailable() && scheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
+  const activeGoalDraft = showGoalReview && latestVisibleMessage?.id === goalPlanReview.assistantId;
+  const showScheduleReview = scheduleReview && planningCredentials && isCanonicalChatRoute && !isPuppySurface &&
     scheduleReview.ownerId === planningCredentials.userId && scheduleReview.epoch === vaultSessionEpoch &&
     messages.some(message => message.role === "assistant" && message.id === scheduleReview.assistantId &&
       !message.receiptRedacted && !message.consentAccessEnded) &&
     (!("instruction" in scheduleReview.proposal || "operation" in scheduleReview.proposal) ||
-      (conversationalGoals && latestVisibleMessage?.id === scheduleReview.assistantId &&
+      (latestVisibleMessage?.id === scheduleReview.assistantId &&
         latestVisibleMessage.status === "done" && !latestVisibleMessage.restoredFromHistory &&
         !redactedAnswerIds.has(latestVisibleMessage.id)));
   const activeLocationProposal = locationChatReviewEnabled
@@ -12339,7 +12339,14 @@ export function AgentChatWorkspace({
   );
   const latestResponseScope = useRef(responseScope);
   latestResponseScope.current = responseScope;
+  // The ref fences two taps in the same frame. State also disables the rendered
+  // controls while the secret guard runs, even when the composer was empty.
   const submittingResponseScope = useRef<typeof responseScope | null>(null);
+  const [pendingSuggestionScope, setPendingSuggestionScope] = useState<typeof responseScope | null>(null);
+  const suggestionBlocked = recoveryInspectionPending || isVoiceConnecting || voiceActive || responseActionBusy;
+  const latestSuggestionBlocked = useRef(suggestionBlocked);
+  latestSuggestionBlocked.current = suggestionBlocked;
+  const suggestionsDisabled = suggestionBlocked || pendingSuggestionScope === responseScope;
   const renderChatOnboarding = (slot: Parameters<typeof ChatOnboardingTurns>[0]["slot"]) => (
     <ChatOnboardingTurns
       controller={{
@@ -12359,7 +12366,7 @@ export function AgentChatWorkspace({
       onCompletionShown={revealOnboardingStarters}
       completion={responseControls === "starters" && !voiceActive && !isPuppySurface && hasChatAccess && isVaultUnlocked ? (
         <AgentPromptSuggestions prompts={welcomePrompts}
-          disabled={recoveryInspectionPending || isVoiceConnecting || responseActionBusy}
+          disabled={suggestionsDisabled}
           onPromptSelect={handleWelcomePromptSelect} />
       ) : undefined}
       gmailConnected={Boolean(onboardingGmail.status?.connected &&
@@ -12583,19 +12590,12 @@ export function AgentChatWorkspace({
         </AlertDialog>
       </div>
     ) : null;
-  const latestAssistantResponse =
-    [...visibleMessages]
-      .reverse()
-      .find(
-        (message) =>
-          message.role === "assistant" &&
-          !message.ephemeral &&
-          message.status !== "streaming" &&
-          message.text.trim().length > 0,
-      );
+  const latestTurnMessage = visibleMessages.findLast((message) => !message.ephemeral);
   const latestRetryableAssistantId =
-    latestAssistantResponse?.stopUnconfirmed ? null : latestAssistantResponse?.id ?? null;
-  const latestTranscriptMessageId = visibleMessages.findLast((message) => !message.ephemeral)?.id;
+    latestTurnMessage?.role === "assistant" && !latestTurnMessage.stopUnconfirmed &&
+    latestTurnMessage.status !== "streaming" && latestTurnMessage.text.trim()
+      ? latestTurnMessage.id : null;
+  const latestTranscriptMessageId = latestTurnMessage?.id;
   const latestFinanceMessageIdRef = useRef(latestTranscriptMessageId);
   latestFinanceMessageIdRef.current = latestTranscriptMessageId;
   const retryPresentationRef = useRef({
@@ -12809,9 +12809,11 @@ export function AgentChatWorkspace({
     }
   }, [applicationOwnerId, hasChatAccess]);
   const submitSuggestedPrompt = (prompt: string) => {
-    if (latestResponseScope.current !== responseScope || submittingResponseScope.current === responseScope ||
-      !prompt.trim() || recoveryInspectionPending || isVoiceConnecting || voiceActive || responseActionBusy) return;
+    const current = () => latestResponseScope.current === responseScope && isVaultSessionEpochCurrent(vaultSessionEpoch);
+    if (!current() || !prompt.trim() || suggestionsDisabled || latestSuggestionBlocked.current ||
+        submittingResponseScope.current === responseScope) return;
     submittingResponseScope.current = responseScope;
+    setPendingSuggestionScope(responseScope);
     transcriptUserScrollRef.current = false;
     transcriptStuckToEndRef.current = true;
     submittedBaselineMessageIdRef.current = messages[messages.length - 1]?.id ?? null;
@@ -12822,17 +12824,23 @@ export function AgentChatWorkspace({
     generatedDriveSearchDraftRef.current = false;
     setLongPromptAttachment(null);
     setComposerExpanded(false);
+    const restorePrompt = () => {
+      if (current()) setInput(draft => draft || prompt);
+    };
     void enqueueGuardedTurn({
       typedText: prompt,
       attachments: [],
       fromPaste: false,
-      onRefused: () => {
-        setInput((current) => current || prompt);
-      },
-    }).then((accepted) => {
-      if (!accepted && submittingResponseScope.current === responseScope) submittingResponseScope.current = null;
-    }, () => {
-      if (submittingResponseScope.current === responseScope) submittingResponseScope.current = null;
+      isSuggestionCurrent: () => current() && !latestSuggestionBlocked.current,
+      onRefused: restorePrompt,
+    }).catch(() => {
+      if (!current()) return;
+      restorePrompt();
+      toast.error("Couldn’t send that suggestion. Try again.");
+    }).finally(() => {
+      if (submittingResponseScope.current !== responseScope) return;
+      submittingResponseScope.current = null;
+      setPendingSuggestionScope(null);
     });
   };
   const submitSuggestedPromptRef = useRef(submitSuggestedPrompt);
@@ -12933,7 +12941,7 @@ export function AgentChatWorkspace({
       prompts={responseControls === "starters"
         ? briefPrompt && !welcomePrompts.includes(briefPrompt) ? [...welcomePrompts, briefPrompt] : welcomePrompts
         : []}
-      disabled={recoveryInspectionPending || isVoiceConnecting || responseActionBusy}
+      disabled={suggestionsDisabled}
       onPromptSelect={handleWelcomePromptSelect}
     />
   );
@@ -13055,8 +13063,13 @@ export function AgentChatWorkspace({
                 updateMessage(mirrorMessageId, (message) => ({
                   ...message,
                   text: nextText,
+                  textSettled: false,
                   status: "streaming",
                 }));
+              },
+              onTextEnd: () => {
+                if (!isStillMirroring()) return;
+                updateMessage(mirrorMessageId, message => ({ ...message, textSettled: true }));
               },
               onNativeOutput: (output) => {
                 if (!isStillMirroring()) return;
@@ -13069,6 +13082,7 @@ export function AgentChatWorkspace({
                 updateMessage(mirrorMessageId, (message) => ({
                   ...message,
                   text: outputText,
+                  textSettled: !output.partialText,
                 }));
               },
               onLocationProposal: (proposal) => {
@@ -13780,7 +13794,7 @@ export function AgentChatWorkspace({
       editable: !recoveryInspectionPending && !isVoiceConnecting && !isHistoryDrawerOpen,
       attachEnabled: !(recoveryInspectionPending || isVoiceConnecting || voiceActive),
       sendEnabled: canSend,
-      sendNowEnabled: canInterruptAndSend && canSend && !sendingImmediately,
+      sendNowEnabled: queueWhileReplying && canInterruptAndSend && canSend && !sendingImmediately,
       micEnabled: canToggleVoice && !voiceActive,
       cancelEnabled: Boolean(stoppableTurn && (isStreaming || isChatLoading) && !canSend),
       recording: false, recordingReady: false, supportsHold: false, muted: false,
@@ -13834,8 +13848,8 @@ export function AgentChatWorkspace({
         }));
         return undefined;
       }
-      if (event.action === "send" && !recoveryInspectionPending && !isVoiceConnecting && !voiceActive) return submitComposerText(event.text, { trustedComposer: true });
-      else if (event.action === "send-now") return sendImmediately(event.text);
+      if (event.action === "send" && !recoveryInspectionPending && !isVoiceConnecting && !voiceActive) return sendComposer(event.text, true);
+      else if (event.action === "send-now") return sendImmediately(event.text, true);
       else if (event.action === "mic" && canToggleVoice) void handleComposerVoiceAction();
       else if (event.action === "cancel" && stoppableTurn) void (stopActiveTurnRef.current ?? peekActiveAgentTurnSession<AgentMessage>(isVaultUnlocked ? applicationOwnerId : null, vaultSessionEpoch)?.stop)?.();
       else if (event.action === "attachment-edit" && event.attachmentId === "paste" && longPromptAttachment) {
@@ -13911,8 +13925,8 @@ export function AgentChatWorkspace({
         </ShellActionSurface>
       ) : null}
       {composerShowsStop ? (
-        // While One works, an empty composer offers Stop in Send's place; any
-        // text offers both Queue (Send) and Send now (interrupt + club together).
+        // While One works, an empty composer offers Stop in Send's place.
+        // A draft uses the saved send behavior. Queue users can override it once.
         <ShellActionSurface
           variant="accent"
           type="button"
@@ -13930,7 +13944,7 @@ export function AgentChatWorkspace({
         </ShellActionSurface>
       ) : !compactRootComposer || composerHasDraft || !agentVoiceEnabled ? (
         <>
-          {canInterruptAndSend && canSend ? (
+          {queueWhileReplying && canInterruptAndSend && canSend ? (
             <button
               type="button"
               data-testid="agent-chat-send-immediately"
@@ -13939,11 +13953,11 @@ export function AgentChatWorkspace({
               aria-label="Send immediately"
               title={
                 queuedPrompts.length > 0
-                  ? `Stop current reply and send ${queuedPrompts.length + 1} messages together (⌘Enter)`
+                  ? `Stop current reply and send waiting messages in order (⌘Enter)`
                   : "Stop current reply and send immediately (⌘Enter)"
               }
-              onClick={() => {
-                void sendImmediately();
+              onClick={(event) => {
+                void sendImmediately(undefined, event.nativeEvent.isTrusted);
                 if (Capacitor.isNativePlatform()) composerTextareaRef.current?.blur();
               }}
               className="relative inline-flex h-8 shrink-0 items-center gap-1 overflow-hidden rounded-full bg-[color:var(--app-accent)]/12 px-2.5 text-[12px] font-semibold leading-4 text-[color:var(--app-accent)] transition-colors hover:bg-[color:var(--app-accent)]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/40 disabled:opacity-50"
@@ -13962,14 +13976,14 @@ export function AgentChatWorkspace({
             className="disabled:bg-black/[0.06] disabled:text-[rgba(0,0,0,0.36)] dark:disabled:bg-white/[0.08] dark:disabled:text-zinc-500"
             disabled={!canSend}
             aria-label="Send message"
-            title={canInterruptAndSend ? "Queue message (Enter)" : "Send message"}
+            title={canInterruptAndSend ? (queueWhileReplying ? "Queue message (Enter)" : "Send immediately (Enter)") : "Send message"}
             onClick={(event) => {
               // Keep the form path for keyboard/assistive submission, but do not
               // rely on the wrapped shell/ripple button's native submit default.
               // A real pointer click can otherwise release without dispatching
               // submit while the control is visibly enabled.
               event.preventDefault();
-              void submitComposerText(undefined, { trustedComposer: event.nativeEvent.isTrusted });
+              void sendComposer(undefined, event.nativeEvent.isTrusted);
             }}
           >
             <Send className="h-4 w-4" />
@@ -14040,20 +14054,22 @@ export function AgentChatWorkspace({
       >
         <div className="flex items-center justify-between gap-2 px-1 pb-2">
           <p className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
-            {widget.summaries.length > 0
+            {widget.choose ? "Choose a card to reveal on this device." : widget.summaries.length > 0
               ? "Your saved cards. Revealing one decrypts it on this device only."
               : "No saved cards yet. Add a card privately below."}
           </p>
-          <Button
-            type="button"
-            variant="secondary"
-            size="compact"
-            className={`${walletPresentationStyles.quietAction} shrink-0`}
-            data-testid="agent-chat-wallet-add-inline"
-            onClick={() => openInlineWalletAddWidget(widget.id)}
-          >
-            Add a card
-          </Button>
+          {!widget.choose ? (
+            <Button
+              type="button"
+              variant="secondary"
+              size="compact"
+              className={`${walletPresentationStyles.quietAction} shrink-0`}
+              data-testid="agent-chat-wallet-add-inline"
+              onClick={() => openInlineWalletAddWidget(widget.id)}
+            >
+              Add a card
+            </Button>
+          ) : null}
         </div>
         {widget.summaries.length > 0 ? (
           <ul className="flex flex-col gap-1">
@@ -14062,7 +14078,7 @@ export function AgentChatWorkspace({
               const hasExplicitDefault = widget.summaries.some(
                 (item) => (item as WalletCardSummary & { isDefault?: boolean }).isDefault === true,
               );
-              const isDefaultCard = explicitDefault === true || (!hasExplicitDefault && index === 0);
+              const isDefaultCard = !widget.choose && (explicitDefault === true || (!hasExplicitDefault && index === 0));
               return (
                 <li
                   key={summary.cardId}
@@ -14245,6 +14261,7 @@ export function AgentChatWorkspace({
         <ChatSavedGoalsCard
           key={goalPlanReview.assistantId}
           offer={goalPlanReview.proposal.workspace}
+          receiptGoalId={goalPlanReview.receiptGoalId}
           credentials={planningCredentials}
           active={Boolean(activeGoalDraft && pendingReview === "goal")}
           busy={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
@@ -14254,9 +14271,9 @@ export function AgentChatWorkspace({
         key={goalPlanReview.assistantId}
         proposal={goalPlanReview.proposal}
         hidden={pendingReview !== "goal"}
-        earlierTurn={conversationalGoals && !activeGoalDraft}
-        conversational={conversationalGoals}
-        actionsDisabled={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
+        earlierTurn={!activeGoalDraft}
+        conversational
+        actionsDisabled={suggestionsDisabled}
         onAnswer={activeGoalDraft && pendingReview === "goal" ? submitSuggestedPrompt : undefined}
         onSettled={outcome => {
           recordPlanningOutcome(goalPlanReview, outcome);
@@ -14308,7 +14325,7 @@ export function AgentChatWorkspace({
         pendingReview === "schedule" ? <ChatAgentScheduleReview
           key={scheduleReview.assistantId}
           proposal={scheduleReview.proposal}
-          disabled={responseActionBusy || recoveryInspectionPending || isVoiceConnecting || voiceActive}
+          disabled={suggestionsDisabled}
           ownerId={planningCredentials.userId}
           goalCredentials={planningCredentials}
           onReply={submitSuggestedPrompt}
@@ -14551,7 +14568,7 @@ export function AgentChatWorkspace({
                   isPuppySurface,
                   activeToolCalls: headerToolCalls,
                   statusText,
-                })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
+                })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
                   icon={headerTool?.icon ?? (isVisiblePkmMemoryWorking ? "memory" : undefined)}
                   presenceDot={headerPresenceDot} />
               </div>
@@ -14633,7 +14650,7 @@ export function AgentChatWorkspace({
                     position="popper"
                     align="end"
                     sideOffset={6}
-                    className="z-[560] min-w-[12rem]"
+                    className="min-w-[12rem]"
                   >
                     {modelPreference.choices.map((choice) => (
                       <SelectItem key={choice.model_id} value={choice.model_id}>
@@ -14778,11 +14795,11 @@ export function AgentChatWorkspace({
               : modelPreference?.source === "owner_pod" && !isPuppySurface && !hasInlineModelPicker
               ? <OneModelConnection connection={modelPreference} fullWidth />
               : canPickOneModel && modelPreference && !isPuppySurface && !hasInlineModelPicker ? (
-              <Select value={modelPreference.effective_model} disabled={modelPreferenceSaving} onValueChange={handleOneModelChange}>
-                <SelectTrigger aria-label="One's model" aria-busy={modelPreferenceSaving || undefined} className="h-11 w-full">
+              <Select value={modelPreference.effective_model} onValueChange={handleOneModelChange}>
+                <SelectTrigger aria-label="One's model" aria-busy={modelPreferenceSaving || undefined} className="h-9 min-h-9 w-full">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent position="popper" className="z-[560]">
+                <SelectContent position="popper">
                   {modelPreference.choices.map((choice) => <SelectItem key={choice.model_id} value={choice.model_id}>{choice.label}</SelectItem>)}
                 </SelectContent>
               </Select>
@@ -14833,13 +14850,13 @@ export function AgentChatWorkspace({
                   <section
                     data-testid="puppy-coming-soon-surface"
                     aria-live="polite"
-                    className="mx-auto flex min-h-0 flex-1 max-w-md flex-col items-center justify-center gap-3 px-6 py-16 text-center"
+                    className="mx-auto flex min-h-0 flex-1 max-w-md flex-col items-center justify-center gap-2.5 px-6 py-16 text-center"
                   >
                     <span className="inline-flex items-center rounded-full bg-foreground/[0.06] px-3 py-1 text-xs font-medium text-[var(--app-text-secondary)]">
                       Coming soon
                     </span>
                     <h2 className="text-xl font-semibold tracking-tight text-foreground">
-                      Puppy One is coming soon
+                      Puppy One
                     </h2>
                     <p className="text-sm leading-relaxed text-[var(--app-text-secondary)]">
                       Run a private companion model on your own computer, paired directly with One.
@@ -15307,20 +15324,14 @@ export function AgentChatWorkspace({
                       onA2uiFollowUpPrompt={
                         hasChatAccess &&
                         message.id === latestVisibleMessage?.id &&
-                        !responseActionBusy &&
-                        !recoveryInspectionPending &&
-                        !isVoiceConnecting &&
-                        !voiceActive
+                        !suggestionsDisabled
                           ? dispatchSuggestedPrompt
                           : undefined
                       }
                       onMailQuickAction={
                         responseControls === "mail" &&
                         message.id === latestVisibleMessage?.id &&
-                        !responseActionBusy &&
-                        !recoveryInspectionPending &&
-                        !isVoiceConnecting &&
-                        !voiceActive
+                        !suggestionsDisabled
                           ? dispatchSuggestedPrompt
                           : undefined
                       }
@@ -15634,7 +15645,7 @@ export function AgentChatWorkspace({
                     suggestions={visibleFollowUps(
                       message, responseControls === "follow-ups" ? latestVisibleMessage?.id : undefined, responseActionBusy,
                     )}
-                    disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive || isChatLoading || isStreaming}
+                    disabled={suggestionsDisabled}
                     onSelect={submitSuggestedPrompt}
                   />
                   {locationChatReviewEnabled && message.role === "assistant" && message.id === visibleMessages.at(-1)?.id &&
@@ -15684,11 +15695,22 @@ export function AgentChatWorkspace({
                   {planningCredentials && message.planningActivity?.ownerId === planningCredentials.userId &&
                     message.planningActivity.epoch === vaultSessionEpoch && !message.receiptRedacted && !message.consentAccessEnded
                     ? <>
-                        {conversationalGoals && goalsInChat && message.planningActivity.goalDraft &&
+                        {goalsInChat && message.planningActivity.goalDraft &&
                           goalPlanReview?.assistantId !== message.id && visibleGoalTurn(message) && (
                             <ChatGoalDraft plan={message.planningActivity.goalDraft} />
                           )}
-                        {message.planningActivity.outcomes.map(outcome => <ChatPlanningReceipt key={outcome.kind} outcome={outcome} />)}
+                        {message.planningActivity.outcomes.map(outcome =>
+                          outcome.kind === "goal" && goalPlanReview?.assistantId === message.id && goalPlanReview.receiptGoalId
+                            ? null : <ChatPlanningReceipt key={outcome.kind} outcome={outcome}
+                              onOpenGoal={goalsInChat && !pendingReview && !responseActionBusy && visibleGoalTurn(message) &&
+                                latestVisibleMessage?.id === message.id ? receiptGoalId => {
+                                  if (!isVaultSessionEpochCurrent(vaultSessionEpoch) ||
+                                    workspaceOwnerIdRef.current !== planningCredentials.userId) return;
+                                  setGoalPlanReview({
+                                    receiptGoalId, assistantId: message.id, ownerId: planningCredentials.userId,
+                                    epoch: vaultSessionEpoch, proposal: { workspace: { target: "goal", intent: "view", query: "" } },
+                                  });
+                                } : undefined} />)}
                       </>
                     : null}
                   {activeMcpReviewAnchored && activeMcpReview?.activityMessageId === message.id
@@ -16660,40 +16682,6 @@ export function AgentChatWorkspace({
                   </Button>
                 </div>
               ) : null}
-              {voiceUnavailableNotice && !isPuppySurface && !showVoiceBar ? (
-                <div
-                  data-testid="agent-chat-voice-unavailable-inline"
-                  role="status"
-                  aria-live="polite"
-                  className="my-2 flex min-h-[42px] items-center justify-between gap-2 rounded-[var(--app-card-radius-compact)] border border-[color:var(--app-separator)]/55 bg-foreground/[0.025] px-3.5 py-2 text-xs text-foreground"
-                >
-                  <span className="min-w-0 truncate font-medium text-[color:var(--app-secondary-label)]">
-                    {voiceUnavailableNotice}
-                  </span>
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    {voiceUnavailableNotice !== "Checking voice connection…" ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setVoiceUnavailableNotice(null);
-                          openVoiceHostingPanel();
-                        }}
-                        className="shrink-0 rounded-full bg-foreground/[0.08] px-2.5 py-1 text-[11px] font-semibold text-foreground transition-colors hover:bg-foreground/[0.14] dark:bg-white/[0.12] dark:hover:bg-white/[0.18]"
-                      >
-                        Hosting
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      aria-label="Dismiss voice status"
-                      onClick={() => setVoiceUnavailableNotice(null)}
-                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-foreground/[0.08] hover:text-foreground"
-                    >
-                      <X className="size-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              ) : null}
               {webUpdateAvailable && !isStreaming && !isChatLoading && !nativeDockPorts?.owned ? (
                 <div
                   data-testid="agent-web-update-inline"
@@ -16854,7 +16842,7 @@ export function AgentChatWorkspace({
                       offerId={COMPOSER_PORTFOLIO_IMPORT_OFFER_ID}
                       allowUpload
                       onFollowUpPrompt={
-                        hasChatAccess && !responseActionBusy && !isVoiceConnecting && !voiceActive
+                        hasChatAccess && !suggestionsDisabled
                           ? (prompt) => {
                               setComposerImportDismissed(true);
                               dispatchSuggestedPrompt(prompt);
@@ -16900,6 +16888,23 @@ export function AgentChatWorkspace({
                     onRemove={removeLongPromptAttachment}
                     onCollapse={collapseComposer}
                   />
+                ) : null}
+                {composerVoiceStatus && !isPuppySurface && !showVoiceBar ? (
+                  <div
+                    data-testid="agent-chat-voice-unavailable-inline"
+                    className="flex min-w-0 items-center justify-center gap-2 px-2 text-xs leading-4 text-[color:var(--app-secondary-label)]"
+                  >
+                    <span role="status">{composerVoiceStatus}</span>
+                    {!checkingVoice ? (
+                      <button
+                        type="button"
+                        className="inline-flex min-h-11 shrink-0 items-center rounded-full px-2 font-medium text-foreground underline underline-offset-2 hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring"
+                        onClick={openVoiceHostingPanel}
+                      >
+                        Hosting
+                      </button>
+                    ) : null}
+                  </div>
                 ) : null}
               </AgentDockExtrasPortal>
               <form onSubmit={handleSubmit} hidden={showVoiceBar} inert={showVoiceBar}>
@@ -17010,7 +17015,7 @@ export function AgentChatWorkspace({
                           }
                           event.preventDefault();
                           if ((event.metaKey || event.ctrlKey) && canInterruptAndSend && canSend) {
-                            void sendImmediately();
+                            void sendImmediately(undefined, event.nativeEvent.isTrusted);
                             if (Capacitor.isNativePlatform()) event.currentTarget.blur();
                             return;
                           }

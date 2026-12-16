@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, replace
@@ -42,6 +43,7 @@ RELEASE_CONTROLLER_TESTS = (
     "consent-protocol/tests/test_direct_uat_acceptance.py",
     "consent-protocol/tests/test_advisors_runtime_config_wiring.py",
     "consent-protocol/tests/test_cloudbuild_step_arg_limit.py",
+    "consent-protocol/tests/test_dark_sandbox_route.py",
     "consent-protocol/tests/test_dev_release_classification.py",
     "consent-protocol/tests/test_frontend_prebuilt_image_contract.py",
     "consent-protocol/tests/test_hushh_tech_runtime_config.py",
@@ -169,6 +171,7 @@ RiskSnapshot.load(str(manifest))
     _check("live-memory-pr-context", "python3", "scripts/ci/test_live_memory_pr_context.py", groups=("operations",)),
     _check("github-security-authority", "python3", "scripts/ci/test_github_security_authority.py", groups=("operations",)),
     _check("github-security-receipt", "python3", "scripts/ci/test_github_security_receipt.py", groups=("operations",)),
+    _check("comment-secret-guard", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_comment_secret_guard.py", groups=("controller", "operations")),
     _check("pr-base-policy", "python3", "scripts/ci/verify-pr-base-policy.py", "--self-test", groups=("operations",)),
     _check("queue-combined-authority", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "-m", "pytest", "-q", "scripts/ci/test_queue_combined_result.py", "scripts/ci/test_qualify_akshat_sandbox_deploy_source.py", groups=("controller",)),
     _check("queue-entry-reuse", "python3", "scripts/ci/verify-queue-entry-reuses-pr-validation.py", "--self-test", groups=("operations",)),
@@ -184,6 +187,7 @@ RiskSnapshot.load(str(manifest))
     _check("uat-exact-ci", "python3", "scripts/ci/test_uat_exact_ci.py", groups=("controller", "release")),
     _check("uat-pr-scope", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "scripts/ci/test_uat_pr_scope.py", groups=("controller", "release")),
     _check("release-cadence-maintenance", "python3", "scripts/ci/test_release_cadence_maintenance.py", groups=("controller",)),
+    _check("local-ci-window", "python3", "scripts/ci/test_watch_ci_window.py", groups=("controller",)),
     _check("release-cadence-monitor", "python3", "scripts/ci/test_release_cadence_monitor.py", groups=("controller",)),
     _check("release-cadence-checkpoint", "python3", "scripts/ci/test_release_cadence_checkpoint.py", groups=("controller",)),
     _check("protocol-ci-parity", "bash", "scripts/ci/verify-protocol-ci-parity.sh", "--self-test", groups=("operations",)),
@@ -299,7 +303,9 @@ KNOWN_ROOTS = frozenset(
     {
         ".agents", ".github", ".githooks", "LICENSES", "archive", "artifacts", "bin", "clawhub", "config",
         "consent-protocol", "contracts", "data", "deploy", "docs", "hushh-webapp",
-        "ios", "android", "packages", "scripts", "skillsagentic", "tests",
+        "ios", "android", "packages", "scripts", "tests",
+        # Recognize removal of retired root skillsagentic/ bundles during branch syncs.
+        "skillsagentic",
     }
 )
 KNOWN_ROOT_FILES = frozenset(
@@ -327,7 +333,31 @@ class Selection:
     error: str | None = None
 
 
-def _changed_files_from_environment(env: dict[str, str]) -> tuple[tuple[str, ...], str | None]:
+EMPTY_IMPACT = (
+    "The selected commits have identical trees. Coalesce this sync with the next "
+    "reviewed change and rerun validation. No governance checks were started."
+)
+
+
+def _same_impact_tree(env: dict[str, str]) -> bool:
+    # A truncated inventory must retain the conservative fallback. Compare only
+    # pinned tree identities, leaving diff discovery to resolve-ci-changed-files.sh.
+    if env.get("GITHUB_EVENT_NAME") not in {"pull_request", "merge_group"}:
+        return False
+    commits = [env.get(key, "") for key in ("CI_IMPACT_BASE_SHA", "CI_IMPACT_HEAD_SHA")]
+    if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in commits):
+        return False
+    try:
+        trees = subprocess.check_output(
+            ["git", "rev-parse", *(sha + "^{commit}^{tree}" for sha in commits)],
+            cwd=ROOT, text=True, stderr=subprocess.DEVNULL, timeout=5,
+        ).splitlines()
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return len(trees) == 2 and trees[0] == trees[1] and re.fullmatch(r"[0-9a-f]{40}", trees[0]) is not None
+
+
+def _changed_files_from_environment(env: dict[str, str], *, focused: bool) -> tuple[tuple[str, ...], str | None]:
     inline = env.get("CI_CHANGED_FILES")
     filename = env.get("CI_CHANGED_FILES_FILE")
     if inline is not None and filename is not None:
@@ -350,6 +380,8 @@ def _changed_files_from_environment(env: dict[str, str]) -> tuple[tuple[str, ...
         return (), "changed-file list is required for focused/release validation"
     files = tuple(line for line in raw.splitlines() if line)
     if not files:
+        if focused and filename is not None and raw == "" and _same_impact_tree(env):
+            return (), None
         return (), "changed-file list is empty"
     if len(files) > MAX_CHANGED_PATHS:
         return (), f"changed-file list exceeds {MAX_CHANGED_PATHS} paths"
@@ -460,6 +492,8 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ops/reconcile_oauth_and_mail_posture.py",
             "scripts/ops/hushh_az_cli.py",
             "scripts/ci/test_pr_inbox.py",
+            "scripts/ci/watch_ci_window.py",
+            "scripts/ci/test_watch_ci_window.py",
         }:
             return frozenset({"controller"}), None
         if path in {
@@ -541,7 +575,9 @@ def build_selection(env: dict[str, str]) -> Selection:
         ids = tuple(check.check_id for check in CHECKS)
         return Selection(level, (), (), ids, level_error)
 
-    files, file_error = _changed_files_from_environment(env)
+    files, file_error = _changed_files_from_environment(env, focused=level == "focused")
+    if not files and file_error is None:
+        return Selection(level, (), (), (), EMPTY_IMPACT)
     groups, group_error = _select_groups(files) if file_error is None else (REGRESSION_GROUPS, None)
     selection_error = level_error or file_error or group_error
     if selection_error:

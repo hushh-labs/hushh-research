@@ -6,11 +6,17 @@ import { KaiControlSurface } from "@/components/app-ui/kai-control-surface";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { Input } from "@/components/ui/input";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { BarChart3, Landmark, FileText, Map as MapPinIcon, ScrollText } from "@/components/icons";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { KaiProfileService } from "@/lib/services/kai-profile-service";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 import { derivePortfolioRiskBucket, type RiskClassifiableHolding } from "@/lib/kai/portfolio-risk";
+import {
+  marketFromHoldings,
+  readRememberedPortfolioMarketRegion,
+  readSelectedMarketRegion,
+} from "@/lib/kai/market-region";
 import { requireFinanceSession, type FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import { advisorRequest } from "@/lib/advisor-review/service";
 import type { AdvisorCandidate } from "@/lib/advisor-review/contract";
@@ -38,6 +44,11 @@ export const ADVISOR_LOCATION_COUNTRIES = [
 
 export type AdvisorCountryCode = (typeof ADVISOR_LOCATION_COUNTRIES)[number]["code"];
 
+export const ADVISOR_LOCATION_COUNTRY_OPTIONS = ADVISOR_LOCATION_COUNTRIES.map((option) => ({
+  value: option.code,
+  label: option.label,
+}));
+
 export type AppliedAdvisorLocation =
   | { kind: "postal"; country: AdvisorCountryCode; postalCode: string; radiusMiles: number }
   | { kind: "coords"; country: AdvisorCountryCode; latitude: number; longitude: number; radiusMiles: number };
@@ -49,7 +60,36 @@ export type EnrichedAdvisorMatch = {
   isNearby: boolean;
 };
 
-function detectDefaultCountry(): AdvisorCountryCode {
+function detectDefaultCountry(userId?: string): AdvisorCountryCode {
+  if (userId) {
+    // Prefer the user's active Market region or portfolio holdings region (e.g. USD/US portfolio)
+    // before falling back to browser timezone so a US portfolio defaults to United States.
+    const selectedRegion = readSelectedMarketRegion(userId);
+    if (selectedRegion === "US" || selectedRegion === "IN") {
+      return selectedRegion;
+    }
+    const rememberedRegion = readRememberedPortfolioMarketRegion(userId);
+    if (rememberedRegion === "US" || rememberedRegion === "IN") {
+      return rememberedRegion;
+    }
+    const cache = CacheService.getInstance();
+    const cached =
+      cache.get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId)) ??
+      cache.get<Record<string, unknown>>(CACHE_KEYS.DOMAIN_DATA(userId, "financial"));
+    const portfolioObj =
+      cached && typeof cached === "object" && cached.portfolio && typeof cached.portfolio === "object"
+        ? (cached.portfolio as Record<string, unknown>)
+        : cached;
+    const holdings = (portfolioObj && Array.isArray(portfolioObj.holdings) ? portfolioObj.holdings : []) as Array<{
+      symbol?: string | null;
+      currency?: string | null;
+      iso_currency_code?: string | null;
+    }>;
+    const inferredRegion = marketFromHoldings(holdings);
+    if (inferredRegion === "US" || inferredRegion === "IN") {
+      return inferredRegion;
+    }
+  }
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
     if (tz === "Asia/Kolkata" || tz === "Asia/Calcutta") return "IN";
@@ -243,7 +283,7 @@ function scoreAdvisorPersonalFit(
   // users prioritize different advisor specialties and styles.
   const effectiveStyle =
     signals.personaRisk === "aggressive" || signals.portfolioRisk === "aggressive"
-      ? signals.personaRisk
+      ? "aggressive"
       : signals.personaRisk;
 
   if (effectiveStyle === "aggressive") {
@@ -317,7 +357,9 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
   const [error, setError] = useState<string | null>(null);
   const [matches, setMatches] = useState<EnrichedAdvisorMatch[]>([]);
   const [fallbackMatches, setFallbackMatches] = useState<EnrichedAdvisorMatch[]>([]);
-  const [country, setCountry] = useState<AdvisorCountryCode>(() => detectDefaultCountry());
+  const [country, setCountry] = useState<AdvisorCountryCode>(() =>
+    detectDefaultCountry(context.userId),
+  );
   const [postalInput, setPostalInput] = useState("");
   const [radiusMiles, setRadiusMiles] = useState(25);
   const [appliedLocation, setAppliedLocation] = useState<AppliedAdvisorLocation | null>(null);
@@ -330,6 +372,9 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
   const abort = useRef<AbortController | null>(null);
   const saving = useRef(false);
   const pending = useRef(false);
+  const connectionsCacheRef = useRef<{ userId: string; items: AdvisorCandidate[]; expiresAt: number } | null>(null);
+  const personaRiskRef = useRef(personaRisk);
+  personaRiskRef.current = personaRisk;
 
   const countryMeta = useMemo(
     () =>
@@ -544,6 +589,13 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
             ? appliedLocation.country === "US"
             : appliedLocation.country === "US" && appliedLocation.postalCode.length >= 3);
 
+        const cachedConnections =
+          connectionsCacheRef.current &&
+          connectionsCacheRef.current.userId === context.userId &&
+          connectionsCacheRef.current.expiresAt > Date.now()
+            ? connectionsCacheRef.current.items
+            : null;
+
         const [recommendedResult, connectionsResult, globalResult, nearbyResult] =
           await Promise.all([
             advisorRequest<{ items: AdvisorCandidate[] }>(
@@ -553,13 +605,26 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
               { scope: "recommended", service, ...(query ? { query } : {}) },
               controller.signal,
             ),
-            advisorRequest<{ items: AdvisorCandidate[] }>(
-              context,
-              "/candidates",
-              "POST",
-              { scope: "connections" },
-              controller.signal,
-            ).catch(() => ({ items: [] as AdvisorCandidate[] })),
+            cachedConnections
+              ? Promise.resolve({ items: cachedConnections })
+              : advisorRequest<{ items: AdvisorCandidate[] }>(
+                  context,
+                  "/candidates",
+                  "POST",
+                  { scope: "connections" },
+                  controller.signal,
+                )
+                  .then((res) => {
+                    if (Array.isArray(res.items)) {
+                      connectionsCacheRef.current = {
+                        userId: context.userId,
+                        items: res.items,
+                        expiresAt: Date.now() + 60_000,
+                      };
+                    }
+                    return res;
+                  })
+                  .catch(() => ({ items: [] as AdvisorCandidate[] })),
             advisorRequest<{ items: AdvisorCandidate[] }>(
               context,
               "/candidates",
@@ -642,7 +707,7 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
         );
         const portfolioSignals = readCachedPortfolioSignals(context.userId);
         const investorSignals: InvestorContextSignals = {
-          personaRisk,
+          personaRisk: personaRiskRef.current,
           ...portfolioSignals,
         };
 
@@ -735,7 +800,7 @@ export function useAdvisorRecommendations(context: FinanceShareContext, query: s
     })();
 
     return () => controller.abort();
-  }, [context, enabled, service, choosing, query, appliedLocation, attempt, personaRisk]);
+  }, [context, enabled, service, choosing, query, appliedLocation, attempt]);
 
   const suggestedServices = useMemo(() => {
     if (matches.length > 0 || fallbackMatches.length === 0) return [];
@@ -843,19 +908,15 @@ export function AdvisorRecommendations({
             </ShellActionSurface>
           </div>
           <div className={styles.recommendLocationGrid}>
-            <select
+            <MorphyCombobox
               aria-label="Advisor country"
+              searchPlaceholder="Search country..."
               value={controller.country}
-              onChange={(event) =>
-                controller.setCountry(event.target.value as AdvisorCountryCode)
+              onValueChange={(next) =>
+                controller.setCountry(next as AdvisorCountryCode)
               }
-            >
-              {ADVISOR_LOCATION_COUNTRIES.map((option) => (
-                <option key={option.code} value={option.code}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              options={ADVISOR_LOCATION_COUNTRY_OPTIONS}
+            />
             <Input
               aria-label="Recommendation postal code"
               placeholder={controller.countryMeta.placeholder}

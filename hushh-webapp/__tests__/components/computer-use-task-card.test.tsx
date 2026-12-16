@@ -11,6 +11,7 @@ import { BrowserTabManager } from "@/components/computer-use/browser-tab-manager
 import { ComputerUseClient } from "@/lib/services/computer-use-client";
 import { ComputerUseOwnerBridge } from "@/components/computer-use/computer-use-owner-bridge";
 import {
+  BrowserTaskReceipt,
   BrowserTasksFallbackSlot,
   BrowserTasksMessageSlot,
   BrowserTasksTimelineProvider,
@@ -1174,6 +1175,47 @@ it.each(["lock", "epoch", "privacy"])("retires delayed account reads and post-Al
   expect(snapshotValidatedAuthSessionOwner()).toEqual(identity); view.unmount(); controller.dispose();
 });
 
+it("waits for the first browser status on return and offers retry only after an actual failure", async () => {
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  const api = transport();
+  vi.mocked(api.read)
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce(snapshot({ phase: "completed", summary: "Read the example page." }));
+  const view = render(<ComputerUseTaskCard binding={binding} transport={api} />);
+  try {
+    expect(api.read).not.toHaveBeenCalled();
+    expect(screen.getByText("Checking browser availability…")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    hidden.mockReturnValue(false);
+    fireEvent(document, new Event("visibilitychange"));
+    expect(await screen.findByText(/Couldn’t reach the browser/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Read the example page.")).toBeVisible();
+    expect(api.read).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  } finally {
+    view.unmount();
+    hidden.mockRestore();
+  }
+});
+
+it("recovers from a rejected first event using the bound task, without accepting a late event", async () => {
+  const api = transport();
+  api.watchEvents = vi.fn(async (_binding, _signal, receive) => {
+    receive(snapshot({ controlEpoch: 0 }));
+    receive(snapshot({ revision: 5, phase: "completed", summary: "Late event" }));
+  });
+  vi.mocked(api.read).mockResolvedValue(snapshot({ phase: "completed", summary: "Verified result" }));
+  const view = render(<ComputerUseTaskCard binding={binding} transport={api} />);
+  try {
+    expect(await screen.findByText("Verified result")).toBeVisible();
+    expect(screen.queryByText("Late event")).toBeNull();
+    expect(api.read).toHaveBeenCalledTimes(1);
+  } finally {
+    view.unmount();
+  }
+});
+
 it("refreshes and reconnects watchEvents SSE when an active stream closes before terminal completion", async () => {
   vi.useFakeTimers();
   try {
@@ -1376,6 +1418,8 @@ it("anchors Browser cards inline at their turn message and hides unanchored term
       >
         <div data-testid="row-turn-1">
           <p>Turn 1: Open google.com</p>
+          <BrowserTaskReceipt taskId={googleBinding.taskId} phase="running" />
+          <BrowserTaskReceipt taskId={herokuBinding.taskId} phase="completed" />
           <BrowserTasksMessageSlot messageId="msg-turn-1" />
         </div>
         <div data-testid="row-turn-2">
@@ -1393,6 +1437,8 @@ it("anchors Browser cards inline at their turn message and hides unanchored term
     const fallback = screen.getByTestId("row-fallback");
 
     expect(await within(row1).findByText("www.google.com")).toBeVisible();
+    expect(within(row1).queryByText(/Last update · Running/)).toBeNull();
+    expect(within(row1).getByText(/Last update · Completed/)).toBeVisible();
     // Newer Turn 2 and post-transcript fallback stay clean; completed Heroku task from earlier chat is absent.
     expect(within(row2).queryByLabelText("Browser tasks")).toBeNull();
     expect(within(fallback).queryByLabelText("Browser tasks")).toBeNull();

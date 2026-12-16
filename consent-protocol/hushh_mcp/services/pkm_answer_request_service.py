@@ -21,6 +21,7 @@ revision numbers only.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import time
@@ -445,6 +446,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         offered_amount_cents: int | None = None,
         remind_monthly: bool = False,
         mirror_to_people: bool = False,
+        prevent_pending_duplicate: bool = False,
     ) -> dict[str, Any]:
         text_question = canonical_question(question)
         if client_request_id is not None:
@@ -485,6 +487,39 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
 
         started = time.monotonic()
         newly_inserted = False
+        saved_status = initial_status
+        saved_negotiation_state = initial_neg_state
+
+        def same_reviewed_terms(previous):
+            # Negotiated prices and reminders may change after intake. A
+            # retry acknowledges the existing operation without reapplying
+            # those inputs over the owner's newer decisions.
+            return (
+                previous["owner_user_id"] == owner_user_id
+                and previous["requester_user_id"] == requester_user_id
+                and previous["question"] == text_question
+                and (str(previous["period_start"]) if previous["period_start"] else None)
+                == period_start
+                and (str(previous["period_end"]) if previous["period_end"] else None) == period_end
+                and (
+                    not prevent_pending_duplicate
+                    or (
+                        previous["engagement_mode"] == mode
+                        and previous["format_preference"] == pref
+                    )
+                )
+            )
+
+        def reuse(connection, previous):
+            nonlocal saved_status, saved_negotiation_state
+            if prevent_pending_duplicate:
+                saved_status = previous["status"]
+                saved_negotiation_state = previous["negotiation_state"]
+            if mirror_to_people:
+                self._mirror_request(
+                    connection, requester_user_id, owner_user_id, str(previous["request_id"])
+                )
+            return str(previous["request_id"])
 
         def insert(connection):
             nonlocal newly_inserted
@@ -493,6 +528,69 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
 
                 lock_connection_graph_users(connection, user_ids=[requester_user_id, owner_user_id])
             self._require_active_connection(connection, owner_user_id, requester_user_id)
+            if prevent_pending_duplicate:
+                # Serialize only this actor pair, without persisting question hashes.
+                # A fresh dialog/device may use a different retry UUID for the same
+                # still-open request. It must not create a second request or alert.
+                lock_key = int.from_bytes(
+                    hashlib.sha256(
+                        json.dumps(
+                            ["answer-request-create", requester_user_id, owner_user_id]
+                        ).encode()
+                    ).digest()[:8],
+                    "big",
+                    signed=True,
+                )
+                connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": lock_key})
+                if client_request_id is not None:
+                    previous = (
+                        connection.execute(
+                            text(
+                                """SELECT request_id,owner_user_id,requester_user_id,question,
+                                period_start,period_end,engagement_mode,format_preference,
+                                status,negotiation_state FROM pkm_answer_requests
+                                WHERE request_id=CAST(:id AS UUID)"""
+                            ),
+                            {"id": client_request_id},
+                        )
+                        .mappings()
+                        .first()
+                    )
+                    if previous is not None:
+                        if not same_reviewed_terms(previous):
+                            raise AnswerRequestError("retry_conflict")
+                        # A replay of a cancelled UUID stays cancelled. Only a new
+                        # confirmed operation may start again after a terminal state.
+                        return reuse(connection, previous)
+                existing = (
+                    connection.execute(
+                        text("""SELECT request_id FROM pkm_answer_requests
+                           WHERE owner_user_id=:owner AND requester_user_id=:requester
+                             AND question=:question
+                             AND period_start IS NOT DISTINCT FROM CAST(:start AS DATE)
+                             AND period_end IS NOT DISTINCT FROM CAST(:end AS DATE)
+                             AND engagement_mode=:mode AND format_preference=:format
+                             AND status IN ('awaiting_owner_engagement','pending_resolution',
+                                            'awaiting_owner','approved','answering')
+                             AND expires_at>clock_timestamp()
+                           ORDER BY created_at,request_id LIMIT 1"""),
+                        {
+                            "owner": owner_user_id,
+                            "requester": requester_user_id,
+                            "question": text_question,
+                            "start": period_start,
+                            "end": period_end,
+                            "mode": mode,
+                            "format": pref,
+                        },
+                    )
+                    .mappings()
+                    .first()
+                )
+                if existing is not None:
+                    # A different operation is rejected, not accepted as an alias
+                    # that could later resurrect a cancelled request on retry.
+                    raise AnswerRequestError("request_already_pending")
             row = (
                 connection.execute(
                     text(
@@ -531,31 +629,20 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             if row is None:
                 previous = (
                     connection.execute(
-                        text("""SELECT request_id, owner_user_id, requester_user_id,
-                    question, period_start, period_end FROM pkm_answer_requests WHERE request_id = CAST(:id AS UUID)"""),
+                        text(
+                            """SELECT request_id,owner_user_id,requester_user_id,question,
+                            period_start,period_end,engagement_mode,format_preference,
+                            status,negotiation_state FROM pkm_answer_requests
+                            WHERE request_id=CAST(:id AS UUID)"""
+                        ),
                         {"id": client_request_id},
                     )
                     .mappings()
                     .first()
                 )
-                if previous is None or (
-                    previous["owner_user_id"] != owner_user_id
-                    or previous["requester_user_id"] != requester_user_id
-                    or previous["question"] != text_question
-                    or (
-                        str(previous["period_start"])
-                        if previous["period_start"] is not None
-                        else None
-                    )
-                    != period_start
-                    or (str(previous["period_end"]) if previous["period_end"] is not None else None)
-                    != period_end
-                ):
+                if previous is None or not same_reviewed_terms(previous):
                     raise AnswerRequestError("retry_conflict")
-                request_id = str(previous["request_id"])
-                if mirror_to_people:
-                    self._mirror_request(connection, requester_user_id, owner_user_id, request_id)
-                return request_id
+                return reuse(connection, previous)
             request_id = str(row["request_id"])
             self._feed(
                 connection,
@@ -584,15 +671,15 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
             "answer.lifecycle request=%s stage=request_create mode=%s status=%s duration_ms=%.2f",
             request_id,
             mode,
-            initial_status,
+            saved_status,
             (time.monotonic() - started) * 1000,
         )
         if mode == "owner_deferred":
             return {
                 "requestId": request_id,
-                "status": initial_status,
+                "status": saved_status,
                 "engagementMode": mode,
-                "negotiationState": initial_neg_state,
+                "negotiationState": saved_negotiation_state,
             }
         return {"requestId": request_id}
 

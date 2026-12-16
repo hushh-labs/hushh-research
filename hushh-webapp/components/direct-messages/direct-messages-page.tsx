@@ -9,18 +9,23 @@ import { replaceMessageHistory } from "@/lib/direct-messages/message-history";
 import { beginReaction, reconcileReactions, settleReaction } from "@/lib/direct-messages/reaction-mutation";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { useMessageDraft } from "@/lib/direct-messages/use-message-draft";
+import { useConnectedPeopleSearch } from "@/lib/direct-messages/use-connected-people-search";
+import { guardMessagePaste, guardMessageTyping, messageLengthLabel, messageLimitFeedback } from "@/lib/direct-messages/message-length";
 import { MessagesDraftService, MessageDraftSessionExpiredError } from "@/lib/services/messages-draft-service";
 import { writeLastMessagesSelection, type LastMessagesSelection } from "@/lib/direct-messages/last-selection";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
+import { commitThemeTransition } from "@/lib/theme/theme-preference";
 import { toast } from "sonner";
+import { Capacitor } from "@capacitor/core";
+import { captureNativePhotos, pickNativeIosFiles, NativeAttachmentReadError } from "@/lib/services/native-attachment-picker";
+import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
   FormEvent,
-  type ClipboardEvent,
   type ReactNode,
   useCallback,
   useContext,
@@ -72,8 +77,6 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import {
   ArrowBendUpLeft,
   ArrowLeft,
-  Check,
-  CheckCheck,
   Copy,
   Loader2,
   MessageCircle,
@@ -129,6 +132,8 @@ import { useChatAlertVisibility } from "@/lib/notifications/chat-alert-visibilit
 import { useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
 
 import styles from "./direct-messages-page.module.css";
+import { MessageDeliveryStatus } from "./message-delivery-status";
+import { connectionChoiceDetails } from "@/lib/direct-messages/connection-choice-details";
 import quietStyles from "./messages-quiet-action.module.css";
 import { DirectMessageSharedContent, MessageSearchText, directMessagePlainText } from "./direct-message-shared-content";
 import { messageSearchHasMatch } from "@/lib/direct-messages/message-search";
@@ -283,7 +288,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
     if (!isCurrent()) throw new DOMException("Attachment request expired.", "AbortError");
     return blob;
   };
-  if (attachment.kind === "audio") return <DirectMessageVoicePlayer durationMs={attachment.durationMs ?? 0} loadAudio={loadAttachment} />;
+  if (attachment.kind === "audio") return admitted ? <DirectMessageVoicePlayer durationMs={attachment.durationMs ?? 0} loadAudio={loadAttachment} /> : null;
   const open = async (download = false) => {
     if (!isCurrent() || opening) return;
     setOpening(true);
@@ -318,7 +323,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
   const FileActionIcon = attachment.kind === "video" ? videoUrl ? RefreshCw : Play : Download;
   return <div className={styles.messageAttachment} ref={photoRef}>
     {attachment.kind === "photo" ? <>
-      <button type="button" className={styles.photoMessage} disabled={!mediaUrl && opening}
+      <button type="button" className={styles.photoMessage} disabled={!admitted || (!mediaUrl && opening)}
         aria-label={mediaUrl ? "Open photo" : opening ? "Loading photo" : "Load photo"}
         aria-busy={opening} onClick={() => { if (mediaUrl) setPhotoOpen(true); else void open(); }}>
         {photo ? (
@@ -341,13 +346,13 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
       {attachment.kind === "video" ? <Play className="h-6 w-6" aria-hidden="true" /> : <FileText className="h-6 w-6" aria-hidden="true" />}
       <div><strong title={attachment.name}>{attachment.name}</strong>
         <span>{attachment.size < 1024 * 1024 ? `${(attachment.size / 1024).toFixed(1)} KB` : `${(attachment.size / 1024 / 1024).toFixed(1)} MB`} · {typeLabel}</span></div>
-      <button type="button" disabled={opening} aria-busy={opening} aria-label={attachment.kind === "video" ? videoUrl ? "Reload video" : "Open video" : `Download ${attachment.name}`} onClick={() => void open()}>
+      <button type="button" disabled={!admitted || opening} aria-busy={opening} aria-label={attachment.kind === "video" ? videoUrl ? "Reload video" : "Open video" : `Download ${attachment.name}`} onClick={() => void open()}>
         {opening ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <FileActionIcon className="h-5 w-5" aria-hidden="true" />}
       </button>
     </div>
       {videoUrl && admitted && isCurrent() ? <video aria-label={`Video: ${attachment.name}`} className="w-full" controls playsInline preload="metadata" src={videoUrl}
         onLoadedMetadata={() => { if (isCurrent()) onPhotoLoad(); }} /> : null}
-      {attachment.kind === "video" ? <button type="button" className="inline-flex min-h-11 items-center gap-2" disabled={opening}
+      {attachment.kind === "video" ? <button type="button" className="inline-flex min-h-11 items-center gap-2" disabled={!admitted || opening}
         aria-label={`Download ${attachment.name}`} onClick={() => void open(true)}>
         <Download className="h-4 w-4" aria-hidden="true" /> Download video
       </button> : null}
@@ -355,34 +360,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
   </div>;
 }
 
-const MESSAGE_LIMIT_FEEDBACK = `${DIRECT_MESSAGE_MAX_LENGTH.toLocaleString()}-character limit. Your text wasn’t changed.`;
-
-function messageInsertionFits(input: HTMLTextAreaElement, text: string): boolean {
-  return input.value.length - (input.selectionEnd - input.selectionStart) + text.length <= DIRECT_MESSAGE_MAX_LENGTH;
-}
-
-function guardMessagePaste(event: ClipboardEvent<HTMLTextAreaElement>, reject: (message: string) => void) {
-  const text = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
-  if (!messageInsertionFits(event.currentTarget, text)) {
-    event.preventDefault();
-    reject(`Paste not added. ${MESSAGE_LIMIT_FEEDBACK}`);
-  }
-}
-
-function guardMessageTyping(event: FormEvent<HTMLTextAreaElement> & { data?: string | null }, reject: (message: string) => void) {
-  const native = event.nativeEvent as InputEvent;
-  // Let the native bounded editor own IME pre-edit; onChange still rejects any oversized committed value.
-  if (native.isComposing || native.type === "compositionend") return;
-  const text = event.data ?? native.data ?? (native.inputType === "insertLineBreak" ? "\n" : null);
-  if (text && !messageInsertionFits(event.currentTarget, text)) {
-    event.preventDefault();
-    reject(MESSAGE_LIMIT_FEEDBACK);
-  }
-}
-
-function messageLengthLabel(length: number): string {
-  return `${length.toLocaleString()}/${DIRECT_MESSAGE_MAX_LENGTH.toLocaleString()}${length >= DIRECT_MESSAGE_MAX_LENGTH ? " · Character limit reached" : ""}`;
-}
+const MESSAGE_LIMIT_FEEDBACK = messageLimitFeedback();
 
 function conversationLabel(conversation: DirectMessageConversation): string {
   return conversation.peerDisplayName || "Connection";
@@ -520,13 +498,23 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [newChatError, setNewChatError] = useState(false);
   const [lane, setLane] = useState<"people" | "circles">(restoredSelection?.lane ?? "people");
   const [circleThreadOpen, setCircleThreadOpen] = useState(false);
-  const [circleCount, setCircleCount] = useState(0);
+  const circleCountScope = useMemo(() => ({ userId, token: vault?.vaultOwnerToken, key: vault?.vaultKey }),
+    [userId, vault?.vaultOwnerToken, vault?.vaultKey]);
+  const [circleCountState, setCircleCountState] = useState<{ scope: object; value: number | null } | null>(null);
+  const setCircleCount = useCallback((value: number | null) => setCircleCountState({ scope: circleCountScope, value }), [circleCountScope]);
+  const circleCount = circleCountState?.scope === circleCountScope ? circleCountState.value : null;
   const [loadingInbox, setLoadingInbox] = useState(false);
   const [inboxError, setInboxError] = useState<string | null>(null);
   const [loadingThread, setLoadingThread] = useState(false);
   const [threadError, setThreadError] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [attachment, setAttachment] = useState<File | null>(null);
+  const attachmentPickerLease = useRef<object | null>(null);
+  const [openingAttachmentPicker, setOpeningAttachmentPicker] = useState<object | null>(null);
+  useEffect(() => subscribeAuthSessionGeneration(() => {
+    attachmentPickerLease.current = null;
+    setOpeningAttachmentPicker(null);
+  }), []);
   const [unconfirmedDraft, setUnconfirmedDraft] = useState<string | null>(null);
   const hasUnconfirmedSend = unconfirmedDraft !== null;
   const [composerError, setComposerError] = useState<string | null>(null);
@@ -587,6 +575,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   }, []);
   const invalidateOperations = useCallback(() => {
     ++operationGeneration.current;
+    attachmentPickerLease.current = null;
     messageMenuOpening.current = null;
     replyFocus.current = null;
     editFocus.current = null;
@@ -699,6 +688,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
 
   const routeSelection = JSON.stringify([userId ?? null, requestedPersonRef ? "person" : "conversation", requestedPersonRef || requestedConversationId]);
   const draftScope = routeSelection;
+  const sharedSendVisit = useMemo(() => ({ active: false, routeSelection, user, lane, resolvingSelection }),
+    [routeSelection, user, lane, resolvingSelection]);
+  useLayoutEffect(() => {
+    sharedSendVisit.active = true;
+    return () => { sharedSendVisit.active = false; };
+  }, [sharedSendVisit]);
   useEffect(() => {
     if (requestedPersonRef || requestedConversationId) setLane("people");
     else if (restoredLane) setLane(restoredLane);
@@ -856,6 +851,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setDraft(drafts.current.get(draftScope) ?? ""); setAttachment(attachmentDrafts.current.get(draftScope) ?? null); setSending(sendingSelections.current.has(draftScope));
     setReplyingTo(replyDrafts.current.get(draftScope) ?? null); setEditingMessage(null); setEditingContent(""); setDeleteRequest(null); setChatDeleteRequest(null);
     setMessageActionError(null); setComposerError(null); setOpenMessageMenu(null); reactionPickerTarget.current = null; setOpenReactionPicker(null); setActiveMessageActions(null);
+    setShareDialogMode(null);
     cacheSession.current = ownerId ? DirectMessagesResourceService.beginRequest(ownerId) : null;
     const cached = ownerId && selectedRouteKey ? DirectMessagesResourceService.readThread(ownerId, selectedRouteKey) : null;
     const known = inboxRef.current.find((item) => requestedConversationId ? item.id === requestedConversationId : requestedPersonRef && item.peerPersonRef === requestedPersonRef);
@@ -1463,6 +1459,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       : threadError ? "direct_messages_read" : null,
   } as const;
   const normalizedInboxSearch = inboxSearch.trim().toLocaleLowerCase();
+  const connectedSearch = useConnectedPeopleSearch({ user, userId, query: normalizedInboxSearch, enabled: lane === "people" && !newChatOpen });
   const nextInboxCursor = storedInbox?.ownerId === userId ? storedInbox.nextCursor : null;
   useEffect(() => {
     if (lane === "people" && normalizedInboxSearch && nextInboxCursor && !loadingInbox && !refreshingInbox && !loadingInboxPage && !inboxPageError) {
@@ -1471,12 +1468,22 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   }, [lane, normalizedInboxSearch, nextInboxCursor, loadingInbox, refreshingInbox, loadingInboxPage, inboxPageError, loadInboxPage]);
   const visibleConversations = normalizedInboxSearch
     ? inboxItems.filter((conversation) =>
-        [conversationLabel(conversation), conversationPreview(conversation)]
+        [conversationLabel(conversation), conversationPreview(conversation), conversation.latestMessage && !conversation.latestMessage.deletedForEveryoneAt ? walletMessagePreview(conversation.latestMessage.content) : ""]
           .join(" ")
           .toLocaleLowerCase()
           .includes(normalizedInboxSearch),
       )
     : inboxItems;
+  const chatPeople = new Set(inboxItems.map(chat => chat.peerPersonRef));
+  const connectedPeople = connectedSearch.items.filter(person => !person.publicPersonRef || !chatPeople.has(person.publicPersonRef));
+  const connectionEmails = new Map(connectedSearch.items.filter(person => person.publicPersonRef && person.email?.trim()).map(person => [person.publicPersonRef!, person.email!.trim()] as const));
+  const inboxChoiceDetails = connectionChoiceDetails([
+    ...visibleConversations.map(chat => ({ id: `chat:${chat.id}`, name: conversationLabel(chat), email: connectionEmails.get(chat.peerPersonRef ?? "") })),
+    ...connectedPeople.map(person => ({ id: `person:${person.userId}`, name: person.displayName || "Connection", email: person.email })),
+  ]);
+  const newChatChoiceDetails = connectionChoiceDetails(newChatPeople.map(person => ({
+    id: person.userId, name: person.displayName || "Connection", email: person.email,
+  })));
 
   const openConversation = (conversation: DirectMessageConversation) => {
     // Reopening the active route can be a router no-op. Refresh its exact
@@ -1491,6 +1498,24 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     }
     if (onSelect) onSelect({ kind: "conversation", ref: conversation.id });
     else void navigateDirectMessage(router, { conversationId: conversation.id });
+  };
+
+  const openConnectedPerson = (person: ConnectionSummaryEntry) => {
+    if (!userId || ownerRef.current !== userId || !person.publicPersonRef) return;
+    if (!DirectMessagesResourceService.readThread(userId, `person:${person.publicPersonRef}`)) {
+      const session = DirectMessagesResourceService.beginRequest(userId);
+      DirectMessagesResourceService.writeThread(userId, session, `person:${person.publicPersonRef}`, {
+        ...EMPTY_THREAD, peerPersonRef: person.publicPersonRef,
+        peerDisplayName: person.displayName ?? null, peerPhotoUrl: person.photoUrl ?? null,
+      }, []);
+    }
+    setNewChatOpen(false);
+    if (requestedPersonRef === person.publicPersonRef || displayThread.peerPersonRef === person.publicPersonRef) {
+      void loadThread({ preserveMessages: isCurrentRead });
+      return;
+    }
+    if (onSelect) onSelect({ kind: "person", ref: person.publicPersonRef });
+    else void navigateDirectMessage(router, { personRef: person.publicPersonRef });
   };
 
   const backToConnections = () => {
@@ -1537,6 +1562,57 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     attachmentDrafts.current.set(draftScope, file);
     setAttachment(file);
     setComposerError(null);
+  };
+
+  const attachmentPickerBusy = openingAttachmentPicker !== null && openingAttachmentPicker === attachmentPickerLease.current;
+  const openAttachmentPicker = async (kind: "photo" | "video" | "document") => {
+    if (!canCompose || recordingVoice || sendingSelections.current.has(draftScope) ||
+        sendAttempts.current.get(draftScope)?.unconfirmed || attachmentPickerLease.current) return;
+    const principal = snapshotValidatedAuthSessionOwner();
+    if (!principal || principal.userId !== userId) return;
+    const generation = operationGeneration.current;
+    const lease = {};
+    const current = () => attachmentPickerLease.current === lease && generation === operationGeneration.current &&
+      ownerRef.current === userId && selectionRef.current === routeSelection &&
+      readAdmission.current.admitted && readAdmission.current.lane === "people" &&
+      currentThread.current.canSend && isValidatedAuthSessionOwnerCurrent(principal);
+    attachmentPickerLease.current = lease;
+    const input = kind === "photo" ? photoInputRef.current : kind === "video" ? videoInputRef.current : documentInputRef.current;
+    try {
+      const native = Capacitor.isNativePlatform();
+      if (!native || kind !== "photo" && Capacitor.getPlatform() !== "ios") {
+        // Keep browser activation synchronous. The keyed input belongs only to this visit.
+        input?.click();
+        return;
+      }
+      setOpeningAttachmentPicker(lease);
+      const options = { reportUnreadableSelection: true };
+      const files = kind === "photo" ? await captureNativePhotos(1, options) : await pickNativeIosFiles(1, options);
+      if (!current()) return;
+      if (files === null) throw new Error("Native file selection failed");
+      const file = files[0];
+      const selectedTypes = kind === "photo" ? ["image/jpeg", "image/png", "image/webp"]
+        : kind === "video" ? ["video/mp4", "video/webm"]
+        : ["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "text/plain"];
+      if (file && !selectedTypes.includes(file.type)) {
+        morphyToast.error(kind === "video" ? "Choose an MP4 or WebM video up to 5 MB."
+          : kind === "photo" ? "Choose a JPEG, PNG, or WebP photo up to 5 MB."
+          : "Choose a PDF, Word, or text file up to 5 MB.");
+        return;
+      }
+      if (file) chooseAttachment(file);
+    } catch (error) {
+      if (current()) morphyToast.error(error instanceof NativeAttachmentReadError
+        ? "Could not read the selected photo. Try choosing it again."
+        : kind === "photo"
+        ? "Could not open Photos. Check photo access in Settings and try again."
+        : "Could not read the selected file. Try choosing it again from Files.");
+    } finally {
+      if (attachmentPickerLease.current === lease) {
+        attachmentPickerLease.current = null;
+        setOpeningAttachmentPicker(null);
+      }
+    }
   };
 
   const sendDraft = async (event?: FormEvent<HTMLFormElement>, recordedAttachment?: File) => {
@@ -1675,16 +1751,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     clientMessageId: string,
   ) => {
     const recipientPersonRef = thread.peerPersonRef ?? requestedPersonRef;
-    if (!user || !userId || !recipientPersonRef) {
+    if (!user || !userId || !recipientPersonRef || !canCompose) {
       throw new Error("Open a connected conversation to send this request.");
     }
+    const generation = selectionGeneration.current;
+    const assertCurrentSelection = () => {
+      if (!sharedSendVisit.active || generation !== selectionGeneration.current || ownerRef.current !== userId ||
+          selectionRef.current !== routeSelection || !readAdmission.current.admitted ||
+          readAdmission.current.resolvingSelection || readAdmission.current.lane !== "people") {
+        throw new DOMException("The conversation changed. Open the original chat to check your request.", "AbortError");
+      }
+    };
+    assertCurrentSelection();
     const idToken = await user.getIdToken();
+    assertCurrentSelection();
     const result = await DirectMessagesService.sendMessage({
       idToken,
       content: opaqueContent,
       recipientPersonRef,
       clientMessageId,
     });
+    assertCurrentSelection();
     atBottomRef.current = true;
     setAtBottom(true);
     loadGeneration.current += 1;
@@ -1719,6 +1806,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     const href = await resolveDirectMessageHref({
       conversationId: result.conversation.id,
     }).catch(() => null);
+    assertCurrentSelection();
     if (href) {
       const destinationScope = JSON.stringify([
         userId,
@@ -2061,25 +2149,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const peopleCountLabel = !hasPeopleCount ? "People count unavailable" : nextInboxCursor
     ? `People ${inboxItems.length} loaded, more available` : `People ${inboxItems.length}`;
   const laneSwitcher = (
-    <SegmentedTabs
-      value={lane}
-      onValueChange={(next) => chooseLane(next as "people" | "circles")}
-      ariaLabel="Message lanes"
-      options={[
-        {
-          value: "people",
-          label: "People",
-          accessibleLabel: peopleCountLabel,
-          badge: peopleBadge,
-        },
-        {
-          value: "circles",
-          label: "Circles",
-          accessibleLabel: `Circles ${circleCount}`,
-          badge: circleCount,
-        },
-      ]}
-    />
+    <div className={styles.inboxLaneSwitcher}>
+      <SegmentedTabs
+        value={lane}
+        onValueChange={(next) => chooseLane(next as "people" | "circles")}
+        ariaLabel="Message lanes"
+        options={[
+          {
+            value: "people",
+            label: "People",
+            accessibleLabel: peopleCountLabel,
+            badge: peopleBadge,
+          },
+          {
+            value: "circles",
+            label: "Circles",
+            accessibleLabel: circleCount === null ? "Circles count unavailable" : `Circles ${circleCount}`,
+            badge: circleCount ?? "—",
+          },
+        ]}
+      />
+    </div>
   );
   const normalizedThemeMode: "light" | "system" | "dark" =
     theme === "light" || theme === "dark" ? theme : "system";
@@ -2094,7 +2184,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       type="button"
       className={styles.refreshButton}
       aria-label={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
-      onClick={() => setTheme(nextThemeMode)}
+      onClick={() => commitThemeTransition(nextThemeMode, () => setTheme(nextThemeMode))}
     >
       {normalizedThemeMode === "light" ? (
         <SunIcon className="h-5 w-5" aria-hidden="true" />
@@ -2174,7 +2264,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 </Button>
               </div>
             ) : null}
-            {!loadingInbox && !inboxError && !nextInboxCursor && visibleConversations.length === 0 ? (
+            {!loadingInbox && !inboxError && !nextInboxCursor && visibleConversations.length === 0 && (!normalizedInboxSearch || !connectedSearch.loading && !connectedSearch.error && !connectedSearch.tooLong && !connectedSearch.hasMore && connectedPeople.length === 0) ? (
               <div className={styles.emptyInbox}>
                 <MessageCircle className="h-7 w-7" aria-hidden="true" />
                 <h2>{inboxSearch ? "No matching chats" : "No chats yet"}</h2>
@@ -2185,6 +2275,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </div>
             ) : null}
             {visibleConversations.map((conversation) => {
+              const email = inboxChoiceDetails.get(`chat:${conversation.id}`);
               const active =
                 activeConversationId === conversation.id ||
                 requestedConversationId === conversation.id ||
@@ -2195,7 +2286,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               return (
                 <DirectMessageInboxRow
                   key={conversation.id}
-                  label={conversationLabel(conversation)}
+                  label={`${conversationLabel(conversation)}${email ? `, ${email}` : ""}`}
                   active={active}
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
                   onOpen={() => openConversation(conversation)}
@@ -2219,8 +2310,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     <span className={styles.conversationName}>
                       {conversationLabel(conversation)}
                     </span>
+                    {email ? <span className="text-xs text-muted-foreground">{email}</span> : null}
                     <span className={styles.conversationPreview}>
-                      {conversationPreview(conversation)}
+                      {conversation.latestMessage?.senderIsViewer && !conversation.latestMessage.deletedForEveryoneAt && !conversation.latestMessageRemoval
+                        ? <MessageDeliveryStatus message={conversation.latestMessage} className={styles.inboxDeliveryState} /> : null}
+                      <span>{conversationPreview(conversation)}</span>
                     </span>
                   </span>
                   <span className={styles.conversationMeta}>
@@ -2236,6 +2330,24 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 </DirectMessageInboxRow>
               );
             })}
+            {normalizedInboxSearch ? <section aria-label="Connected people" className="px-3 py-2">
+              {connectedPeople.length ? <h2 className="mb-2 text-xs text-muted-foreground">Connected people</h2> : null}
+              {connectedSearch.loading ? <p role="status" className="text-sm text-muted-foreground">Searching connections…</p> : null}
+              {connectedSearch.tooLong ? <p role="status" className="text-sm text-muted-foreground">Use up to 160 characters to find connected people.</p> : null}
+              {connectedSearch.error ? <p role="status" className="text-sm text-muted-foreground">Connections could not be searched.</p> : null}
+              {connectedPeople.map(person => {
+                const name = person.displayName || "Connection";
+                const email = inboxChoiceDetails.get(`person:${person.userId}`);
+                return <PersonSelectionSurface key={person.userId} className={styles.newChatPerson} aria-label={`Message ${name}${email ? `, ${email}` : ""}`}
+                  disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
+                  <ConnectionPersonAvatar userId={person.userId} label={name} photoUrl={person.photoUrl} size="list" />
+                  <span><span className="block">{name}</span>{email ? <span className="block text-xs text-muted-foreground">{email}</span> : null}
+                    {!person.publicPersonRef ? <span className="block text-xs text-muted-foreground">Profile unavailable</span> : null}</span>
+                </PersonSelectionSurface>;
+              })}
+              {connectedSearch.hasMore || connectedSearch.error ? <Button type="button" variant="none" effect="fade" className={quietStyles.action}
+                disabled={connectedSearch.loading} onClick={connectedSearch.loadMore}>{connectedSearch.error ? "Retry connection search" : "Load more connections"}</Button> : null}
+            </section> : null}
             {nextInboxCursor ? <div className={styles.emptyInbox}>
               {loadingInboxPage ? <p role="status">{normalizedInboxSearch ? "Searching remaining chats…" : "Loading more chats…"}</p> : null}
               {inboxPageError ? <p role="status">{inboxPageError}</p> : null}
@@ -2446,14 +2558,16 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         <button
                           type="button"
                           className={quietStyles.action}
-                          onClick={() => photoInputRef.current?.click()}
+                          disabled={attachmentPickerBusy}
+                          onClick={() => void openAttachmentPicker("photo")}
                         >
                           Share photo
                         </button>
                         <button
                           type="button"
                           className={quietStyles.action}
-                          onClick={() => documentInputRef.current?.click()}
+                          disabled={attachmentPickerBusy}
+                          onClick={() => void openAttachmentPicker("document")}
                         >
                           Share document
                         </button>
@@ -2571,7 +2685,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     ) : null}
                                     <DirectMessageSharedContent key={`${message.id}:${activeConversationId}`} content={message.content} senderIsViewer={message.senderIsViewer} peerPersonRef={thread.peerPersonRef} textClassName={styles.messageText}
                                       searchQuery={normalizedMessageSearch} highlightClassName={styles.messageSearchHighlight} />
-                                    {lane === "people" ? <MessageAttachment key={`${presentationEpoch}:${message.id}`} message={message} admitted={isCurrentRead} isCurrentVisit={() => operationGeneration.current === presentationEpoch && readAdmission.current.admitted && readAdmission.current.lane === "people" && readAdmission.current.ownerId === userId} getIdToken={() => {
+                                    {lane === "people" ? <MessageAttachment key={`${presentationEpoch}:${message.id}:${isCurrentRead}`} message={message} admitted={isCurrentRead} isCurrentVisit={() => operationGeneration.current === presentationEpoch && readAdmission.current.admitted && readAdmission.current.lane === "people" && readAdmission.current.ownerId === userId} getIdToken={() => {
                                       if (!user) throw new Error("Sign in to open this attachment.");
                                       return user.getIdToken();
                                     }} onPhotoLoad={() => {
@@ -2592,17 +2706,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       </time>
                                     </span>
                                     {message.senderIsViewer ? (
-                                      <span
-                                        className={styles.messageDeliveryState}
-                                        aria-label={message.readAt ? "Read" : message.deliveredAt ? "Delivered" : "Sent"}
-                                        title={message.readAt ? "Read" : message.deliveredAt ? "Delivered" : "Sent"}
-                                      >
-                                        {message.readAt || message.deliveredAt ? (
-                                          <CheckCheck aria-hidden="true" className="h-3.5 w-3.5" />
-                                        ) : (
-                                          <Check aria-hidden="true" className="h-3.5 w-3.5" />
-                                        )}
-                                      </span>
+                                      <MessageDeliveryStatus message={message} className={styles.messageDeliveryState} />
                                     ) : null}
                                   </div>
                               </OneChatBubble>
@@ -2773,11 +2877,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     data-direct-message-inbox-composer={!hasRouteSelection || undefined}
                     onSubmit={(event) => void sendDraft(event)}
                   >
-                    <input ref={photoInputRef} hidden type="file" accept="image/jpeg,image/png,image/webp"
+                    <input key={`photo:${draftScope}:${lane}`} ref={photoInputRef} hidden type="file" accept="image/jpeg,image/png,image/webp"
                       onChange={(event) => { chooseAttachment(event.target.files?.[0]); event.target.value = ""; }} />
-                    <input ref={videoInputRef} hidden type="file" accept="video/mp4,video/webm"
+                    <input key={`video:${draftScope}:${lane}`} ref={videoInputRef} hidden type="file" accept="video/mp4,video/webm"
                       onChange={(event) => { chooseAttachment(event.target.files?.[0]); event.target.value = ""; }} />
-                    <input ref={documentInputRef} hidden type="file"
+                    <input key={`document:${draftScope}:${lane}`} ref={documentInputRef} hidden type="file"
                       accept="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,.pdf,.docx,.txt"
                       onChange={(event) => { chooseAttachment(event.target.files?.[0]); event.target.value = ""; }} />
                     {hasRouteSelection && isCurrentRead && !thread.canSend && messages.length > 0 ? (
@@ -2815,18 +2919,19 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <button type="button" className={styles.attachButton} aria-label="Add attachment"
-                          disabled={sending || recordingVoice || !canCompose || hasUnconfirmedSend}>
-                          <Plus className="h-5 w-5" aria-hidden="true" />
+                          disabled={sending || recordingVoice || !canCompose || hasUnconfirmedSend || attachmentPickerBusy}
+                          aria-busy={attachmentPickerBusy}>
+                          {attachmentPickerBusy ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Plus className="h-5 w-5" aria-hidden="true" />}
                         </button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="start" side="top" className={styles.attachmentMenu} data-messages-type-scale>
-                        <DropdownMenuItem onSelect={() => photoInputRef.current?.click()}>
+                        <DropdownMenuItem onSelect={() => void openAttachmentPicker("photo")}>
                           <ImageIcon className="h-4 w-4" aria-hidden="true" /> Photo
                         </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => videoInputRef.current?.click()}>
+                        <DropdownMenuItem onSelect={() => void openAttachmentPicker("video")}>
                           <Play className="h-4 w-4" aria-hidden="true" /> Video
                         </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => documentInputRef.current?.click()}>
+                        <DropdownMenuItem onSelect={() => void openAttachmentPicker("document")}>
                           <FileText className="h-4 w-4" aria-hidden="true" /> Document
                         </DropdownMenuItem>
                         <p className={styles.attachmentLimit}>Up to 5 MB</p>
@@ -3068,27 +3173,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </div>
             ) : null}
             {newChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
-              aria-label={`Message ${person.displayName || "connection"}`}
-              disabled={!person.publicPersonRef} onClick={() => {
-                if (!person.publicPersonRef) return;
-                if (userId && !DirectMessagesResourceService.readThread(userId, `person:${person.publicPersonRef}`)) {
-                  const session = DirectMessagesResourceService.beginRequest(userId);
-                  DirectMessagesResourceService.writeThread(userId, session, `person:${person.publicPersonRef}`, {
-                    ...EMPTY_THREAD, peerPersonRef: person.publicPersonRef,
-                    peerDisplayName: person.displayName ?? null, peerPhotoUrl: person.photoUrl ?? null,
-                  }, []);
-                }
-                setNewChatOpen(false);
-                if (
-                  (requestedPersonRef && requestedPersonRef === person.publicPersonRef) ||
-                  (displayThread.peerPersonRef && displayThread.peerPersonRef === person.publicPersonRef)
-                ) {
-                  void loadThread({ preserveMessages: isCurrentRead });
-                  return;
-                }
-                if (onSelect) onSelect({ kind: "person", ref: person.publicPersonRef });
-                else void navigateDirectMessage(router, { personRef: person.publicPersonRef });
-              }}>
+              aria-label={`Message ${person.displayName || "connection"}${newChatChoiceDetails.has(person.userId) ? `, ${newChatChoiceDetails.get(person.userId)}` : ""}`}
+              disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
               <ConnectionPersonAvatar
                 userId={person.userId}
                 label={person.displayName || "Connection"}
@@ -3097,7 +3183,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 fromContacts={person.connectedFromContacts}
                 size="list"
               />
-              <span>{person.displayName || "Connection"}</span>
+              <span><span className="block">{person.displayName || "Connection"}</span>
+                {newChatChoiceDetails.has(person.userId) ? <span className="block text-xs text-muted-foreground">{newChatChoiceDetails.get(person.userId)}</span> : null}
+              </span>
             </PersonSelectionSurface>)}
             {newChatHasMore ? <Button type="button" variant="none" effect="fade" className={cn(styles.newChatMore, quietStyles.action)} disabled={newChatLoading}
               onClick={() => setNewChatPage((page) => page + 1)}>Load more</Button> : null}

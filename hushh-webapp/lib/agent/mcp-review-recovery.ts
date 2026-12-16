@@ -13,13 +13,16 @@ type Review = Parameters<NonNullable<AgentChatStreamHandlers["onMcpReview"]>>[0]
 export async function recoverMcpReviews(input: Pick<ChatInput,
   "userId" | "vaultOwnerToken" | "vaultKey" | "loadConnectorConfigurations"
 > & { conversationId: string; transport?: "native-adk-v1";
-  isCurrent: () => boolean; handlers: AgentChatStreamHandlers }): Promise<Review[]> {
+  isCurrent: () => boolean; handlers: AgentChatStreamHandlers;
+  /** Optional internal continuation hook so an in-page interrupt shares its original attempt. */
+  resumeTurn?: (resumeInput: ChatInput) => Promise<unknown> }): Promise<Review[]> {
+  const { resumeTurn, ...chatInput } = input;
   const owner = snapshotValidatedAuthSessionOwner();
   const epoch = snapshotVaultSessionEpoch();
   const current = () => Boolean(owner?.userId === input.userId &&
     isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch) && input.isCurrent());
   if (!current()) return [];
-  const response = await ApiService.getAgentChatHistory({ ...input, limit: 1 });
+  const response = await ApiService.getAgentChatHistory({ ...chatInput, limit: 1 });
   if (!response.ok) throw new Error("Reconnect to restore the connector review.");
   const payload = await response.json() as { mcpReviews?: unknown };
   if (!current() || !Array.isArray(payload.mcpReviews) || payload.mcpReviews.length > 32) return [];
@@ -47,7 +50,7 @@ export async function recoverMcpReviews(input: Pick<ChatInput,
       resume: async (approval, signal, handlers) => {
         if (attempted || !current() || signal?.aborted) throw new Error("This review is no longer active.");
         attempted = true;
-        await streamAgentChat({ ...input, message: "", signal, handlers: handlers ?? input.handlers,
+        await (resumeTurn ?? streamAgentChat)({ ...chatInput, message: "", signal, handlers: handlers ?? input.handlers,
           resumeMcpReview: { interruptId: item.interruptId, reference, approval, ...(transport ? { transport } : {}) },
         });
         if (!current()) throw new Error("The connector session changed.");

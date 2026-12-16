@@ -20,6 +20,7 @@
 
 import {
   buildOneSetupCapabilityRoute,
+  buildOneVaultRoute,
   KAI_MARKET_PATH,
   normalizeInternalRouteHref,
   resolveOnboardingCapabilityForRoute,
@@ -193,6 +194,7 @@ export function profileOriginCrumbLabel(backHref: string): string {
     [ROUTES.PKM]: "Memory",
     [ROUTES.PKM_RECENT]: "Recently learned",
     [ROUTES.PKM_LOGINS]: "Website logins",
+    [ROUTES.ONE_VAULT]: "Vault & Secrets",
     [ROUTES.PKM_LOCATION]: "Location",
     [ROUTES.PKM_LOCATION_DETAIL]: "Detail",
     [ROUTES.ONE_MARKETPLACE]: "Marketplace",
@@ -320,7 +322,9 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       if (pathname !== ROUTES.ONE_WALLET) return undefined;
       return {
         backHref: ROUTES.ONE_HOME,
-        width: "content",
+        // Location's agent column: the top bar, the tab strip and the cards
+        // under it are one measure.
+        width: "agent",
         align: "center",
         suppressFallbackTitle: true,
         items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Wallet" }],
@@ -453,7 +457,8 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const setupBackHref = resolveCapabilitySetupBackHref(pathname, originHref);
       return {
         backHref: setupBackHref || ROUTES.ONE_HOME,
-        width: "content",
+        // Finance renders in Location's agent column, so its top bar does too.
+        width: "agent",
         align: "center",
         suppressFallbackTitle: true,
         items: [{ label: "Finance" }],
@@ -979,7 +984,8 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        // Mail's workspace shares Location's agent column (see gmail-receipts-page.tsx).
+        width: "agent",
         align: "center",
         items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Mail" }],
       };
@@ -992,7 +998,9 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        // The page is an `agent` shell (880px). The top bar frame and its tab strip take their
+        // measure from this width, so "profile" left them 16px narrower than the Schedule cards.
+        width: "agent",
         align: "center",
         items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Calendar" }],
       };
@@ -1073,11 +1081,28 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     },
   },
   {
+    id: "one-vault",
+    resolve: (pathname, searchParams) => {
+      if (pathname !== ROUTES.ONE_VAULT) return undefined;
+      const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
+      return {
+        backHref: originHref || ROUTES.PKM,
+        width: "profile",
+        align: "center",
+        suppressFallbackTitle: true,
+        items: [
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
+          { label: "Vault & Secrets" },
+        ],
+      };
+    },
+  },
+  {
     id: "pkm-logins",
     resolve: (pathname) => {
       if (pathname !== ROUTES.PKM_LOGINS) return undefined;
-      return { backHref: ROUTES.PKM, width: "profile", align: "center", items: [
-        { label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Memory", href: ROUTES.PKM }, { label: "Website logins" },
+      return { backHref: buildOneVaultRoute("logins"), width: "profile", align: "center", items: [
+        { label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Vault & Secrets", href: ROUTES.ONE_VAULT }, { label: "Website logins" },
       ] };
     },
   },

@@ -6,6 +6,7 @@ import { connectionAvatarInitials } from "@/components/connections/connection-pe
 import { overviewFacts } from "@/components/kai/views/portfolio-display-facts";
 import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
 import { sinceBought } from "@/lib/kai/portfolio-performance";
+import { localCompanyMark, matchesLocalCompanyMark } from "@/lib/kai/company-mark";
 import type { PortfolioData } from "@/components/kai/types/portfolio";
 import type { HoldingMobileCardViewModel } from "@/components/kai/holdings/holding-mobile-card";
 
@@ -159,5 +160,58 @@ describe("Issue #10926 Finance P0 fixes", () => {
     expect(facts.change).toBeCloseTo(bought!.gain, 2);
     expect(facts.changePct).toBeCloseTo(bought!.pct!, 2);
     expect(facts.unitemizedBalance).toBeCloseTo(6_896.64, 2);
+  });
+
+  it("provides a local SPDR mark for SPY so ETF avatars never render blank white", () => {
+    expect(localCompanyMark("SPY")).toBe("/brand/holdings/spdr.svg");
+    expect(matchesLocalCompanyMark("SPY", "SPDR S&P 500 ETF Trust")).toBe(true);
+  });
+
+  it("routes equity logos through the first-party Hub logo proxy and caches company facts per symbol", async () => {
+    const { getCompanyLogoUrl } = await import("@/components/kai/shared/symbol-avatar");
+    const { readKaiCompanyFacts } = await import("@/lib/services/kai-company-facts-read");
+
+    const logoUrl = getCompanyLogoUrl({ symbol: "AAPL" });
+    expect(logoUrl).toBe("/api/market/logo/AAPL.png");
+    expect(logoUrl).not.toContain("financialmodelingprep.com");
+    expect(getCompanyLogoUrl({ symbol: "BRK.B" })).toBe("/api/market/logo/BRK.B.png");
+
+    const allFacts: Record<string, { symbol: string; market_cap: number; pe_ratio: number }> = {
+      AAPL: { symbol: "AAPL", market_cap: 3_500_000_000_000, pe_ratio: 31.4 },
+      MSFT: { symbol: "MSFT", market_cap: 3_200_000_000_000, pe_ratio: 34.1 },
+      NVDA: { symbol: "NVDA", market_cap: 3_400_000_000_000, pe_ratio: 44.2 },
+    };
+    const requestedPaths: string[] = [];
+    const fakeRequest = async (path: string) => {
+      requestedPaths.push(path);
+      const url = new URL(path, "https://one.hussh.si");
+      const syms = (url.searchParams.get("symbols") ?? "").split(",").filter(Boolean);
+      const subset = Object.fromEntries(syms.map((s) => [s, allFacts[s]]).filter(([, v]) => Boolean(v)));
+      return new Response(
+        JSON.stringify({ facts: subset }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    };
+
+    const first = await readKaiCompanyFacts(
+      { userId: "user-wave1", symbols: ["AAPL", "MSFT"] },
+      "tok",
+      fakeRequest,
+    );
+    expect(first.AAPL?.pe_ratio).toBe(31.4);
+    expect(requestedPaths).toHaveLength(1);
+    expect(requestedPaths[0]).toContain("symbols=AAPL%2CMSFT");
+
+    // Second call with 2 cached + 1 new symbol fetches ONLY the uncached symbol (NVDA).
+    const second = await readKaiCompanyFacts(
+      { userId: "user-wave1", symbols: ["AAPL", "MSFT", "NVDA"] },
+      "tok",
+      fakeRequest,
+    );
+    expect(second.AAPL?.pe_ratio).toBe(31.4);
+    expect(second.NVDA?.pe_ratio).toBe(44.2);
+    expect(requestedPaths).toHaveLength(2);
+    expect(requestedPaths[1]).toContain("symbols=NVDA");
+    expect(requestedPaths[1]).not.toContain("AAPL");
   });
 });

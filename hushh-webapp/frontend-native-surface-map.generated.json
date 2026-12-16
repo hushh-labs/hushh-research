@@ -259,6 +259,10 @@
       "file": "app/api/kai/[...path]/route.ts"
     },
     {
+      "template": "/api/market/logo/{symbol}",
+      "file": "app/api/market/logo/[symbol]/route.ts"
+    },
+    {
       "template": "/api/market/quotes",
       "file": "app/api/market/quotes/route.ts"
     },
@@ -5610,7 +5614,6 @@
       "voice_action_contract_ids": [
         "messages.copy_text",
         "messages.start_voice_call",
-        "messages.withdraw_location_request",
         "route.messages_connections"
       ],
       "api_dependencies": [],
@@ -5847,7 +5850,7 @@
       "physical_page_exists": true,
       "route_contract": {
         "mode": "redirect",
-        "exemption_reason": "Compatibility-only redirect to the canonical Memory Secrets area; no separate website-login screen.",
+        "exemption_reason": "Compatibility-only redirect to the canonical Vault & Secrets logins tab; no separate website-login screen.",
         "shell_verification_file": null,
         "shell_verification_includes": [],
         "interaction_layer_policy": {
@@ -5855,7 +5858,7 @@
         },
         "voice_playbook": {
           "playbook_id": "route.one.pkm.logins.compatibility",
-          "purpose": "Compatibility-only redirect to the canonical Memory Secrets area; no separate website-login screen.",
+          "purpose": "Compatibility-only redirect to the canonical Vault & Secrets logins tab; no separate website-login screen.",
           "screen": "pkm",
           "entry_cue": "",
           "proactivity": "ambient",
@@ -5870,10 +5873,10 @@
             "callback_error": "Return to the verified root Chat route without claiming success.",
             "route_mismatch": "Use the verified current route and its generated actions only."
           },
-          "completion_boundary": "The redirect completes after Memory opens; secret use still requires the unlocked owner and explicit Allow.",
-          "next_route": "/one/pkm",
+          "completion_boundary": "The redirect completes after Vault & Secrets opens; secret use still requires the unlocked owner and explicit Allow.",
+          "next_route": "/one/vault?tab=logins",
           "return_policy": "stay",
-          "out_of_scope_behavior": "Use the canonical Memory Secrets controls."
+          "out_of_scope_behavior": "Use the canonical Vault & Secrets controls."
         }
       },
       "native": {
@@ -6057,11 +6060,13 @@
         "route.profile_net_worth_score",
         "route.profile_payouts",
         "route.profile_pkm_agent_lab",
+        "route.profile_preferences_panel",
         "route.profile_privacy",
         "route.profile_referrals_panel",
         "route.profile_request_pricing",
         "route.profile_security_panel",
         "route.profile_support_panel",
+        "route.profile_trusted_devices",
         "route.profile_world_model"
       ],
       "api_dependencies": [],
@@ -9923,6 +9928,75 @@
       "thread_and_consent_contract": null
     },
     {
+      "route": "/one/vault",
+      "page_file": "app/one/vault/page.tsx",
+      "physical_page_exists": true,
+      "route_contract": {
+        "mode": "standard",
+        "exemption_reason": null,
+        "shell_verification_file": "app/one/vault/page.tsx",
+        "shell_verification_includes": [
+          "AppPageShell",
+          "AppPageHeaderRegion",
+          "AppPageContentRegion",
+          "PageHeader"
+        ],
+        "interaction_layer_policy": {
+          "allowed_families": []
+        },
+        "voice_playbook": {
+          "playbook_id": "route.one.vault",
+          "purpose": "Help the owner browse and manage vault-encrypted website logins, Wallet cards, API keys, and IDs without secret values entering chat.",
+          "screen": "one_vault",
+          "entry_cue": "",
+          "proactivity": "ambient",
+          "primary_action_id": null,
+          "happy_path_action_ids": [],
+          "required_inputs": [],
+          "recoveries": {
+            "blocked": "Explain the current guard and retain the goal.",
+            "cancelled": "Respect the cancellation and retain a safe next step.",
+            "failed": "Acknowledge the failure without claiming completion.",
+            "timeout": "Retain the goal and offer one safe retry.",
+            "callback_error": "Return to the verified callback recovery path without claiming success.",
+            "route_mismatch": "Use the verified current route and its generated actions only."
+          },
+          "completion_boundary": "Secret values decrypt only inside the unlocked owner surface and require explicit owner interaction; navigation never reveals or shares a secret.",
+          "next_route": null,
+          "return_policy": "stay",
+          "out_of_scope_behavior": "Answer naturally without inventing a control."
+        }
+      },
+      "native": {
+        "route": "/one/vault",
+        "classification": "native-required-functional",
+        "initialRoute": "/login?redirect=%2Fone%2Fvault",
+        "expectedMarker": "native-route-one-vault",
+        "expectedRoute": "/one/vault",
+        "autoReviewerLogin": true,
+        "expectedAuth": "authenticated",
+        "allowedDataStates": [
+          "loaded",
+          "empty-valid",
+          "unavailable-valid"
+        ]
+      },
+      "shell": {
+        "app_page_shell": true,
+        "page_header": true,
+        "settings_ui": false,
+        "shared_loader": false,
+        "back_button_pattern": "shared-shell"
+      },
+      "voice_action_contract_file": "app/one/vault/page.voice-action-contract.json",
+      "voice_action_contract_ids": [
+        "route.one_vault"
+      ],
+      "api_dependencies": [],
+      "native_plugin_dependencies": [],
+      "thread_and_consent_contract": null
+    },
+    {
       "route": "/one/wallet",
       "page_file": "app/one/wallet/page.tsx",
       "physical_page_exists": true,
@@ -11840,5 +11914,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "7dd16cfde13df64008ece9e8a804601ca444104ea6938c2fac4f5847fffcc66d"
+  "content_sha256": "a51ba7c06a326bb8a89cbb784ac7590e3ccd8cbba47c457d9a29a818ac8a0870"
 }

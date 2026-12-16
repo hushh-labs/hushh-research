@@ -53,6 +53,16 @@ describe("the day for proposing a new time", () => {
     expect(view.you.accounts).toEqual([{ accountId: "second", email: "second@example.test", status: "incomplete", reason: "calendar_unreadable", uncheckedCalendars: ["Holidays"] }]);
   });
 
+  it("carries the one work domain to suggest signing in with, and only ever as a bare domain", async () => {
+    mocks.shared.mockResolvedValue(wire({ workspace_domain: "Hushh.AI" }));
+    expect((await readInvitationDayView({ ...base, event, custody: "shared" })).workspaceDomain).toBe("hushh.ai");
+    // An older server says nothing; anything that is not a bare domain is dropped, never shown to the owner.
+    for (const value of [undefined, null, "", 4, "someone@hushh.ai", "hushh.ai/login", "javascript:alert(1)", "two words.com", "hushh"]) {
+      mocks.shared.mockResolvedValue(wire({ workspace_domain: value }));
+      expect((await readInvitationDayView({ ...base, event, custody: "shared" })).workspaceDomain).toBeNull();
+    }
+  });
+
   it("treats a person with a status it does not know as unknown, and an account status it does not know as unavailable", async () => {
     mocks.shared.mockResolvedValue(wire({
       people: [{ key: "p0", label: "A", organizer: false, status: "free?", reason: "whatever", busy: [] }],

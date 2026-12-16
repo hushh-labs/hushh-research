@@ -44,16 +44,17 @@ class ScheduledOneTask:
         except ValueError:
             raise ScheduleRefused("SCHEDULE_PARAMETERS_REFUSED") from None
         if request.goal_id is not None:
-            if self.grants.authority.environment != "dev":
-                raise ScheduleRefused("SCHEDULE_GOAL_LINK_UNAVAILABLE")
             from hushh_mcp.services.pod_goals_projection import read_pod_goals_projection
 
             goals, _ = await read_pod_goals_projection(
                 self.log,
                 hushh_id=self.grants.authority.hushh_id,
                 owner_user_id=self.grants.owner_id,
+                background=True,
             )
-            if goals is None or not any(item.id == request.goal_id for item in goals.goals):
+            if goals is None or not any(
+                item.id == request.goal_id and item.status == "active" for item in goals.goals
+            ):
                 raise ScheduleRefused("SCHEDULE_GOAL_LINK_UNAVAILABLE")
         model = await resolve_scheduled_model(
             self.log, pod_id=self.grants.authority.hushh_id, check=self.check

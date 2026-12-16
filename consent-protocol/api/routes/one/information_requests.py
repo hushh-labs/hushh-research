@@ -5,7 +5,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 
 from api.middleware import require_vault_owner_token
 from hushh_mcp.services.information_request_service import (
@@ -29,6 +29,7 @@ class CreateInformationRequest(InformationRequestPriceSelection):
     connector_key_id: str = Field(min_length=1, max_length=200)
     idempotency_key: str = Field(min_length=16, max_length=256)
     price_binding: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    prevent_pending_duplicate: StrictBool = False
 
 
 def _service() -> InformationRequestService:
@@ -37,6 +38,11 @@ def _service() -> InformationRequestService:
 
 def _http(exc: Exception) -> HTTPException:
     if isinstance(exc, InformationRequestError):
+        if exc.code == "INFORMATION_REQUEST_ALREADY_PENDING":
+            return HTTPException(
+                status_code=409,
+                detail={"code": exc.code, "message": str(exc)},
+            )
         return HTTPException(status_code=exc.status_code, detail=str(exc))
     if (
         isinstance(exc, CommerceProviderError)
@@ -81,6 +87,7 @@ async def create_information_request(
             duration_seconds=payload.duration_seconds,
             connector_key_id=payload.connector_key_id,
             idempotency_key=payload.idempotency_key,
+            **({"prevent_pending_duplicate": True} if payload.prevent_pending_duplicate else {}),
             **({"price_binding": payload.price_binding} if payload.price_binding else {}),
             **({"mirror_to_people": True} if payload.mirror_to_people else {}),
         )

@@ -9,6 +9,8 @@
  * revocations and cancellations take effect everywhere immediately.
  */
 
+import { v5 as uuidv5 } from "uuid";
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -71,6 +73,17 @@ export function isPeopleShareReference(content: string): boolean {
       infoRequestReference(content) ||
       locationRequestReference(content) ||
       locationShareReference(content),
+  );
+}
+
+/** One card per authorized reference and sender/peer pair, across devices. */
+export function peopleShareMessageId(ownerId: string, peerPersonRef: string, content: string): string {
+  if (!ownerId || !peerPersonRef || !isPeopleShareReference(content)) {
+    throw new Error("Open a connected conversation to send this request.");
+  }
+  return uuidv5(
+    JSON.stringify(["hussh:people:share-card:v1", ownerId, peerPersonRef, content.trim().toLowerCase()]),
+    uuidv5.URL,
   );
 }
 

@@ -366,6 +366,7 @@ tests/test_llm_operon_stream_error_leak.py
 tests/test_stream_agent_thinking_gemini_error_cwe209.py
 tests/test_one_location_db_error_detail_cwe209.py
 tests/test_cloudbuild_step_arg_limit.py
+tests/test_dark_sandbox_route.py
 tests/test_one_wallet_card_deploy_parity.py
 tests/test_account_generation_admission_deploy.py
 tests/test_gmail_information_request_release_contract.py
@@ -1815,6 +1816,14 @@ tests/services/test_agent_sandbox_phase2_routing_and_proxy.py
 tests/services/test_agent_sandbox_phase3_edge_and_puppy.py
 tests/test_personal_sandbox_harness_parity.py
 tests/test_dev_ace_deploy_parity.py
+
+# Hosted Calendar account verification and single-use booking.
+tests/test_personal_sandbox_workspace_parity.py
+tests/test_calendar_pod_capacity.py
+tests/test_google_calendar_broker_scopes.py
+tests/test_pod_connectors_mail_calendar_location.py
+tests/test_calendar_booking_grants.py
+tests/test_calendar_booking_links_postgres.py
 
 # Paid scope sharing UX, live incoming consent cards, and Pod consent continuation/history parity.
 tests/test_paid_scope_chat_ux_and_live_cards.py

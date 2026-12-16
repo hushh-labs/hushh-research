@@ -1343,9 +1343,42 @@ def test_atomic_private_share_commits_grant_envelope_and_events_together() -> No
     assert service.atomic_params[0]["is_sos_lane"] is False
     assert "INSERT INTO one_location_share_grants" in sql
     assert "INSERT INTO one_location_envelopes" in sql
-    assert sql.count("INSERT INTO one_location_events") == 2
+    assert sql.count("INSERT INTO one_location_events") == 3
+    assert "revoked_grant_events AS (" in sql
     assert len(service.notifications) == 1
     assert service.notifications[0]["reason"] == "check_in"
+
+
+@pytest.mark.parametrize("replay", [False, True])
+def test_atomic_private_share_returns_stored_replacement_receipt(replay) -> None:
+    replacement = {
+        "id": "11111111-2222-4333-8444-555555555555",
+        "status": "revoked",
+        "revokedAt": "2026-12-14T12:00:00Z",
+        "updatedAt": "2026-12-14T12:00:00Z",
+    }
+
+    class ReceiptProbe(AtomicPrivateShareProbe):
+        def _execute_atomic_private_share(self, **kwargs):
+            row = super()._execute_atomic_private_share(**kwargs)
+            row["grant_row"]["metadata"]["replaced_grants"] = [replacement]
+            return row
+
+    service = ReceiptProbe(replay=replay)
+    now = datetime.now(timezone.utc)
+    result = service.create_grant_with_initial_envelope(
+        owner_user_id="owner",
+        recipient_user_id="recipient",
+        recipient_key_id="recipient-key",
+        duration_hours=1,
+        client_operation_id="123e4567-e89b-12d3-a456-426614174001",
+        confirmed_at=now,
+        envelope={**encrypted_envelope("recipient-key"), "capturedAt": now.isoformat()},
+        share_kind="share",
+        enforce_connection=True,
+    )
+    assert result["replacedGrants"] == [replacement]
+    assert result["idempotentReplay"] is replay
 
 
 def test_atomic_private_share_replay_does_not_notify_again() -> None:
@@ -1369,6 +1402,7 @@ def test_atomic_private_share_replay_does_not_notify_again() -> None:
 
     assert result["idempotentReplay"] is True
     assert service.notifications == []
+    assert "replacedGrants" not in result  # Legacy receipt means unknown, not no replacements.
 
 
 def test_atomic_private_share_stale_committed_replay_still_succeeds() -> None:
@@ -2093,6 +2127,7 @@ class FourUserMemoryService(OneLocationAgentService):
         recipient_user_id: str,
         requested_circle_id: str | None,
         grant_params: dict,
+        replaced_grant_ids_out: list[str] | None = None,
     ) -> dict | None:
         """In-memory implementation of the production transaction seam."""
         relationship_circle_id = self._lock_circle_share_eligibility(
@@ -2113,7 +2148,7 @@ class FourUserMemoryService(OneLocationAgentService):
         # quietly go on reproducing the kind-blind revoke that #5506 was: a
         # copy here that drifted from production would make every lane test in
         # this file pass while the real UPDATE stayed broken.
-        self._execute_many(
+        replaced_rows = self._execute_many(
             """
             UPDATE one_location_share_grants
             SET status = 'revoked'
@@ -2125,6 +2160,8 @@ class FourUserMemoryService(OneLocationAgentService):
             """,
             params,
         )
+        if replaced_grant_ids_out is not None and replaced_rows:
+            replaced_grant_ids_out.extend(str(item["id"]) for item in replaced_rows)
         row = self._execute_one(
             "INSERT INTO one_location_share_grants VALUES (...) RETURNING *",
             params,
@@ -10359,3 +10396,540 @@ def test_set_never_share_location_history_persists_flag(monkeypatch):
     assert updated.never_share_location_history is True
     assert updated.as_payload()["never_share_location_history"] is True
     assert captured["params"]["never_share_location_history"] is True
+
+
+def _replacement_service(monkeypatch):
+    service = OneLocationAgentService()
+    pushes: list[dict] = []
+    monkeypatch.setattr(service, "_assert_location_accounts_active", lambda *_a, **_kw: None)
+    monkeypatch.setattr(service, "_is_location_peer_eligible", lambda **_kw: True)
+    monkeypatch.setattr(
+        service,
+        "_recipient_key_row",
+        lambda **_kw: {"key_id": "key-user-b", "display_name": "User B", "phone_number": None},
+    )
+    monkeypatch.setattr(service, "_mint_grant_capability_token", lambda **_kw: None)
+    monkeypatch.setattr(
+        service,
+        "_identity_row",
+        lambda uid: {"display_name": "User A" if uid == "user_a" else "User B"},
+    )
+    monkeypatch.setattr(
+        service,
+        "_send_metadata_notification",
+        lambda **kwargs: pushes.append(kwargs) or True,
+    )
+    monkeypatch.setattr(
+        service,
+        "_execute_one",
+        lambda sql, _params=None: (
+            {"sharing_state": "on"} if "FROM one_location_account_settings" in str(sql) else None
+        ),
+    )
+
+    @contextmanager
+    def _guard(**_kw):
+        yield
+
+    monkeypatch.setattr(service, "_key_bound_writer_guard", _guard)
+    monkeypatch.setattr(
+        "hushh_mcp.services.product_value_receipts.capture_value_epoch_sync", lambda _uid: 1
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.services.product_value_receipts.record_location_effect_sync", lambda **_kw: None
+    )
+
+    return service, pushes
+
+
+def _atomic_replacement_row(params, now, *, replay):
+    metadata = json.loads(params["metadata_json"])
+    return {
+        "grant_row": {
+            "id": params["grant_id"],
+            "owner_user_id": "user_a",
+            "recipient_user_id": "user_b",
+            "recipient_key_id": "key-b",
+            "status": "active",
+            "consent_scope": "cap.location.live.view",
+            "capability_scopes": [],
+            "duration_hours": 1.0,
+            "expires_at": now + timedelta(hours=1),
+            "duration_mode": "timed",
+            "latest_envelope_id": params["envelope_id"],
+            "metadata": metadata,
+            "recipient_display_name": "User B",
+        },
+        "envelope_row": {
+            "id": params["envelope_id"],
+            "grant_id": params["grant_id"],
+            "owner_user_id": "user_a",
+            "recipient_user_id": "user_b",
+            "recipient_key_id": "key-b",
+            "algorithm": "ECDH-P256-AES256-GCM",
+            "ciphertext": "cipher",
+            "iv": "iv",
+            "sender_ephemeral_public_key_jwk": {"kty": "EC"},
+            "captured_at": now,
+            "source_platform": "web",
+            "publication_context": "private_foreground",
+            "created_at": now,
+            "metadata": {},
+        },
+        "idempotent_replay": replay,
+        "recipient_key_active": True,
+        "replaced_grant_ids": ["grant-old-atomic"],
+    }
+
+
+def test_enforced_grant_replacement_emits_revoked_event_and_push(
+    monkeypatch,
+) -> None:
+    circle_id = "550e8400-e29b-41d4-a716-446655440000"
+
+    class Result:
+        def __init__(self, *, first=None, rows=None):
+            self._first = first
+            self._rows = rows or []
+
+        def mappings(self):
+            return self
+
+        def first(self):
+            return self._first
+
+        def all(self):
+            return self._rows
+
+    def _run_enforced_replacement(*, replaced_rows):
+        events: list[dict] = []
+
+        class Connection:
+            def execute(self, query, params=None):
+                sql = str(query)
+                values = dict(params or {})
+                if "FROM connections" in sql:
+                    return Result()
+                if "SELECT mine.circle_id::text AS circle_id" in sql:
+                    return Result(first={"circle_id": circle_id})
+                if "FROM one_location_circles" in sql and "FOR SHARE" in sql:
+                    return Result(first={"id": circle_id})
+                if "FROM one_location_circle_memberships" in sql and "FOR SHARE" in sql:
+                    return Result(rows=[{"user_id": "user_a"}, {"user_id": "user_b"}])
+                if "UPDATE one_location_share_grants" in sql:
+                    return Result(rows=replaced_rows)
+                if "INSERT INTO one_location_share_grants" in sql:
+                    return Result(
+                        first={
+                            "id": "grant-new",
+                            "owner_user_id": "user_a",
+                            "recipient_user_id": "user_b",
+                            "recipient_key_id": "key-user-b",
+                            "status": "active",
+                            "consent_scope": "cap.location.live.view",
+                            "capability_scopes": [],
+                            "duration_hours": 1.0,
+                            "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+                            "duration_mode": "timed",
+                            "source_circle_id": circle_id,
+                            "metadata": {"share_kind": "share", "reason": "owner_approved"},
+                            "recipient_display_name": "User B",
+                            "recipient_phone_number": None,
+                        }
+                    )
+                if "INSERT INTO one_location_events" in sql:
+                    events.append(values)
+                return Result()
+
+        class Engine:
+            @contextmanager
+            def begin(self):
+                yield Connection()
+
+        service, pushes = _replacement_service(monkeypatch)
+        monkeypatch.setattr(
+            one_location_agent_module, "get_db", lambda: SimpleNamespace(engine=Engine())
+        )
+
+        grant = service.create_grant(
+            owner_user_id="user_a",
+            recipient_user_id="user_b",
+            recipient_key_id="key-user-b",
+            duration_hours=1,
+            enforce_connection=True,
+        )
+        return grant, events, pushes
+
+    grant, events, pushes = _run_enforced_replacement(
+        replaced_rows=[
+            {
+                "id": "grant-old",
+                "expires_at": datetime.now(timezone.utc) + timedelta(hours=2),
+                "metadata": {"share_kind": "share", "reason": "owner_approved"},
+            }
+        ]
+    )
+    assert grant["id"] == "grant-new"
+    assert len(events) == 2
+    revoked_meta = json.loads(events[1]["event_metadata_json"])
+    assert events[1]["grant_id"] == "grant-old"
+    assert revoked_meta["reason"] == "replaced"
+    assert revoked_meta["replaced_by_grant_id"] == "grant-new"
+    assert revoked_meta["share_kind"] == "standard"
+    revoked_pushes = [p for p in pushes if p["notification_type"] == "location_share_revoked"]
+    assert len(revoked_pushes) == 1
+    assert revoked_pushes[0]["user_id"] == "user_b"
+    assert revoked_pushes[0]["data"]["grant_id"] == "grant-old"
+    assert revoked_pushes[0]["data"]["replaced_by_grant_id"] == "grant-new"
+
+    # Negative control: a new grant with no prior same-lane row emits no revoke.
+    _, fresh_events, fresh_pushes = _run_enforced_replacement(replaced_rows=[])
+    assert len(fresh_events) == 1
+    assert [p for p in fresh_pushes if p["notification_type"] == "location_share_revoked"] == []
+
+
+def test_non_enforced_and_atomic_replacement_emit_revoked_event_and_push(monkeypatch) -> None:
+    # Non-enforced path (used by request approval and direct un-enforced grants)
+    service, pushes = _replacement_service(monkeypatch)
+    inserted_events: list[dict] = []
+    monkeypatch.setattr(
+        service,
+        "_execute_many",
+        lambda sql, _params=None: (
+            [{"id": "grant-old-non-enforced", "metadata": {"share_kind": "share"}}]
+            if "UPDATE one_location_share_grants" in str(sql)
+            else []
+        ),
+    )
+
+    def _fake_one(sql, params=None):
+        text_sql = str(sql)
+        if "FROM one_location_account_settings" in text_sql:
+            return {"sharing_state": "on"}
+        if "INSERT INTO one_location_share_grants" in text_sql:
+            return {
+                "id": "grant-new-non-enforced",
+                "owner_user_id": "user_a",
+                "recipient_user_id": "user_b",
+                "recipient_key_id": "key-user-b",
+                "status": "active",
+                "consent_scope": "cap.location.live.view",
+                "capability_scopes": [],
+                "duration_hours": 1.0,
+                "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+                "duration_mode": "timed",
+                "metadata": {"share_kind": "share"},
+                "recipient_display_name": "User B",
+            }
+        return None
+
+    monkeypatch.setattr(service, "_execute_one", _fake_one)
+    monkeypatch.setattr(service, "_insert_event", lambda **kwargs: inserted_events.append(kwargs))
+
+    service.create_grant(
+        owner_user_id="user_a",
+        recipient_user_id="user_b",
+        recipient_key_id="key-user-b",
+        duration_hours=1,
+        enforce_connection=False,
+    )
+    revoked_events = [e for e in inserted_events if e["event_type"] == "location_share_revoked"]
+    assert len(revoked_events) == 1
+    assert revoked_events[0]["grant_id"] == "grant-old-non-enforced"
+    assert revoked_events[0]["metadata"]["replaced_by_grant_id"] == "grant-new-non-enforced"
+    revoked_pushes = [p for p in pushes if p["notification_type"] == "location_share_revoked"]
+    assert len(revoked_pushes) == 1
+    assert revoked_pushes[0]["data"]["grant_id"] == "grant-old-non-enforced"
+
+    # Atomic path (`create_grant_with_initial_envelope`)
+    atomic_service, atomic_pushes = _replacement_service(monkeypatch)
+    captured_sql: list[str] = []
+    now = datetime.now(timezone.utc)
+
+    def _fake_atomic(*, mutation_sql, params, **_kw):
+        captured_sql.append(mutation_sql)
+        return _atomic_replacement_row(params, now, replay=False)
+
+    monkeypatch.setattr(atomic_service, "_execute_atomic_private_share", _fake_atomic)
+    atomic_service.create_grant_with_initial_envelope(
+        owner_user_id="user_a",
+        recipient_user_id="user_b",
+        recipient_key_id="key-b",
+        duration_hours=1,
+        client_operation_id="op-replace-1",
+        confirmed_at=now,
+        envelope={
+            "ciphertext": "cipher",
+            "iv": "iv",
+            "senderEphemeralPublicKeyJwk": {"kty": "EC"},
+            "capturedAt": now.isoformat(),
+            "sourcePlatform": "web",
+        },
+    )
+    assert "revoked_grant_events AS (" in captured_sql[0]
+    assert "'location_share_revoked'" in captured_sql[0]
+    assert "AS replaced_grant_ids" in captured_sql[0]
+    atomic_revoked_pushes = [
+        p for p in atomic_pushes if p["notification_type"] == "location_share_revoked"
+    ]
+    assert len(atomic_revoked_pushes) == 1
+    assert atomic_revoked_pushes[0]["data"]["grant_id"] == "grant-old-atomic"
+
+
+def test_view_latest_envelope_sql_has_no_write_cte_references(monkeypatch) -> None:
+    service = OneLocationAgentService()
+    sqls: list[str] = []
+
+    def _fake_one(sql, _params=None):
+        sqls.append(str(sql))
+        return None
+
+    monkeypatch.setattr(service, "_expire_stale_grants", lambda _uid: None)
+    monkeypatch.setattr(service, "_execute_one", _fake_one)
+
+    with pytest.raises(OneLocationAgentError):
+        service.view_latest_envelope(recipient_user_id="user_b", grant_id="grant-1")
+
+    assert len(sqls) == 1
+    assert "revoked_grants" not in sqls[0]
+    assert "idempotent_replay" not in sqls[0]
+
+
+def test_replacement_rollback_replay_and_interleaved_calls_do_not_leak(monkeypatch) -> None:
+    service, pushes = _replacement_service(monkeypatch)
+
+    # First call fails during enforced transaction after updating old rows: zero pushes.
+    def _fail_enforced(*, replaced_grant_ids_out=None, **_kw):
+        raise OneLocationAgentError(
+            "LOCATION_AUTO_APPROVE_EXISTING_SHARE",
+            "An existing share lasts longer.",
+            status_code=409,
+        )
+
+    monkeypatch.setattr(service, "_create_enforced_grant_row", _fail_enforced)
+    with pytest.raises(OneLocationAgentError, match="lasts longer"):
+        service.create_grant(
+            owner_user_id="user_a",
+            recipient_user_id="user_b",
+            recipient_key_id="key-user-b",
+            duration_hours=1,
+            enforce_connection=True,
+        )
+    assert pushes == []
+
+    # Second call on the same instance succeeds with no replaced rows: still zero revoke pushes.
+    def _succeed_no_replace(*, replaced_grant_ids_out=None, **_kw):
+        return {
+            "id": "grant-fresh",
+            "owner_user_id": "user_a",
+            "recipient_user_id": "user_b",
+            "recipient_key_id": "key-user-b",
+            "status": "active",
+            "consent_scope": "cap.location.live.view",
+            "capability_scopes": [],
+            "duration_hours": 1.0,
+            "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+            "duration_mode": "timed",
+            "metadata": {"share_kind": "share"},
+        }
+
+    monkeypatch.setattr(service, "_create_enforced_grant_row", _succeed_no_replace)
+    service.create_grant(
+        owner_user_id="user_a",
+        recipient_user_id="user_b",
+        recipient_key_id="key-user-b",
+        duration_hours=1,
+        enforce_connection=True,
+    )
+    assert [p for p in pushes if p["notification_type"] == "location_share_revoked"] == []
+
+    # Idempotent atomic replay emits zero revoke pushes even if replaced_grant_ids field exists.
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(
+        service,
+        "_execute_atomic_private_share",
+        lambda *, params, **_kw: _atomic_replacement_row(params, now, replay=True),
+    )
+    service.create_grant_with_initial_envelope(
+        owner_user_id="user_a",
+        recipient_user_id="user_b",
+        recipient_key_id="key-b",
+        duration_hours=1,
+        client_operation_id="op-replay",
+        confirmed_at=now,
+        envelope={
+            "ciphertext": "cipher",
+            "iv": "iv",
+            "senderEphemeralPublicKeyJwk": {"kty": "EC"},
+            "capturedAt": now.isoformat(),
+            "sourcePlatform": "web",
+        },
+    )
+    assert [p for p in pushes if p["notification_type"] == "location_share_revoked"] == []
+
+
+@pytest.mark.parametrize(
+    "is_sos_lane,expected_kind,expected_title,expected_body",
+    [
+        (
+            False,
+            "standard",
+            "Location share updated",
+            "User owner updated their location share with you.",
+        ),
+        (
+            True,
+            "sos",
+            "SMS location share updated",
+            "User owner updated their SMS location share with you.",
+        ),
+    ],
+)
+def test_replaced_grant_event_and_push_follow_selected_lane(
+    monkeypatch,
+    is_sos_lane: bool,
+    expected_kind: str,
+    expected_title: str,
+    expected_body: str,
+) -> None:
+    service = OneLocationAgentService()
+    events: list[dict] = []
+    pushes: list[dict] = []
+    monkeypatch.setattr(service, "_insert_event", lambda **kwargs: events.append(kwargs))
+    monkeypatch.setattr(service, "_identity_row", lambda uid: {"display_name": f"User {uid}"})
+    monkeypatch.setattr(
+        service, "_send_metadata_notification", lambda **kwargs: pushes.append(kwargs) or True
+    )
+
+    replaced = ["grant-1", "grant-2", "grant-3"]
+    service._insert_replaced_grant_revoked_events(
+        replaced_grant_ids=replaced,
+        owner_user_id="owner",
+        recipient_user_id="recip",
+        counterpart_label="Recip",
+        new_grant_id="grant-new",
+        is_sos_lane=is_sos_lane,
+    )
+    service._send_replaced_grant_revoked_notifications(
+        replaced_grant_ids=replaced,
+        owner_user_id="owner",
+        recipient_user_id="recip",
+        new_grant_id="grant-new",
+        is_sos_lane=is_sos_lane,
+    )
+
+    assert len(events) == 3
+    assert len(pushes) == 3
+    assert all(e["metadata"]["share_kind"] == expected_kind for e in events)
+    assert all(e["metadata"]["reason"] == "replaced" for e in events)
+    assert all(p["data"]["share_kind"] == expected_kind for p in pushes)
+    assert all(p["data"]["reason"] == "replaced" for p in pushes)
+    assert all(p["data"]["replaced_by_grant_id"] == "grant-new" for p in pushes)
+    assert all(p["title"] == expected_title for p in pushes)
+    assert all(p["body"] == expected_body for p in pushes)
+    # The new grant's own push is the one visible alert for this tap.
+    assert all(p["show_alert"] is False for p in pushes)
+    assert all(p["data"]["sync_only"] == "true" for p in pushes)
+
+
+def test_replaced_grant_push_failure_does_not_escape(monkeypatch) -> None:
+    service = OneLocationAgentService()
+
+    def boom(_uid):
+        raise RuntimeError("identity lookup down")
+
+    monkeypatch.setattr(service, "_identity_row", boom)
+    service._send_replaced_grant_revoked_notifications(
+        replaced_grant_ids=["grant-1"],
+        owner_user_id="owner",
+        recipient_user_id="recip",
+        new_grant_id="grant-new",
+        is_sos_lane=False,
+    )
+
+
+def test_history_title_distinguishes_replacement_from_genuine_stop() -> None:
+    now = datetime.now(timezone.utc)
+    rows = [
+        {
+            "id": "ev-replace-std",
+            "event_type": "location_share_revoked",
+            "owner_user_id": "owner",
+            "actor_user_id": "owner",
+            "recipient_user_id": "recip",
+            "owner_display_name": "Alex",
+            "recipient_display_name": "Sam",
+            "grant_id": "grant-old",
+            "created_at": now,
+            "metadata": {
+                "reason": "replaced",
+                "replaced_by_grant_id": "grant-new",
+                "share_kind": "standard",
+            },
+        },
+        {
+            "id": "ev-replace-sos",
+            "event_type": "location_share_revoked",
+            "owner_user_id": "owner",
+            "actor_user_id": "owner",
+            "recipient_user_id": "recip",
+            "owner_display_name": "Alex",
+            "recipient_display_name": "Sam",
+            "grant_id": "sos-old",
+            "created_at": now,
+            "metadata": {
+                "reason": "replaced",
+                "replaced_by_grant_id": "sos-new",
+                "share_kind": "sos",
+            },
+        },
+        {
+            "id": "ev-stop-std",
+            "event_type": "location_share_revoked",
+            "owner_user_id": "owner",
+            "actor_user_id": "owner",
+            "recipient_user_id": "recip",
+            "owner_display_name": "Alex",
+            "recipient_display_name": "Sam",
+            "grant_id": "grant-stop",
+            "created_at": now,
+            "metadata": {"reason": "owner_revoke", "share_kind": "standard"},
+        },
+        {
+            "id": "ev-stop-sos",
+            "event_type": "location_share_revoked",
+            "owner_user_id": "owner",
+            "actor_user_id": "owner",
+            "recipient_user_id": "recip",
+            "owner_display_name": "Alex",
+            "recipient_display_name": "Sam",
+            "grant_id": "sos-stop",
+            "created_at": now,
+            "metadata": {"reason": "owner_revoke", "share_kind": "sos"},
+        },
+    ]
+
+    recipient_titles = [
+        OneLocationAgentService._activity_event_payload(row, user_id="recip", range_key="7d")[
+            "title"
+        ]
+        for row in rows
+    ]
+    assert recipient_titles == [
+        "Alex updated location sharing",
+        "Alex updated SMS location sharing",
+        "Alex stopped sharing",
+        "Alex stopped SMS location sharing",
+    ]
+    owner_titles = [
+        OneLocationAgentService._activity_event_payload(row, user_id="owner", range_key="7d")[
+            "title"
+        ]
+        for row in rows
+    ]
+    assert owner_titles == [
+        "Location share updated with Sam",
+        "SMS share updated with Sam",
+        "Sharing stopped with Sam",
+        "SMS sharing stopped with Sam",
+    ]

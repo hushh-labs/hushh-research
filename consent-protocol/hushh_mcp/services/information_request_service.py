@@ -32,9 +32,10 @@ UNREQUESTABLE_MESSAGE = "That information can't be requested from another person
 
 
 class InformationRequestError(ValueError):
-    def __init__(self, message: str, *, status_code: int = 400) -> None:
+    def __init__(self, message: str, *, status_code: int = 400, code: str | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
+        self.code = code
 
 
 _ONE_INFORMATION_REQUEST_APP_ID = "agent_one"
@@ -537,6 +538,7 @@ class InformationRequestService:
         idempotency_key: str,
         price_binding: str | None = None,
         mirror_to_people: bool = False,
+        prevent_pending_duplicate: bool = False,
     ) -> dict[str, Any]:
         if price_binding is not None:
             from hushh_mcp.services.information_request_prices import create_reviewed_request
@@ -552,8 +554,9 @@ class InformationRequestService:
                 idempotency_key=idempotency_key,
                 price_binding=price_binding,
                 **({"mirror_to_people": True} if mirror_to_people else {}),
+                **({"prevent_pending_duplicate": True} if prevent_pending_duplicate else {}),
             )
-        if mirror_to_people and self._connection is None:
+        if mirror_to_people and not prevent_pending_duplicate and self._connection is None:
             from db.connection import get_pool
 
             pool = await get_pool()
@@ -571,7 +574,8 @@ class InformationRequestService:
                     idempotency_key=idempotency_key,
                     mirror_to_people=True,
                 )
-        return await self._create(
+        create = self._create_unpriced if prevent_pending_duplicate else self._create
+        return await create(
             requester_user_id=requester_user_id,
             person_ref=person_ref,
             scope_refs=scope_refs,
@@ -580,7 +584,58 @@ class InformationRequestService:
             connector_key_id=connector_key_id,
             idempotency_key=idempotency_key,
             **({"mirror_to_people": True} if mirror_to_people else {}),
+            **({"prevent_pending_duplicate": True} if prevent_pending_duplicate else {}),
         )
+
+    async def _create_unpriced(self, **selection: Any) -> dict[str, Any]:
+        """Messages opts into one atomic duplicate boundary for free and paid intake."""
+        from db.connection import get_pool
+        from hushh_mcp.services.scope_commerce.service import COMMERCE_GATE
+
+        if self._connection is not None:
+            async with self._connection.transaction():
+                await self._connection.execute("SELECT pg_advisory_xact_lock($1)", COMMERCE_GATE)
+                return await self._create(**selection)
+        pool = await get_pool()
+        async with pool.acquire() as connection, connection.transaction():
+            await connection.execute("SELECT pg_advisory_xact_lock($1)", COMMERCE_GATE)
+            scoped = InformationRequestService(
+                profiles=self._profiles, consent_db=self._consent, connection=connection
+            )
+            return await scoped._create(**selection)
+
+    async def _require_no_pending_duplicate(
+        self, *, requester_user_id: str, fingerprint: str
+    ) -> None:
+        rows = await self._rows(
+            """SELECT bundle.bundle_id FROM one_information_request_bundles bundle
+               WHERE bundle.requester_user_id=:requester
+                 AND bundle.request_fingerprint=:fingerprint
+                 AND bundle.cancelled_at IS NULL
+                 AND EXISTS (
+                   SELECT 1 FROM one_information_request_items item
+                   JOIN LATERAL (
+                     SELECT audit.action,audit.poll_timeout_at,audit.expires_at
+                     FROM consent_audit audit
+                     WHERE audit.user_id=bundle.subject_user_id
+                       AND audit.request_id=item.request_id
+                       AND audit.action IN ('REQUESTED','CONSENT_GRANTED','CONSENT_DENIED',
+                                            'REVOKED','TIMEOUT','CANCELLED')
+                     ORDER BY audit.issued_at DESC,audit.id DESC LIMIT 1
+                   ) latest ON TRUE
+                   WHERE item.bundle_id=bundle.bundle_id AND latest.action='REQUESTED'
+                     AND (COALESCE(latest.poll_timeout_at,latest.expires_at) IS NULL
+                          OR COALESCE(latest.poll_timeout_at,latest.expires_at)>
+                             (EXTRACT(EPOCH FROM clock_timestamp())*1000)::BIGINT)
+                 ) LIMIT 1""",
+            {"requester": requester_user_id, "fingerprint": fingerprint},
+        )
+        if rows:
+            raise InformationRequestError(
+                "This request is already waiting for a response.",
+                status_code=409,
+                code="INFORMATION_REQUEST_ALREADY_PENDING",
+            )
 
     async def _create(
         self,
@@ -594,6 +649,7 @@ class InformationRequestService:
         idempotency_key: str,
         reviewed_prices: dict | None = None,
         mirror_to_people: bool = False,
+        prevent_pending_duplicate: bool = False,
     ) -> dict[str, Any]:
         if not 1 <= len(scope_refs) <= 50 or len(set(scope_refs)) != len(scope_refs):
             raise InformationRequestError("Choose between 1 and 50 distinct fields.")
@@ -606,6 +662,71 @@ class InformationRequestService:
             raise InformationRequestError("Duration must be a whole number of hours.")
         if not 16 <= len(idempotency_key) <= 256:
             raise InformationRequestError("Idempotency key must be between 16 and 256 characters.")
+
+        from hushh_mcp.services.information_request_prices import request_fingerprint as fingerprint
+
+        idem_hash = hashlib.sha256(f"{requester_user_id}|{idempotency_key}".encode()).hexdigest()
+        request_fingerprint = fingerprint(
+            person_ref=person_ref,
+            scope_refs=scope_refs,
+            purpose=purpose,
+            duration_seconds=duration_seconds,
+            connector_key_id=connector_key_id,
+        )
+        bundle_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"hussh:information-request:{idem_hash}"))
+
+        async def lookup_creation() -> list[dict[str, Any]]:
+            return await self._rows(
+                """SELECT bundle_id, request_fingerprint, subject_user_id FROM one_information_request_bundles
+                   WHERE requester_user_id = :requester AND idempotency_hash = :idem LIMIT 1""",
+                {"requester": requester_user_id, "idem": idem_hash},
+            )
+
+        existing = await lookup_creation() if prevent_pending_duplicate else []
+        if prevent_pending_duplicate and existing:
+            if str(existing[0].get("request_fingerprint") or "") != request_fingerprint:
+                raise InformationRequestError(
+                    "This idempotency key is already bound to a different information request.",
+                    status_code=409,
+                )
+            bundle_id = str(existing[0]["bundle_id"])
+            completed = await self._rows(
+                """SELECT (bundle.cancelled_at IS NOT NULL OR (
+                    (SELECT count(*) FROM one_information_request_items item
+                     WHERE item.bundle_id=bundle.bundle_id)=:expected
+                    AND NOT EXISTS (
+                      SELECT 1 FROM one_information_request_items item
+                      WHERE item.bundle_id=bundle.bundle_id AND NOT EXISTS (
+                        SELECT 1 FROM consent_audit audit
+                        WHERE audit.user_id=bundle.subject_user_id
+                          AND audit.request_id=item.request_id
+                          AND audit.action IN ('REQUESTED','CONSENT_GRANTED','CONSENT_DENIED',
+                                               'CANCELLED','REVOKED','TIMEOUT')
+                      )
+                    ))) AS creation_complete
+                   FROM one_information_request_bundles bundle
+                   WHERE bundle.bundle_id=CAST(:bundle AS UUID)
+                     AND bundle.requester_user_id=:requester""",
+                {"bundle": bundle_id, "requester": requester_user_id, "expected": len(scope_refs)},
+            )
+            if completed and completed[0]["creation_complete"]:
+                # Acknowledgement is not a new request: current tariff/catalog
+                # or connector changes cannot reopen or reprice this operation.
+                if mirror_to_people:
+                    from hushh_mcp.services.people_card_mirror import mirror_people_card_async
+
+                    if self._connection is None:
+                        raise RuntimeError("people_card_requires_transaction")
+                    await mirror_people_card_async(
+                        self._connection,
+                        sender=requester_user_id,
+                        recipient=str(existing[0]["subject_user_id"]),
+                        kind="info-request",
+                        resource_id=bundle_id,
+                    )
+                return await self.get(requester_user_id=requester_user_id, bundle_id=bundle_id)
+            # An incomplete legacy write still needs the existing repair path.
+            # It revalidates live authority and only fills missing request events.
 
         if self._connection is not None:
             viewer = await self._viewer(requester_user_id)
@@ -638,28 +759,16 @@ class InformationRequestService:
             await lock_connection_graph_users_async(
                 self._connection, user_ids=[requester_user_id, subject_user_id]
             )
+        # Only a complete operation can replay before current pricing checks.
+        # Repairing an incomplete legacy write still requires current free terms.
         if reviewed_prices is None:
             await self._require_free_without_price_review(
                 owner_user_id=subject_user_id,
                 scopes=scopes,
             )
         principal = requester_principal(str(viewer["public_person_ref"]))
-        idem_hash = hashlib.sha256(f"{requester_user_id}|{idempotency_key}".encode()).hexdigest()
-        from hushh_mcp.services.information_request_prices import request_fingerprint as fingerprint
-
-        request_fingerprint = fingerprint(
-            person_ref=person_ref,
-            scope_refs=scope_refs,
-            purpose=purpose,
-            duration_seconds=duration_seconds,
-            connector_key_id=connector_key_id,
-        )
-        bundle_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"hussh:information-request:{idem_hash}"))
-        existing = await self._rows(
-            """SELECT bundle_id, request_fingerprint FROM one_information_request_bundles
-               WHERE requester_user_id = :requester AND idempotency_hash = :idem LIMIT 1""",
-            {"requester": requester_user_id, "idem": idem_hash},
-        )
+        if not prevent_pending_duplicate:
+            existing = await lookup_creation()
         if existing:
             if str(existing[0].get("request_fingerprint") or "") != request_fingerprint:
                 raise InformationRequestError(
@@ -668,6 +777,10 @@ class InformationRequestService:
                 )
             bundle_id = str(existing[0]["bundle_id"])
         else:
+            if prevent_pending_duplicate:
+                await self._require_no_pending_duplicate(
+                    requester_user_id=requester_user_id, fingerprint=request_fingerprint
+                )
             created = await self._rows(
                 """INSERT INTO one_information_request_bundles
                    (bundle_id, requester_user_id, subject_user_id, requester_principal,

@@ -84,6 +84,15 @@ def _resolve_owner_authority(tool_context: ToolContext) -> tuple[str | None, str
     return user_id, None
 
 
+def _coerce_string_list(raw: Any, *, limit: int) -> list[str]:
+    if isinstance(raw, str):
+        parts = [chunk.strip() for chunk in re.split(r"[,;·|]+", raw) if chunk and chunk.strip()]
+        return parts[:limit]
+    if isinstance(raw, (list, tuple, set)):
+        return [str(item).strip() for item in raw if str(item or "").strip()][:limit]
+    return []
+
+
 def _safe_float(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -188,18 +197,66 @@ def _normalize_financial_mirror(raw: dict[str, Any]) -> dict[str, Any]:
     perf: dict[str, Any] = raw_perf if isinstance(raw_perf, dict) else {}
     raw_snap_perf = snap_dict.get("performance")
     snap_perf: dict[str, Any] = raw_snap_perf if isinstance(raw_snap_perf, dict) else {}
+    raw_acct = raw.get("account_summary")
+    acct_summary: dict[str, Any] = raw_acct if isinstance(raw_acct, dict) else {}
+    raw_snap_acct = snap_dict.get("account_summary")
+    snap_acct: dict[str, Any] = raw_snap_acct if isinstance(raw_snap_acct, dict) else {}
+
+    cash_symbols = {"CASH", "USD", "SPAXX", "VMFXX", "SWVXX", "FDRXX", "MMF"}
+    holdings_cash_sum = 0.0
+    holdings_has_cash = False
+    holdings_sum = 0.0
+    for h in normalized_holdings:
+        mv = _safe_float(h.get("market_value")) or 0.0
+        holdings_sum += max(0.0, mv)
+        if h.get("symbol") in cash_symbols:
+            holdings_has_cash = True
+            holdings_cash_sum += max(0.0, mv)
+
+    allocation_cash: float | None = None
+    for alloc_source in (raw.get("allocation"), snap_dict.get("allocation")):
+        if isinstance(alloc_source, list):
+            for entry in alloc_source:
+                if (
+                    isinstance(entry, dict)
+                    and str(entry.get("bucket") or entry.get("name") or "").strip().lower()
+                    == "cash"
+                ):
+                    val = _safe_float(entry.get("value"))
+                    if val is not None and val >= 0:
+                        allocation_cash = val
+                        break
+        if allocation_cash is not None:
+            break
+
+    cash_candidates = (
+        raw.get("cash_value"),
+        raw.get("cash_balance"),
+        snap_dict.get("cash_value"),
+        snap_dict.get("cash_balance"),
+        perf.get("cash_value"),
+        snap_perf.get("cash_value"),
+        acct_summary.get("cash_balance"),
+        snap_acct.get("cash_balance"),
+        allocation_cash,
+        holdings_cash_sum if holdings_has_cash else None,
+    )
+    cash_value = next(
+        (parsed for candidate in cash_candidates if (parsed := _safe_float(candidate)) is not None),
+        None,
+    )
 
     total_value = (
         _safe_float(raw.get("total_value"))
         or _safe_float(snap_dict.get("total_value"))
         or _safe_float(perf.get("value"))
         or _safe_float(snap_perf.get("value"))
+        or _safe_float(acct_summary.get("ending_value"))
+        or _safe_float(snap_acct.get("ending_value"))
     )
-    cash_value = (
-        _safe_float(raw.get("cash_value"))
-        if raw.get("cash_value") is not None
-        else _safe_float(snap_dict.get("cash_value"))
-    )
+    expected_total = holdings_sum + (0.0 if holdings_has_cash else max(0.0, cash_value or 0.0))
+    if expected_total > 0 and (total_value is None or total_value + 0.01 < expected_total):
+        total_value = round(expected_total, 2)
     currency = str(raw.get("currency") or snap_dict.get("currency") or "").strip().upper() or next(
         (str(h["currency"]) for h in normalized_holdings if h.get("currency")),
         "USD",
@@ -258,6 +315,13 @@ async def _load_in_pod_financial_mirror(
         ephemeral = get_ephemeral_portfolio_mirror(owner_id, thread_id)
         if isinstance(ephemeral, dict):
             return _normalize_financial_mirror(ephemeral)
+
+    from hushh_mcp.one_adk.finance_accelerator_plugin import consume_active_finance_prefetch
+
+    for prefetch_key in ("pod_pkm_portfolio", "pod_pkm_plaid_nws"):
+        prefetched = await consume_active_finance_prefetch(prefetch_key, expected_owner_id=owner_id)
+        if isinstance(prefetched, dict):
+            return _normalize_financial_mirror(prefetched)
 
     try:
         from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
@@ -385,13 +449,35 @@ def _compute_portfolio_optimizer_payload(
     observation_date = str(mirror.get("observation_date") or "").strip() or None
     is_stale_gt_30d = bool(mirror.get("is_stale_gt_30d", False))
 
+    raw_acct_summary = mirror.get("account_summary")
+    acct_summary: dict[str, Any] = raw_acct_summary if isinstance(raw_acct_summary, dict) else {}
     total_value = _safe_float(mirror.get("total_value"))
-    cash_value = _safe_float(mirror.get("cash_value")) or 0.0
-    if total_value is None or total_value <= 0:
-        inferred = sum(max(0.0, _safe_float(h.get("market_value")) or 0.0) for h in holdings) + max(
-            0.0, cash_value
+    cash_value = (
+        _safe_float(mirror.get("cash_value"))
+        if mirror.get("cash_value") is not None
+        else _safe_float(mirror.get("cash_balance"))
+        if mirror.get("cash_balance") is not None
+        else _safe_float(acct_summary.get("cash_balance"))
+    ) or 0.0
+    cash_symbols = {"CASH", "USD", "SPAXX", "VMFXX", "SWVXX", "FDRXX", "MMF"}
+    holdings_sum = sum(max(0.0, _safe_float(h.get("market_value")) or 0.0) for h in holdings)
+    holdings_has_cash = any(
+        bool(h.get("is_cash_equivalent"))
+        or str(h.get("symbol") or h.get("ticker") or "").strip().upper() in cash_symbols
+        for h in holdings
+    )
+    if holdings_has_cash and cash_value <= 0:
+        cash_value = sum(
+            max(0.0, _safe_float(h.get("market_value")) or 0.0)
+            for h in holdings
+            if bool(h.get("is_cash_equivalent"))
+            or str(h.get("symbol") or h.get("ticker") or "").strip().upper() in cash_symbols
         )
-        total_value = inferred if inferred > 0 else None
+    expected_total = holdings_sum + (0.0 if holdings_has_cash else max(0.0, cash_value))
+    if expected_total > 0 and (total_value is None or total_value + 0.01 < expected_total):
+        total_value = round(expected_total, 2)
+    elif total_value is not None and total_value <= 0:
+        total_value = None
 
     if not holdings and total_value is None:
         return {
@@ -533,6 +619,8 @@ def _compute_portfolio_optimizer_payload(
         "overall_score": overall_score,
         "position_count": position_count,
         "total_value": round(total_value, 2) if total_value is not None else None,
+        "cash_value": round(cash_value, 2),
+        "cash_pct": round(cash_pct, 2),
         "health_radar": health_radar,
         "losers": losers[:6],
         "plans": plans[:4],
@@ -757,12 +845,14 @@ async def read_advisor_brochure_fees(
         "advisor_id": clean_id,
         "advisor_name": str(matched.get("displayName") or matched.get("name") or clean_id)[:120],
         "crd_number": str(matched.get("crdNumber") or matched.get("crd_number") or "")[:32] or None,
-        "services_offered": list(
-            matched.get("servicesOffered") or matched.get("specialties") or []
-        )[:12],
-        "fee_structure": list(matched.get("feeStructure") or matched.get("feeCategories") or [])[
-            :8
-        ],
+        "services_offered": _coerce_string_list(
+            matched.get("servicesOffered") or matched.get("specialties"),
+            limit=12,
+        ),
+        "fee_structure": _coerce_string_list(
+            matched.get("feeStructure") or matched.get("feeCategories"),
+            limit=8,
+        ),
         "min_engagement_amount": min_amount,
         "min_engagement_currency": "USD" if min_amount is not None else None,
         "fiduciary_note": "Form ADV Part 2A filing facts; confirm final fee schedule directly with the firm.",
@@ -976,9 +1066,6 @@ class FinanceDomainToolset(BaseToolset):
         from hushh_mcp.runtime_settings import one_finance_cross_agent_flywheel_enabled
 
         owner_id = ""
-        thread_id = ""
-        device_bridge_enabled = False
-        has_live_mirror = False
         if readonly_context is not None:
             state = getattr(readonly_context, "state", None)
             getter = getattr(state, "get", None)
@@ -986,30 +1073,13 @@ class FinanceDomainToolset(BaseToolset):
                 owner_id = str(
                     getter(_STATE_AUTHENTICATED_POD_OWNER) or getter(_STATE_USER_ID) or ""
                 ).strip()
-                thread_id = str(getter(STATE_PORTFOLIO_THREAD_ID) or "").strip()
-                device_bridge_enabled = bool(getter(STATE_PORTFOLIO_CONTEXT_ENABLED))
-                has_live_mirror = isinstance(getter(STATE_IN_POD_PORTFOLIO_MIRROR), dict)
         if not owner_id:
             env_owner = (os.getenv("HUSSH_ID") or "").strip()
             if env_owner and not env_owner.startswith("ha1_"):
                 owner_id = env_owner
-        if not has_live_mirror and owner_id and thread_id:
-            has_live_mirror = isinstance(get_ephemeral_portfolio_mirror(owner_id, thread_id), dict)
-        if device_bridge_enabled and not has_live_mirror:
-            # When no in-pod/ephemeral mirror exists yet on a device-bridge-enabled turn,
-            # route directly to read_portfolio_context alone so the unlocked browser vault
-            # decrypts holdings in 1 hop instead of bouncing through needs_portfolio_context
-            # or mistaking Plaid not_connected for an empty statement portfolio.
-            resolved = [
-                tool
-                for tool in resolved
-                if tool.name
-                not in {
-                    "read_portfolio_snapshot",
-                    "run_portfolio_optimizer",
-                    "read_plaid_financial_posture",
-                }
-            ]
+        # Keep tool declarations byte-stable across cold/warm turns so Vertex prompt prefix
+        # caching stays hot across Turn 1 -> Turn 2+. Cold snapshot/optimizer calls fail-safe
+        # with `needs_portfolio_context` inside tool execution per Principle 9.
         if one_finance_cross_agent_flywheel_enabled(owner_id):
             from hushh_mcp.one_adk.finance_flywheel import get_weekly_money_flywheel
 

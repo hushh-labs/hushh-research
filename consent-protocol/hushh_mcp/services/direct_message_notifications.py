@@ -122,6 +122,8 @@ def dispatch_direct_message_pushes() -> int:
                 AND m.created_at > now() - interval '1 day'
                 AND :user IN (c.participant_a_user_id,c.participant_b_user_id)
                 AND :user <> m.sender_user_id
+                AND NOT EXISTS (SELECT 1 FROM direct_message_conversation_preferences p
+                  WHERE p.user_id=:user AND p.conversation_id=c.id AND p.muted)
                 AND NOT EXISTS (SELECT 1 FROM direct_message_blocks b
                   WHERE (b.blocker_user_id=m.sender_user_id AND b.blocked_user_id=:user)
                      OR (b.blocker_user_id=:user AND b.blocked_user_id=m.sender_user_id))
@@ -184,6 +186,8 @@ def dispatch_direct_message_pushes() -> int:
                       AND m.id=o.message_id AND m.read_at IS NULL AND c.id=m.conversation_id
                       AND m.deleted_for_everyone_at IS NULL AND m.deleted_for_recipient_at IS NULL
                       AND m.created_at>now()-interval '1 day'
+                      AND NOT EXISTS (SELECT 1 FROM direct_message_conversation_preferences p
+                        WHERE p.user_id=o.recipient_user_id AND p.conversation_id=c.id AND p.muted)
                       AND EXISTS (SELECT 1 FROM connections e WHERE e.user_a_id=c.participant_a_user_id AND e.user_b_id=c.participant_b_user_id AND e.status='active')
                       AND NOT EXISTS (SELECT 1 FROM direct_message_blocks b WHERE (b.blocker_user_id=m.sender_user_id AND b.blocked_user_id=o.recipient_user_id)
                         OR (b.blocker_user_id=o.recipient_user_id AND b.blocked_user_id=m.sender_user_id))

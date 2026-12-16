@@ -9570,22 +9570,25 @@ export function OneLocationAgentPageContent({
       if (!vaultOwnerToken) {
         throw new Error("Unlock One before inviting people.");
       }
-      if (!inviteeUserIds.length) return;
+      if (!inviteeUserIds.length) return [];
       setBusy("circleMemberInvite");
       try {
-        await OneLocationService.createNamedCircleMemberInvites({
+        const { added: addedIds } = await OneLocationService.addNamedCircleMembers({
           vaultOwnerToken,
           circleId,
           inviteeUserIds,
         });
-        trackOneLocationJourneyAction({
-          action: "circle_member_invited",
-          routeId: "one_location",
-          targetType: "circle",
-          countBucket: oneLocationCountBucket(inviteeUserIds.length),
-        });
+        if (addedIds.length > 0) {
+          trackOneLocationJourneyAction({
+            action: "circle_member_invited",
+            routeId: "one_location",
+            targetType: "circle",
+            countBucket: oneLocationCountBucket(addedIds.length),
+          });
+        }
         scheduleNamedCircleStateRefresh();
         await refreshSmsRoster();
+        return addedIds;
       } catch (error) {
         throw new Error(
           oneLocationErrorMessage(error, "Could not add them to the Circle."),
@@ -15379,7 +15382,7 @@ export function OneLocationAgentPageContent({
                             value={selectedRecipientId}
                             onValueChange={addShareRecipient}
                           >
-                            <SelectTrigger className="h-11 w-full rounded-[14px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
+                            <SelectTrigger className="h-10 min-h-10 w-full rounded-[12px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
                               <SelectValue placeholder="Select verified person" />
                             </SelectTrigger>
                             <SelectContent>
@@ -15397,7 +15400,7 @@ export function OneLocationAgentPageContent({
                             value={durationHours}
                             onValueChange={setDurationHours}
                           >
-                            <SelectTrigger className="h-11 w-full rounded-[14px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
+                            <SelectTrigger className="h-10 min-h-10 w-full rounded-[12px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -15519,7 +15522,7 @@ export function OneLocationAgentPageContent({
                           value={selectedRequestOwnerId}
                           onValueChange={addRequestOwner}
                         >
-                          <SelectTrigger className="h-11 w-full rounded-[14px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
+                          <SelectTrigger className="h-10 min-h-10 w-full rounded-[12px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
                             <SelectValue placeholder="Select owner" />
                           </SelectTrigger>
                           <SelectContent>

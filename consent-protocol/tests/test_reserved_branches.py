@@ -430,6 +430,21 @@ def test_enforce_answers_an_unknown_writer_with_422(enforce) -> None:
     assert service.stored == []
 
 
+@pytest.mark.parametrize("writer_id", ["messages_wallet_add", "messages_wallet_allow_sharing"])
+def test_messages_wallet_setup_requires_the_wallet_branch(enforce, writer_id) -> None:
+    service = enforce()
+    client = _client()
+    for domain, scope, expected in (
+        ("wallet", "summary", 200),
+        ("wallet", "artwork", 403),
+        ("location", "saved_places", 403),
+    ):
+        plan = _plan(domain=domain, scope=scope, writer_id=writer_id, surface="chat")
+        response = client.post("/api/pkm/store-domain", json=_store_body(plan))
+        assert response.status_code == expected, response.text
+    assert len(service.stored) == 1
+
+
 def test_enforce_allows_the_owner_confirmed_chat_portfolio_import(enforce) -> None:
     service = enforce()
     client = _client()

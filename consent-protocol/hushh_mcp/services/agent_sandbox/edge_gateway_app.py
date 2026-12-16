@@ -523,6 +523,13 @@ class SandboxEdgeGatewayManager:
         if self._activation_guard:
             headers["X-Sandbox-Activation-Token"] = self._activation_guard
 
+        expected_identity = {
+            "hushh_id": hushh_id,
+            "lease_id": lease_id,
+            "podKeyId": pod_key_id,
+            "publicKey": pub_b64,
+        }
+        optional_identity = {"owner_id": hushh_id, "hushhId": hushh_id, "podPublicKey": pub_b64}
         inspect_termination = getattr(self.claim_client, "inspect_pod_termination", None)
         async with httpx.AsyncClient(timeout=15.0, trust_env=False) as client:
             last_exc: Exception | None = None
@@ -534,6 +541,17 @@ class SandboxEdgeGatewayManager:
                         headers=headers,
                     )
                     if resp.status_code == 200:
+                        try:
+                            receipt = resp.json()
+                        except ValueError:
+                            raise SandboxActivationError("Invalid activation receipt") from None
+                        if (
+                            not isinstance(receipt, dict)
+                            or receipt.get("status") != "activating"
+                            or any(receipt.get(k) != v for k, v in expected_identity.items())
+                            or any(receipt.get(k, v) != v for k, v in optional_identity.items())
+                        ):
+                            raise SandboxActivationError("Sandbox activation identity mismatch")
                         last_exc = None
                         break
                     if 400 <= resp.status_code < 500:
@@ -564,6 +582,7 @@ class SandboxEdgeGatewayManager:
                 raise last_exc
 
             edge_phase("health")
+            health_identity = expected_identity | optional_identity
             last_pod_check_s = 0.0
             health_timeout = httpx.Timeout(2.5, connect=0.20)
             deadline = time.monotonic() + max(2.0, self.health_poll_timeout_s)
@@ -575,6 +594,7 @@ class SandboxEdgeGatewayManager:
                         health_body = h_resp.json()
                     except Exception:  # noqa: BLE001 - non-JSON health is still not virgin_ready
                         health_body = None
+                    health_status = ""
                     if isinstance(health_body, dict):
                         health_status = str(health_body.get("status") or "").strip().lower()
                         if health_status in _TERMINAL_HEALTH_STATUSES:
@@ -597,11 +617,18 @@ class SandboxEdgeGatewayManager:
                                 phase="unlocking",
                             )
                     if h_resp.status_code == 200:
-                        if (
-                            not isinstance(health_body, dict)
-                            or health_body.get("status") != "virgin_ready"
+                        # Production health is generic. It cannot replace the activation
+                        # receipt, and any identity it does supply must agree with it.
+                        if not isinstance(health_body, dict) or any(
+                            health_body[k] != v
+                            for k, v in health_identity.items()
+                            if k in health_body
                         ):
+                            raise SandboxActivationError("Invalid sandbox health identity")
+                        if health_status in {"healthy", "ok"}:
                             return pub_b64, pod_key_id
+                        if health_status not in {"virgin_ready", "activating_handoff"}:
+                            raise SandboxActivationError("Invalid sandbox readiness status")
                 except SandboxActivationError:
                     raise
                 except httpx.HTTPError:

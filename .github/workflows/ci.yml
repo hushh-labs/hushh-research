@@ -348,6 +348,7 @@ jobs:
       document: ${{ steps.resolve.outputs.document }}
       auth_health_only: ${{ steps.resolve.outputs.auth_health_only }}
       auth_health: ${{ steps.filter.outputs.auth_health }}
+      dependencies: ${{ steps.filter.outputs.dependencies }}
       queue_selection_files: ${{ steps.filter.outputs.queue_selection_files }}
     steps:
       - uses: actions/checkout@v6
@@ -396,6 +397,26 @@ jobs:
             # Capture the existing selector's actual inventory for queue reuse.
             queue_selection:
               - '**'
+            dependencies:
+              - '**/go.mod'
+              - '**/go.sum'
+              - '**/package.json'
+              - '**/package-lock.json'
+              - '**/npm-shrinkwrap.json'
+              - '**/yarn.lock'
+              - '**/pnpm-lock.yaml'
+              - '**/pyproject.toml'
+              - '**/uv.lock'
+              - '**/requirements*.txt'
+              - '**/requirements*.lock'
+              - '**/Package.resolved'
+              - '**/Package.swift'
+              - '**/*.gradle'
+              - '**/*.gradle.kts'
+              - '**/libs.versions.toml'
+              - '.github/workflows/**'
+              - '**/action.yml'
+              - '**/action.yaml'
             frontend:
               - 'hushh-webapp/**'
               - '!hushh-webapp/scripts/testing/affected-tests.mjs'
@@ -476,6 +497,7 @@ jobs:
               - '!consent-protocol/tests/test_direct_uat_acceptance.py'
               - '!consent-protocol/tests/test_advisors_runtime_config_wiring.py'
               - '!consent-protocol/tests/test_cloudbuild_step_arg_limit.py'
+              - '!consent-protocol/tests/test_dark_sandbox_route.py'
               - '!consent-protocol/tests/test_dev_release_classification.py'
               - '!consent-protocol/tests/test_frontend_prebuilt_image_contract.py'
               - '!consent-protocol/tests/test_hushh_tech_runtime_config.py'
@@ -929,7 +951,54 @@ jobs:
             exit 1
           fi
 
-          echo "Preflight passed; expensive lanes may run."
+          echo "Authority checks passed."
+
+      # No checkout, dependency installation or privileged alert token. The
+      # Require review if the PR file API can truncate the selector's input.
+      - name: Review changed dependencies
+        if: >-
+          (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+          (needs.paths.outputs.dependencies != 'false' ||
+           (github.event_name == 'pull_request' && (github.event.pull_request.changed_files || 3000) >= 3000))
+        timeout-minutes: 1
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPENDENCY_BASE: ${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
+          DEPENDENCY_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPENDENCY_BASE" =~ ^[0-9a-f]{40}$ && "$DEPENDENCY_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          endpoint="repos/$GITHUB_REPOSITORY/dependency-graph/compare/$DEPENDENCY_BASE...$DEPENDENCY_HEAD?per_page=100"
+          # Compare across pages. A version change can remove and re-add an
+          # existing advisory. Only an increase for the same package blocks.
+          gh api --paginate --slurp "$endpoint" | python3 -I -c '
+          import collections, json, re, sys
+          def require(condition):
+              if not condition:
+                  sys.exit("Dependency review response incomplete. Retry the check.")
+          pages = json.load(sys.stdin)
+          require(isinstance(pages, list) and pages)
+          delta = collections.Counter()
+          for page in pages:
+              require(isinstance(page, list))
+              for row in page:
+                  require(isinstance(row, dict) and row.get("change_type") in ("added", "removed"))
+                  require(isinstance(row.get("version"), str) and row["version"])
+                  require(isinstance(row.get("vulnerabilities"), list))
+                  package = tuple(row.get(k) for k in ("manifest", "ecosystem", "name"))
+                  require(all(isinstance(v, str) and v for v in package))
+                  for finding in row["vulnerabilities"]:
+                      require(isinstance(finding, dict))
+                      advisory = finding.get("advisory_ghsa_id")
+                      require(isinstance(advisory, str) and re.fullmatch("GHSA-[a-z0-9]{4}(-[a-z0-9]{4}){2}", advisory))
+                      delta[package, advisory] += 1 if row["change_type"] == "added" else -1
+          for (package, advisory), count in delta.items():
+              if count > 0:
+                  print("New advisory:", advisory, json.dumps(package))
+          if +delta:
+              sys.exit("Review newly affected versions. Run ./bin/hushh agents pre-pr and check the companion PR.")
+          '
 
   # ============================================================================
   # Frontend (Next.js + Capacitor)
@@ -1005,14 +1074,6 @@ jobs:
           NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: "dummy-project.appspot.com"
           NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: "123456789"
           NEXT_PUBLIC_FIREBASE_APP_ID: "1:123456789:web:abcdef123456"
-
-      - name: Upload security audit artifact
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: web-core-npm-audit-report
-          path: hushh-webapp/npm-audit-report.json
-          if-no-files-found: ignore
 
   web-targeted-check:
     name: "Web Targeted Contracts (node)"

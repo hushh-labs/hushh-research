@@ -436,7 +436,9 @@ export const AgentBubble = memo(function AgentBubble({
   const disliked = rating === "down";
   const isUser = message.role === "user";
   const isStreaming = message.status === "streaming";
+  const writing = !isUser && isStreaming && !message.textSettled;
   const isError = message.status === "error";
+  const retryLabel = isError ? "Try again" : "Regenerate response";
   const thinkingSummary =
     !isUser &&
     !isError &&
@@ -464,7 +466,7 @@ export const AgentBubble = memo(function AgentBubble({
     !isUser && !isError && hasStreamContent && !message.renderAsPlainAssistantMessage;
   const animated = useAnimatedAssistantText(
     message.text,
-    !isUser && isStreaming,
+    writing,
   );
   const rawAssistantText = isUser ? message.text : animated.displayedText;
   const combinedA2uiSurfaces = !isUser
@@ -606,12 +608,11 @@ export const AgentBubble = memo(function AgentBubble({
           onClick={onRetry}
           disabled={retryDisabled}
           className="relative ml-1 inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-transparent px-2 text-xs font-medium text-[rgba(0,0,0,0.46)] transition-[background-color,border-color,color,opacity] duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none active:enabled:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:border-black/10 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-black/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-[#1d1d1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60 disabled:cursor-not-allowed disabled:opacity-45 dark:text-zinc-500 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:border-white/10 [@media(hover:hover)_and_(pointer:fine)]:dark:hover:bg-white/[0.06] [@media(hover:hover)_and_(pointer:fine)]:dark:hover:text-zinc-200"
-          aria-label="Try again"
-          title="Try again"
+          aria-label={retryLabel}
+          title={retryLabel}
         >
           <RotateCcw className="h-3.5 w-3.5" />
-          {/* One line everywhere: it wrapped to two lines beside the bubble. */}
-          <span>Try again</span>
+          {isError ? <span>{retryLabel}</span> : null}
           <MaterialRipple variant="none" effect="glass" disabled={retryDisabled} />
         </button>
       ) : null}
@@ -653,7 +654,7 @@ export const AgentBubble = memo(function AgentBubble({
               aria-expanded={thoughtExpandedInline || thoughtOpen}
               title={isThinkingStreaming ? "Thought process (live)" : "Thought process"}
               className={cn(
-                "group relative -ml-2 inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-lg bg-transparent px-2 py-1 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
+                "group relative inline-flex min-h-7 max-w-full cursor-pointer items-center gap-1.5 overflow-hidden rounded-[8px] bg-transparent px-2.5 py-1 text-left text-[12.5px] font-medium tracking-[-0.01em] text-muted-foreground/75 transition-[color,background-color,opacity] duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none active:opacity-80 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.04] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground dark:[@media(hover:hover)_and_(pointer:fine)]:hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[color:var(--app-focus-ring)]",
               )}
             >
               {isThinkingStreaming ? (
@@ -729,7 +730,9 @@ export const AgentBubble = memo(function AgentBubble({
     );
     return compactActivityReceipts(message.compactActivityReceipts).filter((receipt) => {
       const label = compactActivityLabel(receipt);
-      if (hasBrowserToolStep && receipt.kind !== "browser_sign_in") return false;
+      if ((hasBrowserToolStep || Boolean(backgroundCard)) && receipt.kind !== "browser_sign_in") {
+        return false;
+      }
       if (seen.has(label)) return false;
       seen.add(label);
       return true;
@@ -890,7 +893,9 @@ export const AgentBubble = memo(function AgentBubble({
       data-message-sent-at={safeIsoTimestamp(message.sentAtMs)}
       className={cn(
         "flex w-full items-start gap-2",
-        animateEntrance && !message.restoredFromHistory && "motion-step-enter",
+        // The status dots and streamed text animate inside one stable row.
+        // Translating their parent moves the first line during a fast reply.
+        isUser && animateEntrance && !message.restoredFromHistory && "motion-step-enter",
         isUser ? "justify-end" : "justify-start",
       )}
     >
@@ -960,6 +965,7 @@ export const AgentBubble = memo(function AgentBubble({
               driveCompilation={message.driveCompilation}
               responseText={assistantText}
               isStreaming={isStreaming}
+              textSettled={message.textSettled}
               isError={isError}
               pendingPhase={pendingPhase}
               pendingLabel={pendingLabel}
@@ -969,9 +975,9 @@ export const AgentBubble = memo(function AgentBubble({
                   <div
                     data-agent-response-bubble
                     data-agent-streaming-settle={
-                      isStreaming || animated.tailSettling ? "true" : undefined
+                      writing || animated.tailSettling ? "true" : undefined
                     }
-                    data-agent-streaming-cursor={isStreaming ? "true" : undefined}
+                    data-agent-streaming-cursor={writing ? "true" : undefined}
                     className={cn(
                       ONE_CHAT_ASSISTANT_BUBBLE_CLASSNAME,
                       "relative w-full min-w-0 max-w-full break-words",
@@ -990,10 +996,10 @@ export const AgentBubble = memo(function AgentBubble({
             <>
               <div
                 data-agent-streaming-settle={
-                  !isUser && (isStreaming || animated.tailSettling) ? "true" : undefined
+                  !isUser && (writing || animated.tailSettling) ? "true" : undefined
                 }
                 data-agent-streaming-cursor={
-                  !isUser && isStreaming ? "true" : undefined
+                  writing ? "true" : undefined
                 }
               >
                 <AgentMarkdown

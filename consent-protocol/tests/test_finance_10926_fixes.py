@@ -177,3 +177,100 @@ def test_backend_portfolio_risk_bucket_matches_portfolio_posture() -> None:
     assert (
         PortfolioImportService._classify_portfolio_risk_bucket(fifty_two_equities) != "conservative"
     )
+
+
+def test_project_advisors_state_accepts_fee_structure_list_without_crashing() -> None:
+    from hushh_mcp.services.pod_data_door import project_advisors_state
+
+    projected = project_advisors_state(
+        {
+            "setupStatus": {"ready": True},
+            "advisors": [
+                {
+                    "personRef": "person_1",
+                    "name": "Andrew Garrett Kirkland",
+                    "firm": "Kirkland Advisory",
+                    "crd": "6480964",
+                    "verified": True,
+                    "specialties": ["Portfolio Management", "Retirement Planning"],
+                    "feeStructure": ["Fee-only", "AUM %"],
+                    "bio": "Fiduciary RIA",
+                }
+            ],
+            "activeRequests": [],
+        }
+    )
+    assert len(projected["advisors"]) == 1
+    assert projected["advisors"][0]["feeStructure"] == "Fee-only, AUM %"
+    assert projected["advisors"][0]["firm"] == "Kirkland Advisory"
+
+
+def test_derive_fair_value_reconciles_with_valuation_recommendation() -> None:
+    from api.routes.kai.stream import _derive_fair_value
+
+    label_over, score_over, gap_over = _derive_fair_value(
+        price_targets={"base_case": 440.0},
+        valuation_metrics={"pe_ratio": 404.0},
+        valuation_recommendation="reduce",
+        provider_snapshot={"last_price": 400.0, "currency": "USD"},
+    )
+    assert label_over == "Overvalued"
+    assert score_over is not None and score_over <= 3.6
+    assert gap_over == 10.0
+
+    label_fair, score_fair, _ = _derive_fair_value(
+        price_targets={"base_case": 85.0},
+        valuation_metrics={"pe_ratio": 24.0},
+        valuation_recommendation="hold",
+        provider_snapshot={"last_price": 78.0, "currency": "USD"},
+    )
+    assert label_fair == "Fairly Valued"
+    assert score_fair is not None and 4.2 <= score_fair <= 5.8
+
+
+def test_fundamental_agent_detects_etf_and_avoids_degraded_flag() -> None:
+    from hushh_mcp.agents.kai.fundamental_agent import FundamentalAgent
+
+    agent = FundamentalAgent()
+    assert agent._is_etf_or_fund_security("SPY", {}) is True
+    assert agent._is_etf_or_fund_security("VFIAX", {}) is True
+    assert agent._is_etf_or_fund_security("AAPL", {"sector": "Technology"}) is False
+
+    etf = agent._build_etf_fund_analysis("SPY", {"price": 700.0, "52w_high": 715.0})
+    assert etf["confidence"] >= 0.6
+    assert "10-K" in etf["summary"]
+    assert etf["key_metrics"]["security_structure"] == "ETF / Index Fund"
+
+
+def test_optimizer_payload_includes_cash_balance_and_total_denominator() -> None:
+    from hushh_mcp.one_adk.finance_domain_toolset import (
+        _compute_portfolio_optimizer_payload,
+        _normalize_financial_mirror,
+    )
+
+    mirror = _normalize_financial_mirror(
+        {
+            "currency": "USD",
+            "cash_balance": 18450.25,
+            "holdings": [
+                {"symbol": "VOO", "name": "Vanguard S&P 500 ETF", "market_value": 300000.0},
+                {
+                    "symbol": "JNJ",
+                    "name": "Johnson & Johnson",
+                    "market_value": 91568.50,
+                    "unrealized_gain_loss": -1452.0,
+                    "unrealized_gain_loss_pct": -7.36,
+                },
+            ],
+        }
+    )
+    assert mirror["cash_value"] == 18450.25
+    assert mirror["total_value"] == 410018.75
+
+    payload = _compute_portfolio_optimizer_payload(mirror, risk_profile="balanced")
+    assert payload["total_value"] == 410018.75
+    assert payload["cash_value"] == 18450.25
+    assert abs(payload["cash_pct"] - 4.5) < 0.1
+    cash_row = next(row for row in payload["health_radar"] if row["dimension"] == "Cash buffer")
+    assert cash_row["detail"] == "4.5% cash"
+    assert any(row["symbol"] == "JNJ" for row in payload["losers"])

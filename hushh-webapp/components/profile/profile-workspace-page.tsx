@@ -30,11 +30,11 @@ import { isNative } from "@/lib/capacitor/platform";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { backendPhoneIsMissing } from "@/lib/auth/phone-identity";
 import {
+  KeyRound,
   WarningIcon as AlertTriangle,
   SpinnerGapIcon as Loader2,
   ArrowsClockwiseIcon as RefreshCw,
 } from "@/components/icons";
-import { FinanceAgentIcon } from "@/components/icons/agents";
 import { PROFILE_ICONS } from "@/components/icons/profile-icons";
 import accountStyles from "@/components/profile/profile-your-account.module.css";
 import auxiliaryTabStyles from "@/components/profile/profile-auxiliary-tabs.module.css";
@@ -96,7 +96,6 @@ import {
 } from "@/components/profile/profile-stack-navigator";
 import { ProfileKaiPreferencesPanel } from "@/components/profile/profile-kai-preferences-panel";
 import { CommunicationPreferencesSection } from "@/components/profile/communication-preferences-section";
-import { Brain } from "@/components/icons";
 import { AccountCloudCleanup } from "@/components/profile/account-cloud-cleanup";
 import { accountCleanupProvider } from "@/lib/services/account-cloud-cleanup";
 import { GeminiRuntimeSettingsView, useGeminiRuntimeSettingsModel } from "@/components/connections/gemini-runtime-settings-card";
@@ -112,7 +111,7 @@ import {
 } from "@/components/profile/profile-legal-section";
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import { ProfileAppearancePreferences } from "@/components/profile/profile-appearance-preferences";
-import { FeedPushPrompt } from "@/components/feed/feed-push-prompt";
+import { FeedPushPromptView, useFeedPushPrompt } from "@/components/feed/feed-push-prompt";
 import { ProfileAppearanceControls } from "@/components/profile/profile-appearance-controls";
 import { ExperimentalNativeInterface } from "@/components/profile/experimental-native-interface";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -137,6 +136,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Switch } from "@/components/ui/switch";
+import { useSettings } from "@/lib/services/settings-service";
 import {
   Select,
   SelectContent,
@@ -2359,6 +2359,7 @@ function ProfilePageContent({
         id: "profile_access",
         label: "Access & sharing",
         purpose: "opens consent-backed access and sharing controls.",
+        actionId: "route.profile_access_panel",
         role: "card",
         voiceAliases: ["access", "sharing", "consent access"],
       },
@@ -2368,7 +2369,7 @@ function ProfilePageContent({
               id: "profile_connected_systems",
               label: "Connected Systems",
               purpose: "opens connected CRM systems.",
-              actionId: "route.profile_connected_systems_panel",
+              actionId: "route.profile_connected_systems",
               role: "card",
               voiceAliases: ["connected systems", "crm", "salesforce"],
             },
@@ -2386,6 +2387,14 @@ function ProfilePageContent({
           "unlock vault",
           "vault security",
         ],
+      },
+      {
+        id: "profile_vault_secrets",
+        label: "Vault & Secrets",
+        purpose: "opens saved website logins, Wallet cards, keys, and IDs.",
+        actionId: "route.one_vault",
+        role: "card",
+        voiceAliases: ["vault and secrets", "secrets", "saved passwords", "logins"],
       },
       {
         id: "profile_trusted_devices",
@@ -3785,7 +3794,7 @@ function ProfilePageContent({
         ) : null}
       </SettingsGroup>
       <SettingsGroup title="Payments">
-        <SettingsRow icon={FinanceAgentIcon} iconTone="capability"
+        <SettingsRow icon={PROFILE_ICONS.payouts} iconTone="capability"
           title="Payouts" description="Bank setup, earnings and transactions."
           voiceControlId="profile_payouts" voiceActionId="route.profile_payouts"
           voiceLabel="Payouts" voicePurpose="Opens payout setup and transaction history."
@@ -3844,7 +3853,8 @@ function ProfilePageContent({
       {appearanceControls}
       <SettingsGroup>
         <SettingsRow
-          leading={<Brain className="h-8 w-8" />}
+          icon={PROFILE_ICONS.aiConnection}
+          iconTone="capability"
           title="AI connection"
           description="Cloud connection or your own key."
           chevron
@@ -3868,13 +3878,9 @@ function ProfilePageContent({
       </SettingsGroup>
       </>
       )}
+      <ChatSendPreference />
       <ExperimentalNativeInterface />
-      <SettingsGroup title="Notifications">
-        <p className="px-4 py-3 text-sm text-muted-foreground">
-          Manage device alerts for messages, shares, and requests.
-        </p>
-        <FeedPushPrompt context="settings" />
-      </SettingsGroup>
+      <NotificationsPreferenceGroup />
       <CommunicationPreferencesSection
         nativeScene={presentation === "native-page"}
         userId={applicationOwnerId ?? null}
@@ -3897,6 +3903,14 @@ function ProfilePageContent({
           onClick={() =>
             updateProfileView({ panel: "security", detail: "vault" }, "push")
           }
+        />
+        <SettingsRow
+          icon={KeyRound}
+          iconTone="capability"
+          title="Vault & Secrets"
+          description="Saved website logins, Wallet cards, keys, and IDs."
+          chevron
+          onClick={() => router.push("/one/vault")}
         />
       </SettingsGroup>
     </div>
@@ -5469,6 +5483,55 @@ function ProfilePageContent({
       onClose: closeNativeProfile, onBack: () => backProfilePane(pathname, searchParams) }}>
     {page}
   </NativeProfilePresentation></>;
+}
+
+function NotificationsPreferenceGroup() {
+  const pushPrompt = useFeedPushPrompt("settings");
+  return (
+    <SettingsGroup title="Notifications">
+      {pushPrompt ? (
+        <FeedPushPromptView model={pushPrompt} />
+      ) : (
+        <SettingsRow
+          icon={PROFILE_ICONS.bell}
+          iconTone="capability"
+          title="Device alerts"
+          description="Messages, shares, and requests"
+        />
+      )}
+    </SettingsGroup>
+  );
+}
+
+function ChatSendPreference() {
+  const [settings, updateSettings] = useSettings();
+  const [saving, setSaving] = useState(false);
+  const change = async (queueWhileReplying: boolean) => {
+    if (!settings || saving) return;
+    setSaving(true);
+    try {
+      await updateSettings({ queueWhileReplying });
+    } catch {
+      morphyToast.error("Couldn’t save the chat preference.");
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <SettingsGroup title="Chat">
+      <SettingsRow
+        icon={PROFILE_ICONS.message}
+        iconTone="capability"
+        title="Queue follow-up messages"
+        description="Let One finish before sending. Turn off to interrupt and send immediately on this device."
+        trailing={
+          <Switch size="ios" aria-label="Queue follow-up messages"
+            checked={settings?.queueWhileReplying === true} disabled={!settings || saving}
+            onCheckedChange={(next) => void change(next)} />
+        }
+      />
+    </SettingsGroup>
+  );
 }
 
 export function ProfilePage(props: ProfilePageProps) {

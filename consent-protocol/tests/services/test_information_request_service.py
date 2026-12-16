@@ -123,6 +123,11 @@ class _Service(InformationRequestService):
         self.bundle: dict[str, Any] | None = None
         self.items: list[dict[str, Any]] = []
 
+    async def _create_unpriced(self, **selection):
+        # This fixture supplies an in-memory persistence port. Real transaction
+        # and competing-operation behavior is covered by the PostgreSQL suite.
+        return await self._create(**selection)
+
     async def _viewer(self, _user_id: str):
         return {
             "public_person_ref": "22222222-2222-4222-8222-222222222222",
@@ -139,17 +144,52 @@ class _Service(InformationRequestService):
         }
 
     async def _rows(self, sql: str, params: dict[str, Any]):
-        if "SELECT bundle_id, request_fingerprint FROM one_information_request_bundles" in sql:
+        if "AS creation_complete" in sql:
+            return [
+                {
+                    "creation_complete": bool(
+                        self.bundle
+                        and (
+                            self.bundle.get("cancelled_at") is not None
+                            or (
+                                len(self.items) == params["expected"]
+                                and all(
+                                    item["request_id"] in self.consent.events for item in self.items
+                                )
+                            )
+                        )
+                    )
+                }
+            ]
+        if (
+            "SELECT bundle_id, request_fingerprint, subject_user_id FROM one_information_request_bundles"
+            in sql
+        ):
             return (
                 [
                     {
                         "bundle_id": self.bundle["bundle_id"],
                         "request_fingerprint": self.bundle["request_fingerprint"],
+                        "subject_user_id": self.bundle["subject_user_id"],
                     }
                 ]
-                if self.bundle
+                if self.bundle and self.bundle.get("idempotency_hash") == params["idem"]
                 else []
             )
+        if "SELECT bundle.bundle_id FROM one_information_request_bundles" in sql:
+            if (
+                not self.bundle
+                or self.bundle.get("cancelled_at") is not None
+                or self.bundle["request_fingerprint"] != params["fingerprint"]
+            ):
+                return []
+            now = int(time.time() * 1000)
+            pending = any(
+                event.get("action") == "REQUESTED"
+                and (event.get("poll_timeout_at") or event.get("expires_at") or now + 1) > now
+                for event in self.consent.events.values()
+            )
+            return [{"bundle_id": self.bundle["bundle_id"]}] if pending else []
         if "INSERT INTO one_information_request_bundles" in sql:
             self.bundle = {
                 "bundle_id": params["bundle"],
@@ -157,6 +197,7 @@ class _Service(InformationRequestService):
                 "subject_user_id": params["subject"],
                 "requester_principal": params["principal"],
                 "request_fingerprint": params["fingerprint"],
+                "idempotency_hash": params["idem"],
                 "purpose": params["purpose"],
                 "duration_seconds": params["duration"],
                 "connector_key_id": params["key_id"],
@@ -200,6 +241,102 @@ _CREATE = dict(
     connector_key_id="client-key",
     idempotency_key="stable-idempotency-key",
 )
+
+
+async def test_new_operation_cannot_duplicate_a_pending_information_request():
+    service = _Service()
+    original = await service.create(**_CREATE, prevent_pending_duplicate=True)
+    with pytest.raises(InformationRequestError, match="already waiting") as duplicate:
+        await service.create(
+            **{**_CREATE, "idempotency_key": "different-new-operation-key"},
+            prevent_pending_duplicate=True,
+        )
+    assert duplicate.value.status_code == 409
+    assert duplicate.value.code == "INFORMATION_REQUEST_ALREADY_PENDING"
+    assert (await service.create(**_CREATE, prevent_pending_duplicate=True))[
+        "bundleId"
+    ] == original["bundleId"]
+    assert len([event for event in service.consent.ledger if event["action"] == "REQUESTED"]) == 1
+
+
+async def test_accepted_operation_replays_before_changed_catalog_key_or_tariff(monkeypatch):
+    service = _Service()
+    original = await service.create(**_CREATE, prevent_pending_duplicate=True)
+    unavailable = AsyncMock(side_effect=InformationRequestError("Current setup changed"))
+    monkeypatch.setattr(service, "_connector", unavailable)
+    monkeypatch.setattr(service, "_require_free_without_price_review", unavailable)
+    assert (await service.create(**_CREATE, prevent_pending_duplicate=True))[
+        "bundleId"
+    ] == original["bundleId"]
+    unavailable.assert_not_awaited()
+
+
+async def test_existing_information_retry_with_duplicate_guard_also_mirrors(monkeypatch):
+    from hushh_mcp.services import people_card_mirror
+
+    service = _Service()
+    original = await service.create(**_CREATE, prevent_pending_duplicate=True)
+    connection = object()
+    service._connection = connection
+    mirror = AsyncMock()
+    monkeypatch.setattr(people_card_mirror, "mirror_people_card_async", mirror)
+    replay = await service.create(**_CREATE, prevent_pending_duplicate=True, mirror_to_people=True)
+    assert replay["bundleId"] == original["bundleId"]
+    mirror.assert_awaited_once_with(
+        connection,
+        sender=_CREATE["requester_user_id"],
+        recipient=service.bundle["subject_user_id"],
+        kind="info-request",
+        resource_id=original["bundleId"],
+    )
+    assert len([event for event in service.consent.ledger if event["action"] == "REQUESTED"]) == 1
+
+
+async def test_incomplete_messages_replay_still_requires_current_free_terms(monkeypatch):
+    service = _Service()
+    await service.create(**_CREATE)
+    service.consent.events.clear()
+    before = len(service.consent.ledger)
+    price_check = AsyncMock(
+        side_effect=InformationRequestError("Review the current price", status_code=409)
+    )
+    monkeypatch.setattr(service, "_require_free_without_price_review", price_check)
+    with pytest.raises(InformationRequestError, match="current price"):
+        await service.create(**_CREATE, prevent_pending_duplicate=True)
+    price_check.assert_awaited_once()
+    assert len(service.consent.ledger) == before
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_messages_duplicate_option_is_strict_and_legacy_route_stays_default_off(
+    monkeypatch, enabled
+):
+    from api.routes.one import information_requests as routes
+
+    service = SimpleNamespace(create=AsyncMock(return_value={"bundleId": "synthetic"}))
+    monkeypatch.setattr(routes, "_service", lambda: service)
+    body = {k: v for k, v in _CREATE.items() if k != "requester_user_id"}
+    if enabled:
+        body["prevent_pending_duplicate"] = True
+    await routes.create_information_request(
+        routes.CreateInformationRequest(**body), {"user_id": "authenticated-actor"}
+    )
+    assert service.create.call_args.kwargs["requester_user_id"] == "authenticated-actor"
+    assert service.create.call_args.kwargs.get("prevent_pending_duplicate", False) is enabled
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, "true", "false", {}])
+def test_messages_duplicate_option_rejects_non_boolean_request_values(value):
+    from pydantic import ValidationError
+
+    from api.routes.one.information_requests import CreateInformationRequest
+
+    with pytest.raises(ValidationError):
+        CreateInformationRequest(
+            **{k: v for k, v in _CREATE.items() if k != "requester_user_id"},
+            prevent_pending_duplicate=value,
+        )
+
 
 _CURRENT_STRICT_EXPORT = {
     "is_strict_zero_knowledge": True,
@@ -309,6 +446,29 @@ async def test_main_create_borrows_one_transaction_and_propagates_card_failure(m
             mirror_to_people=True,
         )
     assert state == {"active": False, "rolled_back": True}
+
+
+@pytest.mark.asyncio
+async def test_paid_create_keeps_mirror_and_duplicate_guards_together(monkeypatch):
+    from hushh_mcp.services import information_request_prices
+
+    create = AsyncMock(return_value={"bundleId": "synthetic"})
+    monkeypatch.setattr(information_request_prices, "create_reviewed_request", create)
+    service = InformationRequestService(profiles=object(), consent_db=object())
+    await service.create(
+        requester_user_id="requester",
+        person_ref="person",
+        scope_refs=["scope"],
+        purpose="Synthetic request",
+        duration_seconds=3600,
+        connector_key_id="key",
+        idempotency_key="synthetic-idempotency-key",
+        price_binding="price",
+        mirror_to_people=True,
+        prevent_pending_duplicate=True,
+    )
+    assert create.await_args.kwargs["mirror_to_people"] is True
+    assert create.await_args.kwargs["prevent_pending_duplicate"] is True
 
 
 async def _granted_service() -> tuple[_Service, str, str]:

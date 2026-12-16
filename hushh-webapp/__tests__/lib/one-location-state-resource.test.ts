@@ -1,12 +1,49 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { OneLocationState } from "@/lib/one-location/types";
+import type { OneLocationGrant, OneLocationState } from "@/lib/one-location/types";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { CacheService } from "@/lib/services/cache-service";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 
 describe("OneLocationStateResource", () => {
+  it("publishes a replacement and its ended grant together while preserving unrelated lanes", async () => {
+    const userId = "location-resource-owner";
+    const grant = (id: string, extra = {}): OneLocationGrant => ({
+      id, ownerUserId: userId, recipientUserId: "friend", recipientKeyId: "key",
+      status: "active", durationHours: 1, consentScope: "location.live", capabilityScopes: [], ...extra,
+    });
+    const initial = { ownerGrants: [grant("old", { recipientDisplayName: "Friend" }),
+      grant("sos", { shareKind: "sos" }), grant("scheduled"), grant("pin", { shareKind: "pin" })],
+      receivedGrants: [] } as unknown as OneLocationState;
+    OneLocationStateResource.write(userId, initial);
+    const originalRevision = OneLocationStateResource.currentRevision(userId);
+    let finish!: (value: OneLocationState) => void;
+    const stale = OneLocationStateResource.load(userId, () => new Promise(resolve => { finish = resolve; }));
+    const published: OneLocationState[] = [];
+    const unsubscribe = CacheService.getInstance().subscribe(event => {
+      if (event.type === "set" && event.key === OneLocationStateResource.key(userId)) {
+        published.push(OneLocationStateResource.peek(userId)!.data);
+      }
+    });
+    expect(OneLocationStateResource.applyCreatedOwnerGrant(userId, grant("new"), [{
+      id: "old", status: "revoked", revokedAt: "2026-12-14T12:00:00Z", updatedAt: "2026-12-14T12:00:00Z",
+    }])).toBe(true);
+    unsubscribe();
+    expect(published).toHaveLength(1);
+    expect(published[0].ownerGrants.find(row => row.id === "old")).toMatchObject({ status: "revoked", recipientDisplayName: "Friend" });
+    expect(published[0].ownerGrants.filter(row => row.status === "active").map(row => row.id)).toEqual(["new", "sos", "scheduled", "pin"]);
+    finish(initial);
+    await stale;
+    expect(OneLocationStateResource.peek(userId)?.data).toBe(published[0]);
+    // A delayed creation response must not revive the grant B already replaced.
+    expect(OneLocationStateResource.applyCreatedOwnerGrant(userId, grant("old"), [])).toBe(true);
+    expect(OneLocationStateResource.peek(userId)?.data.ownerGrants.find(row => row.id === "old")?.status).toBe("revoked");
+    // Even an unloaded ID must reconcile after another mutation, rather than
+    // inserting an older response whose replacement receipt was not in view.
+    expect(OneLocationStateResource.applyCreatedOwnerGrant(userId, grant("late-unknown"), [], undefined, originalRevision)).toBe(false);
+    expect(OneLocationStateResource.applyCreatedOwnerGrant("other-owner", grant("new"), [])).toBe(false);
+  });
   it.each(["vault", "account"])("rejects a late read across a %s boundary and starts a fresh read", async (boundary) => {
     const userId = "location-resource-owner";
     publishValidatedAuthSessionOwner(userId);

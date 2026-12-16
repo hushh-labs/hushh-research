@@ -54,7 +54,7 @@ vi.mock("@/lib/one-location/service", () => ({
     revokePublicInvite: vi.fn(async () => ({ id: "pub-1", ownerUserId: "owner", status: "revoked" })),
     referRecipient: vi.fn(async () => ({ referral: { id: "ref-1" }, request: { id: "req-1" } })),
     createNamedCircle: vi.fn(async () => ({ id: "circle-new", name: "Pune Weekend", kind: "other", role: "owner", memberCount: 1, memberLimit: null })),
-    addNamedCircleMembers: vi.fn(async () => ({ circle: { id: "circle-new" } })),
+    addNamedCircleMembers: vi.fn(async () => ({ added: ["ankit"], invited: [], skipped: [], skippedReasons: {} })),
     updateNamedCircle: vi.fn(async () => ({ id: "family", name: "Core Team" })),
     createGeofence: vi.fn(), listGeofences: vi.fn(async () => ({ rules: [] })),
     captureCurrentPosition: vi.fn(async () => ({ latitude: 1, longitude: 1, capturedAt: new Date().toISOString(), sourcePlatform: "web" })) },
@@ -967,7 +967,7 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   render(<LocationChatActionPanel proposal={{ id: "create-c", action: "manage_circles", circleMemberOp: "create", circles: ["Pune Weekend"], people: ["Ankit"] }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   fireEvent.click(await screen.findByRole("button", { name: "Create Circle" }));
   await waitFor(() => expect(OneLocationService.createNamedCircle).toHaveBeenCalledWith({ vaultOwnerToken: "token", name: "Pune Weekend", kind: "other" }));
-  expect(await screen.findByText(/join only if they accept/i)).toBeTruthy();
+  expect(await screen.findByText(/added Ankit/i)).toBeTruthy();
 
   // LOC-046: Conversational check-in actually renders in Main Chat (fixes stage !== "check-in" bug)
   vi.mocked(getLocationAccountSettings).mockResolvedValueOnce({ sharing_state: "on", precision: "precise" } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
@@ -976,5 +976,49 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   ]);
   render(<LocationChatActionPanel proposal={{ id: "chk-1", action: "check_in", people: ["Alka"], checkInPlace: "Pune Airport" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} onConversationText={vi.fn()} />);
   expect(await screen.findByRole("button", { name: "Send check-in" })).toBeVisible();
+});
+
+test("conversational list_shares emits empty share status text via onConversationText", async () => {
+  vi.clearAllMocks();
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([]);
+  vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([{ label: "Location", targets: [] }]);
+  const text = vi.fn();
+  render(
+    <LocationChatActionPanel
+      proposal={{ id: "list-empty-1", action: "list_shares", direction: "outgoing", conversation: true }}
+      ownerId="owner"
+      token="token"
+      allowReview
+      onUnlock={() => {}}
+      onConversationText={text}
+    />,
+  );
+  await waitFor(() =>
+    expect(text).toHaveBeenCalledWith("list-empty-1", "There are no active location shares."),
+  );
+});
+
+test("setup-required first-use proposal clears placeholder conversation text while showing setup card", async () => {
+  vi.clearAllMocks();
+  vi.mocked(getLocationAccountSettings).mockResolvedValueOnce({
+    sharing_state: "unset",
+    sharing_consent_accepted_at: null,
+  } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  const text = vi.fn();
+  render(
+    <LocationChatActionPanel
+      proposal={{ id: "setup-text-1", action: "share_private", people: ["Neelesh"], durationHours: 0.25, conversation: true }}
+      ownerId="owner"
+      token="token"
+      allowReview
+      onUnlock={() => {}}
+      onFirstUse={vi.fn(async () => true)}
+      onConversationText={text}
+    />,
+  );
+  expect(await screen.findByText("Set up Location first")).toBeVisible();
+  await waitFor(() =>
+    expect(text).toHaveBeenCalledWith("setup-text-1", "Set up Location before running this action."),
+  );
 });
 

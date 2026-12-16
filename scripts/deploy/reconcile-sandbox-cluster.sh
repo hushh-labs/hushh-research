@@ -14,6 +14,20 @@ BACKEND_SERVICE="${BACKEND_SERVICE:-consent-protocol}"
 FRONTEND_SERVICE="${FRONTEND_SERVICE:-hushh-webapp}"
 EDGE_SERVICE="${SANDBOX_EDGE_SERVICE:-sandbox-edge-gateway}"
 SANDBOX_HUB_TAG="${SANDBOX_HUB_TAG:-}"
+DARK_EDGE_TAG="${DARK_EDGE_TAG:-}"
+if [[ -n "$SANDBOX_HUB_TAG$DARK_EDGE_TAG" ]]; then
+  [[ "$PROJECT_ID:$REGION:$SANDBOX_HUB_TAG" == hushh-pda:us-central1:stage &&
+     "$EDGE_SERVICE:$BACKEND_SERVICE" == sandbox-edge-gateway:consent-protocol &&
+     "${HUSSH_SANDBOX_WARM_REPLICAS:-}" == 0 && -z "${HUSSH_SANDBOX_EDGE_IMAGE:-}" &&
+     "${HUSSH_EXPECTED_POD_TAG:-}" =~ ^prod-([a-f0-9]{40})-([1-9][0-9]*)-([1-9][0-9]*)$ &&
+     "$DARK_EDGE_TAG" == "dark-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}" &&
+     -n "${PUBLIC_EDGE_REVISION:-}" ]] || {
+    echo "Invalid production dark sandbox identity." >&2
+    exit 1
+  }
+  public="$(python3 scripts/deploy/dark_sandbox_route.py --tag "$DARK_EDGE_TAG")"
+  [[ "$public" == "$PUBLIC_EDGE_REVISION" ]] || exit 1
+fi
 
 case "${PROJECT_ID}" in
   hushh-pda-dev)
@@ -56,12 +70,14 @@ SENTINEL_REPLICAS="${HUSSH_SENTINEL_REPLICAS:-2}"
 for secret_name in sandbox-edge-admin-token sandbox-edge-identity-master-key sentinel-control-token; do
   if ! gcloud secrets describe "${secret_name}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
     echo "Sandbox cluster reconcile (${DEPLOY_ENV}): secret ${secret_name} absent; skipping." >&2
+    [[ -z "$DARK_EDGE_TAG" ]] || exit 1
     exit 0
   fi
 done
 
 if ! gcloud iam service-accounts describe "${EDGE_SA}" --project="${PROJECT_ID}" >/dev/null 2>&1; then
   echo "Sandbox cluster reconcile (${DEPLOY_ENV}): service account ${EDGE_SA} absent; skipping." >&2
+  [[ -z "$DARK_EDGE_TAG" ]] || exit 1
   exit 0
 fi
 EDGE_SA_UNIQUE_ID="$(gcloud iam service-accounts describe "${EDGE_SA}" --project="${PROJECT_ID}" --format='value(uniqueId)' 2>/dev/null || true)"
@@ -70,6 +86,7 @@ ENDPOINT="$(gcloud container clusters describe "${CLUSTER_NAME}" --region="${REG
 CA_B64="$(gcloud container clusters describe "${CLUSTER_NAME}" --region="${REGION}" --project="${PROJECT_ID}" --format='value(masterAuth.clusterCaCertificate)' 2>/dev/null || true)"
 if [[ -z "${ENDPOINT}" || -z "${CA_B64}" ]]; then
   echo "Sandbox cluster reconcile (${DEPLOY_ENV}): cluster ${CLUSTER_NAME} absent; skipping." >&2
+  [[ -z "$DARK_EDGE_TAG" ]] || exit 1
   exit 0
 fi
 
@@ -85,6 +102,10 @@ if [[ -z "${IMAGE_REF}" ]]; then
   fi
 fi
 if [[ -z "${IMAGE_REF}" ]]; then
+  if [[ -n "$DARK_EDGE_TAG" ]]; then
+    echo "Exact dark sandbox image digest is unavailable." >&2
+    exit 1
+  fi
   LATEST_TAG_DIGEST="$(gcloud artifacts docker images describe "${POD_REPO}:latest" \
     --project="${PROJECT_ID}" --format='value(image_summary.digest)' 2>/dev/null || true)"
   if [[ "${LATEST_TAG_DIGEST}" =~ ^sha256:[0-9a-fA-F]{64}$ ]]; then
@@ -123,6 +144,26 @@ fi
 WORK_DIR="$(mktemp -d /tmp/hussh-sandbox-reconcile.XXXXXX)"
 chmod 700 "${WORK_DIR}"
 trap 'rm -rf "${WORK_DIR}"' EXIT
+
+# Kubernetes consumes the signed index. Cloud Run records its executable
+# manifest, so pin that exact child before deploying production Edge.
+EDGE_IMAGE_REF="$IMAGE_REF"
+if [[ -n "$DARK_EDGE_TAG" || "$DEPLOY_ENV" == "production" ]]; then
+  if [[ -n "$DARK_EDGE_TAG" ]]; then
+    [[ "$POD_REPO" == "us-central1-docker.pkg.dev/hushh-pda/one-pod-release/consent-protocol-pod" ]] || exit 1
+  fi
+  EDGE_PIN_SHA="${GITHUB_SHA:-live-production}"
+  if [[ "${EXPECTED_TAG:-}" =~ ^prod-([a-f0-9]{40}) ]]; then
+    EDGE_PIN_SHA="${BASH_REMATCH[1]}"
+  fi
+  EDGE_REGISTRY="${IMAGE_REF%%/*}"
+  gcloud auth configure-docker "${EDGE_REGISTRY}" --quiet
+  docker buildx imagetools inspect --raw "$IMAGE_REF" > "$WORK_DIR/edge-manifest.json"
+  EDGE_IMAGE_REF="$(python3 scripts/ci/resolve-cloud-run-image.py \
+    --image-reference "$IMAGE_REF" --manifest-json "$WORK_DIR/edge-manifest.json" \
+    --sha "${EDGE_PIN_SHA}" --json-output "$WORK_DIR/edge-pin.json")"
+  [[ "$EDGE_IMAGE_REF" == "${IMAGE_REF%@*}@"* && "${EDGE_IMAGE_REF#*@}" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+fi
 
 CA_FILE="${WORK_DIR}/ca.crt"
 TOKEN_FILE="${WORK_DIR}/token"
@@ -220,6 +261,8 @@ read_secret_optional() {
   fi
 }
 
+# A dark rollout consumes the existing Sentinel and OAuth configuration read-only.
+reconcile_shared_cluster() {
 echo "Reconciling GKE namespaces and Sentinel secrets on ${CLUSTER_NAME} (${PROJECT_ID})..."
 for ns in hussh-agents hussh-hub-router hussh-sandbox-system; do
   kctl create namespace "${ns}" --dry-run=client -o yaml | kctl apply -f - >/dev/null
@@ -558,9 +601,19 @@ EOF
 
 echo "Applying stateless Sentinel HA (${SENTINEL_REPLICAS} replicas) with image ${IMAGE_REF}..."
 kctl apply -f "${SENTINEL_MANIFEST}" >/dev/null
+}
+
+if [[ -n "$DARK_EDGE_TAG" ]]; then
+  [[ -n "$HUB_BASE_URL" && -n "$EXISTING_EDGE_URL" ]] || exit 1
+  EXISTING_EDGE_URL="https://${DARK_EDGE_TAG}---${EXISTING_EDGE_URL#https://}"
+  kctl -n hussh-agents get secret sandbox-public-oauth-config -o name >/dev/null
+else
+  reconcile_shared_cluster
+fi
 kctl -n hussh-sandbox-system rollout status deployment/sentinel-egress-proxy --timeout=300s
 
 SENTINEL_CLUSTER_IP="$(kctl -n hussh-sandbox-system get svc sentinel-egress-proxy -o jsonpath='{.spec.clusterIP}')"
+[[ -n "$SENTINEL_CLUSTER_IP" ]] || exit 1
 SENTINEL_ILB_IP=""
 for _ in $(seq 1 24); do
   SENTINEL_ILB_IP="$(kctl -n hussh-sandbox-system get svc sentinel-control-ilb -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)"
@@ -579,7 +632,7 @@ if [[ -z "${SENTINEL_ILB_IP}" ]]; then
 fi
 
 SANDBOX_OAUTH_ENV=""
-if [[ -s "${WEB_CID_FILE}" ]]; then
+if [[ -n "$DARK_EDGE_TAG" || -s "${WEB_CID_FILE:-}" ]]; then
   SANDBOX_OAUTH_ENV="
             - name: GOOGLE_WEB_OAUTH_CLIENT_ID
               valueFrom:
@@ -642,6 +695,12 @@ if [[ "${DEPLOY_ENV}" == "uat" ]] && kctl -n hussh-agents get secret uat-private
 fi
 
 TEMPLATE_MANIFEST="${WORK_DIR}/sandbox-template-and-pool.yaml"
+template_name=hussh-one-sandbox-v1
+pool_name=hussh-one-warm-pool
+if [[ -n "${DARK_EDGE_TAG:-}" ]]; then
+  template_name="pod-$DARK_EDGE_TAG"
+  pool_name="one-$DARK_EDGE_TAG"
+fi
 # The gateway and the pool must agree before an owner can open a relay.
 PUPPY_RELAY=0
 case "${DEPLOY_ENV}:${PUPPY_ONE_ENABLED:-}" in
@@ -656,7 +715,7 @@ cat > "${TEMPLATE_MANIFEST}" <<EOF
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxTemplate
 metadata:
-  name: hussh-one-sandbox-v1
+  name: ${template_name}
   namespace: hussh-agents
   labels:
     app.kubernetes.io/part-of: hussh-one
@@ -671,7 +730,7 @@ spec:
     metadata:
       labels:
         app: hussh-one-sandbox
-        hussh.ai/pool: hussh-one-sandbox-v1
+        hussh.ai/pool: ${template_name}
         hussh.ai/egress-enforced: sentinel
     spec:
       runtimeClassName: gvisor
@@ -767,14 +826,14 @@ spec:
 apiVersion: extensions.agents.x-k8s.io/v1beta1
 kind: SandboxWarmPool
 metadata:
-  name: hussh-one-warm-pool
+  name: ${pool_name}
   namespace: hussh-agents
   labels:
     app.kubernetes.io/part-of: hussh-one
 spec:
   replicas: ${WARM_REPLICAS}
   sandboxTemplateRef:
-    name: hussh-one-sandbox-v1
+    name: ${template_name}
   updateStrategy:
     type: Recreate
 EOF
@@ -816,7 +875,7 @@ HUSSH_SANDBOX_EDGE_PUBLIC_URL: "${EXISTING_EDGE_URL}"
 HUSSH_SANDBOX_HEALTH_POLL_TIMEOUT_SECONDS: "25"
 HUSSH_SANDBOX_IDLE_TIMEOUT_SECONDS: "600"
 HUSSH_SANDBOX_NAMESPACE: "hussh-agents"
-HUSSH_SANDBOX_POOL: "hussh-one-warm-pool"
+HUSSH_SANDBOX_POOL: "${pool_name}"
 HUSSH_SANDBOX_PREFIX_STORAGE_ENABLED: "true"
 HUSSH_SANDBOX_TASK_WORKER_EMAIL: "${TASK_WORKER_EMAIL}"
 HUSSH_SENTINEL_VERTEX_LOCATION: "global"
@@ -845,19 +904,23 @@ if [[ "${DEPLOY_ENV}" == "production" ]]; then
   EDGE_MEMORY="2Gi"
 fi
 
-echo "Reconciling Cloud Run ${EDGE_SERVICE} in ${PROJECT_ID} (${REGION}) with image ${IMAGE_REF}..."
+echo "Reconciling Cloud Run ${EDGE_SERVICE} in ${PROJECT_ID} (${REGION}) with image ${EDGE_IMAGE_REF}..."
 # Keep --max-instances=1 while _leases and _owner_locks remain process-local in edge_gateway_app.py.
+edge_flags=(--min-instances=1 --allow-unauthenticated)
+if [[ -n "$DARK_EDGE_TAG" ]]; then
+  edge_flags=(--no-traffic --min-instances=0 "--tag=$DARK_EDGE_TAG" "--revision-suffix=$DARK_EDGE_TAG")
+fi
 gcloud run deploy "${EDGE_SERVICE}" \
   --project="${PROJECT_ID}" \
   --region="${REGION}" \
-  --image="${IMAGE_REF}" \
+  --image="${EDGE_IMAGE_REF}" \
   --command="/opt/venv/bin/uvicorn" \
   --args="hushh_mcp.services.agent_sandbox.edge_gateway_app:create_edge_gateway_from_env,--factory,--host,0.0.0.0,--port,8080" \
   --service-account="${EDGE_SA}" \
   --network="default" \
   --subnet="default" \
   --vpc-egress="private-ranges-only" \
-  --min-instances=1 \
+  "${edge_flags[@]}" \
   --max-instances=1 \
   --cpu="${EDGE_CPU}" \
   --memory="${EDGE_MEMORY}" \
@@ -865,10 +928,17 @@ gcloud run deploy "${EDGE_SERVICE}" \
   --timeout="${EDGE_TIMEOUT}" \
   --concurrency=80 \
   --port=8080 \
-  --allow-unauthenticated \
   --env-vars-file="${ENV_FILE}" \
   --set-secrets="${EDGE_SECRETS}" \
   --quiet
+
+if [[ -n "$DARK_EDGE_TAG" ]]; then
+  DEPLOYED_EDGE_URL="$(python3 scripts/deploy/dark_sandbox_route.py --tag "$DARK_EDGE_TAG" \
+    --public "$PUBLIC_EDGE_REVISION" --image "$EDGE_IMAGE_REF")"
+  [[ "$DEPLOYED_EDGE_URL" == "$EXISTING_EDGE_URL" ]] || exit 1
+  curl -fsS --max-time 60 "${DEPLOYED_EDGE_URL}/health" >/dev/null
+  exit 0
+fi
 
 DEPLOYED_EDGE_URL="$(gcloud run services describe "${EDGE_SERVICE}" --project="${PROJECT_ID}" --region="${REGION}" --format='value(status.url)')"
 if [[ -z "${DEPLOYED_EDGE_URL}" ]]; then
@@ -881,6 +951,11 @@ if [[ "${DEPLOYED_EDGE_URL}" != "${EXISTING_EDGE_URL}" ]]; then
     --region="${REGION}" \
     --update-env-vars="HUSSH_SANDBOX_EDGE_PUBLIC_URL=${DEPLOYED_EDGE_URL}" \
     --quiet
+fi
+
+if [[ "${DEPLOY_ENV}" == "production" ]]; then
+  echo "Verifying live production ${EDGE_SERVICE} routing invariant..."
+  python3 scripts/deploy/dark_sandbox_route.py --live --image "${EDGE_IMAGE_REF}" >/dev/null
 fi
 
 echo "Verifying ${DEPLOYED_EDGE_URL}/health..."

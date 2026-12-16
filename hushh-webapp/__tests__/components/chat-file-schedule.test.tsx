@@ -1,3 +1,4 @@
+import { readPodScheduleProposal } from "@/lib/agent/pod-schedule-proposal";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatScheduleControlReview } from "@/components/scheduled-tasks/chat-schedule-control-review";
@@ -33,6 +34,26 @@ describe("private Files schedule review in Chat", () => {
       available: true, code: null, authorization_limit_at: Math.floor(Date.now() / 1000) + 172800,
       templates: [FILE_ORGANIZATION_TEMPLATE], repeat_modes: ["once", "daily", "weekly", "monthly"], tasks: [],
     });
+  });
+
+  it("dismisses the current schedule without submitting a prompt or creating a task", () => {
+    const terms = readPodScheduleProposal({
+      status: "proposal_ready", type: "pod.scheduled_task", title: "Meeting notes",
+      instruction: "Prepare my notes.", repeat: "once", timezone: "UTC",
+      run_at: new Date(scheduledAt).toISOString().replace(".000Z", "+00:00"),
+    });
+    if (!terms) throw new Error("Valid schedule required");
+    const schedule = vi.spyOn(PodScheduledTasksClient.prototype, "scheduleOne");
+    const onDismiss = vi.fn();
+    const onReply = vi.fn();
+    render(<ChatAgentScheduleReview ownerId={credentials.userId} disabled={false}
+      proposal={terms} goalCredentials={credentials} onScheduled={vi.fn()}
+      onReply={onReply} onDismiss={onDismiss} />);
+    expect(screen.getByRole("button", { name: "Confirm schedule" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(onDismiss).toHaveBeenCalledOnce();
+    expect(onReply).not.toHaveBeenCalled();
+    expect(schedule).not.toHaveBeenCalled();
   });
 
   it("schedules the explicitly confirmed inline request once under an uncertain acknowledgement", async () => {

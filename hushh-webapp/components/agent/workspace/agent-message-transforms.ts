@@ -140,6 +140,8 @@ export type AgentMessage = {
   thinkingSummary?: string;
   /** True while the model is actively streaming thought summary chunks. */
   isThinkingStreaming?: boolean;
+  /** End of this text segment, independent of receipts and action readiness. */
+  textSettled?: boolean;
   /** Why a partial answer stopped, shown below the text that did arrive. */
   errorNotice?: string;
   /** The stream was lost, not the turn: Retry checks history before resending. */
@@ -438,7 +440,7 @@ export type AgentWalletWidget =
   | { id: string; anchorMessageId?: string; kind: "add" }
   /** Secrets the device guard kept from an outgoing turn: ids and labels only. */
   | { id: string; anchorMessageId?: string; kind: "secrets"; items: KeptSecretRef[] }
-  | { id: string; anchorMessageId?: string; kind: "list"; summaries: WalletCardSummary[] }
+  | { id: string; anchorMessageId?: string; kind: "list"; summaries: WalletCardSummary[]; choose?: boolean }
   | {
       id: string;
       anchorMessageId?: string;

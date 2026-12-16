@@ -401,7 +401,17 @@ class PodChatContext:
                 include_client_receipt_tools=include_client_receipt_tools,
                 consent_bundle_lookup=PodConsentReadPort(self).lookup,
             )
-        return head, memory, prepare
+
+        async def prepare_chat(turn: Any) -> None:
+            from hushh_mcp.one_adk.conversation_identity import REQUEST_MAIN_CHAT
+
+            # Both transports prepare before their normal get-or-create.
+            # The per-request service applies this only on first creation.
+            if turn.state.pop(REQUEST_MAIN_CHAT, False) is True:
+                self.sessions.request_main_chat(user_id=self.owner, session_id=turn.thread_id)
+            await prepare(turn)
+
+        return head, memory, prepare_chat
 
     def stream_native(
         self, options: PodTurnRequest, turn: AdmittedNativePodTurn
@@ -411,7 +421,7 @@ class PodChatContext:
         from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
         from hushh_mcp.one_adk.native_pod_chat import run_native_pod_chat
 
-        self._active_conversation_id = str(getattr(turn, "session_id", "") or "").strip() or None
+        self._active_conversation_id = turn.thread_id
 
         async def prepare():
             from hushh_mcp.hushh_adk.product_activity import product_activity_plugins

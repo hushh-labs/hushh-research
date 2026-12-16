@@ -4,28 +4,35 @@ import { useId, useMemo } from "react";
 import Link from "next/link";
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
 import { applyA2uiMessage, ONE_A2UI_CATALOG } from "@/lib/a2ui/surface-store";
+import { Button } from "@/lib/morphy-ux/button";
+import { areGoalsAvailable } from "@/lib/goals/availability";
 import { goalHref } from "@/lib/goals/goal-navigation";
 import { ROUTES } from "@/lib/navigation/routes";
 import { scheduledTaskHref } from "@/lib/services/pod-scheduled-tasks";
 
 export type ChatPlanningOutcome =
-  | { kind: "goal"; state: "saved"; goalId: string }
+  | { kind: "goal"; state: "saved"; goalId: string; confirmedInText?: boolean }
   | { kind: "goal"; state: "dismissed" }
   | { kind: "files"; state: "dismissed" }
   | { kind: "files" | "schedule"; state: "scheduled" | "running" | "completed"; taskId: string }
   | { kind: "schedule_view"; taskId?: string }
   | { kind: "schedule_control"; state: "paused" | "scheduled" | "pending_delivery" | "cancelled" | "cancelling"; taskId: string };
 
-export function ChatPlanningReceipt({ outcome }: { outcome: ChatPlanningOutcome }) {
+export function ChatPlanningReceipt({ outcome, onOpenGoal }: { outcome: ChatPlanningOutcome; onOpenGoal?: (id: string) => void }) {
   if (outcome.kind === "schedule_view") return null;
-  if (outcome.kind === "goal") return (
-    <p className="my-2 flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground">
-      <span>{outcome.state === "saved" ? "Goal saved" : "Goal proposal dismissed"}</span>
-      {outcome.state === "saved" ? (
-        <Link className="font-medium text-primary hover:underline" href={goalHref(outcome.goalId)}>View goal</Link>
-      ) : null}
-    </p>
-  );
+  if (outcome.kind === "goal") {
+    const saved = outcome.state === "saved";
+    const action = saved && (onOpenGoal ? (
+      <Button type="button" variant="plain" className="min-h-11" onClick={() => onOpenGoal(outcome.goalId)}>View goal</Button>
+    ) : areGoalsAvailable() && (
+      <Link className="inline-flex min-h-11 items-center font-medium text-primary hover:underline" href={goalHref(outcome.goalId)}>View goal</Link>
+    ));
+    if (saved && outcome.confirmedInText) return action || null;
+    return <div className="my-2 flex flex-wrap items-center gap-x-2 text-sm text-muted-foreground">
+      <span>{saved ? "Goal saved" : "Goal proposal dismissed"}</span>
+      {action}
+    </div>;
+  }
   const label = outcome.kind === "schedule_control"
     ? {
         paused: "Run paused",

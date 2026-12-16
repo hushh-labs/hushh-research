@@ -128,7 +128,7 @@ export function RiaPicksList({
   activeSourceId?: string;
   onSourceChange?: (sourceId: string) => void;
   controlMode?: "inline" | "adaptive-surface";
-  loadCompanyFacts?: (symbols: string[]) => Promise<Record<string, KaiMarketCompanyFacts>>;
+  loadCompanyFacts?: (symbols: string[], signal?: AbortSignal) => Promise<Record<string, KaiMarketCompanyFacts>>;
   onAnalyze?: (symbol: string) => void;
   onSelectedSymbolChange?: (symbol: string | null) => void;
   loadHistory?: StockHistoryLoader;
@@ -146,6 +146,16 @@ export function RiaPicksList({
   const selectedRow = selectedSeed ? rows.find(row =>
     (row.quote_symbol || row.symbol) === (selectedSeed.quote_symbol || selectedSeed.symbol)) || selectedSeed : null;
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setDebouncedQuery("");
+      return;
+    }
+    const timer = window.setTimeout(() => setDebouncedQuery(trimmed), 220);
+    return () => window.clearTimeout(timer);
+  }, [query]);
   const [tierFilter, setTierFilter] = useState<string>(ALL_FILTER);
   const [sectorFilter, setSectorFilter] = useState<string>(ALL_FILTER);
   const [visibleCount, setVisibleCount] = useState(PICKS_BATCH_SIZE);
@@ -335,18 +345,29 @@ export function RiaPicksList({
     () => currentPageRows.map((row) => row.quote_symbol || row.symbol).filter(Boolean),
     [currentPageRows],
   );
-  const visibleSymbolsKey = visibleSymbols.join(",");
+  // Gate network symbol subscriptions on settled query state so typing "T -> TS -> TSL -> TSLA"
+  // filters locally in 0ms without firing intermediate company-facts or quote bursts.
+  const isTypingDebouncePending = query.trim() !== debouncedQuery;
+  const networkSymbols = useMemo(
+    () => (isTypingDebouncePending ? [] : visibleSymbols),
+    [isTypingDebouncePending, visibleSymbols],
+  );
+  const visibleSymbolsKey = networkSymbols.join(",");
+  const rowsRef = useRef(rows);
+  rowsRef.current = rows;
   const { quotes: liveQuotes, flashBySymbol } = useLiveMarketQuotes({
-    symbols: visibleSymbols,
-    enabled: Boolean(loadQuote?.live) && isMarketSessionOpen("US") && !selectedRow,
-    intervalMs: 3000,
+    symbols: networkSymbols,
+    enabled: Boolean(loadQuote?.live) && isMarketSessionOpen("US") && !selectedRow && networkSymbols.length > 0,
+    intervalMs: 15_000,
+    trackClock: false,
   });
   const liveRowsBySymbol = useMemo(() => {
     if (Object.keys(liveQuotes).length === 0) return null;
     const map: Record<string, KaiHomeRenaissanceItem> = {};
-    for (const row of rows) {
+    for (const row of [...rows, ...currentPageRows]) {
       const key = String(row.quote_symbol || row.symbol || "").trim().toUpperCase();
-      const live = key ? liveQuotes[key] : undefined;
+      if (!key || key in map) continue;
+      const live = liveQuotes[key];
       if (live && !live.stale) {
         map[key] = {
           ...row,
@@ -362,18 +383,28 @@ export function RiaPicksList({
       }
     }
     return map;
-  }, [liveQuotes, rows]);
+  }, [currentPageRows, liveQuotes, rows]);
   useEffect(() => {
     if (!loadCompanyFacts || !visibleSymbolsKey) return;
-    let cancelled = false;
+    const controller = new AbortController();
     const symbols = visibleSymbolsKey.split(",");
-    void loadCompanyFacts(symbols).then((facts) => {
-      if (!cancelled) setFactsBySymbol((current) => mergeMarketCompanyFacts(current, facts, rows));
+    void loadCompanyFacts(symbols, controller.signal).then((facts) => {
+      if (!controller.signal.aborted) {
+        setFactsBySymbol((current) => mergeMarketCompanyFacts(current, facts, rowsRef.current));
+      }
     }).catch(() => {
-      if (!cancelled) setFactsBySymbol((current) => mergeMarketCompanyFacts(current, Object.fromEntries(symbols.map((symbol) => [symbol, { symbol, unavailable: true }])), rows));
+      if (!controller.signal.aborted) {
+        setFactsBySymbol((current) =>
+          mergeMarketCompanyFacts(
+            current,
+            Object.fromEntries(symbols.map((symbol) => [symbol, { symbol, unavailable: true }])),
+            rowsRef.current,
+          ),
+        );
+      }
     });
-    return () => { cancelled = true; };
-  }, [loadCompanyFacts, visibleSymbolsKey, rows]);
+    return () => controller.abort();
+  }, [loadCompanyFacts, visibleSymbolsKey]);
   const selectedFacts = selectedRow ? factsBySymbol[selectedRow.quote_symbol || selectedRow.symbol] || selectedRow.company_facts : undefined;
 
   const visibleHistory = useVisibleHistoryPreview(loadHistory);
@@ -549,7 +580,6 @@ export function RiaPicksList({
   if (!nativeActive) return content;
   const filters: NativeWorkspaceSurfaceRow[] = [];
   if (availableSources.length > 1) filters.push({ key: "list-source", label: "List source", enabled: Boolean(onSourceChange), choices: availableSources.map(source => ({ key: source.id, label: `${source.label}${source.state === "ready" ? "" : ` · ${source.state}`}`, selected: source.id === activeSource?.id, run: () => onSourceChange?.(source.id) })) });
-  filters.push({ key: "tier", label: "Tier", choices: ["all", "ACE", "KING", "QUEEN", "JACK"].map(value => ({ key: value, label: value === "all" ? "All tiers" : value, selected: tierFilter === value, run: () => setTierFilter(value) })) });
   if (sectors.length) filters.push({ key: "sector", label: "Sector", choices: ["all", ...sectors].map(value => ({ key: value, label: value === "all" ? "All sectors" : value, selected: sectorFilter === value, run: () => setSectorFilter(value) })) });
   const companies: NativeWorkspaceSurfaceRow[] = currentPageRows.map((row, index) => {
     const rowCurrency = inferListingCurrency(
@@ -559,7 +589,7 @@ export function RiaPicksList({
     const cap = factsBySymbol[row.quote_symbol || row.symbol]?.market_cap ?? row.company_facts?.market_cap ?? row.market_cap;
     const change = typeof row.change_pct === "number" && Number.isFinite(row.change_pct) ? row.change_pct : undefined;
     return { key: `company:${row.quote_symbol || row.symbol}:${index}`, label: row.symbol, finance: { kind: "security", symbol: row.quote_symbol || row.symbol, artwork: symbolAvatarFallback(row.quote_symbol || row.symbol),
-      price: formatNativeCurrency(row.price, rowCurrency), ...(change === undefined ? {} : { change }), metadata: [row.company_name || row.symbol, row.sector, row.tier || "CORE", typeof cap === "number" && cap > 0 ? `${formatNativeCompactNumber(cap, rowCurrency)} cap` : null, row.degraded ? "Delayed" : null].filter(Boolean).join(" · "),
+      price: formatNativeCurrency(row.price, rowCurrency), ...(change === undefined ? {} : { change }), metadata: [row.company_name || row.symbol, row.sector, typeof cap === "number" && cap > 0 ? `${formatNativeCompactNumber(cap, rowCurrency)} cap` : null, row.degraded ? "Delayed" : null].filter(Boolean).join(" · "),
       ...(change === undefined ? { note: "Change unavailable" } : {}) }, web: true, run: () => setSelectedRow(row) };
   });
   if (!companies.length) companies.push({ key: "no-stocks", label: rows.length ? "No stocks match the current filters." : `No stocks are available in ${activeSource?.label || "this list"}.` });
