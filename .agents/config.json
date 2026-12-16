@@ -1,6 +1,20 @@
 {
   "agents": {
     "max_threads": 6,
-    "max_depth": 1
+    "max_depth": 6,
+    "max_warm_specialists": 2,
+    "model_tier_order": [
+      "hydrogen",
+      "neon",
+      "carbon"
+    ],
+    "thinking_tier_order": [
+      "minimal",
+      "low",
+      "medium",
+      "high",
+      "xhigh"
+    ],
+    "monotonic_lattice_decay": true
   }
 }
