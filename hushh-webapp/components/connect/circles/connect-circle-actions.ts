@@ -2,6 +2,7 @@
 
 import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import { toast } from "sonner";
+import { notifyCircleAddResult } from "@/components/one-location/redesign/circles/circle-grow-actions";
 
 import {
   buildCircleJoinUrl,
@@ -168,12 +169,18 @@ export function createConnectCircleActions({
 
     inviteConnections: (circleId: string, inviteeUserIds: string[], notify = true) =>
       guard("Could not add those people.", async () => {
-        const added = await OneLocationService.createNamedCircleMemberInvites({
+        const { added } = await OneLocationService.addNamedCircleMembers({
           vaultOwnerToken,
           circleId,
           inviteeUserIds,
         });
-        if (notify) toast.success("Circle members updated.", { className: connectTypography.toast });
+        if (notify) {
+          notifyCircleAddResult(
+            added.length,
+            inviteeUserIds.length,
+            "Circle members updated.",
+          );
+        }
         return added;
       }),
 

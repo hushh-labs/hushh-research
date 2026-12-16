@@ -17,7 +17,16 @@ if [[ -z "$GITHUB_ENV_PATH" ]]; then
 fi
 
 get_secret() {
-  gcloud secrets versions access latest --secret="$1" --project="$PROJECT_ID" 2>/dev/null || true
+  local err value
+  err="$(mktemp)"
+  if value="$(gcloud secrets versions access latest --secret="$1" --project="$PROJECT_ID" 2>"$err")"; then
+    printf '%s' "$value"
+  elif ! grep -q NOT_FOUND "$err"; then
+    { echo "Could not read GCP secret: $1 (project $PROJECT_ID)."; cat "$err"; } >&2
+    rm -f "$err"
+    return 1
+  fi
+  rm -f "$err"
 }
 
 require_value() {
@@ -54,9 +63,11 @@ FB_STORAGE="$(get_secret NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET)"; require_value NE
 FB_SENDER="$(get_secret NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID)"; require_value NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID "$FB_SENDER"
 FB_APP_ID="$(get_secret NEXT_PUBLIC_FIREBASE_APP_ID)"; require_value NEXT_PUBLIC_FIREBASE_APP_ID "$FB_APP_ID"
 FB_VAPID="$(get_secret NEXT_PUBLIC_FIREBASE_VAPID_KEY)"; require_value NEXT_PUBLIC_FIREBASE_VAPID_KEY "$FB_VAPID"
-FB_MEASUREMENT="$(get_secret NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)"
-[[ -n "$FB_MEASUREMENT" ]] || FB_MEASUREMENT="$(get_secret NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT)"
-[[ -n "$FB_MEASUREMENT" ]] || FB_MEASUREMENT="$(get_secret NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING)"
+for suffix in _UAT _STAGING ""; do
+  FB_MEASUREMENT="$(get_secret "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID$suffix")"
+  FB_MEASUREMENT="${FB_MEASUREMENT//[[:space:]]/}"
+  [[ -z "$FB_MEASUREMENT" ]] || break
+done
 MAPS_IOS_KEY="$(get_secret NEXT_PUBLIC_GOOGLE_MAPS_IOS_API_KEY)"
 MAPS_BROWSER_KEY="$(get_secret NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_API_KEY)"
 require_value NEXT_PUBLIC_GOOGLE_MAPS_IOS_API_KEY "$MAPS_IOS_KEY"

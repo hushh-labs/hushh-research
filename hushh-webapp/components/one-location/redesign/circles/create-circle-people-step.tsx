@@ -17,6 +17,7 @@ import type {
   OneLocationCircleEligibleConnectionsPage,
 } from "@/lib/one-location/types";
 import { BLOCKED_CTA } from "./blocked-cta";
+import { notifyCircleAddResult } from "./circle-grow-actions";
 import { CirclePersonSelectionRow } from "./circle-person-selection-row";
 
 export type CirclePeoplePageLoader = (
@@ -30,7 +31,7 @@ export type CreateCirclePeopleProps = {
   circleName: string;
   active: boolean;
   onLoad: CirclePeoplePageLoader;
-  onAdd: (circleId: string, userIds: string[]) => Promise<unknown>;
+  onAdd: (circleId: string, userIds: string[]) => Promise<string[]>;
   onComplete: (circleId: string) => void;
   onBack: () => void;
   onSavingChange: (saving: boolean) => void;
@@ -111,8 +112,17 @@ export function useCreateCirclePeopleModel({ circleId, active, onLoad, onAdd, on
     setSaving(true);
     onSavingChange(true);
     try {
-      if (addSelected) await onAdd(circleId, selected);
-      if (mountedRef.current && lookup.current.circleId === circleId && lookup.current.ownerEpoch === ownerEpoch) onComplete(circleId);
+      const addedIds = addSelected ? await onAdd(circleId, selected) : null;
+      if (mountedRef.current && lookup.current.circleId === circleId && lookup.current.ownerEpoch === ownerEpoch) {
+        if (addedIds) {
+          notifyCircleAddResult(
+            addedIds.length,
+            selected.length,
+            "Circle members updated.",
+          );
+        }
+        onComplete(circleId);
+      }
     } catch {
       if (!mountedRef.current || lookup.current.circleId !== circleId || lookup.current.ownerEpoch !== ownerEpoch) return;
       toast.error("Could not add those people. Try again or add people later.", { className: connectTypography.toast });
