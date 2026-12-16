@@ -663,6 +663,7 @@ class TestAgentTreeShape:
             ("text", True),
             ("voice", False),
             ("scheduled", False),
+            ("scheduled_task", False),
             ("typed_chat", False),
         ],
     )
@@ -677,6 +678,21 @@ class TestAgentTreeShape:
         signed_in = _tree.build_one_instruction_blocks(SimpleNamespace(state=state))
         assert ("FINANCE OUTSIDE CHAT" in signed_in.context) is expected
         assert signed_in.static_instruction == blocks.static_instruction
+
+    @pytest.mark.parametrize("surface", [None, "text"])
+    @pytest.mark.parametrize("packet", ["", "Portfolio: synthetic holdings"])
+    def test_generic_finance_discovery_defers_to_declared_packet(self, surface, packet):
+        state = {STATE_USER_ID: "owner", STATE_PKM_CONTEXT: packet}
+        if surface is not None:
+            state[_tree.STATE_EXECUTION_SURFACE] = surface
+        blocks = _tree.build_one_instruction_blocks(SimpleNamespace(state=state))
+        assert "start_app_goal (analysis.start)" in blocks.context
+        assert "Use market quotes for prices" in blocks.context
+        assert "read_my_pkm_domain_summary" not in blocks.context
+        if packet:
+            assert "Do not call read_my_pkm_domain_summary" in blocks.instruction
+        else:
+            assert "NO OWNER INFORMATION THIS TURN" in blocks.instruction
 
     def test_drive_lookup_guidance_is_limited_to_hub_with_unknown_access(self, monkeypatch):
         from hushh_mcp.one_adk import prompt_kernel
