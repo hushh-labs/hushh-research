@@ -89,9 +89,11 @@ from hushh_mcp.one_adk.native_portfolio_context import (
 )
 from hushh_mcp.one_adk.nws_turn_context import STATE_NWS_REPORT, admit_nws_report
 from hushh_mcp.one_adk.plaid_connector_tools import (
+    STATE_PLAID_AUTHORITATIVE_CONNECTED,
     STATE_PLAID_CLIENT_READY,
     STATE_PLAID_POSTURE,
     STATE_PLAID_RESULT,
+    is_plaid_fast_unconnected,
 )
 from hushh_mcp.one_adk.plaid_turn_admission import (
     admit_plaid_continuation,
@@ -574,12 +576,17 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
         from hushh_mcp.one_adk.native_plaid_context import NativePlaidContext
 
         state[STATE_PLAID_CLIENT_READY] = True
+        if plaid_mirror is not None:
+            state[STATE_PLAID_AUTHORITATIVE_CONNECTED] = True
+        elif isinstance(in_pod_financial_mirror, dict):
+            state[STATE_PLAID_AUTHORITATIVE_CONNECTED] = False
         plaid = NativePlaidContext(
             owner.owner,
             input.thread_id,
             input.run_id,
             _portfolio_binding(owner),
             prefetched_mirror=plaid_mirror,
+            fast_unconnected=is_plaid_fast_unconnected(state),
         )
     turn = AdmittedNativePodTurn(
         input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid
