@@ -15,6 +15,7 @@ vi.mock("@/lib/services/private-google-connections", async (importOriginal) => {
 
 import { A2uiConnectorSurfaceCard } from "@/components/a2ui/a2ui-connector-surface-card";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { notifyCalendarConnectionChanged } from "@/lib/calendar/use-calendar-connection-status";
 import {
   applyA2uiMessage,
@@ -247,10 +248,10 @@ describe("A2uiConnectorSurfaceCard", () => {
       expect(trigger).not.toHaveBeenCalled();
     });
 
-    it.each([true, false])("waits for an in-flight read and retries only on failure (success=%s)", async success => {
+    it.each([true, false])("waits for an in-flight read and keeps a complete grant (success=%s)", async success => {
       let finish!: () => void;
       mocks.privateGoogleAccounts.mockReturnValueOnce(new Promise((resolve, reject) => {
-        finish = () => success ? resolve([calendar]) : reject(new Error("offline"));
+        finish = () => success ? resolve([linked]) : reject(new Error("offline"));
       })).mockRejectedValue(new Error("still offline"));
       const { surface, root } = buildConnectorSurface({ provider: "calendar" });
       render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
@@ -259,8 +260,91 @@ describe("A2uiConnectorSurfaceCard", () => {
       expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(1);
       await act(async () => { finish(); });
       expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(success ? 1 : 2);
-      expect(screen.getByText(success ? "Read only" : "Check failed")).toBeVisible();
+      expect(screen.getByText(success ? "Connected" : "Check failed")).toBeVisible();
+    });
+
+    it.each(["empty", "read-only"])("rechecks a stale %s delivery once after owner completion", async state => {
+      const stale = state === "empty" ? [] : [calendar];
+      mocks.privateGoogleAccounts.mockResolvedValueOnce([calendar])
+        .mockResolvedValueOnce(stale).mockResolvedValue([linked]);
+      const { surface, root } = buildConnectorSurface({ provider: "calendar", status: "permission_required" });
+      const trigger = vi.fn();
+      render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={trigger} />);
+      await screen.findByText("Read only");
+      await act(async () => { notifyPrivateGoogleConnectorChanged("calendar"); });
+      expect(screen.getByText(state === "empty" ? "Not connected" : "Read only")).toBeVisible();
+      await act(async () => { notifyCalendarConnectionChanged("other"); });
+      expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(2);
+      await act(async () => {
+        notifyCalendarConnectionChanged("owner");
+        notifyCalendarConnectionChanged("owner");
+      });
+      expect(screen.getByText("Connected")).toBeVisible();
+      expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(3);
+      expect(trigger).not.toHaveBeenCalled();
+    });
+
+    it("keeps a confirmed read-only grant and bounds repeated completion notifications", async () => {
+      mocks.privateGoogleAccounts.mockResolvedValue([calendar]);
+      const { surface, root } = buildConnectorSurface({ provider: "calendar", status: "permission_required" });
+      const trigger = vi.fn();
+      render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={trigger} />);
+      await screen.findByText("Read only");
+      await act(async () => { notifyCalendarConnectionChanged("owner"); });
+      await act(async () => { notifyCalendarConnectionChanged("owner"); });
+      expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(2);
+      expect(screen.getByText("Read only")).toBeVisible();
       expect(screen.queryByText("Connected")).toBeNull();
+      expect(trigger).not.toHaveBeenCalled();
+    });
+
+    it("lets a newer revocation supersede an in-flight completion retry", async () => {
+      let finish!: () => void;
+      mocks.privateGoogleAccounts.mockResolvedValueOnce([calendar])
+        .mockReturnValueOnce(new Promise(resolve => { finish = () => resolve([linked]); }))
+        .mockResolvedValue([{ ...calendar, status: "needs_reauth" }]);
+      const { surface, root } = buildConnectorSurface({ provider: "calendar", status: "permission_required" });
+      render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
+      await screen.findByText("Read only");
+      await act(async () => { notifyCalendarConnectionChanged("owner"); });
+      await act(async () => { notifyPrivateGoogleConnectorChanged("calendar"); });
+      await act(async () => { finish(); });
+      expect(screen.getByText("Reconnect needed")).toBeVisible();
+      expect(screen.queryByText("Connected")).toBeNull();
+      expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(3);
+    });
+
+    it("keeps a manual check available after the single retry fails", async () => {
+      mocks.privateGoogleAccounts.mockResolvedValueOnce([])
+        .mockRejectedValueOnce(new Error("offline")).mockResolvedValue([calendar]);
+      const { surface, root } = buildConnectorSurface({ provider: "calendar", status: "permission_required" });
+      const trigger = vi.fn();
+      render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={trigger} />);
+      await screen.findByText("Not connected");
+      await act(async () => { notifyCalendarConnectionChanged("owner"); });
+      await act(async () => { notifyCalendarConnectionChanged("owner"); });
+      expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+      expect(await screen.findByText("Read only")).toBeVisible();
+      expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(3);
+      expect(trigger).not.toHaveBeenCalled();
+    });
+
+    it("discards a late completion read after vault rotation", async () => {
+      let finish!: () => void;
+      mocks.privateGoogleAccounts.mockResolvedValueOnce([])
+        .mockReturnValueOnce(new Promise(resolve => { finish = () => resolve([linked]); }))
+        .mockResolvedValue([]);
+      const { surface, root } = buildConnectorSurface({ provider: "calendar" });
+      render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
+      await screen.findByText("Not connected");
+      await act(async () => { notifyCalendarConnectionChanged("owner"); });
+      expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(2);
+      await act(async () => { advanceVaultSessionEpoch(); });
+      await act(async () => { finish(); });
+      expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(3);
+      expect(screen.getByText("Not connected")).toBeVisible();
+      expect(screen.queryByText(linked.email)).toBeNull();
     });
 
     it("discards an old owner's late retry when the principal changes", async () => {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { StrictMode } from "react";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -150,7 +151,10 @@ describe("GoogleOAuthReturnPage", () => {
 
     render(<GoogleOAuthReturnPage />);
 
-    await waitFor(() => expect(mocks.settle).toHaveBeenCalledWith(popup, "succeeded"));
+    const expected = createHash("sha256")
+      .update(JSON.stringify([popup.attemptId, popup.ownerId, "new-account"]))
+      .digest("hex");
+    await waitFor(() => expect(mocks.settle).toHaveBeenCalledWith(popup, "succeeded", undefined, expected));
     expect(mocks.trackEvent).toHaveBeenCalledExactlyOnceWith(
       "one_calendar_action",
       { route_id: "one_calendar", action: "connected", result: "success" },

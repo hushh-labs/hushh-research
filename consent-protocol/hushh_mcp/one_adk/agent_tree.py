@@ -260,6 +260,7 @@ from hushh_mcp.one_adk.web_search import (
     web_search_tools,
 )
 from hushh_mcp.one_adk.workspace_mcp_tools import (
+    POD_DRIVE_DISCOVERY_TOOL,
     READ_WORKSPACE_TOOL,
     discover_workspace_tools,
     read_selected_drive_search_result,
@@ -1159,7 +1160,7 @@ async def _specialist_turn(
     except PodSpecialistAdapterUnavailable:
         logger.info("one_adk.specialist_adapter_unavailable agent_id=%s", agent_id)
         if agent_id == "agent_documents":
-            drive_connected = False
+            drive_connected: bool | None
             try:
                 from hushh_mcp.services import pod_connector_credentials as pod_creds
 
@@ -1167,12 +1168,12 @@ async def _specialist_turn(
                 drive_connected = (
                     held_drive is not None and held_drive.status == pod_creds.STATUS_CONNECTED
                 )
-            except Exception:  # noqa: BLE001 - fall back to unavailable message
-                drive_connected = False
+            except Exception:  # noqa: BLE001 - a failed lookup cannot establish disconnection
+                drive_connected = None
             if drive_connected:
                 direct_msg = (
                     "Google Drive is connected directly in this private sandbox. "
-                    "Use read_google_drive (or discover_google_drive_tools / create_drive_file / "
+                    "Use read_google_drive (or create_drive_file / "
                     "move_drive_file / comment_on_drive_file / propose_drive_file_trash) directly "
                     "instead of ask_documents_agent."
                 )
@@ -1188,15 +1189,20 @@ async def _specialist_turn(
                     },
                     trace,
                 )
-            unavailable_msg = (
-                "Google Drive isn't connected in this private sandbox right now. "
-                "If you meant a file you uploaded in Files (/one/files), check your private "
-                "Files library instead, or connect Google Drive in Connectors."
-            )
+            if drive_connected is None:
+                reason = "drive_status_unavailable"
+                unavailable_msg = "I could not verify the Google Drive connection. Try again later."
+            else:
+                reason = "adapter_unavailable"
+                unavailable_msg = (
+                    "Google Drive isn't connected in this private sandbox right now. "
+                    "If you meant a file you uploaded in Files (/one/files), check your private "
+                    "Files library instead, or connect Google Drive in Connectors."
+                )
             return _with_dependency(
                 {
                     "status": "unavailable",
-                    "reason": "adapter_unavailable",
+                    "reason": reason,
                     "availability": availability_payload,
                     "structured": {"connector": "drive", "status": "unavailable"},
                     "text": unavailable_msg,
@@ -1518,9 +1524,12 @@ async def open_gmail_email_draft(
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
-    Call directly for a supplied address or an unspecified recipient. Leave a
-    role-only recipient blank for review, without searching contacts. Drafts
-    requesting saved facts must use verified facts or leave gaps for the owner.
+    Before drafting, even with an address, verify any requested attachment by
+    owner selection or authorized lookup. If unresolved, ask the owner to choose
+    and wait. Put the exact verified Drive file ID in drive_file_id for review.
+    For ordinary mail draft directly with a supplied address or no recipient.
+    Leave role-only recipients blank without searching contacts. Use verified
+    saved facts or leave gaps for the owner.
     Put real addresses in to, cc or bcc. For someone named without an address,
     pass the name exactly as said in recipient_names (cc_names for cc), unless
     EMAIL ADDRESSING says this app needs addresses: the app matches the owner's
@@ -1531,9 +1540,8 @@ async def open_gmail_email_draft(
     themselves (resolves their connected Gmail address server-side). Pass
     primary_action="save_draft" when they ask to save as a Gmail draft without
     sending, or pass scheduled_send_at (owner-local ISO-8601, e.g.
-    "2026-11-28T09:00:00") when they ask to schedule the send for later. A
-    selected Drive file goes in drive_file_id exactly; the app reviews it before
-    Send. The result says whether Gmail can send. This client-only draft never
+    "2026-11-28T09:00:00") when they ask to schedule the send for later.
+    The result says whether Gmail can send. This client-only draft never
     contacts Gmail or sends; its recipients, subject and body never enter
     persisted state, and only the owner's explicit tap sends, saves, or schedules.
     """
@@ -2363,6 +2371,8 @@ def _one_roster_tools(
                 gmail_tools.append(entry)
             elif entry_name == "search_my_contacts":
                 contacts_tools.append(entry)
+            elif entry is discover_workspace_tools:
+                drive_tools.append(POD_DRIVE_DISCOVERY_TOOL)
             else:
                 drive_tools.append(entry)
     else:

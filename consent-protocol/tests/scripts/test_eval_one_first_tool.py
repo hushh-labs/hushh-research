@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -256,6 +257,12 @@ def test_production_instruction_preserves_identity_and_disables_reads_under_empt
     text = harness.production_instruction()
     assert text == (
         agent_tree.ONE_IDENTITY_INSTRUCTION
+        + "\n\nFINANCE OUTSIDE CHAT: Inline stock cards are unavailable. For stock analysis "
+        "or debate use start_app_goal (analysis.start) for a preview if offered. "
+        "Clarify ambiguous symbols. Wait for confirmation before any debate. "
+        "For remembered portfolio information use read_my_pkm_domain_summary "
+        "only with owner authorization. It provides redacted metadata, not live balances. "
+        "Use market quotes for prices and finance for broader market analysis."
         + MAIL_READ_DISABLED
         + "\n\nDRIVE READ ADMISSION: disabled. Do not call ask_documents_agent or inspect_selected_drive_files. Do not claim Drive is disconnected or a file is absent without a current status check."
     )
@@ -340,6 +347,25 @@ def test_case_id_filter_limits_probe_calls(cases, tmp_path):
     assert len(calls) == 2
     report = json.loads((tmp_path / harness.LATEST_REPORT_NAME).read_text())
     assert [row["id"] for row in report["cases"]] == [selected_id]
+    selected = [case for case in cases if case.id == selected_id]
+    assert report["case_inputs_sha256"] == harness._case_inputs_sha256(selected)
+
+
+def test_case_digest_binds_order_and_all_inputs():
+    case = harness.Case("a", "general", "café", ("no_tool",), screen="/one")
+    other = replace(case, id="b")
+    digest = harness._case_inputs_sha256
+    assert digest([case]) == "7dbe14a1cdf4be7ef46a58b76b9877e03fa1d39431fa43c0156a298eaf4e71b1"
+    assert digest([case, other]) != digest([other, case])
+    for change in (
+        other,
+        replace(case, family="calendar"),
+        replace(case, prompt="café "),
+        replace(case, expected=("get_current_time",)),
+        replace(case, screen=None),
+        replace(case, runtime_context="typed_chat"),
+    ):
+        assert digest([case]) != digest([change])
 
 
 def test_case_id_cli_is_repeatable():
@@ -509,7 +535,10 @@ def test_vertex_report_records_one_ordered_sequence_per_request(monkeypatch, tmp
     assert harness.run_eval(**options) == 0
     assert len(calls) == 2
     report = (tmp_path / harness.LATEST_REPORT_NAME).read_text()
-    row = json.loads(report)["cases"][0]
+    direct = json.loads(report)
+    assert direct["measurement_scope"] == "direct_model_only"
+    assert direct["serving_execution_verified"] is False
+    row = direct["cases"][0]
     assert (
         row["tool_names_by_rep"]
         == [["list_information_shared_with_me", "gmail_mailbox_insights"]] * 2
@@ -517,7 +546,11 @@ def test_vertex_report_records_one_ordered_sequence_per_request(monkeypatch, tmp
     assert row["got_by_rep"] == ["list_information_shared_with_me"] * 2
     assert harness.run_eval(**options, first_tool=lambda *_: "private-unknown") == 1
     legacy = (tmp_path / harness.LATEST_REPORT_NAME).read_text()
-    assert json.loads(legacy)["cases"][0]["got_by_rep"] == ["unknown_tool"] * 2
+    injected = json.loads(legacy)
+    assert injected["measurement_scope"] == "injected_probe"
+    assert injected["serving_execution_verified"] is False
+    assert injected["case_inputs_sha256"] == direct["case_inputs_sha256"]
+    assert injected["cases"][0]["got_by_rep"] == ["unknown_tool"] * 2
     assert "private-" not in report + legacy + capsys.readouterr().out
 
 
@@ -931,7 +964,7 @@ def test_offline_production_context_compares_assembled_requests_without_scoring(
         assert {
             "calendar_events",
             "open_gmail_email_draft",
-            "discover_google_drive_tools",
+            "discover_workspace_tools",
             "read_google_drive",
         } <= set(connected["changes"]["added"])
         assert "google_search" in alternate["changes"]["removed"]
@@ -940,7 +973,7 @@ def test_offline_production_context_compares_assembled_requests_without_scoring(
     assert not rows["calendar.week_summary", "disconnected"]["any_expected_available"]
     assert rows["calendar.week_summary", "connected_local_clock"]["any_expected_available"]
     assert not rows["calendar.week_summary", "location_inline_review"]["routing_disagreement"]
-    assert rows["drive.browse_live_files", "connected_local_clock"]["routing_disagreement"]
+    assert not rows["drive.browse_live_files", "connected_local_clock"]["routing_disagreement"]
     mixed = rows["location.share_with_named", "location_inline_review"]
     assert mixed["redirected_expected"] == {
         "run_app_action:location.share_selected": "propose_location_action"
@@ -956,8 +989,8 @@ def test_offline_production_context_compares_assembled_requests_without_scoring(
         assert inline["missing_expected"] == ["ask_location_agent"]
         assert inline["routing_disagreement"] and not inline["available_routes"]
         assert not rows[case_id, "connected_local_clock"]["routing_disagreement"]
-    # The frozen v1 Hub names are not aliases for Private Pod operations.
-    assert not rows["drive.browse_live_files", "connected_local_clock"]["any_expected_available"]
+    assert rows["drive.browse_live_files", "connected_local_clock"]["any_expected_available"]
+    assert not rows["drive.browse_live_files", "disconnected"]["any_expected_available"]
 
 
 def test_context_audit_refuses_custom_instruction_before_model_or_file_access(tmp_path):

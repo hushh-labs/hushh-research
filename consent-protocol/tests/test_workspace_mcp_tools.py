@@ -317,6 +317,8 @@ async def test_drive_discovery_declaration_and_unadmitted_call(admission):
     assert declaration.name == "discover_workspace_tools"
     description = declaration.description.lower()
     assert all(term in description for term in ("admitted", "drive", "schema", "attachment"))
+    assert "without reading files" in description
+    assert "blocked" in description
     request = context()
     request.state.pop(tools.WORKSPACE_CHAT_ADMISSION_STATE)
     result = await discovery.run_async(args={"provider": "drive"}, tool_context=request)
@@ -337,14 +339,16 @@ async def test_mismatched_owner_never_reaches_provider(admission):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("disabled_feature", ["google_drive_live"])
+@pytest.mark.parametrize("can_connect", [True, False])
 async def test_selected_drive_discovery_offers_real_connection_without_live_mcp(
-    admission, monkeypatch, disabled_feature
+    admission, monkeypatch, can_connect
 ):
     monkeypatch.setattr(
         tools,
         "connector_feature_enabled",
-        lambda feature, _owner: feature != disabled_feature,
+        lambda feature, _owner: (
+            feature != "google_drive_live" and (can_connect or feature != "google_drive_connection")
+        ),
     )
     drive = SimpleNamespace(
         connection_available=AsyncMock(return_value=True),
@@ -356,27 +360,76 @@ async def test_selected_drive_discovery_offers_real_connection_without_live_mcp(
         tools, "get_external_connector_oauth_service", lambda: SimpleNamespace(drive=lambda: drive)
     )
     result = await tools.discover_workspace_tools("drive", context())
-    assert result["status"] == "permission_required" and result["provider"] == "drive"
+    drive.current_credential.assert_awaited_once_with(
+        user_id="owner-a", required_profile="selected", refresh=False
+    )
+    if can_connect:
+        assert result["status"] == "permission_required" and result["provider"] == "drive"
+    else:
+        assert result["status"] == "unavailable" and "provider" not in result
     admission.discover_for_owner.assert_not_awaited()
     tools.validate_first_party_owner_token.assert_awaited_once()
 
 
-async def test_selected_drive_discovery_keeps_connected_owner_in_chat(admission, monkeypatch):
+@pytest.mark.parametrize("profile", ["selected", "live"])
+@pytest.mark.parametrize("state", ["verified", "verifying", "stale_policy", "owner_changed"])
+async def test_drive_catalog_observes_only_verified_metadata(
+    admission, monkeypatch, profile, state
+):
+    from hushh_mcp.services.google_drive_adapter import POLICY_HASH
+
+    live = profile == "live"
     monkeypatch.setattr(
-        tools, "connector_feature_enabled", lambda feature, _: feature != "google_drive_live"
+        tools,
+        "connector_feature_enabled",
+        lambda feature, _: live or feature != "google_drive_live",
     )
+    workspace = tools._DriveRestWorkspace()
+    read = AsyncMock()
+    monkeypatch.setattr(workspace._transport, "read_tool", read)
+    monkeypatch.setattr(tools, "_service", lambda _: workspace)
+    row = {
+        "status": "verifying" if state == "verifying" else "connected",
+        "validation_state": "verified",
+        "verified_policy_hash": tools.LIVE_POLICY_HASH if live else POLICY_HASH,
+    }
+    if state == "stale_policy":
+        row["verified_policy_hash"] = "obsolete"
+    if state == "owner_changed":
+        tools.validate_first_party_owner_token.side_effect = [True, False]
     drive = SimpleNamespace(
         connection_available=AsyncMock(return_value=True),
-        current_credential=AsyncMock(
-            return_value=({"status": "connected"}, {"profile": "selected"})
-        ),
+        current_credential=AsyncMock(return_value=(row, {"profile": profile})),
     )
     monkeypatch.setattr(
         tools, "get_external_connector_oauth_service", lambda: SimpleNamespace(drive=lambda: drive)
     )
     result = await tools.discover_workspace_tools("drive", context())
-    assert result["status"] == "api_available" and result["provider"] == "drive"
-    assert "MCP" not in str(result)
+    drive.current_credential.assert_awaited_once_with(
+        user_id="owner-a", required_profile=profile, refresh=False
+    )
+    read.assert_not_awaited()
+    if state == "owner_changed":
+        assert result["status"] == "blocked"
+    elif state != "verified":
+        assert result["status"] in {"unavailable", "permission_required"}
+    elif live:
+        assert result["status"] == "ok"
+        assert "search_files" in {item["name"] for item in result["tools"]}
+    else:
+        assert result["status"] == "api_available" and result["provider"] == "drive"
+        assert "MCP" not in str(result)
+        assert "Selected files" in result["message"]
+    if not live or state != "verified":
+        assert "tools" not in result
+
+
+async def test_unadmitted_drive_never_checks_credentials(admission, monkeypatch):
+    monkeypatch.setattr(tools, "connector_feature_enabled", lambda *_: False)
+    monkeypatch.setattr(tools, "get_external_connector_oauth_service", lambda: pytest.fail("OAuth"))
+    result = await tools.discover_workspace_tools("drive", context())
+    assert result["status"] == "blocked"
+    tools.validate_first_party_owner_token.assert_not_awaited()
     admission.discover_for_owner.assert_not_awaited()
 
 

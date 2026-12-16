@@ -336,6 +336,7 @@ def _build_mail_calendar_cue(
 def _build_drive_files_cue(
     *, drive_admitted: bool, providers: frozenset[str] | None, is_pod_mode: bool | None = None
 ) -> str:
+    pod_active = pod_mode() if is_pod_mode is None else is_pod_mode
     if drive_admitted:
         drive_cue = (
             "\n\nDRIVE READ ADMISSION: enabled for this typed chat. For document contents or "
@@ -343,6 +344,12 @@ def _build_drive_files_cue(
             "(live access requires no selected files or index; preserve links). Keep the "
             "stated date window and file type; never drop or widen a stated period. "
         )
+        if providers is None:
+            drive_cue += (
+                "If Drive access is unknown, check "
+                'discover_workspace_tools(provider="drive") if offered. If blocked, '
+                "ask the owner for the file before proceeding. "
+            )
         if providers is None or "drive" in providers:
             drive_cue += (
                 "For connection status or an explicit question about selected-file processing, "
@@ -361,7 +368,6 @@ def _build_drive_files_cue(
             "inspect_selected_drive_files. Do not claim Drive is disconnected or a file is "
             "absent without a current status check."
         )
-    pod_active = pod_mode() if is_pod_mode is None else is_pod_mode
     if pod_active and os.getenv("POD_FILES_ENABLED", "").lower() in {"1", "true"}:
         drive_cue += (
             "\n\nPRIVATE FILES LIBRARY (/one/files): Call `files` first for uploaded files, "
@@ -614,8 +620,29 @@ def build_one_instruction_blocks(
     )
 
     user_id = str(_get(STATE_USER_ID) or "")
+    raw_pkm_context = _get(_STATE_PKM_CONTEXT)
+    pkm_context = resolve_request_secret(raw_pkm_context, preserve_whitespace=True)
+    has_pkm_context = bool(isinstance(pkm_context, str) and pkm_context.strip())
+    pkm_declared = (
+        bool(isinstance(state, dict) and _STATE_PKM_CONTEXT in state) or raw_pkm_context is not None
+    )
+
     typed_finance_chat = bool(is_typed_chat and user_id)
     finance_cue = _build_finance_cue(state_getter, typed_finance_chat=typed_finance_chat)
+    # Inline finance cards require authenticated typed Chat. Keep generic text
+    # aligned with the action gateway and the read-only discovery contract.
+    if not is_typed_chat and not voice_surface and surface in {"", "text"}:
+        finance_cue = (
+            "\n\nFINANCE OUTSIDE CHAT: Inline stock cards are unavailable. For stock analysis "
+            "or debate use start_app_goal (analysis.start) for a preview if offered. "
+            "Clarify ambiguous symbols. Wait for confirmation before any debate. "
+        )
+        if not pkm_declared:
+            finance_cue += (
+                "For remembered portfolio information use read_my_pkm_domain_summary "
+                "only with owner authorization. It provides redacted metadata, not live balances. "
+            )
+        finance_cue += "Use market quotes for prices and finance for broader market analysis."
 
     providers = workspace_provider_override(state)
     mail_admitted = bool(is_typed_chat and connector_feature_enabled("gmail_chat_reads", user_id))
@@ -639,13 +666,6 @@ def build_one_instruction_blocks(
         drive_admitted=drive_admitted,
         providers=providers,
         is_pod_mode=is_pod_mode,
-    )
-
-    raw_pkm_context = _get(_STATE_PKM_CONTEXT)
-    pkm_context = resolve_request_secret(raw_pkm_context, preserve_whitespace=True)
-    has_pkm_context = bool(isinstance(pkm_context, str) and pkm_context.strip())
-    pkm_declared = (
-        bool(isinstance(state, dict) and _STATE_PKM_CONTEXT in state) or raw_pkm_context is not None
     )
 
     wiki_tools_enabled = bool(is_typed_chat and _wiki_tools_ready(state_getter))
