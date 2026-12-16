@@ -244,6 +244,8 @@ def _budget_checks(root: Path) -> list[str]:
     for args, expected, safe in cases:
         result = subprocess.run(command + args, capture_output=True, text=True)
         payload = json.loads(result.stdout)
+        if payload["sidebar_owner_states"] is not None:
+            errors.append("sidebar state must be unknown without a roster")
         if "--child-state" in args:
             available = 0 if "--close-hung" in args else args.count("idle")
             if payload["idle_candidates"] != available:
@@ -276,7 +278,8 @@ def _budget_checks(root: Path) -> list[str]:
             ([late, cleanup], ["late"], 0),
         ):
             code, payload = check(json.dumps(children))
-            if (code or payload["errors"] or payload["overdue_owners"] != overdue
+            if (code or payload["errors"] or payload["sidebar_owner_states"] != {}
+                    or payload["overdue_owners"] != overdue
                     or payload["idle_candidates"] != reusable or payload["effective_available_slots"] != 0):
                 errors.append(f"incorrect checkpoint or capacity for {children}")
         sidebar = [
@@ -284,27 +287,50 @@ def _budget_checks(root: Path) -> list[str]:
             for i in range(11)
         ]
         native = [dict(current, owner_type="native"), idle]
+        running = {item["owner"]: "running" for item in sidebar}
         for occupied in range(3):
             code, payload = check(json.dumps(sidebar + native[:occupied]), requested=2)
             if (code != int(occupied > 0) or payload["errors"]
                     or payload["open_agents"] != occupied
                     or payload["observed_sidebar_sessions"] != len(sidebar)
+                    or payload["sidebar_owner_states"] != running
                     or payload["idle_candidates"] != int(occupied == 2)
                     or payload["recommended_new_lanes"] != 2 - occupied
                     or payload["safe_to_spawn_requested_lanes"] != (occupied == 0)):
                 errors.append(f"wrong native budget with {occupied} native owners and sidebar roster")
 
+        # An idle transition is observable even when counts stay unchanged.
+        after = [dict(sidebar[0], state="idle"), *sidebar[1:]]
+        expected = {**running, "side-0": "idle"}
+        for proposed, blocked in (("new/file-0", True), ("new/independent", False)):
+            code, payload = check(json.dumps(after), ("--write-path", proposed), requested=2)
+            if (code != int(blocked) or bool(payload["errors"]) != blocked
+                    or payload["sidebar_owner_states"] != expected
+                    or payload["observed_sidebar_sessions"] != len(sidebar)
+                    or payload["idle_candidates"] or payload["open_agents"]
+                    or payload["effective_available_slots"] != (0 if blocked else 2)):
+                errors.append(f"sidebar idle transition lost state or ownership for {proposed}")
+        code, payload = check(json.dumps([dict(after[0], paths=[]), *after[1:]]),
+                              ("--write-path", "new/file-0"))
+        if code or payload["sidebar_owner_states"] != expected:
+            errors.append("explicit claim release did not preserve idle owner state")
+        code, payload = check(json.dumps([sidebar[0], sidebar[0]]))
+        if code != 1 or payload["sidebar_owner_states"] is not None:
+            errors.append("malformed roster exposed partial sidebar state")
+
         side_late = dict(late, owner_type="sidebar")
         retained = [dict(owner=state, owner_type="sidebar", state=state, paths=[state])
                     for state in ("idle", "stalled", "cleanup-failed", "unclosed")]
         mixed = sidebar + retained + [side_late, cleanup]
+        states = {**running, **{item["owner"]: item["state"] for item in retained}, "late": "running"}
         code, payload = check(json.dumps(mixed), requested=1)
         if (code or payload["overdue_owners"] != ["late"] or payload["idle_candidates"]
+                or payload["sidebar_owner_states"] != states
                 or payload["effective_available_slots"] != 1
                 or payload["observed_sidebar_sessions"] != len(mixed) - 1):
             errors.append("mixed roster lost checkpoint, cleanup occupancy or idle isolation")
         code, payload = check(json.dumps(mixed), ("--close-hung",))
-        if code != 1 or payload["effective_available_slots"]:
+        if code != 1 or payload["effective_available_slots"] or payload["sidebar_owner_states"] != states:
             errors.append("close freeze did not block mixed roster")
 
         # Respect the checkout filesystem: different spellings may be distinct files.

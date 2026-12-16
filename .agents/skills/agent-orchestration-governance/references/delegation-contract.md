@@ -99,6 +99,12 @@ Instead of counts or child states, run `subagent_budget.py --host-slots 3 --rost
 
 `open_agents`, `idle_candidates` and dispatch recommendations concern native children. `observed_sidebar_sessions` counts retained sidebar records, including idle and unresolved sessions. Without a roster that count is unknown. Verify sidebar capacity independently. Observing eleven concurrent sessions establishes neither a maximum nor available capacity.
 
+The read-only JSON field `sidebar_owner_states` maps each sidebar owner to its reported state, for example `{"map":"running","review":"idle"}`. An empty object means a valid roster contains no sidebar owners. A missing or malformed roster yields `null`. A write conflict or close freeze preserves the reported states while blocking dispatch. The tool reads a snapshot and never launches work.
+
+The parent compares snapshots by owner and tracks the current assignment and intake acknowledgment in the parallel change record. A transition from `running` to `idle` prompts a handoff check. Verify the result against that assignment before acknowledging it once. Keep idle paths in the roster until the parent accepts the transfer or confirms cleanup and releases them explicitly. A missing owner, an idle state or an overdue checkpoint alone cannot release a claim.
+
+As soon as an independent task is ready, the parent checks authorization, dependencies, current ownership and actual session availability. Dispatch it immediately through supported controls when those checks pass, without waiting for other lanes or the next checkpoint. Verify the session is running before recording the new assignment as active. Keep blocked work queued.
+
 List exact repository-relative file claims across both groups and pass parent and proposed files separately with `--write-path`. Claim individual files only. A proposed file cannot also be a parent directory of another claim. Existing aliases share a claim by filesystem identity. For proposed paths the tool checks whether the checkout treats `.agents` and `.AGENTS` as the same directory and folds case only when they match. Verify spelling separately on nested mounts with different case rules.
 
 Use `running`, `idle`, `stalled`, `cleanup-failed` or `unclosed`. Record the last actual UTC check-in for running owners. At ten minutes, `overdue_owners` names workers to follow up with. Recheck on each invocation. A missed check-in releases neither paths nor capacity. Resolve invalid input and conflicting claims before dispatch.

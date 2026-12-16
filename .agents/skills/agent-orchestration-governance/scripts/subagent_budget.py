@@ -44,6 +44,7 @@ class SubagentBudget:
     guidance: list[str]
     errors: list[str]
     observed_sidebar_sessions: int | None = None
+    sidebar_owner_states: dict[str, str] | None = None
 
 
 def _load_agent_config(root: Path) -> tuple[int | None, int | None, list[str]]:
@@ -76,13 +77,14 @@ def _unique_fields(pairs):
     return fields
 
 
-def _read_roster(path: Path) -> tuple[int, int, int, list[str], list[tuple[str, str]]]:
+def _read_roster(path: Path) -> tuple[int, int, dict[str, str], list[str], list[tuple[str, str]]]:
     children = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
     if not isinstance(children, list):
         raise ValueError("expected a JSON array of child sessions")
     now = datetime.now(timezone.utc)
     owners, overdue, claims = set(), [], []
-    idle = sidebar = 0
+    idle = 0
+    sidebar: dict[str, str] = {}
     for index, item in enumerate(children):
         if not isinstance(item, dict) or item.keys() - {"owner", "owner_type", "state", "checkpoint", "paths"}:
             raise ValueError(f"invalid child record at index {index}")
@@ -100,8 +102,10 @@ def _read_roster(path: Path) -> tuple[int, int, int, list[str], list[tuple[str, 
         owner_type = item.get("owner_type", "native")
         if owner_type not in ("native", "sidebar"):
             raise ValueError(f"invalid owner_type for {owner}")
-        sidebar += owner_type == "sidebar"
-        idle += owner_type == "native" and state == "idle"
+        if owner_type == "sidebar":
+            sidebar[owner] = state
+        elif state == "idle":
+            idle += 1
         if state == "running" or "checkpoint" in item:
             stamp = item.get("checkpoint")
             try:
@@ -114,7 +118,7 @@ def _read_roster(path: Path) -> tuple[int, int, int, list[str], list[tuple[str, 
                 raise ValueError(f"future checkpoint for {owner}")
             if state == "running" and now - checkpoint >= timedelta(minutes=10):
                 overdue.append(owner)
-    return len(children) - sidebar, idle, sidebar, overdue, claims
+    return len(children) - len(sidebar), idle, sidebar, overdue, claims
 
 
 ClaimKey = tuple[int, int, tuple[str, ...]]
@@ -249,7 +253,8 @@ def compute_budget(
         max_threads=configured_threads,
         max_depth=max_depth if isinstance(max_depth, int) else 0,
         open_agents=open_agents,
-        observed_sidebar_sessions=sidebar,
+        observed_sidebar_sessions=len(sidebar) if sidebar is not None else None,
+        sidebar_owner_states=sidebar,
         recovery_slot=recovery_slot,
         requested_lanes=max(requested_lanes, 0),
         default_max_new_lanes=max_new_lanes,
