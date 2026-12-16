@@ -1518,6 +1518,9 @@ async def open_gmail_email_draft(
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
+    Call directly for a supplied address or an unspecified recipient. Leave a
+    role-only recipient blank for review, without searching contacts. Drafts
+    requesting saved facts must use verified facts or leave gaps for the owner.
     Put real addresses in to, cc or bcc. For someone named without an address,
     pass the name exactly as said in recipient_names (cc_names for cc), unless
     EMAIL ADDRESSING says this app needs addresses: the app matches the owner's
