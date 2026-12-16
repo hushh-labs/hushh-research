@@ -884,7 +884,8 @@ for (const scenario of ["cancel", "confirm", "expired", "unverified", "multiple"
   });
 }
 
-test("signed-in typing survives delayed initial Main history", async ({ page }) => {
+for (const failFirstRead of [false, true]) test(`signed-in typing survives delayed initial Main history${failFirstRead ? " after a failed read" : ""}`, async ({ page }) => {
+  let reads = 0;
   await page.route("**/*", route => route.abort());
   const { turns } = await openNativeChat(page, () => frame("done", {}), 390);
   const main = {
@@ -902,6 +903,11 @@ test("signed-in typing survives delayed initial Main history", async ({ page }) 
       return route.fulfill({ json: { conversations: [main] } });
     }
     if (!path.endsWith("/history/" + main.id)) return route.fallback();
+    // Single-message status probes are independent of the transcript restore.
+    if (new URL(route.request().url()).searchParams.get("limit") !== "1") {
+      reads++;
+      if (failFirstRead && reads === 1) return route.fulfill({ status: 500, json: { detail: "Unavailable" } });
+    }
     return route.fulfill({ json: { conversation_id: main.id, messages: [
       { id: "main-answer", role: "assistant", conversation_id: main.id, status: "complete", content: "Earlier Main reply" },
     ] } });
@@ -917,6 +923,7 @@ test("signed-in typing survives delayed initial Main history", async ({ page }) 
   }
   await expect(page.getByText("Earlier Main reply", { exact: true })).toBeVisible();
   await expect(composer).toHaveValue(draft);
+  expect(reads).toBe(failFirstRead ? 2 : 1);
   expect(turns).toEqual([]);
 });
 
