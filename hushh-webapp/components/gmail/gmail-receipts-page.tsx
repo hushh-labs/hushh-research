@@ -1920,14 +1920,14 @@ function MailPageContent({
                   },
                 ]
               : []),
-            {
+            ...(journeyVariant === "onboarding" && !privateMail ? [{
               id: "disconnect_gmail",
               label: "Disconnect Mail",
               purpose:
                 "disconnects Mail sync while keeping already saved receipts available.",
               role: "button",
               voiceAliases: ["disconnect gmail", "turn off gmail sync"],
-            },
+            }] : []),
           ]
         : [
             {
@@ -2098,6 +2098,7 @@ function MailPageContent({
     latestSyncText,
     loadingReceipts,
     primaryActionLabel,
+    privateMail,
     receiptSyncAvailable,
     receiptResource.error,
     receiptConnectionLost,
@@ -2399,8 +2400,10 @@ function MailPageContent({
   }
   if (workspace === "receipts") {
     if (isConnected) nativeRoot.push({ key: "receipt-operations", rows: [
-      { key: "sync", label: primaryActionLabel, enabled: !receiptSyncInProgress && receiptSyncAvailable && gmailActionBusy === null, run: handleSyncNow },
-      { key: "disconnect-review", label: "Disconnect", enabled: !receiptSyncInProgress && gmailActionBusy === null, run: () => setShowDisconnectConfirm(true) },
+      ...(journeyVariant === "onboarding" ? [
+        { key: "sync", label: primaryActionLabel, enabled: !receiptSyncInProgress && receiptSyncAvailable && gmailActionBusy === null, run: handleSyncNow },
+      ] : []),
+      { key: "disconnect-review", label: "Disconnect", enabled: gmailActionBusy === null, run: () => setShowDisconnectConfirm(true) },
     ] });
     if (isConnected && hasSealedReceiptAccess) {
       nativeRoot.push({ key: "receipt-status", rows: [
@@ -2543,11 +2546,10 @@ function MailPageContent({
           title="Mail"
           titleVisuallyHidden={journeyVariant === "workspace"}
           titleRole={journeyVariant === "workspace" ? "agent" : "page"}
-          // The Mail header below names the mailbox on the tabs it owns; Receipts keeps its own line.
-          description={privateMail || (journeyVariant === "workspace" && isConnected && workspace !== "receipts") ? undefined : pageTitle}
-          // A private mailbox manages its connection from the header menu and its sync status sits inside Receipts.
+          // The workspace names the mailbox in its top bar and manages connections through Manage mailboxes.
+          description={privateMail || (journeyVariant === "workspace" && isConnected) ? undefined : pageTitle}
           actions={
-            !privateMail && isConnected && (journeyVariant === "onboarding" || workspace === "receipts") ? (
+            !privateMail && isConnected && journeyVariant === "onboarding" ? (
               <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
                 <Button
                   onClick={() => void handleSyncNow()}
