@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   boardDay: vi.fn(), reviewBoardBooking: vi.fn(), executeProposal: vi.fn(), reviewWorkspaceConflict: vi.fn(), confirmWorkspaceConflict: vi.fn(),
   reviewWorkspaceAttendance: vi.fn(), confirmWorkspaceAttendance: vi.fn(),
   onChat: vi.fn(), onMailConnect: vi.fn(), onDisconnect: vi.fn(),
-  nativeEnabled: false, nativeProjection: vi.fn(), openBrowser: vi.fn(),
+  nativeEnabled: false, nativeProjection: vi.fn(), openBrowser: vi.fn(), privateOwner: false,
 }));
 vi.mock("@capacitor/browser", () => ({ Browser: { open: mocks.openBrowser } }));
 vi.mock("@/components/calendar/native-calendar-workspace", async importOriginal => {
@@ -41,7 +41,7 @@ vi.mock("@/lib/services/google-calendar-service", async importOriginal => ({
     confirmWorkspaceAttendance: mocks.confirmWorkspaceAttendance,
   },
 }));
-vi.mock("@/lib/one/connector-custody", () => ({ sessionUsesPrivateConnectorCustody: async () => false, knownConnectorCustody: () => false, ownerUsesPrivateConnectorCustody: async () => false, hasPrivateConnectorCustody: () => false, rememberPrivateConnectorCustody: vi.fn() }));
+vi.mock("@/lib/one/connector-custody", () => ({ sessionUsesPrivateConnectorCustody: async () => false, knownConnectorCustody: () => mocks.privateOwner, ownerUsesPrivateConnectorCustody: async () => false, hasPrivateConnectorCustody: () => false, rememberPrivateConnectorCustody: vi.fn() }));
 vi.mock("@/lib/calendar/calendar-schedule-reads", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/calendar/calendar-schedule-reads")>(), readScheduleRange: mocks.readRange, readScheduleBrief: mocks.readBrief, readMeetingWorkspace: mocks.readWorkspace }));
 vi.mock("@/components/calendar/calendar-meeting-files", async importOriginal => ({ ...await importOriginal<typeof import("@/components/calendar/calendar-meeting-files")>(), readLibrary: mocks.readLibrary, CalendarMeetingFiles: ({ onFiles }: { onFiles?: (files: { notes: string; recording: string; done: boolean }) => void }) => { useEffect(() => { onFiles?.({ ...mocks.fileStates, done: true }); }, [onFiles]); return <div data-testid="meeting-files" />; } }));
 vi.mock("@/lib/perf/use-periodic-task", () => ({ usePeriodicTask: vi.fn(), useCoarseClock: () => Date.now() }));
@@ -114,6 +114,7 @@ describe("three-account Calendar board", () => {
     vi.setSystemTime(new Date(`${date}T08:00:00Z`));
     vi.clearAllMocks();
     mocks.nativeEnabled = false;
+    mocks.privateOwner = false;
     mocks.openBrowser.mockResolvedValue(undefined);
     mocks.boardDay.mockImplementation(async ({ date, timeZone }: { date: string; timeZone: string }) => ({ ...board, date, time_zone: timeZone }));
     mocks.readRange.mockImplementation(async ({ startDate, endDate, timeZone }: { startDate: string; endDate: string; timeZone: string }) => ({ start_date: startDate, end_date: endDate, time_zone: timeZone, complete: true, checked_at: board.checked_at,
@@ -168,8 +169,8 @@ describe("three-account Calendar board", () => {
 
   it("offers Add account in the top-right account menu only while fewer than three accounts are connected and the runtime admits another", async () => {
     // Like Mail's mailbox menu. Three is a menu rule, not the capacity: the backend keeps five, nothing
-    // already connected is hidden, and a runtime that admits fewer (a private agent holds one Calendar
-    // login) is never offered a second.
+    // already connected is hidden, and a runtime that admits fewer (an agent that cannot list its Calendar
+    // logins reports one) is never offered a second.
     const openAccounts = async () => { openMenu(/Show schedule for/); await screen.findByRole("menuitem", { name: "Manage calendars" }); };
     const close = async () => { fireEvent.keyDown(document.activeElement || document.body, { key: "Escape" }); await waitFor(() => expect(screen.queryByRole("menu")).toBeNull()); };
     const withAccounts = (count: number, limit?: number): GoogleCalendarStatus => ({
@@ -218,6 +219,58 @@ describe("three-account Calendar board", () => {
     expect(within(dialog).queryByRole("button", { name: /Refresh calendars/ })).toBeNull();
     fireEvent.click(within(dialog).getByRole("button", { name: "Disconnect second@example.com" }));
     expect(mocks.onDisconnect).toHaveBeenCalledWith("second");
+  });
+
+  it("lists every connected account in \"Your calendars\" with its label, and offers Add account until three are connected", async () => {
+    const two = { ...status, accounts: status.accounts.slice(0, 2) };
+    const view = render(page(two));
+    await screen.findByRole("heading", { level: 2 });
+    openMenu(/Show schedule for/);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Manage calendars" }));
+    let dialog = await screen.findByRole("dialog", { name: "Your calendars" });
+    expect(within(dialog).getAllByRole("button", { name: /^Disconnect / })).toHaveLength(2);
+    expect(within(dialog).getByText(/Primary/)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Add account" })).toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Your calendars" })).toBeNull());
+    view.rerender(page(status));
+    openMenu(/Show schedule for/);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Manage calendars" }));
+    dialog = await screen.findByRole("dialog", { name: "Your calendars" });
+    expect(within(dialog).getAllByRole("button", { name: /^Disconnect / })).toHaveLength(3);
+    expect(within(dialog).queryByRole("button", { name: "Add account" })).toBeNull();
+    expect(within(dialog).getByText(/Calendar supports up to 3 accounts/)).toBeInTheDocument();
+  });
+
+  describe("a private agent whose Invitations, Insights and booking doors serve the primary calendar only", () => {
+    beforeEach(() => { mocks.privateOwner = true; });
+
+    it("reads every account the agent names, not only the first", async () => {
+      render(page());
+      await waitFor(() => expect(mocks.readRange).toHaveBeenCalled());
+      expect(mocks.readRange).toHaveBeenLastCalledWith(expect.objectContaining({ accounts: status.accounts }));
+    });
+
+    it("says so instead of showing the primary's data under another account's name", async () => {
+      render(page());
+      await screen.findByRole("heading", { level: 2 });
+      fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
+      expect(await screen.findByTestId("insights-account")).toHaveTextContent("default");
+      openMenu(/Manage accounts, default@example.com/);
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: /second@example\.com/ }));
+      expect(await screen.findByText(/Insights are available for your primary calendar, default@example\.com/)).toBeInTheDocument();
+      expect(screen.queryByTestId("insights-account")).toBeNull();
+    });
+
+    it("books only into the primary calendar, never a second account the agent's door would ignore", async () => {
+      render(page());
+      await screen.findByText("Planning review");
+      fireEvent.click(firstSlot(await showFreeTime()));
+      const dialog = screen.getByRole("dialog", { name: "Schedule meeting" });
+      const destination = within(dialog).getByRole("combobox", { name: "Calendar account and destination" });
+      fireEvent.click(destination);
+      expect((await screen.findAllByRole("option")).map(option => option.textContent)).toEqual(["default@example.com"]);
+    });
   });
 
   it("keeps the same account menu beside the profile on Invitations and Insights, choosing that tab's account", async () => {
