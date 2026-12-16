@@ -3259,9 +3259,22 @@ final class NativeSupportTests: XCTestCase {
             previousKeyWindow?.makeKeyAndVisible()
         }
         controller.activateInitialPresentation()
+        // The closed fixture shares the root sequence. Wait for the committed open
+        // presentation so a transient interaction change cannot admit the first push.
+        let admitted = expectation(description: "Profile root settled and interactive")
+        controller.presentationDidSettle = { [weak controller] projection in
+            guard let controller, projection.open, projection.updateSequence == root.updateSequence,
+                  projection.profileStack?.isEmpty == true else { return }
+            controller.presentationDidSettle = nil
+            XCTAssertTrue(controller.motion.committedOpen)
+            XCTAssertTrue(controller.presentationLayoutSettled)
+            XCTAssertTrue(controller.model.interactionEnabled)
+            XCTAssertTrue(controller.host.view.isUserInteractionEnabled)
+            admitted.fulfill()
+        }
         controller.update(root)
-        let admitted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in controller.model.interactionEnabled }, object: controller)
         await fulfillment(of: [admitted], timeout: 2)
+        controller.presentationDidSettle = nil
         func requireClose(_ phase: String) async {
             // This is now an owned public UINavigationController, not
             // introspection of SwiftUI's undocumented controller hierarchy.
