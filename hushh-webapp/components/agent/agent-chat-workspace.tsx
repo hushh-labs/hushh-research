@@ -571,7 +571,6 @@ import { useOneLocationConsentActions } from "@/lib/consent/use-one-location-con
 import { useDeferredConsentDeclines } from "@/lib/consent/deferred-consent-decline";
 import { DriveRecentSharing, type SelectedDriveSearchFile } from "@/components/agent/drive-background-search";
 import { canReviewDriveMemory, DriveReadMemoryAction } from "@/components/agent/drive-read-memory-action";
-import { clearGeneratedDriveSearchDraft } from "@/lib/agent/drive-search-draft";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
 import { useGoogleConnectorTransitionReview } from "@/components/connections/google-connector-transition-review";
@@ -604,6 +603,7 @@ import { useAgentRuntimeStateOptional } from "@/lib/agent/agent-runtime-context"
 import {
   useOneConversationSession,
   useOneComposerDraft,
+  hasRetainedNewChat,
   type GmailInformationRequestHandoff,
 } from "@/lib/agent/one-conversation-session";
 import { dedupeAdjacentAgentMessages } from "@/lib/agent/agent-chat-turn-safety";
@@ -1286,13 +1286,15 @@ export function AgentChatWorkspace({
     isVaultUnlocked && applicationOwnerId
       ? selectedInAppChat(applicationOwnerId)
       : null;
+  const resumeNewChat = isCanonicalChatRoute && isVaultUnlocked && !!applicationOwnerId &&
+    !initialSelectedId && hasRetainedNewChat(applicationOwnerId);
   const initialSelectedConversationId = initialActiveSession
     ? initialActiveSession.conversationId
     : initialHistorySnapshot &&
         initialSelectedId &&
         initialHistorySnapshot.conversations.some((item) => item.id === initialSelectedId)
       ? initialSelectedId
-      : initialPinnedOneConversationId;
+      : resumeNewChat ? null : initialPinnedOneConversationId;
   const emailScopeRef = useRef({ ownerId: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch });
   if (emailScopeRef.current.ownerId !== renderedWorkspaceOwnerId || emailScopeRef.current.epoch !== vaultSessionEpoch) {
     emailScopeRef.current = { ownerId: renderedWorkspaceOwnerId, epoch: vaultSessionEpoch };
@@ -1518,7 +1520,10 @@ export function AgentChatWorkspace({
     draftContext: string | undefined;
     observedLock: boolean;
   } | null>(null);
-  const composerDraft = useOneComposerDraft(isCanonicalChatRoute, isVaultUnlocked ? applicationOwnerId ?? null : null);
+  const [conversationId, setConversationId] = useState<string | null>(() => initialSelectedConversationId);
+  const composerDraft = useOneComposerDraft(
+    isCanonicalChatRoute, isVaultUnlocked ? applicationOwnerId ?? null : null, conversationId,
+  );
   const { input, setInput: writeInput, attachment: longPromptAttachment, setAttachment: writeAttachment,
     expanded: composerExpanded, setExpanded: setComposerExpandedState } = composerDraft;
   const currentComposerContext = useRef(composerDraft.context);
@@ -1548,7 +1553,6 @@ export function AgentChatWorkspace({
     (SelectedDriveSearchFile & { ownerUid: string; vaultEpoch: number }) | null
   >(null);
   const pendingDriveSearchSelectionRef = useRef<typeof pendingDriveSearchSelection>(null);
-  const generatedDriveSearchDraftRef = useRef(false);
   // Which model runs this person's agent. The catalog is served, so a new
   // generation appears here without a client release.
   const { modelPreference, modelPreferenceSaving, handleOneModelChange } = useOneModelPreference(user, isCanonicalChatActive && !isPuppySurface && isVaultUnlocked);
@@ -1569,7 +1573,6 @@ export function AgentChatWorkspace({
     string | null
   >(null);
   const [editingQueuedPromptText, setEditingQueuedPromptText] = useState("");
-  const [conversationId, setConversationId] = useState<string | null>(() => initialSelectedConversationId);
   const activeDriveSearchSelection = pendingDriveSearchSelection &&
     pendingDriveSearchSelection.ownerUid === applicationOwnerId && isVaultUnlocked &&
     isVaultSessionEpochCurrent(pendingDriveSearchSelection.vaultEpoch)
@@ -1577,10 +1580,7 @@ export function AgentChatWorkspace({
   useEffect(() => {
     pendingDriveSearchSelectionRef.current = null;
     setPendingDriveSearchSelection(null);
-    const generated = generatedDriveSearchDraftRef.current;
-    generatedDriveSearchDraftRef.current = false;
-    if (generated) setInput(current => clearGeneratedDriveSearchDraft(current, generated));
-  }, [conversationId, applicationOwnerId, isVaultUnlocked, vaultSessionEpoch, setInput]);
+  }, [conversationId, applicationOwnerId, isVaultUnlocked, vaultSessionEpoch]);
 
 
   // Ratings for this conversation, keyed by message id. Durable, so a reload
@@ -1599,7 +1599,7 @@ export function AgentChatWorkspace({
   const [pendingMainChatId, setPendingMainChatId] = useState<string | null>(null);
   const [isOneStreamDraft, setIsOneStreamDraft] = useState<boolean>(
     () =>
-      !initialSelectedConversationId ||
+      (!initialSelectedConversationId && !resumeNewChat) ||
       (initialPinnedOneConversationId !== null &&
         initialSelectedConversationId === initialPinnedOneConversationId),
   );
@@ -2901,8 +2901,8 @@ export function AgentChatWorkspace({
     pendingAttachments: pendingMediaAttachments,
     readyAttachments: readyMediaAttachments,
     hasUploadingAttachments: hasUploadingMediaAttachments,
-    selectLocalFiles: handleSelectLocalFiles,
-    selectOneFile: handleSelectOneFile,
+    selectLocalFiles,
+    selectOneFile,
     removeAttachment: handleRemoveMediaAttachment,
     retryAttachment: handleRetryMediaAttachment,
     promoteAttachment: handlePromoteMediaAttachment,
@@ -2910,9 +2910,29 @@ export function AgentChatWorkspace({
     clearAttachments: clearMediaAttachments,
     restoreReadyAttachments: restoreMediaAttachments,
   } = useChatAttachments(conversationId);
+  const { isCurrentEditor } = composerDraft;
+  const mediaEditorCurrent = useCallback(() =>
+    isVaultUnlocked && !!applicationOwnerId && workspaceOwnerIdRef.current === applicationOwnerId &&
+    isCurrentEditor(vaultSessionEpoch),
+  [isCurrentEditor, isVaultUnlocked, applicationOwnerId, vaultSessionEpoch]);
+  const handleSelectLocalFiles = useCallback<typeof selectLocalFiles>((files, source) => {
+    if (mediaEditorCurrent()) selectLocalFiles(files, source);
+  }, [mediaEditorCurrent, selectLocalFiles]);
+  const handleSelectOneFile = useCallback<typeof selectOneFile>(file => {
+    if (mediaEditorCurrent()) selectOneFile(file);
+  }, [mediaEditorCurrent, selectOneFile]);
+  // Uploads and preview URLs belong to the live editor, never to a parked draft.
+  const mediaContext = useRef(composerDraft.context);
+  useLayoutEffect(() => {
+    if (!composerDraft.context || mediaContext.current === composerDraft.context) return;
+    mediaContext.current = composerDraft.context;
+    clearMediaAttachments();
+  }, [composerDraft.context, clearMediaAttachments]);
   const [chatFilePreview, setChatFilePreview] =
     useState<FilesMediaPreviewTarget<FilesMediaPreviewEntry> | null>(null);
+  useLayoutEffect(() => { setChatFilePreview(null); }, [composerDraft.context, vaultSessionEpoch]);
   const handlePreviewDraftAttachment = useCallback(async (item: PendingChatAttachment) => {
+    if (!mediaEditorCurrent()) return;
     const referenceHref = resolveHusshReferenceHref(item);
     if (referenceHref) {
       router.push(referenceHref);
@@ -2934,6 +2954,7 @@ export function AgentChatWorkspace({
       } else {
         return;
       }
+      if (!mediaEditorCurrent()) return;
       const kind =
         classifyMediaPreviewKind(item.name, resolvedMime, {
           includeTextAndBinary: true,
@@ -2949,9 +2970,9 @@ export function AgentChatWorkspace({
         bytes,
       });
     } catch (error) {
-      toast.error(humanizeAttachmentError(error));
+      if (mediaEditorCurrent()) toast.error(humanizeAttachmentError(error));
     }
-  }, [router]);
+  }, [mediaEditorCurrent, router]);
   const directStatementImport = useSyncExternalStore(
     subscribeChatStatementImport,
     readChatStatementImport,
@@ -3665,6 +3686,15 @@ export function AgentChatWorkspace({
     setWelcomePromptSetIndex(0);
   }, []);
 
+  const restoreHistoryConversation = useCallback((targetId: string, mainId: string | null) => {
+    const context = currentComposerContext.current;
+    if (isCanonicalChatRoute && applicationOwnerId && context && isOneStreamDraftRef.current &&
+        conversationIdRef.current === null) {
+      useOneConversationSession.getState().bindPinnedMainComposer(applicationOwnerId, context, targetId, mainId);
+    }
+    updateConversationId(targetId, false);
+  }, [applicationOwnerId, isCanonicalChatRoute, updateConversationId]);
+
   const applyCachedHistorySnapshot = useCallback(
     (
       ownerId: string,
@@ -3740,7 +3770,7 @@ export function AgentChatWorkspace({
           ) {
             initialBottomPinPendingRef.current = true;
           }
-          updateConversationId(targetConversationId, false);
+          restoreHistoryConversation(targetConversationId, snapshotMainId);
           setMessages((current) =>
             mergePendingConsentMessages(
               restored.length > 0 ? restored : [createGreetingMessage()],
@@ -3753,7 +3783,7 @@ export function AgentChatWorkspace({
       setIsLoadingHistory(false);
       return true;
     },
-    [updateConversationId],
+    [restoreHistoryConversation],
   );
 
   const lastWorkspaceIdentityRef = useRef<{
@@ -3898,7 +3928,6 @@ export function AgentChatWorkspace({
     setCalendarSlot(null);
     pendingDriveSearchSelectionRef.current = null;
     setPendingDriveSearchSelection(null);
-    generatedDriveSearchDraftRef.current = false;
     clearActiveAgentTurnSession(applicationOwnerId ?? undefined, { abort: true });
     abortAgentTurnWork();
     clearTranscriptProgrammaticScroll();
@@ -3922,10 +3951,14 @@ export function AgentChatWorkspace({
     setIsChatLoading(false);
     setIsStreaming(false);
     setStoppableTurn(false);
-    setInput("");
-    setLongPromptAttachment(null);
+    if (isCanonicalChatRoute && isVaultUnlocked && applicationOwnerId) {
+      useOneConversationSession.getState().startNewComposerDraft(applicationOwnerId, keepOneStreamDraft);
+    } else {
+      setInput("");
+      setLongPromptAttachment(null);
+      setComposerExpanded(false);
+    }
     clearMediaAttachments();
-    setComposerExpanded(false);
     setIsLoadingHistory(false);
     setWalletWidgets([]);
     setPendingAppAction(null);
@@ -3954,6 +3987,8 @@ export function AgentChatWorkspace({
     setWelcomePromptSetIndex((current) => getWelcomePromptSetIndex(current));
   }, [
     applicationOwnerId,
+    isCanonicalChatRoute,
+    isVaultUnlocked,
     chatMemory,
     clearMediaAttachments,
     abortAgentTurnWork,
@@ -5852,6 +5887,10 @@ export function AgentChatWorkspace({
       }
       // A turn the person left is still running server-side: read fresh
       // history rather than the cache, and show it as in progress.
+      // A cached list can already be ready while the first Main transcript is pending.
+      if (targetConversationId === snapshotMainId && conversationIdRef.current === null) {
+        setIsLoadingHistory(true);
+      }
       const reattaching = isAgentTurnWatched(applicationOwnerId, targetConversationId);
       const loadSelected = () => loadAgentChatConversationHistory({
         userId: applicationOwnerId, conversationId: targetConversationId, vaultOwnerToken, vaultKey: vaultKeyRef.current ?? "",
@@ -5866,6 +5905,7 @@ export function AgentChatWorkspace({
         // It may have settled while that read was in flight; read the answer.
         if (refresh && reattaching && !isAgentTurnWatched(applicationOwnerId, targetConversationId)) stored = await loadSelected();
       } catch (error) {
+        if (!canRestoreTranscript()) return;
         if (error instanceof Error && (error as { status?: number }).status === 404) {
           clearInAppChatSelection(applicationOwnerId);
           clearAgentChatHistoryCache(applicationOwnerId, { includeDevice: true });
@@ -5894,7 +5934,7 @@ export function AgentChatWorkspace({
       ) {
         initialBottomPinPendingRef.current = true;
       }
-      updateConversationId(targetConversationId, false);
+      restoreHistoryConversation(targetConversationId, snapshotMainId);
       setMessages((current) =>
         mergePendingConsentMessages(
           restored.length > 0
@@ -6000,7 +6040,7 @@ export function AgentChatWorkspace({
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, [hasChatAccess, recoveryCheckedForUid, restorePendingMcpReviews, slotHistoryRetry, updateConversationId, applicationOwnerId, vaultOwnerToken]);
+  }, [hasChatAccess, recoveryCheckedForUid, restoreHistoryConversation, restorePendingMcpReviews, slotHistoryRetry, updateConversationId, applicationOwnerId, vaultOwnerToken]);
 
   // A restored connector step carries only its opaque id. Label it with the
   // owner's own connector name from the vault, as the live row did; the
@@ -6033,9 +6073,10 @@ export function AgentChatWorkspace({
       token: string,
       isCurrent: () => boolean = () => true,
       preservePresentations = false,
-      switching = false,
+      source: "restore" | "switch" | "pinned-main" = "restore",
     ) => {
       if (!applicationOwnerId) return;
+      const switching = source === "switch";
       const chatEpoch = chatSessionRef.current.value;
       const isSamePinnedConversation =
         lastInitialPinnedConversationIdRef.current !== null &&
@@ -6055,7 +6096,7 @@ export function AgentChatWorkspace({
           force: switching,
         });
       } catch (error) {
-        if (switching) throw error;
+        if (source !== "restore") throw error;
         if (error instanceof Error && (error as { status?: number }).status === 404) {
           if (!isCurrent() || !chatSessionRef.current.isCurrent(chatEpoch)) return;
           clearInAppChatSelection(applicationOwnerId);
@@ -6083,7 +6124,11 @@ export function AgentChatWorkspace({
       ) {
         initialBottomPinPendingRef.current = true;
       }
-      updateConversationId(nextConversationId);
+      if (source === "pinned-main") {
+        restoreHistoryConversation(nextConversationId, pinnedOneConversationIdRef.current);
+      } else {
+        updateConversationId(nextConversationId);
+      }
       const nextMessages = restored.length > 0 ? restored : [createGreetingMessage()];
       const keepOneStreamCards =
         preservePresentations ||
@@ -6109,6 +6154,7 @@ export function AgentChatWorkspace({
     },
     [
       clearTranscriptProgrammaticScroll,
+      restoreHistoryConversation,
       restorePendingMcpReviews,
       updateConversationId,
       applicationOwnerId,
@@ -6171,10 +6217,23 @@ export function AgentChatWorkspace({
         }
         pendingDriveSearchSelectionRef.current = null;
         setPendingDriveSearchSelection(null);
-        generatedDriveSearchDraftRef.current = false;
-        setInput(state.input);
-        setLongPromptAttachment(state.attachment);
-        setComposerExpanded(state.composerExpanded);
+        // The history switch may have retired this effect's editor. Bind recovery
+        // to the committed destination without overwriting a more recent draft.
+        if (isCanonicalChatRoute) {
+          const session = useOneConversationSession.getState();
+          if (session.composerDraft?.ownerId !== ownerUid || !isVaultSessionEpochCurrent(vaultSessionEpoch)) return;
+          session.ensureComposerDraft(ownerUid, conversationIdRef.current);
+          const target = useOneConversationSession.getState().composerDraft;
+          if (target && !target.input && !target.attachment) {
+            session.updateComposerDraft(ownerUid, target.context, current => ({
+              ...current, input: state.input, attachment: state.attachment, expanded: state.composerExpanded,
+            }));
+          }
+        } else {
+          setInput(state.input);
+          setLongPromptAttachment(state.attachment);
+          setComposerExpanded(state.composerExpanded);
+        }
         // Connectors no longer opens in this drawer; a draft saved while it
         // did comes back to the chat list (or closed), never an empty drawer.
         setDrawerMode("chats");
@@ -6190,6 +6249,8 @@ export function AgentChatWorkspace({
     return () => { cancelled = true; };
   }, [
     recoveryCheckedForUid,
+    isCanonicalChatRoute,
+    vaultSessionEpoch,
     getVaultOwnerToken,
     restoreConversationMessages,
     setComposerExpanded,
@@ -6360,7 +6421,7 @@ export function AgentChatWorkspace({
       abortAgentTurnWork();
       setIsLoadingHistory(true);
       try {
-        await restoreConversationMessages(nextConversationId, token, () => true, false, true);
+        await restoreConversationMessages(nextConversationId, token, () => true, false, "switch");
       } catch {
         if (chatSessionRef.current.isCurrent(chatEpoch)) toast.error("Could not load Agent chat.");
       } finally {
@@ -6546,30 +6607,41 @@ export function AgentChatWorkspace({
     return count;
   }, [messages]);
 
+  // The initial restore publishes the list before its transcript. Selecting Main as
+  // a switch here would retire that read and discard edits in the provisional editor.
   useEffect(() => {
     if (
-      isPuppySurface ||
-      !isVaultUnlocked ||
-      !isOneStreamDraft ||
-      conversationId !== null ||
-      !pinnedOneConversationId ||
-      isChatLoading ||
-      isStreaming ||
-      historyInteractionDisabled
-    ) {
-      return;
-    }
-    void handleSelectConversation(pinnedOneConversationId);
+      isPuppySurface || !hasChatAccess || !isVaultUnlocked || !applicationOwnerId ||
+      (!historyReadyForSlot && !slotHistoryFailed) || isLoadingHistory || !isOneStreamDraft ||
+      conversationId !== null || !pinnedOneConversationId ||
+      isChatLoading || isStreaming || historyInteractionDisabled
+    ) return;
+    const listOwner = historyListOwner.current;
+    if (!listOwner || listOwner.auth.userId !== applicationOwnerId ||
+        !isValidatedAuthSessionOwnerCurrent(listOwner.auth) || !isVaultSessionEpochCurrent(listOwner.epoch) ||
+        pinnedOneConversation?.id !== pinnedOneConversationId) return;
+    const selected = selectedInAppChat(applicationOwnerId);
+    if (selected && selected !== pinnedOneConversationId) return;
+    const token = getVaultOwnerToken();
+    if (!token) return;
+    const restoreEpoch = historyRestoreEpochRef.current;
+    const chatEpoch = chatSessionRef.current.value;
+    let cancelled = false;
+    // Pending reviews still belong to Main after its ID has been bound.
+    const current = () => isWorkspaceMountedRef.current && chatSessionRef.current.isCurrent(chatEpoch) &&
+      isVaultSessionEpochCurrent(listOwner.epoch) &&
+      isValidatedAuthSessionOwnerCurrent(listOwner.auth) &&
+      workspaceOwnerIdRef.current === applicationOwnerId && restoreEpoch === historyRestoreEpochRef.current &&
+      isOneStreamDraftRef.current && pinnedOneConversationIdRef.current === pinnedOneConversationId &&
+      selectedInAppChat(applicationOwnerId) === selected &&
+      (conversationIdRef.current === pinnedOneConversationId || (!cancelled && conversationIdRef.current === null));
+    void restoreConversationMessages(pinnedOneConversationId, token, current, false, "pinned-main")
+      .catch(() => { if (current()) toast.error("Could not load Agent chat."); });
+    return () => { cancelled = true; };
   }, [
-    conversationId,
-    handleSelectConversation,
-    historyInteractionDisabled,
-    isChatLoading,
-    isOneStreamDraft,
-    isPuppySurface,
-    isStreaming,
-    isVaultUnlocked,
-    pinnedOneConversationId,
+    applicationOwnerId, conversationId, getVaultOwnerToken, hasChatAccess, historyInteractionDisabled,
+    historyReadyForSlot, slotHistoryFailed, pinnedOneConversation?.id, isChatLoading, isLoadingHistory, isOneStreamDraft,
+    isPuppySurface, isStreaming, isVaultUnlocked, pinnedOneConversationId, restoreConversationMessages,
   ]);
 
   const handleSidebarSelectOneStream = useCallback(() => {
@@ -6812,6 +6884,7 @@ export function AgentChatWorkspace({
       try {
         await deletion;
         if (!stillCurrent()) return;
+        useOneConversationSession.getState().forgetComposerDraft(owner.userId, targetConversationId);
         // Fence any pre-delete list/transcript read before warming again.
         clearAgentChatHistoryCache(owner.userId, { includeDevice: true });
         if (conversationIdRef.current === targetConversationId) {
@@ -8875,6 +8948,13 @@ export function AgentChatWorkspace({
         ];
       });
     }
+    // The accepted turn can acquire its ID while the person is off this route.
+    // The store checks the original owner and editor even without a mounted view.
+    if (isCanonicalChatRoute && !existingConversationId && turnDraftContext &&
+        turnOwner?.userId === userId && isValidatedAuthSessionOwnerCurrent(turnOwner) &&
+        isVaultSessionEpochCurrent(vaultSessionEpoch)) {
+      useOneConversationSession.getState().assignComposerConversation(userId, turnDraftContext, turnConversationId);
+    }
     if (isWorkspaceMountedRef.current) {
       updateConversationId(turnConversationId, true);
     } else {
@@ -10202,7 +10282,8 @@ export function AgentChatWorkspace({
       pendingChatKeyRetryRef.current = null;
       return;
     }
-    const freshEmptyDraft = pending.observedLock && composerDraft.ready &&
+    if (!composerDraft.ready) return;
+    const freshEmptyDraft = pending.observedLock &&
       composerDraft.context !== pending.draftContext &&
       currentDraftRef.current.input === "" && currentDraftRef.current.attachment === null;
     pendingChatKeyRetryRef.current = null;
@@ -11957,7 +12038,6 @@ export function AgentChatWorkspace({
     setInput("");
     pendingDriveSearchSelectionRef.current = null;
     setPendingDriveSearchSelection(null);
-    generatedDriveSearchDraftRef.current = false;
     setLongPromptAttachment(null);
     clearMediaAttachments(false);
     setComposerExpanded(false);
@@ -11980,7 +12060,7 @@ export function AgentChatWorkspace({
         if (attachmentText?.trim()) {
           setLongPromptAttachment((current) => current ?? createPendingTextAttachment(attachmentText));
         }
-        if (mediaToSend.length > 0) {
+        if (mediaToSend.length > 0 && mediaEditorCurrent()) {
           restoreMediaAttachments(mediaToSend);
         }
       },
@@ -13070,7 +13150,6 @@ export function AgentChatWorkspace({
     setInput("");
     pendingDriveSearchSelectionRef.current = null;
     setPendingDriveSearchSelection(null);
-    generatedDriveSearchDraftRef.current = false;
     setLongPromptAttachment(null);
     setComposerExpanded(false);
     const restorePrompt = () => {
@@ -13205,7 +13284,6 @@ export function AgentChatWorkspace({
   const handlePromptDraftSelect = useCallback((prompt: string) => {
     pendingDriveSearchSelectionRef.current = null;
     setPendingDriveSearchSelection(null);
-    generatedDriveSearchDraftRef.current = false;
     setInput(prompt);
     window.setTimeout(() => composerTextareaRef.current?.focus(), 0);
   }, [setInput]);
@@ -14047,7 +14125,7 @@ export function AgentChatWorkspace({
   }
   useNativeDockPort("text", isCanonicalChatActive && !isPuppySurface && composerDraft.ready && composerDraft.context ? {
     projection: {
-      context: conversationId ?? composerDraft.context,
+      context: composerDraft.context,
       mode: "text", text: input,
       placeholder: "Message One",
       editorLabel: "Message One",
@@ -14078,7 +14156,7 @@ export function AgentChatWorkspace({
         })),
       ],
     },
-    onEdit: text => { nativeEditor.current.echo = text; generatedDriveSearchDraftRef.current = false; setInput(text); },
+    onEdit: text => { nativeEditor.current.echo = text; setInput(text); },
     onPaste: (text, start, end) => {
       nativeEditor.current.revision++;
       if (!captureComposerPaste(text, start, end)) setInput(mergePastedText({ currentText: input, pastedText: text, selectionStart: start, selectionEnd: end }));
@@ -14123,8 +14201,6 @@ export function AgentChatWorkspace({
       } else if (event.action === "collapse") collapseComposer();
       else if (event.action === "attachment-remove" && event.attachmentId === "drive") {
         pendingDriveSearchSelectionRef.current = null; setPendingDriveSearchSelection(null);
-        const generated = generatedDriveSearchDraftRef.current; generatedDriveSearchDraftRef.current = false;
-        if (generated) setInput(current => clearGeneratedDriveSearchDraft(current, generated));
       }
       return undefined;
     },
@@ -17128,9 +17204,6 @@ export function AgentChatWorkspace({
                       onRemove={() => {
                         pendingDriveSearchSelectionRef.current = null;
                         setPendingDriveSearchSelection(null);
-                        const generated = generatedDriveSearchDraftRef.current;
-                        generatedDriveSearchDraftRef.current = false;
-                        if (generated) setInput(current => clearGeneratedDriveSearchDraft(current, generated));
                       }}
                     />
                   </div>
@@ -17215,6 +17288,7 @@ export function AgentChatWorkspace({
               <form onSubmit={handleSubmit} hidden={showVoiceBar} inert={showVoiceBar}>
                   {nativeDockPorts?.owned ? (
                     <AgentAttachmentLeadingControls
+                      key={`${composerDraft.context}:${vaultSessionEpoch}`}
                       hideTrigger
                       onOpenChatTasks={openChatTasks}
                       nativeAttachRequest={nativeAttachRequest}
@@ -17309,7 +17383,7 @@ export function AgentChatWorkspace({
                         }
                         aria-label={composerExpanded ? "Expanded message One" : "Message One"}
                         value={input}
-                        onChange={(event) => { generatedDriveSearchDraftRef.current = false; setInput(event.target.value); }}
+                        onChange={(event) => { setInput(event.target.value); }}
                         onPaste={handleComposerPaste}
                         onKeyDown={(event) => {
                           if (
@@ -17361,6 +17435,7 @@ export function AgentChatWorkspace({
                           <div className="agent-chat-composer-actions flex items-center gap-0.5">
                             {!nativeDockPorts?.owned ? (
                               <AgentAttachmentLeadingControls
+                                key={`${composerDraft.context}:${vaultSessionEpoch}`}
                                 popoverAlign="end"
                                 onOpenChatTasks={openChatTasks}
                                 nativeAttachRequest={nativeAttachRequest}
