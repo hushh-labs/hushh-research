@@ -1,6 +1,6 @@
 /**
  * How far back the shared brief reads is kept for the mailbox, never asked: the request carries the
- * account and nothing about a window.
+ * account. Only an older hub's explicit choice gate needs a compatibility retry.
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,4 +23,26 @@ describe("the shared brief request", () => {
     await fetchMailBrief({ vaultOwnerToken: "HCT:t", expectedAccount: "acct-1" });
     expect(post).toHaveBeenCalledWith("/brief", { expected_account: "acct-1" }, expect.anything());
   });
+  it("starts the first scan on an older hub without displaying its choice gate", async () => {
+    post.mockResolvedValueOnce({ ...answer, window: { needed: true, days: null } })
+      .mockResolvedValueOnce(answer);
+
+    const result = await fetchMailBrief({ vaultOwnerToken: "HCT:t" });
+
+    expect(result.coverage.windowDays).toBe(7);
+    expect(post.mock.calls.map(([, body]) => body)).toEqual([
+      {}, { expected_account: "acct-1", scan_window_days: 7 },
+    ]);
+  });
+
+  it.each([1, 30, 90])("leaves a stored %i-day window alone on an older hub", async (days) => {
+    post.mockResolvedValue({
+      ...answer, coverage: { ...answer.coverage, window_days: days },
+      window: { needed: false, days },
+    });
+    const result = await fetchMailBrief({ vaultOwnerToken: "HCT:t", expectedAccount: "acct-1" });
+    expect(result.coverage.windowDays).toBe(days);
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
 });

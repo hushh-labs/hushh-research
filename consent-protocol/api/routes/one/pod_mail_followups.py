@@ -19,6 +19,7 @@ from api.utils.private_no_store import PrivateNoStoreRoute
 from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
 from hushh_mcp.services.mail_overview import MailOverviewError
 from hushh_mcp.services.pod_mail_followups import (
+    BriefSelection,
     Document,
     OpenMessage,
     Reconcile,
@@ -48,7 +49,7 @@ MailOperation = Literal[
     "reconcile",
 ]
 REQUEST_TYPES: dict[MailOperation, type[Selection]] = {
-    "brief": Selection,
+    "brief": BriefSelection,
     "recent": Selection,
     "account": Selection,
     "search": Search,

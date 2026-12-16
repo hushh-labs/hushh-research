@@ -335,6 +335,12 @@ async def disconnect(
         expected_credential_id=expected_credential_id,
     )
     google_token_source().forget(connector_id, account_id=account_id)
+    if credential is not None and connector_id == "gmail":
+        from hushh_mcp.services.pod_mail_sync_state import forget_mailbox
+        from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
+
+        # Only a successful clear removes a ledger. A reconnect that beat a stale clear keeps it.
+        await forget_mailbox(pod_owner_user_id(), credential.gmail_mailbox_id)
     revoked: Optional[bool] = None
     if credential is not None and credential.provider == PROVIDER_GOOGLE:
         revoked = await _revoke_unless_shared(
