@@ -391,7 +391,7 @@ export function WalletSavedCardSharing(props: Parameters<typeof useWalletSavedCa
             <p className="text-sm font-medium">Selected</p>
             {Object.values(selected).map(recipient => <div key={recipient.personRef} className="flex min-h-11 items-center gap-3">
               <span className="min-w-0 flex-1 break-words">{recipient.displayName}</span>
-              <Button variant="ghost" size="compact" className="min-h-11" disabled={busy} aria-label={`Remove ${recipient.displayName}`} onClick={() => removeSelected(recipient.personRef)}>Remove</Button>
+              <Button variant="ghost" size="compact" disabled={busy} aria-label={`Remove ${recipient.displayName}`} onClick={() => removeSelected(recipient.personRef)}>Remove</Button>
             </div>)}
           </section> : null}
           <Input aria-label="Search connections" placeholder="Search connections" value={query} disabled={busy} onChange={event => setQuery(event.target.value)} />

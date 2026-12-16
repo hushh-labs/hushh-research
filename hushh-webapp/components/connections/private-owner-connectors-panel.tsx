@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
+import { ConnectorConfirm } from "@/components/agent/connector-confirm";
 import { ConnectorVectorGlyph } from "@/components/agent/connector-brand-mark";
 import { PrivateGoogleConnectorsPanel, usePrivateGoogleConnectorsModel } from "@/components/connections/private-google-connectors-panel";
 import { GoogleConnectorPhoneHandoff } from "@/components/connections/google-connector-phone-handoff";
@@ -67,6 +68,8 @@ export function PrivateOwnerConnectorsPanel(props: {
     const showGoogleAccounts = Boolean(entry && entryAccounts.length > 0);
     const webDetailBody = entry ? (
       <section className="space-y-4" data-connector-detail={entry.connector} data-testid={`private-connector-detail-${entry.connector}`}>
+        {google.confirmation && <ConnectorConfirm target={google.confirmation} busy={google.confirmation.busy}
+          onConfirm={google.confirmation.confirm} onCancel={google.confirmation.cancel} />}
         {/* Header already renders `[Icon] <Label>` via origin-to-detail continuity; omit redundant eyebrow above the card. */}
         <SettingsGroup separatorInset>
           <SettingsRow title="Connection" description={entry.status} />
@@ -106,7 +109,7 @@ export function PrivateOwnerConnectorsPanel(props: {
                   description={accountStatus}
                   textOverflow="truncate"
                   trailing={
-                    account.status === "needs_reauth" ? (
+                    account.custody === "hub" ? undefined : account.status === "needs_reauth" ? (
                       <Button
                         variant="outline"
                         size="row"
@@ -121,7 +124,7 @@ export function PrivateOwnerConnectorsPanel(props: {
                         size="row"
                         disabled={disabled}
                         aria-label={`Disconnect ${account.email || `${entry.label} account`}`}
-                        onClick={() => void (google.disconnectConnectorAccount ? google.disconnectConnectorAccount(entry.connector, account) : google.disconnectMailAccount(account))}
+                        onClick={() => google.requestDisconnect(entry.connector, account)}
                       >
                         {accountBusy ? "Working…" : "Disconnect"}
                       </Button>
@@ -151,7 +154,7 @@ export function PrivateOwnerConnectorsPanel(props: {
               Allow changes
             </Button>
           ) : null}
-          {!(showGoogleAccounts && entryAccounts.length > 1) ? (
+          {!entry.canConnect && !entry.canDisconnect ? null : (
             <Button
               variant={entry.connected ? "outline" : "default"}
               size="compact"
@@ -160,16 +163,6 @@ export function PrivateOwnerConnectorsPanel(props: {
               onClick={() => void google.run(entry.connector, entry.connected)}
             >
               {google.busy === entry.connector ? "Working…" : entry.connected ? "Disconnect" : "Connect"}
-            </Button>
-          ) : (
-            <Button
-              variant="outline"
-              size="compact"
-              data-connector-action="destructive"
-              disabled={disabled}
-              onClick={() => void google.run(entry.connector, true)}
-            >
-              {google.busy === entry.connector ? "Working…" : "Disconnect all"}
             </Button>
           )}
           {showGoogleRefresh ? (
@@ -290,7 +283,7 @@ export function PrivateOwnerConnectorsPanel(props: {
           key: account.accountId,
           email: account.email || "Google account",
           status: accountStatus,
-          primaryAction: account.status === "needs_reauth"
+          primaryAction: account.custody === "hub" ? undefined : account.status === "needs_reauth"
             ? {
                 label: accountBusy ? "Working…" : "Reconnect",
                 disabled,
@@ -304,11 +297,7 @@ export function PrivateOwnerConnectorsPanel(props: {
                 label: accountBusy ? "Working…" : "Disconnect",
                 disabled,
                 destructive: true,
-                run: () => {
-                  void (google.disconnectConnectorAccount
-                    ? google.disconnectConnectorAccount(entry.connector, account)
-                    : google.disconnectMailAccount(account));
-                },
+                run: () => google.requestDisconnect(entry.connector, account),
               },
         };
       }),
@@ -322,9 +311,9 @@ export function PrivateOwnerConnectorsPanel(props: {
       actions: [
         ...(entry.canAddAccount ? [{ label: "Add another account", disabled, run: () => { void (google.addConnectorAccount ? google.addConnectorAccount(entry.connector) : google.addMailAccount()); } }] : []),
         ...(entry.allowChanges ? [{ label: "Allow changes", disabled, run: () => { void google.run(entry.connector, false); } }] : []),
-        { label: google.busy === entry.connector ? "Working…" : entry.connected ? (entryAccounts.length > 1 ? "Disconnect all" : "Disconnect") : "Connect", disabled,
-          destructive: entry.connected, run: () => { void google.run(entry.connector, entry.connected); } },
-        { label: "Refresh", disabled, run: () => { void google.refresh({ force: true, includeAccounts: true }); } },
+        ...(!entry.canConnect && !entry.canDisconnect ? [] : [{ label: google.busy === entry.connector ? "Working…" : entry.connected ? "Disconnect" : "Connect", disabled,
+          destructive: entry.connected, run: () => { void google.run(entry.connector, entry.connected); } }]),
+        { label: "Refresh", disabled: disabled || refreshingGoogle, run: triggerGoogleRefresh },
       ] } : selected === "plaid" ? plaid.detailPresentation
       : selected === "stripe" ? { kind: "private-stripe", status: stripe.checking ? "Checking Stripe tools and Sandbox account…" : STRIPE_CONNECTION_STATUS[stripe.status],
       purpose: "Use Payments and earnings to fund purchases and receive earnings. Stripe tool sign-in is optional for sharing.", message: "", busy: stripe.busy || stripe.checking,
@@ -341,7 +330,7 @@ export function PrivateOwnerConnectorsPanel(props: {
       catalog: { query, search: value => { if (props.open && value.length <= 256) setQuery(value); }, show: () => select(null),
         status: access ? "ready" : "locked", groups: (["Connected", "Available"] as const).map(title => ({ title, entries: entries.filter(item => item.connected === (title === "Connected")) })),
         retry: async () => { await google.refresh({ force: true }); return google.isCurrent(); } },
-      confirmation: plaid.confirmation,
+      confirmation: google.confirmation ?? plaid.confirmation,
       webBody });
   };
   return access ? <CustomConnectorsSettings access={access} onPrepareRecovery={props.onPrepareRecovery} render={render} /> : render(null, null);

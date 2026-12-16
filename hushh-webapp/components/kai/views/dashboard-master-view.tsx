@@ -154,6 +154,8 @@ interface ComparableHolding {
 const portfolioChipClassName =
   "inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-medium leading-none shadow-[var(--shadow-xs)]";
 const portfolioChipTones = {
+  neutral:
+    "border-border/70 bg-foreground/[0.04] text-muted-foreground dark:border-white/10 dark:bg-white/[0.06]",
   blue: "border-accent-border bg-accent-surface text-accent-strong",
   orange:
     "border-orange-500/12 bg-orange-500/[0.08] text-orange-700 dark:border-orange-400/16 dark:bg-orange-400/[0.10] dark:text-orange-200",
@@ -2410,7 +2412,9 @@ export function DashboardMasterView({
                       <span
                         className={cn(
                           portfolioChipClassName,
-                          portfolioChipTones.green,
+                          holdingsChangeSummary.added > 0
+                            ? portfolioChipTones.green
+                            : portfolioChipTones.neutral,
                         )}
                       >
                         Added: {holdingsChangeSummary.added}
@@ -2418,7 +2422,9 @@ export function DashboardMasterView({
                       <span
                         className={cn(
                           portfolioChipClassName,
-                          portfolioChipTones.blue,
+                          holdingsChangeSummary.edited > 0
+                            ? portfolioChipTones.blue
+                            : portfolioChipTones.neutral,
                         )}
                       >
                         Edited: {holdingsChangeSummary.edited}
@@ -2426,7 +2432,9 @@ export function DashboardMasterView({
                       <span
                         className={cn(
                           portfolioChipClassName,
-                          portfolioChipTones.orange,
+                          holdingsChangeSummary.deleted > 0
+                            ? portfolioChipTones.orange
+                            : portfolioChipTones.neutral,
                         )}
                       >
                         Deleted: {holdingsChangeSummary.deleted}
@@ -2443,7 +2451,7 @@ export function DashboardMasterView({
                         data-testid="holdings-top-save-btn"
                       >
                         <Icon icon={Save} size="sm" className="mr-1.5" />
-                        {isSavingHoldings ? "Saving..." : "Save changes"}
+                        {isSavingHoldings ? "Saving…" : "Save changes"}
                       </MorphyButton>
                     ) : null}
                   </div>

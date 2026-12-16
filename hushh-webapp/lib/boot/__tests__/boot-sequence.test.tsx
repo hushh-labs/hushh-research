@@ -9,6 +9,7 @@ import {
   BOOT_TIMING,
   BOOT_TITLE,
   BOOT_WAKE_ROTATE_INTERVAL_MS,
+  BOOT_WAKE_ROTATE_START_MS,
   createShuffledWakeOrder,
   IDLE_BOOT_STATE,
   isBootSurfaceShown,
@@ -35,7 +36,6 @@ const navigation = vi.hoisted(() => ({ pathname: "/" }));
 vi.mock("next/navigation", () => ({ usePathname: () => navigation.pathname }));
 
 const { showAfterMs, minVisibleMs, exitMs, stuckAfterMs } = BOOT_TIMING;
-const WITTY_WAKE_LINES: readonly string[] = AGENT_WAKE_MESSAGES.slice(1);
 
 function run(initial: BootState, events: Array<[BootStage | null | "tick", number]>): BootState {
   return events.reduce<BootState>(
@@ -212,8 +212,7 @@ describe("boot surface with real guards", () => {
     expect(screen.getByTestId("boot-surface")).toBe(surface);
     expect(surface).toHaveAttribute("data-boot-phase", "visible");
     const initialWakeLine = screen.getByRole("status").textContent ?? "";
-    expect(WITTY_WAKE_LINES).toContain(initialWakeLine);
-    expect(initialWakeLine).not.toBe(BOOT_TITLE);
+    expect(initialWakeLine).toBe("Opening Hussh…");
     expect(surface.querySelector("[data-boot-title]")).toHaveTextContent(initialWakeLine);
     expect(surface.querySelector(".boot-status-dot")).toBeNull();
     expect(surface.querySelector("[data-boot-line]")).toBeNull();
@@ -228,7 +227,7 @@ describe("boot surface with real guards", () => {
 
     view.rerender(<App stage={null} />);
     await advance(10);
-    // Released: input reaches the app at once while the surface fades without snapping back to BOOT_TITLE.
+    // Released: input reaches the app at once while the surface fades with its current title.
     expect(surface).toHaveAttribute("data-boot-phase", "exiting");
     expect(surface.querySelector("[data-boot-title]")).toHaveTextContent(initialWakeLine);
     expect(surface).toHaveAttribute("aria-hidden", "true");
@@ -278,7 +277,7 @@ describe("boot surface with real guards", () => {
     view.rerender(<App stage={null} redirecting />);
     await advance(120);
     expect(surface).toHaveAttribute("data-boot-phase", "visible");
-    expect(WITTY_WAKE_LINES).toContain(screen.getByRole("status").textContent ?? "");
+    expect(screen.getByRole("status")).toHaveTextContent(BOOT_TITLE);
     // The destination commits on its own path: the hold ends and the surface exits.
     navigation.pathname = "/login";
     view.rerender(<App stage={null} />);
@@ -331,7 +330,7 @@ describe("boot surface with real guards", () => {
     await advance(showAfterMs + 50);
     const surface = screen.getByTestId("boot-surface");
     expect(surface).toHaveAttribute("data-boot-phase", "launch");
-    expect(WITTY_WAKE_LINES).toContain(screen.getByRole("status").textContent ?? "");
+    expect(screen.getByRole("status")).toHaveTextContent(BOOT_TITLE);
     // Hydration drops the holder without a claim or release: the re-check sees it.
     view.rerender(<Shell serverHolder={false} />);
     await advance(150);
@@ -388,16 +387,19 @@ describe("boot surface with real guards", () => {
 
     render(<App stage="workspace" />);
     await advance(showAfterMs + 20);
-    const firstShown = screen.getByRole("status").textContent ?? "";
-    expect(followUps).toContain(firstShown);
-    expect(firstShown).not.toBe(BOOT_TITLE);
-    expect(screen.getByTestId("boot-surface").querySelector(".boot-status-dot")).toBeNull();
-    await advance(BOOT_WAKE_ROTATE_INTERVAL_MS + 150);
-    const secondShown = screen.getByRole("status").textContent ?? "";
+    const surface = screen.getByTestId("boot-surface");
+    const visibleLine = () => surface.querySelector("[data-boot-title]")?.textContent ?? "";
+    expect(visibleLine()).toBe(BOOT_TITLE);
+    expect(surface.querySelector(".boot-status-dot")).toBeNull();
+    await advance(BOOT_WAKE_ROTATE_START_MS);
+    await advance(150);
+    const secondShown = visibleLine();
     expect(followUps).toContain(secondShown);
-    expect(secondShown).not.toBe(firstShown);
     await advance(BOOT_WAKE_ROTATE_INTERVAL_MS);
-    const thirdShown = screen.getByRole("status").textContent ?? "";
+    await advance(150);
+    const thirdShown = visibleLine();
+    // Background copy changes must not interrupt assistive technology.
+    expect(screen.getByRole("status")).toHaveTextContent(BOOT_TITLE);
     expect(followUps).toContain(thirdShown);
     expect(thirdShown).not.toBe(secondShown);
   });

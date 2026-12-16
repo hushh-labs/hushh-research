@@ -4257,12 +4257,14 @@ export class ApiService {
   static async deleteAgentChatConversation(data: {
     conversationId: string;
     vaultOwnerToken: string;
+    vaultKey: string;
   }): Promise<Response> {
     return ApiService.agentChatRequest(
       `/api/one/agent-chat/conversations/${encodeURIComponent(data.conversationId)}`,
       {
         method: "DELETE",
         headers: {
+          ...(await oneChatKeyHeaders(data.vaultKey)),
           Authorization: `Bearer ${data.vaultOwnerToken}`,
         },
       },

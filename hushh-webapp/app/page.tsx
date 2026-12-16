@@ -8,6 +8,7 @@ import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { SessionVerificationRecovery } from "@/components/auth/session-verification-recovery";
 import { hasPriorWebAuthSessionHint } from "@/lib/auth/session-owner";
 import { useAuth } from "@/lib/firebase/auth-context";
+import { useSessionHydration } from "@/lib/auth/use-session-hydration";
 import { OnboardingLocalService } from "@/lib/services/onboarding-local-service";
 import { IntroStep } from "@/components/onboarding/IntroStep";
 import { INVITE_TO_ONE_PATH, ROUTES } from "@/lib/navigation/routes";
@@ -39,12 +40,14 @@ function HomeContent() {
   const {
     user,
     userId: ownerId,
-    loading,
+    loading: authLoading,
     phoneNumber,
     sessionVerificationRequired,
     retrySessionVerification,
     signOut,
   } = useAuth();
+  const hydrating = useSessionHydration();
+  const loading = hydrating || authLoading;
   const { isVaultUnlocked } = useVault();
   const [routingError, setRoutingError] = useState(false);
   const [routingAttempt, setRoutingAttempt] = useState(0);

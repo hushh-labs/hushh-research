@@ -2,8 +2,12 @@
 
 import type { RecentReceiptRow } from "@/lib/profile/gmail-receipt-presentation";
 import { receiptAttentionLabel, receiptStatusLabel } from "@/lib/profile/gmail-receipt-presentation";
-import { ChevronDown, ChevronRight, Loader2, Search } from "@/components/icons";
+import { ChevronRight, Loader2, Search } from "@/components/icons";
 import { Input } from "@/components/ui/input";
+import {
+  MorphyCombobox,
+  type MorphyComboboxOption,
+} from "@/lib/morphy-ux/ui/searchable-combobox";
 import {
   DATE_FILTERS,
   TYPE_FILTERS,
@@ -28,9 +32,17 @@ export function ReceiptControls({
   onSelection: (next: ReceiptFilterSelection) => void;
   categoryOptions?: readonly DynamicCategoryFilterOption[];
 }) {
-  const selectClass =
-    "h-11 w-full appearance-none rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] pl-4 pr-9 text-[16px] leading-[22px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] sm:text-[14px]";
+  const filterClass =
+    "h-11 min-h-11 w-full rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3.5 text-[16px] leading-[22px] text-foreground focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] sm:text-[14px]";
   const showCategoryFilter = categoryOptions.length > 0;
+  const categoryComboboxOptions: readonly MorphyComboboxOption[] = [
+    { value: "all", label: "All categories" },
+    ...categoryOptions.map((option) => ({
+      value: option.value,
+      label: `${option.label} (${option.count})`,
+      keywords: option.label,
+    })),
+  ];
   return (
     <div
       className={cn(
@@ -52,38 +64,44 @@ export function ReceiptControls({
           className="h-11 rounded-full pl-11 text-[16px] sm:text-[14px]"
         />
       </div>
-      <label className="relative block">
-        <span className="sr-only">Filter by date</span>
-        <select className={selectClass} value={selection.date} onChange={(event) => onSelection({ ...selection, date: event.target.value as DateFilter })} data-testid="receipt-date-filter">
-          {DATE_FILTERS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
-        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-      </label>
-      <label className="relative block">
-        <span className="sr-only">Filter by type</span>
-        <select className={selectClass} value={selection.type} onChange={(event) => onSelection({ ...selection, type: event.target.value as TypeFilter })} data-testid="receipt-type-filter">
-          {TYPE_FILTERS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        </select>
-        <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-      </label>
+      <MorphyCombobox
+        size="sm"
+        aria-label="Filter by date"
+        searchPlaceholder="Search dates..."
+        data-testid="receipt-date-filter"
+        className={filterClass}
+        value={selection.date}
+        onValueChange={(nextDate) =>
+          onSelection({ ...selection, date: nextDate as DateFilter })
+        }
+        options={DATE_FILTERS}
+      />
+      <MorphyCombobox
+        size="sm"
+        aria-label="Filter by type"
+        searchPlaceholder="Search types..."
+        data-testid="receipt-type-filter"
+        className={filterClass}
+        value={selection.type}
+        onValueChange={(nextType) =>
+          onSelection({ ...selection, type: nextType as TypeFilter })
+        }
+        options={TYPE_FILTERS}
+      />
       {showCategoryFilter ? (
-        <label className="relative col-span-2 block sm:col-span-1">
-          <span className="sr-only">Filter by category</span>
-          <select
-            className={selectClass}
-            value={selection.category ?? "all"}
-            onChange={(event) => onSelection({ ...selection, category: event.target.value })}
-            data-testid="receipt-category-filter"
-          >
-            <option value="all">All categories</option>
-            {categoryOptions.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label} ({option.count})
-              </option>
-            ))}
-          </select>
-          <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-        </label>
+        <MorphyCombobox
+          size="sm"
+          aria-label="Filter by category"
+          searchPlaceholder="Search categories..."
+          data-testid="receipt-category-filter"
+          className={cn(filterClass, "col-span-2 sm:col-span-1")}
+          align="end"
+          value={selection.category ?? "all"}
+          onValueChange={(nextCategory) =>
+            onSelection({ ...selection, category: nextCategory })
+          }
+          options={categoryComboboxOptions}
+        />
       ) : null}
     </div>
   );
