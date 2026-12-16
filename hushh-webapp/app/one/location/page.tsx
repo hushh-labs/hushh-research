@@ -14159,7 +14159,12 @@ export function OneLocationAgentPageContent({
     // Sync canonical server sharing consent when the owner finishes first-run
     // onboarding directly on /one/location so Chat recognizes Location as ready
     // without forcing a duplicate setup handoff.
-    if (auth.userId && vaultOwnerToken && vaultKey) {
+    if (
+      auth.userId &&
+      vaultOwnerToken &&
+      vaultKey &&
+      !shouldSkipReviewerBackgroundWritesForAutomation()
+    ) {
       try {
         await bootstrapCurrentUserLocationRecipientKey({
           userId: auth.userId,
