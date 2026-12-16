@@ -287,7 +287,7 @@ describe("CalendarConnectedWorkspace", () => {
     expect(oldRequest.isEffectCurrent()).toBe(false);
     await act(async () => resolveOld({ ...freeResponse(deviceDate), full_count: 99 }));
     expect(screen.queryByText(/99 available slots/)).toBeNull();
-    expect(screen.getByLabelText("Selected date")).toHaveValue("2026-10-14");
+    expect(screen.getByLabelText("Selected date")).toHaveValue(deviceDate);
     expect(mocks.onChat).not.toHaveBeenCalled();
   });
 
