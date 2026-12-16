@@ -39,7 +39,7 @@ All portable engineering sources belong in **`.agents/`**. Never create `.claude
 | Task | Canonical command or skill |
 | --- | --- |
 | Route an engineering task | `./bin/hushh agents route-task <workflow-id>` |
-| Pre-PR validation and advisory routing | `./bin/hushh agents pre-pr` (route open GitHub security advisories via `dependency-security-hygiene` into deduplicated companion PRs and track breaking upgrades on Project 79) |
+| Pre-PR validation and push security | `./bin/hushh agents pre-pr` and [automatic Dev companion fixes](.agents/skills/dependency-security-hygiene/references/remediation-sop.md#push-time-remediation). Verify alert closure after landing. Track breaking upgrades on Project 79. |
 | Documentation verification | `./bin/hushh docs verify` |
 | Multi-cloud wire conformance (Tier-1.5) | `./bin/hushh protocol floci` |
 | Route pull-request reviews | `./bin/hushh agents review-route --pr <number> --apply` |
