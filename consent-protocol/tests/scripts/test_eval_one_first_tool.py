@@ -865,3 +865,84 @@ def test_offline_roster_does_not_resolve_owner_bound_connector_toolsets(monkeypa
     )
     assert harness.roster_tool_names() == ["local_probe"]
     assert seen == []
+
+
+def test_offline_production_context_compares_assembled_requests_without_scoring(tmp_path):
+    """Exercise a cold CLI so synthetic placement never inherits a warmed test roster."""
+    baseline = tmp_path / harness.LATEST_REPORT_NAME
+    baseline.write_text("keep the original gate")
+    ids = ["calendar.week_summary", "drive.browse_live_files", "email.draft_landlord"]
+    command = [
+        sys.executable,
+        str(CONSENT_PROTOCOL_ROOT / "scripts/eval_one_first_tool.py"),
+        "--production-context",
+        "--report-dir",
+        str(tmp_path),
+    ]
+    for case_id in ids:
+        command.extend(["--case-id", case_id])
+    result = subprocess.run(  # noqa: S603 - repository CLI and fixed synthetic cases
+        command, cwd=CONSENT_PROTOCOL_ROOT, capture_output=True, text=True, timeout=60, check=True
+    )
+    assert baseline.read_text() == "keep the original gate"
+    path = tmp_path / "one_first_tool_production_context.json"
+    assert set(tmp_path.iterdir()) == {baseline, path}
+    report = json.loads(path.read_text())
+    assert report["inference_calls"] == 0 and report["availability_only"]
+    assert not {"gates", "overall", "cases"}.intersection(report)
+    rows = {(row["case_id"], row["profile"]): row for row in report["observations"]}
+    assert len(rows) == len(ids) * 5
+    for case in harness.select_cases(harness.load_cases(), None, ids):
+        assert case.prompt not in path.read_text() + result.stdout + result.stderr
+        absent = rows[case.id, "disconnected"]
+        connected = rows[case.id, "connected_unknown_clock"]
+        local = rows[case.id, "connected_local_clock"]
+        alternate = rows[case.id, "alternative_head"]
+        calendar = rows[case.id, "calendar_only"]
+        assert calendar["changes"]["from_profile"] == "connected_local_clock"
+        assert "open_gmail_email_draft" in calendar["changes"]["removed"]
+        assert "calendar_events" in report["rosters"][calendar["roster"]]
+        assert calendar["clock"] == "local"
+        assert absent["connected"] == [] and connected["clock"] == "unknown"
+        assert local["timezone"] == "America/Los_Angeles" and local["clock"] == "local"
+        assert local["local_date"] == "2026-01-01" and connected["local_date"] is None
+        assert local["changes"] == {
+            "from_profile": "connected_unknown_clock",
+            "added": [],
+            "removed": [],
+            "prefix_changed": False,
+            "tail_changed": True,
+        }
+        assert {
+            "calendar_events",
+            "open_gmail_email_draft",
+            "discover_google_drive_tools",
+            "read_google_drive",
+        } <= set(connected["changes"]["added"])
+        assert "google_search" in alternate["changes"]["removed"]
+        assert alternate["provider"] == "openai" and local["provider"] == "gemini"
+        assert "get_current_time" in report["rosters"][local["roster"]]
+    assert not rows["calendar.week_summary", "disconnected"]["any_expected_available"]
+    assert rows["calendar.week_summary", "connected_local_clock"]["any_expected_available"]
+    # The frozen v1 Hub names are not aliases for Private Pod operations.
+    assert not rows["drive.browse_live_files", "connected_local_clock"]["any_expected_available"]
+
+
+def test_context_audit_refuses_custom_instruction_before_model_or_file_access(tmp_path):
+    with pytest.raises(ValueError, match="instruction or roster overrides"):
+        harness.main(["--production-context", "--instruction-file", str(tmp_path / "absent.txt")])
+
+
+def test_drive_playbook_tracks_each_advertised_read_contract():
+    from hushh_mcp.one_adk.drive_tools import DRIVE_DISCOVERY_TOOL_NAME, DRIVE_READ_TOOL_NAME
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+    from hushh_mcp.one_adk.workspace_mcp_tools import READ_WORKSPACE_TOOL, discover_workspace_tools
+
+    skill = next(item for item in load_one_domain_skills() if item.name == "drive-and-files")
+    for name in (
+        DRIVE_DISCOVERY_TOOL_NAME,
+        DRIVE_READ_TOOL_NAME,
+        discover_workspace_tools.__name__,
+        READ_WORKSPACE_TOOL.name,
+    ):
+        assert f"`{name}`" in skill.instructions
