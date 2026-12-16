@@ -1,7 +1,7 @@
 import { webcrypto } from "node:crypto";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { DirectMessageForwardDialog } from "@/components/direct-messages/direct-message-forward-dialog";
 import { DirectMessagesService, type DirectMessage } from "@/lib/services/direct-messages-service";
 import { DURABLE_RESOURCE_STORE, openSecureResourceDb } from "@/lib/services/secure-resource-cache-service";
@@ -32,7 +32,7 @@ it("seals the pending retry and reuses it after reopening without storing messag
   const message: DirectMessage = { id: "private-source-id", conversationId: "private-thread-id", senderIsViewer: false,
     content: "Private message words", createdAt: "2026-12-16T00:00:00Z", readAt: null };
   const props = { message, ownerId: "owner", vaultKey: "ab".repeat(32), user: { getIdToken: async () => "token" },
-    isCurrent: () => true, onClose: vi.fn(), onBusyChange: vi.fn(), onSent: vi.fn(), onOpenConversation: vi.fn() };
+    isCurrent: () => true, onClose: vi.fn(), onBusyChange: vi.fn(), onSent: vi.fn() };
   vi.mocked(DirectMessagesService.sendMessage).mockRejectedValueOnce(new Error("response lost"))
     .mockResolvedValueOnce({ conversation: { id: "target" }, message: { id: "sent" } } as never);
   const view = render(<DirectMessageForwardDialog {...props} />);
@@ -56,6 +56,6 @@ it("seals the pending retry and reuses it after reopening without storing messag
   render(<DirectMessageForwardDialog {...props} />);
   fireEvent.click(await screen.findByRole("button", { name: "Choose Alex" }));
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
-  await screen.findByText("Sent to Alex.");
+  await waitFor(() => expect(props.onClose).toHaveBeenCalledTimes(1));
   expect(vi.mocked(DirectMessagesService.sendMessage).mock.calls[1][0].clientMessageId).toBe(firstId);
 });
