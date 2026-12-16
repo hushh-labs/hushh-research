@@ -182,7 +182,8 @@ async def test_prepare_advisor_review_brief_is_grounded_and_projects_inline_card
     # Explicit Allow/Deny consent boundaries & 6 tailored advisor questions.
     assert len(brief["brief"]["consent_will_share"]) >= 3
     assert len(brief["brief"]["consent_will_not_share"]) >= 3
-    assert "one review session" in brief["brief"]["access_terms"].lower()
+    assert "7 days" in brief["brief"]["access_terms"].lower()
+    assert "revocable" in brief["brief"]["access_terms"].lower()
     assert len(brief["brief"]["questions_to_confirm"]) == 6
     assert "LLY" in brief["brief"]["questions_to_confirm"][3]
     assert brief["brief"]["call_script"]

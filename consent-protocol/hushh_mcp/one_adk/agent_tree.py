@@ -754,20 +754,11 @@ def heal_unanswered_function_calls(contents: list[Any]) -> int:
                     for resp in remaining_responses
                     if not str(getattr(resp, "id", "") or "") and getattr(resp, "name", None)
                 )
-                ided_resp_name_counts: Counter[str] = Counter(
-                    str(getattr(resp, "name", "") or "")
-                    for resp in remaining_responses
-                    if str(getattr(resp, "id", "") or "") and getattr(resp, "name", None)
-                )
                 missing_calls: list[Any] = []
                 for call in unmatched_by_id:
-                    cid = str(getattr(call, "id", "") or "")
                     cname = str(getattr(call, "name", "") or "")
                     if cname and idless_resp_name_counts[cname] > 0:
                         idless_resp_name_counts[cname] -= 1
-                        continue
-                    if not cid and cname and ided_resp_name_counts[cname] > 0:
-                        ided_resp_name_counts[cname] -= 1
                         continue
                     missing_calls.append(call)
                 if missing_calls:

@@ -2266,7 +2266,7 @@ def build_verified_advisors_surface(
     )
 
 
-_DEFAULT_ADVISOR_ACCESS_TERMS = "Access for one review session only; revocable anytime."
+_DEFAULT_ADVISOR_ACCESS_TERMS = "Read-only access for 7 days, revocable at any time."
 _DEFAULT_ADVISOR_FEE_TERMS = "Advisor fee confirmed in writing before any payment."
 
 
