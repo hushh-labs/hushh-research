@@ -131,6 +131,9 @@ _MODELS: tuple[ModelEntry, ...] = (
         supports_prompt_caching=True,
         aliases=("claude-default", "claude", "claude-sonnet"),
     ),
+    ModelEntry(provider="anthropic", model="claude-sonnet-4-6", supports_prompt_caching=True),
+    ModelEntry(provider="anthropic", model="claude-opus-4-6", supports_prompt_caching=True),
+    ModelEntry(provider="anthropic", model="claude-opus-4-5", supports_prompt_caching=True),
     ModelEntry(provider="anthropic", model="claude-opus-4-1", supports_prompt_caching=True),
     ModelEntry(provider="anthropic", model="claude-haiku-4-5", supports_prompt_caching=True),
     # OpenAI -- native SDK adapter.

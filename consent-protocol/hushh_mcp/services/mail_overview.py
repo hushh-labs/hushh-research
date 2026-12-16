@@ -92,7 +92,11 @@ _QUERY_BYTES = 512
 # content, so a row reports the field as missing instead of showing them.
 # The brief reads a short, recent window: what is current, not an archive.
 BRIEF_WINDOW_DAYS = 21
-# How far back the owner can choose to look, in days, and the longest of them.
+# How far back a newly connected mailbox is read, in days (the same as the private path's
+# `DEFAULT_WINDOW_DAYS`).
+BRIEF_FIRST_WINDOW_DAYS = 7
+# The windows a mailbox can hold, in days: the ones its owner picked while that choice existed. The
+# longest of them is as far back as the reader will go.
 BRIEF_WINDOW_CHOICES = (1, 7, 30, 90)
 BRIEF_WINDOW_MAX_DAYS = max(BRIEF_WINDOW_CHOICES)
 BRIEF_LIST_LIMIT = 30

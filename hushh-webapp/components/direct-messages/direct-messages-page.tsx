@@ -13,6 +13,10 @@ import { useConnectedPeopleSearch } from "@/lib/direct-messages/use-connected-pe
 import { guardMessagePaste, guardMessageTyping, messageLengthLabel, messageLimitFeedback } from "@/lib/direct-messages/message-length";
 import { MessagesDraftService, MessageDraftSessionExpiredError } from "@/lib/services/messages-draft-service";
 import { writeLastMessagesSelection, type LastMessagesSelection } from "@/lib/direct-messages/last-selection";
+import {
+  applyConversationPreferenceUpdate,
+  partitionAndSortInboxConversations,
+} from "@/lib/direct-messages/inbox-organization";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -77,6 +81,7 @@ import {
 import { Button } from "@/lib/morphy-ux/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
+  Archive,
   ArrowBendUpLeft,
   ArrowLeft,
   Info,
@@ -87,6 +92,7 @@ import {
   ChevronDown,
   ChevronUp,
   Pencil,
+  Pin,
   Play,
   RefreshCw,
   Search,
@@ -492,6 +498,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const inboxPageLease = useRef<object | null>(null);
   const inboxCursors = useRef(new Set<string>());
   const [inboxSearch, setInboxSearch] = useState("");
+  const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newChatQuery, setNewChatQuery] = useState("");
   const [newChatPage, setNewChatPage] = useState(1);
@@ -1503,14 +1510,93 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       void loadInboxPage();
     }
   }, [lane, normalizedInboxSearch, nextInboxCursor, loadingInbox, refreshingInbox, loadingInboxPage, inboxPageError, loadInboxPage]);
+  const organizedInbox = useMemo(
+    () =>
+      partitionAndSortInboxConversations(inboxItems, {
+        showArchived: showArchivedChats,
+        searching: Boolean(normalizedInboxSearch),
+      }),
+    [inboxItems, normalizedInboxSearch, showArchivedChats],
+  );
+  const archivedChatCount = organizedInbox.archivedCount;
   const visibleConversations = normalizedInboxSearch
-    ? inboxItems.filter((conversation) =>
+    ? organizedInbox.visible.filter((conversation) =>
         [conversationLabel(conversation), conversationPreview(conversation), conversation.latestMessage && !conversation.latestMessage.deletedForEveryoneAt ? walletMessagePreview(conversation.latestMessage.content) : ""]
           .join(" ")
           .toLocaleLowerCase()
           .includes(normalizedInboxSearch),
       )
-    : inboxItems;
+    : organizedInbox.visible;
+
+  const updateChatPreference = useCallback(
+    async (
+      conversation: DirectMessageConversation,
+      change: { pinned?: boolean; archived?: boolean },
+    ) => {
+      if (!user || !userId || ownerRef.current !== userId) return;
+      const previousPinnedAt = conversation.pinnedAt ?? null;
+      const previousArchivedAt = conversation.archivedAt ?? null;
+      const optimisticNow = new Date().toISOString();
+      const optimisticPatch = {
+        ...(typeof change.pinned === "boolean"
+          ? { pinnedAt: change.pinned ? optimisticNow : null }
+          : {}),
+        ...(typeof change.archived === "boolean"
+          ? { archivedAt: change.archived ? optimisticNow : null }
+          : {}),
+      };
+      setInbox((current) =>
+        current && current.ownerId === userId
+          ? {
+              ...current,
+              items: applyConversationPreferenceUpdate(
+                current.items,
+                conversation.id,
+                optimisticPatch,
+              ),
+            }
+          : current,
+      );
+      try {
+        const idToken = await user.getIdToken();
+        if (ownerRef.current !== userId) return;
+        const saved = await DirectMessagesService.updateConversationPreferences({
+          idToken,
+          conversationId: conversation.id,
+          ...change,
+        });
+        if (ownerRef.current !== userId) return;
+        setInbox((current) =>
+          current && current.ownerId === userId
+            ? {
+                ...current,
+                items: applyConversationPreferenceUpdate(current.items, conversation.id, {
+                  pinnedAt: saved.pinnedAt,
+                  archivedAt: saved.archivedAt,
+                }),
+              }
+            : current,
+        );
+      } catch (error) {
+        if (ownerRef.current !== userId) return;
+        setInbox((current) =>
+          current && current.ownerId === userId
+            ? {
+                ...current,
+                items: applyConversationPreferenceUpdate(current.items, conversation.id, {
+                  pinnedAt: previousPinnedAt,
+                  archivedAt: previousArchivedAt,
+                }),
+              }
+            : current,
+        );
+        morphyToast.error(
+          error instanceof Error ? error.message : "Could not update chat setting.",
+        );
+      }
+    },
+    [user, userId],
+  );
   const chatPeople = new Set(inboxItems.map(chat => chat.peerPersonRef));
   const connectedPeople = connectedSearch.items.filter(person => !person.publicPersonRef || !chatPeople.has(person.publicPersonRef));
   const connectionEmails = new Map(connectedSearch.items.filter(person => person.publicPersonRef && person.email?.trim()).map(person => [person.publicPersonRef!, person.email!.trim()] as const));
@@ -2300,6 +2386,25 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           </div>
           {laneSwitcher}
           <nav className={styles.conversationList} aria-label="Conversation list">
+            {!normalizedInboxSearch && (archivedChatCount > 0 || showArchivedChats) ? (
+              <div className="px-3 pb-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowArchivedChats((value) => !value)}
+                  className="flex w-full items-center justify-between rounded-[12px] px-3 py-2 text-[13px] font-medium text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Archive className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                    <span>{showArchivedChats ? "Back to active chats" : "Archived"}</span>
+                  </span>
+                  {!showArchivedChats ? (
+                    <span className="text-[12px] tabular-nums text-muted-foreground">
+                      {archivedChatCount}
+                    </span>
+                  ) : null}
+                </button>
+              </div>
+            ) : null}
             {loadingInbox && !inboxError && inboxItems.length === 0 ? (
               <p className={styles.loading}>Loading conversations…</p>
             ) : null}
@@ -2341,8 +2446,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   key={conversation.id}
                   label={`${conversationLabel(conversation)}${email ? `, ${email}` : ""}`}
                   active={active}
+                  pinned={Boolean(conversation.pinnedAt)}
+                  archived={Boolean(conversation.archivedAt)}
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
                   onOpen={() => openConversation(conversation)}
+                  onTogglePin={() => void updateChatPreference(conversation, { pinned: !conversation.pinnedAt })}
+                  onToggleArchive={() => void updateChatPreference(conversation, { archived: !conversation.archivedAt })}
                   onDelete={() => {
                     if (!userId) return;
                     const scopes = [JSON.stringify([userId, "conversation", conversation.id]),
@@ -2374,6 +2483,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     <time dateTime={lastMessageAt || undefined}>
                       {formatConversationTime(lastMessageAt)}
                     </time>
+                    {conversation.pinnedAt && !conversation.archivedAt ? (
+                      <Pin
+                        weight="fill"
+                        className="h-3 w-3 text-muted-foreground"
+                        aria-label="Pinned chat"
+                      />
+                    ) : null}
                     {conversation.unreadCount > 0 ? (
                       <span className={styles.unreadCount} aria-label={`${conversation.unreadCount} unread`}>
                         {conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}

@@ -42,6 +42,11 @@ import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { AgentDockPortal, useAgentDockHost } from "@/components/agent/agent-dock";
+import {
+  buildPuppyTurnPromptWithAttachments,
+  dismissVirtualKeyboardOnSubmit,
+  type AgentMediaAttachment,
+} from "@/lib/agent/chat-attachments";
 import { useNativeDockPort } from "./native-dock-port";
 
 const TRUSTED_DEVICES: ProfilePaneLocation = {
@@ -81,23 +86,19 @@ export function HermesChatPanel({
   sharedDock = false,
   composerDisabled = false,
   accessory,
+  referenceAttachments = [],
+  onClearReferenceAttachments,
+  leadingControls,
 }: {
   className?: string;
-  /**
-   * Whether this panel is the surface on screen.
-   *
-   * The workspace keeps Puppy mounted and hidden so a slow local answer is not
-   * destroyed by a glance at One, so `active` is what stops a hidden panel
-   * becoming a permanent poller. It gates TIMERS only: the send path, the
-   * stream callbacks and `turns` keep running while hidden, because an
-   * in-flight turn finishing into a hidden panel and waiting there is the
-   * entire point.
-   */
   active?: boolean;
   /** Presentation only: Puppy retains its own draft and guarded send owner. */
   sharedDock?: boolean;
   composerDisabled?: boolean;
   accessory?: ReactNode;
+  referenceAttachments?: readonly AgentMediaAttachment[];
+  onClearReferenceAttachments?: () => void;
+  leadingControls?: ReactNode;
 }) {
   // Fixed per surface so a reload mid-pairing keeps the stored start.
   const timingScopeId = "local";
@@ -301,9 +302,13 @@ export function HermesChatPanel({
     ]);
   }, [onDevice, setOnDevice]);
 
+  const hasReferences = referenceAttachments.length > 0;
+
   async function send(committedText = draft) {
-    const message = committedText.trim();
-    if (!active || composerDisabled || !connected || !message || turnRef.current) return;
+    const rawMessage = committedText.trim();
+    if (!active || composerDisabled || !connected || (!rawMessage && !hasReferences) || turnRef.current) return;
+    const message = buildPuppyTurnPromptWithAttachments(rawMessage, referenceAttachments);
+    if (!message) return;
     // A secret never reaches a model, on this device or in the cloud. Puppy
     // has no vault-backed Secrets writer, so it keeps the draft and says so;
     // One's composer is where a secret is kept (lib/pkm/secret-span-guard.ts).
@@ -311,7 +316,9 @@ export function HermesChatPanel({
       setError("That message holds a secret, so it stayed on this device and was not sent. Send it to One to keep it in Secrets.");
       return;
     }
+    dismissVirtualKeyboardOnSubmit(editorRef.current);
     setDraft("");
+    if (hasReferences) onClearReferenceAttachments?.();
     setError("");
     cancelledRef.current = false;
     setStopping(false);
@@ -496,7 +503,8 @@ export function HermesChatPanel({
           aria-label="Message Puppy One"
           className="agent-chat-composer-field h-auto min-w-0 flex-1 resize-none overflow-y-auto border-0 bg-transparent text-[16px] text-foreground caret-[color:var(--app-accent)] outline-none placeholder:text-muted-foreground/70 disabled:cursor-not-allowed disabled:opacity-60 break-words [overflow-wrap:anywhere] [word-break:break-word]"
         />
-        <div className="agent-chat-composer-actions flex shrink-0 items-center">
+        <div className="agent-chat-composer-actions flex shrink-0 items-center gap-0.5">
+        {leadingControls}
         {sending ? <ShellActionSurface type="button" data-agent-composer-action="stop"
           onClick={stop} disabled={stopping} aria-label="Stop" title="Stop"
           className="text-[color:var(--app-accent-fg)]">
@@ -506,7 +514,7 @@ export function HermesChatPanel({
           data-agent-composer-action="send"
           className="text-[color:var(--app-accent-fg)] disabled:text-muted-foreground"
           onClick={() => void send()}
-          disabled={!active || composerDisabled || !connected || sending || !draft.trim()}
+          disabled={!active || composerDisabled || !connected || sending || (!draft.trim() && !hasReferences)}
           aria-label="Send to Puppy One"
         >
           <Send className="size-4" />

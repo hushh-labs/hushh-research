@@ -451,11 +451,11 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
     useChatOnboardingSession.getState().patch({ machine: started, durable: null });
     const fetchStream = vi.spyOn(ApiService, "apiFetchStream");
     workspace();
-    fireEvent.click(await screen.findByRole("button", { name: "Choose another name" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Custom name" }));
     const field = await screen.findByRole("textbox", { name: "Name for your private agent" });
     fireEvent.change(field, { target: { value: "Atlas" } });
     fireEvent.click(screen.getByRole("button", { name: "Save name" }));
-    await screen.findByText("You can call me Atlas. What should I help with first?");
+    await screen.findByText("You can call me Atlas. How should I talk with you?");
     expect(fetchStream).not.toHaveBeenCalled();
     expect(PkmWriteCoordinator.saveMergedDomain).toHaveBeenCalledWith(expect.objectContaining({
       confirmation: { confirmedByUser: true, surface: "chat", source: "one_agent_display_name" },
@@ -480,9 +480,9 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
       openNameQuestion();
       const fetchStream = vi.spyOn(ApiService, "apiFetchStream");
       workspace();
-      await screen.findByRole("button", { name: "Choose another name" });
+      await screen.findByRole("button", { name: "Custom name" });
       send("sharuk jr");
-      await screen.findByText("You can call me sharuk jr. What should I help with first?");
+      await screen.findByText("You can call me sharuk jr. How should I talk with you?");
       expect(fetchStream).not.toHaveBeenCalled();
       expect(savedNames()).toHaveLength(1);
       expect(screen.getByRole("textbox", { name: "Message One" })).toHaveValue("");
@@ -495,7 +495,7 @@ describe("full Calendar workspace with real AG-UI stream handling", { timeout: 3
         new ReadableStream<Uint8Array>({ start() {} }), { headers: { "Content-Type": "text/event-stream" } },
       ));
       workspace();
-      await screen.findByRole("button", { name: "Choose another name" });
+      await screen.findByRole("button", { name: "Custom name" });
       send("What can you do?");
       await waitFor(() => expect(fetchStream).toHaveBeenCalledOnce());
       expect(savedNames()).toHaveLength(0);
