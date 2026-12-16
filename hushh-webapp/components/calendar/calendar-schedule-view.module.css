@@ -97,8 +97,8 @@
 .view > svg.dateGlyph { left: 10px; width: 20px; height: 20px; }
 .view > svg:last-child { left: auto; right: 10px; width: 11px; height: 11px; transform: rotate(90deg); }
 .stepper { display: inline-flex; }
-.step, .today { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #fff; }
-.today { padding-inline: .7rem; font-size: .9375rem; }
+.step, .today { display: grid; place-items: center; min-width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #fff; }
+.today { padding-inline: .65rem; font-size: .875rem; }
 .step:hover, .today:hover { background: rgb(255 255 255 / .14); }
 .step:disabled, .today:disabled { opacity: .45; }
 .hero :is(button, select):focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
@@ -143,7 +143,8 @@
 .emptyWeek { margin: 0; padding: 1.2rem; color: var(--s-muted); text-align: center; }
 
 /* From One */
-.brief { margin-top: .85rem; min-width: 0; padding: .7rem 1.05rem .9rem; border: 1px solid var(--s-brief-line); border-inline-start: 3px solid var(--s-link); border-radius: 15px; background: var(--s-brief-surface); color: var(--s-brief-ink); }
+@keyframes briefReveal { from { opacity: 0; transform: translateY(-4px); } }
+.brief { animation: briefReveal 220ms cubic-bezier(.2, .8, .2, 1) both; margin-top: .85rem; min-width: 0; padding: .7rem 1.05rem .9rem; border: 1px solid var(--s-brief-line); border-inline-start: 3px solid var(--s-link); border-radius: 15px; background: var(--s-brief-surface); color: var(--s-brief-ink); }
 .briefHead, .briefMessage { display: flex; align-items: center; justify-content: space-between; gap: .35rem .9rem; }
 .briefHead { flex-wrap: wrap; }
 .briefSign { --foundation-title2-size: 1rem; --foundation-title2-line: 1.3; --foundation-title2-weight: 600; --foundation-title2-tracking: 0; --foundation-title3-size: 1rem; --foundation-title3-line: 1.3; --foundation-title3-weight: 600; --foundation-title3-tracking: 0; --foundation-headline-size: 1rem; --foundation-headline-line: 1.3; --foundation-headline-weight: 600; --foundation-headline-tracking: 0; margin: 0; color: var(--s-link); font-family: var(--font-app-body), Inter, sans-serif; }
@@ -154,7 +155,6 @@
 .topics button[aria-pressed="true"]::before { content: ""; position: absolute; inset: .23rem 0; z-index: -1; border: 1px solid var(--s-brief-line); border-radius: 8px; background: var(--s-brief-active); }
 .briefMessage { margin-top: .15rem; }
 .briefNote { margin: .25rem 0 0; color: var(--s-brief-muted); }
-.briefQuiet { margin: .25rem 0 0; color: var(--s-brief-muted); font-size: .9375rem; }
 .briefMessage > div:first-child { min-width: 0; }
 .briefMessage h3 { --foundation-title2-size: clamp(1.06rem, 1.45vw, 1.22rem); --foundation-title2-line: 1.28; --foundation-title2-weight: 600; --foundation-title2-tracking: -.025em; --foundation-title3-size: clamp(1.06rem, 1.45vw, 1.22rem); --foundation-title3-line: 1.28; --foundation-title3-weight: 600; --foundation-title3-tracking: -.025em; --foundation-headline-size: clamp(1.06rem, 1.45vw, 1.22rem); --foundation-headline-line: 1.28; --foundation-headline-weight: 600; --foundation-headline-tracking: -.025em; margin: 0; color: var(--s-brief-ink); font-family: var(--font-app-body), Inter, sans-serif; overflow-wrap: anywhere; }
 .briefMessage p { margin: .2rem 0 0; color: var(--s-brief-muted); font-size: .9375rem; line-height: 1.33; overflow-wrap: anywhere; }
@@ -249,7 +249,7 @@
 .state p { margin: 0; }
 .skeleton { height: 9.5rem; border-radius: .95rem; background: linear-gradient(90deg, var(--s-line), color-mix(in srgb, var(--s-line) 40%, var(--s-paper)), var(--s-line)); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; opacity: .6; }
 @keyframes shimmer { to { background-position: -200% 0; } }
-@media (prefers-reduced-motion: reduce) { .skeleton { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .skeleton, .brief { animation: none; } }
 
 @media (max-width: 720px) { .hero { min-height: 160px; grid-template-columns: minmax(0, 1fr) 25%; } .heroArt { width: 100%; height: 100px; } }
 @media (max-width: 540px) {

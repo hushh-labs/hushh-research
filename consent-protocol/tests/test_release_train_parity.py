@@ -6,9 +6,12 @@ from __future__ import annotations
 
 import datetime as dt
 import importlib.util
+import json
 import subprocess
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MODULE_PATH = REPO_ROOT / "scripts" / "ops" / "release_train_parity.py"
@@ -289,6 +292,100 @@ def test_live_cloud_closure_verifies_ed25519_verification_keys_and_prod_shared(
     )
     assert broken_report["status"] == "blocked"
     assert any("verification-keys endpoint returned 503" in b for b in broken_report["blockers"])
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        None,
+        "forged_base",
+        "wrong_addition",
+        "changed_node",
+        "changed_payload",
+        "missing_mirror",
+        "split_mirrors",
+        "bad_json",
+        "duplicate_node",
+        "missing_history",
+        "false_zero",
+        "other_drop",
+        "missing_prior_diff",
+        "missing_kind",
+        "removed_node",
+    ],
+)
+def test_train_graph_comparison_requires_complete_proof(tmp_path: Path, fault: str | None) -> None:
+    mod = _load_module()
+    repo = _init_three_lane_repo(tmp_path)
+    paths = [
+        repo / prefix / "contracts/kai/one-capability-graph.v1.json"
+        for prefix in ("", "hushh-webapp", "consent-protocol")
+    ]
+
+    def commit(graph: dict[str, Any], label: str, *parents: str) -> str:
+        if label == "prior" and fault == "missing_prior_diff":
+            graph = {k: v for k, v in graph.items() if k != "semantic_diff"}
+        text = json.dumps(graph, indent=2, sort_keys=True) + "\n"
+        for path in paths:
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_text(text, encoding="utf-8")
+        if label == "train":
+            if fault == "split_mirrors":
+                paths[-1].write_text("{}", encoding="utf-8")
+            if fault == "bad_json":
+                for path in paths:
+                    path.write_text("{", encoding="utf-8")
+            if fault == "other_drop":
+                (repo / "guard.py").write_text("enabled = True\n", encoding="utf-8")
+        if label == "prior" and fault == "missing_mirror":
+            paths[-1].unlink()
+        _git(repo, "add", ".")
+        args = [arg for parent in parents for arg in ("-p", parent)]
+        return _git(repo, "commit-tree", _git(repo, "write-tree"), *args, "-m", label)
+
+    # Use the generator's real envelope, keeping the synthetic node set small.
+    graph = json.loads((REPO_ROOT / paths[0].relative_to(repo)).read_text(encoding="utf-8"))
+    for key in ("actions", "screens", "services", "entities", "render_surfaces", "workflows"):
+        graph[key] = graph[key][:1]
+    graph["model_projections"] = {"demo": {"name": "Demo"}}
+    graph["platform_projections"] = {"demo": {}}
+    graph["workflow_revision_compatibility"]["workflows"] = []
+    graph["semantic_diff"] = dict.fromkeys(
+        ("added", "removed", "changed", "breaking", "compatible", "deprecated", "migrated"), []
+    )
+    graph["semantic_diff"]["from_revision"] = None
+    old, new = "1" * 16, "2" * 16
+    graph["source_revision"] = graph["revision"] = old
+    graph["workflow_revision_compatibility"]["current_graph_revision"] = old
+    prior = commit(graph, "prior", "main")
+    graph["source_revision"] = graph["revision"] = new
+    graph["workflow_revision_compatibility"]["current_graph_revision"] = new
+    graph["actions"].append({**graph["actions"][0], "capability_id": "new"})
+    if fault == "missing_kind":
+        del graph["actions"][-1]["kind"]
+    if fault == "removed_node":
+        graph["actions"].pop(0)
+    if fault == "duplicate_node":
+        graph["actions"].append(graph["actions"][-1])
+    if fault == "changed_node":
+        graph["model_projections"]["demo"]["name"] = "Different"
+    if fault == "false_zero":
+        graph["semantic_diff"]["breaking"] = ["actions:old"]
+    base = commit(graph, "common", "main")
+    dev = commit(graph, "dev", base)
+    merged = _git(repo, "write-tree")
+    if fault == "changed_payload":
+        graph["platform_projections"]["demo"]["extra"] = True
+    graph["semantic_diff"].update(
+        from_revision="3" * 16 if fault == "forged_base" else old,
+        added=["actions:fake" if fault == "wrong_addition" else "actions:new"],
+    )
+    train = commit(graph, "train", prior, base)
+    upstream = commit(graph, "uat", prior, base if fault == "missing_history" else train)
+    head = _git(repo, "commit-tree", merged, "-p", dev, "-p", upstream, "-m", "sync")
+    result = mod.compute_merge_fidelity(repo, dev_ref=head, uat_ref=upstream, main_ref="main")
+    assert result["violation_count"] == int(fault is not None), result
+    assert result["verified_train_graph_comparisons"] == ([head] if fault is None else [])
 
 
 def test_blocks_on_asymmetric_ours_backsync_merge(tmp_path: Path) -> None:

@@ -268,6 +268,7 @@ const EVENT_ALLOWED_KEYS: Record<ObservabilityEventName, readonly string[]> = {
     "retry_bucket",
   ],
   live_activity_consolidation_completed: [...BASE_ALLOWED_KEYS, "outcome", "saved_bucket"],
+  puppy_setup_completed: [...BASE_ALLOWED_KEYS, "result", "duration_bucket"],
   one_location_foreground_retry: [
     ...BASE_ALLOWED_KEYS,
     "operation",

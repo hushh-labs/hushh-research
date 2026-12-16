@@ -45,11 +45,13 @@ from hushh_mcp.one_adk.connector_continuation import (
     STATE_CONNECTOR_CONTINUATION,
     admit_connector_continuation,
 )
+from hushh_mcp.one_adk.conversation_identity import REQUEST_MAIN_CHAT, main_chat_role, recent_chats
 from hushh_mcp.one_adk.conversation_search import (
     ConversationSearchRequest,
     InvalidSearchCursor,
     search_conversations,
 )
+from hushh_mcp.one_adk.encrypted_session_service import ConversationTitleConflict, title_revision
 from hushh_mcp.one_adk.finance_a2ui import (
     STATE_DEV_FINANCE_VISUALS,
     dev_finance_presentation_enabled,
@@ -153,7 +155,7 @@ async def context(request: Request) -> PodChatContext:
     _require_enabled()
     result = PodChatContext(
         request.headers.get("authorization"),
-        needs_key=request.method != "DELETE",
+        needs_key=True,
         browser_runtime=getattr(request.app.state, "browser_task_runtime", None),
     )
     await result.require_access()
@@ -459,12 +461,7 @@ def _trusted_turn_state(
         STATE_PLAID_CLIENT_READY: plaid_client_ready,
         STATE_CHAT_ATTACHMENTS: validate_turn_attachments(forwarded.get("chatAttachments")),
         STATE_CONNECTOR_CONTINUATION: admit_connector_continuation(forwarded),
-        "temp:hussh:is_main_chat": forwarded.get("mainChat") is True,
-        **(
-            {"hussh:thread_title": "One", "hussh:is_main_chat": True}
-            if forwarded.get("mainChat") is True
-            else {}
-        ),
+        REQUEST_MAIN_CHAT: forwarded.get("mainChat") is True,
     }
     return state, options
 
@@ -800,15 +797,18 @@ async def conversations(
     if user_id != owner.owner:
         raise HTTPException(403, detail={"code": "POD_CHAT_OWNER_MISMATCH"})
     response = await owner.sessions.list_sessions(app_name=ONE_APP_NAME, user_id=owner.owner)
-    sessions = sorted(response.sessions, key=lambda item: item.last_update_time, reverse=True)[
-        :limit
-    ]
+    sessions = recent_chats(response.sessions, limit)
+    # Old clients could stamp multiple rows as Main. Keep all readable,
+    # without choosing one by recency or changing any sealed record.
+    conflict = sum(main_chat_role(item) is True for item in response.sessions) > 1
     return {
         "user_id": owner.owner,
         "conversations": [
             {
                 "id": session.id,
                 "title": _session_title(session),
+                "title_revision": title_revision(session),
+                "is_main_chat": None if conflict and role else role,
                 "category": category,
                 "category_source": category_source,
                 "status": "active",
@@ -819,6 +819,7 @@ async def conversations(
                 "last_message_at": session.last_update_time,
             }
             for session in sessions
+            for role in [main_chat_role(session)]
             for category, category_source in [_session_category_projection(session)]
         ],
     }
@@ -859,6 +860,7 @@ async def history(
     )
     await owner.require_access()
     from hushh_mcp.one_adk.browser_activity_history import browser_activity_snapshots
+    from hushh_mcp.one_adk.chat_task import receipt_text
 
     browser_snapshots = await browser_activity_snapshots(owner, session.events)
     result = project_conversation_history(
@@ -871,7 +873,7 @@ async def history(
         consent_ended=consent_ended,
         browser_activity_snapshots=browser_snapshots,
         project_event=lambda event: (
-            _event_text(event),
+            _event_text(event) or receipt_text(event, conversation_id),
             _safe_agent_history_metadata(event, submitted, providers),
         ),
     )
@@ -937,14 +939,29 @@ async def browser_activity(
 
 
 class Rename(BaseModel):
+    undo_title_revision: uuid.UUID | None = None
     title: str | None = Field(default=None, min_length=1, max_length=160)
     category: str | None = Field(default=None, max_length=32)
 
     @model_validator(mode="after")
     def _require_mutation(self) -> Rename:
+        if self.undo_title_revision is not None:
+            if self.model_fields_set != {"undo_title_revision"}:
+                raise ValueError("Undo accepts only the latest title revision.")
+            return self
         if self.title is None and "category" not in self.model_fields_set:
             raise ValueError("Provide title or category.")
         return self
+
+
+async def _require_secondary(owner: PodChatContext, conversation_id: str) -> None:
+    session = await owner.sessions.get_session(
+        app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
+    )
+    if session is None:
+        raise HTTPException(404, detail="Conversation not found.")
+    if session.id != conversation_id or main_chat_role(session) is not False:
+        raise HTTPException(409, detail={"code": "CHAT_IDENTITY_PROTECTED"})
 
 
 @router.patch("/conversations/{conversation_id}")
@@ -954,7 +971,15 @@ async def rename(conversation_id: str, payload: Rename, owner: PodChatContext = 
     update_category = "category" in payload.model_fields_set
     permit = await ADMISSION.acquire_turn(incarnation=pod_incarnation())
     try:
-        if update_category and hasattr(owner.sessions, "update_conversation_metadata"):
+        await _require_secondary(owner, conversation_id)
+        if payload.undo_title_revision is not None:
+            session = await owner.sessions.update_conversation_metadata(
+                app_name=ONE_APP_NAME,
+                user_id=owner.owner,
+                session_id=conversation_id,
+                undo_title_revision=str(payload.undo_title_revision),
+            )
+        elif update_category and hasattr(owner.sessions, "update_conversation_metadata"):
             session = await owner.sessions.update_conversation_metadata(
                 app_name=ONE_APP_NAME,
                 user_id=owner.owner,
@@ -970,14 +995,20 @@ async def rename(conversation_id: str, payload: Rename, owner: PodChatContext = 
                 session_id=conversation_id,
                 title=payload.title or "",
             )
+    except ConversationTitleConflict:
+        raise HTTPException(409, detail={"code": "CHAT_TITLE_CHANGED"}) from None
     finally:
         await permit.release()
     if session is None:
         raise HTTPException(404, detail="Conversation not found.")
     category, category_source = _session_category_projection(session)
+    revision = title_revision(session)
     return {
         "id": session.id,
         "title": _session_title(session),
+        "title_revision": revision,
+        "undoable": payload.title is not None and revision is not None,
+        "is_main_chat": main_chat_role(session),
         "category": category,
         "category_source": category_source,
         "status": "active",
@@ -993,6 +1024,7 @@ async def delete(conversation_id: str, owner: PodChatContext = Depends(context))
 
     permit = await ADMISSION.acquire_turn(incarnation=pod_incarnation())
     try:
+        await _require_secondary(owner, conversation_id)
         deleted = await owner.sessions.delete_owned_session(
             app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
         )

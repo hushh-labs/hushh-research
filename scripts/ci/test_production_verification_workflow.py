@@ -102,16 +102,48 @@ class ProductionVerificationWorkflowTests(unittest.TestCase):
         self.assertIn("https://one.hussh.ai / 3 8 2 200", job)
         self.assertNotIn("--location", job)
 
-    def test_all_existing_security_and_mutating_jobs_are_deploy_only(self):
+    def test_deployment_jobs_are_deploy_only(self):
         for job_id in (
-            "deployment-security", "deploy", "stage-drive-worker",
+            "deploy", "stage-drive-worker",
             "complete-phone-activation", "complete-restoration-activation",
         ):
             with self.subTest(job=job_id):
                 block = _job_block(self.workflow, job_id)
                 self.assertIn("needs.validate-dispatch.outputs.operation == 'deploy'", block)
+                self.assertNotIn("reconcile_fence_", block)
                 self.assertRegex(block, r"(?m)^    needs:.*validate-dispatch")
         self.assertIn("group: deploy-production", self.workflow)
+
+    def test_recovery_requires_main_security_authority_and_production_lock(self):
+        security = _job_block(self.workflow, "deployment-security")
+        operation = "needs.validate-dispatch.outputs.operation == 'reconcile_fence_49081022416'"
+        self.assertIn("needs.validate-dispatch.outputs.operation == 'deploy' || " + operation, security)
+        job = _job_block(self.workflow, "reconcile-fence-49081022416")
+        for required in (
+            operation, "inputs.sha == ''", "needs: [validate-dispatch, deployment-security]",
+            "environment: production", "github.ref == 'refs/heads/main'",
+            'test "$SECURITY_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"', 'test "$SECURITY_SHA" = "$GITHUB_SHA"',
+            "production_emergency.py dispatch", 'test "$MODE" = ordinary',
+            '--actor "$GITHUB_ACTOR"', '--actor "$GITHUB_TRIGGERING_ACTOR"',
+            "Main Post-Merge Smoke Gate", 'require-deploy-sha-on-main.sh "$GITHUB_SHA"',
+            'test "$(git rev-parse origin/main)" = "$GITHUB_SHA"', "--check-mutations",
+        ):
+            self.assertLess(job.index(required), job.index("google-github-actions/auth@"))
+        self.assertEqual(job.count("reconcile_stranded_recovery.py"), 1)
+        self.assertIn("path: ${{ runner.temp }}/deletion-recovery.json", job)
+        for forbidden in ("activate_release.py", "psql --", "gcloud run deploy", "update-traffic"):
+            self.assertNotIn(forbidden, job)
+
+    def test_verification_with_recovery_job_requires_its_proven_skip(self):
+        run = _run(20, "VERIFY CURRENT PRODUCTION — read only")
+        for conclusion in ("skipped", "success", "failure", "cancelled", None):
+            jobs = _verification_jobs()
+            jobs["jobs"].append({"name": "Reconcile Production deletion fence 49081022416",
+                                 "status": "completed", "conclusion": conclusion})
+            jobs["total_count"] += 1
+            with mock.patch.object(maintenance, "api", return_value=jobs):
+                self.assertEqual(maintenance._is_read_only_production_verification(
+                    "hushh-labs/hushh-research", run), conclusion == "skipped")
 
     def test_retention_skips_only_a_proven_nonproducing_verifier_attempt(self):
         verification = _run(20, "VERIFY CURRENT PRODUCTION — read only")

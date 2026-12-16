@@ -33,6 +33,15 @@ _TERMINAL_MANAGERS: dict[tuple[str, str, str], Any] = {}
 
 
 class PodChatContext:
+    async def _propose_task(self, **fields):
+        from hushh_mcp.services.pod_chat_task_journal import Propose
+        from hushh_mcp.services.pod_chat_tasks import ChatTasks
+
+        proposal = Propose(**fields)
+        task = await ChatTasks(self, proposal.conversation_id).propose(proposal)
+        await self.require_access()
+        return {"status": task.state, "task_id": str(task.task_id), "confirmation_required": True}
+
     async def _finish_snapshot(self, _input: Any) -> None:
         await self.require_access()
         # Catch up the in-memory session projection before RUN_FINISHED; the
@@ -315,6 +324,7 @@ class PodChatContext:
                     owner_id=self.owner,
                     sessions=self.sessions,
                     require_access=self.require_access,
+                    propose_task=self._propose_task,
                 )
             ),
             pod_tasks_feed_scope(
@@ -401,7 +411,17 @@ class PodChatContext:
                 include_client_receipt_tools=include_client_receipt_tools,
                 consent_bundle_lookup=PodConsentReadPort(self).lookup,
             )
-        return head, memory, prepare
+
+        async def prepare_chat(turn: Any) -> None:
+            from hushh_mcp.one_adk.conversation_identity import REQUEST_MAIN_CHAT
+
+            # Both transports prepare before their normal get-or-create.
+            # The per-request service applies this only on first creation.
+            if turn.state.pop(REQUEST_MAIN_CHAT, False) is True:
+                self.sessions.request_main_chat(user_id=self.owner, session_id=turn.thread_id)
+            await prepare(turn)
+
+        return head, memory, prepare_chat
 
     def stream_native(
         self, options: PodTurnRequest, turn: AdmittedNativePodTurn

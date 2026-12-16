@@ -146,16 +146,23 @@ chmod 700 "${WORK_DIR}"
 trap 'rm -rf "${WORK_DIR}"' EXIT
 
 # Kubernetes consumes the signed index. Cloud Run records its executable
-# manifest, so pin that exact child before creating any dark resources.
+# manifest, so pin that exact child before deploying production Edge.
 EDGE_IMAGE_REF="$IMAGE_REF"
-if [[ -n "$DARK_EDGE_TAG" ]]; then
-  [[ "$POD_REPO" == "us-central1-docker.pkg.dev/hushh-pda/one-pod-release/consent-protocol-pod" ]] || exit 1
-  gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
+if [[ -n "$DARK_EDGE_TAG" || "$DEPLOY_ENV" == "production" ]]; then
+  if [[ -n "$DARK_EDGE_TAG" ]]; then
+    [[ "$POD_REPO" == "us-central1-docker.pkg.dev/hushh-pda/one-pod-release/consent-protocol-pod" ]] || exit 1
+  fi
+  EDGE_PIN_SHA="${GITHUB_SHA:-live-production}"
+  if [[ "${EXPECTED_TAG:-}" =~ ^prod-([a-f0-9]{40}) ]]; then
+    EDGE_PIN_SHA="${BASH_REMATCH[1]}"
+  fi
+  EDGE_REGISTRY="${IMAGE_REF%%/*}"
+  gcloud auth configure-docker "${EDGE_REGISTRY}" --quiet
   docker buildx imagetools inspect --raw "$IMAGE_REF" > "$WORK_DIR/edge-manifest.json"
   EDGE_IMAGE_REF="$(python3 scripts/ci/resolve-cloud-run-image.py \
     --image-reference "$IMAGE_REF" --manifest-json "$WORK_DIR/edge-manifest.json" \
-    --sha "${EXPECTED_TAG:5:40}" --json-output "$WORK_DIR/edge-pin.json")"
-  [[ "$EDGE_IMAGE_REF" == "$POD_REPO@"* && "${EDGE_IMAGE_REF#*@}" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
+    --sha "${EDGE_PIN_SHA}" --json-output "$WORK_DIR/edge-pin.json")"
+  [[ "$EDGE_IMAGE_REF" == "${IMAGE_REF%@*}@"* && "${EDGE_IMAGE_REF#*@}" =~ ^sha256:[a-f0-9]{64}$ ]] || exit 1
 fi
 
 CA_FILE="${WORK_DIR}/ca.crt"
@@ -690,9 +697,14 @@ fi
 TEMPLATE_MANIFEST="${WORK_DIR}/sandbox-template-and-pool.yaml"
 template_name=hussh-one-sandbox-v1
 pool_name=hussh-one-warm-pool
+# Only the separately validated dark template may enable tasks in production.
+CHAT_TASKS_ENABLED=0
 if [[ -n "${DARK_EDGE_TAG:-}" ]]; then
   template_name="pod-$DARK_EDGE_TAG"
   pool_name="one-$DARK_EDGE_TAG"
+  CHAT_TASKS_ENABLED=1
+elif [[ "$DEPLOY_ENV" == dev || "$DEPLOY_ENV" == uat ]]; then
+  CHAT_TASKS_ENABLED=1
 fi
 # The gateway and the pool must agree before an owner can open a relay.
 PUPPY_RELAY=0
@@ -757,6 +769,8 @@ spec:
           env:
             - name: HUSSH_POD_MODE
               value: "1"
+            - name: ONE_CHAT_TASKS_ENABLED
+              value: "${CHAT_TASKS_ENABLED}"
             - name: HUSSH_PUPPY_SANDBOX_RELAY_ENABLED
               value: "${PUPPY_RELAY}"
             - name: HUSSH_SANDBOX_PROFILE
@@ -944,6 +958,11 @@ if [[ "${DEPLOYED_EDGE_URL}" != "${EXISTING_EDGE_URL}" ]]; then
     --region="${REGION}" \
     --update-env-vars="HUSSH_SANDBOX_EDGE_PUBLIC_URL=${DEPLOYED_EDGE_URL}" \
     --quiet
+fi
+
+if [[ "${DEPLOY_ENV}" == "production" ]]; then
+  echo "Verifying live production ${EDGE_SERVICE} routing invariant..."
+  python3 scripts/deploy/dark_sandbox_route.py --live --image "${EDGE_IMAGE_REF}" >/dev/null
 fi
 
 echo "Verifying ${DEPLOYED_EDGE_URL}/health..."

@@ -69,7 +69,7 @@ export function AdvisorPlanPanel({
   const openStripe = () => run(async () => {
     const result = await AdvisorReviewService.sandboxPayoutLink(context, review.id, "onboarding");
     if (result.mode !== "test") {
-      throw new Error("The Stripe sandbox link could not be verified.");
+      throw new Error("The test billing link could not be verified.");
     }
     const url = documentPayoutLinkUrl(result.url, "onboarding");
     if (context.isCurrent()) window.location.assign(url);
@@ -115,7 +115,7 @@ export function AdvisorPlanPanel({
       <section className={`${styles.card} ${styles.planCard}`} aria-label="Advisor plan">
         <div className={styles.row}>
           <h3 className="ui-text-section-label">Advisor plan</h3>
-          <span className="ui-text-helper-text">Stripe sandbox</span>
+          <span className="ui-text-helper-text">Test billing</span>
         </div>
         {review.plan ? (
           <>

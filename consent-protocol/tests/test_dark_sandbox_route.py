@@ -232,6 +232,9 @@ source scripts/deploy/reconcile-sandbox-cluster.sh
     assert template["spec"]["podTemplate"]["spec"]["containers"][0]["image"].endswith(
         "@" + env["DIGEST"]
     )
+    sandbox = template["spec"]["podTemplate"]["spec"]["containers"][0]
+    assert {v["name"]: v.get("value") for v in sandbox["env"]}["ONE_CHAT_TASKS_ENABLED"] == "1"
+    assert "ONE_CHAT_TASKS_ENABLED" not in edge
     assert edge["HUSSH_HUB_URL"] == STAGE and edge["HUSSH_SANDBOX_EDGE_PUBLIC_URL"] == DARK
 
 
@@ -322,3 +325,125 @@ def test_dark_schema_observation_preserves_live_replay(posture, phase, expected)
         timeout=5,
     )
     assert calls.splitlines() == expected
+
+
+def test_verify_live_enforces_canonical_hub_and_rejects_stage_hub(monkeypatch):
+    route = load_route()
+    rows = [{"percent": 100, "revisionName": LIVE}]
+    docs = {
+        route.API: {"status": {"url": HUB}},
+        route.EDGE: {"status": {"url": EDGE, "traffic": rows}},
+        LIVE: revision(
+            LIVE,
+            HUSSH_HUB_URL=HUB,
+            HUSSH_SANDBOX_POOL="hussh-one-warm-pool",
+            HUSSH_SANDBOX_EDGE_PUBLIC_URL=EDGE,
+        ),
+    }
+    monkeypatch.setattr(route, "describe", lambda kind, name: docs[name])
+    assert route.verify_live(image=IMAGE) == LIVE
+
+    # Negative controls: live gateway pointing to stage--- Hub, wrong pool, wrong URL, or wrong image must fail closed.
+    for key, invalid in (
+        ("HUSSH_HUB_URL", STAGE),
+        ("HUSSH_SANDBOX_POOL", f"one-{TAG}"),
+        ("HUSSH_SANDBOX_EDGE_PUBLIC_URL", DARK),
+    ):
+        env = docs[LIVE]["spec"]["containers"][0]["env"]
+        with monkeypatch.context() as patch:
+            patch.setitem(next(x for x in env if x["name"] == key), "value", invalid)
+            with pytest.raises(SystemExit):
+                route.verify_live(image=IMAGE)
+    with pytest.raises(SystemExit, match="image mismatch"):
+        route.verify_live(image="repo@sha256:" + "b" * 64)
+
+
+def test_live_production_reconcile_resolves_executable_digest_for_edge_and_gate(tmp_path):
+    child = IMAGE.split("@")[1]
+    manifest = json.dumps(
+        {
+            "schemaVersion": 2,
+            "mediaType": "application/vnd.oci.image.index.v1+json",
+            "manifests": [
+                {
+                    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "digest": "sha256:" + "c" * 64,
+                    "platform": {"os": "unknown", "architecture": "unknown"},
+                    "size": 123,
+                },
+                {
+                    "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                    "digest": child,
+                    "platform": {"os": "linux", "architecture": "amd64"},
+                    "size": 456,
+                },
+            ],
+        }
+    )
+    index_digest = "sha256:" + hashlib.sha256(manifest.encode()).hexdigest()
+    repo = "us-central1-docker.pkg.dev/hushh-pda/one-pod-release/consent-protocol-pod"
+    # Extract lines 144-166 (the executable-image pin block) directly from reconcile-sandbox-cluster.sh.
+    script = (SCRIPT / "reconcile-sandbox-cluster.sh").read_text()
+    start = script.index('EDGE_IMAGE_REF="$IMAGE_REF"')
+    end = script.index('CA_FILE="${WORK_DIR}/ca.crt"', start)
+    snippet = script[start:end]
+    runner = f"""
+set -euo pipefail
+WORK_DIR="$OUT"
+DEPLOY_ENV="production"
+DARK_EDGE_TAG=""
+POD_REPO="{repo}"
+EXPECTED_TAG="prod-{"b" * 40}-112233-1"
+IMAGE_REF="{repo}@{index_digest}"
+gcloud() {{ echo "$*" >> "$OUT/cloud"; }}
+docker() {{
+  [[ "$*" == "buildx imagetools inspect --raw $IMAGE_REF" ]] || return 94
+  printf '%s' "$MANIFEST"
+}}
+{snippet}
+printf 'IMAGE_REF=%s\\nEDGE_IMAGE_REF=%s\\n' "$IMAGE_REF" "$EDGE_IMAGE_REF" > "$OUT/resolved"
+"""
+    result = subprocess.run(  # noqa: S603
+        ["/bin/bash", "-euc", runner],
+        cwd=ROOT,
+        env={
+            "OUT": str(tmp_path),
+            "MANIFEST": manifest,
+            "PATH": "/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin",
+        },
+        text=True,
+        capture_output=True,
+        timeout=12,
+    )
+    assert result.returncode == 0, result.stderr
+    resolved = dict(line.split("=", 1) for line in (tmp_path / "resolved").read_text().splitlines())
+    assert resolved["IMAGE_REF"] == f"{repo}@{index_digest}"
+    assert resolved["EDGE_IMAGE_REF"] == f"{repo}@{child}"
+    assert '--live --image "${EDGE_IMAGE_REF}"' in script
+
+
+@pytest.mark.parametrize("environment, expected", [("dev", "1"), ("uat", "1"), ("production", "0")])
+def test_chat_tasks_in_the_ordinary_sandbox_pool(tmp_path, environment, expected):
+    script = (SCRIPT / "reconcile-sandbox-cluster.sh").read_text()
+    render = script[
+        script.index('TEMPLATE_MANIFEST="') : script.index('kctl apply -f "${TEMPLATE_MANIFEST}"')
+    ]
+    subprocess.run(  # noqa: S603 -- render the checked-in manifest without kubectl
+        ["/bin/bash", "-euc", render],
+        env={
+            "WORK_DIR": str(tmp_path),
+            "DEPLOY_ENV": environment,
+            "DARK_EDGE_TAG": "",
+            "ONE_CHAT_TASKS_ENABLED": "1",
+            "IMAGE_REF": IMAGE,
+            "SENTINEL_CLUSTER_IP": "192.0.2.1",
+            "WARM_REPLICAS": "1",
+            "SANDBOX_OAUTH_ENV": "",
+            "UAT_MAIL_SIDECAR": "",
+        },
+        check=True,
+        timeout=5,
+    )
+    template, _ = yaml.safe_load_all((tmp_path / "sandbox-template-and-pool.yaml").read_text())
+    sandbox = template["spec"]["podTemplate"]["spec"]["containers"][0]
+    assert {v["name"]: v.get("value") for v in sandbox["env"]}["ONE_CHAT_TASKS_ENABLED"] == expected

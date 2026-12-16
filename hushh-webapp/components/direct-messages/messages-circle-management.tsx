@@ -112,8 +112,9 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
       return result;
     },
     invite: async (id: string, userIds: string[]) => {
-      await mutate(async () => { await OneLocationService.createNamedCircleMemberInvites({ vaultOwnerToken: scope.token, circleId: id, inviteeUserIds: userIds }); });
-      announce("location_circle_member_added", id);
+      const { added } = await mutate(() => OneLocationService.addNamedCircleMembers({ vaultOwnerToken: scope.token, circleId: id, inviteeUserIds: userIds }));
+      if (added.length) announce("location_circle_member_added", id);
+      return added;
     },
     remove: async (id: string, memberUserId: string) => {
       await mutate(async () => { await OneLocationService.removeNamedCircleMember({ vaultOwnerToken: scope.token, circleId: id, memberUserId }); });
@@ -215,4 +216,3 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
     </DialogContent>
   </Dialog>;
 }
-

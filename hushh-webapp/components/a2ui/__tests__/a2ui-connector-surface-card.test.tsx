@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   privateGoogleAccounts: vi.fn(),
@@ -14,6 +14,8 @@ vi.mock("@/lib/services/private-google-connections", async (importOriginal) => {
 });
 
 import { A2uiConnectorSurfaceCard } from "@/components/a2ui/a2ui-connector-surface-card";
+import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { notifyCalendarConnectionChanged } from "@/lib/calendar/use-calendar-connection-status";
 import {
   applyA2uiMessage,
   ONE_A2UI_CATALOG,
@@ -215,6 +217,155 @@ describe("A2uiConnectorSurfaceCard", () => {
     status: "connected",
     capabilities: { read: true, manage: true },
   };
+
+  const calendar = { ...linked, connectorId: "calendar", capabilities: { read: true, manage: false } };
+
+  describe("verified Calendar completion", () => {
+    const signIn = (ownerId: string) =>
+      publishValidatedAuthSessionPrincipal({ ownerId, firebaseUid: ownerId, accountGeneration: 0 });
+    beforeEach(() => signIn("owner"));
+    afterEach(() => publishValidatedAuthSessionPrincipal(null));
+
+    it("repairs only the owner's failed grant check without sending another turn", async () => {
+      mocks.privateGoogleAccounts.mockResolvedValueOnce([calendar])
+        .mockRejectedValueOnce(new Error("offline")).mockResolvedValue([linked]);
+      const { surface, root } = buildConnectorSurface({ provider: "calendar", status: "permission_required" });
+      const trigger = vi.fn();
+      render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={trigger} />);
+      await screen.findByText("Read only");
+      await act(async () => { notifyPrivateGoogleConnectorChanged("calendar"); });
+      expect(screen.getByText("Check failed")).toBeVisible();
+      await act(async () => {
+        notifyCalendarConnectionChanged("another-owner");
+        notifyCalendarConnectionChanged();
+      });
+      expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(2);
+      await act(async () => { notifyCalendarConnectionChanged("owner"); });
+      expect(screen.getByText("Connected")).toBeVisible();
+      await act(async () => { notifyCalendarConnectionChanged("owner"); });
+      expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(3);
+      expect(trigger).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])("waits for an in-flight read and retries only on failure (success=%s)", async success => {
+      let finish!: () => void;
+      mocks.privateGoogleAccounts.mockReturnValueOnce(new Promise((resolve, reject) => {
+        finish = () => success ? resolve([calendar]) : reject(new Error("offline"));
+      })).mockRejectedValue(new Error("still offline"));
+      const { surface, root } = buildConnectorSurface({ provider: "calendar" });
+      render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
+      await waitFor(() => expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(1));
+      await act(async () => { notifyCalendarConnectionChanged("owner"); });
+      expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(1);
+      await act(async () => { finish(); });
+      expect(mocks.privateGoogleAccounts).toHaveBeenCalledTimes(success ? 1 : 2);
+      expect(screen.getByText(success ? "Read only" : "Check failed")).toBeVisible();
+      expect(screen.queryByText("Connected")).toBeNull();
+    });
+
+    it("discards an old owner's late retry when the principal changes", async () => {
+      let finish!: () => void;
+      mocks.privateGoogleAccounts.mockRejectedValueOnce(new Error("offline"))
+        .mockReturnValueOnce(new Promise(resolve => { finish = () => resolve([linked]); }))
+        .mockResolvedValue([]);
+      const { surface, root } = buildConnectorSurface({ provider: "calendar" });
+      render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
+      await screen.findByText("Check failed");
+      await act(async () => { notifyCalendarConnectionChanged("owner"); });
+      await act(async () => { signIn("other-owner"); });
+      await act(async () => { finish(); });
+      expect(screen.getByText("Not connected")).toBeVisible();
+      expect(screen.queryByText(linked.email)).toBeNull();
+    });
+  });
+
+  it("keeps Calendar read-only until the refreshed grant includes both permissions", async () => {
+    mocks.privateGoogleAccounts.mockResolvedValue([calendar]);
+    const { surface, root } = buildConnectorSurface({
+      provider: "calendar", status: "permission_required",
+      actions: [{ label: "Review access", intent: "connector.open_hub:calendar" }],
+    });
+    const trigger = vi.fn();
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={trigger} />);
+    expect(await screen.findByText("Primary · Reading only")).toBeVisible();
+    await act(async () => { notifyPrivateGoogleConnectorChanged("calendar", "changed"); });
+    expect(screen.getByText("Read only")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Review access" }));
+    expect(trigger).toHaveBeenCalledWith("connector.open_hub:calendar");
+    mocks.privateGoogleAccounts.mockResolvedValue([{ ...calendar, capabilities: { read: true, manage: true } }]);
+    await act(async () => { notifyPrivateGoogleConnectorChanged("calendar", "changed"); });
+    expect(screen.getByText("Primary · Reading & changes")).toBeVisible();
+    expect(screen.queryByText("Read only")).toBeNull();
+    expect(screen.getByText("Connected")).toBeVisible();
+  });
+
+  it("shows the current Calendar grant when reopening an old permission card", async () => {
+    mocks.privateGoogleAccounts.mockResolvedValue([{
+      ...calendar, custody: "hub", credentialId: null, capabilities: { read: true, manage: true },
+    }]);
+    const { surface, root } = buildConnectorSurface({ provider: "calendar", status: "permission_required" });
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
+    expect(await screen.findByText("Connected")).toBeVisible();
+    expect(screen.getByText("Primary · Reading & changes")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Review access" })).toBeVisible();
+  });
+
+  it("never promotes a failed Calendar read on a grant notification", async () => {
+    mocks.privateGoogleAccounts.mockResolvedValue([linked]);
+    const { surface, root } = buildConnectorSurface({ provider: "calendar", status: "unavailable" });
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
+    await screen.findByText("Access unverified");
+    await act(async () => { notifyPrivateGoogleConnectorChanged("calendar", "changed"); });
+    expect(screen.getByText("Access unverified")).toBeVisible();
+    expect(screen.queryByText("Connected")).toBeNull();
+    expect(screen.getByRole("button", { name: "Review access" })).toBeVisible();
+  });
+
+  it.each(["connected", "needs_reauth"])("keeps hosted Calendar %s rows on review only", async status => {
+    mocks.privateGoogleAccounts.mockResolvedValue([{ ...calendar, custody: "hub", credentialId: null, status }]);
+    const { surface, root } = buildConnectorSurface({
+      provider: "calendar", status: status === "connected" ? "connected" : "reconnect_required",
+      actions: [
+        { label: "Reconnect", intent: "connector.reconnect:calendar" },
+        { label: "Add another account", intent: "connector.add_account:calendar" },
+      ],
+    });
+    const trigger = vi.fn();
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={trigger} />);
+    await screen.findByText(calendar.email);
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Review access" }));
+    expect(trigger).toHaveBeenCalledWith("connector.open_hub:calendar");
+  });
+
+  it("offers an account check after a Calendar lookup failure without escalating manage-only access", async () => {
+    mocks.privateGoogleAccounts.mockRejectedValueOnce(new Error("inventory unavailable"))
+      .mockResolvedValue([{ ...calendar, capabilities: { read: false, manage: true } }]);
+    const { surface, root } = buildConnectorSurface({ provider: "calendar", status: "permission_required" });
+    const trigger = vi.fn();
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={trigger} />);
+    expect(await screen.findByText("Check failed")).toBeVisible();
+    expect(screen.queryByText(calendar.email)).toBeNull();
+    expect(screen.getByRole("button", { name: "Review access" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByText("Access unverified")).toBeVisible();
+    await act(async () => { notifyPrivateGoogleConnectorChanged("calendar", "changed"); });
+    expect(screen.getByText(/Read access not granted/)).toBeVisible();
+    expect(screen.queryByText(/^(Connected|Read only)$/)).toBeNull();
+    expect(trigger).not.toHaveBeenCalled();
+  });
+
+  it("does not apply another account's scheduling permission to the primary Calendar", async () => {
+    mocks.privateGoogleAccounts.mockResolvedValue([
+      calendar, { ...linked, accountId: "second", email: "second@example.test", isDefault: false },
+    ]);
+    const { surface, root } = buildConnectorSurface({ provider: "calendar", status: "permission_required" });
+    render(<A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />);
+    await screen.findByText(/Primary · Reading only/);
+    await act(async () => { notifyPrivateGoogleConnectorChanged("calendar", "changed"); });
+    expect(screen.queryByText("2 connected")).toBeNull();
+    expect(screen.getByRole("button", { name: "Review access" })).toBeVisible();
+  });
 
   it.each([false, true])("never implies read access from manage=%s", async (manage) => {
     mocks.privateGoogleAccounts.mockResolvedValue([

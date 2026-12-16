@@ -44,7 +44,7 @@ export function TodoTaskSources({ open: controlledOpen, persistence, selected, c
     {open ? <FocusScope loop trapped asChild><section role="dialog" aria-label="Task sources" data-state="open" className={styles.picker} onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); back(); } }}>
       <header className={styles.pickerHeader}><div><h3>Task sources</h3><p>Choose what contributes to your tasks.</p></div><button type="button" className={styles.close} aria-label="Close task sources" disabled={saving} onClick={() => setVisible(false)}><X aria-hidden /></button></header>
       <div className={styles.pickerBody}>
-        {taskCapabilities().map(source => { const id = source.id as TaskCapability; return <label className={styles.sourceRow} key={id}><span className={styles.sourceName}><ClipboardList aria-hidden />{source.title}</span><span className={styles.switchHit}><Switch aria-label={source.title} checked={selected.includes(id)} disabled={saving || disabled} onCheckedChange={checked => void save(id, checked)} /></span></label>; })}
+        {taskCapabilities().map(source => { const id = source.id as TaskCapability; return <label className={styles.sourceRow} key={id}><span className={styles.sourceName}><ClipboardList aria-hidden />{source.title}</span><span className={styles.switchHit}><Switch aria-label={source.title} checked={selected.includes(id)} disabled={disabled} onCheckedChange={checked => void save(id, checked)} /></span></label>; })}
       </div>
       <footer className={styles.pickerFooter}>{error ? <span role="alert">Could not save. Try again.</span> : <span>{selected.length} sources selected</span>}<button type="button" className={styles.done} disabled={saving} onClick={() => setVisible(false)}>Done</button></footer>
     </section></FocusScope> : null}
@@ -60,7 +60,7 @@ export function TodoTaskSources({ open: controlledOpen, persistence, selected, c
             const status = coverage.find(row => row.capability === id);
             return <label key={id} className="flex min-h-14 items-center justify-between gap-3 py-2">
               <span><span className="block">{source.title}</span><span className="text-xs text-muted-foreground">{!checked ? "Off" : loading ? "Checking…" : !status || status.status === "unavailable" ? "Could not check" : status.status === "not_connected" ? "Not connected" : status.status === "incomplete" ? "Limited coverage" : `${status.count} pending`}</span></span>
-              <input type="checkbox" aria-label={source.title} checked={checked} disabled={saving || disabled} onChange={event => void save(id, event.target.checked)} className="size-5 accent-[var(--app-accent)]" />
+              <Switch size="ios" aria-label={source.title} checked={checked} disabled={disabled} onCheckedChange={next => void save(id, next)} />
             </label>;
           })}
         </div>

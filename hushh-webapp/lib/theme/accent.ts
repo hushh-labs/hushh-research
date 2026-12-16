@@ -14,6 +14,7 @@
  */
 
 import { useSyncExternalStore } from "react";
+import { commitPaletteTransition } from "@/lib/theme/theme-preference";
 
 export type AppAccent = "blue" | "gold";
 
@@ -53,17 +54,25 @@ function applyAccentAttribute(accent: AppAccent): void {
 
 export function writeAccent(value: AppAccent): AppAccent {
   const accent = normalizeAccent(value);
-  try {
-    window.localStorage.setItem(ACCENT_STORAGE_KEY, accent);
-    sessionAccent = null;
-  } catch {
-    // Private mode / storage denied: still apply for this session.
-    sessionAccent = accent;
+  const previous = readAccent();
+  const commit = () => {
+    try {
+      window.localStorage.setItem(ACCENT_STORAGE_KEY, accent);
+      sessionAccent = null;
+    } catch {
+      // Private mode / storage denied: still apply for this session.
+      sessionAccent = accent;
+    }
+    applyAccentAttribute(accent);
+    window.dispatchEvent(
+      new CustomEvent(ACCENT_CHANGED_EVENT, { detail: accent }),
+    );
+  };
+  if (typeof window !== "undefined" && previous !== accent) {
+    commitPaletteTransition(commit, { paletteKey: `accent:${accent}` });
+  } else {
+    commit();
   }
-  applyAccentAttribute(accent);
-  window.dispatchEvent(
-    new CustomEvent(ACCENT_CHANGED_EVENT, { detail: accent }),
-  );
   return accent;
 }
 
