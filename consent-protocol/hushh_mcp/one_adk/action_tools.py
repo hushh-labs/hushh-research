@@ -3594,7 +3594,9 @@ async def _list_outgoing_information_requests_only(
 async def list_my_outgoing_information_requests(tool_context: ToolContext) -> dict[str, Any]:
     """List sent information bundles, Drive file requests and Drive questions.
 
-    Only the information-bundle ``requests`` have opaque cancel handles. Drive
+    Start here when a person identifies a sent request by recipient, topic or
+    date. Read its sentAt and identity before resolving a relative time. A date
+    alone never authorizes cancellation. Only information bundles have cancel handles. Drive
     rows are read from their own requester-scoped projection and remain status
     only; they cannot become targets of ``consent.cancel_request``.
     """
@@ -5090,12 +5092,12 @@ async def run_app_action(
 ) -> dict[str, Any]:
     """Run a governed app action by its exact action id.
 
-    For consent.cancel_request, pass the matching outgoing requestId as
-    request_id. Empty slots return candidates. If the request is ambiguous,
-    ask the person which one they mean before staging app confirmation.
-    Call list_app_actions first unless the person's own words are already a
-    close match to a visible label -- do not decide this by how confident it
-    feels. Pass required inputs in slots (e.g. {"symbol": "NVDA"}). The app
+    For consent.cancel_request, empty slots retrieve candidates. Pass only a
+    uniquely matched outgoing requestId as request_id. Clarify ambiguous targets.
+    For navigation use the exact known route action, such as route.one_location
+    to open Location. Opening a screen never shares location. For private sharing
+    use inline review when offered, otherwise ask for any missing recipient detail.
+    For unknown UI controls discover the action with list_app_actions first. Pass required inputs in slots (e.g. {"symbol": "NVDA"}). The app
     validates guards and confirms sensitive actions; never claim an outcome
     beyond this tool's status.
     """
@@ -6439,10 +6441,9 @@ def journey_for_specialist_request(agent_id: str, request: str) -> dict[str, Any
 async def list_app_actions(query: str, tool_context: ToolContext) -> dict[str, Any]:
     """List generated actions One can reach from the active app context.
 
-    Uses semantic retrieval (embedding + RRF fusion) for natural-language
-    queries so that meaning-based matches surface even when the query shares
-    no words with an action's label or aliases.  An empty query still returns
-    the screen-available actions as a bounded context window.
+    Use for unfamiliar UI controls. Skip discovery for an already known route
+    or a dedicated tool such as an editable email draft, calendar lookup or
+    sent request lookup. An empty query lists available controls.
 
     Execution authority is unchanged. Everything here is still filtered by the
     generated manifest, and ``run_app_action`` still refuses any action the
