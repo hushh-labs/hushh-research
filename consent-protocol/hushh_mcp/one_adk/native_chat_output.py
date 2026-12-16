@@ -1153,14 +1153,22 @@ def _finance_tool_a2ui_surfaces(
             )
         )
 
-    elif tool_name == "run_stock_debate" and status == "ok":
+    elif (
+        tool_name == "run_stock_debate"
+        and status == "ok"
+        and isinstance(payload.get("artifact_version"), int)
+        and str(payload.get("artifact_id") or "").startswith("kai_committee_")
+        and str(payload.get("decision") or "").upper() in {"BUY", "HOLD", "REDUCE"}
+    ):
+        # Promote only real persisted Wave 2 AlphaAgents ADK committee receipts;
+        # legacy synthetic payloads (e.g. kai_decision_*) stay refused.
         ticker = str(payload.get("ticker") or "").strip().upper()
         if ticker:
             as_of = str(payload.get("as_of") or "").strip()[:19]
             surfaces.append(
                 build_stock_decision_surface(
                     ticker=ticker,
-                    decision=str(payload.get("decision") or "HOLD"),
+                    decision=str(payload.get("decision") or "HOLD").upper(),
                     conviction=float(payload.get("conviction") or 0.65),
                     company_name=str(payload.get("company_name") or ticker),
                     price_label=_format_spot_price(payload.get("price")),
@@ -1172,7 +1180,11 @@ def _finance_tool_a2ui_surfaces(
                 )
             )
 
-    elif tool_name in _FINANCE_VERDICT_TOOLS and status == "ok":
+    elif (tool_name in _FINANCE_VERDICT_TOOLS and status == "ok") or (
+        tool_name == "run_stock_debate" and status in {"preview_only", "partial"}
+    ):
+        # A cached screen is a preview. Legacy synthetic decisions are not
+        # receipts from the confirmed Kai workflow.
         ticker = str(payload.get("ticker") or "").strip().upper()
         if ticker:
             raw_quote = payload.get("quote")
@@ -1191,13 +1203,23 @@ def _finance_tool_a2ui_surfaces(
                 quality_badge = f"Tier {tier}"
             elif verdict:
                 quality_badge = verdict.replace("_", " ").title()
+            price_label = _format_spot_price(quote.get("price") or payload.get("price"))
+            if tool_name == "run_stock_debate" and status == "partial":
+                if price_label is None:
+                    price_label = "Unavailable"
+                if quote.get("is_stale"):
+                    quality_badge = "Stale quote"
+                elif quote and not screening:
+                    quality_badge = "Screening unavailable"
+                elif quote:
+                    quality_badge = "Quote details incomplete"
             as_of = str(quote.get("as_of") or payload.get("as_of") or "").strip()[:19]
             surfaces.append(
                 build_stock_preview_surface(
                     ticker=ticker,
                     company_name=str(quote.get("name") or payload.get("company_name") or "")
                     or None,
-                    price_label=_format_spot_price(quote.get("price") or payload.get("price")),
+                    price_label=price_label,
                     change_label=_format_change_pct(
                         quote.get("change_percent_today")
                         if "change_percent_today" in quote

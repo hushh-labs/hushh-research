@@ -538,29 +538,63 @@ def test_morphy_a2ui_mail_brief_surface_exposes_readable_context_and_open_mail_l
 
 
 @pytest.mark.asyncio
-async def test_pod_mail_accounts_inventory_unifies_hub_bridged_calendar_status(
+@pytest.mark.parametrize("connector", ["calendar", "gmail", "drive"])
+async def test_pod_mail_accounts_inventory_keeps_hub_grants_read_only(
     monkeypatch: pytest.MonkeyPatch,
+    connector: str,
 ) -> None:
     from api.routes.one import pod_mail_accounts
+    from hushh_mcp.services.pod_mail_accounts import ACCOUNT_ID
 
     bridged = _cred(
-        "calendar",
-        credential_id="33333333-3333-4333-8333-333333333333",
-        email="bridged@hussh.si",
-        scopes=("https://www.googleapis.com/auth/calendar.readonly",),
+        connector,
+        credential_id=f"hub-{connector}:default:0123456789abcdef",
+        email="bridged@example.test",
+        scopes=(f"https://www.googleapis.com/auth/{connector}.readonly",),
         client_profile=creds.HUB_BRIDGED_PROFILE,
         refresh_token="",
     )
-    monkeypatch.setattr(pod_mail_accounts, "admit_owner_local", AsyncMock(return_value=None))
+    admit = AsyncMock()
+    monkeypatch.setattr(pod_mail_accounts, "admit_owner_local", admit)
+    monkeypatch.setattr(pod_mail_accounts, "pod_key_is_durable", lambda: True)
     monkeypatch.setattr(
         creds,
         "_hub_bridged_credential",
-        lambda cid, **_kw: bridged if cid == "calendar" else None,
+        lambda cid, **_kw: bridged if cid == connector else None,
     )
-    inv = await pod_mail_accounts.account_inventory(consent_token="tok", connector_id="calendar")
-    assert len(inv["accounts"]) == 1
-    assert inv["accounts"][0]["email"] == "bridged@hussh.si"
-    assert inv["accounts"][0]["status"] == creds.STATUS_CONNECTED
+    inv = await pod_mail_accounts.account_inventory(consent_token="tok", connector_id=connector)
+    admit.assert_awaited_once_with(
+        "tok", verifier=None, session=None, scope=pod_mail_accounts.SCOPE_POD_STATUS
+    )
+    (row,) = inv["accounts"]
+    assert ACCOUNT_ID.fullmatch(row["accountId"])
+    assert row["email"] == bridged.account_email
+    assert row["status"] == creds.STATUS_CONNECTED
+    assert row["credentialId"] is None and row["custody"] == "hub"
+    assert bridged.credential_id not in str(inv)
+    if connector == "gmail":
+        assert row["capabilities"]["read"] is True
+        assert row["receiptSyncAvailable"] is False
+
+    # A default local login for the same subject retains its public account ID
+    # and its own disconnect handle, even when the bridge is available.
+    local = _cred(connector, scopes=bridged.granted_scopes)
+    creds.set_active_connector_credentials({connector: local})
+    local_inv = await pod_mail_accounts.account_inventory(
+        consent_token="tok", connector_id=connector
+    )
+    assert local_inv["accounts"] == [
+        {
+            "accountId": row["accountId"],
+            "credentialId": local.credential_id,
+            "email": local.account_email,
+            "provider": "google",
+            "status": creds.STATUS_CONNECTED,
+            "isDefault": True,
+            **({"receiptSyncAvailable": True} if connector == "gmail" else {}),
+            **creds.connector_permissions(local, connector_id=connector),
+        }
+    ]
 
 
 @pytest.mark.asyncio

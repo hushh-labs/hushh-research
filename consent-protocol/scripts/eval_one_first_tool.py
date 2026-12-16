@@ -6,6 +6,7 @@ Usage:
       PYTHONPATH=. python scripts/eval_one_first_tool.py [--families consent,location]
       [--reps 2] [--model gemini-4-hydrogen] [--thinking-level low|medium|high]
       [--instruction-file a.txt --instruction-file b.txt]   (A/B mode)
+      [--production-context]  (offline typed Pod assembly, separate unscored report)
       [--case-id consent.granted_readback --case-id drive.browse_live_files]
       [--min-overall-rate 0.9] [--min-family-rate consent=1.0 --min-family-rate 0.8]
 
@@ -35,6 +36,14 @@ Faithful to the runtime
   adapter applies supported sampling controls; it drops temperature for models
   where temperature is not a supported contract.
 
+Offline production context
+--------------------------
+`--production-context` uses synthetic typed Pod turns and captures declarations
+after production callbacks. It compares connected and disconnected Workspace
+providers, a missing versus known timezone and a second provider head. It makes
+no inference calls, writes no prompts and never replaces the scored v1 report.
+A missing expected declaration describes coverage, not a model selection.
+
 Scoring
 -------
 A rep hits when the observed first tool is in the case's `expected` list, or
@@ -45,7 +54,10 @@ touches the model. An exhausted provider/transport failure stops further
 requests, preserves completed reps, and marks remaining cases unattempted.
 Incomplete measurement rates are null and always fail the gate. First-tool
 selection does not prove tool arguments, recipient identity, confirmation,
-decrypted readback, or an entire multi-turn workflow.
+decrypted readback, or an entire multi-turn workflow. tool_names_by_rep records
+ordered names from the first candidate only, including duplicates. [] means no
+calls, null means a legacy probe supplied only a grade. Failed or unattempted
+reps have no entry, matching got_by_rep. These are proposals, not executions.
 """
 
 from __future__ import annotations
@@ -63,6 +75,7 @@ import warnings
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -76,6 +89,7 @@ from scripts.eval_one_first_tool_context import (  # noqa: E402
     compose_instruction,
     instruction_fingerprints,
     instruction_overrides,
+    production_contexts,
     receipt_declarations,
     surface_declarations,
 )
@@ -104,8 +118,16 @@ CALL_GAP_SECONDS = 2.0
 TRANSIENT_RETRY_ATTEMPTS = 2
 _LABEL_SAFE = re.compile(r"[^A-Za-z0-9_.-]+")
 
-# (instruction, prompt, screen) -> first tool name, "run_app_action:<id>", or None.
+
+@dataclass(frozen=True)
+class _FirstResponse:
+    grade: str | None
+    names: tuple[str, ...]
+
+
+# Legacy probes supply a grade only.
 FirstToolFn = Callable[[str, str, str | None], str | None]
+_Probe = Callable[[str, str, str | None], _FirstResponse | str | None]
 
 
 @dataclass
@@ -118,6 +140,7 @@ class CaseResult:
     latency_ms_by_rep: list[float] = field(default_factory=list)
     status: str = "completed"
     infrastructure_failure: dict[str, Any] | None = None
+    tool_names_by_rep: list[tuple[str, ...] | None] = field(default_factory=list)
 
     @property
     def hit(self) -> bool:
@@ -134,6 +157,9 @@ class CaseResult:
             "prompt": self.prompt,
             "expected": list(self.expected),
             "got_by_rep": list(self.got_by_rep),
+            "tool_names_by_rep": [
+                list(names) if names is not None else None for names in self.tool_names_by_rep
+            ],
             "latency_ms_by_rep": [round(value, 1) for value in self.latency_ms_by_rep],
             "hit": self.hit if self.status == "completed" else None,
             "status": self.status,
@@ -316,9 +342,21 @@ def _prompt_with_screen(case: Case) -> str:
     return f"[App route context] Current screen: {case.screen}\n\n{case.prompt}"
 
 
+@cache
+def _legacy_grade_labels() -> set[str]:
+    # Older probes (including Azure replay) provide a single graded label.
+    names = set(roster_tool_names())
+    return (
+        names
+        | {f"{RUN_APP_ACTION}:{item}" for item in gateway_action_ids()}
+        | {f"{name}:args_incomplete" for name in names}
+        | {"invalid_tool_call", f"{RUN_APP_ACTION}:?"}
+    )
+
+
 def score_cases(
     cases: Sequence[Case],
-    first_tool: FirstToolFn,
+    first_tool: _Probe,
     instruction: str,
     *,
     reps: int = DEFAULT_REPS,
@@ -344,7 +382,17 @@ def score_cases(
         for _ in range(reps):
             started = time.perf_counter()
             try:
-                got = first_tool(instructions[case.id], _prompt_with_screen(case), case.screen)
+                observed = first_tool(instructions[case.id], _prompt_with_screen(case), case.screen)
+                if isinstance(observed, _FirstResponse):
+                    got = observed.grade
+                else:
+                    got = observed
+                    if (
+                        got is not None
+                        and got not in case.expected
+                        and got not in _legacy_grade_labels()
+                    ):
+                        got = "unknown_tool"
             except Exception as exc:
                 # Never retain provider messages: they may contain credentials,
                 # request contents or project identifiers. Preserve only bounded
@@ -360,6 +408,9 @@ def score_cases(
                 stopped = True
                 break
             result.got_by_rep.append(got)
+            result.tool_names_by_rep.append(
+                observed.names if isinstance(observed, _FirstResponse) else None
+            )
             result.latency_ms_by_rep.append((time.perf_counter() - started) * 1000.0)
             if call_gap_seconds:
                 # Harness pacing is not model latency. Provider retries and
@@ -479,12 +530,33 @@ def first_tool_from_response(response: Any) -> str | None:
     raise RuntimeError("model_response_missing_answer")
 
 
+def _first_response(response: Any, roster: set[str], actions: set[str]) -> _FirstResponse:
+    # Reuse v1 validation and grading. Never persist provider-supplied labels
+    # outside the declared roster or the gateway's fixed action vocabulary.
+    grade = first_tool_from_response(response)
+    names = []
+    for part in response.candidates[0].content.parts:
+        call = getattr(part, "function_call", None)
+        if not call or getattr(part, "thought", False):
+            continue
+        name = getattr(call, "name", None)
+        names.append(name if isinstance(name, str) and name in roster else "unknown_tool")
+    if grade is not None and grade not in roster:
+        if grade.startswith(f"{RUN_APP_ACTION}:"):
+            if grade.partition(":")[2] not in actions:
+                grade = f"{RUN_APP_ACTION}:?"
+        else:
+            grade = "unknown_tool"
+    return _FirstResponse(grade, tuple(names))
+
+
 def make_live_first_tool(
     *,
     model: str,
     thinking_level: str | None = None,
     call_gap_seconds: float = CALL_GAP_SECONDS,
-) -> FirstToolFn:
+    include_evidence: bool = False,
+) -> _Probe:
     """Build the Vertex-backed first-tool probe. Only called on a real run."""
     from google.genai import types
 
@@ -504,7 +576,10 @@ def make_live_first_tool(
     declarations = build_roster_declarations()
     thinking_config = thinking_config_for(model, thinking_level, types)
 
-    def _call(instruction: str, prompt: str, _screen: str | None) -> str | None:
+    roster = {item.name for item in declarations}
+    actions = gateway_action_ids() if include_evidence else set()
+
+    def _call(instruction: str, prompt: str, _screen: str | None) -> _FirstResponse | str | None:
         tool = types.Tool(function_declarations=surface_declarations(declarations, instruction))
         config = build_generate_content_config(
             types,
@@ -529,6 +604,8 @@ def make_live_first_tool(
                 raise
         else:
             raise RuntimeError(str(last_error) or "model_response_missing")
+        if include_evidence:
+            return _first_response(response, roster, actions)
         return first_tool_from_response(response)
 
     return _call
@@ -695,7 +772,7 @@ def run_eval(
     family_rate_overrides: dict[str, float] | None = None,
     cases_path: Path = DEFAULT_CASES_PATH,
     report_dir: Path = DEFAULT_REPORT_DIR,
-    first_tool: FirstToolFn | None = None,
+    first_tool: _Probe | None = None,
     quiet: bool = False,
 ) -> int:
     """Run the harness; returns the process exit code (1 on any gate breach).
@@ -713,7 +790,9 @@ def run_eval(
         overrides=family_rate_overrides,
     )
     roster_tools = roster_tool_names()
-    probe = first_tool or make_live_first_tool(model=model, thinking_level=thinking_level)
+    probe = first_tool or make_live_first_tool(
+        model=model, thinking_level=thinking_level, include_evidence=True
+    )
     exit_code = 0
     stopped = False
     stop_reason: dict[str, Any] | None = None
@@ -767,6 +846,55 @@ def run_eval(
     return exit_code
 
 
+def _context_audit(args: argparse.Namespace) -> int:
+    import asyncio
+    import socket
+    from unittest.mock import patch
+
+    cases = select_cases(
+        load_cases(args.cases),
+        args.families.split(",") if args.families else None,
+        args.case_id or None,
+    )
+    if not cases or args.instruction_file or args.list_tools:
+        raise ValueError("Choose production fixture cases without instruction or roster overrides")
+    # Import Pod modules only in this synthetic, single-process CLI context.
+    with (
+        patch.dict(
+            os.environ,
+            {
+                "TESTING": "1",
+                "PYTHON_DOTENV_DISABLED": "1",
+                "APP_SIGNING_KEY": "x" * 32,
+                "VAULT_DATA_KEY": "0" * 64,
+                "HUSSH_POD_MODE": "1",
+                "HUSSH_SANDBOX_PROFILE": "virgin_pool_v1",
+                "HUSSH_ID": "synthetic",
+                "HUSSH_LEASE_ID": "synthetic",
+                "HUSHH_DEPLOY_ENV": "dev",
+                "OTEL_SDK_DISABLED": "true",
+            },
+            clear=True,
+        ),
+        patch.object(
+            socket.socket, "connect", side_effect=AssertionError("offline context cannot connect")
+        ),
+        patch.object(
+            socket,
+            "getaddrinfo",
+            side_effect=AssertionError("offline context cannot resolve hosts"),
+        ),
+    ):
+        report = asyncio.run(production_contexts(cases, model_name=args.model))
+    args.report_dir.mkdir(parents=True, exist_ok=True)
+    path = args.report_dir / "one_first_tool_production_context.json"
+    path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(
+        f"Offline context report: {len(report['observations'])} observations, no inference or score. {path}"
+    )
+    return 0
+
+
 def _parse_family_rate(raw: str) -> tuple[str | None, float]:
     """`family=rate` pins one family; a bare float resets the non-strict default."""
     if "=" in raw:
@@ -789,6 +917,11 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="append",
         default=[],
         help="Evaluate only this fixture case ID; repeat to bound live calls.",
+    )
+    parser.add_argument(
+        "--production-context",
+        action="store_true",
+        help="Offline native Pod context and tool admission comparison. Does not run the live gate.",
     )
     parser.add_argument("--reps", type=int, default=DEFAULT_REPS)
     parser.add_argument("--model", default=DEFAULT_MODEL)
@@ -826,6 +959,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     # process-wide filter list that the test suite relies on.
     warnings.filterwarnings("ignore")
     args = parse_args(argv)
+    if args.production_context:
+        return _context_audit(args)
     if args.list_tools:
         for name in roster_tool_names():
             print(name)

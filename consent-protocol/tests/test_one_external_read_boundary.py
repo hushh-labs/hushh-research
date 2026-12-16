@@ -1569,7 +1569,7 @@ def test_calendar_invitation_continuation_admits_only_exact_client_review_tool()
 
 def test_scheduling_contacts_admits_one_exact_openings_read_after_the_lookup():
     from hushh_mcp.agents.calendar.tools import calendar_free_slots, propose_calendar_event
-    from hushh_mcp.pod_connectors.contacts_tool import (
+    from hushh_mcp.one_adk.contacts_tool import (
         STATE_CONTACT_CALENDAR_READ,
         search_my_contacts,
     )

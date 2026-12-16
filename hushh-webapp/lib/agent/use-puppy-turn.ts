@@ -121,6 +121,7 @@ function streamCallbacks(input: {
   painter: ReturnType<typeof createPainter>;
   enterStage: (stage: PuppyTurnStage) => void;
   onDispatched: () => void;
+  onFirstToken?: () => void;
 }) {
   const { signal, painter, enterStage } = input;
   let thinkingStartedAt = 0;
@@ -148,6 +149,7 @@ function streamCallbacks(input: {
         if (thinkingStartedAt) painter.live.thoughtMs = Date.now() - thinkingStartedAt;
         enterStage("answering");
         window.performance.mark("puppy.turn.first-token");
+        input.onFirstToken?.();
       }
       painter.live.text += text;
       painter.schedule();
@@ -186,6 +188,7 @@ type TurnRun = {
   progress: { phase: PuppyTurnPhase };
   /** The request reached the Mac: swap the preparation deadline for the inference one. */
   onDispatched: () => void;
+  onFirstToken?: () => void;
 };
 
 /** Confirm the target, stream the answer, and name the model only when the response reports it. */
@@ -209,6 +212,7 @@ async function runPuppyTurn(run: TurnRun): Promise<PuppyConversation | undefined
     ...streamCallbacks({
       signal: controller.signal, painter, enterStage: run.enterStage,
       onDispatched: () => { run.progress.phase = "dispatched"; run.onDispatched(); },
+      onFirstToken: run.onFirstToken,
     }),
   });
   painter.flush();
@@ -253,11 +257,14 @@ export function usePuppyTurn({
   chatModel,
   machine,
   saved,
+  onFirstToken,
 }: {
   saved?: SavedPuppyTurn;
   conversationId: string;
   chatModel: PuppyChatModel;
   machine: string;
+  /** Fires once per turn, on the first answer token, before any paint. */
+  onFirstToken?: () => void;
 }) {
   const { userId } = useAuth();
   const { vaultOwnerToken } = useVault();
@@ -295,7 +302,7 @@ export function usePuppyTurn({
       if (!userId || !vaultOwnerToken) throw new Error("PRIVATE_AGENT_UNLOCK_REQUIRED");
       const row = await runPuppyTurn({
         saved, controller, ids, message, history: saved ? [] : puppyModelHistory(prior), conversationId, chatModel,
-        vaultOwnerToken, painter, enterStage, update, progress,
+        vaultOwnerToken, painter, enterStage, update, progress, onFirstToken,
         onDispatched: () => {
           window.clearTimeout(deadline);
           deadline = window.setTimeout(abortAtDeadline, PUPPY_INFERENCE_DEADLINE_MS);
@@ -318,7 +325,7 @@ export function usePuppyTurn({
       if (requestRef.current === controller) requestRef.current = null;
       setBusy(false);
     }
-  }, [chatModel, conversationId, enterStage, machine, saved, update, userId, vaultOwnerToken]);
+  }, [chatModel, conversationId, enterStage, machine, onFirstToken, saved, update, userId, vaultOwnerToken]);
 
   const stop = useCallback(() => {
     if (!requestRef.current || requestRef.current.signal.aborted) return;

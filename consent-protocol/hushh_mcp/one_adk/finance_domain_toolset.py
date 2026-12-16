@@ -2,7 +2,7 @@
 
 Collapses Finance market quotes, cached stock verdicts, in-pod portfolio &
 Plaid/NWS mirrors, Portfolio Optimizer (with 1-tap losing-holding-to-Advisor
-brief), Stock Committee debate, verified Advisor search + Form ADV Part 2A
+brief), stock research previews, verified Advisor search + Form ADV Part 2A
 brochure fees, statement artifact import (with ADK ``ToolConfirmation``),
 inline Wallet directives (zero PAN/CVV in LLM), and Earnings summary into
 one flat ADK ``BaseToolset`` mounted on Root One behind
@@ -718,7 +718,7 @@ async def run_stock_debate(
     ticker: str,
     depth: Literal["quick", "standard", "deep"] = "standard",
 ) -> dict[str, Any]:
-    """Run the real 3-specialist AlphaAgents (arXiv:2508.11152) ADK stock committee on `gemini-4-hydrogen`.
+    """Run the real 3-specialist AlphaAgents (arXiv:2508.11152) ADK stock committee on `gemini-4-hydrogen`
 
     Assembles a shared cached ticker dossier, runs the native ADK 2.15
     Sequential/Parallel/Loop committee graph (Fundamental, Sentiment, Valuation
@@ -726,6 +726,7 @@ async def run_stock_debate(
     consensus), persists the full transcript into ``PodEncryptedArtifactService``,
     and returns a structured ``DecisionCard`` + real persisted ``artifact_id``
     that auto-projects a ``FinanceStockDecision`` A2UI surface inline in chat.
+    Refuses to fabricate a decision or confidence when grounded evidence is absent.
     """
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
@@ -756,17 +757,26 @@ async def run_stock_debate(
         fetch_shared_sec_facts(symbol),
         fetch_shared_news(symbol),
     )
-    raw_quote = verdict_bundle.get("quote") if isinstance(verdict_bundle, dict) else None
-    screening = verdict_bundle.get("screening") if isinstance(verdict_bundle, dict) else None
+    bundle_matches_symbol = (
+        isinstance(verdict_bundle, dict)
+        and verdict_bundle.get("status") == "ok"
+        and str(verdict_bundle.get("ticker") or symbol).strip().upper() == symbol
+    )
+    raw_quote = verdict_bundle.get("quote") if bundle_matches_symbol else None
+    if isinstance(raw_quote, dict):
+        raw_price = raw_quote.get("price")
+        if isinstance(raw_price, bool) or _safe_float(raw_price) is None:
+            raw_quote = None
+    screening = verdict_bundle.get("screening") if bundle_matches_symbol else None
     sec_facts = (
         shared_sec
         if isinstance(shared_sec, dict) and shared_sec
-        else (verdict_bundle.get("sec_facts") if isinstance(verdict_bundle, dict) else None)
+        else (verdict_bundle.get("sec_facts") if bundle_matches_symbol else None)
     )
     news_items = (
         shared_news
         if isinstance(shared_news, list) and shared_news
-        else (verdict_bundle.get("news") if isinstance(verdict_bundle, dict) else None)
+        else (verdict_bundle.get("news") if bundle_matches_symbol else None)
     )
     seed_peers = (
         list(screening.get("sector_peers") or [])

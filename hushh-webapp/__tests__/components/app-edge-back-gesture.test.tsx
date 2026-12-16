@@ -47,6 +47,7 @@ describe("AppEdgeBackGesture", () => {
 
   afterEach(() => {
     document.documentElement.removeAttribute("data-app-edge-back-active");
+    document.documentElement.style.removeProperty("--app-edge-back-offset");
   });
 
   it("enables when a local layer mounts and sends the gesture through the real hierarchy", async () => {
@@ -101,7 +102,10 @@ describe("AppEdgeBackGesture", () => {
     document.dispatchEvent(move);
     expect(cancellation).not.toHaveBeenCalled();
     expect(move.defaultPrevented).toBe(false);
-    expect(document.documentElement.dataset.appEdgeBackActive).toBe("true");
+    const indicator = view.getByTestId("app-edge-back-indicator");
+    expect(indicator.dataset.appEdgeBackActive).toBe("true");
+    expect(document.documentElement.hasAttribute("data-app-edge-back-active")).toBe(false);
+    expect(document.documentElement.style.getPropertyValue("--app-edge-back-offset")).toBe("");
 
     fireEvent.touchEnd(document, {
       changedTouches: [touch(1, 96, 306)],
@@ -113,7 +117,7 @@ describe("AppEdgeBackGesture", () => {
   });
 
   it("ignores a touch that starts outside the 28px edge lane", () => {
-    render(<AppEdgeBackGesture />);
+    const view = render(<AppEdgeBackGesture />);
 
     fireEvent.touchStart(document, {
       touches: [touch(2, 120, 300)],
@@ -129,7 +133,8 @@ describe("AppEdgeBackGesture", () => {
     });
 
     expect(backAction.navigate).not.toHaveBeenCalled();
-    expect(document.documentElement.dataset.appEdgeBackActive).not.toBe("true");
+    expect(view.getByTestId("app-edge-back-indicator").dataset.appEdgeBackActive).not.toBe("true");
+    expect(document.documentElement.hasAttribute("data-app-edge-back-active")).toBe(false);
   });
 
   it("yields to a vertical drag that begins in the edge lane", () => {

@@ -20,6 +20,7 @@ import {
   FileText,
   FileUp,
   FolderLock,
+  MessageCircle,
   Image as ImageIcon,
   Loader2,
   Plus,
@@ -134,6 +135,7 @@ export function AgentAttachmentLeadingControls({
   nativeAttachRequest,
   hideTrigger = false,
   popoverAlign = "end",
+  onOpenChatTasks,
   onSelectLocalFiles,
   onSelectOneFile,
   onRequireVault,
@@ -148,6 +150,7 @@ export function AgentAttachmentLeadingControls({
   nativeAttachRequest?: NativeAttachRequest | null;
   hideTrigger?: boolean;
   popoverAlign?: "start" | "center" | "end";
+  onOpenChatTasks?: () => void;
   onSelectLocalFiles: (files: File[], source: ChatAttachmentSource) => void;
   onSelectOneFile: (attachment: AgentMediaAttachment) => void;
   onRequireVault?: () => void;
@@ -942,6 +945,18 @@ export function AgentAttachmentLeadingControls({
         hasSubmenu
         onClick={() => void openPersonalWikiBrowser()}
       />
+      {onOpenChatTasks && <AttachSourceRow
+        testId="open-chat-tasks"
+        icon={<MessageCircle className="size-[18px]" aria-hidden="true" />}
+        title="Chat tasks"
+        subtitle="Ask another chat for help or check its progress"
+        disabled={Boolean(disabled)}
+        hasSubmenu
+        onClick={() => {
+          handleMenuOpenChange(false);
+          onOpenChatTasks();
+        }}
+      />}
     </div>
   );
 
@@ -1051,7 +1066,7 @@ function AttachSourceRow({
       disabled={disabled}
       onClick={onClick}
       className={cn(
-        "relative flex w-full items-center gap-3 overflow-hidden px-3 py-2.5 text-left transition-colors",
+        "relative flex w-full items-center gap-3 overflow-hidden rounded-[12px] px-3 py-2.5 text-left transition-colors duration-[120ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
         "hover:bg-foreground/[0.045] active:enabled:duration-0 active:enabled:bg-foreground/[0.075]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent)]/50",
         "disabled:cursor-not-allowed disabled:opacity-45",

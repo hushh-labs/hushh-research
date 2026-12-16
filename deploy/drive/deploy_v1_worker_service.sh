@@ -76,20 +76,14 @@ if ! gcloud iam service-accounts describe "${SCHEDULER_ID}" --project="${PROJECT
   exit 1
 fi
 
-service_exists="$(gcloud run services list --project="${PROJECT_ID}" --region="${REGION}" --format=json \
-  | python3 -c 'import json,sys; rows=json.load(sys.stdin); print("true" if any((row.get("metadata") or {}).get("name")=="consent-protocol-drive-v1-worker" for row in rows) else "false")')"
-previous_revision=""
-traffic_flags=()
-if [[ "${service_exists}" == true ]]; then
-  previous_revision="$(gcloud run services describe "${SERVICE}" \
-    --project="${PROJECT_ID}" --region="${REGION}" --format=json \
-    | python3 -c 'import json,sys; d=json.load(sys.stdin); rows=[r for r in ((d.get("status") or {}).get("traffic") or []) if r.get("percent",0)>0]; print(rows[0].get("revisionName","") if len(rows)==1 and rows[0].get("percent")==100 else "")')"
-  if [[ ! "${previous_revision}" =~ ^consent-protocol-drive-v1-worker-[a-z0-9-]+$ ]]; then
-    echo "Existing V1 worker has ambiguous serving traffic" >&2
-    exit 1
-  fi
-  traffic_flags=(--no-traffic)
+previous_revision="$(gcloud run services describe "${SERVICE}" \
+  --project="${PROJECT_ID}" --region="${REGION}" --format=json \
+  | python3 -c 'import json,sys; d=json.load(sys.stdin); rows=[r for r in ((d.get("status") or {}).get("traffic") or []) if r.get("percent",0)>0]; print(rows[0].get("revisionName","") if len(rows)==1 and rows[0].get("percent")==100 else "")')"
+if [[ ! "${previous_revision}" =~ ^consent-protocol-drive-v1-worker-[a-z0-9-]+$ ]]; then
+  echo "Existing V1 worker has ambiguous serving traffic" >&2
+  exit 1
 fi
+traffic_flags=(--no-traffic)
 printf '%s\n' "${previous_revision}" > "${PREVIOUS_REVISION_PATH}"
 
 # Failure after the snapshot always restores/quarantines only this V1 lane.
@@ -113,10 +107,6 @@ trap 'exit 143' TERM
 # A paused release requires an existing, reviewed paused lane. Attest it before
 # any deployment and preserve it through promotion; never create or resume work.
 if [[ "${DRIVE_WORK_DRAIN_ENABLED}" == false ]]; then
-  if [[ "${service_exists}" != true ]]; then
-    echo "A paused V1 release requires an existing worker" >&2
-    exit 1
-  fi
   python3 deploy/drive/v1_scheduler_state.py capture-paused --snapshot "${SNAPSHOT_PATH}"
   python3 deploy/drive/v1_scheduler_state.py verify-paused --snapshot "${SNAPSHOT_PATH}"
   snapshot_captured=true

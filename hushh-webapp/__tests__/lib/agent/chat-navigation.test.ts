@@ -33,6 +33,11 @@ describe("reviewed chat navigation", () => {
     const event = parseNativeClientDirectiveToToolEvent({ id: "r", kind: "action", payload }, "old");
     expect(chatRenameReceipt(event!.slots)).toEqual({ id: "conv_123", title: "Taxes" });
     expect(chatRenameReceipt(target)).toBeNull();
+    const revision = crypto.randomUUID();
+    const receipt = {...payload, titleRevision:revision, undoable:true};
+    expect(chatRenameReceipt(receipt)).toEqual({id:"conv_123",title:"Taxes",revision});
+    expect(chatRenameReceipt({...receipt,titleRevision:"Taxes"})).not.toHaveProperty("revision");
+    expect(chatRenameReceipt({...receipt,undoable:false})).not.toHaveProperty("revision");
     expect(nativeActionReview(payload.actionId, payload)).toBeNull();
   });
 

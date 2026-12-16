@@ -1,6 +1,7 @@
 """Isolated Calendar link contracts. No live grants or provider traffic."""
 
 import asyncio
+import json
 import os
 import re
 from datetime import UTC, datetime, timedelta
@@ -8,13 +9,16 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
 from fastapi import FastAPI
+from google.adk.tools import FunctionTool
 from pydantic import ValidationError
+from sqlalchemy.engine import make_url
 
 from api.routes.one import calendar_booking_links as routes
 from hushh_mcp.agents.calendar import booking_tools as tools
@@ -29,6 +33,7 @@ from hushh_mcp.services.calendar_booking_links import BookingLinks, OwnerRequest
 from hushh_mcp.services.calendar_booking_store import BookingStore
 from hushh_mcp.services.google_calendar_booking import event_payload
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
+from tests.helpers.isolated_postgres import is_isolated_command_url
 
 guest = {
     "guest_email": "Sam@example.com",
@@ -68,7 +73,7 @@ def test_split_override_buffers_notice():
         weekly={0: [{"start": "09:00", "end": "12:00"}, {"start": "14:00", "end": "17:00"}]},
         overrides={"2026-03-10": [], "2026-03-11": [{"start": "10:00", "end": "10:30"}]},
     )
-    e = EventType(before_buffer_minutes=30, after_buffer_minutes=30)
+    e = EventType(before_buffer_minutes=30, after_buffer_minutes=30, minimum_notice_minutes=60)
     start = clock("2026-03-09T08:30")
     result = candidate_slots(
         s,
@@ -126,8 +131,12 @@ class Fake(google.GoogleLinkProvider):
 @pytest_asyncio.fixture
 async def engine(monkeypatch):
     url = os.getenv("ONE_COMMAND_TEST_DATABASE_URL", "")
-    if not url.startswith("postgresql://command_test@127.0.0.1:"):
+    if not url:
         pytest.skip("Requires isolated postgres")
+    target = make_url(url)
+    if not is_isolated_command_url(target):
+        pytest.fail("Booking tests require an isolated command database")
+    url = target.set(drivername="postgresql").render_as_string(hide_password=False)
     schema = "booking_" + uuid4().hex
     pool = await asyncpg.create_pool(
         url, server_settings={"search_path": schema}, min_size=1, max_size=6
@@ -164,8 +173,20 @@ async def submit(engine, token, key):
     return await engine.act(token, PublicAction(action="submit", guest=guest, hold_id=key))
 
 
+def test_booking_instructions_preserve_explicit_single_use():
+    agents = Path(tools.__file__).resolve().parents[1]
+    for instructions in (
+        (agents / "one/skills/calendar-scheduling/SKILL.md").read_text(),
+        (agents / "calendar/agent.yaml").read_text(),
+        FunctionTool(tools.propose_calendar_booking_link).description,
+    ):
+        assert "single-use" in instructions and "settings.max_uses=1" in instructions
+        assert "with omitted settings" not in instructions
+
+
 @pytest.mark.asyncio
-async def test_minimal_adk_default(engine, monkeypatch):
+@pytest.mark.parametrize("max_uses", [None, 1], ids=["default", "single-use"])
+async def test_adk_booking_link_review_and_confirmation(engine, monkeypatch, max_uses):
     ctx = SimpleNamespace(
         state={
             "hussh:user_id": owner,
@@ -177,7 +198,14 @@ async def test_minimal_adk_default(engine, monkeypatch):
     monkeypatch.setattr(tools, "calendar_booking_request", engine.owner)
     monkeypatch.setattr(tools, "calendar_turn_refusal", AsyncMock(return_value=None))
     monkeypatch.setattr(tools, "require_action", AsyncMock(return_value=None))
-    response = await tools.propose_calendar_booking_link(ctx, title="Quick Chat")
+    args = {"title": "Quick Chat"}
+    if max_uses is not None:
+        args["settings"] = {"max_uses": max_uses}
+    response = await FunctionTool(tools.propose_calendar_booking_link).run_async(
+        args=args, tool_context=ctx
+    )
+    assert response["status"] == "success"
+    assert response["event"]["max_uses"] == max_uses
     review = await engine.owner(
         owner, OwnerRequest(action="preview", id=response["directive"]["payload"]["reviewId"])
     )
@@ -186,10 +214,104 @@ async def test_minimal_adk_default(engine, monkeypatch):
     assert event["conflict_account_ids"] == ["other", "default", "third"]
     assert event["duration_minutes"] == 30 and event["location_config"]["kind"] == "google_meet"
     assert event["requires_owner_confirmation"] is False
-    assert review["schedule_preview"] == AvailabilitySchedule.standard("Asia/Kolkata").model_dump(
-        mode="json"
-    )
+    assert event["max_uses"] == max_uses
+    assert (event["minimum_notice_minutes"], event["booking_window_days"]) == (15, 30)
+    assert (event["before_buffer_minutes"], event["after_buffer_minutes"]) == (0, 0)
+    assert review["schedule_preview"] == AvailabilitySchedule.booking_default(
+        "Asia/Kolkata"
+    ).model_dump(mode="json")
     assert not (await engine.owner(owner, OwnerRequest()))["links"]
+    confirmed = await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    assert confirmed["event"]["max_uses"] == max_uses
+    assert (await engine.owner(owner, OwnerRequest()))["links"] == [confirmed]
+
+
+def test_booking_link_requires_manage_and_selects_writable_account():
+    accounts = {"default": {"access_level": "read"}}
+    with pytest.raises(GoogleConnectionError) as denied:
+        google.resolve(EventType(max_uses=1), accounts)
+    assert denied.value.reason_code == "calendar_permission_required"
+    accounts["other"] = {"access_level": "manage"}
+    resolved = google.resolve(EventType(max_uses=1), accounts)
+    assert resolved.destination_account_id == "other"
+    assert resolved.max_uses == 1
+
+
+def test_guests_can_book_evenings_and_weekends_by_default():
+    """Unconfigured owners are bookable every day from 08:00 to 22:00, with 15 minutes notice."""
+    tz = "Asia/Kolkata"
+    schedule = AvailabilitySchedule.booking_default(tz)
+    assert sorted(schedule.weekly) == list(range(7))
+    now = clock("2026-03-14T04:00")  # Saturday 09:30 local
+    result = candidate_slots(schedule, EventType(), now, now + timedelta(days=2), now, [], [], tz)
+    local = [
+        datetime.fromisoformat(x["start_at"]).astimezone(ZoneInfo(tz)) for x in result["slots"]
+    ]
+    saturday = [t for t in local if t.date().isoformat() == "2026-03-14"]
+    sunday = [t for t in local if t.date().isoformat() == "2026-03-15"]
+    assert saturday[0].strftime("%H:%M") == "10:00" and saturday[-1].strftime("%H:%M") == "21:30"
+    assert sunday[0].strftime("%H:%M") == "08:00" and sunday[-1].strftime("%H:%M") == "21:30"
+    assert not any(t.hour < 8 or t.hour >= 22 for t in local)
+
+
+@pytest.mark.parametrize(
+    "saved,expected",
+    [
+        (AvailabilitySchedule.standard("Asia/Kolkata"), True),
+        (AvailabilitySchedule.booking_default("Asia/Kolkata"), False),
+        (
+            AvailabilitySchedule(
+                time_zone="Asia/Kolkata",
+                weekly={d: [{"start": "08:00", "end": "18:00"}] for d in range(5)},
+            ),
+            False,
+        ),
+        (
+            AvailabilitySchedule.standard("Asia/Kolkata").model_copy(update={"name": "Clinic"}),
+            False,
+        ),
+        (
+            AvailabilitySchedule.standard("Asia/Kolkata").model_copy(
+                update={"overrides": {datetime(2026, 3, 10).date(): []}}
+            ),
+            False,
+        ),
+    ],
+)
+def test_only_the_first_provisioned_hours_count_as_never_chosen(saved, expected):
+    # Stored rows are JSON: weekday keys come back as strings.
+    row = json.loads(json.dumps(saved.model_dump(mode="json")))
+    assert AvailabilitySchedule.is_first_provisioned(row) is expected
+    assert AvailabilitySchedule.is_first_provisioned({"id": "default"}) is False
+
+
+@pytest.mark.asyncio
+async def test_hours_never_chosen_widen_but_chosen_hours_stay(engine):
+    kolkata = OwnerRequest(action="schedules", time_zone="Asia/Kolkata")
+    first = (await engine.owner(owner, kolkata))["schedules"][0]
+    assert (
+        first["weekly"]
+        == AvailabilitySchedule.booking_default("Asia/Kolkata").model_dump(mode="json")["weekly"]
+    )
+
+    async def store(schedule):
+        async with engine.store.session(owner, write=True) as db:
+            await db.put("schedule", schedule.model_dump(mode="json"))
+
+    # Weekday office hours stored on the owner's behalf before this default existed.
+    await store(AvailabilitySchedule.standard("Europe/Berlin"))
+    widened = (await engine.owner(owner, kolkata))["schedules"][0]
+    assert widened["time_zone"] == "Europe/Berlin"
+    assert sorted(map(int, widened["weekly"])) == list(range(7))
+    assert widened["weekly"]["0"] == [{"start": "08:00", "end": "22:00"}]
+
+    # Negative control: hours the owner chose are never rewritten.
+    chosen = AvailabilitySchedule(
+        time_zone="Europe/Berlin", weekly={0: [{"start": "10:00", "end": "12:00"}]}
+    )
+    await store(chosen)
+    kept = (await engine.owner(owner, kolkata))["schedules"][0]
+    assert kept["weekly"] == chosen.model_dump(mode="json")["weekly"]
 
 
 @pytest.mark.asyncio
@@ -309,10 +431,21 @@ async def test_real_phase_one_insert(monkeypatch):
     provider = google.GoogleLinkProvider()
     monkeypatch.setattr(provider, "verify", AsyncMock())
 
+    stored = {}
+
     async def send(**kwargs):
-        await kwargs["before_write"]()
-        assert kwargs["params"] == {"sendUpdates": "all", "conferenceDataVersion": 1}
-        return {**kwargs["payload"], "status": "confirmed", "etag": "v1"}
+        assert kwargs["expected_binding"] == ("bound",)
+        assert kwargs["user_id"] == owner and kwargs["access"] == "manage"
+        if kwargs["method"] == "POST":
+            assert not stored
+            await kwargs["before_write"]()
+            assert kwargs["params"] == {"sendUpdates": "all", "conferenceDataVersion": 1}
+            stored.update(kwargs["payload"], status="confirmed", etag="read-back")
+            return {"id": stored["id"], "etag": "insert-ack"}
+        assert kwargs["method"] == "GET"
+        assert "before_write" not in kwargs and "payload" not in kwargs
+        assert kwargs["path"] == f"/calendars/primary/events/{stored['id']}"
+        return dict(stored)
 
     calendar = SimpleNamespace(
         _event_payload=event_payload,
@@ -338,6 +471,8 @@ async def test_real_phase_one_insert(monkeypatch):
         "guest": guest,
     }
     result = await provider.write(owner, link, row, "create")
+    assert calendar._request.await_count == 2
+    assert result["etag"] == "read-back"
     assert re.fullmatch("[0-9a-v]{52}", result["id"])
     assert result["id"] == google.provider_id("one", clock("2026-12-15T09:00"), "sam@example.com")
 

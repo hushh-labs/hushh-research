@@ -202,6 +202,8 @@ export function buildAgentUserMessageContent(
 }
 
 export type AgentChatConversation = {
+  title_revision?: string | null;
+  undoable?: boolean;
   /** Missing or null means the pod could not establish a role. */
   is_main_chat?: boolean | null;
   id: string;
@@ -900,9 +902,9 @@ const SERVER_TOOL_PRESENTATION: Record<
     activity: "Optimizing portfolio",
   },
   run_stock_debate: {
-    label: "Stock committee",
-    message: "Running the multi-specialist stock committee review.",
-    activity: "Running stock committee",
+    label: "Stock research",
+    message: "Checking the public quote and available stock research.",
+    activity: "Checking stock research",
   },
   read_advisor_brochure_fees: {
     label: "Advisor fees",
@@ -4971,6 +4973,7 @@ export async function setAgentChatFeedback(input: {
 }
 
 export async function updateAgentChatConversation(input: {
+  undoTitleRevision?: string;
   conversationId: string;
   title?: string;
   category?: string | null;
@@ -4981,7 +4984,14 @@ export async function updateAgentChatConversation(input: {
   if (!response.ok) {
     throw new Error(await readError(response));
   }
-  return (await response.json()) as AgentChatConversation;
+  const row = await response.json() as AgentChatConversation;
+  if (!row || row.id !== input.conversationId || typeof row.title !== "string" ||
+    (input.title !== undefined && row.title !== input.title.trim()) ||
+    (input.undoTitleRevision !== undefined &&
+      (row.title_revision !== null || row.undoable !== false || row.is_main_chat !== false))) {
+    throw new Error("CHAT_TITLE_UNVERIFIED");
+  }
+  return row;
 }
 
 export async function renameAgentChatConversation(input: {

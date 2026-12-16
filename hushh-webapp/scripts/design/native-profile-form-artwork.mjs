@@ -4,6 +4,8 @@ import { createElement } from "react";
 export async function loadNativeProfileFormArtwork(profileLoader) {
   const rows = await profileLoader.ssrLoadModule("/components/icons/agents/row-icons.tsx");
   const { PROFILE_ICONS } = await profileLoader.ssrLoadModule("/components/icons/profile-icons.ts");
+  const paneIcons = await profileLoader.ssrLoadModule("/components/profile/profile-pane-icons.tsx");
+  const accountIcons = await profileLoader.ssrLoadModule("/components/profile/profile-your-account-icons.tsx");
   const payoutInnerIcons = await profileLoader.ssrLoadModule("/components/profile/profile-inner-icons.tsx");
   const payoutSecondaryIcons = await profileLoader.ssrLoadModule("/components/profile/profile-secondary-icons.tsx");
   const { GeminiLogo } = await profileLoader.ssrLoadModule("/components/brand/gemini-logo.tsx");
@@ -28,12 +30,12 @@ export async function loadNativeProfileFormArtwork(profileLoader) {
     { id: "account-name", icon: PROFILE_ICONS.name },
     { id: "account-mail", icon: PROFILE_ICONS.mail },
     { id: "account-phone", icon: PROFILE_ICONS.phone },
-    { id: "account-wallet", icon: PROFILE_ICONS.wallet },
+    { id: "account-wallet", icon: accountIcons.NativeStaticProfileAccountWalletIcon },
     { id: "account-reset", icon: PROFILE_ICONS.reset },
     { id: "account-delete", icon: PROFILE_ICONS.delete },
     { id: "my-data", icon: PROFILE_ICONS.memory },
-    { id: "appearance", icon: PROFILE_ICONS.appearance },
-    { id: "accent", icon: PROFILE_ICONS.accent },
+    { id: "appearance", icon: paneIcons.NativeStaticProfilePreferenceAppearanceIcon },
+    { id: "accent", icon: paneIcons.NativeStaticProfilePreferenceAccentIcon },
     { id: "voice", icon: PROFILE_ICONS.voice },
     { id: "vault-methods", icon: PROFILE_ICONS.vault },
     { id: "vault-password", icon: PROFILE_ICONS.passphrase },
