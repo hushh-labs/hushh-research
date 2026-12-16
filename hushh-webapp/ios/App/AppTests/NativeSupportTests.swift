@@ -4359,6 +4359,40 @@ final class NativeSupportTests: XCTestCase {
     }
 
     @MainActor
+    func testDockChatTasksRequiresCurrentAdmittedMenuChoice() throws {
+        let model = NativeDockModel()
+        model.mode = "text"; model.visible = true; model.interactionEnabled = true; model.attachEnabled = true
+        var actions: [String] = []
+        model.emit = { kind, action, _, _, _ in
+            if kind == "action", let action { actions.append(action) }
+        }
+        XCTAssertNil(model.chatTasksChoice)
+        model.action("open-chat-tasks")
+        model.configureChatTasks(available: true)
+        let original = try XCTUnwrap(model.chatTasksChoice)
+        model.configureChatTasks(available: true)
+        model.action("open-chat-tasks", choice: original)
+        XCTAssertEqual(actions, ["open-chat-tasks"])
+        model.configureChatTasks(available: false)
+        XCTAssertNil(model.chatTasksChoice)
+        model.action("open-chat-tasks", choice: original)
+        model.configureChatTasks(available: true)
+        let renewed = try XCTUnwrap(model.chatTasksChoice)
+        model.action("open-chat-tasks", choice: original)
+        model.clear()
+        model.visible = true; model.interactionEnabled = true
+        model.configureChatTasks(available: true)
+        model.action("open-chat-tasks", choice: renewed)
+        model.attachEnabled = false
+        model.configureChatTasks(available: true)
+        XCTAssertNil(model.chatTasksChoice)
+        model.mode = "voice"; model.attachEnabled = true
+        model.configureChatTasks(available: true)
+        XCTAssertNil(model.chatTasksChoice)
+        XCTAssertEqual(actions, ["open-chat-tasks"])
+    }
+
+    @MainActor
     func testDockRetainsEditorAndSelectionAcrossVoiceAndThemeUpdates() throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("Native dock requires iOS 26") }
         let model = NativeDockModel()
