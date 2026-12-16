@@ -118,6 +118,24 @@ it("does not resume a blocked Calendar attempt for a different permission reques
     .not.toContain("https://www.googleapis.com/auth/calendar.calendarlist.readonly");
 });
 
+it.each([true, false])("uses the new Calendar click guard for a prepared retry (current=%s)", async keepCurrent => {
+  let requestId = 1;
+  const first = connectGoogleConnector("calendar", { ...opts, isCurrent: () => requestId === 1 });
+  await popup();
+  refused({ type: "popup_failed_to_open" });
+  expect(await first).toEqual({ ok: false, code: "GOOGLE_POPUP_BLOCKED" });
+
+  requestId = 2;
+  const retry = connectGoogleConnector("calendar", { ...opts, isCurrent: () => requestId === 2 });
+  expect(requestCode).toHaveBeenCalledTimes(2);
+  expect(prepare).toHaveBeenCalledOnce();
+  if (!keepCurrent) requestId = 3;
+  callback({ code: "retried-calendar-code" });
+  expect(await retry).toMatchObject({ ok: keepCurrent });
+  expect(request).toHaveBeenCalledTimes(keepCurrent ? 2 : 1);
+  expect(document.querySelector("dialog")).toBeNull();
+});
+
 it("keeps client initialization failure separate from popup blocking", async () => {
   request.mockResolvedValueOnce(Response.json({ connectorId: "calendar", browserClientId: id, status: "absent" }));
   vi.stubGlobal("google", { accounts: { oauth2: { initCodeClient() { throw new Error("init"); } } } });
