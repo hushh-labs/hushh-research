@@ -150,7 +150,7 @@ def setup(monkeypatch, count: int, target: str, limit: int | None = None):
 
     async def provider(**kwargs):
         writes.append(kwargs)
-        return {"id": "created-on-selected-account", "summary": "Bug Bash"}
+        return {**writes[0]["payload"], "status": "confirmed"}
 
     monkeypatch.setattr(service, "_request", provider)
     return owner, store, service, writes
@@ -195,13 +195,13 @@ async def test_review_rechecks_every_account_and_writes_once_to_selected_account
     await service.execute(user_id="owner", proposal_id=review["proposal_id"], account_id=target)
     assert len(owner.reads) == 2 * count
     assert owner.picture_requests == [False, False, False, False]
-    assert len(writes) == 1
+    assert [call["method"] for call in writes] == ["POST", "GET"]
     assert writes[0]["method"] == "POST" and writes[0]["path"] == "/calendars/primary/events"
     assert service.connections.account_id == target
     assert store.finished == [True]
     with pytest.raises(GoogleConnectionError, match="already used"):
         await service.execute(user_id="owner", proposal_id=review["proposal_id"], account_id=target)
-    assert len(writes) == 1
+    assert [call["method"] for call in writes] == ["POST", "GET"]
 
 
 @pytest.mark.parametrize(
@@ -254,7 +254,7 @@ async def test_booking_checks_connected_accounts_in_parallel(monkeypatch):
     assert not writes
     all_started.clear()
     await service.execute(user_id="owner", proposal_id=review["proposal_id"], account_id="third")
-    assert len(writes) == 1
+    assert [call["method"] for call in writes] == ["POST", "GET"]
 
 
 @pytest.mark.asyncio
@@ -266,7 +266,7 @@ async def test_lone_additional_account_can_be_destination(monkeypatch):
     )
     assert [item["account_id"] for item in review["plan"]["board_accounts"]] == ["second"]
     await service.execute(user_id="owner", proposal_id=review["proposal_id"], account_id="second")
-    assert len(writes) == 1
+    assert [call["method"] for call in writes] == ["POST", "GET"]
 
 
 @pytest.mark.asyncio
@@ -487,13 +487,16 @@ def test_booking_event_id_follows_the_intent_not_the_review():
         {"location": "Other"},
         {"description": "Changed"},
         {"attendees": [{"email": "other@example.com"}]},
+        {"attendeesOmitted": True},
+        {"recurrence": ["RRULE:FREQ=WEEKLY"]},
         {"start": {"dateTime": "2030-10-21T11:00:00Z"}},
         {"id": "wrong"},
         {"reminders": {"useDefault": False}},
         {"conferenceData": None},
     ],
 )
-async def test_collision_never_reinserts(monkeypatch, change):
+@pytest.mark.parametrize("duplicate", [False, True])
+async def test_create_verifies_reviewed_event_without_reinserting(monkeypatch, change, duplicate):
     owner, store, service, writes = setup(monkeypatch, 2, "second")
     review = await service.propose(
         user_id="owner", action="create", payload=payload(owner, "second")
@@ -502,6 +505,8 @@ async def test_collision_never_reinserts(monkeypatch, change):
     async def provider(**kwargs):
         writes.append(kwargs)
         if kwargs["method"] == "POST":
+            if not duplicate:
+                return {"id": kwargs["payload"]["id"]}
             raise GoogleConnectionError(
                 "Duplicate", status_code=409, reason_code="calendar_event_exists"
             )
@@ -522,7 +527,39 @@ async def test_collision_never_reinserts(monkeypatch, change):
     else:
         assert (await confirm)["event"]["id"] == writes[0]["payload"]["id"]
     assert [item["method"] for item in writes] == ["POST", "GET"]
+    assert writes[1]["path"] == f"/calendars/primary/events/{writes[0]['payload']['id']}"
+    assert (
+        writes[1]["expected_binding"] == writes[0]["expected_binding"] == owner.bindings["second"]
+    )
+    assert writes[1]["user_id"] == writes[0]["user_id"] == "owner"
     assert store.finished == [not change]
+
+
+@pytest.mark.parametrize(
+    "failure", ["wrong_insert_id", "calendar_timeout", "calendar_connection_changed"]
+)
+async def test_unconfirmed_create_never_follows_another_id_or_repeats_write(monkeypatch, failure):
+    owner, store, service, calls = setup(monkeypatch, 2, "second")
+    review = await service.propose(
+        user_id="owner", action="create", payload=payload(owner, "second")
+    )
+
+    async def provider(**kwargs):
+        calls.append(kwargs)
+        if kwargs["method"] == "POST":
+            return {"id": "another" if failure == "wrong_insert_id" else kwargs["payload"]["id"]}
+        raise GoogleConnectionError("Cannot verify", status_code=409, reason_code=failure)
+
+    monkeypatch.setattr(service, "_request", provider)
+    with pytest.raises(GoogleConnectionError) as error:
+        await service.execute(
+            user_id="owner", proposal_id=review["proposal_id"], account_id="second"
+        )
+    assert error.value.reason_code == "calendar_mutation_unconfirmed"
+    assert [call["method"] for call in calls] == (
+        ["POST"] if failure == "wrong_insert_id" else ["POST", "GET"]
+    )
+    assert store.finished == [False]
 
 
 @pytest.mark.parametrize("all_day", [False, True])

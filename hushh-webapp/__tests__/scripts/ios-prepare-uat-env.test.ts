@@ -59,3 +59,37 @@ describe("iOS UAT native runtime env", () => {
     expect(env.NEXT_PUBLIC_DRIVE_NATIVE_CALLBACK_ORIGIN).toBe("https://api.uat.hushh.ai");
   });
 });
+
+describe("Chat task archive target isolation", () => {
+  const stale = { NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED: "1" };
+
+  it("requires explicit UAT inputs and ignores a stale overlay", () => {
+    const uat = {
+      APP_RUNTIME_PROFILE: "uat",
+      NEXT_PUBLIC_APP_ENV: "uat",
+      NEXT_PUBLIC_BACKEND_URL: "https://api.uat.hushh.ai",
+    };
+    const flag = (processEnv: Record<string, string>) =>
+      buildIosUatRuntimeEnv({ processEnv, uatValues: stale, localValues: stale }).NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED;
+    expect(flag(uat)).toBe("1");
+    expect(flag({})).toBe("0");
+    expect(flag({ ...uat, NEXT_PUBLIC_BACKEND_URL: "https://api.hussh.ai" })).toBe("0");
+    expect(flag({ ...uat, NEXT_PUBLIC_BACKEND_URL: "" })).toBe("0");
+  });
+
+  it("overwrites a previous dark flag when packaging live or fallback archives", async () => {
+    const { buildIosProdRuntimeEnv } = await import("../../scripts/native/prepare-ios-prod-archive.mjs");
+    const dark = {
+      ...stale,
+      NEXT_PUBLIC_APP_ENV: "production",
+      NEXT_PUBLIC_BACKEND_URL: "https://stage.api.hussh.ai",
+      NEXT_PUBLIC_APP_URL: "https://stage.one.hussh.ai",
+    };
+    const live = { ...dark, NEXT_PUBLIC_BACKEND_URL: "https://api.hussh.ai", NEXT_PUBLIC_APP_URL: "https://one.hussh.ai" };
+    expect(buildIosProdRuntimeEnv(dark, "stage_dark").NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED).toBe("1");
+    expect(buildIosProdRuntimeEnv(live, "stage_dark").NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED).toBe("0");
+    expect(buildIosProdRuntimeEnv(dark, "production").NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED).toBe("0");
+    expect(buildIosProdRuntimeEnv(live, "production").NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED).toBe("0");
+    expect(buildIosProdRuntimeEnv(dark, undefined).NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED).toBe("0");
+  });
+});

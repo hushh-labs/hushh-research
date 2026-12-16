@@ -146,7 +146,19 @@ def _serving_intake_off(project: str, backend: dict | None, ancestor: str) -> bo
 
 
 def _database_empty(project: str, *, background_only: bool = False) -> bool:
-    """Authoritative read-only bootstrap proof in an owned, bounded SQL proxy."""
+    return (
+        read_inventory(
+            project,
+            lambda connection: inventory_empty(
+                connection, background_only=background_only
+            ),
+        )
+        is True
+    )
+
+
+def read_inventory(project: str, inspect):
+    """Run an inventory reader in the owned, bounded read-only SQL proxy."""
     import psycopg2
 
     _, instance, database = LANES[project]
@@ -199,9 +211,7 @@ def _database_empty(project: str, *, background_only: bool = False) -> bool:
                 )
             ) as connection:
                 connection.set_session(readonly=True, autocommit=True)
-                return (
-                    inventory_empty(connection, background_only=background_only) is True
-                )
+                return inspect(connection)
         finally:
             stop()
             try:
