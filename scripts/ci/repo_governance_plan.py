@@ -239,6 +239,7 @@ RiskSnapshot.load(str(manifest))
         "account-deletion-release-workflow",
         "uv", "run", "--frozen", "--project", "consent-protocol",
         "python", "-m", "pytest", "-q",
+        "scripts/ci/test_stranded_recovery.py",
         "consent-protocol/tests/test_account_deletion_release_workflow.py",
         groups=("controller",),
     ),
@@ -401,6 +402,8 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
     if root not in KNOWN_ROOTS and path not in KNOWN_ROOT_FILES:
         return frozenset(), f"unrecognized changed path: {path}"
     if path in {
+        "scripts/ci/verify_stranded_recovery.py",
+        "scripts/ci/reconcile_stranded_recovery.py",
         "consent-protocol/tests/helpers/drive_worker_gcloud.py",
         "consent-protocol/config/email-auth/disposable-domains.txt",
         "consent-protocol/config/email-auth/risk-manifest.json",
@@ -411,6 +414,7 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
         "consent-protocol/tests/test_production_emergency.py",
         "consent-protocol/tests/test_uat_deploy_parallelism.py",
         "consent-protocol/tests/helpers/document_delivery_ci.py",
+        "scripts/ci/test_stranded_recovery.py",
         "consent-protocol/tests/test_account_deletion_release_workflow.py",
         *RESTORATION_FIXTURE_INPUTS,
         *RELEASE_CONTROLLER_TESTS,

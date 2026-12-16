@@ -232,6 +232,9 @@ source scripts/deploy/reconcile-sandbox-cluster.sh
     assert template["spec"]["podTemplate"]["spec"]["containers"][0]["image"].endswith(
         "@" + env["DIGEST"]
     )
+    sandbox = template["spec"]["podTemplate"]["spec"]["containers"][0]
+    assert {v["name"]: v.get("value") for v in sandbox["env"]}["ONE_CHAT_TASKS_ENABLED"] == "1"
+    assert "ONE_CHAT_TASKS_ENABLED" not in edge
     assert edge["HUSSH_HUB_URL"] == STAGE and edge["HUSSH_SANDBOX_EDGE_PUBLIC_URL"] == DARK
 
 
@@ -417,3 +420,30 @@ printf 'IMAGE_REF=%s\\nEDGE_IMAGE_REF=%s\\n' "$IMAGE_REF" "$EDGE_IMAGE_REF" > "$
     assert resolved["IMAGE_REF"] == f"{repo}@{index_digest}"
     assert resolved["EDGE_IMAGE_REF"] == f"{repo}@{child}"
     assert '--live --image "${EDGE_IMAGE_REF}"' in script
+
+
+@pytest.mark.parametrize("environment, expected", [("dev", "1"), ("uat", "1"), ("production", "0")])
+def test_chat_tasks_in_the_ordinary_sandbox_pool(tmp_path, environment, expected):
+    script = (SCRIPT / "reconcile-sandbox-cluster.sh").read_text()
+    render = script[
+        script.index('TEMPLATE_MANIFEST="') : script.index('kctl apply -f "${TEMPLATE_MANIFEST}"')
+    ]
+    subprocess.run(  # noqa: S603 -- render the checked-in manifest without kubectl
+        ["/bin/bash", "-euc", render],
+        env={
+            "WORK_DIR": str(tmp_path),
+            "DEPLOY_ENV": environment,
+            "DARK_EDGE_TAG": "",
+            "ONE_CHAT_TASKS_ENABLED": "1",
+            "IMAGE_REF": IMAGE,
+            "SENTINEL_CLUSTER_IP": "192.0.2.1",
+            "WARM_REPLICAS": "1",
+            "SANDBOX_OAUTH_ENV": "",
+            "UAT_MAIL_SIDECAR": "",
+        },
+        check=True,
+        timeout=5,
+    )
+    template, _ = yaml.safe_load_all((tmp_path / "sandbox-template-and-pool.yaml").read_text())
+    sandbox = template["spec"]["podTemplate"]["spec"]["containers"][0]
+    assert {v["name"]: v.get("value") for v in sandbox["env"]}["ONE_CHAT_TASKS_ENABLED"] == expected

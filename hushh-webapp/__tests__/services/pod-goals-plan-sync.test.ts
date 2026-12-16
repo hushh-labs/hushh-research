@@ -18,9 +18,13 @@ vi.mock("@/lib/services/todo-list-pkm-service", () => ({
   readTodoListState: (domain: { _private: { tasks?: unknown[] } }) => ({ tasks: domain._private.tasks ?? [] }),
 }));
 
-import { resetPodGoalsPlanSyncCacheForTests, syncGoalsPlanToPodCustody } from "@/lib/services/pod-goals-plan-sync";
+import {
+  buildPodGoalsPlanPayload,
+  resetPodGoalsPlanSyncCacheForTests,
+  syncGoalsPlanToPodCustody,
+} from "@/lib/services/pod-goals-plan-sync";
 
-const sync = (revision: number) => syncGoalsPlanToPodCustody({
+const goalInput = (revision: number) => ({
   userId: session.ownerId,
   domainData: { _private: { goals: { schemaVersion: 1, items: [{
     id: "g", title: "Run", outcome: "Finish", category: null, taskIds: [],
@@ -28,6 +32,8 @@ const sync = (revision: number) => syncGoalsPlanToPodCustody({
     updatedAt: "2026-01-01T00:00:00Z", completedAt: null, deletedAt: null,
   }] } } },
 });
+
+const sync = (revision: number) => syncGoalsPlanToPodCustody(goalInput(revision));
 
 beforeEach(() => {
   resetPodGoalsPlanSyncCacheForTests();
@@ -101,17 +107,20 @@ it("reconciles a timeout after commit and uses the verified revision for the nex
 
 it("does not rebase queued saves over a conflicting clear", async () => {
   let version = "before";
+  const previous = buildPodGoalsPlanPayload(goalInput(1).domainData)!;
   const bases: string[] = [];
   request.mockImplementation(async (_path, init) => {
-    if (init.method === "GET") return Response.json({ planRevision: version, goals: [], tasks: [] });
+    if (init.method === "GET") return Response.json({
+      planRevision: version, goals: version === "before" ? previous.goals : [], tasks: [],
+    });
     bases.push(JSON.parse(init.body).expected_plan_revision);
     version = "cleared";
     return new Response(null, { status: 409 });
   });
-  expect(await Promise.all([sync(1), sync(2)])).toEqual([false, false]);
-  expect(await sync(2)).toBe(false);
+  expect(await Promise.all([sync(2), sync(3)])).toEqual([false, false]);
+  expect(await sync(3)).toBe(false);
   advanceVaultSessionEpoch();
-  expect(await sync(2)).toBe(false);
+  expect(await sync(3)).toBe(false);
   expect(bases).toEqual(["before"]);
 });
 
@@ -194,20 +203,62 @@ it("rejects a matching readback when the vault epoch changes during verification
 
 it("resumes conditional edits only after local state matches the remote plan", async () => {
   const bases: string[] = [];
-  let stored = { planRevision: "initial", goals: [], tasks: [] };
+  let stored = { planRevision: "initial", ...buildPodGoalsPlanPayload(goalInput(1).domainData)! };
   request.mockImplementation(async (_path, init) => {
     if (init.method === "GET") return Response.json(stored);
     const body = JSON.parse(init.body);
     bases.push(body.expected_plan_revision);
     if (bases.length === 1) {
-      stored = { ...body, planRevision: "remote", goals: [{ ...body.goals[0], revision: 3 }] };
+      stored = { ...body, planRevision: "remote", goals: [{ ...body.goals[0], revision: 4 }] };
       return new Response(null, { status: 409 });
     }
     return Response.json({ updated: true, planRevision: "saved" });
   });
-  expect(await sync(1)).toBe(false);
   expect(await sync(2)).toBe(false);
-  expect(await sync(3)).toBe(true);
+  expect(await sync(3)).toBe(false);
   expect(await sync(4)).toBe(true);
+  expect(await sync(5)).toBe(true);
   expect(bases).toEqual(["initial", "remote"]);
+});
+
+it.each(["goal", "task"])("does not reimport a stale %s after a cold restart and remote clear", async kind => {
+  const cleared = "c".repeat(64);
+  const writes: string[] = [];
+  let stored = { planRevision: "0", recordedAtMs: 0, goals: [], tasks: [] };
+  request.mockImplementation(async (_path, init) => {
+    if (init.method === "GET") return Response.json(stored);
+    const body = JSON.parse(init.body);
+    writes.push(body.expected_plan_revision);
+    stored = { ...body, planRevision: "a".repeat(64), recordedAtMs: 10 };
+    return Response.json({ updated: true, planRevision: stored.planRevision });
+  });
+  const stale = () => kind === "goal" ? sync(1) : syncGoalsPlanToPodCustody({
+    userId: session.ownerId,
+    domainData: { _private: { tasks: [{ id: "t", title: "Call", status: "pending", revision: 1 }] } },
+  });
+  expect(await stale()).toBe(true);
+  stored = { planRevision: cleared, recordedAtMs: 20, goals: [], tasks: [] };
+  resetPodGoalsPlanSyncCacheForTests();
+  expect(await Promise.all([stale(), stale()])).toEqual([false, false]);
+  expect(await stale()).toBe(false);
+  expect(writes).toEqual(["0"]);
+
+  // Once local storage also reflects the clear, a new edit may use that exact base.
+  expect(await syncGoalsPlanToPodCustody({
+    userId: session.ownerId, domainData: { _private: { tasks: [] } },
+  })).toBe(true);
+  expect(await sync(2)).toBe(true);
+  expect(writes).toEqual(["0", cleared]);
+});
+
+it.each([0, 20])("distinguishes a legacy first import from a prior empty plan recorded at %i", async recordedAtMs => {
+  const writes: unknown[] = [];
+  request.mockImplementation(async (_path, init) => {
+    if (init.method === "GET") return Response.json({ recordedAtMs, goals: [], tasks: [] });
+    writes.push(JSON.parse(init.body));
+    return Response.json({ updated: true });
+  });
+  expect(await sync(1)).toBe(recordedAtMs === 0);
+  expect(writes).toHaveLength(recordedAtMs === 0 ? 1 : 0);
+  if (writes.length) expect(writes[0]).not.toHaveProperty("expected_plan_revision");
 });
