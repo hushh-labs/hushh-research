@@ -701,6 +701,11 @@ if [[ -n "${DARK_EDGE_TAG:-}" ]]; then
   template_name="pod-$DARK_EDGE_TAG"
   pool_name="one-$DARK_EDGE_TAG"
 fi
+# Only the separately validated dark template may enable tasks in production.
+CHAT_TASKS_ENABLED=0
+if [[ "$DEPLOY_ENV" == dev || "$DEPLOY_ENV" == uat || -n "$DARK_EDGE_TAG" ]]; then
+  CHAT_TASKS_ENABLED=1
+fi
 # The gateway and the pool must agree before an owner can open a relay.
 PUPPY_RELAY=0
 case "${DEPLOY_ENV}:${PUPPY_ONE_ENABLED:-}" in
@@ -764,6 +769,8 @@ spec:
           env:
             - name: HUSSH_POD_MODE
               value: "1"
+            - name: ONE_CHAT_TASKS_ENABLED
+              value: "${CHAT_TASKS_ENABLED}"
             - name: HUSSH_PUPPY_SANDBOX_RELAY_ENABLED
               value: "${PUPPY_RELAY}"
             - name: HUSSH_SANDBOX_PROFILE

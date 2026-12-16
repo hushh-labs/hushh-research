@@ -232,6 +232,7 @@ CLEAN_ROOT_TOOL_INVENTORY: dict[str, tuple[str, ...]] = {
         "list_chats",
         "search_chats",
         "inspect_chat",
+        "propose_chat_task",
         "rename_chat",
         "switch_chat",
         "start_new_chat",
