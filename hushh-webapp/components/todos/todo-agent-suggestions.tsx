@@ -97,12 +97,12 @@ export function TodoAgentSuggestions({ userId, vaultKey, vaultOwnerToken, eviden
     {!available ? <HelperText as="p" data-profile-role="description">Suggestions aren’t available for this agent.</HelperText> : null}
     <HelperText as="p" data-profile-role="description">{selectedCapabilities === undefined ? "Up to 100 loaded summaries; no message content, card details or Memory content. Review before adding." : "Summaries only. Review before adding."}</HelperText>
     <div className="flex flex-wrap gap-1">
-      <Button variant="none" effect="fade" size="compact" data-profile-role="action" className="min-h-11" disabled={!available || !approved || busy || loading || !evidence.length} onClick={() => void find()}>{busy ? "Working…" : "Suggest tasks"}</Button>
-      <Button variant="none" effect="fade" size="compact" data-profile-role="action" className="min-h-11" disabled={busy || loading} onClick={onRefresh}>Refresh sources</Button>
+      <Button variant="none" effect="fade" size="compact" data-profile-role="action" disabled={!available || !approved || busy || loading || !evidence.length} onClick={() => void find()}>{busy ? "Working…" : "Suggest tasks"}</Button>
+      <Button variant="none" effect="fade" size="compact" data-profile-role="action" disabled={busy || loading} onClick={onRefresh}>Refresh sources</Button>
     </div>
     {available && !loading && !evidence.length ? <HelperText as="p" data-profile-role="description" role="status">No task summaries yet.</HelperText> : null}
     {visible && state.error ? <HelperText as="p" data-profile-role="description" role="status">{state.error}</HelperText> : null}
     {visible && state.checked && !state.items.length ? <HelperText as="p" data-profile-role="description" role="status">No new suggestions.</HelperText> : null}
-    {visible ? state.items.map(item => <div key={item.key} className="space-y-1 border-b py-2"><MediumRowLabel as="h4" data-profile-role="name">{item.title}</MediumRowLabel><HelperText as="p" data-profile-role="description">{item.reason}</HelperText><Button variant="none" effect="fade" size="compact" data-profile-role="action" className="min-h-11" disabled={busy} onClick={() => void save(item)}>Add task</Button></div>) : null}
+    {visible ? state.items.map(item => <div key={item.key} className="space-y-1 border-b py-2"><MediumRowLabel as="h4" data-profile-role="name">{item.title}</MediumRowLabel><HelperText as="p" data-profile-role="description">{item.reason}</HelperText><Button variant="none" effect="fade" size="compact" data-profile-role="action" disabled={busy} onClick={() => void save(item)}>Add task</Button></div>) : null}
   </section>;
 }

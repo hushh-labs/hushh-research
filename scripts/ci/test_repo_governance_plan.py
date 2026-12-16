@@ -131,6 +131,8 @@ def test_explicit_ci_control_scripts_are_controller_owned() -> None:
         "scripts/ci/runtime-contract-check.sh",
         "scripts/ci/secret-scan.sh",
         "scripts/ci/test_secret_scan_ranges.py",
+        "scripts/ci/watch_ci_window.py",
+        "scripts/ci/test_watch_ci_window.py",
         "scripts/ci/tag-last-known-good.sh",
         "scripts/ci/verify-predecessor-acceptance.py",
         "scripts/ops/audit_env_toggles.py",
@@ -144,6 +146,8 @@ def test_explicit_ci_control_scripts_are_controller_owned() -> None:
         assert selection.error is None
         assert selection.groups == ("controller",)
         assert "ci-path-ownership" in selection.check_ids
+        if path.endswith("watch_ci_window.py"):
+            assert "local-ci-window" in selection.check_ids
         assert {
             "runtime-config-contract", "deploy-secret-coverage", "protected-pipeline-edits"
         } <= set(selection.check_ids)
@@ -369,6 +373,44 @@ def test_bad_or_missing_change_list_fails_conservatively() -> None:
         }
 
 
+def test_verified_empty_sync_fails_before_launching_governance() -> None:
+    from unittest.mock import patch
+    import repo_governance_plan as plan
+
+    with tempfile.TemporaryDirectory() as raw:
+        path = Path(raw) / "inventory"
+        path.touch()
+        env = {
+            "CI_VALIDATION_LEVEL": "focused", "CI_CHANGED_FILES_FILE": str(path),
+            "CI_IMPACT_BASE_SHA": "a" * 40, "CI_IMPACT_HEAD_SHA": "b" * 40,
+        }
+        same = ("c" * 40 + "\n") * 2
+        for event in ("pull_request", "merge_group"):
+            env["GITHUB_EVENT_NAME"] = event
+            errors = io.StringIO()
+            with patch.dict(os.environ, env, clear=True), patch.object(
+                subprocess, "check_output", return_value=same
+            ), patch.object(subprocess, "run") as launch, contextlib.redirect_stderr(errors):
+                assert plan.main([]) == 1
+                assert "Coalesce this sync" in errors.getvalue()
+                launch.assert_not_called()
+
+        for response in ("invalid\ninvalid", "c" * 40 + "\n" + "d" * 40, subprocess.CalledProcessError(128, "git")):
+            with patch.object(subprocess, "check_output", side_effect=[response]):
+                fallback = build_selection(env)
+                assert fallback.error and set(REGRESSION_GROUPS) <= set(fallback.groups)
+        with patch.object(subprocess, "check_output") as lookup:
+            for overrides in ({"CI_IMPACT_BASE_SHA": ""}, {"CI_IMPACT_HEAD_SHA": "HEAD"},
+                              {"CI_VALIDATION_LEVEL": "release"}, {"GITHUB_EVENT_NAME": "workflow_dispatch"}):
+                fallback = build_selection({**env, **overrides})
+                assert fallback.error and set(REGRESSION_GROUPS) <= set(fallback.groups)
+            path.write_text("\n")
+            assert build_selection(env).check_ids == build_selection(
+                {"CI_VALIDATION_LEVEL": "focused", "CI_CHANGED_FILES": ""}
+            ).check_ids
+            lookup.assert_not_called()
+
+
 def test_changed_file_input_is_bounded_and_rejects_traversal() -> None:
     with tempfile.TemporaryDirectory() as raw:
         path = Path(raw) / "files.txt"
@@ -583,6 +625,7 @@ def main() -> int:
         test_release_always_adds_core_authority_checks_and_only_affected_regressions,
         test_recovery_selects_main_controllers_without_replacing_the_application_delta,
         test_bad_or_missing_change_list_fails_conservatively,
+        test_verified_empty_sync_fails_before_launching_governance,
         test_changed_file_input_is_bounded_and_rejects_traversal,
         test_cli_commands_group_is_machine_readable_and_static,
         test_runner_reports_every_failure_instead_of_stopping_early,

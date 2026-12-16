@@ -1,15 +1,14 @@
 "use client";
-import { Children, isValidElement, useId, type ComponentProps, type ReactNode } from "react";
+import { useId, useMemo } from "react";
 import { OnboardingStepper } from "@/components/app-ui/onboarding-stepper";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
 import { SectionLabel } from "@/components/app-ui/typography";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
-import { ChevronDown } from "@/components/icons";
-import { Input, INPUT_CLASSNAME } from "@/components/ui/input";
+import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { financeSections } from "@/lib/finance-sharing/contract";
-import { cn } from "@/lib/utils";
 import {
   sharingSteps,
   type EditStep,
@@ -25,54 +24,11 @@ const sectionLabel = {
   note: "Your note",
 };
 
-function selectedOptionLabel(children: ReactNode, value: ComponentProps<"select">["value"]): string {
-  const target = value === undefined || value === null ? "" : String(value);
-  let fallback = "";
-  let matched = "";
-  Children.forEach(children, (child) => {
-    if (!isValidElement<{ value?: string | number; children?: ReactNode }>(child)) return;
-    if (child.type !== "option") return;
-    const label =
-      typeof child.props.children === "string" || typeof child.props.children === "number"
-        ? String(child.props.children)
-        : "";
-    if (!fallback && label) fallback = label;
-    const optionValue = child.props.value !== undefined ? String(child.props.value) : label;
-    if (!matched && optionValue === target) {
-      matched = label;
-    }
-  });
-  return matched || fallback;
-}
-
-function DurationSelect({ className, style, children, value, defaultValue, ...props }: ComponentProps<"select">) {
-  const displayLabel = selectedOptionLabel(children, value ?? defaultValue);
-  return (
-    <span
-      className={cn(
-        INPUT_CLASSNAME,
-        "relative flex items-center justify-between gap-2 pe-3",
-        "has-[:focus-visible]:border-[color:var(--app-accent)] has-[:focus-visible]:ring-[color:var(--app-focus-ring)] has-[:focus-visible]:ring-[3px]",
-        "has-[:disabled]:pointer-events-none has-[:disabled]:opacity-50",
-        className,
-      )}
-      style={style}
-    >
-      <span aria-hidden="true" className="min-w-0 flex-1 truncate">
-        {displayLabel}
-      </span>
-      <ChevronDown className="pointer-events-none size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <select
-        {...props}
-        value={value}
-        defaultValue={defaultValue}
-        className="absolute inset-0 z-10 h-full w-full cursor-pointer appearance-none border-0 bg-transparent opacity-0 outline-none disabled:cursor-not-allowed"
-      >
-        {children}
-      </select>
-    </span>
-  );
-}
+const CUSTOM_DURATION_UNIT_OPTIONS = [
+  { value: "60", label: "Minutes" },
+  { value: "3600", label: "Hours" },
+  { value: "86400", label: "Days" },
+] as const;
 
 export function FinanceShareEditor({
   flow,
@@ -112,6 +68,20 @@ export function FinanceShareEditor({
     expiryAllowed,
   } = flow;
   const accessEndsId = useId();
+  const accessEndOptions = useMemo(
+    () => [
+      { value: "3600", label: "In 1 hour" },
+      { value: "86400", label: "In 1 day" },
+      { value: "604800", label: "In 7 days" },
+      { value: "custom", label: "Custom duration" },
+      ...(allAdvisors
+        ? [{ value: "until_stopped", label: "Always" }]
+        : mode === "ongoing"
+          ? [{ value: "until_stopped", label: "When I stop sharing" }]
+          : []),
+    ],
+    [allAdvisors, mode],
+  );
   const modeButtons = (
     <div className={styles.mode}>
       <button
@@ -258,22 +228,13 @@ export function FinanceShareEditor({
               <label htmlFor={accessEndsId} className="block text-sm">
                 Access ends
               </label>
-              <DurationSelect
+              <MorphyCombobox
                 id={accessEndsId}
                 className="mt-2"
                 value={durationChoice}
-                onChange={(e) => setDurationChoice(e.target.value)}
-              >
-                <option value="3600">In 1 hour</option>
-                <option value="86400">In 1 day</option>
-                <option value="604800">In 7 days</option>
-                <option value="custom">Custom duration</option>
-                {allAdvisors ? (
-                  <option value="until_stopped">Always</option>
-                ) : mode === "ongoing" ? (
-                  <option value="until_stopped">When I stop sharing</option>
-                ) : null}
-              </DurationSelect>
+                onValueChange={setDurationChoice}
+                options={accessEndOptions}
+              />
             </div>
             {durationChoice === "custom" ? (
               <fieldset className="mt-3">
@@ -289,16 +250,13 @@ export function FinanceShareEditor({
                     aria-invalid={!durationValid}
                     onChange={(e) => setCustomValue(e.target.value)}
                   />
-                  <DurationSelect
+                  <MorphyCombobox
                     aria-label="Duration unit"
-                    className="shrink-0"
-                    value={customUnit}
-                    onChange={(e) => setCustomUnit(Number(e.target.value))}
-                  >
-                    <option value={60}>Minutes</option>
-                    <option value={3600}>Hours</option>
-                    <option value={86400}>Days</option>
-                  </DurationSelect>
+                    className="w-auto min-w-[7.5rem] shrink-0"
+                    value={String(customUnit)}
+                    onValueChange={(next) => setCustomUnit(Number(next))}
+                    options={CUSTOM_DURATION_UNIT_OPTIONS}
+                  />
                 </div>
                 {!durationValid ? (
                   <p role="alert" className="text-sm text-destructive">

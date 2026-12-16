@@ -679,6 +679,60 @@ async function openNativeChat(page: Page, respond: (message: string) => string |
   return { turns, writes, titles };
 }
 
+for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const) {
+  test(`signed-in chat suggestion and mic feedback at ${width}px ${theme}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.emulateMedia({ colorScheme: theme });
+    const errors: string[] = [];
+    page.on("pageerror", error => errors.push(error.message));
+    page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
+    let turns = 0;
+    await page.route("**/*", route => {
+      const url = new URL(route.request().url());
+      if (url.origin !== "http://localhost") return route.abort();
+      if (url.pathname === "/new-chat-fixture") return route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: `<!doctype html><html class="${theme}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><div id="root"></div><script>${script.replace(/<\/script/gi, "<\\/script")}</script></html>`,
+      });
+      if (url.pathname === "/api/one/agent-chat" && route.request().method() === "POST") {
+        turns++;
+        const events = [
+          { type: "RUN_STARTED", threadId: route.request().postDataJSON().threadId, runId: "fixture" },
+          { type: "RUN_ERROR", code: "ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY", message: "Connection failed." },
+        ];
+        return route.fulfill({ contentType: "text/event-stream", body: events.map(event => `data: ${JSON.stringify(event)}\n\n`).join("") });
+      }
+      return route.fulfill({ json: {} });
+    });
+    await page.goto("http://localhost/new-chat-fixture?vault=1&typing=1&feedback=1");
+    const mic = page.getByTestId("one-voice-agent-chat-start");
+    const status = page.getByTestId("agent-chat-voice-unavailable-inline");
+    const hosting = status.getByRole("button", { name: "Hosting" });
+    await expect(status).toContainText("Live voice unavailable");
+    await expect(mic).toBeDisabled();
+    await expect(status).toBeInViewport({ ratio: 1 });
+    await hosting.hover();
+    const starters = page.getByTestId("agent-chat-suggestions").getByRole("button");
+    await expect(starters.first()).toBeEnabled();
+    await page.evaluate(() => document.fonts.ready);
+    const [notice, link, input, last] = await Promise.all([
+      status.boundingBox(), hosting.boundingBox(), page.getByTestId("agent-chat-composer").boundingBox(), starters.last().boundingBox(),
+    ]);
+    expect(link!.height).toBeGreaterThanOrEqual(44);
+    expect(notice!.y + notice!.height).toBeLessThanOrEqual(input!.y);
+    expect(last!.y + last!.height).toBeLessThanOrEqual(notice!.y);
+    expect(await status.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await expect(page.locator("select")).toHaveCount(0);
+    await page.screenshot({ path: testInfo.outputPath("starter.png"), animations: "disabled" });
+    await starters.first().click();
+    await expect(page.getByText(/Open Hosting in Profile/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Open Hosting", exact: true })).toBeEnabled();
+    expect(turns).toBe(1);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: testInfo.outputPath("recovery.png"), animations: "disabled" });
+  });
+}
+
 test("One distinguishes checking the connection from starting the agent", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 844 });
   await page.route("http://localhost/**", route =>

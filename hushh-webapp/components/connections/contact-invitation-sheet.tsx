@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import {
   Sheet,
   SheetContent as UnscopedSheetContent,
@@ -350,15 +351,27 @@ export function ContactInvitationSheet({
                               </span>
                             </label>
                             {candidate.destinations.length > 1 ? (
-                              <select
+                              <MorphyCombobox
                                 data-location-type-role="input"
+                                size="sm"
                                 aria-label={`Destination for ${candidate.displayName}`}
-                                className="mb-3 min-h-11 w-full rounded-[var(--app-input-radius)] border border-border/70 bg-[color:var(--app-card-surface-default-solid)] px-3.5 text-foreground outline-none transition-colors focus:border-[color:var(--app-accent)]"
+                                className="mb-3 w-full border-border/70 bg-[color:var(--app-card-surface-default-solid)]"
                                 value={choices[candidate.id] ?? ""}
-                                onChange={(event) => {
+                                placeholder={`Choose ${native ? "a number" : "an email"}`}
+                                options={[
+                                  {
+                                    value: "",
+                                    label: `Choose ${native ? "a number" : "an email"}`,
+                                  },
+                                  ...candidate.destinations.map((destination) => ({
+                                    value: destinationKey(destination),
+                                    label: destination.value,
+                                  })),
+                                ]}
+                                onValueChange={(nextValue) => {
                                   setChoices((previous) => ({
                                     ...previous,
-                                    [candidate.id]: event.target.value,
+                                    [candidate.id]: nextValue,
                                   }));
                                   setSelected((previous) => {
                                     const updated = { ...previous };
@@ -366,19 +379,7 @@ export function ContactInvitationSheet({
                                     return updated;
                                   });
                                 }}
-                              >
-                                <option value="">
-                                  Choose {native ? "a number" : "an email"}
-                                </option>
-                                {candidate.destinations.map((destination) => (
-                                  <option
-                                    key={destinationKey(destination)}
-                                    value={destinationKey(destination)}
-                                  >
-                                    {destination.value}
-                                  </option>
-                                ))}
-                              </select>
+                              />
                             ) : null}
                           </li>
                         );

@@ -1164,7 +1164,12 @@ function OwnerCloudSetupPage({
               <HusshPodsActiveCard deploymentTarget={agentTarget} />
             ) : null}
             <div className="space-y-2 rounded-2xl border border-[var(--app-border)] p-4">
-              <p className="text-sm font-semibold">Bring your own cloud is coming soon</p>
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-semibold">Bring your own cloud</p>
+                <span className="rounded-full bg-[color-mix(in_srgb,var(--app-accent)_14%,transparent)] px-2.5 py-0.5 text-xs font-medium text-[color:var(--app-accent)]">
+                  Coming soon
+                </span>
+              </div>
               <p className="text-sm text-[var(--app-text-secondary)]">
                 Run Agent One inside your own Google Cloud or Microsoft Azure project with owner-controlled keys and updates.
               </p>

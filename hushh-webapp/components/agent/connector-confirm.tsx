@@ -96,7 +96,7 @@ export function connectorConfirmPresentation(): ConnectorConfirmPresentation {
 }
 
 type ConnectorConfirmProps = {
-  target: string | null;
+  target: string | ConnectorConfirmCopy | null;
   /** A change is already in flight; the destructive action waits for it. */
   busy: boolean;
   presentation?: ConnectorConfirmPresentation;
@@ -117,7 +117,7 @@ export function ConnectorConfirm({
   onCancel,
 }: ConnectorConfirmProps) {
   const open = target !== null;
-  const copy = connectorConfirmCopy(target ?? "");
+  const copy = target && typeof target !== "string" ? target : connectorConfirmCopy(target ?? "");
   const handleOpenChange = (next: boolean) => {
     if (!next) onCancel();
   };

@@ -30,9 +30,10 @@ Enable the backend with `STRIPE_IDENTITY_ENABLED=true`, an Identity-capable
 `identity.verification_session.processing`, `verified`, `requires_input`,
 `canceled`, and `redacted` (the latter four use the same event prefix).
 The frontend roster entry is available in development and UAT. Production
-hides it. The shared UAT API binds the two dedicated Secret Manager secrets
-and enables Identity when both are provisioned. Use a single Stripe sandbox
-for the test API key and the webhook at
+hides it. The shared UAT API reads the two dedicated secrets from the UAT
+project using its runtime service account. Provisioning both enables Identity
+on that service unless `STRIPE_IDENTITY_ENABLED=false` is set explicitly.
+Use a single Stripe sandbox for the test API key and the webhook at
 `https://api.uat.hushh.ai/api/one/identity-verification/webhook`.
 Grant the shared UAT runtime service account access to those two secrets.
 Test the Stripe return, webhook and verified badge in UAT, including the
