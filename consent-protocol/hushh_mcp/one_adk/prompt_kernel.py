@@ -338,13 +338,24 @@ def _build_drive_files_cue(
 ) -> str:
     pod_active = pod_mode() if is_pod_mode is None else is_pod_mode
     if drive_admitted:
-        drive_cue = (
-            "\n\nDRIVE READ ADMISSION: enabled for this typed chat. For document contents or "
-            "finding a named Drive file, call ask_documents_agent with the owner's wording "
-            "(live access requires no selected files or index; preserve links). Keep the "
-            "stated date window and file type; never drop or widen a stated period. "
+        drive_cue = "\n\nDRIVE READ ADMISSION: enabled for this typed chat. "
+        if pod_active:
+            if providers is None or "drive" in providers:
+                drive_cue += (
+                    "Use read_google_drive if offered. For unknown access or operation schema, "
+                    'first call discover_workspace_tools(provider="drive") if offered. '
+                    "If blocked, ask the owner for the file. "
+                )
+        else:
+            drive_cue += (
+                "For document contents or finding a named Drive file, call ask_documents_agent "
+                "with the owner's wording. "
+            )
+        drive_cue += (
+            "Live access requires no selected files or index. Preserve links. Keep the "
+            "stated date window and file type, and never drop or widen a stated period. "
         )
-        if providers is None:
+        if not pod_active and providers is None:
             drive_cue += (
                 "If Drive access is unknown, check "
                 'discover_workspace_tools(provider="drive") if offered. If blocked, '
@@ -372,7 +383,7 @@ def _build_drive_files_cue(
         drive_cue += (
             "\n\nPRIVATE FILES LIBRARY (/one/files): Call `files` first for uploaded files, "
             "/one/files, or private docs/keys (distinct from /workspace scratch files and "
-            "Google Drive via ask_documents_agent)."
+            "Google Drive)."
         )
     return drive_cue
 

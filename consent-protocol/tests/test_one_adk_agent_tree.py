@@ -694,7 +694,7 @@ class TestAgentTreeShape:
         else:
             assert "NO OWNER INFORMATION THIS TURN" in blocks.instruction
 
-    def test_drive_lookup_guidance_is_limited_to_unknown_access(self, monkeypatch):
+    def test_drive_lookup_guidance_matches_runtime_and_access(self, monkeypatch):
         from hushh_mcp.one_adk import prompt_kernel
         from hushh_mcp.one_adk.workspace_toolsets import STATE_CONNECTED_WORKSPACE_PROVIDERS
 
@@ -709,14 +709,20 @@ class TestAgentTreeShape:
         hint = "discover_workspace_tools"
         assert hint in cue() and "if offered" in cue()
         assert hint in cue(pod=True) and "if offered" in cue(pod=True)
-        assert "call ask_documents_agent" in cue(pod=True)
+        assert "call ask_documents_agent" in cue()
+        assert "ask_documents_agent" not in cue(pod=True)
+        assert "read_google_drive" in cue(pod=True)
         state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = []
         assert hint not in cue() and hint not in cue(pod=True)
+        assert "read_google_drive" not in cue(pod=True)
         state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = ["drive"]
-        assert hint not in cue() and hint not in cue(pod=True)
+        assert hint not in cue() and "call ask_documents_agent" in cue()
+        assert hint in cue(pod=True) and "read_google_drive" in cue(pod=True)
+        assert "ask_documents_agent" not in cue(pod=True)
         del state[STATE_CONNECTED_WORKSPACE_PROVIDERS]
         monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *_: False)
-        assert hint not in cue()
+        assert hint not in cue() and hint not in cue(pod=True)
+        assert "read_google_drive" not in cue(pod=True)
         assert "DRIVE READ ADMISSION: disabled" in cue()
 
     def test_runtime_instruction_keeps_exact_provider_actions_intelligence_driven(self):
