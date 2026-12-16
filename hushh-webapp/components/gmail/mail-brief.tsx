@@ -20,6 +20,7 @@ import type { PointerEvent, ReactNode } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { SwipeKeepRemoveRow } from "@/components/app-ui/swipe-keep-remove-row";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 
 import type {
   AttentionItem,
@@ -110,6 +111,7 @@ function openIntent(hint: ((sourceId: string) => void) | undefined, sourceId: st
 export function AttentionCard({
   item,
   ownerInitial,
+  ownerAvatarUrl,
   now,
   busy,
   failure,
@@ -121,6 +123,7 @@ export function AttentionCard({
 }: {
   item: AttentionItem;
   ownerInitial: string;
+  ownerAvatarUrl?: string | null;
   now?: Date;
   busy: boolean;
   failure: string | null;
@@ -183,7 +186,10 @@ export function AttentionCard({
   const people = (
     <div className={styles.people} aria-hidden="true" data-testid="attention-people">
       <span className={styles.person}>{initials(item.person)}</span>
-      <span className={styles.person}>{ownerInitial}</span>
+      <Avatar className={styles.person}>
+        {ownerAvatarUrl ? <AvatarImage src={ownerAvatarUrl} alt="" referrerPolicy="no-referrer" /> : null}
+        <AvatarFallback className={styles.personFallback}>{ownerInitial}</AvatarFallback>
+      </Avatar>
     </div>
   );
   const whyButton = (
@@ -221,16 +227,8 @@ export function AttentionCard({
       <article className={styles.card} aria-labelledby={titleId} data-testid="attention-card">
         <p className={styles.cardSender}>
           <span className={styles.cardLabel} data-testid="attention-sender">{label}</span>
-          {mailbox ? (
-            <>
-              <span aria-hidden="true">·</span>
-              <span id={mailboxId} className={`${styles.cardLabel} ${styles.cardMailbox}`} data-testid="attention-mailbox">
-                <span className="sr-only">Mailbox: </span>
-                {mailbox}
-              </span>
-            </>
-          ) : null}
         </p>
+        {mailbox ? <span id={mailboxId} hidden>Mailbox: {mailbox}</span> : null}
         <h3 id={titleId} className={styles.cardTitle} data-testid="attention-title">{item.title}</h3>
         <button
           ref={detailTrigger}
@@ -279,7 +277,7 @@ export function AttentionCard({
           surfaceClassName={`${connectType.surface} ${mailStyles.typography} ${mailStyles.portal}`}
         >
           <div className={styles.detail} data-testid="attention-detail">
-            <MailOriginTag origin={item.origin} wrap />
+            <MailOriginTag origin={item.origin} wrap showLabel />
             {badge ? (
               <button
                 type="button"
@@ -572,6 +570,7 @@ export type MailBriefSectionsProps = {
   brief: BriefPart<MailBrief>;
   receiptUpdates: ReceiptPriceUpdate[];
   ownerInitial: string;
+  ownerAvatarUrl?: string | null;
   /** The draft being prepared, by card key. Only one runs at a time. */
   draftBusy: string | null;
   draftFailure: { key: string; message: string } | null;
@@ -698,6 +697,7 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
                 key={`${item.origin?.account ?? ""}/${item.id}`}
                 item={item}
                 ownerInitial={props.ownerInitial}
+                ownerAvatarUrl={props.ownerAvatarUrl}
                 now={props.now}
                 busy={props.draftBusy === item.id}
                 failure={props.draftFailure?.key === item.id ? props.draftFailure.message : null}

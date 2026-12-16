@@ -306,13 +306,10 @@
     padding-inline: 2px var(--page-inline-gutter-standard);
     overflow-x: auto;
     overscroll-behavior-inline: contain;
-    scroll-padding-inline: 2px var(--page-inline-gutter-standard);
-    /* Native scrolling can coast between cards and aligns when it settles near an edge. */
-    scroll-snap-type: x proximity;
     scrollbar-width: none;
   }
   .attentionGrid::-webkit-scrollbar { display: none; }
-  .attentionGrid > .cardItem { flex: 0 0 calc(100% - clamp(56px, 16vw, 100px)); scroll-snap-align: start; }
+  .attentionGrid > .cardItem { flex: 0 0 calc(100% - clamp(56px, 16vw, 100px)); }
   .attentionGrid > .cardItem:only-child { flex-basis: 100%; }
   .attentionGrid .card { gap: 12px; padding-block: 22px 18px; }
   .attentionGrid .card > .rule { margin-block-start: 28px; }
@@ -373,7 +370,6 @@
   font-size: var(--one-type-caption-size);
   line-height: 18px;
 }
-.cardMailbox { max-width: 56%; }
 .cardLabel {
   min-width: 0;
   overflow: hidden;
@@ -427,6 +423,7 @@
   letter-spacing: 0;
 }
 .person + .person { margin-left: -5px; background: var(--app-neutral-fill); color: var(--app-secondary-label); }
+.person .personFallback { background: transparent; color: inherit; font: inherit; }
 .facts { display: flex; min-width: 0; min-height: 20px; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
 .fact {
   display: flex;

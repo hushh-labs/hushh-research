@@ -25,7 +25,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => disposeFixture?.());
 
-async function open(page: Page, width: number, theme: "light" | "dark", scenario: string) {
+async function open(page: Page, width: number, theme: "light" | "dark", scenario: string, brokenAvatar = false) {
   await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
   await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
   const errors: string[] = [];
@@ -33,7 +33,7 @@ async function open(page: Page, width: number, theme: "light" | "dark", scenario
   await page.route("http://localhost/fixture.js", (route) => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
   await page.route("http://localhost/overview", (route) => route.fulfill({
     contentType: "text/html; charset=utf-8",
-    body: `<!doctype html><html class="${theme}" data-scenario="${scenario}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+    body: `<!doctype html><html class="${theme}" data-scenario="${scenario}" ${brokenAvatar ? 'data-avatar="broken"' : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
   }));
   await page.goto("http://localhost/overview");
   await awaitProductFont(page);
@@ -89,7 +89,7 @@ for (const width of [360, 375, 430, 768, 1024, 1280, 1600]) {
         const edge = (await rail.boundingBox())!;
         expect(cards[1]!.x).toBeLessThan(edge.x + edge.width);
         expect(cards[1]!.right).toBeGreaterThan(edge.x + edge.width);
-        await expect(rail).toHaveCSS("scroll-snap-type", /^x( proximity)?$/);
+        await expect(rail).toHaveCSS("scroll-snap-type", "none");
         await expect(rail).toHaveCSS("scrollbar-width", "none");
       }
       await expect(page.getByTestId("update-badge")).toHaveCount(0);
@@ -303,8 +303,9 @@ test("One card on its own is one column, never stretched across two", async ({ p
 // that could not be read named without hiding the others.
 for (const width of [360, 393, 768, 1440]) {
   for (const theme of ["light", "dark"] as const) {
-    test(`All Mail ${theme} at ${width}px: every mailbox together, each item marked, a failed mailbox named`, async ({ page }, testInfo) => {
-      const errors = await open(page, width, theme, "allmail");
+    test(`All Mail ${theme} at ${width}px shows source in details and keeps sender lines clear`, async ({ page }, testInfo) => {
+      const brokenAvatar = width === 360;
+      const errors = await open(page, width, theme, "allmail", brokenAvatar);
       await expect(page.getByTestId("mail-brief")).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
@@ -318,22 +319,36 @@ for (const width of [360, 393, 768, 1440]) {
       await expect(page.getByTestId("mailbox-status-row").nth(0)).toContainText("Could not check");
       await expect(page.getByTestId("mailbox-status-retry")).toHaveCount(1);
 
-      // Every card, update and reminder carries its mailbox; the first two cards tie on importance and come from both.
+      // The first two cards come from different mailboxes. Each action describes its own mailbox.
       const cards = page.getByTestId("attention-card");
       const count = await cards.count();
       expect(count).toBeGreaterThanOrEqual(2);
-      await expect(cards.getByTestId("attention-mailbox")).toHaveCount(count);
+      await expect(cards.getByTestId("mail-origin")).toHaveCount(0);
       const firstTwo: string[] = [];
       for (const card of (await cards.all()).slice(0, 2)) {
-        const mailbox = await card.getByTestId("attention-mailbox").innerText();
-        await expect(card.getByTestId("attention-open")).toHaveAccessibleDescription(mailbox.replace(/\s+/g, " ").trim());
+        const sender = card.getByTestId("attention-sender");
+        await expect(sender).not.toContainText(/neha@hushh\.ai|neha\.personal@example\.com/);
+        const people = card.getByTestId("attention-people");
+        if (brokenAvatar) {
+          await expect(people.locator('[data-slot="avatar-fallback"]')).toHaveText("N");
+          await expect(people.locator('[data-slot="avatar-image"]')).toHaveCount(0);
+        } else {
+          const portrait = people.locator('[data-slot="avatar-image"]');
+          await expect(portrait).toBeVisible();
+          expect(await portrait.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+        }
         await card.getByTestId("attention-open").click();
-        await expect(page.getByTestId("attention-detail").getByTestId("mail-origin")).toHaveText(mailbox.replace(/\s+/g, " ").trim());
+        const origin = page.getByTestId("attention-detail").getByTestId("mail-origin");
+        await expect(origin.getByText("Mailbox", { exact: true })).toBeVisible();
+        const mailbox = (await origin.innerText()).replace(/^Mailbox\s*/, "").trim();
         firstTwo.push(mailbox);
         await page.keyboard.press("Escape");
         await expect(page.getByTestId("attention-detail")).toHaveCount(0);
+        for (const control of ["attention-open", "why-this", "attention-action"]) {
+          await expect(card.getByTestId(control)).toHaveAccessibleDescription(`Mailbox: ${mailbox}`);
+        }
       }
-      expect(new Set(firstTwo.map((text) => text.replace("Mailbox:", "").trim()))).toEqual(new Set(["neha@hushh.ai", "neha.personal@example.com"]));
+      expect(new Set(firstTwo)).toEqual(new Set(["neha@hushh.ai", "neha.personal@example.com"]));
       for (const row of await page.getByTestId("update-row").all()) await expect(row.getByTestId("mail-origin")).toHaveCount(1);
       for (const row of await page.getByTestId("reminder-row").all()) await expect(row.getByTestId("mail-origin")).toHaveCount(1);
 
@@ -346,6 +361,14 @@ for (const width of [360, 393, 768, 1440]) {
         expect(draft[index]!.height).toBeGreaterThanOrEqual(44);
       }
       await testInfo.attach(`all-mail-${theme}-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+      if (theme === "light" && (width === 393 || width === 1440)) {
+        await page.getByTestId("attention-list").evaluate(el => { el.scrollLeft = 0; });
+        await page.screenshot({ path: testInfo.outputPath(`all-mail-${width}.png`) });
+        await cards.first().getByTestId("attention-open").click();
+        await expect(page.getByTestId("attention-detail").getByTestId("mail-origin")).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath(`all-mail-detail-${width}.png`) });
+        await page.keyboard.press("Escape");
+      }
 
       // Choosing a mailbox shows that mailbox alone: no status rows and no mailbox tags.
       await page.getByTestId("mailbox-status-row").nth(0).click();

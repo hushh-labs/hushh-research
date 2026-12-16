@@ -18,6 +18,7 @@ import styles from "./mail-brief.module.css";
 export function MailFollowups({
   brief,
   ownerInitial,
+  ownerAvatarUrl,
   draftBusy,
   draftFailure,
   onWhy,
@@ -32,6 +33,7 @@ export function MailFollowups({
 }: {
   brief: BriefPart<MailBrief>;
   ownerInitial: string;
+  ownerAvatarUrl?: string | null;
   draftBusy: string | null;
   draftFailure: { key: string; message: string } | null;
   onWhy: (target: WhyTarget) => void;
@@ -107,6 +109,7 @@ export function MailFollowups({
                 key={item.id}
                 item={item}
                 ownerInitial={ownerInitial}
+                ownerAvatarUrl={ownerAvatarUrl}
                 busy={draftBusy === item.id}
                 failure={draftFailure?.key === item.id ? draftFailure.message : null}
                 onWhy={onWhy}

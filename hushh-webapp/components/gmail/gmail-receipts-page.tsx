@@ -87,6 +87,7 @@ import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { roleSolid } from "@/lib/morphy-ux/tokens/semantic-roles";
 import { withDeadline } from "@/lib/utils/with-deadline";
 import { useAuth } from "@/hooks/use-auth";
+import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import { openMailComposeInChat, openMailReplyInChat } from "@/lib/mail/mail-compose-handoff";
@@ -248,6 +249,7 @@ function MailPageContent({
   const pathname = usePathname();
   const nativeFrame = useRef<HTMLDivElement>(null);
   const { user, loading, userId } = useAuth();
+  const ownerAvatarUrl = useEffectiveAvatarUrl({ fetchWhenCold: false });
   const { vaultKey, vaultOwnerToken, isVaultUnlocked } = useVault();
   const { confirmTransition, transitionDialog } = useGoogleConnectorTransitionReview(userId ?? undefined, snapshotVaultSessionEpoch());
   const [receipts, setReceipts] = useState<ReceiptListItem[]>([]);
@@ -2445,6 +2447,7 @@ function MailPageContent({
     brief: mailBrief.brief,
     stage: mailBrief.stage,
     ownerInitial: (gmail.status?.google_email ?? "").trim().charAt(0).toUpperCase() || "Y",
+    ownerAvatarUrl,
     draftBusy,
     draftFailure,
     onWhy: setWhyTarget,
@@ -2667,7 +2670,7 @@ function MailPageContent({
               value={workspace}
               onValueChange={setWorkspace}
               panels={{
-                overview: privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox}
+                overview: privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox} ownerAvatarUrl={ownerAvatarUrl}
                     onDraft={requestPrivateDraft} onOpenFollowups={() => setWorkspace("followups")} onOpenReceipt={openReceiptFinding}
                     onReconnect={() => reconnectPrivateMailbox(privateMailbox)} onUnlock={() => setShowVaultUnlock(true)} /> : privateMailState) : (
                   <>
@@ -2697,6 +2700,7 @@ function MailPageContent({
                           fallback={<MailFollowups
                         brief={mailBrief.brief}
                         ownerInitial={briefProps.ownerInitial}
+                        ownerAvatarUrl={ownerAvatarUrl}
                         draftBusy={draftBusy}
                         draftFailure={draftFailure}
                         onWhy={setWhyTarget}
@@ -2712,6 +2716,7 @@ function MailPageContent({
                         <MailFollowups
                         brief={mailBrief.brief}
                         ownerInitial={briefProps.ownerInitial}
+                        ownerAvatarUrl={ownerAvatarUrl}
                         draftBusy={draftBusy}
                         draftFailure={draftFailure}
                         onWhy={setWhyTarget}

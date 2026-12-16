@@ -114,6 +114,7 @@ function sourceEvidence(row: ReminderRow): BriefEvidence | null {
  */
 export function PrivateMailOverview({
   mailbox,
+  ownerAvatarUrl,
   onDraft,
   onOpenFollowups,
   onOpenReceipt,
@@ -121,6 +122,7 @@ export function PrivateMailOverview({
   onUnlock,
 }: {
   mailbox: PrivateMailAccount;
+  ownerAvatarUrl?: string | null;
   onDraft: (request: PrivateDraftRequest) => void;
   onOpenFollowups: () => void;
   onOpenReceipt: (findingId: string) => void;
@@ -536,6 +538,7 @@ export function PrivateMailOverview({
         reminders={{ rows, actions: reminderActions, canWrite: persistence !== null }}
         scanWindow={{ onChoose: session.chooseScanWindow, updating: session.briefUpdating }}
         ownerInitial={ownerInitial}
+        ownerAvatarUrl={ownerAvatarUrl}
         draftBusy={null}
         draftFailure={null}
         onWhy={setWhy}
