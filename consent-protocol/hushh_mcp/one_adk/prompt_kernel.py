@@ -336,6 +336,7 @@ def _build_mail_calendar_cue(
 def _build_drive_files_cue(
     *, drive_admitted: bool, providers: frozenset[str] | None, is_pod_mode: bool | None = None
 ) -> str:
+    pod_active = pod_mode() if is_pod_mode is None else is_pod_mode
     if drive_admitted:
         drive_cue = (
             "\n\nDRIVE READ ADMISSION: enabled for this typed chat. For document contents or "
@@ -343,6 +344,12 @@ def _build_drive_files_cue(
             "(live access requires no selected files or index; preserve links). Keep the "
             "stated date window and file type; never drop or widen a stated period. "
         )
+        if not pod_active and providers is None:
+            drive_cue += (
+                "If access is unknown for a named file or attachment, first check "
+                'discover_workspace_tools(provider="drive") if offered. If blocked, '
+                "ask the owner for the file before proceeding. "
+            )
         if providers is None or "drive" in providers:
             drive_cue += (
                 "For connection status or an explicit question about selected-file processing, "
@@ -361,7 +368,6 @@ def _build_drive_files_cue(
             "inspect_selected_drive_files. Do not claim Drive is disconnected or a file is "
             "absent without a current status check."
         )
-    pod_active = pod_mode() if is_pod_mode is None else is_pod_mode
     if pod_active and os.getenv("POD_FILES_ENABLED", "").lower() in {"1", "true"}:
         drive_cue += (
             "\n\nPRIVATE FILES LIBRARY (/one/files): Call `files` first for uploaded files, "

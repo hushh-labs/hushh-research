@@ -656,6 +656,29 @@ class TestAgentTreeShape:
         assert "Submit Verification Code => phone_mandate.submit_code" not in instruction
         assert "Never claim success until the correlated browser settlement" in instruction
 
+    def test_drive_lookup_guidance_is_limited_to_hub_with_unknown_access(self, monkeypatch):
+        from hushh_mcp.one_adk import prompt_kernel
+        from hushh_mcp.one_adk.workspace_toolsets import STATE_CONNECTED_WORKSPACE_PROVIDERS
+
+        monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *_: True)
+        state = {_tree.STATE_EXECUTION_SURFACE: "typed_chat", _tree.STATE_USER_ID: "owner"}
+
+        def cue(*, pod=False):
+            return _tree.build_one_instruction_blocks(
+                SimpleNamespace(state=state), is_pod_mode=pod
+            ).context
+
+        hint = "discover_workspace_tools"
+        assert hint in cue() and "if offered" in cue()
+        assert hint not in cue(pod=True)
+        assert "call ask_documents_agent" in cue(pod=True)
+        state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = []
+        assert hint not in cue()
+        del state[STATE_CONNECTED_WORKSPACE_PROVIDERS]
+        monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *_: False)
+        assert hint not in cue()
+        assert "DRIVE READ ADMISSION: disabled" in cue()
+
     def test_runtime_instruction_keeps_exact_provider_actions_intelligence_driven(self):
         instruction = _one_runtime_instruction(
             SimpleNamespace(
