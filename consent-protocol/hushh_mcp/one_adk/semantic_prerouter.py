@@ -105,14 +105,18 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: stock_verdict_debate]\n"
             "Open with a direct plain-English view (never use internal card-tier labels "
-            "like ACE, KING, QUEEN, or JACK). Keep uploaded statement file prices strictly "
-            "separate from live market spot prices and state breakeven percent when a held "
-            "position is at a loss. Call get_cached_stock_verdict for instant screening, "
-            "moat thesis, avoid-list status, and valuation multiples. For full stock analysis "
-            "or debate in typed Chat, offer FinanceStockPreview for confirmation. A quote or "
-            "cached screen does not establish a committee result. In typed_chat when "
-            "suggest_follow_ups is available and not waiting for confirmation or setup, end with "
-            "suggest_follow_ups (2 concrete next steps)."
+            "like ACE, KING, QUEEN, or JACK). When the user asks whether to hold, trim, or sell "
+            "a stock they may own and read_portfolio_context is available, call "
+            "read_portfolio_context(section='holdings', source='active', ticker=<TICKER>) ALONE "
+            "in its step first so your answer reconciles their exact shares, cost basis, and "
+            "statement price against the live market quote (never deny seeing a holding shown on "
+            "the inline card). Keep uploaded statement file prices strictly separate from live "
+            "market spot prices and state breakeven percent when a held position is at a loss. "
+            "Call get_cached_stock_verdict for instant screening, moat thesis, avoid-list status, "
+            "and valuation multiples. For full stock analysis or debate in typed Chat, offer "
+            "FinanceStockPreview for confirmation. A quote or cached screen does not establish "
+            "a committee result. In typed_chat when suggest_follow_ups is available and not "
+            "waiting for confirmation or setup, end with suggest_follow_ups (2 concrete next steps)."
         ),
         prefetch_targets=("renaissance_verdict", "yahoo_quote_fast", "sec_cache_check"),
         exemplars=(
@@ -247,9 +251,12 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: statement_import]\n"
             "Keep brokerage statement import inline via FinancePortfolioUpload (supporting PDF, "
-            "CSV, and XLSX statements plus 1-tap Plaid linking). Stage files via "
-            "PodEncryptedArtifactService, preview holding diffs, and require explicit confirmation "
-            "before committing to the owner's vault. Inline cards render below your text (never say 'card above')."
+            "CSV, and XLSX statements plus 1-tap Plaid linking). Always call "
+            "send_a2ui_json_to_client(component='FinancePortfolioUpload') (or show_portfolio_upload) "
+            "in the same turn whenever the owner asks to upload or import a brokerage statement, "
+            "before referring to the uploader below. Stage files via PodEncryptedArtifactService, "
+            "preview holding diffs, and require explicit confirmation before committing to the "
+            "owner's vault. Inline cards render below your text (never say 'card above')."
         ),
         prefetch_targets=("artifact_staging_slots",),
         exemplars=(

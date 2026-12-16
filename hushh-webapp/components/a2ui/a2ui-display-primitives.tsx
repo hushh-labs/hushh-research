@@ -806,7 +806,14 @@ export function renderA2uiDisplayPrimitive(
                 <p className="text-[12px] font-normal leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]">
                   {humanizeA2uiKeyLabel(item.label)}
                 </p>
-                <div className="mt-1.5 text-[20px] font-semibold leading-[1.2] tracking-[-0.025em] text-foreground tabular-nums [overflow-wrap:anywhere]">
+                <div
+                  className={cn(
+                    "mt-1.5 font-semibold leading-[1.2] tracking-[-0.025em] text-foreground tabular-nums",
+                    /^[$€£¥₹+\-−]?[\d,]+(?:\.\d+)?[%kKmMbB]?$/.test(val.trim())
+                      ? "whitespace-nowrap text-[17px] sm:text-[19px]"
+                      : "break-words text-[18px] sm:text-[20px]",
+                  )}
+                >
                   {val}
                 </div>
                 {delta ? (
