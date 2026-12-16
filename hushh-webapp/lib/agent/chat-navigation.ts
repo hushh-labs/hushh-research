@@ -31,10 +31,17 @@ export function chatNavigation(actionId: string, slots: Record<string, unknown>)
   return null;
 }
 
+export function titleRevision(value: unknown): string | undefined {
+  return typeof value === "string" && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(value)
+    ? value : undefined;
+}
+
 export function chatRenameReceipt(slots: Record<string, unknown>) {
   const id = conversationId(slots.conversationId);
   const title = chatTitle(slots.title);
-  return slots.type === "chat.renamed" && id && title ? { id, title } : null;
+  if (slots.type !== "chat.renamed" || !id || !title) return null;
+  const revision = slots.undoable === true ? titleRevision(slots.titleRevision) : undefined;
+  return { id, title, ...(revision ? {revision} : {}) };
 }
 
 export async function openReviewedChat(

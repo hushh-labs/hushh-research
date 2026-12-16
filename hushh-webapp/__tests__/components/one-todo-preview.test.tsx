@@ -263,8 +263,8 @@ describe("One profile To-do live-source parity", () => {
     await screen.findByRole("button", { name: "Add item" });
     fireEvent.click(screen.getByRole("button", { name: "Add item" }));
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Plan trip" } });
-    fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2099-01-02" } });
-    fireEvent.change(screen.getByLabelText("Time"), { target: { value: "09:30" } });
+    fireEvent.change(screen.getByLabelText("Due date"), { target: { value: "2099-01-02" } });
+    fireEvent.change(screen.getByLabelText("Due time"), { target: { value: "09:30" } });
     fireEvent.click(screen.getByRole("button", { name: "Add a note" }));
     fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Tickets" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));

@@ -11,6 +11,7 @@ import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal 
 import { readGoalChatProposal, readGoalPlanProposal, type GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
 import { dismissTopmostOverlay, unwindBackLayer } from "@/lib/navigation/back-layers";
 import { ApiService } from "@/lib/services/api-service";
+import * as goalProjection from "@/lib/services/pod-goals-plan-sync";
 import { AuthService } from "@/lib/services/auth-service";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -29,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   savePlan: vi.fn(),
   setStatus: vi.fn(),
   setTaskStatus: vi.fn(),
+  updateTask: vi.fn(),
   findRelevantGoalTasks: vi.fn(),
 }));
 
@@ -47,10 +49,14 @@ vi.mock("@/lib/capacitor/native-workspace-surface", () => ({
     return props.children;
   },
 }));
-vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: mocks.owner }) }));
+vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: mocks.owner, user: { uid: mocks.owner, getIdToken: async () => "test-token" } }) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({
   isVaultUnlocked: mocks.unlocked, vaultKey: "test-key", vaultOwnerToken: "test-token",
 }) }));
+vi.mock("@/components/vault/vault-unlock-dialog", () => ({
+  VaultUnlockDialog: ({ onOpenChange }: { onOpenChange: (open: boolean) => void }) =>
+    <div role="dialog" aria-label="Unlock vault"><button onClick={() => onOpenChange(false)}>Cancel unlock</button></div>,
+}));
 vi.mock("@/lib/pkm/use-pkm-domain-change-revision", () => ({ usePkmDomainChangeRevision: () => 0 }));
 vi.mock("@/lib/services/goals-pkm-service", () => ({ GoalsPkmService: mocks }));
 vi.mock("@/lib/services/todo-suggestion-service", () => ({
@@ -59,7 +65,7 @@ vi.mock("@/lib/services/todo-suggestion-service", () => ({
 }));
 vi.mock("@/lib/services/todo-list-pkm-service", () => ({
   TODO_LIST_PKM_DOMAIN: "one_todos",
-  TodoListPkmService: { setStatus: mocks.setTaskStatus },
+  TodoListPkmService: { setStatus: mocks.setTaskStatus, update: mocks.updateTask },
 }));
 
 const task: TodoItem = {
@@ -96,6 +102,140 @@ describe("Goals workspace", () => {
     mocks.native = false;
     mocks.search = "";
     mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [task] });
+  });
+
+  it.each(["create", "add", "delete"] as const)("recovers %s readback without repeating the committed write", async kind => {
+    const nextStep = { ...task, id: "new-step", title: "Submit verification", status: "pending" as const, completedAt: null };
+    const nextGoal = kind === "delete" ? { ...goal, status: "deleted" as const, revision: 2 }
+      : kind === "add" ? { ...goal, taskIds: [task.id, nextStep.id], revision: 2 } : goal;
+    const afterWrite = () => {
+      mocks.loadWorkspace.mockRejectedValueOnce(new Error("Readback offline"))
+        .mockResolvedValue({ goals: [nextGoal], tasks: [task, nextStep] });
+      return { success: true };
+    };
+    mocks.loadWorkspace.mockResolvedValue({ goals: kind === "create" ? [] : [goal], tasks: [task] });
+    mocks.create.mockImplementation(async () => ({ goalId: goal.id, result: afterWrite() }));
+    mocks.savePlan.mockImplementation(async () => afterWrite());
+    mocks.setStatus.mockImplementation(async () => afterWrite());
+    render(<GoalsWorkspace />);
+    if (kind === "create") {
+      fireEvent.click(await screen.findByRole("button", { name: "New goal" }));
+      fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: goal.title } });
+      fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    } else {
+      fireEvent.click(await screen.findByRole("button", { name: /Plan launch/ }));
+      if (kind === "add") {
+        fireEvent.click(screen.getByRole("button", { name: "Add step" }));
+        fireEvent.change(screen.getByRole("textbox", { name: "Write the step" }), { target: { value: nextStep.title } });
+        fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+      } else {
+        fireEvent.click(screen.getByRole("button", { name: "Delete", exact: true }));
+        fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+      }
+    }
+    await screen.findByRole("alert");
+    const mutation = kind === "create" ? mocks.create : kind === "add" ? mocks.savePlan : mocks.setStatus;
+    expect(mutation).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: kind === "delete" ? "Retry refresh" : "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    expect(mutation).toHaveBeenCalledOnce();
+    expect(screen.queryByText("This goal is unavailable.")).toBeNull();
+    if (kind === "delete") expect(screen.queryByText(goal.title)).toBeNull();
+    else expect(screen.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
+    if (kind === "add") expect(screen.getByRole("button", { name: `Rename ${nextStep.title}` })).toBeVisible();
+  });
+
+  it("shows a refused deletion inside its confirmation and keeps the goal", async () => {
+    mocks.loadWorkspace.mockResolvedValue({ goals: [goal], tasks: [task] });
+    mocks.setStatus.mockResolvedValue({ success: false });
+    render(<GoalsWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: /Plan launch/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete", exact: true }));
+    const dialog = screen.getByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(/save this goal/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("heading", { name: goal.title })).toBeVisible();
+  });
+
+  it("keeps the unlock dialog open when the cold goal projection arrives", async () => {
+    mocks.unlocked = false;
+    const projection = Promise.withResolvers<Awaited<ReturnType<typeof goalProjection.readGoalsPlanFromPodCustody>>>();
+    const read = vi.spyOn(goalProjection, "readGoalsPlanFromPodCustody").mockReturnValue(projection.promise);
+    try {
+      render(<GoalsWorkspace />);
+      fireEvent.click(screen.getByRole("button", { name: "Unlock vault" }));
+      await screen.findByRole("dialog", { name: "Unlock vault" });
+      await act(async () => { projection.resolve({ available: true, isPrivatePod: true, goals: [goal], tasks: [task] } as Awaited<ReturnType<typeof goalProjection.readGoalsPlanFromPodCustody>>); });
+      expect(await screen.findByRole("button", { name: /Plan launch/ })).toBeVisible();
+      expect(screen.getByRole("dialog", { name: "Unlock vault" })).toBeVisible();
+    } finally { read.mockRestore(); }
+  });
+
+  it("offers the existing vault unlock flow on a locked Goals screen", async () => {
+    mocks.unlocked = false;
+    render(<GoalsWorkspace />);
+    fireEvent.click(screen.getByRole("button", { name: "Unlock vault" }));
+    expect(await screen.findByRole("dialog", { name: "Unlock vault" })).toBeVisible();
+    expect(mocks.create).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel unlock" }));
+    expect(screen.getByRole("button", { name: "Unlock vault" })).toBeVisible();
+  });
+
+  it("keeps a saved goal pending until its readback arrives instead of showing unavailable", async () => {
+    const readback = Promise.withResolvers<{ goals: typeof goal[]; tasks: TodoItem[] }>();
+    mocks.create.mockImplementation(async () => {
+      mocks.loadWorkspace.mockReturnValue(readback.promise);
+      return { goalId: goal.id, result: { success: true } };
+    });
+    render(<GoalsWorkspace />);
+    await screen.findByText("No goals yet");
+    fireEvent.click(screen.getByRole("button", { name: "New goal" }));
+    fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: goal.title } });
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    await waitFor(() => expect(mocks.create).toHaveBeenCalledOnce());
+    expect(screen.queryByText("This goal is unavailable.")).toBeNull();
+    expect(screen.getByLabelText("Goal name")).toHaveValue(goal.title);
+    await act(async () => { readback.resolve({ goals: [goal], tasks: [task] }); });
+    expect(await screen.findByRole("button", { name: "Rename", exact: true })).toBeVisible();
+    expect(screen.queryByText("This goal is unavailable.")).toBeNull();
+  });
+
+  it("requires confirmation to delete a goal and invalidates retained writes on lock", async () => {
+    mocks.loadWorkspace.mockResolvedValue({ goals: [goal], tasks: [task] });
+    const write = Promise.withResolvers<{ success: boolean }>();
+    mocks.setStatus.mockReturnValue(write.promise);
+    const view = render(<GoalsWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: /Plan launch/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete", exact: true }));
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(mocks.setStatus).toHaveBeenCalledOnce());
+    const retained = mocks.setStatus.mock.calls[0][0];
+    expect(retained.isCurrent()).toBe(true);
+    mocks.unlocked = false;
+    advanceVaultSessionEpoch();
+    view.rerender(<GoalsWorkspace />);
+    expect(retained.isCurrent()).toBe(false);
+    await act(async () => { write.resolve({ success: true }); });
+    expect(screen.queryByText(goal.title)).toBeNull();
+    expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+  });
+
+  it("updates checklist progress through the existing task write without completing the goal", async () => {
+    const pendingTask = { ...task, status: "pending" as const, completedAt: null };
+    mocks.loadWorkspace.mockResolvedValue({ goals: [goal], tasks: [pendingTask] });
+    mocks.setTaskStatus.mockImplementation(async () => {
+      mocks.loadWorkspace.mockResolvedValue({ goals: [goal], tasks: [task] });
+      return { success: true };
+    });
+    render(<GoalsWorkspace />);
+    fireEvent.click(await screen.findByRole("button", { name: /Plan launch/ }));
+    expect(screen.getByText("0 of 1 steps done")).toBeVisible();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Complete Draft agenda" }));
+    expect(await screen.findByText("1 of 1 steps done")).toBeVisible();
+    expect(mocks.setTaskStatus).toHaveBeenCalledWith(expect.objectContaining({ status: "done", expectedRevision: 1, isCurrent: expect.any(Function) }));
+    expect(mocks.setStatus).not.toHaveBeenCalled();
   });
 
   it("opens only the receipt goal in production Chat and keeps adding steps review-only", async () => {
@@ -263,36 +403,35 @@ describe("Goals workspace", () => {
       expect.objectContaining({ confirmedByUser: true, draftId: expect.any(String) }));
   });
 
-  it("binds native collection and detail to the same editor and authored return path", async () => {
+  it("binds native search and the interactive detail to the authored return path", async () => {
     mocks.native = true;
     mocks.loadWorkspace.mockResolvedValue({ goals: [{ ...goal, targetDate: "2028-02-29" }], tasks: [task] });
     const view = render(<GoalsWorkspace />);
     await screen.findByRole("button", { name: /Plan launch/ });
     const current = () => mocks.projection.mock.lastCall![0];
-    const row = (key: string) => current().sections.flatMap(section => section.rows).find(item => item.key === key)!;
-    expect(row("goal:goal-a").trailing).toContain("Target");
-    act(() => { row("goal:goal-a").run!(); });
-    expect(row("outcome").detail).toContain("Target");
-    expect(screen.getByText(/Target /)).toHaveAttribute("datetime", "2028-02-29");
+    const row = current().sections.flatMap(section => section.rows).find(item => item.key === "goal:goal-a")!;
+    expect(current().search?.label).toBe("Search goals");
+    expect(row.trailing).toContain("Target");
+    act(() => { row.run!(); });
+    expect(current().contentPresentation).toBe("rich");
     expect(current().contentKey).toBe(goal.id);
-    expect(row("task:task-a")).toMatchObject({ label: task.title, trailing: "Done" });
-    act(() => { row("tasks").run!(); });
-    expect(mocks.push).toHaveBeenCalledWith("/one/tasks?from=goals&goal=goal-a");
-    expect(row("edit").web).toBe(true);
-    act(() => { row("edit").run!(); });
-    expect(current().webChild).toBe(true);
+    expect(screen.getByText("1 of 1 steps done")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Open Tasks" })).toHaveAttribute("href", "/one/tasks?from=goals&goal=goal-a");
+    fireEvent.click(screen.getByRole("button", { name: "Rename", exact: true }));
     expect(screen.getByLabelText("Target date (optional)")).toHaveValue("2028-02-29");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    expect(current().webChild).toBe(false);
-    expect(current().contentKey).toBe(goal.id);
-    expect(mocks.savePlan).not.toHaveBeenCalled();
-    mocks.setStatus.mockResolvedValueOnce({ success: true });
-    await act(async () => { row("status").run!(); });
-    expect(mocks.setStatus).toHaveBeenCalledOnce();
-    expect(mocks.setStatus).toHaveBeenCalledWith(expect.objectContaining({
-      userId: mocks.owner, goalId: goal.id, expectedRevision: goal.revision,
-      status: "completed", confirmedByUser: true,
-    }));
+    fireEvent.click(screen.getByRole("button", { name: "Mark complete", exact: true }));
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+    mocks.setStatus.mockImplementationOnce(async () => {
+      mocks.loadWorkspace.mockResolvedValue({ goals: [{ ...goal, status: "completed" }], tasks: [task] });
+      return { success: true };
+    });
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Mark complete" }));
+    await waitFor(() => expect(mocks.setStatus).toHaveBeenCalledWith(expect.objectContaining({
+      userId: mocks.owner, goalId: goal.id, expectedRevision: goal.revision, status: "completed", confirmedByUser: true,
+      isCurrent: expect.any(Function),
+    })));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     act(() => { unwindBackLayer("/one/goals"); });
     expect(current().contentKey).toBe("collection");
     mocks.unlocked = false;
@@ -300,43 +439,44 @@ describe("Goals workspace", () => {
     expect(screen.queryByText(goal.title)).toBeNull();
   });
 
-  it("retains a failed draft and reuses its identity when the owner retries", async () => {
-    mocks.create.mockResolvedValueOnce({ result: { success: false } })
-      .mockImplementationOnce(async () => {
-        mocks.loadWorkspace.mockResolvedValue({ goals: [goal], tasks: [task] });
-        return { goalId: goal.id, result: { success: true } };
-      });
+  it("retains a failed name-only draft and reuses its identity when the owner retries", async () => {
+    mocks.create.mockResolvedValueOnce({ result: { success: false } }).mockImplementationOnce(async () => {
+      mocks.loadWorkspace.mockResolvedValue({ goals: [{ ...goal, taskIds: [] }], tasks: [task] });
+      return { goalId: goal.id, result: { success: true } };
+    });
     render(<GoalsWorkspace />);
     await screen.findByText("No goals yet");
-    expect(screen.getByRole("link", { name: "Tasks" })).toHaveAttribute("href", "/one/tasks?from=goals");
-    fireEvent.click(screen.getByRole("button", { name: "New goal with suggestions" }));
-    expect(screen.getByLabelText("Category (optional)")).toHaveValue("General");
+    fireEvent.click(screen.getByRole("button", { name: "New goal" }));
+    expect(screen.queryByLabelText("Category (optional)")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add task" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Write a goal name to save.");
+    expect(mocks.create).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: goal.title } });
-    fireEvent.change(screen.getByLabelText("What would success look like?"), { target: { value: goal.outcome } });
-    fireEvent.click(screen.getByRole("button", { name: "Other tasks" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: /Draft agenda/ }));
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
     await screen.findByRole("alert");
     expect(screen.getByLabelText("Goal name")).toHaveValue(goal.title);
-    expect(screen.getByRole("checkbox", { name: /Draft agenda/ })).toBeChecked();
     fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
-    await screen.findByRole("button", { name: "Edit with task suggestions" });
+    await screen.findByRole("button", { name: "Rename", exact: true });
     const first = mocks.create.mock.calls[0];
-    expect(first?.[0]).toMatchObject({ taskIds: [task.id] });
+    expect(first?.[0]).toMatchObject({ title: goal.title, outcome: goal.title, taskIds: [], category: null });
     expect(first?.[1]).toMatchObject({ confirmedByUser: true, draftId: expect.any(String) });
     expect(mocks.create.mock.calls[1]?.[1].draftId).toBe(first?.[1].draftId);
-    expect(screen.getByText("Active")).toBeInTheDocument();
-    expect(screen.getByText("Done")).toBeInTheDocument();
   });
 
   it("unwinds the editor before detail and clears planning information on lock", async () => {
     mocks.loadWorkspace.mockResolvedValue({ goals: [goal], tasks: [task] });
     const view = render(<GoalsWorkspace />);
     fireEvent.click(await screen.findByRole("button", { name: /Plan launch/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Edit with task suggestions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add step" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Write the step" }), { target: { value: "Private unsaved step" } });
+    act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
+    expect(screen.queryByRole("textbox", { name: "Write the step" })).toBeNull();
+    expect(mocks.savePlan).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Rename", exact: true }));
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: "Private unsaved edit" } });
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
-    expect(screen.getByRole("button", { name: "Edit with task suggestions" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Rename", exact: true })).toBeVisible();
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
     expect(screen.getByRole("button", { name: /Plan launch/ })).toBeVisible();
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(false); });
@@ -344,7 +484,7 @@ describe("Goals workspace", () => {
 
     mocks.unlocked = false;
     view.rerender(<GoalsWorkspace />);
-    expect(screen.getByText(/Unlock your vault/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Unlock vault" })).toBeVisible();
     expect(screen.queryByText(goal.title)).not.toBeInTheDocument();
     expect(screen.queryByText(task.title)).not.toBeInTheDocument();
   });
@@ -542,7 +682,7 @@ describe("Goals workspace", () => {
     mocks.loadWorkspace.mockResolvedValue({ goals: [goal], tasks: [task] });
     render(<GoalsWorkspace />);
     expect(screen.queryByText("This goal is unavailable.")).not.toBeInTheDocument();
-    expect(await screen.findByText("1 of 1 done")).toBeVisible();
+    expect(await screen.findByText("1 of 1 steps done")).toBeVisible();
     expect(screen.getByRole("link", { name: "Open Tasks" })).toHaveAttribute("href", "/one/tasks?from=goals&goal=goal-a");
     act(() => { expect(unwindBackLayer("/one/goals")).toBe(true); });
     expect(mocks.replace).toHaveBeenCalledWith("/one/goals", { scroll: false });
@@ -593,17 +733,15 @@ describe("Goals workspace", () => {
     expect(mocks.create.mock.calls[0]?.[0]).toMatchObject({ taskIds: [unrelated.id] });
   });
 
-  it("offers manual linking when the private agent finds no relevant tasks in the Goals editor", async () => {
-    mocks.loadWorkspace.mockResolvedValue({ goals: [{ ...goal, taskIds: [] }], tasks: [task] });
-    render(<GoalsWorkspace />);
-    fireEvent.click(await screen.findByRole("button", { name: /Plan launch/ }));
-    expect(mocks.findRelevantGoalTasks).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Edit with task suggestions" }));
+  it("keeps optional task matching in Chat review without reintroducing it in the manual goal form", async () => {
+    mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [task] });
+    render(<ChatGoalPlanCard proposal={{ title: goal.title, outcome: goal.outcome, taskIds: [] }}
+      credentials={{ userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" }} />);
+    fireEvent.click(screen.getByRole("button", { name: /^Review (plan|with task suggestions)$/ }));
     expect(await screen.findByText("No relevant tasks found.")).toBeVisible();
-    expect(screen.queryByRole("checkbox", { name: /Draft agenda/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Other tasks" }));
     expect(screen.getByRole("checkbox", { name: /Draft agenda/ })).not.toBeChecked();
-    expect(mocks.savePlan).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 
   it("drops an in-flight match when vault authority changes", async () => {
@@ -682,14 +820,14 @@ describe("Goals workspace", () => {
       });
       expect(
         screen.getByText(
-          "Synced from your private agent. Unlock your vault to add or edit goals.",
+          "Your goals are saved in your vault. Unlock to see and edit them.",
         ),
       ).toBeVisible();
       expect(mocks.loadWorkspace).not.toHaveBeenCalled();
       expect(screen.getByRole("button", { name: "New goal" })).toBeDisabled();
 
       fireEvent.click(card);
-      expect(await screen.findByText("1 of 1 done")).toBeVisible();
+      expect(await screen.findByText("1 of 1 steps done")).toBeVisible();
       expect(screen.getByText("Verify cold open readback")).toBeVisible();
       expect(screen.getByText("Done")).toBeVisible();
     } finally {
