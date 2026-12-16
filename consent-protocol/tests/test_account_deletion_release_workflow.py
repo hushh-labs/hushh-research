@@ -1010,7 +1010,7 @@ def test_production_no_longer_hard_blocks_migration_201() -> None:
 def test_dark_source_preflight_runs_before_mutation_without_granting_admission(tmp_path):
     steps = _production_steps()
     names = [step.get("name") for step in steps]
-    index = names.index("Resolve deployment scope") + 1
+    index = names.index("Require qualified Main source") + 1
     check = steps[index]
     assert (
         check["if"]

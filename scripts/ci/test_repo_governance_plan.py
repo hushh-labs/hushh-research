@@ -124,6 +124,7 @@ def test_explicit_ci_control_scripts_are_controller_owned() -> None:
         "scripts/ci/integration-check.sh",
         "scripts/ci/orchestrate.sh",
         "scripts/ci/account-deletion-check.sh",
+        "scripts/ci/account-deletion-fence-decision.py",
         "scripts/ci/backend-check.sh",
         "scripts/ci/validation-results.sh",
         "scripts/ci/check-dco-signoff.sh",
