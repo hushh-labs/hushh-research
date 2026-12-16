@@ -9,8 +9,13 @@ from google.adk.events import Event
 from hushh_mcp.one_adk.chat_task import run_chat_task
 from hushh_mcp.one_adk.pod_agui_context import PodChatContext
 from hushh_mcp.one_adk.pod_chat_inspection import _excerpts
-from hushh_mcp.one_adk.pod_chat_tools import _ONE_APP_NAME
-from hushh_mcp.one_adk.tasks_feed_tools import PodCommitLogTasksStore, _clean_text, reviewed_task_id
+from hushh_mcp.one_adk.pod_chat_tools import _ONE_APP_NAME, _visible_chat_rows
+from hushh_mcp.one_adk.tasks_feed_tools import (
+    POD_TASKS_EVENT_KIND,
+    PodCommitLogTasksStore,
+    _clean_text,
+    reviewed_task_id,
+)
 from hushh_mcp.services.pod_action_proposals import PodActionProposalStore
 from hushh_mcp.services.pod_chat_task_journal import (
     Approve,
@@ -51,6 +56,45 @@ def owner_model(command: Confirm):
         runtime_vertex_project=options.vertex_project,
         runtime_vertex_location=options.vertex_location,
     )
+
+
+class _ReviewedCreateLog:
+    """Keep the existing personal-task writer, but fence its one approved append."""
+
+    def __init__(self, journal: Journal, approval: Task):
+        self.journal = journal
+        self.approval = approval
+        self.require_open = journal.owner.log.require_open
+        self.replay_since = journal.owner.log.replay_since
+
+    async def append(self, kind: str, payload: dict):
+        task = self.approval
+        review = task.pending_review
+        row = payload.get("task") or {}
+        if (
+            kind != POD_TASKS_EVENT_KIND
+            or payload.get("op") != "create"
+            or task.scope != "create_task"
+            or task.state != "saving"
+            or not review
+            or payload.get("owner_id") != task.owner_id
+            or payload.get("task_id") != reviewed_task_id(review.proposal_id)
+            or row.get("task_id") != payload["task_id"]
+            or row.get("title") != review.note
+            or row.get("priority") != "normal"
+            or row.get("due_at") is not None
+            or row.get("notes") != ""
+        ):
+            raise Refused()
+        latest, seq = await self.journal.snapshot()
+        await self.journal.owner.require_access()
+        if (
+            not enabled()
+            or latest.get(task.task_id) != task
+            or now_ms() >= min(task.lease_until_ms, task.expires_at_ms)
+        ):
+            raise Refused()
+        return await self.journal.owner.log.append(kind, payload, expected_seq=seq)
 
 
 class ChatTasks:
@@ -124,8 +168,20 @@ class ChatTasks:
         if not enabled() or latest.get(task.task_id) != task or now_ms() >= task.expires_at_ms:
             raise Refused()
         await self.session(task.conversation_id)
-        await self.session(task.child_conversation_id)
+        child = await self.session(task.child_conversation_id)
         await self.owner.require_access()
+        if task.state == "pending_review":
+            sources = task.source_message_ids
+            if task.new_chat:
+                if sources:
+                    raise Refused()
+            else:
+                if not 1 <= len(sources) <= 6 or len(set(sources)) != len(sources):
+                    raise Refused()
+                # Further turns may have pushed reviewed messages out of the excerpt window.
+                visible = [row["id"] for row in _visible_chat_rows(child, child.events)]
+                if any(visible.count(mid) != 1 for mid in sources):
+                    raise Refused()
 
     async def run(self, task: Task, command: Confirm) -> Task:
         if task.state != "proposed" or not enabled():
@@ -142,15 +198,15 @@ class ChatTasks:
                 task.child_conversation_id, create_for=task if task.new_chat else None
             )
             await self.check(task)
+            # New chats grant instructions only, even after independently added turns.
+            excerpts = {"messages": [], "truncated": False} if task.new_chat else _excerpts(child)
+            if not task.new_chat and not excerpts["messages"]:
+                return await self.log.advance(task, state="failed")
             answer = await run_chat_task(
                 owner_id=task.owner_id,
                 model=model,
                 request=task.request,
-                # A new-chat review grants instructions only, including on a
-                # steered retry after the owner used the child independently.
-                excerpts={"messages": [], "truncated": False}
-                if task.new_chat
-                else _excerpts(child),
+                excerpts=excerpts,
                 scope=task.scope,
                 check=lambda: self.check(task),
             )
@@ -215,14 +271,22 @@ class ChatTasks:
             or self.log.open(payload, binding) != review.note
         ):
             raise Refused()
-        task = await self.log.advance(task, state="saving", lease_until_ms=now_ms() + 30000)
+        task = await self.log.advance(
+            task,
+            state="saving",
+            lease_until_ms=now_ms() + 30000,
+            fenced_create=task.scope == "create_task",
+        )
         await self.check(task)
         try:
             if task.scope == "save_note":
                 await self.proposals.save_checkpoint_note(**args, occurrence_id=binding)
             elif await self.proposals.claim(**args) == payload:
                 await self.check(task)
-                await self.personal.create_task(
+                writer = PodCommitLogTasksStore(
+                    _ReviewedCreateLog(self.log, task), self.owner.require_access
+                )
+                await writer.create_task(
                     task.owner_id, title=review.note, reviewed_proposal_id=review.proposal_id
                 )
 
@@ -230,18 +294,44 @@ class ChatTasks:
         except Exception:
             return await self.log.advance(task, state="unknown")
 
+    async def _resolve_missing_create(self, task: Task, effect_id: str) -> Task:
+        # A removed task also disappears from get_task(). Only a verified, complete
+        # history with no record for this identity can prove it never landed.
+        review = task.pending_review
+        if not task.fenced_create or not review:
+            return task
+        records, cursor = await self.owner.log.replay_since(None)
+        if not cursor or any(
+            record["kind"] == POD_TASKS_EVENT_KIND
+            and record["payload"].get("owner_id") == task.owner_id
+            and record["payload"].get("task_id") == effect_id
+            for record in records
+        ):
+            return task
+        failed = task.model_copy(
+            update=dict(
+                state="failed", revision=task.revision + 1, pending_review=None, fenced_create=False
+            )
+        )
+        await self.log.put(failed, task, observed_seq=cursor.seq)
+        await self.proposals.settle(proposal_id=review.proposal_id, status="failed")
+        return failed
+
     async def verify(self, task: Task) -> Task:
         review = task.pending_review
         if not review:
             return await self.log.advance(task, state="failed")
         binding = self.binding(task)
+        observed_seq = None
         effect_id = review.proposal_id
         if task.scope == "create_task":
             effect_id = reviewed_task_id(review.proposal_id)
+            # A removal after readback must invalidate the completion write.
+            _, observed_seq = await self.log.snapshot()
             row = await self.personal.get_task(task.owner_id, effect_id)
+            if row is None and task.state == "unknown":
+                return await self._resolve_missing_create(task, effect_id)
             verified = row and row["task_id"] == effect_id and row["title"] == review.note
-            if verified and task.state == "saving":
-                await self.proposals.settle(proposal_id=review.proposal_id, status="executed")
         elif task.scope == "save_note":
             saved = await self.proposals.saved_chat_note(
                 owner_id=task.owner_id, binding=binding, proposal_id=review.proposal_id
@@ -253,14 +343,21 @@ class ChatTasks:
             return (
                 task if task.state == "unknown" else await self.log.advance(task, state="unknown")
             )
-        return await self.log.advance(
-            task,
-            state="completed",
-            verified=True,
-            effect_id=effect_id,
-            result=review.note,
-            pending_review=None,
+        completed = task.model_copy(
+            update=dict(
+                revision=task.revision + 1,
+                state="completed",
+                verified=True,
+                effect_id=effect_id,
+                fenced_create=False,
+                result=review.note,
+                pending_review=None,
+            )
         )
+        await self.log.put(completed, task, observed_seq=observed_seq)
+        if task.scope == "create_task":
+            await self.proposals.settle(proposal_id=review.proposal_id, status="executed")
+        return completed
 
     async def receipts(self, task: Task):
         if task.state not in {"completed", "failed", "cancelled"} or not task.attempt:
@@ -301,6 +398,11 @@ class ChatTasks:
         await self.session(command.conversation_id)
         if isinstance(command, Propose):
             return [await self.propose(command)]
+        if isinstance(command, Status) and command.task_id is not None:
+            rows, _ = await self.log.snapshot(task_id=command.task_id)
+            if command.task_id not in rows:
+                raise Refused()
+            return [rows[command.task_id]]
         tasks, _ = await self.log.snapshot()
         if isinstance(command, Status):
             closed = {"completed", "cancelled", "expired", "failed"}

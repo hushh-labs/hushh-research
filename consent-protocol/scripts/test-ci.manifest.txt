@@ -973,6 +973,7 @@ tests/test_one_agent_chat_ingress.py
 tests/test_pod_server.py
 tests/test_pod_chat_inspection.py
 tests/test_pod_chat_tasks.py
+tests/test_chat_task_sources.py
 tests/test_pod_startup_order.py
 
 # Execute the real deploy shell with immutable-artifact fixtures.

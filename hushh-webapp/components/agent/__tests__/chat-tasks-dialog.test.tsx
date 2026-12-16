@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // @vitest-environment jsdom
+import { webcrypto } from "node:crypto";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ChatTasksDialog from "../chat-tasks-dialog";
@@ -57,6 +58,7 @@ const props = {
 };
 const response = (t: ChatTask) => Response.json({ tasks: [t] });
 beforeEach(() => {
+  vi.stubGlobal("crypto", webcrypto);
   vi.stubEnv("NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED", "1");
   current.mockReturnValue(true);
   resolveModel.mockResolvedValue({ mode: "managed" });
@@ -64,6 +66,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.resetAllMocks();
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
 
@@ -134,39 +137,149 @@ describe("Owner chat tasks", () => {
     ).rejects.toThrow();
     expect(call).toHaveBeenCalledTimes(1);
   });
+  const review = { note: "Prepare notes", proposal_id: "gchat_" + "a".repeat(32) };
+  const pending: ChatTask = {
+    ...task, scope: "create_task", state: "pending_review", pending_review: review, revision: 3, attempt: 1,
+    source_message_ids: ["first-user"],
+  };
+  const completed: ChatTask = {
+    ...pending, state: "completed", verified: true, result: review.note,
+    effect_id: "task_fbcb25469c7ddacb67f2", pending_review: null, revision: 5,
+  };
+  const approval = {
+    operation: "approve" as const, task_id: task.task_id, revision: 3, proposal_id: review.proposal_id,
+  };
+  const send = (command = approval, displayed = pending) => sendTaskCommand(session, command, new AbortController().signal, displayed);
+  const commands = () => call.mock.calls.map(([, init]) => JSON.parse(init.body).operation);
+
   it.each(["create_task", "save_note"] as const)(
     "binds a single approval for %s to the reviewed revision and verifies readback",
     async (scope) => {
-      const review = { note: "Prepare notes", proposal_id: "gchat_" + "a".repeat(32) };
-      const pending = { ...task, scope, state: "pending_review" as const, pending_review: review };
-      call.mockResolvedValueOnce(response(pending)).mockResolvedValueOnce(
-        response({
-          ...pending,
-          state: "completed",
-          verified: true,
-          result: review.note,
-          effect_id: "proof",
-          pending_review: null,
-          revision: 2,
-        })
-      );
+      const before = { ...pending, scope };
+      const after = { ...completed, scope, effect_id: scope === "save_note" ? review.proposal_id : completed.effect_id };
+      call.mockResolvedValueOnce(response(before)).mockResolvedValueOnce(response(before))
+        .mockResolvedValueOnce(response(after)).mockResolvedValueOnce(response(after));
       render(<ChatTasksDialog {...props} />);
       const button = await screen.findByText(
         scope === "create_task" ? "Create task in One" : "Save this note"
       );
+      fireEvent.click(screen.getByText("Source messages (1)"));
+      expect(screen.getByText("first-user")).toBeVisible();
       fireEvent.click(button);
       fireEvent.click(button);
       await screen.findByText("Finished");
-      expect(call).toHaveBeenCalledTimes(2);
-      expect(JSON.parse(call.mock.calls[1]?.[1].body)).toEqual({
-        operation: "approve",
-        conversation_id: "parent",
-        task_id: task.task_id,
-        revision: 1,
-        proposal_id: review.proposal_id,
-      });
+      expect(screen.getByText("first-user")).toBeVisible();
+      expect(commands()).toEqual(["status", "status", "approve", "status"]);
+      expect(JSON.parse(call.mock.calls[2]?.[1].body)).toEqual({ ...approval, conversation_id: "parent" });
     }
   );
+
+  it.each([
+    { task_id: crypto.randomUUID() }, { child_conversation_id: "other" }, { attempt: 2 },
+    { effect_id: "task_" + "b".repeat(20) }, { result: "Changed title" },
+    { scope: "save_note", effect_id: review.proposal_id }, { revision: 4 }, { revision: 6 },
+    { verified: false }, { pending_review: review }, { source_message_ids: ["other"] },
+  ] as const)("rejects a mismatched completion %o without replay", async bad => {
+    call.mockResolvedValueOnce(response(pending)).mockResolvedValueOnce(response({ ...completed, ...bad }));
+    await expect(send()).rejects.toThrow();
+    expect(commands()).toEqual(["status", "approve"]);
+  });
+
+  it.each([
+    { source_message_ids: ["unreviewed"] }, { child_conversation_id: "other" },
+    { scope: "save_note" as const }, { pending_review: { ...review, note: "Changed title" } },
+  ])("refuses substituted review content at the same revision %o", async (change) => {
+    call.mockResolvedValueOnce(response({ ...pending, ...change }));
+    await expect(send()).rejects.toThrow("CHAT_TASK_UNCONFIRMED");
+    expect(commands()).toEqual(["status"]);
+    expect(JSON.parse(call.mock.calls[0][1].body)).toEqual({
+      operation: "status", conversation_id: "parent", task_id: pending.task_id,
+    });
+  });
+
+  it("refuses a stale approval before dispatch", async () => {
+    call.mockResolvedValueOnce(response({ ...pending, revision: 4 }));
+    await expect(send()).rejects.toThrow();
+    expect(commands()).toEqual(["status"]);
+  });
+
+  it("does not retry a lost approval or accept stale durable readback", async () => {
+    call.mockResolvedValueOnce(response(pending)).mockRejectedValueOnce(new Error("lost"));
+    await expect(send()).rejects.toThrow();
+    expect(commands()).toEqual(["status", "approve"]);
+    call.mockClear();
+    call.mockResolvedValueOnce(response(pending)).mockResolvedValueOnce(response(completed))
+      .mockResolvedValueOnce(response(pending));
+    await expect(send()).rejects.toThrow();
+    expect(commands()).toEqual(["status", "approve", "status"]);
+  });
+
+  it("preserves unknown and reconciles by readback without re-approving", async () => {
+    const unknown: ChatTask = { ...pending, state: "unknown", revision: 5 };
+    const reconcile = { operation: "reconcile" as const, task_id: task.task_id, revision: 5 };
+    const verified = { ...completed, revision: 6 };
+    call.mockResolvedValueOnce(response(pending)).mockResolvedValueOnce(response(unknown));
+    expect(await send()).toEqual([unknown]);
+    for (const row of [unknown, unknown, unknown, verified, verified]) call.mockResolvedValueOnce(response(row));
+    const signal = new AbortController().signal;
+    expect(await sendTaskCommand(session, reconcile, signal)).toEqual([unknown]);
+    expect(await sendTaskCommand(session, reconcile, signal)).toEqual([verified]);
+    expect(commands()).toEqual(["status", "approve", "status", "reconcile", "status", "reconcile", "status"]);
+  });
+  it("never repeats an approval after an unknown outcome", async () => {
+    const unknown: ChatTask = { ...pending, state: "unknown", revision: 5 };
+    call.mockResolvedValueOnce(response(pending)).mockResolvedValueOnce(response(unknown))
+      .mockResolvedValueOnce(response(unknown));
+    expect(await send()).toEqual([unknown]);
+    await expect(send()).rejects.toThrow("CHAT_TASK_UNCONFIRMED");
+    expect(commands()).toEqual(["status", "approve", "status"]);
+  });
+
+  it("restores an existing receipt only at the exact terminal revision", async () => {
+    const command = { operation: "reconcile" as const, task_id: task.task_id, revision: 5 };
+    const check = () => sendTaskCommand(session, command, new AbortController().signal);
+    call.mockResolvedValueOnce(response(completed)).mockResolvedValueOnce(response(completed));
+    expect(await check()).toEqual([completed]);
+    call.mockResolvedValueOnce(response(completed))
+      .mockResolvedValueOnce(response({ ...completed, result: "Changed" }));
+    await expect(check()).rejects.toThrow("CHAT_TASK_UNCONFIRMED");
+    expect(commands()).toEqual(["status", "reconcile", "status", "reconcile"]);
+  });
+
+  it("rejects a different note proposal even if the note text matches", async () => {
+    call.mockResolvedValueOnce(response({ ...pending, scope: "save_note" }))
+      .mockResolvedValueOnce(response({ ...completed, scope: "save_note", effect_id: "gchat_" + "b".repeat(32) }));
+    await expect(send(approval, { ...pending, scope: "save_note" })).rejects.toThrow("CHAT_TASK_UNCONFIRMED");
+    expect(commands()).toEqual(["status", "approve"]);
+  });
+
+  it("withholds an uncited review and its approval", async () => {
+    call.mockResolvedValueOnce(
+      response({
+        ...task,
+        scope: "save_note",
+        state: "pending_review",
+        pending_review: { note: "Unverified draft", proposal_id: "gchat_" + "a".repeat(32) },
+      })
+    );
+    render(<ChatTasksDialog {...props} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/source messages/);
+    expect(screen.queryByText("Unverified draft")).toBeNull();
+    expect(screen.queryByText("Save this note")).toBeNull();
+    expect(screen.getByText("Stop")).toBeVisible();
+  });
+  it.each([
+    { new_chat: true, source_message_ids: ["foreign"] },
+    { new_chat: false, source_message_ids: ["same", "same"] },
+    { new_chat: false, source_message_ids: [] },
+  ])("withholds inconsistent answer sources %o", async (fields) => {
+    call.mockResolvedValueOnce(
+      response({ ...task, ...fields, revision: 3, attempt: 1, state: "completed", verified: true, result: "Unverified" })
+    );
+    render(<ChatTasksDialog {...props} />);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/source messages/);
+    expect(screen.queryByText("Unverified")).toBeNull();
+  });
   it("keeps controls available while another chat occupies the last slot", async () => {
     call.mockImplementation(async (_path, init) =>
       JSON.parse(init.body).operation === "confirm"
