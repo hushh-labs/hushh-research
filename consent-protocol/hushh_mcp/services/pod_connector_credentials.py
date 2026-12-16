@@ -597,6 +597,31 @@ def known_connector_ids() -> tuple[str, ...]:
     return tuple(_KNOWN_CONNECTORS)
 
 
+def effective_credential_status(credential: Optional[ConnectorCredential]) -> str:
+    """Project live usability without mutating sealed records when env is unset."""
+    if credential is None:
+        return STATUS_ABSENT
+    status = getattr(credential, "status", STATUS_ABSENT)
+    if status != STATUS_CONNECTED:
+        return status
+    profile = getattr(credential, "client_profile", None)
+    if profile is None or profile == HUB_BRIDGED_PROFILE:
+        return STATUS_CONNECTED
+    if not getattr(credential, "refresh_token", None):
+        return STATUS_NEEDS_REAUTH
+    client_id = getattr(credential, "client_id", "")
+    if profile == "owner_client":
+        owner = _ACTIVE.get("google_owner_client")
+        if owner is None or owner.client_id != client_id or not owner.client_secret:
+            return STATUS_NEEDS_REAUTH
+        return STATUS_CONNECTED
+    from hushh_mcp.services import pod_google_oauth as google  # noqa: PLC0415
+
+    if not google.client_matches_active_configuration(profile, client_id):
+        return STATUS_NEEDS_REAUTH
+    return STATUS_CONNECTED
+
+
 def connector_states() -> Optional[dict[str, str]]:
     """``connected|needs_reauth|absent`` per Google connector; None while unreadable."""
     if _LOAD_FAILED:
@@ -604,9 +629,10 @@ def connector_states() -> Optional[dict[str, str]]:
     result: dict[str, str] = {}
     for name in GOOGLE_CONNECTORS:
         accounts = connector_account_credentials(name)
-        if any(item.status == STATUS_CONNECTED for item in accounts):
+        statuses = [effective_credential_status(item) for item in accounts]
+        if any(status == STATUS_CONNECTED for status in statuses):
             result[name] = STATUS_CONNECTED
-        elif any(item.status == STATUS_NEEDS_REAUTH for item in accounts):
+        elif any(status == STATUS_NEEDS_REAUTH for status in statuses):
             result[name] = STATUS_NEEDS_REAUTH
         else:
             result[name] = STATUS_ABSENT
@@ -625,7 +651,7 @@ def connector_permissions(
     capabilities = {"read": False, "manage": False}
     if (
         credential is not None
-        and credential.status == STATUS_CONNECTED
+        and effective_credential_status(credential) == STATUS_CONNECTED
         and (credential.refresh_token or credential.client_profile == HUB_BRIDGED_PROFILE)
     ):
         for level in capabilities:

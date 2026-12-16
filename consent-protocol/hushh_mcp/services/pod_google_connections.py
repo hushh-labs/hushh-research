@@ -131,12 +131,19 @@ class PodGoogleConnections:
                     (
                         item
                         for item in all_local
-                        if not item.account_id and item.status == credentials.STATUS_CONNECTED
+                        if not item.account_id
+                        and credentials.effective_credential_status(item)
+                        == credentials.STATUS_CONNECTED
                     ),
                     None,
                 )
                 or next(
-                    (item for item in all_local if item.status == credentials.STATUS_CONNECTED),
+                    (
+                        item
+                        for item in all_local
+                        if credentials.effective_credential_status(item)
+                        == credentials.STATUS_CONNECTED
+                    ),
                     None,
                 )
                 or next((item for item in all_local if not item.account_id), all_local[0])
@@ -320,13 +327,14 @@ class PodGoogleConnections:
                         status_code=409,
                         reason_code="calendar_account_mismatch",
                     )
-        if held is None or held.status != credentials.STATUS_CONNECTED:
+        held_status = credentials.effective_credential_status(held)
+        if held is None or held_status != credentials.STATUS_CONNECTED:
             raise GoogleConnectionError(
                 "Connect Google first",
                 status_code=401,
                 reason_code=_REASONS[
                     NEEDS_REAUTH
-                    if held and held.status == credentials.STATUS_NEEDS_REAUTH
+                    if held and held_status == credentials.STATUS_NEEDS_REAUTH
                     else NOT_CONNECTED
                 ],
             )
