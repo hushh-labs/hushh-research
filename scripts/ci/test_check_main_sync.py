@@ -356,5 +356,96 @@ class BoundedBaseFreshnessTests(unittest.TestCase):
                 fresh = self.repo.check("block", MAIN_SYNC_BRANCH=base)
                 self.assertEqual(fresh.code, 0, fresh.output)
 
+
+class ProductMirrorHookTests(unittest.TestCase):
+    manifest = "consent-protocol/hushh_mcp/agents/one/agent.yaml"
+    registry = "contracts/agents/product-agent-registry.v2.json"
+    graph = "contracts/kai/one-capability-graph.v1.json"
+    catalog = "hushh-webapp/lib/generated/one-location-workflow-card-catalog.v1.ts"
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory(prefix="mirror-hook-")
+        self.addCleanup(temp.cleanup)
+        self.repo = Repo(Path(temp.name))
+        self.base = self.change("consent-protocol/README.md", *FILES)
+        self.repo.git("update-ref", "refs/remotes/origin/uat", self.base)
+        self.repo.git("checkout", "-qb", "feature")
+        self.calls = self.repo.root / "calls"
+        for tool in ("gh", "python3", "node"):
+            stub = self.repo.root / tool
+            stub.write_text(
+                '#!/bin/sh\ncase "$1" in pr|-m) exit 0 ;; esac\n'
+                'echo "$*" >> "$CALLS"\n[ "$1" != "$FAIL_SCRIPT" ]\n', encoding="utf-8",
+            )
+            stub.chmod(0o755)
+        self.commands = [
+            "consent-protocol/scripts/generate_product_agent_registry.py --check",
+            f"consent-protocol/scripts/generate_capability_graph.py --check --base-ref {self.base}",
+            "hushh-webapp/scripts/voice/generate-one-location-workflow-card-catalog.mjs --check",
+        ]
+
+    def change(self, *paths: str) -> str:
+        for path in paths:
+            (self.repo.work / path).parent.mkdir(parents=True, exist_ok=True)
+        return self.repo.commit(paths, 1, "feature")
+
+    def push_hook(self, *heads: str, destination="uat", fail="", expected=0) -> str:
+        self.calls.write_text("", encoding="utf-8")
+        result = subprocess.run(
+            ["sh", str(ROOT / "consent-protocol/ops/monorepo/pre-push.sh"), "origin", "hushh-research"],
+            cwd=self.repo.work, capture_output=True, text=True,
+            env={**self.repo.env, "MAIN_SYNC_BRANCH": destination, "FAIL_SCRIPT": fail,
+                 "CALLS": str(self.calls), "PATH": f"{self.repo.root}:{self.repo.env['PATH']}",
+                 "CONSENT_PRE_PUSH_SYNC_CHECK": "0"},
+            input="".join(f"refs/heads/feature {sha} refs/heads/feature{i} {'0' * 40}\n"
+                          for i, sha in enumerate(heads)),
+        )
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return result.stderr
+
+    def test_each_input_selects_ordered_read_only_checks(self) -> None:
+        for path in (self.manifest, "consent-protocol/hushh_mcp/agents/pkm_memory_kernel.v3.md",
+                     self.registry, "consent-protocol/" + self.registry, self.graph,
+                     "consent-protocol/" + self.graph, "hushh-webapp/" + self.graph, self.catalog):
+            with self.subTest(path=path):
+                self.repo.git("reset", "--hard", self.base)
+                self.push_hook(self.change(path))
+                self.assertEqual(self.calls.read_text().splitlines(), self.commands)
+
+    def test_mixed_refs_once_and_stale_generator_stops_chain(self) -> None:
+        head = self.change(self.registry, self.graph, self.manifest)
+        self.assertIn("not the checked-out branch", self.push_hook(self.base, head, head, "0" * 40))
+        self.assertEqual(self.calls.read_text().splitlines(), self.commands)
+        for index, command in enumerate(self.commands):
+            self.push_hook(head, fail=command.split()[0], expected=1)
+            self.assertEqual(self.calls.read_text().splitlines(), self.commands[:index + 1])
+
+    def test_manifest_removal_and_destination_only_changes(self) -> None:
+        published = self.change(self.manifest)
+        self.repo.git("update-ref", "refs/remotes/origin/uat", published)
+        self.repo.git("rm", "-q", self.manifest)
+        removed = self.change("notes.txt")
+        self.push_hook(removed)
+        self.assertEqual(self.calls.read_text().splitlines()[1], self.commands[1].replace(self.base, published))
+        self.repo.git("checkout", "-qB", "feature", self.base)
+        self.push_hook(self.change("other.txt"))
+        self.assertEqual(self.calls.read_text(), "")
+
+    def test_no_unrelated_or_unverifiable_checkout_is_checked(self) -> None:
+        self.push_hook(self.change("notes.txt"))
+        self.assertEqual(self.calls.read_text(), "")
+        head = self.change(self.registry)
+        self.push_hook("0" * 40, self.base)
+        self.assertEqual(self.calls.read_text(), "")
+        for destination in ("", "missing"):
+            self.assertIn("destination unavailable", self.push_hook(head, destination=destination))
+            self.assertEqual(self.calls.read_text(), "")
+        (self.repo.work / "notes.txt").write_text("unrelated", encoding="utf-8")
+        self.push_hook(head)
+        self.assertEqual(self.calls.read_text().splitlines(), self.commands)
+        (self.repo.work / self.registry).write_text("uncommitted", encoding="utf-8")
+        self.assertIn("uncommitted inputs", self.push_hook(head))
+        self.assertEqual(self.calls.read_text(), "")
+
 if __name__ == "__main__":
     unittest.main()

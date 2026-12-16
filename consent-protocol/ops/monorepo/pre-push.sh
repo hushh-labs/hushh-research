@@ -215,6 +215,56 @@ run_sync_gate() {
   return 0
 }
 
+# These generators read the checkout. Only check the matching branch tip
+# against its known destination, after the freshness check.
+check_product_mirrors() (
+  cd "$REPO_ROOT" || exit 1
+  export GIT_NO_LAZY_FETCH=1 PYTHONDONTWRITEBYTECODE=1
+  base_ref="refs/remotes/$MAIN_SYNC_REMOTE/$MAIN_SYNC_BRANCH"
+  if [ -z "$MAIN_SYNC_BRANCH" ] ||
+     ! base=$(git rev-parse --verify --quiet "$base_ref^{commit}") ||
+     ! fork=$(git merge-base "$base" "$mirror_head"); then
+    echo "[pre-push] Product mirrors unchecked: destination unavailable. Set MAIN_SYNC_BRANCH." >&2
+    exit 0
+  fi
+
+  set -- ':(glob)consent-protocol/hushh_mcp/agents/*/agent.yaml' \
+    ':(glob)consent-protocol/hushh_mcp/agents/*/knowledge.yaml' \
+    ':(glob)consent-protocol/hushh_mcp/agents/*.md' \
+    consent-protocol/hushh_mcp/agents/capability_graph_evolution.v1.json \
+    consent-protocol/hushh_mcp/hushh_adk/manifest.py \
+    consent-protocol/hushh_mcp/services/app_intelligence_runtime.py \
+    consent-protocol/hushh_mcp/services/location_onboarding_runtime.py \
+    consent-protocol/api/routes/one/capability_runtime.py \
+    consent-protocol/scripts/generate_product_agent_registry.py \
+    consent-protocol/scripts/generate_capability_graph.py consent-protocol/scripts/capability_graph_history.py \
+    contracts/agents/product-agent-registry.v2.json consent-protocol/contracts/agents/product-agent-registry.v2.json \
+    consent-protocol/contracts/kai/kai-action-gateway.vnext.json \
+    consent-protocol/contracts/kai/one-route-orchestration-index.v1.json \
+    contracts/kai/one-capability-graph.v1.json consent-protocol/contracts/kai/one-capability-graph.v1.json \
+    hushh-webapp/contracts/kai/one-capability-graph.v1.json \
+    hushh-webapp/scripts/voice/generate-one-location-workflow-card-catalog.mjs \
+    hushh-webapp/lib/generated/one-location-workflow-card-catalog.v1.ts
+  if git diff --quiet --no-renames "$fork" "$mirror_head" -- "$@"; then
+    exit 0
+  else
+    [ "$?" -eq 1 ] || exit 1
+  fi
+  dirty=$(git --no-optional-locks status --porcelain --untracked-files=all -- "$@") || exit 1
+  if [ -n "$dirty" ] || [ "$(git rev-parse HEAD)" != "$mirror_head" ]; then
+    echo "[pre-push] Product mirrors unchecked: changed checkout or uncommitted inputs. Verify on clean HEAD." >&2
+    exit 0
+  fi
+
+  python=consent-protocol/.venv/bin/python3
+  if [ ! -x "$python" ]; then python=consent-protocol/.venv/bin/python; fi
+  if [ ! -x "$python" ]; then python=python3; fi
+  "$python" consent-protocol/scripts/generate_product_agent_registry.py --check &&
+    "$python" consent-protocol/scripts/generate_capability_graph.py --check --base-ref "$base" &&
+    node hushh-webapp/scripts/voice/generate-one-location-workflow-card-catalog.mjs --check
+)
+
+mirror_head=""
 should_check_subtree=0
 should_check_main=0
 
@@ -225,11 +275,23 @@ else
   case "$URL" in
     *hushh-research*)
       should_check_main=1
-      while read local_ref local_sha remote_ref remote_sha; do
+      head_sha=$(git rev-parse --verify HEAD 2>/dev/null || true)
+      while read -r local_ref local_sha remote_ref remote_sha; do
         [ -z "$local_sha" ] && continue
 
+        case "$local_sha" in *[!0]*) ;; *) continue ;; esac
+        case "$remote_ref" in
+          refs/heads/*)
+            if [ "$local_sha" = "$head_sha" ] &&
+               { [ "$local_ref" = HEAD ] || [ "$local_ref" = "refs/heads/$CURRENT_BRANCH_NAME" ]; }; then
+              mirror_head="$local_sha"
+            else
+              echo "[pre-push] Product mirrors unchecked for $remote_ref: not the checked-out branch." >&2
+            fi
+            ;;
+        esac
+
         RANGE=""
-        CURRENT_BRANCH_NAME=$(git branch --show-current 2>/dev/null || true)
         MAIN_BASE_REF="${MAIN_SYNC_REMOTE}/${MAIN_SYNC_BRANCH}"
 
         if [ "$CURRENT_BRANCH_NAME" != "$MAIN_SYNC_BRANCH" ] && \
@@ -302,6 +364,10 @@ fi
 
 if [ "$CHECK_ONLY" -eq 1 ]; then
   exit 0
+fi
+
+if [ -n "$mirror_head" ]; then
+  check_product_mirrors || exit 1
 fi
 
 if [ -n "$CP_FILES" ]; then
