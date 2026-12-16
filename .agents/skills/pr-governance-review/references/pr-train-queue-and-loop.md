@@ -62,3 +62,13 @@ Use CLI fields supported by the installed GitHub CLI. For `gh pr checks`, use
 `name,state,bucket,link,completedAt`; do not assume a `conclusion` field is
 available. For merge queue state, use GraphQL `isInMergeQueue` and
 `mergeQueueEntry { state position }`.
+
+## Asynchronous Dev batches
+
+For the Dev pilot, use only PRs owned by the authenticated operator in the current review scope. Report overlapping contributor changes and leave their branches and queue positions alone. Keep unrelated changes, including CI improvements, outside a release candidate.
+
+1. Pin the live Dev ref and each reviewed head. Use the train graph to identify shared paths, contracts and dependencies. Prepare compatible changes in an isolated integration branch. A file overlap requires a reviewed resolution. Preserve individual authorship and link the source PRs.
+2. Run independent local checks while earlier work waits for CI. Push one finished batch. Prepare the next group without moving a branch under validation. Keep a passing single PR on its ordinary path when grouping adds no value.
+3. Keep source queue entries until the integration PR passes. Recheck ownership, review decisions, active entries, current heads, destination, validation attempt, tested tree and combined receipt through the normal landing authority. A changed input invalidates that proof. An ancestor check proves inclusion of the commit only. Inspect the resulting behavior of any paths subsequently edited or reverted.
+4. Only the parent may retire confirmed redundant entries within the approved scope. Preserve work and positions if coverage or the landing route remains uncertain. Reconcile an uncertain response by reading current state before retrying.
+5. Isolate an interaction failure locally, then requalify just the changed candidate through its required gates. Compare time from readiness to merge, failed batches and runner minutes with comparable single-PR runs. Keep scheduling waits separate from job execution. GitHub merge limits alone cannot combine validation runs.
