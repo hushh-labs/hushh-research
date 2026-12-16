@@ -118,12 +118,9 @@ Notes:
 2. Backend (`./bin/hushh backend --mode local --reload`) runs uvicorn on `:8000`
    (ENVIRONMENT=development for local). Confirm: `Uvicorn running on
    http://127.0.0.1:8000` and `Application startup complete`.
-3. The frontend uses Turbopack on `:3000`. If the worktree has a verified shared
-   dependency link outside the resolver root and Turbopack cannot resolve Next,
-   stop only that web process. Keep the activated local profile and use
-   `npm --prefix hushh-webapp run dev:webpack -- --hostname 127.0.0.1 --port 3000`.
-   Check the package manifest and lockfile match the dependency owner. Never
-   install through the link. Follow the host resource guard for both commands.
+3. Keep Turbopack on `:3000`. An external dependency link can escape its resolver root. Stop only the owned listener and retain the activated profile. Never install through the link or change bundlers to work around it.
+   Use a physical install in a fresh worktree. On macOS with APFS, from `hushh-webapp`, set `source_web` to the trusted source web directory with a physical install. Run `test -n "$source_web" && test ! -e node_modules && test ! -L node_modules && test ! -L "$source_web/node_modules" && cmp package.json "$source_web/package.json" && cmp package-lock.json "$source_web/package-lock.json" && cp -cR "$source_web/node_modules" node_modules && node ../scripts/ci/reuse-local-node-modules.mjs`. Check free space first. If validation fails, keep the server stopped and use the locked install in a clean checkout.
+   Follow the host resource guard. On large hosts, bound V8 old space explicitly for local validation, for example `NODE_OPTIONS=--max-old-space-size=4096 RAYON_NUM_THREADS=2 npm run dev -- --hostname 127.0.0.1 --port 3000` with the local profile active. Measure the listener’s physical footprint after compilation and warm navigation. The heap setting does not cap process memory.
 
 ### Connected Chat on localhost
 

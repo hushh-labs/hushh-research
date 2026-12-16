@@ -51,14 +51,14 @@ Non-owned surfaces:
 
 ## Workflow
 
-For One, select checks from the [execution and recovery map](../../../docs/architecture/modules/one.md#review-a-change). Distinguish a passing component test, a live request and a verified owner outcome. Include the relevant negative control.
+For One, select checks from the [execution and recovery map](../../../docs/architecture/modules/one.md#review-a-change). Include the relevant negative control. Use the [76 first-tool cases](../../../consent-protocol/scripts/eval_cases/one_first_tool.v1.json) as diagnostic references for routing. Record the admitted tools, clock and surface when explaining a miss. Preserve the reference scores and report mismatches separately. Do not require a particular first tool for release acceptance unless a binding policy requires that operation. Verify the signed-in owner’s result, scoped effects and recovery against the serving revision. Simulated services and tool-disabled replay earn no owner acceptance credit.
 
 1. Start from the contract or user-visible behavior that needs proof.
 2. For runtime and interface work, start with the [localhost verification loop](../repo-operations/references/branch-runtime-ops.md#runtime-terminals). Pair a reproduced failure with a passing control. Choose focused tests for the owning code and verify both cases on the combined candidate before hosted checks.
 3. Keep frontend and backend contract tests aligned with the same user-visible or policy-visible rule.
 4. Do not add one-time, manual, skipped-by-default, or source-string tests to routine suites when a reusable runtime helper, component test, service test, or script-first smoke proves the behavior.
 5. Source-reading contract tests are allowed only for explicit architecture boundaries with no cheaper runtime surface; delete them when behavior-level coverage becomes available.
-6. Legacy, migration, and compatibility tests stay only while they protect a live compatibility/removal boundary; otherwise delete or move the durable fact into the canonical contract.
+6. Before retiring a test, identify the contract it protected and cite the approved behavior change or equivalent coverage. Check supported clients, migrations and recovery paths. Preserve any live invariant in the owning suite and show that its negative control catches the regression. A failing assertion alone cannot justify removal. Keep mandatory checks in place.
 7. Use Playwright only when a real browser is required; follow `browser-verification-contract.md` for protected routes.
 8. For signed-in, vault, PKM, Email Helper, consent, or app-review proof, resolve the reviewer from runtime env (`REVIEWER_UID`; deprecated aliases only as migration fallbacks) and assert the browser session, vault owner, workflow owner, and PKM data owner are the same user. Do not validate against copied recipients, counterparty labels, admin fixtures, or a hardcoded UID/email.
 9. Treat CI pipeline ownership as `repo-operations` unless the primary question is what should be verified.

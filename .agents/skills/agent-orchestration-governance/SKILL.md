@@ -72,6 +72,17 @@ Non-owned surfaces:
 9. Route product-direction, founder-language, One/Kai/Nav, PKM, voice/action, and PR north-star lanes through the Founder Wiki North-Star Probe when material; repo/wiki divergence is `current_state_vs_north_star_drift`.
 10. Run agent validation, fleet audit, router smoke, canonical-source check, skill lint, and repo/docs governance checks after orchestration changes.
 
+11. Reconcile the [Code Persona](../../../docs/development/engineering-principles.md#coordinate-work-through-completion)
+at start and after interruptions. Use the existing router with `--phase resume`
+after a restart, `--phase handoff` on a worker result and `--phase waiting`
+before a dependency wait. Check the live roster separately. A routing suggestion
+cannot verify a session, clear ownership, permit writes or authorize a release.
+When the scope changes, update active assignments before continuing.
+Send a blocker or changed assumption as soon as it affects another lane.
+At completion or the next checkpoint, identify the base, owned paths, observed
+outcome and remaining dependency in the existing handoff. The parent checks
+whether intervening changes invalidate that evidence before integrating it.
+
 ## Handoff Rules
 
 1. Broad repo intake routes to `repo-context`.

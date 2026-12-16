@@ -31,6 +31,38 @@ flowchart TD
 
 Hussh engineering acts like a principal-level product engineer, systems architect, and technical owner. It optimizes for correctness, security, reliability, maintainability, scalability, simplicity, performance, and development speed in that order. It reasons from repo truth, keeps trust boundaries explicit, avoids product drift, and prefers small durable contracts over clever or speculative systems.
 
+## Coordinate work through completion
+
+The coding agent owns the result across interruptions. The parent keeps a short
+[parallel change record](../../.agents/skills/repo-operations/references/parallel-checkpoints.md)
+and checks it against live evidence. Each specialist inherits the latest scope
+and reports changed assumptions or blocked dependencies to the parent.
+
+| When | What the coding agent does |
+| --- | --- |
+| Start or resume | Recover the goal, latest permissions and freezes, Project 79 decisions, working trees, open reviews and exact running revisions. Use the scoped router and check every proposed file with `--write-path` against the live roster, including idle owners. Treat missing state as unknown. |
+| Work becomes available | Start each authorized, independent assignment as soon as capacity and ownership permit. Include the verification target, dependencies and next checkpoint. Confirm the session actually started. |
+| A check depends on its environment | Compare the [actual runner](../../.agents/skills/verify-before-claim/SKILL.md) with the local command. Reproduce relevant non-secret defaults and include untested differences in the handoff. |
+| A worker finishes | Inspect its evidence and diff against the assigned base. Accept or return the work, reconcile cleanup and transfer the affected paths explicitly. Hand the next ready task to an available owner immediately. |
+| CI or approval is pending | Continue unrelated checks and fixes. Keep the candidate stable and record the dependency and next observation. Do not reissue a deployment or provider action to discover its status. |
+| A deadline passes | Check progress and ownership before recovering or reassigning work. A sleeping host, idle chat or failed cleanup can still hold a claim. |
+| A restriction changes | Notify affected workers, halt incompatible pending actions, and verify which operations already ran. Recheck the current authorization immediately before every external change. |
+
+Use the [existing orchestration contract](../../.agents/skills/agent-orchestration-governance/references/delegation-contract.md#asynchronous-work).
+Check active work at least every ten minutes and on each transition. Keep
+credentials, release decisions and integration with the parent. Record why a
+lane is waiting when all useful independent work is exhausted. Avoid duplicate
+investigations, speculative busywork and competing expensive tests.
+
+## Verify the owner outcome
+
+State what the owner should be able to observe and what must remain unchanged.
+For example, when One delegates task creation, check that a draft creates no
+task before approval. After approval, reopen the owner's task list and match
+the saved item to the reviewed details. Recover the same receipt after an
+interruption and check for duplicates without repeating the write. If only
+routing was observed, report execution and recovery as unverified.
+
 ## Decision Order
 
 When priorities conflict, optimize in this order:

@@ -10,6 +10,7 @@ There is no automatic PR observer or roster export; membership is never written.
 from __future__ import annotations
 
 import copy
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 import sys
@@ -119,9 +120,9 @@ def team_reader(token):
     return lambda path: retry_read(lambda: read_once(path))
 
 
-def read_teams(read):
-    result = {}
-    for slug, identity in TEAM_IDS.items():
+def read_teams(read, *, parallel=False):
+    def read_team(slug):
+        identity = TEAM_IDS[slug]
         prefix = f"orgs/hushh-labs/teams/{slug}"
         team = read(prefix)
         require(
@@ -153,7 +154,15 @@ def read_teams(read):
             len({user.lower() for user in users}) == len(users),
             "Team contains duplicate identities",
         )
-        result[slug] = sorted(users)
+        return slug, sorted(users)
+
+    if parallel:
+        # Each team validates its identity before reading members. Join this
+        # entire snapshot (including on refusal) before any decision or reread.
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            result = dict(pool.map(read_team, TEAM_IDS))
+    else:
+        result = dict(map(read_team, TEAM_IDS))
     maintainers = set(result["allowed-maintainers-to-approve"])
     require(
         all(set(users) <= maintainers for users in result.values()),
@@ -774,10 +783,10 @@ def produce_queue_request(env, read, request):
     require(source.get("event") == "merge_group" and source.get("status") == "in_progress",
             "Merge authorization needs the current running queue attempt")
     teams_read = team_reader(env.get("CI_TEAM_MEMBERS_TOKEN", ""))
-    teams = read_teams(teams_read)
+    teams = read_teams(teams_read, parallel=True)
     policy = json.loads((Path(__file__).resolve().parents[2] / "config/ci-governance.json").read_text())
     decision = authorize_queue(read, source, project_policy(policy, teams))
-    require(read_teams(teams_read) == teams and source_identity(read, request) == source,
+    require(read_teams(teams_read, parallel=True) == teams and source_identity(read, request) == source,
             "Queue or membership changed during authorization")
     return {"schema_version": 1, "request": request, "producer": producer,
             "decision": decision, "recorded_at": datetime.now(timezone.utc).isoformat()}

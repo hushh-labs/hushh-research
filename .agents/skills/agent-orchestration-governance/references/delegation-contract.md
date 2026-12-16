@@ -30,14 +30,7 @@ Rules:
 
 ## Premise Verification Before Delegation
 
-Before routing to an agent lane, the parent must extract the important claims in the prompt and classify them against repo evidence when feasible:
-
-1. `already_exists`
-2. `partially_exists`
-3. `missing`
-4. `future_state_only`
-5. `wrong_direction`
-6. `needs_verification`
+Before routing, classify the important claims against repository evidence as `already_exists`, `partially_exists`, `missing`, `future_state_only`, `wrong_direction` or `needs_verification`.
 
 Use specialist agents to inspect claims when the surface is high-risk or cross-domain, but keep the final classification with the parent or `governor`.
 
@@ -89,13 +82,31 @@ Use `--phase mid` with the router and record whether the parent spawned a new re
 ## Asynchronous work
 
 1. Record the owner, goal, dependencies, isolated worktree, exact file set, focused verification and next UTC checkpoint in the [parallel change record](../../repo-operations/references/parallel-checkpoints.md). Keep specialists read-only. Explicit authorization for isolated worker edits covers only the assigned disjoint files. Include parent edits and generated outputs. Serialize overlapping work under one owner.
-2. Launch ready independent lanes together within verified capacity. Continue separate parent work immediately. Queue dependent or excess work and wait only when the next step requires it. Reuse an eligible idle session before spawning. Supply one `--child-state` per retained session to see idle candidates separately from new slots. Verify its prior handoff first.
+2. Launch ready independent lanes together within verified capacity. Continue separate parent work immediately. Queue dependent or excess work and wait only when the next step requires it. Reuse an eligible idle session before spawning. Supply one `--child-state` per retained native child or use a shared roster for mixed sessions. Verify the prior handoff before reuse.
 3. At least every ten minutes and on blockers or handoff, report progress, checks, changed paths, blockers and next step. On a missed checkpoint, inspect live state and ask once for a compact update. A slow check with fresh progress can continue. If stalled, redirect or stop only the owned lane through supported controls. Keep working elsewhere.
 4. Before reassignment, verify the writer stopped, preserve and review partial changes, reconcile owned processes and temporary resources, then transfer ownership explicitly. Retain unresolved paths and count unclosed sessions. Record cleanup failures, retry safe cleanup and report outstanding ownership. Silence or a stop request cannot release a slot. Apply the close freeze circuit breaker below on management failure.
 
 ### Local checkpoint roster
 
-Instead of counts or child states, run `subagent_budget.py --host-slots 3 --roster tmp/roster.json --requested-lanes 0 --json` with an ignored, uncommitted local file. Include each retained child exactly once and list only its exact repository-relative file claims. Supply parent and proposed files separately with `--write-path`. Example input is `[{"owner":"map","state":"running","checkpoint":"2026-12-15T23:52:00Z","paths":["AGENTS.md"]},{"owner":"peer","state":"idle","paths":[]}]`.
+Use the current host roster for live coordination. Record observation time in UTC and include every retained owner once. For a host with three confirmed native slots, a read-only capacity check is `subagent_budget.py --host-slots 3 --monitored --roster tmp/roster.json --requested-lanes 0 --json`. Substitute the verified limit. A static array still supports offline checks.
+
+```json
+{"observed_at":"2026-12-16T11:05:00Z","owners":[{"owner":"review","owner_type":"sidebar","assignment_id":"turn-42","state":"idle","paths":[]}]}
+```
+
+Refresh from the host before dispatch. Reject expired or future observations. Map an unloaded retained session to `unclosed` with its current assignment and claims. Keep the raw host state in the local record. Arm a completion notification for each verified assignment. If the host limits wait targets, split the waits and monitor all groups. Reconcile the roster after a notification failure or interruption. CI monitoring does not cover assignment completion.
+
+Review each `pending_handoffs` entry against its actual turn, evidence and worktree. Record the exact `acknowledged_assignment_id` after review. Release file claims separately after verified transfer or cleanup. Check `sidebar_reuse_candidates` even when native capacity is zero. Match the acknowledged turn, confirm live availability and immediately assign eligible independent work. Arm the next completion wait on dispatch. Renew active waits at ten-minute checkpoints. When no eligible work remains, record the blocking dependency and trigger for resumption.
+
+`open_agents`, `idle_candidates` and dispatch recommendations concern native children. `observed_sidebar_sessions` counts retained sidebar records, including idle and unresolved sessions. Without a roster that count is unknown. Verify sidebar capacity independently. Observing eleven concurrent sessions establishes neither a maximum nor available capacity.
+
+The read-only JSON field `sidebar_owner_states` maps each sidebar owner to its reported state, for example `{"map":"running","review":"idle"}`. An empty object means a valid roster contains no sidebar owners. A missing or malformed roster yields `null`. A write conflict or close freeze preserves the reported states while blocking dispatch. The tool reads a snapshot and never launches work.
+
+The parent compares snapshots by owner and tracks the current assignment and intake acknowledgment in the parallel change record. A transition from `running` to `idle` prompts a handoff check. Verify the result against that assignment before acknowledging it once. Keep idle paths in the roster until the parent accepts the transfer or confirms cleanup and releases them explicitly. A missing owner, an idle state or an overdue checkpoint alone cannot release a claim.
+
+As soon as an independent task is ready, the parent checks authorization, dependencies, current ownership and actual session availability. Dispatch it immediately through supported controls when those checks pass, without waiting for other lanes or the next checkpoint. Verify the session is running before recording the new assignment as active. Keep blocked work queued.
+
+List exact repository-relative file claims across both groups and pass parent and proposed files separately with `--write-path`. Claim individual files only. A proposed file cannot also be a parent directory of another claim. Existing aliases share a claim by filesystem identity. For proposed paths the tool checks whether the checkout treats `.agents` and `.AGENTS` as the same directory and folds case only when they match. Verify spelling separately on nested mounts with different case rules.
 
 Use `running`, `idle`, `stalled`, `cleanup-failed` or `unclosed`. Record the last actual UTC check-in for running owners. At ten minutes, `overdue_owners` names workers to follow up with. Recheck on each invocation. A missed check-in releases neither paths nor capacity. Resolve invalid input and conflicting claims before dispatch.
 
@@ -103,8 +114,8 @@ Use `running`, `idle`, `stalled`, `cleanup-failed` or `unclosed`. Record the las
 
 1. Keep `agents.max_threads = 6` unless a later review proves a different cap is necessary.
 2. Keep `agents.max_depth = 1` unless a later review proves recursive delegation is worth the cost and predictability risk.
-3. The effective-spawn budget is the lesser of verified host slots and the repository cap, less reserved slots and all open children, floored at zero. Always reserve one thread for parent synthesis and recovery. Three total slots leave room for two children at most.
-4. Run `subagent_budget.py --host-slots 3 --open-agents 0 --requested-lanes 2 --max-new-lanes 2` with actual counts before dispatch. The fallback of two read-only evidence lanes is an estimate. Without verified capacity, continue locally. Replace `--open-agents` with one `--child-state` per retained child to account for stalled or unresolved cleanup. Count each child once.
+3. The native effective-spawn budget is the lesser of verified native host slots and the repository cap, less reserved slots and all retained native children, floored at zero. Always reserve one thread for parent synthesis and recovery. Three native slots leave room for two native children at most.
+4. Run `subagent_budget.py --host-slots 3 --open-agents 0 --requested-lanes 2 --max-new-lanes 2` with actual native counts before dispatch. The fallback of two read-only evidence lanes is an estimate. Without verified capacity, continue locally. Replace `--open-agents` with one `--child-state` per retained native child to account for stalled or unresolved cleanup. Use the shared roster when sidebar sessions are present.
 5. For authorized edits pass `--write-path` once per assigned repository-relative file per owner across existing and proposed work. Resolve duplicate claims before dispatch. Recheck dependencies and shared outputs separately. At handoff verify owned workers, descendants and temporary resources, then close sessions through supported controls. If unavailable, report it and never claim a thread or its memory was released.
 6. close stale child threads sequentially; do not bulk-close or bulk-wait when the host is already near the cap.
 7. Ask children for compact handoffs. If a wait result is too large or truncated, ask that child for a bounded summary instead of waiting again.
@@ -162,20 +173,12 @@ python3 .agents/skills/agent-orchestration-governance/scripts/agent_fleet_audit.
 
 ## Required child handoff shape
 
-Every delegated result should include:
+Return all twelve fields in order.
 
-1. `claim_inspected`
-2. `classification`
-3. `evidence_checked`
-4. `current_repo_truth`
-5. `real_gap`
-6. `suggested_boundary`
-7. `risk_if_prompt_is_accepted_blindly`
-8. `scope_covered`
-9. `inspected_surfaces`
-10. `assumptions`
-11. `validations_run`
-12. `unresolved_risks`
+1. `claim_inspected`, `classification`, `evidence_checked`
+2. `current_repo_truth`, `real_gap`, `suggested_boundary`
+3. `risk_if_prompt_is_accepted_blindly`, `scope_covered`, `inspected_surfaces`
+4. `assumptions`, `validations_run`, `unresolved_risks`
 
 ## Current repo-scoped custom-agent baseline
 
@@ -192,7 +195,6 @@ Every delegated result should include:
 11. `security_consent_auditor`: IAM, consent, vault, and PKM trust-boundary review.
 12. `voice_systems_architect`: One Voice and Kai compatibility runtime contract review.
 13. `local_model_judge`: grades on-device small-model output via the review-queue handoff. Wave-2 addition with its own lane on purpose: the Puppy One judging contract requires that the judge is never the answerer, so no agent that produces on-device output may also grade it, and no existing agent could absorb the role without collapsing that separation.
-
 14. `ai_platform_engineer`: governed model, ADK and inference integration review.
 15. `chief_systems_architect`: cross-system architecture and invariant synthesis.
 16. `cloud_platform_engineer`: cloud capability, custody and resource lifecycle review.
@@ -212,7 +214,7 @@ per-host adapters, startup hooks or generated Markdown copies of those lanes.
 2. Use active host controls; repo files do not register tools on hosts that do not
    load them. Check state: `send_message` reaches running agents; use supported
    follow-up or resume for idle or completed agents, then verify they are running.
-3. Keep lanes read-only and return file changes to the parent; inherit the parent's model unless the canonical lane gives a reviewed reason.
+3. Default to read-only. Apply the explicit isolated-edit authorization above when granted. Return changes to the parent for integration. Inherit the parent model unless the user or canonical lane directs otherwise.
 
 Verify child terminal state, cleanup and supported closure before reclaiming capacity;
 if closure is unavailable, report it. Preserve the close freeze circuit breaker.

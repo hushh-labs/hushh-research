@@ -48,8 +48,8 @@ His method, applied here:
   could pass CI or deploy anywhere.
 - **Verify at every step; trust nothing.** Add one thing, confirm it did what you
   expected, then add the next. Never batch five unverified changes.
-- **Evals are the ground truth.** Not intuition, not "it looks right." If you
-  cannot measure it, you do not know it.
+- **Limit each claim to what the evaluation measured.** State which parts
+  of the journey still need independent evidence.
 - **Code like bacteria** — small, self-contained, independently useful pieces that
   another system could lift without importing your whole world.
 
@@ -210,6 +210,15 @@ a list?** Enumerated inclusion hides in manifests, allow-lists, `include:` globs
 `paths:` filters, suite indexes, and route registries. Every one of them fails the same
 silent way — by succeeding.
 
+For environment-sensitive checks, compare the local command with the actual
+runner before handoff. Match the selected tests, working directory and relevant
+non-secret defaults. Record any differences. For example, the Protocol runner
+sets `GOOGLE_CLOUD_PROJECT` to `hushh-ci-test` by default. A replay fixture
+that inherited the project passed locally and returned 404 under CI. Reproduce
+that condition with the offline test runner. Pin the synthetic environment
+inside the fixture and prove a conflicting project is still refused. Never
+copy credentials or relax the serving guard to make the fixture pass.
+
 ## 2e. A guard that has never failed proves nothing
 
 A green assertion has two explanations and they are indistinguishable from the exit code:
@@ -329,23 +338,16 @@ Before checking whether a change works in a deployed environment, check that the
 environment is running that change. Otherwise every subsequent observation is about
 someone else's code, and it can be green in a way that reads as your work succeeding.
 
-Observed 2026-08-13: a branch had six merged phases of work, all committed, pushed and
-CI-green. The dev environment was serving `HUSHH_DEPLOY_SHA=adc0eb4bb…` — a SHA that is
-not an ancestor of the branch head, missing 281 of its commits. Had a validation run
-started there, the substrate seam and its production caller would have been absent, and
-the failure would have looked like a code defect rather than a stale deploy.
+Use authorized, read-only serving evidence for each layer involved in the
+journey. Match the client build and the revision or image that handled the
+request to the qualified source. An existing Pod lease may still serve an
+older image after the shared API changes. A branch tip, deployment result or
+offline score alone cannot establish which revision answered.
 
-The check costs one read. Every Cloud Run revision in this repo carries the SHA as an
-env var, put there for exactly this purpose:
-
-```bash
-# from consent-protocol/ — reads HUSHH_DEPLOY_SHA off the serving revision
-cd consent-protocol && uv run python -c "..."   # see consent-protocol/scripts/ops/verify_pod_journey.py --sha <sha>
-git merge-base --is-ancestor <deployed-sha> HEAD   # is it even on my line?
-```
-
-**The generalisation:** an environment variable that records provenance is worthless
-unless something reads it. Read it *first*, before the thing you actually came to test.
+Record the environment, UTC window, approved build or revision identifiers
+and outcome counts. Exclude owner identifiers, authorization headers, keys,
+prompts, private results and raw traces. If the serving identity is unavailable
+or changes mid-run, separate the observations and mark attribution unverified.
 
 ## 2j. An all-partial stream is a silent failure
 

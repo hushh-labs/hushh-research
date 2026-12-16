@@ -18,6 +18,28 @@ AGENTS_DIR = Path(".agents/subagents")
 WORKFLOWS_DIR = Path(".agents/workflows")
 REPO_GLOBAL_AUTO_SPAWN_MARKER = "repo_global_auto_spawn"
 REPO_INTENT_LANE_MATCH_MARKER = "repo_intent_lane_match"
+PARENT_AUTHORITY = (
+    "branch operations, approval, merge, deploy, secrets and final decision remain parent-only. "
+    "Routed specialists are read-only. Only explicitly authorized isolated workers may edit disjoint files."
+)
+
+# Guidance only. Phase text must never participate in intent or permission matching.
+PHASE_CHECKPOINTS = {
+    "start": "Confirm the user scope, source revision, ownership and available capacity before assigning work.",
+    "mid": "Check progress, blockers and retained paths. Follow up on overdue owners without releasing claims.",
+    "resume": (
+        "Before edits, reconcile the latest user boundaries, current host roster, retained paths "
+        "and live source revision. Resolve any mismatch first."
+    ),
+    "handoff": (
+        "Review evidence against the assignment. Verify cleanup and explicitly transfer or release "
+        "claims before reuse. Start cleared, authorized independent work immediately within verified capacity."
+    ),
+    "waiting": (
+        "While waiting for CI, continue authorized independent work. Keep blocked tasks queued "
+        "and recheck dependencies when CI reports a result."
+    ),
+}
 
 PR_GOVERNANCE_TRAIN_TERMS = (
     "async pr",
@@ -404,18 +426,42 @@ def _workflow_allows_auto_spawn(workflow: dict[str, Any], workflow_id: str | Non
     return False, "no workflow policy"
 
 
-def route_delegation(
-    root: Path,
+def _missing_scope_response(
+    workflow: dict[str, Any],
+    workflow_id: str | None,
+    prompt: str,
+    paths: list[str],
+    phase: str,
+) -> OrderedDict[str, Any] | None:
+    if phase in ("resume", "handoff", "waiting") and not (
+        workflow or prompt.strip() or any(path.strip() for path in paths)
+    ):
+        # Missing context cannot justify a solo decision or permission to delegate.
+        return OrderedDict(
+            schema_version="agent-delegation-router.v1",
+            phase=phase,
+            workflow=workflow_id or "",
+            scope_required=True,
+            auto_spawn_authorized=False,
+            auto_spawn_source="missing scope",
+            should_delegate=None,
+            parent_authority=PARENT_AUTHORITY,
+            reasons=["No recognized workflow, prompt or implicated paths were supplied."],
+            lanes=[],
+            checkpoint=(
+                "Restore scope from the latest request or assignment before deciding whether to work solo "
+                f"or delegate. Rerun --phase {phase} with a known --workflow, --prompt or --paths."
+            ),
+        )
+    return None
+
+
+def _select_lanes(
+    agents: dict[str, dict[str, Any]],
     prompt: str,
     paths: list[str],
     workflow_id: str | None,
-    phase: str,
-) -> OrderedDict[str, Any]:
-    agents = _load_agents(root)
-    workflow = _load_workflow(root, workflow_id)
-    text = prompt.lower()
-    parent_only_hits = sorted(term for term in PARENT_ONLY_TERMS if term in text)
-    auto_allowed, auto_source = _workflow_allows_auto_spawn(workflow, workflow_id)
+) -> list[OrderedDict[str, Any]]:
     lanes: list[OrderedDict[str, Any]] = []
 
     for rule in LANE_RULES:
@@ -468,20 +514,31 @@ def route_delegation(
                 path_signals=[],
             ),
         )
+    return lanes
 
+
+def _delegation_authority(
+    workflow: dict[str, Any],
+    workflow_id: str | None,
+    prompt: str,
+    phase: str,
+    has_lanes: bool,
+) -> dict[str, Any]:
+    text = prompt.lower()
+    parent_only_hits = sorted(term for term in PARENT_ONLY_TERMS if term in text)
+    auto_allowed, auto_source = _workflow_allows_auto_spawn(workflow, workflow_id)
     user_delegation_intent = (
         "subagent" in text
         or "delegate" in text
         or "parallel" in text
         or "agent" in text
     )
-    intent_lane_match = bool(lanes)
-    effective_auto_allowed = auto_allowed or intent_lane_match
-    should_delegate = bool(lanes) and (
+    effective_auto_allowed = auto_allowed or has_lanes
+    should_delegate = has_lanes and (
         effective_auto_allowed
         or user_delegation_intent
     )
-    if not auto_allowed and intent_lane_match and not user_delegation_intent:
+    if not auto_allowed and has_lanes and not user_delegation_intent:
         auto_source = REPO_INTENT_LANE_MATCH_MARKER
 
     reasons: list[str] = []
@@ -489,28 +546,49 @@ def route_delegation(
         reasons.append(f"{auto_source} or user intent allows read-only evidence lanes")
         if phase == "mid":
             reasons.append("mid-execution checkpoint found a specialist evidence lane")
-    elif lanes:
+    elif has_lanes:
         reasons.append("specialist lane detected, but workflow/user authorization is not present or parent-only action dominates")
     else:
         reasons.append("no specialist evidence lane detected")
     if parent_only_hits:
         reasons.append(f"parent-only action terms present: {', '.join(parent_only_hits)}")
 
+    return {
+        "auto_spawn_authorized": effective_auto_allowed,
+        "auto_spawn_source": auto_source,
+        "should_delegate": should_delegate,
+        "parent_authority": PARENT_AUTHORITY,
+        "reasons": reasons,
+    }
+
+
+def route_delegation(
+    root: Path,
+    prompt: str,
+    paths: list[str],
+    workflow_id: str | None,
+    phase: str,
+) -> OrderedDict[str, Any]:
+    workflow = _load_workflow(root, workflow_id)
+    blocked = _missing_scope_response(workflow, workflow_id, prompt, paths, phase)
+    if blocked is not None:
+        return blocked
+
+    lanes = _select_lanes(_load_agents(root), prompt, paths, workflow_id)
+    authority = _delegation_authority(workflow, workflow_id, prompt, phase, bool(lanes))
     return OrderedDict(
         schema_version="agent-delegation-router.v1",
         phase=phase,
         workflow=workflow_id or "",
-        auto_spawn_authorized=effective_auto_allowed,
-        auto_spawn_source=auto_source,
-        should_delegate=should_delegate,
-        parent_authority="branch operations, approval, merge, deploy, secrets and final decision remain parent-only. "
-                         "Routed specialists are read-only. Only explicitly authorized isolated workers may edit disjoint files.",
-        reasons=reasons,
+        **authority,
         lanes=lanes,
+        checkpoint=PHASE_CHECKPOINTS[phase],
     )
 
 
 def _text(payload: dict[str, Any]) -> str:
+    if payload.get("scope_required"):
+        return f"Routing blocked ({payload['phase']}). {payload['checkpoint']}"
     lines = [
         "Delegation router",
         f"Phase: {payload['phase']}",
@@ -519,6 +597,7 @@ def _text(payload: dict[str, Any]) -> str:
         f"Auto-spawn source: {payload['auto_spawn_source']}",
         f"Should delegate: {payload['should_delegate']}",
         f"Parent authority: {payload['parent_authority']}",
+        f"Checkpoint: {payload['checkpoint']}",
         "Reasons:",
     ]
     lines.extend(f"- {reason}" for reason in payload["reasons"])
@@ -537,7 +616,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Route prompt/path intent to repo-scoped evidence subagents.")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--workflow", help="Workflow id, for example pr-governance-review.")
-    parser.add_argument("--phase", choices=("start", "mid"), default="start")
+    parser.add_argument("--phase", choices=tuple(PHASE_CHECKPOINTS), default="start")
     parser.add_argument("--prompt", default="")
     parser.add_argument("--paths", default="", help="Comma-separated changed or implicated paths.")
     parser.add_argument("--json", action="store_true")
@@ -556,7 +635,7 @@ def main() -> int:
         print(json.dumps(payload, indent=2))
     else:
         print(_text(payload))
-    return 0
+    return 2 if payload.get("scope_required") else 0
 
 
 if __name__ == "__main__":
