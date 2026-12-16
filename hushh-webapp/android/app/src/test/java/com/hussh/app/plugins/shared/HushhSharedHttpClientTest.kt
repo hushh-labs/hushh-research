@@ -1,17 +1,31 @@
 package com.hussh.app.plugins.shared
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class HushhSharedHttpClientTest {
 
     @Test
+    fun sharedStreamExecutorUsesBoundedSynchronousQueueWithAbortPolicy() {
+        val executor = HushhSharedHttpClient.streamExecutor as ThreadPoolExecutor
+        assertEquals(HushhSharedHttpClient.MAX_CONCURRENT_STREAMS, executor.corePoolSize)
+        assertEquals(HushhSharedHttpClient.MAX_CONCURRENT_STREAMS, executor.maximumPoolSize)
+        assertTrue(executor.allowsCoreThreadTimeOut())
+        assertTrue(executor.queue is SynchronousQueue<*>)
+        assertTrue(executor.rejectedExecutionHandler is ThreadPoolExecutor.AbortPolicy)
+    }
+
+    @Test
     fun streamExecutorRunsMoreThanTwoConcurrentTasksImmediatelyWithoutQueueing() {
+        val executor = HushhSharedHttpClient.createStreamExecutor()
         val concurrentCount = 6
         val started = CountDownLatch(concurrentCount)
         val release = CountDownLatch(1)
@@ -19,7 +33,7 @@ class HushhSharedHttpClientTest {
 
         try {
             repeat(concurrentCount) {
-                HushhSharedHttpClient.streamExecutor.execute {
+                executor.execute {
                     started.countDown()
                     try {
                         release.await(5, TimeUnit.SECONDS)
@@ -35,11 +49,14 @@ class HushhSharedHttpClientTest {
         } finally {
             release.countDown()
             assertTrue(finished.await(5, TimeUnit.SECONDS))
+            executor.shutdownNow()
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS))
         }
     }
 
     @Test
     fun streamExecutorRejectsWithAbortPolicyAtCapacityWithoutRunningOnCallerThread() {
+        val executor = HushhSharedHttpClient.createStreamExecutor()
         val capacity = HushhSharedHttpClient.MAX_CONCURRENT_STREAMS
         val allOccupied = CountDownLatch(capacity)
         val release = CountDownLatch(1)
@@ -47,7 +64,7 @@ class HushhSharedHttpClientTest {
 
         try {
             repeat(capacity) {
-                HushhSharedHttpClient.streamExecutor.execute {
+                executor.execute {
                     allOccupied.countDown()
                     try {
                         release.await(5, TimeUnit.SECONDS)
@@ -64,7 +81,7 @@ class HushhSharedHttpClientTest {
             val executedOverflowTask = AtomicBoolean(false)
             var rejected = false
             try {
-                HushhSharedHttpClient.streamExecutor.execute {
+                executor.execute {
                     executedOverflowTask.set(true)
                 }
             } catch (_: RejectedExecutionException) {
@@ -76,6 +93,8 @@ class HushhSharedHttpClientTest {
         } finally {
             release.countDown()
             assertTrue(finished.await(5, TimeUnit.SECONDS))
+            executor.shutdownNow()
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS))
         }
     }
 }

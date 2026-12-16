@@ -38,6 +38,7 @@ from hushh_mcp.agents.kai.stock_committee_adk import (
     fetch_shared_news,
     fetch_shared_peer_quotes,
     fetch_shared_sec_facts,
+    normalize_specialist_stance,
     prepare_ticker_dossier,
 )
 from hushh_mcp.agents.kai.valuation_agent import ValuationInsight
@@ -2533,6 +2534,29 @@ async def analyze_stream_generator(
         if rounds_executed >= 2:
             raw_r2 = committee_payload.get("round2_rebuttals")
             r2_map: dict[str, Any] = raw_r2 if isinstance(raw_r2, dict) else {}
+            raw_r1 = committee_payload.get("round1")
+            r1_map: dict[str, Any] = raw_r1 if isinstance(raw_r1, dict) else {}
+            pillars_by_desk: dict[str, dict[str, Any]] = {
+                str(row.get("specialist") or "").strip().lower(): row
+                for row in (committee_payload.get("pillars") or [])
+                if isinstance(row, dict) and str(row.get("specialist") or "").strip()
+            }
+            desk_insights: dict[str, Any] = {
+                "fundamental": fundamental_insight,
+                "sentiment": sentiment_insight,
+                "valuation": valuation_insight,
+            }
+
+            def _finite_confidence(raw: Any) -> float | None:
+                if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+                    return None
+                parsed = float(raw)
+                if not math.isfinite(parsed):
+                    return None
+                if 1.0 < parsed <= 100.0:
+                    parsed = parsed / 100.0
+                return max(0.0, min(1.0, parsed))
+
             agent_meta = {
                 "fundamental": ("Fundamental Agent", "#3b82f6"),
                 "sentiment": ("Sentiment Agent", "#8b5cf6"),
@@ -2567,8 +2591,27 @@ async def analyze_stream_generator(
                         "phase": "debate",
                     },
                 )
-                reb_rec = str(reb.get("updated_recommendation") or "").strip().lower() or None
-                reb_conf = reb.get("updated_confidence")
+                r1_entry = r1_map.get(desk)
+                r1_dict: dict[str, Any] = r1_entry if isinstance(r1_entry, dict) else {}
+                pillar = pillars_by_desk.get(desk, {})
+                insight = desk_insights[desk]
+
+                resolved_rec = (
+                    normalize_specialist_stance(reb.get("updated_recommendation"))
+                    or normalize_specialist_stance(r1_dict)
+                    or normalize_specialist_stance(pillar.get("stance"))
+                    or normalize_specialist_stance(getattr(insight, "recommendation", None))
+                )
+                reb_rec = resolved_rec.lower() if resolved_rec else None
+
+                reb_conf = _finite_confidence(reb.get("updated_confidence"))
+                if reb_conf is None:
+                    reb_conf = _finite_confidence(r1_dict.get("confidence"))
+                if reb_conf is None:
+                    reb_conf = _finite_confidence(pillar.get("confidence"))
+                if reb_conf is None and not getattr(insight, "analysis_degraded", False):
+                    reb_conf = _finite_confidence(getattr(insight, "confidence", None))
+
                 yield create_event(
                     "agent_complete",
                     {
@@ -2576,9 +2619,7 @@ async def analyze_stream_generator(
                         "status": "available",
                         "summary": reb_text,
                         "recommendation": reb_rec,
-                        "confidence": float(reb_conf)
-                        if isinstance(reb_conf, (int, float)) and not isinstance(reb_conf, bool)
-                        else None,
+                        "confidence": reb_conf,
                         "analysis_degraded": False,
                         "round": 2,
                         "phase": "debate",

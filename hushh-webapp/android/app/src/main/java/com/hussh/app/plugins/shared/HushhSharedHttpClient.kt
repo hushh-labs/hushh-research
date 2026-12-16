@@ -47,7 +47,7 @@ object HushhSharedHttpClient {
     // Use direct handoff (SynchronousQueue) with core == max == 12 and allowCoreThreadTimeOut(true)
     // so concurrent long-lived SSE streams launch immediately up to 12 workers, scale down to 0
     // when idle, and fail fast with AbortPolicy instead of blocking Capacitor's Bridge.taskHandler.
-    val streamExecutor: ExecutorService = ThreadPoolExecutor(
+    internal fun createStreamExecutor(): ThreadPoolExecutor = ThreadPoolExecutor(
         MAX_CONCURRENT_STREAMS,
         MAX_CONCURRENT_STREAMS,
         60L,
@@ -62,6 +62,8 @@ object HushhSharedHttpClient {
     ).apply {
         allowCoreThreadTimeOut(true)
     }
+
+    val streamExecutor: ExecutorService = createStreamExecutor()
 
     /**
      * Build a lightweight OkHttpClient view sharing the process-wide HTTP/2 connection pool
