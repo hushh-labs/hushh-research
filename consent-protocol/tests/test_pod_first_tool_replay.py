@@ -167,3 +167,31 @@ async def test_rechecks_authority_and_source_after_selection(endpoint, monkeypat
     assert ROSTER not in response.text
     assert "first_tool" not in response.json()
     selection.assert_awaited_once_with(CASE)
+
+
+@pytest.mark.parametrize("label", ["get_market_quotes", "no_tool", "not-a-reviewed-label"])
+async def test_ungraded_selection_is_always_a_miss(endpoint, label):
+    client, _, selection = endpoint
+    selection.return_value = (label, ROSTER)
+    response = await client.post(PATH, json=BODY)
+    assert response.status_code == 200
+    assert response.json()["first_tool"] == "unknown_tool"
+    assert label not in response.text
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        ("puppy", MODEL, "puppy_relay"),
+        ("gemini", MODEL, "byok"),
+        ("gemini", "unexpected", "sentinel_vertex"),
+        ("gemini", MODEL, "hushh_managed_vertex"),
+    ],
+)
+def test_refuses_any_model_fallback(monkeypatch, target):
+    monkeypatch.setattr(replay, "_resolve_model", lambda _: ("gemini", MODEL))
+    monkeypatch.setattr(replay, "_resolve_owner_target", lambda *_: (None, target))
+    monkeypatch.setattr(replay, "pod_sentinel_model_enabled", lambda: True)
+    with pytest.raises(HTTPException) as exc:
+        replay._managed_model()
+    assert exc.value.status_code == 409
