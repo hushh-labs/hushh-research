@@ -2204,10 +2204,10 @@ async def list_my_public_location_links(tool_context: ToolContext) -> dict[str, 
 
 
 async def get_location_setup_status(tool_context: ToolContext) -> dict[str, Any]:
-    """Read the owner's Location setup, device permission, and availability posture (LOC-076 / LOC-077).
+    """Report current Location setup, precision, sharing, pause and OS permission status.
 
-    Read-only diagnostic: reports sharing state, precision, OS permission state,
-    pause status, and exact unavailableReason without mutating any setting.
+    Read-only. For help enabling device permission or creating a public link, use
+    propose_location_action in inline review or ask_location_agent when offered.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
@@ -2440,7 +2440,11 @@ def _connections_trace_people(connections: list[dict[str, Any]]) -> list[dict[st
 
 
 async def list_my_connections(tool_context: ToolContext) -> dict[str, Any]:
-    """List the person's Connect connections."""
+    """Look up existing connections and their contact details.
+
+    For trusted-person or relationship changes, use ask_consent_agent with
+    target="connections" first when offered. Listing people cannot change a relationship.
+    """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked

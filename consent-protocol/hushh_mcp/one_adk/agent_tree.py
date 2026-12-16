@@ -1420,9 +1420,16 @@ async def _specialist_turn(
                 "action_id": action_id,
                 "slots": {"person": slots["person"].strip(), id_slot: slots[id_slot]},
             }
+            condition = (
+                "This would disconnect the person. Stop for a relationship label or trust "
+                "change. Only if the owner explicitly requested disconnection, "
+                if action_id == "connect.remove_connection"
+                else "Only if this matches the requested action, "
+            )
             payload["next_step"] = (
-                "Use run_app_action with this proposed action and all slots, preserving the exact record ID. "
-                "The gateway validates the current screen and records and obtains owner confirmation. "
+                condition
+                + "use run_app_action with all proposed slots, preserving the exact record ID. "
+                "The gateway validates the screen and records and obtains owner confirmation. "
                 "Do not claim the change has happened."
             )
             return payload
@@ -1755,12 +1762,12 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
 
 
 async def ask_location_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
-    """Ask the Location specialist ONLY for legacy/voice public links, incoming-share viewing, device permission prompts, or share referrals.
+    """Outside inline Location review, call first for public links or help fixing device permissions.
 
-    NEVER call this tool for live location sharing, requesting location, stopping/pausing/extending
-    shares, Circles, settings, geofences, or sharing history. Main Chat handles every Location
-    request inline via ``propose_location_action``; legacy surfaces use ``run_app_action`` /
-    ``start_app_goal`` directly.
+    Pass the original request. Also handles viewing incoming shares and share referrals.
+    Use get_location_setup_status for a status check. Live sharing, requests, stopping,
+    pausing, extending, Circles, settings, geofences and history use their dedicated tools.
+    When LOCATION IN CHAT is active use propose_location_action instead.
     """
     if tool_context.state.get(STATE_LOCATION_CHAT_REVIEW) is True:
         logger.info("one_adk_specialist_decision agent_id=agent_location status=use_chat_review")
@@ -1839,30 +1846,17 @@ async def ask_consent_agent(
     tool_context: ToolContext,
     target: Literal["consent", "connections"] = "consent",
 ) -> dict[str, Any]:
-    """Hand a trusted-people or relationship change to the Connections specialist, or a consent-review request to Nav.
+    """For changes to trusted people or relationships, call first with target="connections".
 
-    Consent questions -- what is waiting, what is shared, what was asked for,
-    asking, denying, revoking, withdrawing -- are answered by One's own tools
-    (list_pending_information_requests, list_active_grants,
-    list_my_outgoing_information_requests, discover_person_information,
-    propose_information_request, run_app_action). Do not send those here.
-    Use target "connections" to add or remove a trusted person or change a
-    relationship. Use target "consent" only for a review Nav specifically owns.
+    Pass the owner's original words before listing people or looking up app actions.
+    For an explicit disconnect use the dedicated removal action with owner confirmation.
+    A relationship label change is unsupported. Never replace it with a disconnect.
+    If the intended change is unclear ask for clarification. A handoff or suggestion
+    changes nothing. Use only matching actions with their required confirmations.
 
-    One semantically selects ``target``.  This function only validates that
-    selection and preserves the authored hierarchy: ``consent`` reaches Nav;
-    ``connections`` reaches Nav's declared Connections child. It never
-    examines request words to choose a subagent. One makes that selection,
-    and nothing here reroutes ``consent`` to ``connections`` or the reverse.
-    Connections still requires task-specific ingress authority and stays
-    unavailable until that authority is supplied.
-
-    What the request words DO decide is whether a specialist is the right lane
-    at all.  A named, concrete request that an authored journey already
-    performs is refused here with a redirect to that journey, because sending
-    it onward produces a consent boundary the person cannot act on for
-    something the app can simply do.  This narrows what specialists receive; it
-    never widens it, and it cannot pick a different specialist.
+    Connections is a child of Nav and needs task-specific authority. Use target="consent"
+    only for a review Nav owns. One handles information requests, sharing, grants,
+    revocation and withdrawal directly. Use list_my_connections for connection lookups.
     """
     agent_id = {"consent": "agent_nav", "connections": "agent_connections"}.get(target)
     if agent_id is None:
@@ -1870,17 +1864,25 @@ async def ask_consent_agent(
             "status": "invalid_target",
             "message": "Choose either the Consent Center or its Connections specialist.",
         }
-    # A named, concrete request goes to the journey that does it, not to a
-    # specialist that can only talk about it.
-    #
-    # This is a hard block rather than guidance because the guidance did not
-    # hold: One asked this specialist to "connect me with Ankit", the specialist
-    # reported a consent boundary, and One relayed it -- so a request the app
-    # can satisfy end to end came back as "I don't have the right permissions",
-    # pointing at the consent screen. Refusing here is the same refuse-with-
-    # redirect shape `run_app_action` already uses in the opposite direction.
     journey = journey_for_specialist_request(agent_id, request)
     if journey is not None:
+        # The word "connection" alone can win the removal journey. A ranked match
+        # cannot establish intent to disconnect. Do not try the runner-up or Nav.
+        if journey["action_id"] == "connect.remove_connection":
+            logger.info(
+                "one_adk_specialist_decision agent_id=%s status=needs_clarification "
+                "reason=connection_change_ambiguous",
+                agent_id,
+            )
+            return {
+                "status": "needs_clarification",
+                "reason": "connection_change_ambiguous",
+                "message": (
+                    "No connection changed. Leave the connection intact. For a label edit, "
+                    "explain that relationship labels cannot be edited here. If the request "
+                    "is unclear, ask what the owner wants to change."
+                ),
+            }
         logger.info(
             "one_adk_specialist_decision agent_id=%s status=use_journey action=%s score=%s",
             agent_id,
@@ -1893,10 +1895,8 @@ async def ask_consent_agent(
             "action_id": journey["action_id"],
             "goal_id": journey["goal_id"],
             "message": (
-                f"Do not ask a specialist for this. {journey['label']} is an "
-                f"authored journey: call start_app_goal with action id "
-                f"'{journey['action_id']}'. In typed Chat, this stages a tap-to-open "
-                "button rather than silently leaving Chat."
+                "Only if this matches the requested action, call start_app_goal with action id "
+                f"'{journey['action_id']}'. In typed Chat this stages a tap-to-open button."
             ),
         }
     result = await _specialist_turn("agent_nav", request, tool_context, specialist_target=target)

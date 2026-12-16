@@ -251,11 +251,12 @@ def test_declarations_carry_a_parameter_schema_where_the_tool_has_arguments():
 
 def test_production_instruction_preserves_identity_and_disables_reads_under_empty_state():
     from hushh_mcp.one_adk import agent_tree
+    from hushh_mcp.one_adk.mail_instruction import MAIL_READ_DISABLED
 
     text = harness.production_instruction()
     assert text == (
         agent_tree.ONE_IDENTITY_INSTRUCTION
-        + "\n\nMAIL READ ADMISSION: disabled. Do not call ask_email_agent or claim inbox access."
+        + MAIL_READ_DISABLED
         + "\n\nDRIVE READ ADMISSION: disabled. Do not call ask_documents_agent or inspect_selected_drive_files. Do not claim Drive is disconnected or a file is absent without a current status check."
     )
     assert "discover_person_information" in text
