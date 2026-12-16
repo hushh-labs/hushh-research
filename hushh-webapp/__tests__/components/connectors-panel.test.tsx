@@ -274,6 +274,119 @@ describe("supported connector catalog", () => {
     });
   });
 
+  it.each(["missing", "duplicate", "failed", "read-only", "verified"])(
+    "checks the private Calendar overview against a fresh primary (%s)", async mode => {
+      state.privatePlacement.mockResolvedValue(true);
+      const primary = {
+        accountId: "a".repeat(32), credentialId: "12345678-1234-4abc-8abc-123456789abc",
+        provider: "google", status: "connected", isDefault: true, email: "primary@example.test",
+        capabilities: { read: true, manage: mode !== "read-only" },
+      };
+      const other = { ...primary, accountId: "b".repeat(32), isDefault: mode === "duplicate",
+        email: "other@example.test", capabilities: { read: true, manage: true } };
+      let finish!: (response: Response) => void;
+      const pending = new Promise<Response>(resolve => { finish = resolve; });
+      state.ownerPodRequest.mockImplementation(async (path: string) => {
+        if (path === "connectors/calendar/accounts") return pending;
+        return Response.json({ connectorId: path.split("/")[1], status: "connected",
+          capabilities: { read: true, manage: true }, accessLevel: "manage" });
+      });
+      let model: ConnectorsPanelPresentation | undefined;
+      const nativeSummary = () => model?.catalog.groups.flatMap(group => group.entries)
+        .find(entry => entry.id === "calendar")?.detail;
+      render(<ConnectorsPanel open surface="profile" {...callbacks}
+        render={value => { model = value; return value.webBody; }} />);
+      const row = await screen.findByTestId("private-connector-row-calendar");
+      await waitFor(() => expect(screen.getByTestId("private-connector-row-gmail"))
+        .toHaveTextContent("changes allowed after your confirmation"));
+      expect(row).not.toHaveTextContent("changes allowed");
+      expect(nativeSummary()).toBe("Checking accounts…");
+      await act(async () => finish(mode === "failed" ? Response.json({}, { status: 503 })
+        : Response.json({ accounts: mode === "missing" ? [other] : [primary, other] })));
+      const summary = mode === "verified" ? "changes allowed after your confirmation"
+        : mode === "read-only" ? "reading only" : "Could not verify accounts";
+      await waitFor(() => expect(row).toHaveTextContent(summary));
+      expect(nativeSummary()).toContain(summary);
+      expect(state.ownerPodRequest.mock.calls.filter(([path]) => path === "connectors/calendar/accounts")).toHaveLength(1);
+    }
+  );
+
+  it("keeps the retained Calendar row neutral while Gmail defers its inventory", async () => {
+    state.privatePlacement.mockResolvedValue(true);
+    state.ownerPodRequest.mockImplementation(async (path: string) => {
+      if (path.endsWith("/accounts")) return Response.json({ accounts: [] });
+      return Response.json({ connectorId: path.split("/")[1], status: "connected",
+        capabilities: { read: true, manage: true } });
+    });
+    let model: ConnectorsPanelPresentation | undefined;
+    render(<ConnectorsPanel open surface="profile" activeConnector="gmail" {...callbacks}
+      render={value => { model = value; return value.webBody; }} />);
+    await screen.findByText("No accounts found. Refresh to check access.");
+    const calendar = model?.catalog.groups.flatMap(group => group.entries)
+      .find(entry => entry.id === "calendar");
+    expect(calendar?.detail).toBe("Connected");
+    expect(state.ownerPodRequest.mock.calls.map(([path]) => path).filter(path => path.endsWith("/accounts")))
+      .toEqual(["connectors/gmail/accounts"]);
+  });
+
+  it("rechecks the primary when reopening a warm private Calendar overview", async () => {
+    state.privatePlacement.mockResolvedValue(true);
+    let reads = 0;
+    state.ownerPodRequest.mockImplementation(async (path: string) => {
+      if (path === "connectors/calendar/accounts") return Response.json({ accounts: [{
+        accountId: "a".repeat(32), provider: "google", status: "connected", isDefault: true,
+        email: "primary@example.test", capabilities: { read: true, manage: ++reads === 1 },
+        credentialId: null, custody: "hub",
+      }] });
+      return Response.json({ connectorId: path.split("/")[1], status: "connected",
+        capabilities: { read: true, manage: true } });
+    });
+    const first = render(<ConnectorsPanel open surface="profile" {...callbacks} />);
+    const row = await screen.findByTestId("private-connector-row-calendar");
+    await waitFor(() => expect(row).toHaveTextContent("changes allowed"));
+    first.unmount();
+    state.ownerPodRequest.mockClear();
+    render(<ConnectorsPanel open surface="profile" {...callbacks} />);
+    const reopened = await screen.findByTestId("private-connector-row-calendar");
+    await waitFor(() => expect(reopened).toHaveTextContent("reading only"));
+    expect(reads).toBe(2);
+    expect(state.ownerPodRequest.mock.calls.map(([path]) => path)).toEqual(["connectors/calendar/accounts"]);
+  });
+
+  it("drops a private Calendar write summary while rechecking a previously verified primary", async () => {
+    state.privatePlacement.mockResolvedValue(true);
+    let finish!: (value: Response) => void;
+    const pending = new Promise<Response>(resolve => { finish = resolve; });
+    let reads = 0;
+    const primary = {
+      accountId: "a".repeat(32), credentialId: "12345678-1234-4abc-8abc-123456789abc",
+      provider: "google", status: "connected", isDefault: true, email: "primary@example.test",
+      capabilities: { read: true, manage: true },
+    };
+    state.ownerPodRequest.mockImplementation(async (path: string) => {
+      if (path === "connectors/calendar/accounts") {
+        return ++reads === 1 ? Response.json({ accounts: [primary] }) : pending;
+      }
+      return Response.json({ connectorId: path.split("/")[1], status: "connected",
+        capabilities: { read: true, manage: true } });
+    });
+    let model: ConnectorsPanelPresentation | undefined;
+    render(<ConnectorsPanel open surface="profile" {...callbacks}
+      render={value => { model = value; return value.webBody; }} />);
+    const row = await screen.findByTestId("private-connector-row-calendar");
+    await waitFor(() => expect(row).toHaveTextContent("changes allowed"));
+    let refreshed!: Promise<boolean>;
+    await act(async () => { refreshed = model!.catalog.retry(); });
+    expect(row).not.toHaveTextContent("changes allowed");
+    await act(async () => {
+      finish(Response.json({ accounts: [{ ...primary, capabilities: { read: true, manage: false } }] }));
+      await refreshed;
+    });
+    expect(row).toHaveTextContent("reading only");
+    expect(reads).toBe(2);
+    expect(state.calendarStartConnect).not.toHaveBeenCalled();
+  });
+
   it("withholds web and native Calendar actions until verified and recovers with Refresh", async () => {
     state.privatePlacement.mockResolvedValue(true);
     let failCheck!: (response: Response) => void;
@@ -341,6 +454,7 @@ describe("supported connector catalog", () => {
     state.privatePlacement.mockResolvedValue(true);
     let reads = 0;
     state.ownerPodRequest.mockImplementation(async (path: string) => {
+      if (path === "status") return Response.json({ background_prep_enabled: true, background_prep_calendar: true });
       if (path === "connectors/calendar/accounts") {
         if (++reads === 3) return Response.json({}, { status: 503 });
         return Response.json({ accounts: [{
@@ -361,6 +475,7 @@ describe("supported connector catalog", () => {
     const refresh = () => fireEvent.click(detail.getByRole("button", { name: "Refresh connection" }));
     refresh();
     expect(await detail.findByText("Primary · Reading only")).toBeVisible();
+    expect(detail.getByRole("switch", { name: /Calendar background preparation/ })).toBeChecked();
     expect(detail.queryByText("Allowed · review required")).toBeNull();
     expect(detail.getByRole("button", { name: "Allow changes" })).toBeEnabled();
     refresh();
@@ -1591,6 +1706,32 @@ describe("supported connector catalog", () => {
     await waitFor(() => expect(state.calendarRefresh).toHaveBeenCalledOnce());
   });
 
+  it.each(["loading", "failed", "missing", "duplicate", "read-only", "unscoped", "primary-unscoped", "verified"])(
+    "keeps shared Calendar summary and permissions consistent (%s)", async mode => {
+      const primary = { account_id: "default", google_email: "primary@example.test", connected: true,
+        status: "connected" as const, access_level: "manage" as const, calendar_list_access: true,
+        scope_csv: "https://www.googleapis.com/auth/calendar.events" };
+      const other = { ...primary, account_id: "other" };
+      const accounts = mode === "missing" ? [other] : mode === "duplicate" ? [primary, primary]
+        : [{ ...primary, scope_csv: mode === "primary-unscoped" ? "" : primary.scope_csv,
+          access_level: mode === "read-only" ? "read" as const : primary.access_level }, other];
+      state.calendar = { connected: true, loaded: true, error: mode === "failed" ? "unavailable" : null,
+        ...{ loading: mode === "loading" },
+        status: { ...primary, scope_csv: mode === "unscoped" ? "" : primary.scope_csv, accounts } };
+      let model: ConnectorsPanelPresentation | undefined;
+      render(<ConnectorsPanel open activeConnector="calendar" {...callbacks}
+        render={value => { model = value; return value.webBody; }} />);
+      const detail = await screen.findByRole("region", { name: "Calendar details" });
+      const native = model?.detail;
+      if (native?.kind !== "calendar") throw new Error("Calendar details missing");
+      const allowed = mode === "verified";
+      expect(detail.textContent?.includes("changes require approval")).toBe(allowed);
+      expect(native.description.includes("changes require approval")).toBe(allowed);
+      expect(native.permissions.some(row => row.status === "Allowed · review required")).toBe(allowed);
+      expect(within(detail).queryAllByText("Allowed · review required").length > 0).toBe(allowed);
+    }
+  );
+
   it("shows only verified Calendar permissions and upgrades through Google's consent sheet", async () => {
     const native = vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
     const readScopes = 'https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/calendar.freebusy';
@@ -1702,7 +1843,8 @@ describe("supported connector catalog", () => {
       connected: true,
       loaded: true,
       error: null,
-      status: { status: "connected", access_level: "manage" },
+      status: { connected: true, status: "connected", access_level: "manage",
+        scope_csv: "https://www.googleapis.com/auth/calendar.events" },
     };
     view.rerender(panel());
 

@@ -260,6 +260,7 @@ from hushh_mcp.one_adk.web_search import (
     web_search_tools,
 )
 from hushh_mcp.one_adk.workspace_mcp_tools import (
+    POD_DRIVE_DISCOVERY_TOOL,
     READ_WORKSPACE_TOOL,
     discover_workspace_tools,
     read_selected_drive_search_result,
@@ -1172,7 +1173,7 @@ async def _specialist_turn(
             if drive_connected:
                 direct_msg = (
                     "Google Drive is connected directly in this private sandbox. "
-                    "Use read_google_drive (or discover_google_drive_tools / create_drive_file / "
+                    "Use read_google_drive (or create_drive_file / "
                     "move_drive_file / comment_on_drive_file / propose_drive_file_trash) directly "
                     "instead of ask_documents_agent."
                 )
@@ -2370,6 +2371,8 @@ def _one_roster_tools(
                 gmail_tools.append(entry)
             elif entry_name == "search_my_contacts":
                 contacts_tools.append(entry)
+            elif entry is discover_workspace_tools:
+                drive_tools.append(POD_DRIVE_DISCOVERY_TOOL)
             else:
                 drive_tools.append(entry)
     else:
