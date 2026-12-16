@@ -5634,7 +5634,7 @@
         "use_stale_resource": true,
         "device_cache": false,
         "secure_cache": false,
-        "cache_sync": false,
+        "cache_sync": true,
         "resource_wrapper": false,
         "direct_fetch": false,
         "api_service": false,
@@ -7697,5 +7697,5 @@
       ]
     }
   ],
-  "content_sha256": "0cc2d775a3b8321c3ace3bdc6834ad6c91899d9921b9b6e9cb4ea68c1483e37f"
+  "content_sha256": "56e0bcaa91bc8796b8ca3beb0340450d22a23f4f56e94598860bc4fe1f3e0cac"
 }
