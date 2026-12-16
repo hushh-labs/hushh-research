@@ -277,7 +277,7 @@ export function ScheduledRunInformation({ task, renderResult }: {
     <div className="space-y-1">
       <p role="status">{scheduledStateLabel(task)}</p>
       {task.state === "scheduled" && (
-        <p>Next run: {formatLocalScheduleDateTime(task.next_run_at)}</p>
+        <p>Next run: {formatLocalScheduleDateTime(task.next_run_at, task.timezone)}</p>
       )}
       <p>{repeat}</p>
       {task.missed_run_policy && (

@@ -2,7 +2,8 @@ vi.mock("@/components/wallet/wallet-entry-warmup", () => ({ WalletEntryWarmup: (
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { nativeLauncherAgent } from "@/components/dashboard/native-one-dashboard";
+import { formatLocalScheduleDateTime } from "@/lib/services/pod-scheduled-tasks";
+import { nativeLauncherAgent, nativeScheduledTaskDetail } from "@/components/dashboard/native-one-dashboard";
 import { validNativeWorkspace, type NativeWorkspaceProjection } from "@/lib/capacitor/native-workspace";
 import type { OneAgentMode } from "@/components/dashboard/one-agent-roster";
 import { OneDashboardPage } from "@/components/dashboard/one-dashboard-page";
@@ -55,6 +56,14 @@ describe("Scheduled tasks placement", () => {
     schedule.status.mockReset();
     schedule.status.mockResolvedValue({ available: true, templates: [], tasks: [] });
   });
+  it("shows the saved reminder clock on the native task row", () => {
+    const instant = Date.parse("2026-12-17T04:30:00Z") / 1000;
+    const detail = nativeScheduledTaskDetail({
+      state: "scheduled", next_run_at: instant, timezone: "Asia/Kolkata",
+    });
+    expect(detail).toBe(`Scheduled · ${formatLocalScheduleDateTime(instant, "Asia/Kolkata")}`);
+  });
+
   it("hides production Goals and scheduling without reading hosting or admitting a pod", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
     render(<OneDashboardPage userId="owner" />);
