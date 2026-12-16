@@ -98,6 +98,8 @@ Verification:
 8. Push one completed, locally verified batch. A newer push cancels superseded PR validation. Monitor active CI, merge queues, Cloud Builds, and deployments via a local event-driven shell watcher (`30-45s` shell cadence that exits immediately on the first job failure, conflict, queue ejection, or terminal completion, using a `10-15m` background notification ceiling only for stall heartbeats) rather than replaying model context on repeated `60-120s` timers. Diagnose the original failure, then retry failed jobs only when source is unchanged through the existing governed command. Independent validation commands should finish and report all failures together with a final nonzero result. Setup, invalid selection, cancellation and unsafe fixtures stop dependent work. Never apply collect-all behavior to authorization, migrations, candidate verification or traffic promotion.
 9. Never loosen, skip or weaken a real gate to go faster; make the check cheaper instead. Core login, vault, information integrity, ownership, schema, active-model chat and rollback checks remain blocking. Secondary feature diagnostics report failures or not-run outcomes separately under the [CI readiness policy](../docs/operations/releases/ci.md#managed-provider-readiness-policy). Qualify policy-changing combined candidates once with retained functional/core checks plus affected boundaries; reuse unchanged evidence.
 
+10. On push, reconcile [dependency alerts](skills/dependency-security-hygiene/references/remediation-sop.md#push-time-remediation) against actual target pins. Automate compatible fixes in separate signed Dev PRs. Require lock and smoke checks plus protected CI. Keep unresolved and breaking updates visible to the owner. Verify the final branch and alert state before claiming closure.
+
 For a local core run, supply `CI_IMPACT_BASE_SHA` only when the actual PR target
 and its merge base are verified. The canonical selector then runs the PKM
 rehearsal only when the changed contract needs it. If that base is unknown,
@@ -331,7 +333,10 @@ evidence and the parent can continue independent work. Reuse the routing decisio
 children return evidence, while the parent retains final authority. Use independent,
 bounded lanes up to the verified effective host/repository budget when this
 shortens the critical path; reuse existing idle sessions and reserve synthesis
-capacity. Do not multiply overlapping investigations or heavy test runs. Every
+capacity. Follow the [asynchronous work checkpoint](skills/agent-orchestration-governance/references/delegation-contract.md#asynchronous-work)
+at assignment, every ten minutes while active and on handoff. Launch ready lanes
+together and continue independent parent work. Wait only for a dependency.
+Do not multiply overlapping investigations or heavy test runs. Every
 handoff must settle owned workers, descendants and temporary resources, then close
 the child through supported controls. When thread closure is unavailable, report
 that limitation; completion alone proves neither closure nor reclaimed memory.
