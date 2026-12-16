@@ -51,8 +51,15 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertFalse(draft.valid)
     }
     @MainActor
-    func testMemoryLiveSearchCoalescesUntilAuthoritativeProjectionAndScrubs() throws {
+    func testMemoryLiveSearchCoalescesUntilAuthoritativeProjectionAndScrubs() async throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("Native workspace requires iOS 26") }
+        // update(_:) defers its live search flush to the main queue. Enqueue
+        // our observation after that flush, including when no edit is due.
+        func awaitSearchFlush() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
         func projection(_ sequence: Int, _ query: String) throws -> NativeWorkspaceProjection {
             let object: [String: Any] = ["documentId": "document", "ownerEpoch": "owner", "ownerGeneration": 1, "revision": 1,
                 "workspace": "memory", "updateSequence": sequence, "privacyGeneration": 0, "isolationGeneration": 0,
@@ -74,15 +81,19 @@ final class NativeSupportTests: XCTestCase {
         field.text = "AB"; field.sendActions(for: .editingChanged)
         XCTAssertEqual(values, ["A"])
         XCTAssertTrue(model.confirm(first)); XCTAssertTrue(model.settle(first))
+        await awaitSearchFlush()
+        XCTAssertEqual(values, ["A"], "Settlement alone must not release the queued edit")
         let acknowledged = try projection(2, "A")
         XCTAssertTrue(model.update(acknowledged)); control.update(try XCTUnwrap(acknowledged.search))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        await awaitSearchFlush()
         XCTAssertEqual(values, ["A", "AB"])
         let second = try XCTUnwrap(model.pending)
         XCTAssertTrue(model.confirm(second)); XCTAssertTrue(model.settle(second))
         let latest = try projection(3, "AB")
         XCTAssertTrue(model.update(latest)); control.update(try XCTUnwrap(latest.search))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        await awaitSearchFlush()
+        XCTAssertNil(model.pending)
+        XCTAssertEqual(values, ["A", "AB"], "The final projection must not echo the query")
         let window = UIWindow(frame: UIScreen.main.bounds)
         let host = UIViewController(); window.rootViewController = host
         host.view.addSubview(control); window.makeKeyAndVisible()
