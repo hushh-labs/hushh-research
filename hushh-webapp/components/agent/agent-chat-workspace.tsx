@@ -12288,7 +12288,11 @@ export function AgentChatWorkspace({
         (!message.restoredFromHistory || locationSetupReturn?.outcome === "completed" &&
           locationSetupReturn.proposal.id === message.locationChatProposal?.id))
     : undefined;
+  const latestBelongsToLocation = !latestVisibleMessage ||
+    latestVisibleMessage.id === activeLocationProposal?.id ||
+    latestVisibleMessage.locationReplyFor === activeLocationProposal?.locationChatProposal?.id;
   const locationNeedsReview = Boolean(activeLocationProposal?.locationChatProposal &&
+    latestBelongsToLocation &&
     !activeLocationProposal.receiptRedacted &&
     activeLocationProposal.locationChatProposal.id !== settledLocationReview &&
     !(locationSetupReturn?.outcome === "cancelled" &&
@@ -15753,7 +15757,7 @@ export function AgentChatWorkspace({
                   {locationChatReviewEnabled && message.role === "assistant" && message.id === visibleMessages.at(-1)?.id &&
                     !message.receiptRedacted && !redactedAnswerIds.has(message.id) && !isChatLoading && !isStreaming &&
                     (message.locationChatProposal || message.locationReplyFor)
-                    ? <div ref={setLocationSendHost} /> : null}
+                    ? <div ref={setLocationSendHost} className="scroll-mb-40 pb-3" /> : null}
                   {locationChatReviewEnabled && message.locationChatProposal && returnedLocation?.outcome !== "cancelled" && !(locationConversation &&
                     usesLocationChildConversation(message.locationChatProposal.action) &&
                     (message.restoredFromHistory && !resumedLocation || message.id !== latestLocationProposalMessageId)) ? (
