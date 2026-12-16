@@ -363,17 +363,24 @@ jobs:
       - name: Detect retired standalone Drive workers in UAT
         id: detect-drive-workers
         shell: bash
-        run: |
+        run: &detect-uat-drive-workers |
           set -euo pipefail
-          services="$(gcloud run services list \
-            --project="${{ env.GCP_PROJECT_ID }}" --region="${{ env.GCP_REGION }}" \
-            --format='value(metadata.name)')"
-          if printf '%s\n' "$services" | grep -qxE 'consent-protocol-drive-worker|consent-protocol-drive-v1-worker'; then
-            echo "retired=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "retired=true" >> "$GITHUB_OUTPUT"
-            echo "Standalone UAT Drive workers are retired (absent); excluding retired Drive worker candidates from capacity admission."
-          fi
+          # Only a complete inventory can establish absence. A remaining
+          # worker keeps the normal deployment and capacity checks in force.
+          retired="$(gcloud run services list \
+            --project="$GCP_PROJECT_ID" --region="$GCP_REGION" --format=json |
+            python3 -c '
+          import json, sys
+          rows = json.load(sys.stdin)
+          if not isinstance(rows, list):
+              raise SystemExit("Invalid UAT service inventory")
+          names = [row["metadata"]["name"] for row in rows]
+          if any(not isinstance(name, str) or not name.strip() for name in names) or len(set(names)) != len(names):
+              raise SystemExit("Ambiguous UAT service inventory")
+          workers = {"consent-protocol-drive-worker", "consent-protocol-drive-v1-worker"}
+          print("true" if workers.isdisjoint(names) else "false")
+          ')"
+          echo "retired=$retired" >> "$GITHUB_OUTPUT"
 
       - name: Wait for scope-aware UAT capacity
         id: admission
@@ -950,17 +957,7 @@ jobs:
       - name: Detect retired standalone Drive workers in UAT
         id: detect-drive-workers
         shell: bash
-        run: |
-          set -euo pipefail
-          if gcloud run services describe consent-protocol-drive-worker \
-              --project="${{ env.GCP_PROJECT_ID }}" --region="${{ env.GCP_REGION }}" >/dev/null 2>&1 \
-            || gcloud run services describe consent-protocol-drive-v1-worker \
-              --project="${{ env.GCP_PROJECT_ID }}" --region="${{ env.GCP_REGION }}" >/dev/null 2>&1; then
-            echo "retired=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "retired=true" >> "$GITHUB_OUTPUT"
-            echo "Standalone UAT Drive workers are retired (absent); skipping Drive worker deploy, scheduler, and retention steps."
-          fi
+        run: *detect-uat-drive-workers
 
       - name: Enforce UAT database connection budget before deployment
         shell: bash
