@@ -1523,9 +1523,12 @@ async def open_gmail_email_draft(
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
-    Call directly for a supplied address or an unspecified recipient. Leave a
-    role-only recipient blank for review, without searching contacts. Drafts
-    requesting saved facts must use verified facts or leave gaps for the owner.
+    Before drafting, even with an address, verify any requested attachment by
+    owner selection or authorized lookup. If unresolved, ask the owner to choose
+    and wait. Put the exact verified Drive file ID in drive_file_id for review.
+    For ordinary mail draft directly with a supplied address or no recipient.
+    Leave role-only recipients blank without searching contacts. Use verified
+    saved facts or leave gaps for the owner.
     Put real addresses in to, cc or bcc. For someone named without an address,
     pass the name exactly as said in recipient_names (cc_names for cc), unless
     EMAIL ADDRESSING says this app needs addresses: the app matches the owner's
@@ -1536,9 +1539,8 @@ async def open_gmail_email_draft(
     themselves (resolves their connected Gmail address server-side). Pass
     primary_action="save_draft" when they ask to save as a Gmail draft without
     sending, or pass scheduled_send_at (owner-local ISO-8601, e.g.
-    "2026-11-28T09:00:00") when they ask to schedule the send for later. A
-    selected Drive file goes in drive_file_id exactly; the app reviews it before
-    Send. The result says whether Gmail can send. This client-only draft never
+    "2026-11-28T09:00:00") when they ask to schedule the send for later.
+    The result says whether Gmail can send. This client-only draft never
     contacts Gmail or sends; its recipients, subject and body never enter
     persisted state, and only the owner's explicit tap sends, saves, or schedules.
     """
