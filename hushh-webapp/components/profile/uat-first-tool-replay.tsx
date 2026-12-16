@@ -32,7 +32,7 @@ const receiptFields = [
   "schema", "case_id", "attempt", "model", "image_tag", "revision",
   "case_inputs_sha256", "roster_sha256", "first_tool", "tools_executed", "synthetic", "request_id",
 ];
-type Phase = "idle" | "running" | "stopped" | "failed" | "complete";
+type Phase = "idle" | "running" | "stopped" | "failed" | "drift" | "complete";
 
 function uatWeb() {
   return process.env.NEXT_PUBLIC_APP_ENV === "uat" &&
@@ -80,8 +80,11 @@ function ReplaySession({ owner, epoch }: { owner: AuthSessionOwnerSnapshot; epoc
     setCount(0);
     setPhase("running");
     const seen = new Set<string>();
+    let revision: string | undefined;
     try {
       for (const caseId of replayCaseIds) {
+        // Different cases can expose different tools. Only compare repetitions.
+        let roster: string | undefined;
         for (const attempt of [1, 2] as const) {
           if (controller.signal.aborted || !current()) return;
           const row = await replayFirstTool(caseId, attempt, tag, controller.signal);
@@ -89,6 +92,13 @@ function ReplaySession({ owner, epoch }: { owner: AuthSessionOwnerSnapshot; epoc
           // The client validates the strict receipt schema and the requested image.
           if (row.case_id !== caseId || row.attempt !== attempt || row.image_tag !== tag ||
               seen.has(row.request_id)) throw new Error("Invalid replay coverage");
+          revision ??= row.revision;
+          roster ??= row.roster_sha256;
+          if (row.revision !== revision || row.roster_sha256 !== roster) {
+            discard();
+            setPhase("drift");
+            return;
+          }
           seen.add(row.request_id);
           lines.current.push(JSON.stringify(row, receiptFields));
           setCount(lines.current.length);
@@ -98,7 +108,7 @@ function ReplaySession({ owner, epoch }: { owner: AuthSessionOwnerSnapshot; epoc
       setPhase("complete");
     } catch {
       if (!controller.signal.aborted && current()) {
-        lines.current = [];
+        discard();
         setPhase("failed");
       }
     } finally {
@@ -144,6 +154,7 @@ function ReplaySession({ owner, epoch }: { owner: AuthSessionOwnerSnapshot; epoc
           {phase === "idle" && (tag && !valid ? "Use the full UAT tag with a 40-character commit." : "Keep this view open until the download is ready.")}
           {running && `${count} of ${total} complete`}
           {phase === "stopped" && `Stopped after ${count} of ${total}. Partial results discarded.`}
+          {phase === "drift" && "The Pod revision or available tools changed. Replay stopped and partial results discarded."}
           {phase === "failed" && `Replay failed after ${count} of ${total}. Partial results discarded.`}
           {phase === "complete" && "152 of 152 complete. Download before leaving this view."}
         </p>
@@ -151,14 +162,13 @@ function ReplaySession({ owner, epoch }: { owner: AuthSessionOwnerSnapshot; epoc
           {phase === "complete" && (
             <Button type="button" variant="muted" onClick={download}>Download JSONL</Button>
           )}
-          {running ? (
+          {running && (
             <Button type="button" variant="muted" onClick={() => {
               discard();
               setPhase("stopped");
             }}>Stop</Button>
-          ) : (
-            <Button type="button" variant="morphy" disabled={!valid} onClick={() => void run()}>Run</Button>
           )}
+          <Button type="button" variant="morphy" disabled={running || !valid} onClick={() => void run()}>Run</Button>
         </div>
       </div>
     </SettingsGroup>
