@@ -15,6 +15,11 @@ import {
 } from "@/app/api/_utils/json-body";
 
 
+const NO_STORE_HEADERS = {
+  "Cache-Control": "private, no-store",
+  Pragma: "no-cache",
+} as const;
+
 export async function POST(request: NextRequest) {
   try {
     const body = (await readJsonObject(request)) as { userId?: string } | null;
@@ -26,42 +31,44 @@ export async function POST(request: NextRequest) {
     if (!userId) {
       return NextResponse.json(
         { error: "userId is required" },
-        { status: 400 },
+        { status: 400, headers: NO_STORE_HEADERS },
       );
     }
 
-    if (process.env.NODE_ENV !== "production") {
-  console.log("[API] Destroying session tokens");
-}
+    const forwardHeaders: Record<string, string> = {
+      "Content-Type": "application/json",
+    };
+    const authorization = request.headers.get("authorization");
+    if (authorization) {
+      forwardHeaders.Authorization = authorization;
+    }
+    const consentHeader = request.headers.get("x-hushh-consent");
+    if (consentHeader) {
+      forwardHeaders["X-Hushh-Consent"] = consentHeader;
+    }
 
     const response = await fetch(`${getPythonApiUrl(request)}/api/consent/logout`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: forwardHeaders,
       body: JSON.stringify({ userId }),
     });
 
     if (!response.ok) {
-      const error = await response.text();
-      console.error("[API] Backend error:", error);
       return NextResponse.json(
         { error: "Failed to destroy session tokens" },
-        { status: response.status },
+        { status: response.status, headers: NO_STORE_HEADERS },
       );
     }
 
     const data = await response.json();
-    if (process.env.NODE_ENV !== "production") {
-  console.log("[API] Session tokens destroyed");
-}
-
-    return NextResponse.json(data);
+    return NextResponse.json(data, { headers: NO_STORE_HEADERS });
   } catch (error) {
     if (process.env.NODE_ENV !== "production") {
       console.error("[API] Logout error:", error);
-    } 
+    }
     return NextResponse.json(
       { error: "Internal server error" },
-      { status: 500 },
+      { status: 500, headers: NO_STORE_HEADERS },
     );
   }
 }
