@@ -54,6 +54,15 @@ credentials, release decisions and integration with the parent. Record why a
 lane is waiting when all useful independent work is exhausted. Avoid duplicate
 investigations, speculative busywork and competing expensive tests.
 
+## Verify the owner outcome
+
+State what the owner should be able to observe and what must remain unchanged.
+For example, when One delegates task creation, check that a draft creates no
+task before approval. After approval, reopen the owner's task list and match
+the saved item to the reviewed details. Recover the same receipt after an
+interruption and check for duplicates without repeating the write. If only
+routing was observed, report execution and recovery as unverified.
+
 ## Decision Order
 
 When priorities conflict, optimize in this order:

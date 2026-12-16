@@ -88,7 +88,7 @@ Engineering style:
 
 Verification:
 
-1. Use the smallest authoritative check that proves the work.
+1. Use the smallest authoritative check that proves the work. For One, trace the requested outcome through the existing ADK path. Use [quality-contracts](skills/quality-contracts/SKILL.md#workflow) to distinguish routing diagnostics from execution and to review stale tests.
 2. Prefer this ladder: static inspection, typecheck or lint, focused unit test, integration test, runtime or browser verification, build or deploy smoke check.
 3. Do not claim certainty without saying what was verified.
 4. State remaining risks or unverified areas clearly.
