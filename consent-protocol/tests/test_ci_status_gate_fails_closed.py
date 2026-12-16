@@ -343,6 +343,14 @@ def _passing_runs() -> list[tuple[str, Run]]:
     return runs
 
 
+def test_superseded_workflow_can_release_preflight_without_certifying_cancellation(tmp_path):
+    preflight = yaml.safe_load(WORKFLOW_PATH.read_text())["jobs"]["preflight-gate"]
+    # An explicit status function avoids implicit success-only scheduling.
+    assert preflight["if"] == "${{ !cancelled() }}"
+    run = _selected(frontend=True).with_result("preflight-gate", "cancelled")
+    assert not _verdict(run, tmp_path)[0]
+
+
 @pytest.mark.parametrize(
     "job", ["secret-scan", "dco-check", "paths", "pr-base-policy", "ui-contracts"]
 )

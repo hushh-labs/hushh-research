@@ -932,7 +932,9 @@ jobs:
       - dco-check
       - pr-base-policy
       - paths
-    if: always()
+    # Report failed prerequisites on active runs. A superseded PR must
+    # release this runner slot. The final status gate still rejects cancellation.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
