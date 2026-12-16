@@ -397,6 +397,103 @@ def execute(service, binding, command):
     return service.decline_member_invite(user_id="owner", invite_id=binding["inviteId"], **command)
 
 
+def _alternate_origin(db, kind, index):
+    # A replay of migration 135 could give even two SMS co-members a named
+    # origin. Keep it active to exercise the distinction from live membership.
+    circle_id = f"00000000-0000-4000-8000-{index:012d}"
+    owner = "third" if kind == "sms_peers" else "owner"
+    system_kind = (
+        "sms" if kind in {"sms_peers", "sms_owner"} else "trusted" if kind == "trusted" else None
+    )
+    db.execute_raw(
+        """
+        INSERT INTO one_location_circles(id,owner_user_id,name,is_system,system_kind,status)
+          VALUES(CAST(:id AS UUID),:owner,'Alternate',:is_system,:system_kind,:circle_status);
+        INSERT INTO one_location_circle_memberships(circle_id,user_id,role,status)
+          VALUES(CAST(:id AS UUID),:owner,'owner','active'),
+                (CAST(:id AS UUID),'other','member',:member_status);
+        INSERT INTO connection_origins(connection_id,origin_kind,origin_key,source_circle_id)
+          SELECT id,'named_circle','named_circle:' || :id,CAST(:id AS UUID) FROM connections
+        """,
+        {
+            "id": circle_id,
+            "owner": owner,
+            "is_system": system_kind == "sms",
+            "system_kind": system_kind,
+            "circle_status": "deleted" if kind == "deleted" else "active",
+            "member_status": "left" if kind == "left" else "active",
+        },
+    )
+    if owner == "third":
+        db.execute_raw(
+            """INSERT INTO one_location_circle_memberships(circle_id,user_id,role,status)
+               VALUES(CAST(:id AS UUID),'owner','member','active')""",
+            {"id": circle_id},
+        )
+    return circle_id
+
+
+@pytest.mark.parametrize(
+    ("action", "hours", "alternates", "replacement"),
+    [
+        ("remove_from_circle", 720, (), None),
+        ("leave_circle", 24.01, ("family",), "family"),
+        ("delete_circle", 48, (), None),
+        ("remove_from_circle", 24, (), None),
+        ("leave_circle", None, (), None),
+        ("remove_from_circle", 720, ("sms_peers",), None),
+        ("leave_circle", 48, ("sms_owner",), "sms_owner"),
+        ("delete_circle", 48, ("trusted",), None),
+        ("remove_from_circle", 48, ("left",), None),
+        ("leave_circle", 48, ("deleted",), None),
+        ("leave_circle", 48, ("sms_peers", "family", "friends"), "family"),
+    ],
+)
+def test_circle_exit_with_independent_connection(
+    db, monkeypatch, action, hours, alternates, replacement
+):
+    service, binding = circle_fixture(db, monkeypatch, action)
+    monkeypatch.setattr(
+        circle_service_module,
+        "_submit_circle_lifecycle_notification",
+        lambda *_args, **_kwargs: None,
+    )
+    migrations = Path(__file__).resolve().parents[2] / "db/migrations"
+    db.execute_raw((migrations / "489_one_location_circle_trip_duration_720h.sql").read_text())
+    circle = binding["circleId"]
+    if "sms_peers" in alternates:
+        db.execute_raw("INSERT INTO actor_profiles(user_id) VALUES('third')")
+    origins = {kind: _alternate_origin(db, kind, index) for index, kind in enumerate(alternates)}
+    db.execute_raw(
+        """
+        INSERT INTO one_location_share_grants(owner_user_id,recipient_user_id,status,
+            source_circle_id,duration_mode,duration_hours,expires_at)
+        VALUES ('owner','other','active',CAST(:circle AS UUID),:mode,:hours,
+            NOW() + :hours * INTERVAL '1 hour')
+    """,
+        {"circle": circle, "mode": "timed" if hours else "until_stopped", "hours": hours},
+    )
+
+    execute(service, binding, {})
+    (grant,) = db.execute_raw("""
+        SELECT source_circle_id::text AS source, status, revoked_at FROM one_location_share_grants
+    """).data
+    if replacement:
+        assert grant == {"source": origins[replacement], "status": "active", "revoked_at": None}
+    elif hours is None or hours <= 24:
+        assert grant == {"source": None, "status": "active", "revoked_at": None}
+    else:
+        assert grant["source"] == circle
+        assert grant["status"] == "revoked" and grant["revoked_at"] is not None
+
+    assert db.execute_raw("SELECT status FROM connections").data == [{"status": "active"}]
+
+    # Physical deletion cascades only grants still bound to the original Circle.
+    db.execute_raw("DELETE FROM one_location_circles WHERE id=CAST(:id AS UUID)", {"id": circle})
+    remaining = db.execute_raw("SELECT status FROM one_location_share_grants").data
+    assert remaining == ([] if grant["status"] == "revoked" else [{"status": "active"}])
+
+
 def snapshot(db):
     return {
         table: db.execute_raw(f"SELECT * FROM {table} ORDER BY 1,2").data

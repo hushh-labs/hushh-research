@@ -270,6 +270,7 @@ class _FakeSessionsService:
 async def test_chat_management_toolset_gating_and_main_vs_secondary_operations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("ONE_CHAT_TASKS_ENABLED", "1")
     toolset = pod_chat_tools.ChatManagementToolset()
 
     # Fails closed outside pod_mode
@@ -278,10 +279,20 @@ async def test_chat_management_toolset_gating_and_main_vs_secondary_operations(
 
     # Active in pod_mode typed_chat, blocked in scheduled_task
     monkeypatch.setattr(pod_chat_tools, "pod_mode", lambda: True)
-    assert (
-        len(await toolset.get_tools(SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})))
-        == 6
-    )
+    typed = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
+    assert {tool.name for tool in await toolset.get_tools(typed)} == {
+        "list_chats",
+        "search_chats",
+        "rename_chat",
+        "start_new_chat",
+        "switch_chat",
+        "propose_clear_or_delete_chat",
+        "propose_chat_task",
+    }
+    assert "propose_chat_task" not in {tool.name for tool in await toolset.get_tools()}
+    monkeypatch.setenv("ONE_CHAT_TASKS_ENABLED", "0")
+    disabled = pod_chat_tools.ChatManagementToolset()
+    assert "propose_chat_task" not in {tool.name for tool in await disabled.get_tools(typed)}
     assert (
         await toolset.get_tools(SimpleNamespace(state={STATE_EXECUTION_SURFACE: "scheduled_task"}))
         == []

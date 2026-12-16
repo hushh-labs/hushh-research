@@ -5764,8 +5764,8 @@ class OneLocationCircleService:
         it: the pair stays connected, the share the Circle authorized ends.
 
         A `direct_request` (or import/legacy invite) is independent: those two
-        people connected on their own terms, so their share survives losing a
-        Circle they happened to share.
+        people connected on their own terms. Timed shares over 24 hours still
+        require a Circle, so they must find another Circle below or be revoked.
         """
 
         params = {
@@ -5779,6 +5779,7 @@ class OneLocationCircleService:
                 SET source_circle_id = NULL, updated_at = NOW()
                 WHERE share_grant.source_circle_id = CAST(:circle_id AS UUID)
                   AND share_grant.status = 'active'
+                  AND (share_grant.duration_mode = 'until_stopped' OR share_grant.duration_hours <= 24)
                   AND (
                     CAST(:member_user_id AS TEXT) IS NULL
                     OR share_grant.owner_user_id = :member_user_id
@@ -5835,6 +5836,26 @@ class OneLocationCircleService:
                    AND origin.origin_kind = 'named_circle'
                    AND origin.source_circle_id IS NOT NULL
                    AND origin.source_circle_id <> CAST(:circle_id AS UUID)
+                  -- An origin can outlive membership or come from an SMS
+                  -- co-member backfill. Require the same live Circle authority
+                  -- as a new share before selecting a replacement.
+                  JOIN one_location_circle_memberships first_member
+                    ON first_member.circle_id = origin.source_circle_id
+                   AND first_member.user_id = share_grant.owner_user_id
+                   AND first_member.status = 'active'
+                  JOIN one_location_circle_memberships second_member
+                    ON second_member.circle_id = origin.source_circle_id
+                   AND second_member.user_id = share_grant.recipient_user_id
+                   AND second_member.status = 'active'
+                  JOIN one_location_circles circle
+                    ON circle.id = origin.source_circle_id
+                   AND circle.status = 'active'
+                   AND circle.system_kind IS DISTINCT FROM 'trusted'
+                   AND (
+                     (circle.system_kind IS NULL AND NOT circle.is_system)
+                     OR circle.owner_user_id = first_member.user_id
+                     OR circle.owner_user_id = second_member.user_id
+                   )
                   WHERE share_grant.source_circle_id = CAST(:circle_id AS UUID)
                     AND share_grant.status = 'active'
                     AND (
