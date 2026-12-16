@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -596,6 +597,10 @@ async def test_messages_and_circle_toolset_e2e_signed_feeds_and_proposals(
     assert dm_prop["conversation_id"] == "conv-priya-01"
     assert dm_prop["recipient_person_ref"] == "pref-priya"
     assert f"{STATE_PENDING_DIRECTIVE}:dm_send" in ctx.state
+    directive = ctx.state[f"{STATE_PENDING_DIRECTIVE}:dm_send"]["payload"]
+    assert directive["recipientPersonRef"] == "pref-priya"
+    assert directive["body"] == "Yes, 5 PM works great!"
+    assert str(uuid.UUID(directive["clientMessageId"])) == directive["clientMessageId"]
 
     # Outbound Circle Chat proposal is strictly confirmation-gated
     circle_prop = await messages_circle_tools.propose_send_circle_message(
@@ -607,6 +612,82 @@ async def test_messages_and_circle_toolset_e2e_signed_feeds_and_proposals(
     assert circle_prop["recipient_names"] == ["Priya Nair", "Sharu Khan"]
     assert circle_prop["sent"] is False
     assert f"{STATE_PENDING_DIRECTIVE}:circle_chat_send" in ctx.state
+
+
+@pytest.mark.asyncio
+async def test_dm_proposal_never_guesses_an_ambiguous_or_missing_recipient(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def messages(_owner: str) -> dict[str, Any]:
+        return {
+            "conversations": [
+                {"peerDisplayName": "Alex Smith", "peerPersonRef": "alex-1"},
+                {"peerDisplayName": "Alex Jones", "peerPersonRef": "alex-2"},
+            ]
+        }
+
+    async def circles(_owner: str) -> dict[str, Any]:
+        return {
+            "circles": [
+                {
+                    "members": [
+                        {"displayName": "Alex", "personRef": "alex-3"},
+                    ]
+                }
+            ]
+        }
+
+    monkeypatch.setattr(messages_circle_tools, "_load_messages_state", messages)
+    monkeypatch.setattr(messages_circle_tools, "_load_circle_chat_state", circles)
+    ctx = _typed_ctx()
+    ambiguous = await messages_circle_tools.propose_send_message("Alex", "Hello", ctx)
+    assert ambiguous["code"] == "MESSAGE_RECIPIENT_AMBIGUOUS"
+    assert f"{STATE_PENDING_DIRECTIVE}:dm_send" not in ctx.state
+
+    missing = await messages_circle_tools.propose_send_message("Unknown", "Hello", ctx)
+    assert missing["code"] == "MESSAGE_RECIPIENT_NOT_FOUND"
+    assert f"{STATE_PENDING_DIRECTIVE}:dm_send" not in ctx.state
+
+
+@pytest.mark.asyncio
+async def test_dm_proposal_circle_fallback_requires_one_unique_exact_person(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def messages(_owner: str) -> dict[str, Any]:
+        return {"conversations": []}
+
+    async def circles(_owner: str) -> dict[str, Any]:
+        return {
+            "circles": [
+                {
+                    "members": [
+                        {"displayName": "Alex", "personRef": "alex-1"},
+                        {"displayName": "Alex", "personRef": "alex-2"},
+                    ]
+                }
+            ]
+        }
+
+    monkeypatch.setattr(messages_circle_tools, "_load_messages_state", messages)
+    monkeypatch.setattr(messages_circle_tools, "_load_circle_chat_state", circles)
+    ctx = _typed_ctx()
+    proposal = await messages_circle_tools.propose_send_message("Alex", "Hello", ctx)
+    assert proposal["code"] == "MESSAGE_RECIPIENT_AMBIGUOUS"
+    assert f"{STATE_PENDING_DIRECTIVE}:dm_send" not in ctx.state
+
+
+@pytest.mark.asyncio
+async def test_dm_proposal_does_not_guess_when_messages_are_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def messages(_owner: str) -> dict[str, Any]:
+        raise RuntimeError("unavailable")
+
+    monkeypatch.setattr(messages_circle_tools, "_load_messages_state", messages)
+    ctx = _typed_ctx()
+    proposal = await messages_circle_tools.propose_send_message("Alex", "Hello", ctx)
+    assert proposal["code"] == "MESSAGES_UNAVAILABLE"
+    assert f"{STATE_PENDING_DIRECTIVE}:dm_send" not in ctx.state
 
 
 # ---------------------------------------------------------------------------
