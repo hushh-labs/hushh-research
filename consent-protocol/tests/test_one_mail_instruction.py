@@ -57,6 +57,21 @@ def test_mail_routing_has_one_owner_per_request_kind():
     assert "bills due" not in composed
 
 
+def test_draft_waits_for_requested_attachment_even_with_a_known_recipient():
+    composed = _typed_chat_instruction()
+    assert "For new mail call open_gmail_email_draft first." not in composed
+    assert "For ordinary mail call open_gmail_email_draft directly" in composed
+    assert "resolve requested attachments with authorized tools or ask the owner" in composed
+
+    # The draft tool can also be offered without direct mailbox reads.
+    draft = FunctionTool(agent_tree.open_gmail_email_draft)._get_declaration()
+    description = " ".join(draft.description.split())
+    assert "Before drafting, even with an address" in description
+    assert "authorized lookup" in description and "ask the owner to choose" in description
+    assert "exact verified Drive file ID in drive_file_id" in description
+    assert "drive_file_id" not in draft.parameters_json_schema["required"]
+
+
 @pytest.mark.parametrize("split_clock", [True, False])
 def test_mail_admission_precedes_provider_and_clock_guidance(monkeypatch, split_clock):
     from hushh_mcp.one_adk import prompt_kernel
