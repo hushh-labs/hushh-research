@@ -35,7 +35,7 @@ function HistoryEntryRow({ entry, ...actions }: { entry: AnalysisHistoryRow } & 
       <span className={styles.description}>{date}{decision.recommendationUnavailable ? null : " · " + confidence}</span>
     </button>
     <DropdownMenu><DropdownMenuTrigger asChild><ShellActionSurface variant="icon" aria-label={`Actions for ${entry.ticker}`}><MoreHorizontal className="h-4 w-4" /></ShellActionSurface></DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className={styles.detail}>
+      <DropdownMenuContent data-one-type-scale="16-14-12" align="end" className={styles.detail}>
         <DropdownMenuItem onSelect={() => actions.onDelete(entry)}><Trash2 className="mr-2 h-4 w-4" />Delete this analysis</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -52,7 +52,7 @@ export function AnalysisHistoryList({ entries, ...actions }: { entries: Analysis
   return <div className={`${styles.detail} space-y-4 pt-2`} data-no-route-swipe data-testid="analysis-history-list">
     <div className={styles.toolbar}><div className="relative w-full min-w-0"><Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
       <Input type="search" aria-label="Search saved analyses" placeholder="Search ticker or company" className="pl-10" value={query} onChange={event => setQuery(event.target.value)} /></div></div>
-    <Select value={decision} onValueChange={setDecision}><SelectTrigger aria-label="Saved decision" className="h-9 min-h-9 w-full"><SelectValue /></SelectTrigger><SelectContent>
+    <Select value={decision} onValueChange={setDecision}><SelectTrigger aria-label="Saved decision" className="h-9 min-h-9 w-full"><SelectValue /></SelectTrigger><SelectContent data-one-type-scale="16-14-12">
       {([['all', 'All decisions'], ['buy', 'Buy'], ['hold', 'Hold / Watch'], ['reduce', 'Reduce'], ['review', 'Review']] as const).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
     </SelectContent></Select>
     <SettingsGroup embedded>{filtered.map(entry => <div key={entry.ticker} className="[contain-intrinsic-size:auto_4.5rem] [content-visibility:auto]"><HistoryEntryRow entry={entry} {...actions} /></div>)}

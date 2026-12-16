@@ -57,7 +57,7 @@ export function ReceiptSyncToolbar({ snapshot, refreshing, error, disabled, onRe
       {migration || disabled ? <DialogTrigger asChild><MailActionButton ref={trigger} data-voice-control-id="receipt_sync_details">View details</MailActionButton></DialogTrigger> : null}
     </div>
   </div>
-    <DialogContent onCloseAutoFocus={event => { if (openingSettings.current) event.preventDefault(); }} className={`${styles.typography} ${styles.portal} sm:max-w-md`}>
+    <DialogContent data-one-type-scale="16-14-12" onCloseAutoFocus={event => { if (openingSettings.current) event.preventDefault(); }} className={`${styles.typography} ${styles.portal} sm:max-w-md`}>
       <DialogHeader><DialogTitle>Receipt updates</DialogTitle>
         <DialogDescription>{disabled ? "New receipt updates aren’t supported by your current setup yet. You can still open saved receipts found on this device."
           : "Your receipt sync continues while private receipt processing is prepared. New Mail is checked automatically when you return."}</DialogDescription>
