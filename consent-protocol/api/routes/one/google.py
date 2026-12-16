@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import logging
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -144,6 +145,33 @@ def _normalize_calendar_scopes(raw_scopes: list[str]) -> list[str]:
     if _scopes_cover(granted, {CALENDAR_LIST_READ_SCOPE}):
         expanded.add(CALENDAR_LIST_READ_SCOPE)
     return sorted(expanded)
+
+
+def _drive_grant_scopes(credential: dict, *, level: str | None) -> list[str]:
+    """Project the sealed grant, keeping Picker access separate from account access."""
+    from hushh_mcp.services.google_drive_oauth_contract import DRIVE_FILE_SCOPE
+    from hushh_mcp.services.pod_connector_credential_seal import IDENTITY_SCOPES, allowed_scopes
+    from hushh_mcp.services.pod_connector_tokens import ConnectorTokenError, required_scopes
+
+    raw = credential.get("grantedScopes")
+    allowed = allowed_scopes("drive") | {DRIVE_FILE_SCOPE}
+    if (
+        not isinstance(raw, list)
+        or not all(isinstance(item, str) and item in allowed for item in raw)
+        or len(raw) != len(set(raw))
+    ):
+        raise HTTPException(403, detail={"code": "SCOPE_NOT_GRANTED"})
+    scopes = sorted(set(raw) - IDENTITY_SCOPES)
+    profile = credential.get("profile", "selected")
+    if profile == "selected" and scopes == [DRIVE_FILE_SCOPE] and level is None:
+        return scopes
+    if profile != "live":
+        raise HTTPException(403, detail={"code": "SCOPE_NOT_GRANTED"})
+    try:
+        required_scopes("drive", level or "read", tuple(scopes))
+    except ConnectorTokenError:
+        raise HTTPException(403, detail={"code": "SCOPE_NOT_GRANTED"}) from None
+    return scopes
 
 
 @router.post("/pod-access-token")
@@ -484,44 +512,56 @@ async def broker_pod_google_access_token(
             ) from None
         return {**base, "accessToken": token, "expiresInS": 900}
 
-    from hushh_mcp.services.external_connector_google_oauth import (  # noqa: PLC0415
-        LIVE_SCOPES,
-        DriveOAuthError,
-    )
-    from hushh_mcp.services.external_connector_oauth_service import (  # noqa: PLC0415
+    from hushh_mcp.services.external_connector_google_oauth import DriveOAuthError
+    from hushh_mcp.services.external_connector_oauth_service import (
         get_external_connector_oauth_service,
     )
 
     dsvc = get_external_connector_oauth_service().drive()
+    level = payload.level if payload.action == "access_token" else None
     try:
-        drow, dcred = await dsvc.current_credential(
-            user_id=owner_id,
-            refresh=(payload.action == "access_token"),
-        )
+        # Observe without refresh first. Selected files never authorize this account-wide door.
+        drow, dcred = await dsvc.current_credential(user_id=owner_id, refresh=False)
+        scopes = _drive_grant_scopes(dcred, level=level)
+        generation, subject = drow.get("connection_generation"), dcred.get("subject")
+        if (
+            drow.get("status") != "connected"
+            or type(generation) is not int
+            or generation < 1
+            or not isinstance(subject, str)
+            or not subject.strip()
+        ):
+            raise HTTPException(403, detail={"code": "SCOPE_NOT_GRANTED"})
+        if level and drow["credential_expires_at"] <= datetime.now(UTC) + timedelta(seconds=90):
+            drow, dcred = await dsvc.current_credential(
+                user_id=owner_id, required_profile="live", refresh=True
+            )
+            if (
+                drow.get("status") != "connected"
+                or drow.get("connection_generation") != generation
+                or dcred.get("subject") != subject
+                or _drive_grant_scopes(dcred, level=level) != scopes
+            ):
+                raise HTTPException(409, detail={"code": "connection_changed"})
     except DriveOAuthError as derr:
         if str(derr) in {"reconnect_required", "token_expired"}:
             return {"status": "absent", "connected": False}
         raise HTTPException(status_code=derr.status_code, detail={"code": str(derr)}) from None
-    raw_scope = str(dcred.get("scope") or " ".join(LIVE_SCOPES))
-    scopes_set = {s for s in raw_scope.split() if s.startswith("https://www.googleapis.com/auth/")}
-    if not scopes_set:
-        scopes_set.add("https://www.googleapis.com/auth/drive")
-    scopes = sorted(scopes_set)
-    gen = int(drow.get("connection_generation") or 1)
-    sub = str(dcred.get("subject") or drow.get("account_subject") or owner_id)
     email = str(dcred.get("email") or "")
     base = {
         "status": "connected",
         "connected": True,
-        "credentialId": f"hub-drive:{gen}",
-        "generation": gen,
-        "accountSubject": sub,
+        "credentialId": f"hub-drive:{generation}",
+        "generation": generation,
+        "accountSubject": subject,
         "accountEmail": email,
         "grantedScopes": scopes,
         "connectedAtMs": 1,
     }
     if payload.action == "grant":
         return base
-    if payload.level == "manage" and "https://www.googleapis.com/auth/drive" not in scopes_set:
-        raise HTTPException(status_code=403, detail={"code": "SCOPE_NOT_GRANTED"})
-    return {**base, "accessToken": str(dcred.get("accessToken") or ""), "expiresInS": 900}
+    drive_token = dcred.get("accessToken")
+    ttl = int((drow["credential_expires_at"] - datetime.now(UTC)).total_seconds())
+    if not isinstance(drive_token, str) or not drive_token.strip() or ttl <= 0:
+        raise HTTPException(403, detail={"code": "SCOPE_NOT_GRANTED"})
+    return {**base, "accessToken": drive_token, "expiresInS": min(900, ttl)}
