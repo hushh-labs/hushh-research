@@ -698,8 +698,10 @@ async def calendar_summary(
 ) -> dict[str, Any]:
     """Read the next 1–31 days from this turn's clock, including after restoration.
 
-    This is a rolling window. Use calendar_events for an exact date or calendar week.
-    Use local_start_at/local_end_at in display_time_zone; pass an explicit IANA time_zone.
+    This rolling window needs no clock lookup. For an exact date or calendar week,
+    use calendar_events with the actual boundaries. Pass time_zone for a requested
+    IANA zone, otherwise the turn zone applies (UTC if absent). Use local_start_at
+    and local_end_at in display_time_zone.
     For a read of a named account, account_id accepts its full email or the exact account ID.
     """
 
@@ -967,10 +969,13 @@ async def calendar_events(
     next_page: bool = False,
     created_by_me: bool | None = None,
 ) -> dict[str, Any]:
-    """List events in an exact ISO-8601, time-zone-qualified interval.
+    """List events in an exact ISO-8601 interval without changing them.
 
-    For a specific date, use local midnight to the next midnight. Pass the
-    requested or turn IANA zone for local times. An exact date needs no clock lookup.
+    Pass local start_at and end_at directly for a dated read. An exact date needs
+    no clock lookup. Use local midnight to the next midnight for a whole day.
+    For a calendar week, derive the actual bounds from the current turn date when
+    available. Times without offsets use the turn zone unless the person specifies
+    an IANA time_zone. Without either zone, ask for one. Never invent an offset.
     ``query`` is optional free text Google matches against title, description,
     location, attendees and organizer. ``limit`` is 1-250 events. When the
     result says ``truncated``, more events exist than were returned: say so,
@@ -982,8 +987,8 @@ async def calendar_events(
     never creator.self, organizer or calendar ownership.
     Filtering is deterministic over this provider page; unknown creators are reported
     separately and a partial page never proves a complete matching count.
-    Pass the person's explicit IANA ``time_zone``. Render ``local_start_at`` /
-    ``local_end_at`` in ``display_time_zone``; retain their dates and source instants.
+    Render ``local_start_at`` and ``local_end_at`` in ``display_time_zone``;
+    retain their dates and source instants.
     For a read of a named account, account_id accepts its full email or the exact account ID.
     """
 
@@ -1395,10 +1400,12 @@ async def calendar_availability(
     account_id: str | None = None,
     time_zone: str | None = None,
 ) -> dict[str, Any]:
-    """Check busy periods in an exact ISO-8601, time-zone-qualified interval.
+    """Check busy periods in an exact ISO-8601 interval without changing events.
 
     For a dated busy/free check, pass the exact local start_at and end_at directly.
-    Use the requested or turn IANA time_zone. Display local_start/local_end in display_time_zone.
+    An exact date needs no clock lookup. Times without offsets use the turn zone
+    unless the person specifies an IANA time_zone. Without either zone, ask for one.
+    Never invent an offset. Display local_start/local_end in display_time_zone.
     """
 
     async def _call(user_id: str, service: Any, account_id: str) -> dict[str, Any]:
