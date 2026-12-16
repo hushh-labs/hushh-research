@@ -706,11 +706,28 @@ Fail-fast contract:
 1. Cheap prerequisites run before expensive web/protocol/integration lanes:
    UI Contracts, secret scan, DCO/base policy where applicable and path resolution.
 2. The `Preflight Gate` stops dependent work when those prerequisites fail.
+   For PRs and uncached merge groups, the existing path filter also selects
+   dependency manifests, lockfiles and Actions changes. A PR with 3,000 or
+   more files, or no file count, requires review because the file list can
+   be incomplete. Before native, web
+   and protocol jobs start, compare the event base with the tested merge SHA
+   using [GitHub dependency review](https://docs.github.com/en/rest/dependency-graph/dependency-review).
+   The read-only step blocks an increased count of a reported advisory for
+   a package in a manifest, across all response pages and severities. It
+   needs no checkout, install, alert secret or additional runner. An API
+   error or malformed evidence fails the step. Retry infrastructure failures.
+   Review flagged pins and check the existing companion before changing them.
+   A clean diff covers only dependencies GitHub reported for that comparison.
+   Repository-wide alert handling and release security checks remain separate.
 3. Governance runs alongside unprivileged functional lanes; its failure still
    refuses the final CI gate, merge and release. This removes serial waiting
    without removing checks or granting credentials. Web Unit Contracts retain
    their separate Governance dependency because Governance publishes their matrix.
    Deployment authorization, migrations and traffic changes keep ordered safeguards.
+   If a focused PR or queue inventory is empty and the resolver commits have
+   identical Git trees, Governance fails immediately. Combine ancestry-only
+   syncs with the next reviewed change. Unverified inventories retain the
+   existing conservative fallback.
 
 Required `CI Status Gate` remains the landing authority on PR and queue commits.
 Destination sync is advisory; the queue verifies the current combined code.
