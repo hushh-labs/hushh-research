@@ -1,3 +1,5 @@
+import { useLayoutEffect } from "react";
+import { useNativeDockPorts } from "@/components/agent/native-dock-port";
 import { resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -13,7 +15,18 @@ import { ApiService } from "@/lib/services/api-service";
 beforeEach(() => resetCalendarChatFixture());
 afterEach(() => { cleanup(); vi.restoreAllMocks(); publishValidatedAuthSessionPrincipal(null); });
 
+vi.mock("@/components/agent/chat-tasks-dialog", () => ({
+  default: ({ open }: { open: boolean }) => open ? <div>Task panel opened</div> : null,
+}));
+
 async function openSavedChat() {
+  const observe = vi.fn<(ports: ReturnType<typeof useNativeDockPorts>) => void>();
+  function Probe() {
+    const ports = useNativeDockPorts();
+    useLayoutEffect(() => { observe(ports); }, [ports]);
+    return null;
+  }
+  const textPort = () => observe.mock.calls.at(-1)?.[0]?.get("text");
   const row = { id: "qa-saved", title: "QA saved chat", is_main_chat: false, status: "active", message_count: 1 };
   const main = { ...row, id: "qa-main", title: "One", is_main_chat: true };
   vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({ conversations: [main, row] }));
@@ -30,11 +43,11 @@ async function openSavedChat() {
   };
   render(<AgentDockProvider>
     <AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary>
-    <AgentChatWorkspace />
+    <AgentChatWorkspace /><Probe />
   </AgentDockProvider>);
   await choose(/^QA saved chat/);
   await screen.findByText("QA saved answer");
-  return { choose, composer };
+  return { choose, composer, textPort };
 }
 
 it.each(["", "Saved chat edits"])("isolates unsent New text when returning to a saved secondary chat with draft %j", async savedDraft => {
@@ -100,4 +113,25 @@ it.each(["valid", "expired", "retired vault"])("restores a %s Calendar window on
     expect(Buffer.from(context.source.value, "base64").toString()).toContain(start);
   }
   expect(useOneConversationSession.getState().composerDraft?.pendingSlot).toBeFalsy();
+}, 15000);
+
+it("opens Chat tasks only for the current saved editor", async () => {
+  const availability = await import("@/lib/agent/chat-tasks-availability");
+  vi.spyOn(availability, "chatTasksAvailable").mockReturnValue(true);
+  const { choose, textPort } = await openSavedChat();
+  const saved = textPort()!;
+  expect(saved.projection.chatTasksAvailable).toBe(true);
+  const event = { ...saved.projection, documentId: "test", ownerEpoch: "owner", revision: 1, updateSequence: 1,
+    privacyGeneration: 0, sequence: 1, editRevision: 0, selectionStart: 0, selectionEnd: 0,
+    kind: "action" as const, action: "open-chat-tasks" as const };
+  await choose("Create new chat");
+  expect(textPort()?.projection.chatTasksAvailable).toBe(false);
+  await choose(/^QA saved chat/);
+  await screen.findByText("QA saved answer");
+  vi.mocked(ApiService.listAgentChatConversations).mockClear();
+  act(() => { void saved.onAction(event); void textPort()?.onAction(event); });
+  expect(ApiService.listAgentChatConversations).not.toHaveBeenCalled();
+  const current = textPort()!;
+  act(() => { void current.onAction({ ...event, context: current.projection.context }); });
+  expect(await screen.findByText("Task panel opened")).toBeVisible();
 }, 15000);
