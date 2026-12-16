@@ -14,9 +14,9 @@ Define or tighten repo-scoped engineering subagent definitions, bounded subagent
 4. Keep repo custom agents thin, narrow, read-first, and inheritance-first for model family.
 5. Keep repo custom agents inheritance-first: reference the Principal Craft Kernel and Bacterial Software Architecture Gate in `AGENTS.md`, then add only role-specific priorities.
 6. Keep `default_reasoning_effort` pins only for curated high-risk evidence lanes; broad parent-model overrides still need a documented reason.
-7. Keep global limits bounded:
+7. Keep global limits bounded under N-level monotonic lattice decay (`Carbon -> Neon -> Hydrogen`):
    - `max_threads = 6`
-   - `max_depth = 1`
+   - `max_depth = 6` (monotonic per-hop `Model` and `Thinking` non-increase, strict step-down for `depth >= 2`, warm prefix-cached domain specialists vs sequential disposal of terminal leaves)
 8. Encode authority boundaries explicitly:
    - `governor` synthesizes and recommends final outcomes
    - child agents return evidence, not final authority
