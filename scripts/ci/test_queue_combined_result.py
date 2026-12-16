@@ -943,6 +943,7 @@ def test_superseded_queue_cancellation_preserves_legacy_parallel_groups():
         'github.event.merge_group.base_ref) && github.event.merge_group.base_ref || github.ref }}')
     policy = json.loads((root / "config/ci-governance.json").read_text())
     assert policy["repository"]["merge_queue_max_entries_to_build"] == 1
+    assert policy["repository"]["merge_queue_max_entries_to_merge"] == 5
 
 
 def test_api_truncated_release_train_reuses_only_complete_green_matrix():

@@ -347,10 +347,18 @@ State that decision briefly for high-stakes work. Do not fan out simply to use e
 Detailed suitability and handoff requirements live in
 `.agents/skills/agent-orchestration-governance/references/delegation-contract.md`.
 
-Use at least high reasoning for repo specialists and extra-high for governor synthesis,
+Use at least high reasoning for curated repo specialists and extra-high for governor synthesis,
 regression review, security/consent/vault and voice/action audits. Keep children read-only
 unless the user explicitly authorizes worker changes with disjoint write sets. Reassess
 only when new evidence changes the task's ownership or risk.
+
+Enforce N-level monotonic lattice decay (`max_threads = 6`, `max_depth = 6`) across the
+two-dimensional capability lattice (`Carbon` rank 3 frontier orchestrator at `xhigh/high/medium` ->
+`Neon` rank 2 primary fast worker and domain sub-orchestrator fleet at `high/medium/low` ->
+`Hydrogen` rank 1 fast straightforward read-only leaf tier at `low/minimal`):
+1. At every `parent -> child` hop, `Model(child) <= Model(parent)` and `Thinking(child) <= Thinking(parent)`. Never escalate a child above its parent on either model tier or thinking effort.
+2. Beyond `L1` (`depth >= 2`), every sub-orchestration hop must strictly decrease on at least one axis (`Model` or `Thinking`), guaranteeing finite termination within `max_depth = 6` at read-only terminal leaves (`Hydrogen` or workers without subagent tools).
+3. Preserve KV prefix caches on warm reusable domain specialists (`Carbon` / `Neon`, capped at `max_warm_specialists = 2` retained idle sessions) by keeping system prompts and tool schemas byte-stable (keep timestamps, branch heads, and mutable roster state outside cached agent identity) and sending follow-up wave deltas as append-only tail messages (`send_message` / resume). Prevent host memory and disk exhaustion by defaulting children to `inherit` workspace mode (or a single symlink-backed task worktree with zero duplicate `node_modules`, `.venv`, or `.next` trees), sequentially closing one-shot terminal leaves (`Hydrogen` / one-shot `Neon`) immediately on verified handoff, sequentially draining and closing warm specialists as soon as their domain wave completes (removing any branched/shared child workspaces), and stripping temporary scratch/build outputs before worktree teardown.
 
 If child management hangs, freezes, repeatedly emits oversized output or is interrupted,
 stop spawning/closing children for that turn, continue locally and report the host gap.
