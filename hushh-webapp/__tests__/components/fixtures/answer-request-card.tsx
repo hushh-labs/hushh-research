@@ -7,6 +7,8 @@ const m = vi.hoisted(() => ({
   unlocked: true,
   epoch: 0,
   authGeneration: 0,
+  authListeners: new Set<() => void>(),
+  vaultListeners: new Set<() => void>(),
   vaultToken: "fixture-owner-token",
   token: vi.fn(),
   inbox: vi.fn(),
@@ -35,8 +37,12 @@ vi.mock("@/lib/vault/vault-context", () => ({
 vi.mock("@/lib/vault/session-epoch", () => ({
   snapshotVaultSessionEpoch: () => m.epoch,
   isVaultSessionEpochCurrent: (epoch: number) => epoch === m.epoch,
+  subscribeVaultSessionEpoch: (listener: () => void) => { m.vaultListeners.add(listener); return () => { m.vaultListeners.delete(listener); }; },
 }));
-vi.mock("@/lib/auth/session-owner", () => ({ getAuthSessionGeneration: () => m.authGeneration }));
+vi.mock("@/lib/auth/session-owner", () => ({
+  getAuthSessionGeneration: () => m.authGeneration,
+  subscribeAuthSessionGeneration: (listener: () => void) => { m.authListeners.add(listener); return () => { m.authListeners.delete(listener); }; },
+}));
 vi.mock("@/lib/services/auth-service", () => ({
   AuthService: { getIdToken: m.token },
 }));
