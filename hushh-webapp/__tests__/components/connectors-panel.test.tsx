@@ -300,7 +300,7 @@ describe("supported connector catalog", () => {
       await waitFor(() => expect(screen.getByTestId("private-connector-row-gmail"))
         .toHaveTextContent("changes allowed after your confirmation"));
       expect(row).not.toHaveTextContent("changes allowed");
-      expect(nativeSummary()).not.toContain("changes allowed");
+      expect(nativeSummary()).toBe("Checking accounts…");
       await act(async () => finish(mode === "failed" ? Response.json({}, { status: 503 })
         : Response.json({ accounts: mode === "missing" ? [other] : [primary, other] })));
       const summary = mode === "verified" ? "changes allowed after your confirmation"
@@ -310,6 +310,24 @@ describe("supported connector catalog", () => {
       expect(state.ownerPodRequest.mock.calls.filter(([path]) => path === "connectors/calendar/accounts")).toHaveLength(1);
     }
   );
+
+  it("keeps the retained Calendar row neutral while Gmail defers its inventory", async () => {
+    state.privatePlacement.mockResolvedValue(true);
+    state.ownerPodRequest.mockImplementation(async (path: string) => {
+      if (path.endsWith("/accounts")) return Response.json({ accounts: [] });
+      return Response.json({ connectorId: path.split("/")[1], status: "connected",
+        capabilities: { read: true, manage: true } });
+    });
+    let model: ConnectorsPanelPresentation | undefined;
+    render(<ConnectorsPanel open surface="profile" activeConnector="gmail" {...callbacks}
+      render={value => { model = value; return value.webBody; }} />);
+    await screen.findByText("No accounts found. Refresh to check access.");
+    const calendar = model?.catalog.groups.flatMap(group => group.entries)
+      .find(entry => entry.id === "calendar");
+    expect(calendar?.detail).toBe("Connected");
+    expect(state.ownerPodRequest.mock.calls.map(([path]) => path).filter(path => path.endsWith("/accounts")))
+      .toEqual(["connectors/gmail/accounts"]);
+  });
 
   it("rechecks the primary when reopening a warm private Calendar overview", async () => {
     state.privatePlacement.mockResolvedValue(true);
@@ -327,10 +345,12 @@ describe("supported connector catalog", () => {
     const row = await screen.findByTestId("private-connector-row-calendar");
     await waitFor(() => expect(row).toHaveTextContent("changes allowed"));
     first.unmount();
+    state.ownerPodRequest.mockClear();
     render(<ConnectorsPanel open surface="profile" {...callbacks} />);
     const reopened = await screen.findByTestId("private-connector-row-calendar");
     await waitFor(() => expect(reopened).toHaveTextContent("reading only"));
     expect(reads).toBe(2);
+    expect(state.ownerPodRequest.mock.calls.map(([path]) => path)).toEqual(["connectors/calendar/accounts"]);
   });
 
   it("drops a private Calendar write summary while rechecking a previously verified primary", async () => {

@@ -406,7 +406,10 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (providerAccounts.some(account => account.status === 'needs_reauth')) return 'Sign in again';
       if (!readable[connector] || (primary && !primary.capabilities.read)) return 'Read access not granted';
       if (connector !== 'gmail' && connector !== 'calendar') return accountLead || 'Connected to Agent One';
-      if (connector === "calendar" && managed.calendar && !calendarAccess) return "Checking accounts…";
+      if (connector === "calendar" && managed.calendar && !calendarAccess) {
+        // Another connector's detail keeps the catalog but defers Calendar inventory.
+        return activeDetailConnector ? "Connected" : "Checking accounts…";
+      }
       const changesAllowed = connector === "calendar" ? calendarAccess?.manage
         : managed[connector] && (!primary || primary.capabilities.manage);
       return changesAllowed
