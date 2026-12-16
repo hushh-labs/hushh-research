@@ -8,10 +8,15 @@ import {
 } from "@/lib/auth/session-owner";
 
 type Owner = AuthSessionOwnerSnapshot;
-type DemoResult = "processing" | "requires_input" | "verified";
+type DemoResult = "not_started" | "processing" | "requires_input" | "verified" | "canceled" | "unavailable";
+type DemoSnapshot = {
+  result: DemoResult;
+  failedAttempts: number;
+  verifiedAt: string | null;
+};
 
 const listeners = new Set<() => void>();
-let demo: { owner: Owner; result: DemoResult } | null = null;
+let demo: { owner: Owner; snapshot: DemoSnapshot } | null = null;
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
@@ -35,12 +40,22 @@ export function useSandboxIdentityVerification(owner: Owner | null) {
   return useSyncExternalStore(subscribe, () => {
     if (!canSimulateIdentityVerification(owner) || !demo) return null;
     return demo.owner.userId === owner.userId && demo.owner.generation === owner.generation
-      ? demo.result : null;
+      ? demo.snapshot : null;
   }, serverSnapshot);
 }
 
 export function setSandboxIdentityVerification(owner: Owner, result: DemoResult | null) {
   if (!canSimulateIdentityVerification(owner)) return;
-  demo = result ? { owner, result } : null;
+  const previous = demo?.owner.userId === owner.userId && demo.owner.generation === owner.generation
+    ? demo.snapshot : null;
+  demo = result ? {
+    owner,
+    snapshot: {
+      result,
+      failedAttempts: Math.min(2, (previous?.failedAttempts ?? 0) +
+        (result === "requires_input" && previous?.result === "processing" ? 1 : 0)),
+      verifiedAt: result === "verified" ? previous?.verifiedAt ?? new Date().toISOString() : null,
+    },
+  } : null;
   listeners.forEach((listener) => listener());
 }

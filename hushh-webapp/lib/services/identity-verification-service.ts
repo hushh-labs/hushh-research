@@ -4,7 +4,7 @@ import {
   isValidatedAuthSessionOwnerCurrent,
   type AuthSessionOwnerSnapshot,
 } from "@/lib/auth/session-owner";
-import { ApiError, apiJson } from "@/lib/services/api-client";
+import { ApiError, apiErrorCode, apiJson } from "@/lib/services/api-client";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 
 const STATUSES = ["not_started", "requires_input", "processing", "verified", "canceled"] as const;
@@ -17,6 +17,8 @@ export type IdentityVerificationStatus = {
   status: (typeof STATUSES)[number];
   errorCode: string | null;
   verifiedAt: string | null;
+  repeatedFailures?: boolean;
+  unavailableAfterAttempt?: boolean;
 };
 
 type Owner = AuthSessionOwnerSnapshot;
@@ -34,6 +36,33 @@ export function readCachedIdentityVerificationStatus(owner: Owner): IdentityVeri
   return scopedStatus(owner)?.data.value ?? null;
 }
 
+function isEndpointUnavailable(code: string | null) {
+  return code === "endpoint_unavailable" || code === "identity_unavailable" ||
+    code === "identity_provider_unavailable";
+}
+
+function isUnavailableError(error: unknown) {
+  if (!(error instanceof ApiError)) return false;
+  const code = apiErrorCode(error) ?? error.message;
+  return error.status === 404 || isEndpointUnavailable(code);
+}
+
+function cacheUnavailableStatus(owner: Owner): IdentityVerificationStatus {
+  if (!isValidatedAuthSessionOwnerCurrent(owner)) throw new Error("Session changed");
+  const previous = scopedStatus(owner)?.data.value;
+  const attempted = previous && (previous.status !== "not_started" || previous.unavailableAfterAttempt);
+  const value: IdentityVerificationStatus = {
+    status: "not_started",
+    errorCode: "endpoint_unavailable",
+    verifiedAt: null,
+    ...(attempted ? { unavailableAfterAttempt: true } : {}),
+  };
+  const key = CACHE_KEYS.IDENTITY_VERIFICATION(owner.userId);
+  cache.setIfChanged(key, { generation: owner.generation, value }, UNAVAILABLE_STATUS_TTL_MS,
+    JSON.stringify([owner.generation, value]));
+  return value;
+}
+
 export function refreshIdentityVerificationStatus(
   owner: Owner,
   getIdToken: GetIdToken,
@@ -45,6 +74,7 @@ export function refreshIdentityVerificationStatus(
   const key = CACHE_KEYS.IDENTITY_VERIFICATION(owner.userId);
   const isCurrent = () => isValidatedAuthSessionOwnerCurrent(owner);
   return cache.dedupe(`${key}:${owner.generation}`, async () => {
+    const statusAtRequest = scopedStatus(owner)?.data.value;
     const idToken = await getIdToken();
     let response: IdentityVerificationStatus;
     try {
@@ -54,29 +84,19 @@ export function refreshIdentityVerificationStatus(
         isEffectCurrent: isCurrent,
       });
     } catch (error) {
-      if (error instanceof ApiError && error.status === 404) {
-        if (!isCurrent()) throw new Error("Session changed");
-        const unavailable: IdentityVerificationStatus = {
-          status: "not_started",
-          errorCode: "endpoint_unavailable",
-          verifiedAt: null,
-        };
-        cache.setIfChanged(
-          key,
-          { generation: owner.generation, value: unavailable },
-          UNAVAILABLE_STATUS_TTL_MS,
-          JSON.stringify([owner.generation, unavailable]),
-        );
-        return unavailable;
-      }
+      if (isUnavailableError(error)) return cacheUnavailableStatus(owner);
       throw error;
     }
+    if (response && isEndpointUnavailable(response.errorCode)) return cacheUnavailableStatus(owner);
     if (!response || !STATUSES.includes(response.status)) throw new Error("Unknown verification status");
     if (!isCurrent()) throw new Error("Session changed");
+    const latest = scopedStatus(owner)?.data.value;
+    if (latest !== statusAtRequest && latest?.errorCode === "endpoint_unavailable") return latest;
     const value = {
       status: response.status,
       errorCode: typeof response.errorCode === "string" ? response.errorCode : null,
-      verifiedAt: typeof response.verifiedAt === "string" ? response.verifiedAt : null,
+      verifiedAt: response.status === "verified" && typeof response.verifiedAt === "string" ? response.verifiedAt : null,
+      ...(response.repeatedFailures === true ? { repeatedFailures: true } : {}),
     };
     cache.setIfChanged(key, { generation: owner.generation, value }, STATUS_TTL_MS,
       JSON.stringify([owner.generation, value]));
@@ -91,14 +111,20 @@ export async function createIdentityVerificationSession(
 ): Promise<string> {
   const isCurrent = () => !signal.aborted && isValidatedAuthSessionOwnerCurrent(owner);
   const idToken = await getIdToken();
-  const response = await apiJson<{ url: string }>("/api/one/identity-verification/session", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${idToken}` },
-    cache: "no-store",
-    authRefreshRetry: "never",
-    isEffectCurrent: isCurrent,
-    signal,
-  });
+  let response: { url: string };
+  try {
+    response = await apiJson<{ url: string }>("/api/one/identity-verification/session", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${idToken}` },
+      cache: "no-store",
+      authRefreshRetry: "never",
+      isEffectCurrent: isCurrent,
+      signal,
+    });
+  } catch (error) {
+    if (isCurrent() && isUnavailableError(error)) cacheUnavailableStatus(owner);
+    throw error;
+  }
   if (!isCurrent()) throw new Error("Session changed");
   const url = new URL(response.url);
   if (url.origin !== "https://verify.stripe.com" || url.username || url.password) {

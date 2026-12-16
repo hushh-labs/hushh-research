@@ -89,6 +89,31 @@
       "speaker_persona": "one"
     },
     {
+      "action_id": "identity_verification.chat_help",
+      "label": "Get help in chat",
+      "meaning": "Opens chat from identity verification when Stripe is unavailable or repeated failures need help.",
+      "aliases": [],
+      "search_keywords": [],
+      "reachability": {
+        "routes": ["/one/identity-verification"],
+        "screens": ["identity_verification"],
+        "hidden_navigable": false,
+        "navigation_prerequisites": ["The Get help in chat link is visible."]
+      },
+      "guard_ids": ["auth_signed_in"],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "execution_target": {
+        "status": "wired",
+        "path": "route",
+        "target": "/"
+      },
+      "control_ids": ["identity_verification_chat_help"],
+      "state_exposure": [],
+      "docs_references": ["app/one/identity-verification/identity-verification-page-client.tsx"],
+      "speaker_persona": "one"
+    },
+    {
       "action_id": "identity_verification.leave",
       "label": "Back to One",
       "meaning": "Leaves optional identity verification for the One roster without advancing the check.",

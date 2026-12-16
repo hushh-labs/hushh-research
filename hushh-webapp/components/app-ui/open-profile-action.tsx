@@ -5,6 +5,7 @@ import { UserRound } from "@/components/icons";
 import { IdentityVerifiedBadge } from "@/components/profile/identity-verified-badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useIdentityVerificationStatus } from "@/hooks/use-identity-verification-status";
+import { identityVerificationDisplay } from "@/lib/profile/identity-verification-display";
 import { useSandboxIdentityVerification } from "@/hooks/use-sandbox-identity-verification";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 import { requestProfilePaneOpen, requestProfilePanePrewarm } from "@/lib/navigation/profile-pane";
@@ -24,8 +25,8 @@ export function OpenProfileAction({ avatarUrl, displayName }: {
   const lastPointerActivationRef = useRef(0);
   const { owner, status } = useIdentityVerificationStatus();
   const demoResult = useSandboxIdentityVerification(owner);
-  const verified = status?.status === "verified";
-  const simulated = !verified && demoResult === "verified";
+  const { verified } = identityVerificationDisplay(status);
+  const simulated = !verified && demoResult?.result === "verified";
   const initials = displayName?.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase();
   return <ShellActionSurface
     variant="avatar"

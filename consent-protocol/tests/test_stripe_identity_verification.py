@@ -1,3 +1,4 @@
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -96,8 +97,8 @@ async def test_explicit_development_configuration_is_preserved(shared_uat, monke
     ("issuing_country", "id_number_type", "selfie_status", "outcome"),
     [
         ("US", "us_ssn", "verified", ("verified", None)),
-        ("CA", "us_ssn", "verified", ("requires_input", "country_not_supported")),
-        ("US", "us_itin", "verified", ("requires_input", "country_not_supported")),
+        ("CA", "us_ssn", "verified", ("requires_input", "document_country_not_supported")),
+        ("US", "us_itin", "verified", ("requires_input", "id_number_type_not_supported")),
         ("US", "us_ssn", "unverified", None),
     ],
 )
@@ -145,3 +146,103 @@ async def test_verified_session_requires_us_document_selfie_and_ssn(
     else:
         assert await _stripe_state(session, config, client) == outcome
     retrieve.assert_awaited_once_with(report_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", ["selfie_document_missing_photo", "selfie_manipulated", "unknown"])
+async def test_requires_input_exposes_only_bounded_error_codes(code):
+    session = stripe.identity.VerificationSession.construct_from(
+        {
+            "id": "vs_test",
+            "type": "document",
+            "livemode": False,
+            "status": "requires_input",
+            "last_error": {"code": code, "reason": "provider private details"},
+            "options": {"document": {"require_matching_selfie": True, "require_id_number": True}},
+        },
+        None,
+    )
+    config = IdentityConfig(key="", webhook_secret="", mode="test", return_url="")
+
+    assert await _stripe_state(session, config, Mock()) == (
+        "requires_input",
+        "verification_failed" if code == "unknown" else code,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("second_id", "second_session", "second_live", "second_status", "repeated"),
+    [
+        ("vr_second", "vs_test", False, "unverified", True),
+        ("vr_first", "vs_test", False, "unverified", False),
+        ("vr_second", "vs_other", False, "unverified", False),
+        ("vr_second", "vs_test", True, "unverified", False),
+        ("vr_second", "vs_test", False, "verified", False),
+    ],
+)
+async def test_repeated_failure_requires_two_distinct_owner_session_reports(
+    monkeypatch, second_id, second_session, second_live, second_status, repeated
+):
+    def report(report_id, session_id, live, status):
+        return stripe.identity.VerificationReport.construct_from(
+            {
+                "id": report_id,
+                "verification_session": session_id,
+                "livemode": live,
+                "selfie": {"status": status},
+            },
+            None,
+        )
+
+    history = AsyncMock(
+        return_value=SimpleNamespace(
+            data=[
+                report("vr_first", "vs_test", False, "unverified"),
+                report(second_id, second_session, second_live, second_status),
+            ]
+        )
+    )
+
+    @asynccontextmanager
+    async def stripe_client(_):
+        yield SimpleNamespace(
+            v1=SimpleNamespace(
+                identity=SimpleNamespace(verification_reports=SimpleNamespace(list_async=history))
+            )
+        )
+
+    config = IdentityConfig(key="", webhook_secret="", mode="test", return_url="")
+    monkeypatch.setattr(identity, "_stripe_client", stripe_client)
+    monkeypatch.setattr(
+        identity,
+        "get_pool",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                fetchrow=AsyncMock(
+                    return_value={
+                        "status": "requires_input",
+                        "error_code": "selfie_face_mismatch",
+                        "verified_at": None,
+                        "session_id": "vs_test",
+                    }
+                ),
+            )
+        ),
+    )
+
+    result = await identity.verification_status("owner", config)
+    assert result == {
+        "status": "requires_input",
+        "errorCode": "selfie_face_mismatch",
+        "verifiedAt": None,
+        "repeatedFailures": repeated,
+    }
+    history.assert_awaited_once_with({"verification_session": "vs_test", "limit": 2})
+
+    if repeated:
+        history.side_effect = TimeoutError
+        assert await identity.verification_status("owner", config) == {
+            **result,
+            "repeatedFailures": False,
+        }

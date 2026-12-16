@@ -26,6 +26,7 @@ class VerificationStatus(BaseModel):
     status: Literal["not_started", "requires_input", "processing", "verified", "canceled"]
     errorCode: str | None
     verifiedAt: datetime | None
+    repeatedFailures: bool = False
 
 
 class VerificationSession(BaseModel):

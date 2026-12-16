@@ -2284,6 +2284,7 @@
       "canonical_screen": "identity_verification",
       "voice_contract_file": "app/one/identity-verification/page.voice-action-contract.json",
       "action_ids": [
+        "identity_verification.chat_help",
         "identity_verification.leave"
       ],
       "action_coverage": "inherited",

@@ -24,6 +24,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useEffectiveAvatarUrl } from "@/hooks/use-effective-avatar-url";
 import { useIdentityVerificationStatus } from "@/hooks/use-identity-verification-status";
 import { useSandboxIdentityVerification } from "@/hooks/use-sandbox-identity-verification";
+import { identityVerificationDisplay } from "@/lib/profile/identity-verification-display";
 import { pickAvatar } from "@/lib/profile/avatar-capture";
 import { AccountIdentityService } from "@/lib/services/account-identity-service";
 import { isNative } from "@/lib/capacitor/platform";
@@ -54,8 +55,12 @@ export function ProfileAvatarEditor({ openOnMount = false, optionsOnMount = fals
   const { user } = useAuth();
   const { owner, status } = useIdentityVerificationStatus();
   const demoResult = useSandboxIdentityVerification(owner);
-  const verified = status?.status === "verified";
-  const simulated = !verified && demoResult === "verified";
+  const verification = identityVerificationDisplay(status);
+  const { verified } = verification;
+  const simulated = !verified && demoResult?.result === "verified";
+  const verificationSummary = verified ? verification.summary
+    : verification.unavailable ? `${verification.summary} · ${verification.nextStep}`
+    : `${verification.label} · ${verification.nextStep}`;
   const photo = useEffectiveAvatarUrl(768);
   const [sheetOpen, setSheetOpen] = useState(openOnMount && (optionsOnMount || !photo));
   const [photoOpen, setPhotoOpen] = useState(openOnMount && !optionsOnMount && !!photo);
@@ -211,6 +216,12 @@ export function ProfileAvatarEditor({ openOnMount = false, optionsOnMount = fals
           )}
         </button>
       </div>
+
+      {owner && status && !openOnMount ? (
+        <p className="order-last max-w-[38%] text-xs text-muted-foreground [overflow-wrap:anywhere]">
+          {verificationSummary}
+        </p>
+      ) : null}
 
       <Dialog modal open={photoOpen && Boolean(shownPhoto)} onOpenChange={setPhotoOpen}>
         <DialogContent className="w-[min(90vw,32rem)] gap-3 p-4 pt-12" srDescription="Full profile photo">

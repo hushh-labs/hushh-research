@@ -3766,6 +3766,7 @@
       },
       "voice_action_contract_file": "app/one/identity-verification/page.voice-action-contract.json",
       "voice_action_contract_ids": [
+        "identity_verification.chat_help",
         "identity_verification.check_status",
         "identity_verification.continue",
         "identity_verification.leave",
@@ -11914,5 +11915,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "a51ba7c06a326bb8a89cbb784ac7590e3ccd8cbba47c457d9a29a818ac8a0870"
+  "content_sha256": "4011b010963d318561727f5531a59edbc456d4d48570d0e2d435dc825f4bf2d7"
 }

@@ -41,7 +41,9 @@ _LAST_ERRORS = {
     "id_number_insufficient_document_data",
     "id_number_mismatch",
     "id_number_unverified_other",
+    "selfie_document_missing_photo",
     "selfie_face_mismatch",
+    "selfie_manipulated",
     "selfie_unverified_other",
 }
 _EVENT_PREFIX = "identity.verification_session."
@@ -193,8 +195,10 @@ async def _stripe_state(
             or id_number.get("status") != "verified"
         ):
             raise IdentityVerificationError("identity_report_mismatch", 503)
-        if document.get("issuing_country") != "US" or id_number.get("id_number_type") != "us_ssn":
-            return "requires_input", "country_not_supported"
+        if document.get("issuing_country") != "US":
+            return "requires_input", "document_country_not_supported"
+        if id_number.get("id_number_type") != "us_ssn":
+            return "requires_input", "id_number_type_not_supported"
         if document.get("type") not in _DOCUMENT_TYPES:
             return "requires_input", "document_type_not_supported"
     return status, None
@@ -222,11 +226,42 @@ async def _save(
         raise IdentityVerificationError("profile_required", 409)
 
 
-async def verification_status(uid: str, cfg: IdentityConfig) -> dict[str, str | datetime | None]:
+async def _has_repeated_failures(session_id: str, cfg: IdentityConfig) -> bool:
+    try:
+        # History is supplementary to the saved status. Bound the provider read
+        # and keep report contents in memory for this request only.
+        async with asyncio.timeout(2), _stripe_client(cfg) as client:
+            reports = await client.v1.identity.verification_reports.list_async(
+                {"verification_session": session_id, "limit": 2}
+            )
+    except (IdentityVerificationError, TimeoutError):
+        return False
+    failed_reports = set()
+    for item in reports.data:
+        report = item.to_dict()
+        report_id = report.get("id")
+        if (
+            not isinstance(report_id, str)
+            or not report_id.startswith("vr_")
+            or report.get("livemode") is not cfg.live
+            or report.get("verification_session") != session_id
+        ):
+            continue
+        if any(
+            (report.get(check) or {}).get("status") == "unverified"
+            for check in ("document", "selfie", "id_number")
+        ):
+            failed_reports.add(report_id)
+    return len(failed_reports) >= 2
+
+
+async def verification_status(
+    uid: str, cfg: IdentityConfig
+) -> dict[str, str | datetime | bool | None]:
     row = await (await get_pool()).fetchrow(
         """
         SELECT stripe_identity_status AS status, stripe_identity_error_code AS error_code,
-               stripe_identity_verified_at AS verified_at
+               stripe_identity_verified_at AS verified_at, stripe_identity_session_id AS session_id
         FROM public.actor_profiles
         WHERE user_id = $1 AND stripe_identity_mode = $2
           AND NOT public.account_provider_cleanup_pending(user_id)
@@ -234,10 +269,22 @@ async def verification_status(uid: str, cfg: IdentityConfig) -> dict[str, str | 
         uid,
         cfg.mode,
     )
+    status = row["status"] if row else "not_started"
+    error = row["error_code"] if row else None
+    repeated_failures = False
+    if (
+        row
+        and status == "requires_input"
+        and error
+        and error not in {"abandoned", "consent_declined"}
+        and _SESSION_ID.fullmatch(row["session_id"] or "")
+    ):
+        repeated_failures = await _has_repeated_failures(row["session_id"], cfg)
     return {
-        "status": row["status"] if row else "not_started",
-        "errorCode": row["error_code"] if row else None,
+        "status": status,
+        "errorCode": error,
         "verifiedAt": row["verified_at"] if row else None,
+        "repeatedFailures": repeated_failures,
     }
 
 

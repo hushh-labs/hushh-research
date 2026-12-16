@@ -21,6 +21,7 @@ import {
   normalizeStaticExportPathname,
   ROUTES,
 } from "@/lib/navigation/routes";
+import { IDENTITY_VERIFICATION_LOADING } from "@/lib/profile/identity-verification-display";
 import { useSessionChromeSuppression } from "@/lib/auth/use-session-chrome-suppression";
 import { ScopeCommerceHostedReturn } from "@/components/consent/scope-commerce-hosted-return";
 
@@ -81,7 +82,7 @@ function isAuthOnlyRoute(pathname: string): boolean {
  * login redirect, so external callback routes need their own (PhoneMandateGuard
  * renders children for anonymous users rather than redirecting).
  */
-function SignedInGate({ children }: { children: ReactNode }) {
+function SignedInGate({ children, loadingLabel }: { children: ReactNode; loadingLabel?: string }) {
   const { user, loading } = useAuth();
   const router = useRouter();
   useSessionChromeSuppression(loading);
@@ -98,7 +99,9 @@ function SignedInGate({ children }: { children: ReactNode }) {
   }, [loading, router, user]);
 
   if (loading) {
-    return <HushhLoader stage="session" label="Checking session..." />;
+    return loadingLabel
+      ? <HushhLoader label={loadingLabel} />
+      : <HushhLoader stage="session" label="Checking session..." />;
   }
   if (!user) {
     return (
@@ -153,7 +156,8 @@ export function OneAuthGate({ children }: { children: ReactNode }) {
     return (
       <>
         {funnelObserver}
-        <SignedInGate>
+        <SignedInGate loadingLabel={normalizeStaticExportPathname(pathname ?? "") === ROUTES.ONE_IDENTITY_VERIFICATION
+          ? IDENTITY_VERIFICATION_LOADING : undefined}>
           <PhoneMandateGuard>{children}</PhoneMandateGuard>
         </SignedInGate>
       </>

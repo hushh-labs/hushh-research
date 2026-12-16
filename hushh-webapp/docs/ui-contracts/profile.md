@@ -54,7 +54,7 @@ Sources: [web proxy](../../proxy.ts), [Profile routes](../../lib/navigation/prof
 | Surface | Panel/detail or entry | Current meaning |
 | --- | --- | --- |
 | Profile home | No panel/detail | Identity and grouped menu. |
-| Your account | `account`; `phone` | Identity editor, phone verification, account lifecycle. |
+| Your account | `account`; `phone` | Identity editor, provider identity verification, phone verification, account lifecycle. |
 | Payouts / Request pricing | `payouts`; `request-pricing` | Money, activity, Stripe handoffs; default future request price. |
 | Memory | `my-data` | Live memory, saved details, sharing and received information. |
 | Memory detail | `domain:<key>`, `sharing`, `connection:<id>` | Existing category, sharing list, or one connection's access. |
@@ -89,8 +89,11 @@ Sources: [workspace](../../components/profile/profile-workspace-page.tsx),
 ## Home menu and identity
 
 The signed-in avatar and web Profile show an **Identity verified** check when
-the owner’s authenticated identity verification status is `verified`. The badge
-uses an in-memory snapshot scoped to the active owner and sign-in generation.
+the owner’s authenticated identity verification status is `verified`. Profile
+shows **Verified · Good to go** and the saved verification date. An unverified
+Profile shows the current status and next step. The badge uses an in-memory
+snapshot scoped to the active owner and sign-in generation. **Test KYC** can
+show a separately labelled demo badge.
 The KYC tile in development and UAT opens [Stripe identity verification](../../../consent-protocol/docs/reference/stripe-identity-verification.md).
 
 The authored [menu model](../../components/profile/profile-menu-model.ts)
@@ -119,6 +122,7 @@ Photo owner: [avatar editor](../../components/profile/profile-avatar-editor.tsx)
 | Save name | Collapses whitespace; requires 2–60 characters and rejects control characters, links, and handles. Disabled for unchanged/invalid/busy/unowned input. Confirmed server-normalized identity closes the editor. |
 | Name failure | Validation/auth/unavailable errors remain inline. An accepted save with unavailable readback remains open and explains the uncertainty. |
 | Mail / Sign-in provider | Read-only identity rows. |
+| Identity verification | In enabled builds, the web and native Identity sections show the signed-in owner’s status. A verified row shows a badge and the saved date. An unverified row opens `/one/identity-verification`. |
 | Phone number · Add / Change | Opens phone detail. Unresolved lookup disables entry; **Retry** retries lookup. A blocked detail offers **Try again** and **Cancel**. |
 | Country chooser / search | Selects calling code before entering the number; a local selector state. |
 | Send verification code | Validates the number, sends explicitly, then enters the six-digit **One-time code** step. |

@@ -2277,7 +2277,7 @@
         "resource_wrapper": false,
         "direct_fetch": false,
         "api_service": false,
-        "hushh_loader": false,
+        "hushh_loader": true,
         "sse_or_streaming": false,
         "native_beacon": false
       },
@@ -7697,5 +7697,5 @@
       ]
     }
   ],
-  "content_sha256": "0cc2d775a3b8321c3ace3bdc6834ad6c91899d9921b9b6e9cb4ea68c1483e37f"
+  "content_sha256": "63c5d6ca837cf9f7891dbeb9be35244c1bc9524f5735608a094390e87c3cc5a7"
 }

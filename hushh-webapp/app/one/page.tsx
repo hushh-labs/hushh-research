@@ -7,6 +7,7 @@ import { NativeRouteMarker } from "@/components/app-ui/native-route-marker";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { OneDashboardPage } from "@/components/dashboard/one-dashboard-page";
 import { useAuth } from "@/lib/firebase/auth-context";
+import { useIdentityVerificationStatus } from "@/hooks/use-identity-verification-status";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useCapabilitySetupStates } from "@/lib/onboarding/use-capability-setup-states";
 import { useDirectMessagesUnreadCount } from "@/lib/direct-messages/use-direct-messages-unread-count";
@@ -23,6 +24,7 @@ export default function OneHomePage() {
   // "N of 6 ready" count matches the /one/setup hub. Without it, an onboarded
   // RIA counts on the hub but not here (the count read "1 of 6" vs "2 of 6").
   const { byId } = useCapabilitySetupStates({ enrichRia: true });
+  const { status: identityVerificationStatus } = useIdentityVerificationStatus();
 
   useEffect(() => {
     if (!loading && !user) {
@@ -54,6 +56,7 @@ export default function OneHomePage() {
         capabilityStatusById={byId}
         userId={userId}
         messagesUnreadCount={messagesUnreadCount}
+        identityVerificationStatus={identityVerificationStatus}
       />
     </>
   );

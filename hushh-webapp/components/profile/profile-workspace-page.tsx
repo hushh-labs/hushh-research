@@ -126,6 +126,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { ProfileAvatarEditor } from "@/components/profile/profile-avatar-editor";
+import {
+  ACCOUNT_IDENTITY_VERIFICATION_ROW,
+  accountIdentityVerificationRow,
+  nativeIdentityVerificationRow,
+  ProfileIdentityVerificationRow,
+} from "@/components/profile/profile-identity-verification-row";
+import { useIdentityVerificationStatus } from "@/hooks/use-identity-verification-status";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
@@ -730,6 +737,8 @@ function ProfilePageContent({
       ? null
       : profileRouteState.panel;
   const activeDetail = activePanel ? profileRouteState.detail : null;
+  const accountVerification = useIdentityVerificationStatus(false, activePanel === "account");
+  const kyc = accountIdentityVerificationRow(accountVerification.status, accountVerification.loadFailed);
   const nws = useProfileNetWorthScore({
     visible: activePanel === "net-worth-score" || (activePanel === null && (presentation !== "native-page" || nativeMenuOpen)),
     onProfileRoot: activePanel === null, applicationOwnerId, isVaultUnlocked, vaultKey, vaultOwnerToken,
@@ -3715,6 +3724,7 @@ function ProfilePageContent({
     >
       {presentation === "native-page" && nativeAccountException !== "photo" ? <ProfileAvatarEditor /> : null}
       <SettingsGroup title="Identity">
+        {accountVerification.owner ? <ProfileIdentityVerificationRow {...kyc} /> : null}
         <SettingsRow
           icon={PROFILE_ICONS.name}
           iconTone="capability"
@@ -5208,6 +5218,7 @@ function ProfilePageContent({
         ...(nativePortrait ? { portraitData: nativePortrait } : {}) },
     ] },
     { id: "account-identity", title: "Identity", rows: [
+      ...(accountVerification.owner ? [nativeIdentityVerificationRow(kyc)] : []),
       { id: "account-name", label: "Display name", detail: user.displayName || "Not available", enabled: true, artworkId: "account-name", trailing: "Edit" },
       { id: "account-mail", label: "Mail", detail: user.email || "Not available", enabled: true, readOnly: true, artworkId: "account-mail" },
       { id: "account-phone", label: "Phone number", detail: phoneSummaryText, enabled: accountPhoneStatus !== "loading", artworkId: "account-phone", trailing: phoneAction, chevron: true },
@@ -5426,6 +5437,9 @@ function ProfilePageContent({
         ["account-name", () => { setChatNameDraft(null); setEditingDisplayName(true); }],
         ["account-phone", () => { if (phoneLookupPending) { void retryPhoneLookup(); return; } updateProfileView({ panel: "account", detail: "phone" }, "push"); }],
         ["account-wallet", () => router.push(ROUTES.ONE_WALLET_CARD)],
+        ...(accountVerification.owner && !kyc.verified ? [
+          [ACCOUNT_IDENTITY_VERIFICATION_ROW, () => router.push(ROUTES.ONE_IDENTITY_VERIFICATION)] as const,
+        ] : []),
         ["account-payments-open", () => openVaultBackedPanel("payouts")],
         ["email-updates-on", () => emailPreference.edit(true, emailPreference.frequencyDraft)],
         ["email-updates-off", () => emailPreference.edit(false, emailPreference.frequencyDraft)],

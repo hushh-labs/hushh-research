@@ -205,3 +205,34 @@
     padding-block-start: 10px;
   }
 }
+
+.duration {
+  margin-block: 6px 12px;
+  font-size: 14px;
+  color: var(--app-secondary-label);
+}
+
+.alternate {
+  margin-block-start: 12px;
+  padding: 12px;
+  border-radius: var(--app-radius-md);
+  background: var(--app-neutral-fill);
+  color: var(--foreground);
+  font-size: 14px;
+}
+
+.badgeLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.verifiedBadge {
+  inline-size: 30px;
+  block-size: 30px;
+}
+
+.verifiedBadge > svg {
+  inline-size: 18px;
+  block-size: 18px;
+}

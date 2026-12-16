@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { AlertCircle, ArrowUpRight, Clock, Hash, LockKeyhole, ShieldCheck } from "@/components/icons";
+import { AlertCircle, ArrowUpRight, Clock, Hash, LockKeyhole } from "@/components/icons";
 import { KycAgentIcon } from "@/components/icons/agents";
 import { CameraIcon } from "@/components/icons/ui";
 import { AppPageContentRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
+import { IdentityVerifiedBadge } from "@/components/profile/identity-verified-badge";
+import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { useIdentityVerificationStatus } from "@/hooks/use-identity-verification-status";
 import {
@@ -19,30 +21,26 @@ import { Button } from "@/lib/morphy-ux/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { isOneCapabilityEnabled } from "@/lib/onboarding/one-capabilities";
-import { ApiError } from "@/lib/services/api-client";
+import {
+  IDENTITY_VERIFICATION_LOADING,
+  IDENTITY_VERIFICATION_UNAVAILABLE,
+  VERIFIED_IDENTITY_COPY,
+  identityVerificationDisplay,
+  identityVerificationFailure,
+} from "@/lib/profile/identity-verification-display";
+import { apiErrorCode } from "@/lib/services/api-client";
 import {
   createIdentityVerificationSession,
   IDENTITY_VERIFICATION_RETURN_EVENT,
   openIdentityVerificationSession,
+  readCachedIdentityVerificationStatus,
 } from "@/lib/services/identity-verification-service";
 import styles from "./identity-verification-page.module.css";
 
-const RETRY_MESSAGES: Record<string, string> = {
-  document_expired: "Use a current, unexpired U.S. ID.",
-  document_type_not_supported: "Use a U.S. driver’s license, state ID, or passport.",
-  document_unverified_other: "Try again with clear photos of your ID.",
-  selfie_face_mismatch: "Take a new selfie that clearly shows your face.",
-  selfie_unverified_other: "Try taking your selfie again in good lighting.",
-  id_number_mismatch: "Check that your Social Security number and personal details match.",
-  id_number_insufficient_document_data: "Try a different eligible U.S. ID.",
-  consent_declined: "Review Stripe’s consent screen if you’d like to continue.",
-  country_not_supported: "Identity verification is currently available for U.S. IDs and Social Security numbers.",
-};
-
 const REQUIREMENTS = [
-  { Icon: KycAgentIcon, label: "U.S. photo ID", detail: "Driver’s license, state ID, or passport" },
-  { Icon: CameraIcon, label: "Selfie", detail: "Matches the photo on your ID" },
-  { Icon: Hash, label: "Social Security number", detail: "For a U.S. identity check" },
+  { Icon: KycAgentIcon, label: "U.S. photo ID", detail: "A driver’s license, state ID, or passport confirms who you are." },
+  { Icon: CameraIcon, label: "Selfie", detail: "Matches your face to the photo on your ID." },
+  { Icon: Hash, label: "Social Security number", detail: "Checks your number against your identity details." },
 ];
 
 const RETURN_SETTLEMENT_MS = 12_000;
@@ -50,7 +48,8 @@ const PROCESSING_WATCH_MS = 120_000;
 
 export function IdentityVerificationPageClient() {
   const model = useIdentityVerificationStatus(true);
-  const unavailable = !isOneCapabilityEnabled("identity-verification") || model.loadFailed;
+  const unavailable = !isOneCapabilityEnabled("identity-verification") || model.loadFailed ||
+    identityVerificationDisplay(model.status).unavailable;
   const dataState = unavailable ? "unavailable-valid" : !model.status ? "loading"
     : model.status.status === "not_started" ? "empty-valid" : "loaded";
   return (
@@ -66,9 +65,9 @@ export function IdentityVerificationPageClient() {
       }}
     >
       <AppPageContentRegion>
-        <VerificationPanel key={model.owner?.generation ?? "pending"} model={model} />
+        <VerificationPanel key={`live-${model.owner?.generation ?? "pending"}`} model={model} />
         {canSimulateIdentityVerification(model.owner) ? (
-          <SandboxVerification key={model.owner.generation} owner={model.owner} />
+          <SandboxVerification key={`demo-${model.owner.generation}`} owner={model.owner} />
         ) : null}
       </AppPageContentRegion>
     </AppPageShell>
@@ -82,60 +81,90 @@ const SAMPLE_STEPS = [
 ];
 
 function SandboxVerification({ owner }: { owner: AuthSessionOwnerSnapshot }) {
-  const result = useSandboxIdentityVerification(owner);
+  const demo = useSandboxIdentityVerification(owner);
+  const result = demo?.result ?? "not_started";
   const [step, setStep] = useState(0);
   const sample = SAMPLE_STEPS[step - 1];
+  const setResult = (next: Parameters<typeof setSandboxIdentityVerification>[1]) =>
+    setSandboxIdentityVerification(owner, next);
   const endDemo = useCallback(() => {
-    if (step === 0 && !result) return false;
+    if (step === 0 && !demo) return false;
     setStep(0);
     setSandboxIdentityVerification(owner, null);
     return true;
-  }, [owner, result, step]);
+  }, [demo, owner, step]);
   useBackLayer(ROUTES.ONE_IDENTITY_VERIFICATION, step > 0 && result !== "verified" ? 1 : 0, endDemo);
+  const demoCode = demo?.failedAttempts === 2 ? "selfie_face_mismatch" : "document_expired";
+  const display = identityVerificationDisplay({
+    status: result === "unavailable" ? "not_started" : result,
+    errorCode: result === "unavailable" ? "endpoint_unavailable" : result === "requires_input" ? demoCode : null,
+    verifiedAt: demo?.verifiedAt ?? null,
+  });
 
   return (
     <SurfaceCard className={`${styles.checklist} mb-8`}>
       <h2 className="type-headline text-foreground">Test KYC</h2>
-      <p className={styles.detail}>Use sample details to simulate approval or retry. Your demo badge lasts for this tab.</p>
+      <p className={styles.detail}>Use sample details. Test results last for this tab.</p>
       <div aria-live="polite" className="mt-3">
-        {result === "verified" ? <p>Test identity verified. Open your profile to see the test check.</p> : null}
-        {result === "requires_input" ? <p>Test verification needs a retry.</p> : null}
-        {result === "processing" ? <p>Checking your sample details…</p> : null}
-        {sample && !result ? <p><strong>{sample.title}</strong> · {sample.description}</p> : null}
+        <p>{display.unavailable ? "Unavailable" : display.label} · Test only</p>
+        {result === "verified" ? (
+          <p className={styles.badgeLine}>
+            <IdentityVerifiedBadge simulated /> Test identity verified{display.date ? ` · ${display.date}` : ""}
+          </p>
+        ) : null}
+        {result === "requires_input" ? <FailureGuidance code={demoCode} repeated={demo?.failedAttempts === 2} /> : null}
+        {result === "processing" ? (
+          <p>Checking your sample U.S. photo ID, selfie, and Social Security number…</p>
+        ) : null}
+        {result === "canceled" ? <p>The test was canceled.</p> : null}
+        {result === "unavailable" ? <p>{IDENTITY_VERIFICATION_UNAVAILABLE} Your saved progress is safe.</p> : null}
+        {sample && result === "not_started" ? <p><strong>{sample.title}</strong> · {sample.description}</p> : null}
       </div>
       <div className={styles.actions}>
-        {(step === 0 && !result) || result === "requires_input" ? (
+        {((step === 0 && result === "not_started") || result === "requires_input" || result === "canceled") ? (
           <Button type="button" variant="blue" effect="fill" onClick={() => {
-            setSandboxIdentityVerification(owner, null);
+            setResult("not_started");
             setStep(1);
-          }}>{result === "requires_input" ? "Retry test" : "Start test"}</Button>
+          }}>{result === "not_started" ? "Start test" : "Retry test"}</Button>
         ) : null}
-        {sample && !result ? (
+        {sample && result === "not_started" ? (
           <Button type="button" variant="blue" effect="fill" onClick={() => {
-            if (step === SAMPLE_STEPS.length) setSandboxIdentityVerification(owner, "processing");
+            if (step === SAMPLE_STEPS.length) setResult("processing");
             setStep(step + 1);
           }}>{sample.action}</Button>
         ) : null}
         {result === "processing" ? (
           <>
-            <Button type="button" variant="blue" effect="fill" onClick={() => setSandboxIdentityVerification(owner, "verified")}>
+            <Button type="button" variant="blue" effect="fill" onClick={() => setResult("verified")}>
               Simulate approval
             </Button>
-            <Button type="button" variant="none" effect="fade" onClick={() => setSandboxIdentityVerification(owner, "requires_input")}>
+            <Button type="button" variant="none" effect="fade" onClick={() => setResult("requires_input")}>
               Simulate retry
+            </Button>
+            <Button type="button" variant="none" effect="fade" onClick={() => setResult("canceled")}>
+              Simulate cancellation
             </Button>
           </>
         ) : null}
+        {result === "not_started" && step === 0 ? (
+          <Button type="button" variant="none" effect="fade" onClick={() => setResult("unavailable")}>
+            Simulate unavailable
+          </Button>
+        ) : null}
+        {result === "unavailable" ? (
+          <Button type="button" variant="blue" effect="fill" onClick={() => { endDemo(); }}>
+            Check test status
+          </Button>
+        ) : null}
         {result === "verified" ? <LeaveVerification>Back to One</LeaveVerification> : null}
-        {result === "verified" ? (
+        {demo || step > 0 ? (
           <Button type="button" variant="none" effect="fade" onClick={() => { endDemo(); }}>
             Reset test
           </Button>
-        ) : step > 0 || result ? (
+        ) : null}
+        {result !== "verified" && (step > 0 || demo) ? (
           <Button asChild variant="none" effect="fade">
-            <Link href={ROUTES.ONE_HOME} onClick={() => setSandboxIdentityVerification(owner, null)}>
-              Skip test
-            </Link>
+            <Link href={ROUTES.ONE_HOME} onClick={() => setResult(null)}>Skip test</Link>
           </Button>
         ) : null}
       </div>
@@ -156,7 +185,8 @@ function VerificationPanel({
   );
   const attempt = useRef<AbortController | null>(null);
   const pending = status?.status === "processing";
-  const awaitingReturn = returnedAt > 0 && status?.status === "requires_input";
+  const awaitingReturn = returnedAt > 0 && !!status && !status.errorCode &&
+    (status.status === "requires_input" || status.status === "not_started");
 
   useEffect(() => () => attempt.current?.abort(), []);
 
@@ -204,7 +234,7 @@ function VerificationPanel({
     setError(null);
     setChecking(true);
     const result = await refresh();
-    if (!result) setError("We couldn’t check your verification status. Try again in a moment.");
+    if (!result) setError("We couldn’t check your verification status.");
     setChecking(false);
   }
 
@@ -228,65 +258,75 @@ function VerificationPanel({
       });
     } catch (failure) {
       if (!isCurrent()) return;
-      const latest = failure instanceof ApiError && failure.status === 409 ? await refresh() : null;
+      const latest = apiErrorCode(failure) === "identity_already_submitted" ? await refresh() : null;
       if (!isCurrent()) return;
-      if (latest?.status !== "processing" && latest?.status !== "verified") {
-        setError("We couldn’t open Stripe. Try again in a moment.");
+      const cached = readCachedIdentityVerificationStatus(owner);
+      if (!identityVerificationDisplay(cached).unavailable &&
+          latest?.status !== "processing" && latest?.status !== "verified") {
+        setError("We couldn’t open Stripe. Check your connection before continuing.");
       }
       finish();
     }
   }
 
   const enabled = isOneCapabilityEnabled("identity-verification");
-  const verified = status?.status === "verified";
-  const loading = enabled && !status && !loadFailed;
-  const showChecklist = enabled && status && !verified && !pending && !awaitingReturn;
+  const display = identityVerificationDisplay(status);
+  const unavailable = !enabled || display.unavailable || loadFailed;
+  const inProgress = pending || awaitingReturn;
+  const showStart = !unavailable && !!status && !display.verified && !inProgress;
+  const canCheck = enabled && !!owner && (unavailable || inProgress);
 
-  if (showChecklist || loading) {
-    const retry = status?.status === "canceled" || Boolean(status?.errorCode);
-    const resume = !retry && status?.status === "requires_input";
-    let title = "Verify your identity";
-    let description = "Add a verified check to your One profile.";
-    let action = "Continue to Stripe";
+  if (!status && !unavailable) {
+    return <HushhLoader label={IDENTITY_VERIFICATION_LOADING} />;
+  }
 
-    if (retry) {
-      title = "Try verification again";
-      const retryMessage = status?.errorCode && Object.hasOwn(RETRY_MESSAGES, status.errorCode)
-        ? RETRY_MESSAGES[status.errorCode]
-        : undefined;
-      description = retryMessage ?? "Open Stripe to try your identity check again.";
-      action = "Try again on Stripe";
-    } else if (resume) {
-      title = "Finish your verification";
-      description = "Pick up where you left off on Stripe.";
-      action = "Resume on Stripe";
-    }
+  const title = unavailable ? "Unavailable" : inProgress ? "In progress" : display.label;
+  const description = unavailable
+    ? `${IDENTITY_VERIFICATION_UNAVAILABLE} Your saved progress is safe.`
+    : display.verified ? VERIFIED_IDENTITY_COPY
+    : pending ? "Stripe is checking your U.S. photo ID, selfie, and Social Security number."
+    : awaitingReturn ? "Waiting for Stripe’s update on your U.S. photo ID, selfie, and Social Security number."
+    : display.retry ? status?.status === "canceled" ? "Your verification was canceled." : null
+    : status?.status === "not_started" ? "Identity verification confirms that you are who you say you are."
+    : display.nextStep;
+  const tone = unavailable || display.retry ? "caution" : display.verified ? "success" : "accent";
+  const icon = tone === "caution" ? <AlertCircle aria-hidden /> : display.verified
+    ? <IdentityVerifiedBadge className={styles.verifiedBadge} />
+    : inProgress ? <Clock aria-hidden /> : <KycAgentIcon color="currentColor" aria-hidden />;
+  const reviewFailure = showStart && display.retry;
+  const alternateHelp = reviewFailure && status.repeatedFailures === true;
 
-    return (
-      <section className={styles.layout} aria-labelledby="identity-verification-title">
-        <VerificationHeading
-          icon={retry ? <AlertCircle aria-hidden /> : <KycAgentIcon color="currentColor" aria-hidden />}
-          tone={retry ? "caution" : "accent"}
-          title={title}
-          description={description}
-        />
-        <SurfaceCard className={styles.checklist} aria-busy={loading || undefined}>
-          <h2 className="type-headline text-foreground">What you’ll need</h2>
-          <ul className={styles.requirements}>
-            {REQUIREMENTS.map(({ Icon, label, detail }) => (
-              <li key={label}>
-                <span className={styles.rowIcon}><Icon className="size-5" aria-hidden /></span>
-                <div className="min-w-0">
-                  <p className="font-medium text-foreground">{label}</p>
-                  <p className={styles.detail}>{detail}</p>
-                </div>
-              </li>
-            ))}
-          </ul>
-          <p className={styles.privacy}>
-            <LockKeyhole className="mt-0.5 size-4 shrink-0" aria-hidden />
-            <span>Stripe handles your details. One shows your verification status.</span>
-          </p>
+  return (
+    <section className={showStart ? styles.layout : styles.result} aria-labelledby="identity-verification-title">
+      <VerificationHeading icon={icon} tone={tone} title={title} description={description}>
+        {!unavailable && display.date ? <p className={styles.detail}>{display.date}</p> : null}
+        {unavailable && display.label === "Could not verify" ? <p className={styles.detail}>{display.label}</p> : null}
+      </VerificationHeading>
+      {showStart ? (
+        <SurfaceCard className={styles.checklist}>
+          {reviewFailure ? (
+            <FailureGuidance code={status.errorCode} repeated={alternateHelp} />
+          ) : (
+            <>
+              <h2 className="type-headline text-foreground">What you’ll need</h2>
+              <ul className={styles.requirements}>
+                {REQUIREMENTS.map(({ Icon, label, detail }) => (
+                  <li key={label}>
+                    <span className={styles.rowIcon}><Icon className="size-5" aria-hidden /></span>
+                    <div className="min-w-0">
+                      <p className="font-medium text-foreground">{label}</p>
+                      <p className={styles.detail}>{detail}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {status.status === "not_started" ? <p className={styles.duration}>Takes about 2 minutes</p> : null}
+              <p className={styles.privacy}>
+                <LockKeyhole className="mt-0.5 size-4 shrink-0" aria-hidden />
+                <span>Stripe handles your details. One shows your verification status.</span>
+              </p>
+            </>
+          )}
           {error ? <p role="alert" className={styles.error}>{error}</p> : null}
           <div className={styles.actions}>
             <Button
@@ -296,78 +336,81 @@ function VerificationPanel({
               size="prominent"
               fullWidth
               onClick={continueToStripe}
-              disabled={loading || opening || !owner}
+              disabled={opening || !owner}
               data-voice-control-id="identity_verification_continue"
             >
-              {loading ? "Checking status…" : opening ? "Opening Stripe…" : action}
-              {!loading && !opening ? <ArrowUpRight className="size-4 shrink-0" aria-hidden /> : null}
+              {opening ? "Opening Stripe…" : reviewFailure ? "Retry"
+                : status.status === "requires_input" ? "Resume on Stripe" : "Start verification"}
+              {!opening ? <ArrowUpRight className="size-4 shrink-0" aria-hidden /> : null}
             </Button>
+            {alternateHelp ? <ChatHelp /> : null}
             <LeaveVerification>Skip for now</LeaveVerification>
           </div>
         </SurfaceCard>
-      </section>
-    );
-  }
-
-  let title = "Verification unavailable";
-  let description = enabled ? "Check again to see your current verification status." : "Try again later.";
-  let tone: "accent" | "caution" | "success" = "caution";
-  let icon = <AlertCircle aria-hidden />;
-  if (verified) {
-    title = "Identity verified";
-    description = "Your profile now shows a verified check.";
-    tone = "success";
-    icon = <ShieldCheck aria-hidden />;
-  } else if (pending || awaitingReturn) {
-    title = "Checking your identity";
-    description = pending
-      ? "Stripe is reviewing your information. You can leave and check back later."
-      : "We’re waiting for the latest status from Stripe.";
-    tone = "accent";
-    icon = <Clock aria-hidden />;
-  }
-  const canCheck = enabled && (pending || (!status && loadFailed));
-
-  return (
-    <section className={styles.result} aria-labelledby="identity-verification-title">
-      <VerificationHeading icon={icon} tone={tone} title={title} description={description} />
-      {error ? <p role="alert" className={styles.error}>{error}</p> : null}
-      <div className={styles.actions}>
-        {canCheck ? (
-          <Button
-            type="button"
-            variant="blue"
-            effect="fill"
-            size="prominent"
-            fullWidth
-            disabled={checking}
-            onClick={checkStatus}
-            data-voice-control-id="identity_verification_check_status"
-          >
-            {checking ? "Checking…" : "Check status"}
-          </Button>
-        ) : null}
-        <LeaveVerification primary={verified && enabled}>
-          {enabled && !status ? "Skip for now" : "Back to One"}
-        </LeaveVerification>
-      </div>
+      ) : null}
+      {!showStart && error ? <p role="alert" className={styles.error}>{error}</p> : null}
+      {!showStart ? (
+        <div className={styles.actions}>
+          {canCheck ? (
+            <Button
+              type="button"
+              variant="blue"
+              effect="fill"
+              size="prominent"
+              fullWidth
+              disabled={checking}
+              onClick={checkStatus}
+              data-voice-control-id="identity_verification_check_status"
+            >
+              {checking ? "Checking…" : "Check status"}
+            </Button>
+          ) : null}
+          {unavailable ? <ChatHelp /> : null}
+          {!showStart ? <LeaveVerification primary={!unavailable && display.verified}>Back to One</LeaveVerification> : null}
+        </div>
+      ) : null}
     </section>
   );
 }
 
+function FailureGuidance({ code, repeated }: { code: string | null; repeated: boolean }) {
+  const guidance = identityVerificationFailure(code);
+  return (
+    <div>
+      {guidance.check ? <h2 className="type-headline text-foreground">{guidance.check} check failed</h2> : null}
+      <p className={styles.detail}>{guidance.fix}</p>
+      {repeated ? (
+        <p className={styles.alternate}>
+          Try a different U.S. driver’s license, state ID, or U.S. passport. You can also get help in chat.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function ChatHelp() {
+  return (
+    <Button asChild variant="none" effect="fade" size="prominent" fullWidth>
+      <Link href={ROUTES.HOME} data-voice-control-id="identity_verification_chat_help">Get help in chat</Link>
+    </Button>
+  );
+}
+
 function VerificationHeading({
-  icon, title, description, tone,
+  icon, title, description, tone, children,
 }: {
   icon: ReactNode;
   title: string;
-  description: string;
+  description: string | null;
+  children?: ReactNode;
   tone: "accent" | "caution" | "success";
 }) {
   return (
     <header className={styles.heading} aria-live="polite">
       <span className={styles.heroIcon} data-tone={tone}>{icon}</span>
       <h1 id="identity-verification-title" className="type-display text-balance text-foreground">{title}</h1>
-      <p className={styles.description}>{description}</p>
+      {description ? <p className={styles.description}>{description}</p> : null}
+      {children}
     </header>
   );
 }
