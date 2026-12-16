@@ -431,10 +431,21 @@ async def test_real_phase_one_insert(monkeypatch):
     provider = google.GoogleLinkProvider()
     monkeypatch.setattr(provider, "verify", AsyncMock())
 
+    stored = {}
+
     async def send(**kwargs):
-        await kwargs["before_write"]()
-        assert kwargs["params"] == {"sendUpdates": "all", "conferenceDataVersion": 1}
-        return {**kwargs["payload"], "status": "confirmed", "etag": "v1"}
+        assert kwargs["expected_binding"] == ("bound",)
+        assert kwargs["user_id"] == owner and kwargs["access"] == "manage"
+        if kwargs["method"] == "POST":
+            assert not stored
+            await kwargs["before_write"]()
+            assert kwargs["params"] == {"sendUpdates": "all", "conferenceDataVersion": 1}
+            stored.update(kwargs["payload"], status="confirmed", etag="read-back")
+            return {"id": stored["id"], "etag": "insert-ack"}
+        assert kwargs["method"] == "GET"
+        assert "before_write" not in kwargs and "payload" not in kwargs
+        assert kwargs["path"] == f"/calendars/primary/events/{stored['id']}"
+        return dict(stored)
 
     calendar = SimpleNamespace(
         _event_payload=event_payload,
@@ -460,6 +471,8 @@ async def test_real_phase_one_insert(monkeypatch):
         "guest": guest,
     }
     result = await provider.write(owner, link, row, "create")
+    assert calendar._request.await_count == 2
+    assert result["etag"] == "read-back"
     assert re.fullmatch("[0-9a-v]{52}", result["id"])
     assert result["id"] == google.provider_id("one", clock("2026-12-15T09:00"), "sam@example.com")
 

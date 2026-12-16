@@ -152,7 +152,7 @@ def parse_args(
     )
     parser.add_argument(
         "--dark-api-pair", action="store_true",
-        help="Reserve both capped production API revisions after worker qualification",
+        help="Reserve the capped dark production API and fallback without a new worker",
     )
     candidates = parser.add_mutually_exclusive_group()
     candidates.add_argument(

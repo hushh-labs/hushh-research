@@ -622,11 +622,15 @@ async def calendar_turn_refusal(tool_context: Any) -> Optional[dict[str, Any]]:
     return await refusal(tool_context)
 
 
-def pod_calendar_service() -> Any:
-    """A ``GoogleCalendarService`` on the agent's own login and log, or None off owner cloud."""
+def pod_calendar_service(account_id: str = "default") -> Any:
+    """A ``GoogleCalendarService`` on the agent's own login and log, or None off owner cloud.
+
+    ``account_id`` names one of the owner's own held Calendar accounts. It is never a way to reach
+    another login: an account the pod does not hold is refused when the service is first used.
+    """
     if not calendar_runs_locally():
         return None
-    connections = PodGoogleConnections()
+    connections = PodGoogleConnections(account_id=account_id)
     return PodCalendarService(
         connections=connections, proposals=PodCalendarProposalStore(connections=connections)
     )

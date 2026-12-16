@@ -81,7 +81,7 @@ def journey(monkeypatch, tmp_path, active_account_lifecycle):
     )
     grant = Grant()
     inventory = copy.deepcopy(HOLIDAY["inventory"])
-    state = {"error": None, "new_conflict": False, "requests": [], "mutations": []}
+    state = {"error": None, "new_conflict": False, "requests": [], "mutations": [], "readbacks": []}
     real_client = httpx.AsyncClient
 
     def provider(request):
@@ -126,10 +126,15 @@ def journey(monkeypatch, tmp_path, active_account_lifecycle):
         if path.endswith("/calendars/primary/events"):
             if request.method == "GET":
                 return httpx.Response(200, json={"items": []})
-            state["mutations"].append(json.loads(request.content))
-            return httpx.Response(
-                200, json={"id": "local-event", "summary": "Call", "status": "confirmed"}
-            )
+            assert request.method == "POST"
+            event = json.loads(request.content)
+            state["mutations"].append(event)
+            return httpx.Response(200, json={"id": event["id"]})
+        if request.method == "GET" and path.startswith("/calendar/v3/calendars/primary/events/"):
+            event = state["mutations"][-1]
+            assert path == f"/calendar/v3/calendars/primary/events/{event['id']}"
+            state["readbacks"].append(event["id"])
+            return httpx.Response(200, json={**event, "status": "confirmed", "etag": "v1"})
         raise AssertionError(f"Unexpected provider route: {path}")
 
     class ProviderClient(real_client):
@@ -271,6 +276,7 @@ def test_chat_real_tool_preview_and_route_executor_once_with_pinned_meeting_wind
     assert first.status_code == 200, first.json()
     assert confirm(journey, payload["proposalId"]).status_code == 409
     assert len(journey.state["mutations"]) == 1
+    assert journey.state["readbacks"] == [journey.state["mutations"][0]["id"]]
     assert journey.state["mutations"][0]["attendees"] == [{"email": "guest@example.com"}]
     assert len(journey.state["requests"]) == 2
     assert journey.state["requests"][0] == journey.state["requests"][1]

@@ -7,6 +7,7 @@ supply an authenticated owner's information or connector access.
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -136,4 +137,223 @@ def instruction_fingerprints(
             "sha256": hashlib.sha256(overrides.get(case.id, instruction).encode()).hexdigest(),
         }
         for case in cases
+    }
+
+
+async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict[str, Any]:
+    """Capture declarations after ADK callbacks. No owner access, tools or inference."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from zoneinfo import ZoneInfo
+
+    from google.adk.models.llm_response import LlmResponse
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+    from google.genai import types
+
+    from api.routes.one.pod_agent_chat import _trusted_turn_state
+    from hushh_mcp.agents.calendar.read_projection import turn_clock
+    from hushh_mcp.one_adk import agent_tree as tree
+    from hushh_mcp.one_adk.chat_adk_app import build_native_visual_chat_app
+    from hushh_mcp.one_adk.finance_accelerator_plugin import FinanceSemanticAcceleratorPlugin
+    from hushh_mcp.one_adk.location_chat_proposal import legacy_location_chat_action
+    from hushh_mcp.one_adk.mcp_turn_scope import mcp_turn_scope
+    from hushh_mcp.one_adk.native_chat_output import STATE_NATIVE_VISUAL_CHAT
+    from hushh_mcp.one_adk.workspace_toolsets import STATE_CONNECTED_WORKSPACE_PROVIDERS
+    from hushh_mcp.runtime_providers.adk_model import ProviderAdkModel
+
+    instant = datetime(2026, 1, 2, 3, tzinfo=UTC)
+    identity = "synthetic-first-tool-evaluation"
+    owner = SimpleNamespace(
+        owner=identity,
+        claims={},
+        authority=SimpleNamespace(environment="dev", local_token=lambda _: ""),
+    )
+    rows = []
+    rosters = {}
+    previous = {}
+    workspace = ("calendar", "gmail", "drive")
+    profiles = [
+        ("disconnected", "gemini", model_name, (), None),
+        ("connected_unknown_clock", "gemini", model_name, workspace, None),
+        ("connected_local_clock", "gemini", model_name, workspace, "America/Los_Angeles"),
+        ("alternative_head", "openai", "gpt-5", workspace, "America/Los_Angeles"),
+        ("calendar_only", "gemini", model_name, ("calendar",), "America/Los_Angeles"),
+        ("location_inline_review", "gemini", model_name, workspace, "America/Los_Angeles"),
+    ]
+
+    class OfflineHead(ProviderAdkModel):
+        async def generate_content_async(self, llm_request, stream=False):
+            raise AssertionError("Context audit reached inference")
+            yield
+
+    async def refuse_private_connectors(_):
+        return False
+
+    captured = []
+
+    def snapshot(callback_context, llm_request):
+        names = sorted(
+            {
+                declaration.name
+                for tool in llm_request.config.tools or []
+                for declaration in tool.function_declarations or []
+            }
+        )
+        signature = hashlib.sha256(json.dumps(names).encode()).hexdigest()
+        rosters[signature] = names
+        clock = turn_clock(callback_context).strip()
+        tails = [
+            part.text
+            for content in llm_request.contents
+            for part in content.parts or []
+            if part.text and part.text.startswith(tree._DYNAMIC_TURN_CONTEXT_MARKER)
+        ]
+        if len(tails) != 1 or not clock or clock not in tails[0]:
+            raise ValueError("Owner clock missing from assembled turn")
+        zone = callback_context.state.get(tree.STATE_TIMEZONE)
+        local_date = instant.astimezone(ZoneInfo(zone)).date().isoformat() if zone else None
+        if local_date and local_date not in clock:
+            raise ValueError("Owner clock did not use the pinned local day")
+        captured.append(
+            dict(
+                local_date=local_date,
+                roster=signature,
+                prefix_sha256=hashlib.sha256(
+                    str(llm_request.config.system_instruction).encode()
+                ).hexdigest(),
+                tail_sha256=hashlib.sha256(tails[0].encode()).hexdigest(),
+            )
+        )
+        return LlmResponse(content=types.Content(role="model", parts=[types.Part(text="Offline")]))
+
+    for label, provider, model, connected, zone in profiles:
+        agent = tree.build_one_text_agent(
+            model=OfflineHead(provider=provider, model=model, credential=""),
+            allow_private_mcp=True,
+            include_client_receipt_tools=False,
+            include_thought_summaries=True,
+        )
+        # Keep the production semantic router but never prefetch private or external data.
+        app = build_native_visual_chat_app(
+            agent,
+            app_name=tree.ONE_APP_NAME,
+            plugins=[FinanceSemanticAcceleratorPlugin(prefetchers={})],
+        )
+        sessions = InMemorySessionService()
+        agent.before_model_callback = [*agent.before_model_callback, snapshot]
+        async with Runner(app=app, session_service=sessions) as runner:
+            for index, case in enumerate(cases):
+                thread = f"audit-{index}"
+                screen: dict[str, Any] = {"screen": case.screen} if case.screen else {}
+                inline = label == "location_inline_review"
+                if inline:
+                    screen["route"] = {"pathname": "/one/chat"}
+                state, _ = _trusted_turn_state(
+                    thread,
+                    dict(
+                        timezone=zone,
+                        screenContext=screen,
+                        locationChatReview=inline,
+                        locationChatConversation=inline,
+                        locationChatTimedApproval=inline,
+                        emailDraftContract=2,
+                        calendarReviewContract=1,
+                        emailReadReceiptContract=2,
+                    ),
+                    owner,
+                )
+                state.update(
+                    {
+                        STATE_CONNECTED_WORKSPACE_PROVIDERS: list(connected),
+                        STATE_NATIVE_VISUAL_CHAT: True,
+                        "temp:hussh:split_dynamic_context": True,
+                        "temp:hussh:turn_started_at": instant.timestamp(),
+                    }
+                )
+                await sessions.create_session(
+                    app_name=tree.ONE_APP_NAME, user_id=identity, session_id=thread
+                )
+                async with mcp_turn_scope(
+                    thread,
+                    owner_id=identity,
+                    vault_only=True,
+                    configurations=[],
+                    owner_admission=refuse_private_connectors,
+                ):
+                    async for _ in runner.run_async(
+                        user_id=identity,
+                        session_id=thread,
+                        state_delta=state,
+                        new_message=types.Content(
+                            role="user", parts=[types.Part(text=case.prompt)]
+                        ),
+                    ):
+                        pass
+                if len(captured) != 1:
+                    raise ValueError("Expected one assembled request per context")
+                capture = captured.pop()
+                names = rosters[capture["roster"]]
+                expected = {item.partition(":")[0] for item in case.expected} - {"no_tool"}
+                # A declared gateway can redirect an exact action. Preserve the
+                # frozen labels and report the redirect without crediting it.
+                redirected = {}
+                available = []
+                for item in case.expected:
+                    name, _, action = item.partition(":")
+                    if name != "no_tool" and name not in names:
+                        continue
+                    if name == "run_app_action" and (
+                        redirect := legacy_location_chat_action(state, action)
+                    ):
+                        redirected[item] = redirect["next_tool"]
+                    else:
+                        available.append(item)
+                prior = previous.get(case.id)
+                changes = None
+                if prior:
+                    before = set(rosters[prior["roster"]])
+                    changes = dict(
+                        from_profile=prior["profile"],
+                        added=sorted(set(names) - before),
+                        removed=sorted(before - set(names)),
+                        prefix_changed=capture["prefix_sha256"] != prior["prefix_sha256"],
+                        tail_changed=capture["tail_sha256"] != prior["tail_sha256"],
+                    )
+                rows.append(
+                    dict(
+                        case_id=case.id,
+                        profile=label,
+                        provider=provider,
+                        model=model,
+                        changes=changes,
+                        clock="local" if zone else "unknown",
+                        connected=list(connected),
+                        timezone=zone,
+                        location_review=state.get(tree.STATE_LOCATION_CHAT_REVIEW) is True,
+                        expected=list(case.expected),
+                        available_routes=available,
+                        redirected_expected=redirected,
+                        routing_disagreement=not available,
+                        missing_expected=sorted(expected - set(names)),
+                        any_expected_available="no_tool" in case.expected
+                        or bool(expected.intersection(names)),
+                        **capture,
+                    )
+                )
+                # Provider, Calendar and location variants share the local-clock baseline.
+                if label in {"disconnected", "connected_unknown_clock", "connected_local_clock"}:
+                    previous[case.id] = rows[-1]
+                await sessions.delete_session(
+                    app_name=tree.ONE_APP_NAME, user_id=identity, session_id=thread
+                )
+    return {
+        "schema_version": "one.first_tool_context.v1",
+        "inference_calls": 0,
+        "surface": "native_typed_pod",
+        "turn_instant_utc": instant.isoformat(),
+        "availability_only": True,
+        "prefetch": False,
+        "rosters": rosters,
+        "observations": rows,
     }

@@ -51,7 +51,7 @@ Non-owned surfaces:
 
 ## Workflow
 
-1. Run `python3 .agents/skills/dependency-security-hygiene/scripts/check_dependency_advisories.py --base-ref <target>` (invoked automatically as an advisory check inside `./bin/hushh agents pre-pr`).
+1. Check the [push-time remediation receipt](references/remediation-sop.md#push-time-remediation) before opening a companion. Run `python3 .agents/skills/dependency-security-hygiene/scripts/check_dependency_advisories.py --base-ref <target>` (invoked automatically as an advisory check inside `./bin/hushh agents pre-pr`).
 2. Verify current branch truth first (`already_patched_on_target` or `claimed_by_open_pr`); never trust default-branch alert counts blindly on `dev` or `uat`, and never duplicate an open security PR.
 3. For `non_breaking_companion_pr` items (`patch` and `minor`, including `0.x` minor), follow `references/remediation-sop.md`: create a governed ephemeral worktree (`~/.local/share/hushh-task-worktrees/sec-patch-<target>`), apply the minimum `first_patched_version`, run a fast local smoke check, open a signed (`git commit -s`) companion PR, queue auto-merge, and permanently remove the worktree.
 4. Protect `uat` TestFlight release cuts: when `uat_signing_input_caution` is set or `ship-ios-testflight.yml` is active, land `main` and `dev` first and hold `uat` until TestFlight completes.
@@ -66,7 +66,7 @@ Non-owned surfaces:
 ## Required Checks
 
 ```bash
-python3 .agents/skills/dependency-security-hygiene/scripts/test_check_dependency_advisories.py
+python3 -m unittest discover -s .agents/skills/dependency-security-hygiene/scripts -p 'test_*.py'
 python3 .agents/skills/dependency-security-hygiene/scripts/check_dependency_advisories.py --base-ref dev
 python3 .agents/skills/skill-authoring/scripts/skill_lint.py
 ./bin/hushh docs verify

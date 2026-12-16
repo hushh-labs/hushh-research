@@ -3,7 +3,12 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { googleAccountAccessLabel } from "@/lib/agent/connector-access-copy";
-import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
+import {
+  getAuthSessionGeneration,
+  snapshotValidatedAuthSessionPrincipal,
+  subscribeAuthSessionGeneration,
+} from "@/lib/auth/session-owner";
+import { subscribeCalendarConnectionChanged } from "@/lib/calendar/use-calendar-connection-status";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { ConnectorBrandTile } from "@/components/agent/connector-brand-mark";
 import { Badge } from "@/components/ui/badge";
@@ -199,22 +204,41 @@ function useAccountCheck(provider: GoogleConnector | null, status: string) {
         if (!signal.aborted) {
           setResult({ scope, accounts: mapLiveGoogleAccounts(accounts), checkedAt: new Date(), grantChanged });
         }
+        return;
       } catch {
-        if (!signal.aborted) setResult({ scope, accounts: null, checkedAt: null, grantChanged: false });
+        if (signal.aborted) return;
+        setResult({ scope, accounts: null, checkedAt: null, grantChanged: false });
+        return { grantChanged };
       }
     };
-    void check();
+    let inventory = check();
+    // Delivery can trigger a read before Calendar verifies the completed connection.
+    // Repair only that failed read. Completion itself grants no account permissions.
+    const retryFailedCalendarRead = async (ownerId: string | null) => {
+      if (!ownerId) return;
+      const current = inventory;
+      const failure = await current;
+      if (!failure || current !== inventory || active?.signal.aborted) return;
+      const principal = snapshotValidatedAuthSessionPrincipal();
+      if (principal?.ownerId !== ownerId || principal.generation !== scope.generation ||
+          snapshotVaultSessionEpoch() !== scope.epoch) return;
+      inventory = check(failure.grantChanged);
+    };
+    const unsubscribe = provider === "calendar"
+      ? subscribeCalendarConnectionChanged(retryFailedCalendarRead)
+      : undefined;
     const onGoogleChanged = (event: Event) => {
       const detail = (event as CustomEvent<PrivateGoogleConnectorChangedDetail | undefined>).detail;
-      if (!detail?.connector || detail.connector === provider) void check(detail?.reason === "changed");
+      if (!detail?.connector || detail.connector === provider) inventory = check(detail?.reason === "changed");
     };
     const onMailChanged = (event: Event) => {
-      if (provider === "gmail") void check((event as CustomEvent).detail === "changed");
+      if (provider === "gmail") inventory = check((event as CustomEvent).detail === "changed");
     };
     window.addEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, onGoogleChanged);
     window.addEventListener(PRIVATE_MAIL_GRANTS_CHANGED, onMailChanged);
     return () => {
       active?.abort();
+      unsubscribe?.();
       window.removeEventListener(PRIVATE_GOOGLE_CONNECTOR_CHANGED, onGoogleChanged);
       window.removeEventListener(PRIVATE_MAIL_GRANTS_CHANGED, onMailChanged);
     };

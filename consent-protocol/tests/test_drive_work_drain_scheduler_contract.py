@@ -99,7 +99,8 @@ def test_scheduler_targets_only_the_bounded_oidc_drain_and_never_mutates_runtime
     assert 'gcloud run services describe "${UAT_WORKER_SERVICE}"' in source
     assert "--max-retry-attempts=3" in source
     assert "scheduler jobs update http" in source
-    assert "scheduler jobs create http" in source
+    assert "scheduler jobs create http" not in source + production_source
+    assert "service-accounts create" not in source + production_source
     assert "roles/iam.serviceAccountTokenCreator" not in source
     assert "add-iam-policy-binding" not in source
     assert "run services update" not in source
@@ -256,9 +257,6 @@ def test_runtime_wires_exact_scheduler_identity_and_gates_production_activation(
     for name in names[1:]:
         assert f'_{name}: ""' in cloudbuild
 
-    assert (
-        "_DRIVE_WORK_DRAIN_ENABLED=${{ inputs.preserve_paused_drive_worker && 'false' || 'true' }}"
-    ) in uat
     wake = next(
         step
         for step in yaml.safe_load(uat)["jobs"]["deploy"]["steps"]
@@ -302,16 +300,71 @@ def test_full_uat_drive_rollout_cannot_inherit_disabled_repo_drain_variable():
     workflow = UAT_WORKFLOW.read_text(encoding="utf-8")
     steps = yaml.safe_load(workflow)["jobs"]["deploy"]["steps"]
     by_id = {step["id"]: step for step in steps if "id" in step}
-    active = "${{ inputs.preserve_paused_drive_worker && 'false' || 'true' }}"
+    active = "${{ steps.drive-wake.outputs.enabled || 'false' }}"
 
     # Ordinary suggestions and sharing jobs must resume on the default full
     # rollout even if a repository Actions variable remains set to false.
     assert "vars.DRIVE_WORK_DRAIN_UAT_ENABLED" not in workflow
-    assert "_DRIVE_WORK_DRAIN_ENABLED=" + active in by_id["deploy-backend"]["run"]
+    backend = by_id["deploy-backend"]["run"]
+    assert "_DRIVE_WORK_DRAIN_ENABLED=" + active in backend
+    assert (
+        "_PROTECTED_DOCUMENT_DELIVERY_ENABLED=${{ steps.document-mode.outputs.enabled || 'false' }}"
+        in backend
+    )
     assert by_id["deploy-drive-worker"]["env"]["DRIVE_WORK_DRAIN_ENABLED"] == "true"
     assert "inputs.preserve_paused_drive_worker != true" in by_id["deploy-drive-worker"]["if"]
     status = next(step for step in steps if step.get("name") == "Write UAT release status artifact")
     assert '"drive_processing_enabled": "' + active + '"' in status["run"]
+
+
+@pytest.mark.parametrize(
+    ("retired", "grant", "expected"),
+    [
+        ("true", False, "false"),
+        ("true", True, "false"),
+        ("false", True, "true"),
+        ("false", False, None),
+        ("", True, None),
+        ("unknown", True, None),
+    ],
+)
+def test_uat_drive_wake_requires_inventory_and_live_grant(tmp_path, retired, grant, expected):
+    steps = yaml.safe_load(UAT_WORKFLOW.read_text())["jobs"]["deploy"]["steps"]
+    wake = next(step for step in steps if step.get("id") == "drive-wake")
+    assert wake["env"]["WORKERS_RETIRED"] == "${{ steps.detect-drive-workers.outputs.retired }}"
+    source = (
+        wake["run"]
+        .replace("${{ env.GCP_PROJECT_ID }}", "hushh-pda-uat")
+        .replace("${{ env.RUNTIME_SERVICE_ACCOUNT }}", "fixture")
+    )
+    output = tmp_path / "output"
+    called = tmp_path / "called"
+    cloud = tmp_path / "gcloud"
+    cloud.write_text(
+        "#!/bin/sh\n"
+        'echo called >> "$CALLED"\n'
+        '[ "$*" = "projects get-iam-policy hushh-pda-uat --format=json" ] || exit 90\n'
+        'echo "$POLICY"\n'
+    )
+    cloud.chmod(0o700)
+    binding = {"role": "roles/cloudscheduler.jobRunner", "members": ["serviceAccount:fixture"]}
+    run = subprocess.run(  # noqa: S603 - repository workflow and local IAM fixture only
+        ["bash", "-c", source],
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "WORKERS_RETIRED": retired,
+            "GITHUB_OUTPUT": str(output),
+            "CALLED": str(called),
+            "POLICY": json.dumps({"bindings": [binding] if grant else []}),
+        },
+        capture_output=True,
+        timeout=5,
+    )
+    assert called.exists() == (retired == "false")
+    if expected is None:
+        assert run.returncode != 0 and not output.exists()
+    else:
+        assert run.returncode == 0 and output.read_text() == f"enabled={expected}\n"
 
 
 def test_worker_promotion_is_post_gate_attested_and_recoverable():
@@ -656,12 +709,12 @@ def _rehearse_selected_profile_overlay(workspace, temporary, selected, environme
 @pytest.mark.parametrize(
     ("worker_state", "expect_no_traffic", "expect_deploy"),
     [
-        ("absent", False, True),
-        ("failed_first_create", False, True),
+        ("absent", False, False),
+        ("failed_first_create", False, False),
         ("existing", True, True),
         ("ambiguous", False, False),
         ("list_error", False, False),
-        ("cancel_during_deploy", False, True),
+        ("cancel_during_deploy", True, True),
     ],
 )
 @pytest.mark.parametrize(
@@ -744,7 +797,7 @@ def test_worker_deploy_traffic_flags_match_service_state(
             "RELEASE_RUN_ID": release_run_id,
         }
     )
-    if worker_state == "absent" and release_run_id == "12345":
+    if worker_state == "existing" and release_run_id == "12345":
         _rehearse_selected_profile_overlay(workspace, tmp_path, worker_instances, environment)
     result = subprocess.run(  # noqa: S603 - fixed repository-owned shell helper
         ["bash", str(WORKER_RELEASE)],

@@ -28,6 +28,7 @@ import {
 import { useTodoLiveTasks } from "@/lib/todos/use-todo-live-tasks";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import * as todoService from "@/lib/services/todo-list-pkm-service";
+import { GoalsPkmService } from "@/lib/services/goals-pkm-service";
 import type { FeedActionable } from "@/lib/feed/use-feed-actionables";
 import type { RedactedCalendarEvent } from "@/lib/calendar/use-calendar-upcoming-events";
 import type { CapabilityRead } from "@/lib/services/todo-capability-sources";
@@ -309,6 +310,66 @@ describe("TodoListPage row actions", () => {
     }
   });
 
+  it("renames a reopened task with its acknowledged revision", async () => {
+    mocks.events = [];
+    const task = buildTodo({ id: "rename-revision", title: "Prepare demo" });
+    vi.spyOn(TodoListPkmService, "load").mockResolvedValue({ tasks: [task] });
+    vi.spyOn(TodoListPkmService, "setStatus").mockResolvedValue({ success: true, saveState: "saved", fullBlob: {} });
+    const update = vi.spyOn(TodoListPkmService, "update").mockResolvedValue({ success: true, saveState: "saved", fullBlob: {} });
+    render(<TodoListPage />);
+    const complete = await screen.findByRole("checkbox", { name: `Mark ${task.title} as completed` });
+    await act(async () => { fireEvent.click(complete); });
+    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+    await act(async () => { fireEvent.click(screen.getByRole("checkbox", { name: `Mark ${task.title} as not completed` })); });
+    fireEvent.click(screen.getByText(task.title));
+    await waitFor(() => expect(TodoListPkmService.setStatus).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole("button", { name: "Rename", exact: true }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Task name" }), { target: { value: "Present demo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save", exact: true }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(expect.objectContaining({
+      taskId: task.id, update: { title: "Present demo" }, expectedRevision: 2, isCurrent: expect.any(Function),
+    })));
+    expect(await screen.findByRole("heading", { name: "Present demo" })).toBeVisible();
+    // A completed UI write must not cancel its queued private-plan projection.
+    expect(update.mock.calls[0]?.[0].isCurrent?.()).toBe(true);
+  });
+
+  it("opens only the requested goal pending and done steps and retires old detail on scope changes", async () => {
+    const pending = buildTodo({ id: "scope-step", title: "Verify CASA" });
+    const done = { ...buildTodo({ id: "scope-done", title: "Submit CASA" }), status: "done" as const };
+    const other = buildTodo({ id: "other-step", title: "Unrelated private task" });
+    const goal = { id: "goal-casa", title: "CASA Verification", outcome: "Complete CASA", status: "active" as const,
+      taskIds: [pending.id, done.id], revision: 1, category: null, createdAt: pending.createdAt, updatedAt: pending.updatedAt, completedAt: null, deletedAt: null };
+    mocks.search = "from=goals&goal=goal-casa";
+    vi.spyOn(TodoListPkmService, "load").mockResolvedValue({ tasks: [pending, done, other] });
+    vi.spyOn(GoalsPkmService, "loadWorkspace").mockResolvedValue({ goals: [goal], tasks: [pending, done, other] });
+    const view = render(<TodoListPage />);
+    expect(await screen.findByText(pending.title)).toBeVisible();
+    expect(screen.queryByText(other.title)).toBeNull();
+    expect(screen.queryByText("Review the plan")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
+    expect(screen.getByText(done.title)).toBeVisible();
+    fireEvent.click(screen.getByText(pending.title));
+    expect(screen.getByRole("region", { name: "Task details" })).toBeVisible();
+    mocks.search = "from=goals&goal=missing-goal";
+    view.rerender(<TodoListPage />);
+    expect(await screen.findByText("This goal is no longer available.")).toBeVisible();
+    expect(screen.queryByRole("region", { name: "Task details" })).toBeNull();
+    expect(screen.queryByText(pending.title)).toBeNull();
+    expect(screen.queryByText(other.title)).toBeNull();
+  });
+
+  it("searches saved tasks without turning a failed scoped lookup into the general list", async () => {
+    const first = buildTodo({ id: "find-a", title: "Plan a demo" });
+    const second = buildTodo({ id: "find-b", title: "Send a note" });
+    vi.spyOn(TodoListPkmService, "load").mockResolvedValue({ tasks: [first, second] });
+    render(<TodoListPage />);
+    await screen.findByText(first.title);
+    fireEvent.change(screen.getByRole("textbox", { name: "Search tasks" }), { target: { value: "demo" } });
+    expect(screen.getByText(first.title)).toBeVisible();
+    expect(screen.queryByText(second.title)).toBeNull();
+  });
+
   it("shows and confirms only the action parked for this scheduled occurrence", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
     try {
@@ -408,12 +469,12 @@ describe("TodoListPage row actions", () => {
         page.rerender(<TodoListPage />);
       }
       const panel = await screen.findByRole(native ? "dialog" : "region", {
-        name: directDetail ? "Scheduled run details" : "Scheduled runs",
+        name: directDetail ? "Scheduled run details" : "Scheduled work",
       });
       expect(await within(panel).findByText("Organize Minutes.txt")).toBeVisible();
       let details = panel;
       if (!native && !directDetail) {
-        expect(screen.queryByRole("dialog", { name: "Scheduled runs" })).not.toBeInTheDocument();
+        expect(screen.queryByRole("dialog", { name: "Scheduled work" })).not.toBeInTheDocument();
         expect(screen.getByText(/Some agent tasks couldn’t refresh/)).toBeVisible();
         expect(within(panel).getByRole("link", { name: "Schedule in Files" })).toHaveAttribute("href", "/one/files");
         expect(within(panel).queryByText(/^Latest run:/)).not.toBeInTheDocument();
@@ -428,14 +489,14 @@ describe("TodoListPage row actions", () => {
       expect(within(details).getByText(/^Latest run: Completed/)).toBeVisible();
       const history = within(details).getByText("Run history").closest("details")!;
       expect(within(history).getByText(/^Failed/)).toBeInTheDocument();
-      expect(within(history).queryByText(/^Completed/)).not.toBeInTheDocument();
+      expect(within(history).queryByText(/^Done/)).not.toBeInTheDocument();
       fireEvent.click(within(details).getByRole("button", { name: "Run now" }));
       expect(await within(details).findByText(/^Run requested/)).toBeVisible();
       expect(control).toHaveBeenCalledWith(expect.objectContaining({ id, revision: 3 }), "run_now", expect.any(AbortSignal));
       if (!native) {
         expect(within(details).getByRole("button", { name: "Back to tasks" })).toBeVisible();
         act(() => { expect(unwindBackLayer("/one/tasks")).toBe(true); });
-        expect(within(await screen.findByRole("region", { name: "Scheduled runs" }))
+        expect(within(await screen.findByRole("region", { name: "Scheduled work" }))
           .getByRole("button", { name: /Organize Minutes.txt Scheduled run/ })).toBeVisible();
         if (directDetail) {
           expect(mocks.replace).toHaveBeenCalledWith("/one/tasks?from=chat", { scroll: false });
@@ -541,9 +602,9 @@ describe("TodoListPage row actions", () => {
         .mockRejectedValueOnce(new Error("SCHEDULE_REQUEST_FAILED"))
         .mockRejectedValueOnce(new Error("PRIVATE_AGENT_UNLOCK_REQUIRED"));
       render(<TodoListPage />);
-      expect(await screen.findByText("Scheduled runs couldn’t load. Refresh to try again.")).toBeVisible();
+      expect(await screen.findByText("Scheduled work could not load. Try again.")).toBeVisible();
       fireEvent.click(screen.getByRole("button", { name: "Refresh scheduled runs" }));
-      expect(await screen.findByText("Unlock your private agent to view scheduled runs.")).toBeVisible();
+      expect(await screen.findByText("Unlock your private agent to view scheduled work.")).toBeVisible();
     } finally {
       vi.unstubAllEnvs();
     }
@@ -559,7 +620,7 @@ describe("TodoListPage row actions", () => {
       const hosting = vi.spyOn(ApiService, "getPersonalAgentStatus").mockResolvedValue({ hostingMode: "hussh_pods" } as Awaited<ReturnType<typeof ApiService.getPersonalAgentStatus>>);
       const schedules = vi.spyOn(PodScheduledTasksClient.prototype, "status");
       render(<TodoListPage />);
-      await screen.findByRole("dialog", { name: "Scheduled runs" });
+      await screen.findByRole("dialog", { name: "Scheduled work" });
       await waitFor(() => expect(hosting).toHaveBeenCalled());
       expect(schedules).not.toHaveBeenCalled();
     } finally {
@@ -588,7 +649,7 @@ describe("TodoListPage row actions", () => {
     await tap(task.title);
     await tap("Mark as completed");
     expect(TodoListPkmService.setStatus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ task, status: "done" }));
-    await tap("Completed");
+    await tap("Done");
     await tap(task.title);
     await tap("Delete item");
     await tap("Cancel");
@@ -598,11 +659,11 @@ describe("TodoListPage row actions", () => {
     expect(TodoListPkmService.remove).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ task: expect.objectContaining({ id: task.id }) }));
     await waitFor(() => expect(mocks.workspace!.content.sections.flatMap(section => section.rows).some(row => row.label === remaining.title)).toBe(true));
     await tap("Add item");
-    await act(async () => { expect(mocks.workspace!.editor!.changeDraft({ title: " Native draft ", date: "2026-11-05", time: "09:15", notes: " detail " } as never)).toBe(true); });
+    await act(async () => { expect(mocks.workspace!.editor!.changeDraft({ title: " Native draft ", date: "2099-11-05", time: "09:15", notes: " detail " } as never)).toBe(true); });
     await act(async () => { expect(await mocks.workspace!.editor!.save()).toBe(false); });
     expect(mocks.workspace!.editor!.current()).toBe(true);
     await act(async () => { const editor = mocks.workspace!.editor!; expect(await editor.save()).toBe(true); editor.onSaved(); });
-    expect(create).toHaveBeenLastCalledWith({ title: "Native draft", type: "manual", date: "2026-11-05", time: "09:15", notes: "detail" }, expect.any(Object));
+    expect(create).toHaveBeenLastCalledWith({ title: "Native draft", type: "manual", date: "2099-11-05", time: "09:15", notes: "detail" }, expect.any(Object));
     expect(mocks.workspace!.editor).toBeUndefined();
   });
 
@@ -619,8 +680,8 @@ describe("TodoListPage row actions", () => {
     mocks.nativeFailed = true;
     view.rerender(<TodoListPage />);
     expect(await screen.findByPlaceholderText("What do you want to do?")).toHaveValue(draft.title);
-    expect(screen.getByLabelText("Date")).toHaveValue(draft.date);
-    expect(screen.getByLabelText("Time")).toHaveValue(draft.time);
+    expect(screen.getByLabelText("Due date")).toHaveValue(draft.date);
+    expect(screen.getByLabelText("Due time")).toHaveValue(draft.time);
     expect(screen.getByLabelText("Notes")).toHaveValue(draft.notes);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(editor.current()).toBe(false);
@@ -813,7 +874,7 @@ describe("TodoListPage row actions", () => {
     vi.mocked(TodoListPkmService.load).mockResolvedValue({ tasks: [{ ...task, status: "done" }] });
     view.unmount();
     render(<TodoListPage />);
-    await screen.findByText("Completed");
+    await screen.findByText("Done");
     expect(screen.queryByText("Review shared files 📁")).not.toBeInTheDocument();
   });
 
@@ -840,7 +901,7 @@ describe("TodoListPage row actions", () => {
     vi.mocked(TodoListPkmService.load).mockResolvedValue({ tasks: [completed] });
     mocks.actionables = [item];
     const view = render(<TodoListPage />);
-    await screen.findByText("Completed");
+    await screen.findByText("Done");
     expect(screen.queryByText("Review refresh")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Review 2 information requests" })).toHaveAttribute("href", "/one/kyc");
     mocks.actionables = [{ ...item, todo: { ...item.todo!, key: "task:refresh:run-2" } }];
@@ -934,7 +995,7 @@ describe("TodoListPage row actions", () => {
     view.unmount();
     render(<TodoListPage />);
 
-    await screen.findByText("Completed");
+    await screen.findByText("Done");
     expect(screen.queryByText("Review the plan")).not.toBeInTheDocument();
   });
 
@@ -948,7 +1009,7 @@ describe("TodoListPage row actions", () => {
     render(<TodoListPage />);
     fireEvent.click(await screen.findByRole("checkbox", { name: "Mark Review the plan as completed" }));
     fireEvent.click(await screen.findByRole("checkbox", { name: "Mark Parallel task as completed" }));
-    fireEvent.click(screen.getByRole("button", { name: /^Completed/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Done/ }));
 
     expect(screen.getByRole("button", { name: "Delete Review the plan" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Delete Parallel task" })).toBeDisabled();

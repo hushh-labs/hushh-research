@@ -53,7 +53,7 @@ describe("Scheduled tasks placement", () => {
     publishValidatedAuthSessionPrincipal({ firebaseUid: schedule.owner, ownerId: schedule.owner, accountGeneration: 0 });
     schedule.hosting.mockReset();
     schedule.status.mockReset();
-    schedule.status.mockResolvedValue({ available: true, tasks: [] });
+    schedule.status.mockResolvedValue({ available: true, templates: [], tasks: [] });
   });
   it("hides production Goals and scheduling without reading hosting or admitting a pod", () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");

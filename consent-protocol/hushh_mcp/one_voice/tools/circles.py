@@ -1679,10 +1679,9 @@ async def add_circle_members(ctx: ToolContext, args: AddCircleMembersInput) -> T
 
     Every person is judged by the same shared decision the single-person tool
     uses, so the two tools cannot disagree about who is addable or why. Only the
-    people who pass that check are sent to the service, which matters because the
-    service refuses the whole batch -- naming nobody -- if even one id is not an
-    active connection. Filtering first is what makes a per-person answer possible
-    at all.
+    people who pass that check are sent to the service, which filters out
+    ineligible ids in mixed batches and rejects only when nobody can be added.
+    Filtering first is what makes a per-person answer possible at all.
 
     Partial success is reported honestly in both directions: someone skipped is
     never counted as added, and when the write fails nobody is reported as added.

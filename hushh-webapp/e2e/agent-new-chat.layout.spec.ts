@@ -647,8 +647,8 @@ test("market gainers open Market stock details without leaving One chat", async 
 
 const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
 
-async function openNativeChat(page: Page, respond: (message: string) => string | Promise<string>) {
-  await page.setViewportSize({ width: 375, height: 844 });
+async function openNativeChat(page: Page, respond: (message: string) => string | Promise<string>, width = 375) {
+  await page.setViewportSize({ width, height: 844 });
   const writes: string[] = [];
   const titles: unknown[] = [];
   const turns: string[] = [];
@@ -962,4 +962,128 @@ for (const scenario of ["open", "wrong-thread", "draft", "preserve-input", "rena
     }
     expect(writes).toEqual([]);
   });
+}
+
+async function measureRenameToast(page: Page, message: string, actionable: boolean) {
+  const toast = page.locator("[data-sonner-toast]").filter({ hasText: message });
+  await expect(toast).toBeInViewport({ ratio: 1 });
+  const [geometry, prompt, answer, composer] = await Promise.all([
+    toast.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      const action = node.querySelector("[data-action]");
+      const button = action?.getBoundingClientRect();
+      const controls = document.querySelectorAll('.agent-chat-header button, .agent-chat-header [role="button"]');
+      const overlap = Array.from(controls).some(control => {
+        const box = control.getBoundingClientRect();
+        return box.width > 0 && box.height > 0 && box.top < rect.bottom && box.bottom > rect.top &&
+          box.left < rect.right && box.right > rect.left;
+      });
+      const title = node.querySelector("[data-title]")!;
+      return {
+        bottom: rect.bottom, height: rect.height, overlap,
+        clipped: title.scrollWidth > title.clientWidth + 1 || title.scrollHeight > title.clientHeight + 1,
+        button: button && {
+          width: button.width, height: button.height,
+          hittable: [-21, 21].every(deltaX => [-21, 21].every(deltaY => action?.contains(
+            document.elementFromPoint(button.left + button.width / 2 + deltaX, button.top + button.height / 2 + deltaY),
+          ))),
+          inset: Math.min(button.top - rect.top, rect.bottom - button.bottom,
+            button.left - rect.left, rect.right - button.right),
+          textGap: button.left - title.getBoundingClientRect().right,
+        },
+      };
+    }),
+    page.getByText("Rename Travel plans to Trip budget", { exact: true }).boundingBox(),
+    page.getByText("Renamed your chat to Trip budget.", { exact: true }).boundingBox(),
+    page.getByRole("textbox", { name: "Message One" }).boundingBox(),
+  ]);
+  expect(geometry.clipped).toBe(false);
+  expect(geometry.overlap).toBe(false);
+  if (actionable) {
+    expect(geometry.button!.width).toBeGreaterThanOrEqual(44);
+    expect(geometry.button!.height).toBeGreaterThanOrEqual(44);
+    expect(geometry.button!.hittable).toBe(true);
+    expect(geometry.button!.inset).toBeGreaterThanOrEqual(0);
+    expect(geometry.button!.textGap).toBeGreaterThanOrEqual(0);
+  }
+  const toastGap = prompt!.y - geometry.bottom;
+  const composerGap = composer!.y - (answer!.y + answer!.height);
+  expect(toastGap).toBeGreaterThan(0);
+  expect(composerGap).toBeGreaterThan(0);
+  return { ...geometry, toastGap, composerGap };
+}
+
+for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const) {
+  for (const stale of [false, true]) {
+    test(`chat rename Undo at ${width}px ${theme} · ${stale ? "stale receipt" : "verified restore"}`, async ({ page }, testInfo) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.route("**/*", route => route.abort());
+      const target = "trip-2026";
+      const revision = "290706c1-eaec-48d5-909a-ec99a211851a";
+      const title = "Trip budget";
+      const previous = "Travel plans";
+      const row = { id: target, title, is_main_chat: false, status: "active", message_count: 2, updated_at: new Date().toISOString() };
+      const { turns, writes } = await openNativeChat(page, () =>
+        frame("message", { author: "one", content: { parts: [{ text: "Renamed your chat to Trip budget." }] } }) +
+        frame("client_directive", { id: "chat-rename", kind: "action", payload: {
+          actionId: "chat.rename_conversation", type: "chat.renamed", conversationId: target,
+          title, undoable: true, titleRevision: revision,
+        } }) + frame("done", {}), width);
+      await page.evaluate(dark => document.documentElement.classList.toggle("dark", dark), theme === "dark");
+
+      const patches: { path: string; body: unknown }[] = [];
+      const history = "/api/one/agent-chat/conversations/";
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => { release = resolve; });
+      let verifying = false;
+      let restored = false;
+      let readBack = false;
+      await page.route("**/api/one/agent-chat/conversations/**", async route => {
+        const request = route.request();
+        const path = new URL(request.url()).pathname;
+        if (request.method() === "PATCH") {
+          patches.push({ path, body: request.postDataJSON() });
+          if (stale) return route.fulfill({ status: 409, json: { detail: "Rename receipt expired" } });
+          restored = true;
+          return route.fulfill({ json: { ...row, title: previous, title_revision: null, undoable: false } });
+        }
+        if (request.method() !== "GET" || !turns.length) return route.fallback();
+        verifying = true;
+        await gate;
+        if (restored) readBack = true;
+        return route.fulfill({ json: { conversations: [
+          { ...row, id: turns[0], is_main_chat: true, title: "One" },
+          { ...row, id: "different-trip" },
+          { ...row, title_revision: restored ? null : revision, title: restored ? previous : title },
+        ] } });
+      });
+      await page.getByRole("textbox", { name: "Message One" }).fill("Rename Travel plans to Trip budget");
+      await page.getByRole("button", { name: "Send message", exact: true }).click();
+      const undo = page.getByRole("button", { name: "Undo", exact: true });
+      await expect.poll(() => verifying).toBe(true);
+      await expect(undo).toHaveCount(0);
+      expect(patches).toEqual([]);
+      release();
+      await expect(undo).toBeInViewport({ ratio: 1 });
+      await expect(page.locator("body")).not.toContainText(revision);
+      await undo.click({ trial: true });
+      const before = await measureRenameToast(page, "Agent chat renamed.", true);
+      if (!stale) await page.screenshot({ path: testInfo.outputPath("undo.png"), animations: "disabled" });
+      await undo.click();
+      const result = stale ? "Couldn’t verify Undo. Check the name in Chat History." : "Chat name restored.";
+      await expect(page.getByText(result, { exact: true })).toBeVisible();
+      await expect(undo).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath(stale ? "conflict.png" : "restored.png"), animations: "disabled" });
+      const after = await measureRenameToast(page, result, false);
+      fs.writeFileSync(testInfo.outputPath("rename-geometry.json"), JSON.stringify({ width, theme, stale, before, after }));
+      if (stale) await expect(page.getByText("Chat name restored.")).toHaveCount(0);
+      else {
+        expect(readBack).toBe(true);
+        await page.getByRole("button", { name: "Open chat history", exact: true }).click();
+        await expect(page.getByRole("button", { name: /^Travel plans\b/ })).toBeVisible();
+      }
+      expect(patches).toEqual([{ path: history + target, body: { undo_title_revision: revision } }]);
+      expect(writes).toEqual([]);
+    });
+  }
 }

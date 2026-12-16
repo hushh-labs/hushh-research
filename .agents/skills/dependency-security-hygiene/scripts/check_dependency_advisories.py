@@ -5,16 +5,21 @@ from __future__ import annotations
 
 import argparse
 import json
+import operator
 import os
 import re
 import subprocess
+import tomllib
+from functools import cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_REPO = "hushh-labs/hushh-research"
 UAT_SIGNING_LOCKFILES = frozenset(
     {
+        "hushh-webapp/package.json",
         "hushh-webapp/package-lock.json",
         "hushh-webapp/ios/App/CapApp-SPM/Package.swift",
     }
@@ -41,68 +46,161 @@ def _run_capture(argv: list[str], *, timeout: int = 8) -> tuple[int, str, str]:
 
 
 def parse_semver(raw: str | None) -> tuple[int, int, int] | None:
-    if not raw:
-        return None
-    cleaned = raw.strip().lstrip("vV")
-    match = re.match(r"^(\d+)\.(\d+)(?:\.(\d+))?", cleaned)
+    match = re.fullmatch(r"[vV]?([0-9]+)\.([0-9]+)(?:\.([0-9]+))?", raw or "")
     if not match:
         return None
-    return int(match.group(1)), int(match.group(2)), int(match.group(3) or 0)
+    return int(match[1]), int(match[2]), int(match[3] or 0)
 
 
-def classify_version_update(current_raw: str | None, patched_raw: str | None) -> str:
-    patched = parse_semver(patched_raw)
-    if patched is None:
-        return "breaking_project_79_issue"
-    current = parse_semver(current_raw)
-    if current is None:
-        return "non_breaking_companion_pr"
-    if current >= patched:
-        return "already_patched_on_target"
-    if patched[0] > current[0]:
-        return "breaking_project_79_issue"
-    return "non_breaking_companion_pr"
+def _python_name(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def extract_manifest_version(manifest_path: str, content: str, package_name: str) -> str | None:
-    escaped = re.escape(package_name)
-    if manifest_path.endswith("go.mod"):
-        match = re.search(rf"(?m)^\s*(?:require\s+)?{escaped}\s+v?([0-9]+\.[0-9]+\.[0-9]+[^\s]*)", content)
-        return match.group(1) if match else None
-    if manifest_path.endswith("package.json"):
-        try:
-            data = json.loads(content)
-        except json.JSONDecodeError:
-            return None
-        for section in ("dependencies", "devDependencies", "optionalDependencies"):
-             bucket = data.get(section)
-             if isinstance(bucket, dict) and package_name in bucket:
-                 val = str(bucket[package_name]).lstrip("^~>=< ")
-                 return val or None
-        return None
-    if manifest_path.endswith("uv.lock"):
-        pattern = rf'name\s*=\s*"{escaped}"\s+version\s*=\s*"([^"]+)"'
-        match = re.search(pattern, content)
-        return match.group(1) if match else None
-    if manifest_path.endswith(("requirements.txt", "pyproject.toml")):
-        match = re.search(rf"(?i){escaped}\s*(?:==|>=|~=)\s*([0-9]+\.[0-9]+(?:\.[0-9]+)?)", content)
-        return match.group(1) if match else None
-    return None
+def _manifest_index(path: str, content: str) -> dict[str, set[str]]:
+    """Index installed copies once. Never turn a dependency range into a pin."""
+    versions: dict[str, set[str]] = {}
+
+    def add(name, version):
+        if not isinstance(name, str) or not name or not isinstance(version, str) or not version:
+            raise ValueError("invalid dependency record")
+        versions.setdefault(name, set()).add(version)
+
+    filename = Path(path).name
+    if filename == "package-lock.json":
+        data = json.loads(content)
+        if "packages" in data:
+            for location, entry in data["packages"].items():
+                if not location.startswith("node_modules/") and "/node_modules/" not in location:
+                    continue
+                if entry.get("link"):
+                    continue
+                name = location.rsplit("node_modules/", 1)[1]
+                add(entry.get("name", name), entry["version"])
+        elif data["lockfileVersion"] == 1:
+            pending = [data["dependencies"]]
+            while pending:
+                for name, entry in pending.pop().items():
+                    add(name, entry["version"])
+                    if "dependencies" in entry:
+                        pending.append(entry["dependencies"])
+        else:
+            raise ValueError("invalid npm lock")
+    elif filename == "uv.lock":
+        packages = tomllib.loads(content)["package"]
+        if not isinstance(packages, list):
+            raise ValueError("invalid uv lock")
+        for item in packages:
+            add(_python_name(item["name"]), item["version"])
+    elif filename.startswith("requirements") and filename.endswith((".txt", ".lock")):
+        for line in content.splitlines():
+            pin = re.fullmatch(r"\s*([A-Za-z0-9_.-]+)(?:\[[^]]+\])?\s*==\s*([^\s;#]+)\s*(?:[;#].*)?", line)
+            if pin:
+                add(_python_name(pin[1]), pin[2])
+    elif filename == "go.mod":
+        for name, version in re.findall(r"(?m)^[ \t]*(?:require[ \t]+)?(\S+)[ \t]+v(\d+\.\d+\.\d+\S*)", content):
+            add(name, version)
+    return versions
 
 
-def resolve_branch_package_version(base_sha: str, manifest_path: str, package_name: str) -> str | None:
-    candidates = [manifest_path]
-    if manifest_path.endswith("pyproject.toml"):
-        parent = str(Path(manifest_path).parent)
-        lock = "uv.lock" if parent == "." else f"{parent}/uv.lock"
-        candidates.insert(0, lock)
-    for path in candidates:
+def _version_lookup(base_sha: str):
+    @cache
+    def read(path: str):
         code, stdout, _ = _run_capture(["git", "show", f"{base_sha}:{path}"], timeout=5)
-        if code == 0 and stdout:
-            found = extract_manifest_version(path, stdout, package_name)
-            if found:
-                return found
-    return None
+        if code or not stdout:
+            raise ValueError("manifest unavailable at selected commit")
+        return _manifest_index(path, stdout)
+
+    def lookup(manifest: str, package: str):
+        path = Path(manifest)
+        if path.name == "package.json":
+            path = path.with_name("package-lock.json")
+        elif path.name == "pyproject.toml":
+            path = path.with_name("uv.lock")
+        if path.name == "uv.lock" or path.name.startswith("requirements"):
+            package = _python_name(package)
+        if path.name not in {"package-lock.json", "uv.lock", "go.mod"} and not path.name.startswith("requirements"):
+            return ()
+        return tuple(sorted(read(str(path)).get(package, ())))
+
+    return lookup
+
+
+def _affected(version, patched, vulnerable_range):
+    """GitHub numeric comparisons are conjunctive. Unknown syntax needs review."""
+    if not vulnerable_range:
+        return version < patched if version[0] <= patched[0] else None
+    comparisons = {"<": operator.lt, "<=": operator.le, ">": operator.gt,
+                   ">=": operator.ge, "=": operator.eq, "==": operator.eq}
+    matches = []
+    for clause in vulnerable_range.split(","):
+        match = re.fullmatch(r"\s*(<=|>=|==|=|<|>)\s*(\S+)\s*", clause)
+        if not match or (bound := parse_semver(match[2])) is None:
+            return None
+        matches.append(comparisons[match[1]](version, bound))
+    return all(matches)
+
+
+def _triage(versions, fixes):
+    # A missing fix cannot be hidden by another advisory with a published fix.
+    if None in fixes:
+        return None, None, "no published fix"
+    parsed = {v: parse_semver(v) for v in versions}
+    targets = {v: parse_semver(v) for v in fixes}
+    if None in targets.values():
+        return None, None, "unsupported patch version"
+    target = max(targets, key=targets.get)
+    if not parsed or None in parsed.values():
+        return None, target, "unresolved target version"
+    if len({v[0] for v in targets.values()}) > 1:
+        return None, None, "multiple patch majors"
+    return parsed, target, None
+
+
+def _classify(versions, advisories):
+    parsed, target, reason = _triage(versions, {fix for fix, _ in advisories})
+    current = versions[0] if len(versions) == 1 else None
+    if reason:
+        return "breaking_project_79_issue", current, target, reason
+    target_version = parse_semver(target)
+    affected = set()
+    for fix, constraint in advisories:
+        patched = parse_semver(fix)
+        for raw, version in parsed.items():
+            vulnerable = _affected(version, patched, constraint)
+            if vulnerable is None:
+                return "breaking_project_79_issue", current, target, "ambiguous affected range"
+            if vulnerable:
+                affected.add(raw)
+        if _affected(target_version, patched, constraint) is not False:
+            return "breaking_project_79_issue", current, target, "no verified common fix"
+    if not affected:
+        # Keep the scalar useful when an unrelated major is installed alongside the fix.
+        same_major = [raw for raw, v in parsed.items() if v[0] == target_version[0]]
+        if len(same_major) == 1:
+            current = same_major[0]
+        return "already_patched_on_target", current, target, None
+    if len(affected) != 1:
+        return "breaking_project_79_issue", None, target, "multiple affected versions"
+    current = affected.pop()
+    if parsed[current][0] != target_version[0] or parsed[current] >= target_version:
+        return "breaking_project_79_issue", current, target, "major or non-forward change"
+    return "non_breaking_companion_pr", current, target, None
+
+
+def _required_text(value):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("missing field")
+    return value.strip()
+
+
+def _claims(pr, package, patch):
+    # A branch called security/* or a substring such as tar in tar-stream is not a claim.
+    return re.search(
+        rf"(?<![\w./@-]){re.escape(package)}"
+        rf"(?:@|\s+(?:from\s+v?[0-9.]+\s+)?(?:to\s+)?)"
+        rf"v?{re.escape(patch)}(?![\w./@+-])",
+        pr["title"], re.I,
+    ) is not None
 
 
 def evaluate_alerts(
@@ -112,154 +210,110 @@ def evaluate_alerts(
     version_lookup: Any,
     open_security_prs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    grouped: dict[tuple[str, str, str], dict[str, Any]] = {}
+    grouped = {}
+    seen_numbers = set()
     for alert in raw_alerts:
-        dep = alert.get("dependency") or {}
-        pkg = (dep.get("package") or {}).get("name") or ""
-        ecosystem = (dep.get("package") or {}).get("ecosystem") or "unknown"
-        manifest = dep.get("manifest_path") or ""
-        if not pkg or not manifest:
-            continue
-        vuln = alert.get("security_vulnerability") or {}
-        patched = ((vuln.get("first_patched_version") or {}).get("identifier") or "").strip() or None
-        severity = ((alert.get("security_advisory") or {}).get("severity") or "unknown").lower()
-        key = (ecosystem, manifest, pkg)
-        entry = grouped.setdefault(
-            key,
-            {
-                "ecosystem": ecosystem,
-                "manifest_path": manifest,
-                "package": pkg,
-                "alert_numbers": [],
-                "severities": set(),
-                "first_patched_version": patched,
-            },
-        )
-        if isinstance(alert.get("number"), int):
-            entry["alert_numbers"].append(alert["number"])
-        entry["severities"].add(severity)
-        prev = entry["first_patched_version"]
-        if patched and (not prev or (parse_semver(patched) or (0, 0, 0)) > (parse_semver(prev) or (0, 0, 0))):
-            entry["first_patched_version"] = patched
+        dep = alert["dependency"]
+        pkg = _required_text(dep["package"]["name"])
+        ecosystem = _required_text(dep["package"]["ecosystem"])
+        manifest = _required_text(dep["manifest_path"])
+        if Path(manifest).is_absolute() or ".." in Path(manifest).parts:
+            raise ValueError("invalid manifest")
+        vuln = alert["security_vulnerability"]
+        patch = vuln["first_patched_version"]
+        patched = _required_text(patch["identifier"]) if patch is not None else None
+        constraint = vuln.get("vulnerable_version_range")
+        if constraint is not None:
+            constraint = _required_text(constraint)
+        severity = _required_text(alert["security_advisory"]["severity"]).lower()
+        if type(alert["number"]) is not int or alert["number"] <= 0:
+            raise ValueError("invalid alert number")
+        if alert["number"] in seen_numbers:
+            raise ValueError("inconsistent alert pagination")
+        seen_numbers.add(alert["number"])
+        item = grouped.setdefault((ecosystem, manifest, pkg), {})
+        item[alert["number"]] = (patched, constraint, severity)
 
-    prs = open_security_prs or []
-    non_breaking: list[dict[str, Any]] = []
-    breaking: list[dict[str, Any]] = []
-    already_patched: list[dict[str, Any]] = []
-    claimed: list[dict[str, Any]] = []
-
-    for (_, manifest, pkg), item in sorted(grouped.items()):
-        current_version = version_lookup(manifest, pkg)
-        decision = classify_version_update(current_version, item["first_patched_version"])
+    report = {
+        "status": "clean",
+        "base_ref": base_ref,
+        "open_default_branch_alerts": len(raw_alerts),
+        "non_breaking_companion_pr": [],
+        "breaking_project_79_issue": [],
+        "claimed_by_open_pr": [],
+        "already_patched_on_target": [],
+    }
+    for (ecosystem, manifest, pkg), alerts in sorted(grouped.items()):
+        resolved = version_lookup(manifest, pkg)
+        versions = [resolved] if isinstance(resolved, str) else sorted(set(resolved or ()))
+        fixes = [(patch, constraint) for patch, constraint, _ in alerts.values()]
+        decision, current, patch, reason = _classify(versions, fixes)
         record = {
-            "ecosystem": item["ecosystem"],
+            "ecosystem": ecosystem,
             "manifest_path": manifest,
             "package": pkg,
-            "current_version_on_target": current_version,
-            "first_patched_version": item["first_patched_version"],
-            "alert_numbers": sorted(item["alert_numbers"]),
-            "severities": sorted(item["severities"]),
+            "current_version_on_target": current,
+            "resolved_versions": versions,
+            "first_patched_version": patch,
+            "first_patched_versions": sorted({v for v, _ in fixes}, key=lambda v: v or ""),
+            "alert_numbers": sorted(alerts),
+            "severities": sorted({severity for _, _, severity in alerts.values()}),
             "uat_signing_input_caution": base_ref == "uat" and (
                 manifest in UAT_SIGNING_LOCKFILES or manifest.endswith("Package.resolved")
             ),
         }
-        if decision == "already_patched_on_target":
-            already_patched.append(record)
-            continue
-        matching_pr = next(
-            (
-                pr
-                for pr in prs
-                if pkg.lower() in str(pr.get("title", "")).lower()
-                or "security" in str(pr.get("headRefName", "")).lower()
-            ),
-            None,
-        )
-        if matching_pr and decision == "non_breaking_companion_pr":
-            record["claimed_by_pr"] = matching_pr.get("url") or matching_pr.get("number")
-            claimed.append(record)
-        elif decision == "non_breaking_companion_pr":
-            non_breaking.append(record)
-        else:
-            breaking.append(record)
+        if reason:
+            record["reason"] = reason
+        if decision == "non_breaking_companion_pr":
+            match = next((p for p in open_security_prs or [] if _claims(p, pkg, patch)), None)
+            if match:
+                decision = "claimed_by_open_pr"
+                record["claimed_by_pr"] = match.get("url") or match["number"]
+        report[decision].append(record)
+    if report["non_breaking_companion_pr"] or report["breaking_project_79_issue"]:
+        report["status"] = "action_recommended"
+    return report
 
-    return {
-        "status": "action_recommended" if (non_breaking or breaking) else "clean",
-        "base_ref": base_ref,
-        "open_default_branch_alerts": len(raw_alerts),
-        "non_breaking_companion_pr": non_breaking,
-        "breaking_project_79_issue": breaking,
-        "claimed_by_open_pr": claimed,
-        "already_patched_on_target": already_patched,
-    }
+
+def _pages(repo: str, endpoint: str):
+    code, stdout, _ = _run_capture(
+        ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/{endpoint}&per_page=100"], timeout=30
+    )
+    if code:
+        raise ValueError("GitHub query failed")
+    pages = json.loads(stdout)
+    if not isinstance(pages, list) or not pages or not all(isinstance(page, list) for page in pages):
+        raise ValueError("invalid GitHub pages")
+    return [row for page in pages for row in page]
 
 
 def run_check(*, repo: str, base_ref: str, base_sha: str | None = None) -> dict[str, Any]:
     clean_ref = base_ref.removeprefix("refs/heads/").removeprefix("origin/")
-    resolved_sha = base_sha
-    if not resolved_sha:
-        code, out, _ = _run_capture(["git", "rev-parse", "--verify", f"origin/{clean_ref}^{{commit}}"])
-        if code != 0:
-            code, out, _ = _run_capture(["git", "rev-parse", "--verify", f"{clean_ref}^{{commit}}"])
-        resolved_sha = out.strip() if code == 0 else "HEAD"
-
-    code, stdout, stderr = _run_capture(
-        ["gh", "api", f"repos/{repo}/dependabot/alerts?state=open&per_page=100"], timeout=8
-    )
-    if code != 0:
+    try:
+        if base_sha and not re.fullmatch("[a-f0-9]{40}", base_sha):
+            raise ValueError("expected full SHA")
+        ref = base_sha or f"origin/{clean_ref}"
+        code, out, _ = _run_capture(["git", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}"])
+        sha = out.strip()
+        if code or not re.fullmatch("[a-f0-9]{40}", sha) or (base_sha and sha != base_sha):
+            raise ValueError("unresolved target")
+        alerts = _pages(repo, "dependabot/alerts?state=open")
+        prs = _pages(repo, f"pulls?state=open&base={quote(clean_ref, safe='')}") if alerts else []
+        for pr in prs:
+            _required_text(pr["title"])
+            if type(pr["number"]) is not int or pr["number"] <= 0:
+                raise ValueError("invalid PR number")
+            pr["url"] = _required_text(pr["html_url"])
+        report = evaluate_alerts(alerts, base_ref=clean_ref, version_lookup=_version_lookup(sha), open_security_prs=prs)
+        return {**report, "base_sha": sha}
+    except (ValueError, TypeError, KeyError, AttributeError):
         return {
             "status": "unavailable",
             "base_ref": clean_ref,
-            "reason": (stderr or "dependabot alert query unavailable").strip()[:240],
+            "reason": "Target commit, advisory pages, PR inventory or dependency manifest unavailable or malformed.",
             "non_breaking_companion_pr": [],
             "breaking_project_79_issue": [],
         }
-    try:
-        alerts = json.loads(stdout)
-    except json.JSONDecodeError:
-        alerts = []
-    if not isinstance(alerts, list) or not alerts:
-        return {
-            "status": "clean",
-            "base_ref": clean_ref,
-            "open_default_branch_alerts": 0,
-            "non_breaking_companion_pr": [],
-            "breaking_project_79_issue": [],
-            "claimed_by_open_pr": [],
-            "already_patched_on_target": [],
-        }
-
-    prs: list[dict[str, Any]] = []
-    pr_code, pr_out, _ = _run_capture(
-        [
-            "gh",
-            "pr",
-            "list",
-            "--repo",
-            repo,
-            "--state",
-            "open",
-            "--base",
-            clean_ref,
-            "--json",
-            "number,title,url,headRefName",
-        ],
-        timeout=8,
-    )
-    if pr_code == 0 and pr_out:
-        try:
-            parsed_prs = json.loads(pr_out)
-            if isinstance(parsed_prs, list):
-                prs = parsed_prs
-        except json.JSONDecodeError:
-            prs = []
-
-    return evaluate_alerts(
-        alerts,
-        base_ref=clean_ref,
-        version_lookup=lambda manifest, pkg: resolve_branch_package_version(resolved_sha, manifest, pkg),
-        open_security_prs=prs,
-    )
 
 
 def _format_text(report: dict[str, Any]) -> str:
@@ -267,7 +321,7 @@ def _format_text(report: dict[str, Any]) -> str:
         f"Dependency security hygiene ({report.get('base_ref', 'unknown')}): {report.get('status')}",
     ]
     if report.get("status") == "unavailable":
-        lines.append(f"- Advisory check skipped (offline or unauthenticated): {report.get('reason')}")
+        lines.append(f"- Advisory check unavailable: {report.get('reason')}")
         return "\n".join(lines)
     for item in report.get("non_breaking_companion_pr", []):
         caution = " [UAT signing-input caution: land Main first]" if item.get("uat_signing_input_caution") else ""
@@ -278,7 +332,7 @@ def _format_text(report: dict[str, Any]) -> str:
         )
     for item in report.get("breaking_project_79_issue", []):
         lines.append(
-            f"- BREAKING UPGRADE (track on Project 79, do not auto-apply): {item['package']} "
+            f"- MANUAL REVIEW (Project 79, do not auto-apply): {item['package']} "
             f"({item['manifest_path']}) {item.get('current_version_on_target') or 'unpinned'} -> "
             f"{item.get('first_patched_version') or 'no-patch'}"
         )
@@ -300,7 +354,7 @@ def main() -> int:
 
     report = run_check(repo=args.repo, base_ref=args.base_ref, base_sha=args.base_sha or None)
     if args.json:
-        print(json.dumps(report, indent=2))
+        print(json.dumps(report, separators=(",", ":")))
     else:
         print(_format_text(report))
     return 0

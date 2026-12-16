@@ -82,9 +82,7 @@ if [[ "${release_phase}" == prepare || "${release_phase}" == stage ]]; then
   exit 0
 fi
 
-# An existing service needs a known rollback revision before deploying an
-# unserved candidate. Cloud Run does not accept --no-traffic on first creation;
-# that first revision is private and the scheduler still points at the API.
+# An existing service and a known rollback revision are required for every release.
 service_exists="$(gcloud run services list \
   --project="${PROJECT_ID}" --region="${REGION}" --format=json \
   | SERVICE_NAME="${SERVICE}" python3 -c 'import json,os,sys; rows=json.load(sys.stdin); assert isinstance(rows,list); print("true" if any((row.get("metadata") or {}).get("name")==os.environ["SERVICE_NAME"] for row in rows) else "false")')"
@@ -119,22 +117,18 @@ if [[ "${service_exists}" == true ]]; then
       previous_revision="${serving_state#serving:}"
       traffic_flags=(--no-traffic "${traffic_flags[@]}")
       ;;
-    empty)
-      # A failed first creation leaves an IAM-private service but no serving
-      # revision. The next verified candidate is still a first real release.
-      ;;
     *)
       echo "Existing Drive worker has no unambiguous serving revision; refusing release" >&2
       exit 1
       ;;
   esac
+else
+  echo "Drive worker is absent; refusing implicit provisioning" >&2
+  exit 1
 fi
-prior_worker_url=""
-if [[ "${service_exists}" == true ]]; then
-  prior_worker_url="$(gcloud run services describe "${SERVICE}" \
-    --project="${PROJECT_ID}" --region="${REGION}" \
-    --format='value(status.url)')"
-fi
+prior_worker_url="$(gcloud run services describe "${SERVICE}" \
+  --project="${PROJECT_ID}" --region="${REGION}" \
+  --format='value(status.url)')"
 scheduler_snapshot="$(mktemp)"
 capture_args=(capture --snapshot "${scheduler_snapshot}")
 if [[ -n "${prior_worker_url}" ]]; then
@@ -158,7 +152,6 @@ if [[ "${release_phase}" == prepare-activation || "${release_phase}" == activate
 fi
 promoted=false
 retargeted=false
-invoker_granted=false
 worker_url=""
 rollback() {
   local status="$?"
@@ -181,14 +174,6 @@ rollback() {
         --role=roles/run.invoker --quiet >/dev/null 2>&1 || restore_failed=1
     fi
   fi
-  if [[ "${restore_failed}" == 0 && -z "${previous_revision}" && "${invoker_granted}" == true ]]; then
-    # A first release has no prior worker that needs this invocation grant.
-    # Remove it even when the scheduler snapshot restored successfully.
-    gcloud run services remove-iam-policy-binding "${SERVICE}" \
-      --project="${PROJECT_ID}" --region="${REGION}" \
-      --member="serviceAccount:${SCHEDULER_ID}" \
-      --role=roles/run.invoker --quiet >/dev/null 2>&1 || restore_failed=1
-  fi
   if [[ "${promoted}" == true && -n "${previous_revision}" ]]; then
     GCP_PROJECT_ID="${PROJECT_ID}" bash scripts/ci/cloudrun-rollback.sh "${SERVICE}" "${REGION}" "${previous_revision}" >&2 || restore_failed=1
     actual_revision="$(gcloud run services describe "${SERVICE}" \
@@ -198,10 +183,6 @@ rollback() {
       echo "Drive worker traffic restoration could not be verified" >&2
       restore_failed=1
     fi
-  elif [[ "${promoted}" == true ]]; then
-    # A first-ever service has no prior serving revision to restore. It remains
-    # IAM-private and unreachable by the scheduler after target restoration.
-    echo "First Drive worker release has no previous revision; leave the idle private candidate for investigation" >&2
   fi
   if [[ "${restore_failed}" != 0 ]]; then
     echo "CRITICAL: Drive worker rollback is incomplete; investigate scheduler and traffic before enabling connectors" >&2
@@ -306,7 +287,6 @@ fi
 gcloud run services add-iam-policy-binding "${SERVICE}" \
   --project="${PROJECT_ID}" --region="${REGION}" \
   --member="serviceAccount:${SCHEDULER_ID}" --role=roles/run.invoker --quiet >/dev/null
-invoker_granted=true
 promoted=true
 gcloud run services update-traffic "${SERVICE}" \
   --project="${PROJECT_ID}" --region="${REGION}" \

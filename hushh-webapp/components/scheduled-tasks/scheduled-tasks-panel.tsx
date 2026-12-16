@@ -20,6 +20,7 @@ import {
   ONE_TASK_TEMPLATE,
   PodScheduledTasksClient,
   PodScheduleError,
+  scheduledRunBlockMessage,
   SCHEDULE_WEEKDAYS,
   formatLocalScheduleDateTime,
   type ScheduleControl,
@@ -154,11 +155,11 @@ export function useScheduledTasksModel(
       })
       .catch((error: unknown) => {
         if (current()) {
-          setMessage(
-            error instanceof Error && error.message === "PRIVATE_AGENT_UNLOCK_REQUIRED"
-              ? "Unlock your private agent to view scheduled runs."
-              : "Scheduled runs couldn’t load. Refresh to try again.",
-          );
+          setMessage(error instanceof Error && error.message === "PRIVATE_AGENT_UNLOCK_REQUIRED"
+            ? "Unlock your private agent to view scheduled work."
+            : error instanceof PodScheduleError
+              ? scheduledRunBlockMessage(error.code) ?? "Scheduled work could not load. Try again."
+              : "Scheduled work could not load. Try again.");
         }
       })
       .finally(() => {
@@ -386,11 +387,11 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
   const [creating, setCreating] = useState(false);
   if (!areScheduledTasksAvailable()) return null;
   const { open, changeOpen, close, client, status, message, checking, busy, placementMessage, refresh } = model;
-  const title = inTasks ? "Scheduled runs" : "Scheduled tasks";
+  const title = inTasks ? "Scheduled work" : "Scheduled tasks";
   const ordered = [...(status?.tasks ?? [])].sort((a, b) => a.next_run_at - b.next_run_at);
   const tasks = preferredScheduledTasks(ordered, selectedId);
   const canScheduleFile = inline && status?.available && status.templates.includes(FILE_ORGANIZATION_TEMPLATE);
-  const canScheduleAgent = inline && areScheduledTasksAvailable() &&
+  const canScheduleAgent = areScheduledTasksAvailable() &&
     status?.available && status.templates.includes(ONE_TASK_TEMPLATE);
 
   const actions = (
@@ -412,14 +413,14 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
       </Button>
       <Button variant={inline ? "plain" : "outline"} size={inline ? "compact" : "default"} asChild>
         <Link
-          href={placementMessage ? ROUTES.PROFILE_HOSTING : ROUTES.ONE_FILES}
+          href={placementMessage || status && !status.available ? ROUTES.PROFILE_HOSTING : ROUTES.ONE_FILES}
           onClick={close}
           aria-disabled={Boolean(busy)}
           onClickCapture={(event) => {
             if (busy) event.preventDefault();
           }}
         >
-          {placementMessage ? "Hosting" : canScheduleFile ? "Schedule in Files" : "Open Files"}
+          {placementMessage || status && !status.available ? "Hosting" : canScheduleFile ? "Schedule in Files" : "Open Files"}
         </Link>
       </Button>
     </div>
@@ -465,17 +466,17 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
       {placementMessage && <p role="status" className="text-sm text-muted-foreground">{placementMessage}</p>}
       {checking && !status && (
         <p role="status" className="text-sm text-muted-foreground">
-          Checking your agent…
+          Loading scheduled work...
         </p>
       )}
       {status && !status.available && (
         <p className="text-sm text-muted-foreground">
-          Scheduling isn’t available on this pod yet.
+          {scheduledRunBlockMessage(status.code) ?? "Scheduled work is not available yet. Check Hosting to continue."}
         </p>
       )}
       {status?.available && status.tasks.length === 0 && (
         <p className="text-sm text-muted-foreground">
-          {inTasks ? "No scheduled runs yet." : "No scheduled tasks. Choose a file in Files to schedule organization."}
+          {inTasks ? "No scheduled work yet." : "No scheduled tasks. Choose a file in Files to schedule organization."}
         </p>
       )}
       {selectedId && status && !status.tasks.some(task => task.id === selectedId) ? (
@@ -484,15 +485,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
       {inline && rows ? <SurfaceInset className="p-0">{rows}</SurfaceInset> : rows}
     </>
   );
-  if (inline) {
-    return (
-      <section aria-labelledby="scheduled-runs-heading" className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-          <SectionLabel as="h2" id="scheduled-runs-heading" compact>{title}</SectionLabel>
-          {actions}
-        </div>
-        {content}
-        {creating && canScheduleAgent && client && status && (
+  const creationDialog = (creating && canScheduleAgent && client && status && (
           <ScheduleAgentRunDialog
             client={client}
             status={status}
@@ -503,7 +496,16 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
               onOpen?.(task.id);
             }}
           />
-        )}
+        ));
+  if (inline) {
+    return (
+      <section aria-labelledby="scheduled-runs-heading" className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <SectionLabel as="h2" id="scheduled-runs-heading" compact>{title}</SectionLabel>
+          {actions}
+        </div>
+        {content}
+        {creationDialog}
       </section>
     );
   }
@@ -530,6 +532,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
         </DialogHeader>
         {content}
         {actions}
+        {creationDialog}
       </DialogContent>
     </Dialog>
   );

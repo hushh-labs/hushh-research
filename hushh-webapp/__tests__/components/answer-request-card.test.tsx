@@ -8,6 +8,110 @@ import {
 import { expect, it, vi } from "vitest";
 import { m, REQUEST, OTHER_REQUEST, FULL_COVERAGE, PARTIAL_COVERAGE, deferred } from "./fixtures/answer-request-card";
 import { AnswerRequestCard } from "@/components/consent/answer-request-card";
+
+it.each(["owner", "requester"])("shows pending and unchanged Messages refresh feedback for the %s", async role => {
+  const state = { role, requestStatus: "answered", question: "Fixture question" };
+  m.state.mockResolvedValue(state);
+  m.payment.mockResolvedValue({ requestStatus: "answered", orderStatus: "delivered", preparationStatus: "ready", amountCents: 1000 });
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Refresh question" });
+  const read = deferred<typeof state>();
+  m.state.mockReturnValueOnce(read.promise);
+  const before = m.state.mock.calls.length;
+  fireEvent.click(button);
+  expect(screen.getByRole("button", { name: "Refreshing…" })).toBeDisabled();
+  fireEvent.click(button);
+  await waitFor(() => expect(m.state.mock.calls.length).toBe(before + 1));
+  expect(screen.getByText("Fixture question")).toBeVisible();
+  await act(async () => read.resolve(state));
+  expect(await screen.findByText("Up to date.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Refresh question" })).toBeEnabled();
+  expect(m.checkout).not.toHaveBeenCalled();
+  expect(m.sweep).not.toHaveBeenCalled();
+});
+
+it("shows changed and failed Messages refresh results without discarding the readable card", async () => {
+  const state = { role: "requester", requestStatus: "answered", question: "Fixture question" };
+  m.state.mockResolvedValue(state);
+  m.payment.mockResolvedValue({ requestStatus: "answered", orderStatus: "delivered", preparationStatus: "ready", amountCents: 1000 });
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  fireEvent.click(await screen.findByRole("button", { name: "Refresh question" }));
+  await screen.findByText("Up to date.");
+  m.state.mockResolvedValue({ ...state, requestStatus: "revoked" });
+  fireEvent.click(screen.getByRole("button", { name: "Refresh question" }));
+  expect(await screen.findByText("Question updated.")).toBeVisible();
+  m.state.mockRejectedValueOnce(new Error("Network unavailable"));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh question" }));
+  expect(await screen.findByText("Couldn’t refresh. Try again.")).toBeVisible();
+  expect(screen.getByText("Fixture question")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Refresh question" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh question" }));
+  expect(await screen.findByText("Up to date.")).toBeVisible();
+});
+
+it.each(["owner", "request", "vault", "auth episode"])("retires Messages refresh feedback on a %s change", async boundary => {
+  const state = { role: "owner", requestStatus: "answered", question: "Fixture question" };
+  m.state.mockResolvedValue(state);
+  const view = render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Refresh question" });
+  const read = deferred<typeof state>();
+  m.state.mockReturnValueOnce(read.promise);
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refreshing…" })).toBeDisabled());
+  if (boundary === "owner") { m.uid = "owner-b"; m.epoch++; }
+  if (boundary === "vault") { m.vaultToken = "changed-token"; m.epoch++; }
+  if (boundary === "auth episode") m.authGeneration++;
+  view.rerender(<AnswerRequestCard requestId={boundary === "request" ? OTHER_REQUEST : REQUEST} messagesLane />);
+  await act(async () => read.resolve({ ...state, requestStatus: "revoked" }));
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Refreshing…" })).not.toBeInTheDocument());
+  expect(screen.queryByText("Question updated.")).not.toBeInTheDocument();
+  expect(screen.queryByText("Up to date.")).not.toBeInTheDocument();
+});
+
+it("keeps legacy refresh behavior when the Messages option is omitted", async () => {
+  const state = { role: "owner", requestStatus: "answered", question: "Fixture question" };
+  m.state.mockResolvedValue(state);
+  render(<AnswerRequestCard requestId={REQUEST} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Refresh question" }));
+  await waitFor(() => expect(m.state).toHaveBeenCalledTimes(2));
+  expect(screen.queryByText("Up to date.")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Refresh question" })).toBeEnabled();
+});
+
+it.each(["auth", "vault"])("retires a held Messages refresh on %s events without a parent render", async boundary => {
+  const state = { role: "owner", requestStatus: "answered", question: "Fixture question" };
+  m.state.mockResolvedValue(state);
+  const view = render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Refresh question" });
+  const read = deferred<typeof state>();
+  m.state.mockReturnValueOnce(read.promise);
+  fireEvent.click(button);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Refreshing…" })).toBeDisabled());
+  act(() => {
+    if (boundary === "auth") { m.authGeneration++; for (const listener of m.authListeners) listener(); }
+    else { m.epoch++; for (const listener of m.vaultListeners) listener(); }
+  });
+  expect(screen.getByRole("button", { name: "Refresh question" })).toBeEnabled();
+  await act(async () => read.resolve({ ...state, requestStatus: "revoked" }));
+  expect(screen.queryByText("Question updated.")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh question" }));
+  expect(await screen.findByText("Up to date.")).toBeVisible();
+  view.unmount();
+  expect(m.authListeners.size).toBe(0);
+  expect(m.vaultListeners.size).toBe(0);
+});
+
+it("does not call an owner inbox failure a successful Messages refresh", async () => {
+  const state = { role: "owner", requestStatus: "answered", question: "Fixture question" };
+  m.state.mockResolvedValue(state);
+  render(<AnswerRequestCard requestId={REQUEST} messagesLane />);
+  const button = await screen.findByRole("button", { name: "Refresh question" });
+  m.inbox.mockRejectedValueOnce(new Error("Inbox unavailable"));
+  fireEvent.click(button);
+  expect(await screen.findByText("Couldn’t refresh. Try again.")).toBeVisible();
+  expect(screen.queryByText("Up to date.")).not.toBeInTheDocument();
+  expect(screen.getByText("Fixture question")).toBeVisible();
+});
 it("explains that preparation is waiting on the requester rather than retrying owner memory", async () => {
   m.state.mockResolvedValue({ role: "owner", requestStatus: "approved", question: "Fixture question", requesterKeyReady: false, deliveryRecipientKeyId: null });
   render(<AnswerRequestCard requestId={REQUEST} />);

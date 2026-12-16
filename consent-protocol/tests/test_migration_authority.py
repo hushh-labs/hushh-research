@@ -505,13 +505,17 @@ class FakeConnection:
             self.connection.in_transaction = False
             return False
 
-    def transaction(self):
+    def transaction(self, *, readonly=False, isolation=None):
+        self.readonly = readonly
         return self._Transaction(self)
 
     def is_in_transaction(self) -> bool:
         return self.in_transaction
 
     async def fetchval(self, sql: str, *_args):
+        if "to_regclass" in sql:
+            assert self.in_transaction and self.readonly
+            return "present"
         if "pg_try_advisory_lock" in sql:
             if not self.lock_available or self.locked:
                 return False
@@ -596,9 +600,25 @@ async def test_observe_executes_no_migration_bodies(tmp_path: Path):
 
     observed = await apply_manifest_entries(conn, entries, mode=MigrationMode.OBSERVE)
     assert observed == ()
-    assert "SELECT 114" not in conn.executed_sql
-    assert "SELECT 115" not in conn.executed_sql
+    assert conn.executed_sql == []
     assert conn.rows == {}
+    assert not conn.locked
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state", [None, "unknown", "incompatible"])
+async def test_observe_refuses_uncertain_ledger_and_unlocks(tmp_path, state):
+    class UnknownLedger(FakeConnection):
+        async def fetchval(self, sql, *args):
+            if "to_regclass" in sql:
+                return state
+            return await super().fetchval(sql, *args)
+
+    conn = UnknownLedger()
+    with pytest.raises(MigrationAuthorityError, match="ledger"):
+        await apply_manifest_entries(conn, _entries(tmp_path), mode=MigrationMode.OBSERVE)
+    assert conn.executed_sql == []
+    assert not conn.locked
 
 
 @pytest.mark.asyncio

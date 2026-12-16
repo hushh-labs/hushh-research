@@ -146,9 +146,16 @@ async def test_native_runner_streams_and_settles_with_chat_app():
             settle=snapshot,
             admission=admission,
             incarnation="native-probe",
+            announce_start=True,
         )
         events = []
+        settling = []
         async for frame in stream:
+            if frame.startswith(b"event: start"):
+                continue
+            if frame.startswith(b"event: settling"):
+                settling.append(json.loads(frame.removeprefix(b"event: settling\ndata: ")))
+                continue
             if frame.startswith(b"event: done"):
                 snapshot.assert_awaited_once()
                 break
@@ -159,6 +166,7 @@ async def test_native_runner_streams_and_settles_with_chat_app():
     finally:
         await runner.close()
     assert any(event["author"] == "one" and event.get("partial") for event in events)
+    assert settling == [{"messageId": events[-1]["id"]}]
     settled = await sessions.get_session(
         app_name=app.name, user_id=session.user_id, session_id=session.id
     )
@@ -635,6 +643,105 @@ async def test_native_followup_reads_the_active_portfolio_inside_a_fresh_runner(
     assert "SYNTHETIC_PORTFOLIO" not in redacted
     assert private_marker not in redacted
     assert "one_secret_ref:" not in redacted
+
+
+@pytest.mark.parametrize("fail_save", [False, True])
+async def test_native_settling_ends_cancellation_only_after_the_runner_exits(fail_save):
+    saving, release, signaled = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    exhausted = False
+    admission = PodUpgradeAdmission(log_resolver=lambda: None)
+
+    async def source():
+        nonlocal exhausted
+        yield Event(
+            id="answer",
+            author="one",
+            content=genai_types.Content(role="model", parts=[genai_types.Part(text="Answer")]),
+        )
+        exhausted = True
+
+    async def settle():
+        saving.set()
+        await release.wait()
+        if fail_save:
+            raise RuntimeError("synthetic save failure")
+
+    frames = []
+
+    async def read():
+        async for frame in native_chat_frames(
+            source,
+            owner_id="fixture-owner",
+            conversation_id="save-test",
+            require_access=AsyncMock(),
+            settle=settle,
+            admission=admission,
+            incarnation="save-test",
+            announce_start=True,
+        ):
+            if frame.startswith(b"event: settling"):
+                assert exhausted
+                signaled.set()
+            frames.append(frame)
+
+    reader = asyncio.create_task(read())
+    try:
+        await asyncio.wait_for(saving.wait(), 2)
+        assert (await admission.status(incarnation="save-test"))["activeWork"] == 1
+        await asyncio.wait_for(signaled.wait(), 2)
+        assert len(frames) == 3
+        assert frames[0].startswith(b"event: start")
+        assert b"Answer" in frames[1]
+        assert frames[2] == b'event: settling\ndata: {"messageId":"answer"}\n\n'
+    finally:
+        release.set()
+        await asyncio.wait_for(reader, 2)
+    assert len(frames) == 4
+    assert frames[-1].startswith(b"event: error" if fail_save else b"event: done")
+
+
+@pytest.mark.parametrize("tail", ["review", "tool", "error", "unfinished", "partial", "revoked"])
+async def test_native_settling_requires_an_admitted_final_answer(tail):
+    async def source():
+        yield Event(
+            author="one",
+            partial=tail == "partial",
+            content=genai_types.Content(role="model", parts=[genai_types.Part(text="Text")]),
+        )
+        if tail in ("review", "tool"):
+            name = "adk_request_confirmation" if tail == "review" else "calendar_free_slots"
+            yield Event(
+                author="one",
+                content=genai_types.Content(
+                    role="model", parts=[genai_types.Part.from_function_call(name=name, args={})]
+                ),
+            )
+        elif tail == "error":
+            yield Event(author="one", error_code="FAILED")
+        elif tail == "unfinished":
+            yield Event(author="one", long_running_tool_ids={"waiting"})
+
+    access = AsyncMock(
+        side_effect=[None, None, None, PermissionError()] if tail == "revoked" else None
+    )
+    frames = [
+        frame
+        async for frame in native_chat_frames(
+            source,
+            owner_id="fixture-owner",
+            conversation_id="admission-test",
+            require_access=access,
+            settle=AsyncMock(),
+            announce_start=True,
+            admission=PodUpgradeAdmission(log_resolver=lambda: None),
+            incarnation="admission-test",
+        )
+    ]
+    assert b"event: settling" not in b"".join(frames)
+    if tail == "review":
+        assert frames[-1].startswith(b"event: review")
+    elif tail in ("error", "unfinished", "revoked"):
+        assert frames[-1].startswith(b"event: error")
 
 
 async def test_native_stream_refuses_to_complete_when_access_ends_before_settlement():

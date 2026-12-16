@@ -85,7 +85,7 @@ class DocumentDeliveryWorker:
     def __init__(self, service=None):
         self.service = service or DocumentDeliveryService()
 
-    async def run(self, *, max_jobs=8, deadline_seconds=35):
+    async def run(self, *, max_jobs=8, deadline_seconds=35, issued_only=False):
         if type(max_jobs) is not int or not 1 <= max_jobs <= 20 or not 1 <= deadline_seconds <= 540:
             raise ValueError("invalid document delivery worker bounds")
         counts = Counter()
@@ -142,11 +142,16 @@ class DocumentDeliveryWorker:
                         await store._transaction(rotate)
                 result = await self.service.cleanup(limit=max_jobs)
                 counts.update(result["outcomes"])
-                from .background_service import run_remaining
+                # The API can reconcile existing deliveries, never produce new hosted copies.
+                if not issued_only:
+                    from .background_service import run_remaining
 
-                await run_remaining(
-                    self.service, counts, max_jobs, deadline_seconds - (time.monotonic() - started)
-                )
+                    await run_remaining(
+                        self.service,
+                        counts,
+                        max_jobs,
+                        deadline_seconds - (time.monotonic() - started),
+                    )
         except TimeoutError:
             counts["deadline"] += 1
         except Exception:

@@ -66,7 +66,7 @@ Non-owned surfaces:
 3. Preserve the repo-wide delegation checkpoint and truth-first handoff shape in `AGENTS.md` and `delegation-contract.md`.
 4. Keep custom-agent Markdown files thin: role, sandbox, nicknames, root craft/bacterial-architecture inheritance hook, concise instructions, and skill routing.
 5. Treat `.agents/subagents/*.md` as the only authored fleet; no host projections or copies are created.
-6. Keep wave-1 agents read-only and leave branch switching, writes, approval, merge, deploy, secrets, and final decisions to the parent/governor.
+6. Keep custom agents read-only. Apply the [asynchronous work checkpoint](references/delegation-contract.md#asynchronous-work) to independent lanes. Only explicitly authorized isolated workers may edit disjoint files. Branch operations, approval, merge, deploy, secrets and final decisions stay with the parent/governor.
 7. Reject vendor directories and per-host adapters; read `.agents` through root `AGENTS.md`. Release finished child sessions through supported host controls and verify closure.
 8. Keep global limits bounded at `max_threads = 6` and `max_depth = 1` unless a later review proves otherwise.
 9. Route product-direction, founder-language, One/Kai/Nav, PKM, voice/action, and PR north-star lanes through the Founder Wiki North-Star Probe when material; repo/wiki divergence is `current_state_vs_north_star_drift`.

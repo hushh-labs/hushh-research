@@ -866,6 +866,8 @@ export const TodoListPkmService = {
     params: TodoWriteParams & {
       taskId: string;
       update: Partial<MutableTodoFields>;
+      expectedRevision?: number;
+      isCurrent?: () => boolean;
     },
   ) {
     const updatedAt = new Date().toISOString();
@@ -873,8 +875,12 @@ export const TodoListPkmService = {
       params,
       "one_todo_list_owner_confirmed_update",
       `one_todo_list:update:${params.taskId}:${updatedAt}`,
-      (current) =>
-        current.tasks.map((task) =>
+      (current) => {
+        const persisted = current.tasks.find(task => task.id === params.taskId);
+        if (params.expectedRevision !== undefined && (!persisted || persisted.status === "deleted" || persisted.revision !== params.expectedRevision)) {
+          throw new PkmWriteReviewConflict("This task changed. Refresh it before trying again.");
+        }
+        return current.tasks.map((task) =>
           task.id === params.taskId
             ? {
                 ...task,
@@ -893,7 +899,10 @@ export const TodoListPkmService = {
                 updatedAt,
               }
             : task,
-        ),
+        );
+      },
+      undefined,
+      params.isCurrent,
     );
   },
 

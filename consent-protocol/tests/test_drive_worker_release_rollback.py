@@ -305,7 +305,10 @@ def test_term_after_partial_retarget_restores_exact_job_set_or_quarantines(
     fake_bin = write_executables(tmp_path / "bin", {"gcloud": FAKE_GCLOUD, "bash": FAKE_BASH})
     initial_jobs = _release_jobs(optional=existing_new_jobs, legacy_suggestions=True)
     state_path = tmp_path / "scheduler.json"
-    state_path.write_text(json.dumps({"jobs": initial_jobs, "mutations": 0}), encoding="utf-8")
+    state_path.write_text(
+        json.dumps({"jobs": initial_jobs, "mutations": 0, "existing_worker": True}),
+        encoding="utf-8",
+    )
     setup_count = tmp_path / "setup-count"
     environment = worker_release_environment(
         fake_bin, state_path, setup_count, origin=WORKER_ORIGIN, scanner_image=SCANNER_AMD64_IMAGE
@@ -322,6 +325,10 @@ def test_term_after_partial_retarget_restores_exact_job_set_or_quarantines(
     )
 
     output = result.stdout + result.stderr
+    if not existing_new_jobs:
+        assert result.returncode != 0
+        assert json.loads(state_path.read_text())["jobs"] == initial_jobs
+        return
     assert result.returncode == 143, output
     assert setup_count.read_text(encoding="utf-8") == "2"
     assert "Drive worker candidate failed" in output
@@ -373,16 +380,16 @@ def test_success_requires_all_three_fixed_stage_jobs_and_fresh_200_logs(
 ):
     fake_bin = _release_probe_binaries(tmp_path)
     initial_jobs = _release_jobs(
-        optional=all_jobs_present, worker_target=processing_enabled and all_jobs_present
+        optional=processing_enabled or all_jobs_present,
+        worker_target=processing_enabled and all_jobs_present,
     )
-    original_document = initial_jobs["drive-work-drain-uat"]
     state_path = tmp_path / "scheduler.json"
     state_path.write_text(
         json.dumps(
             {
                 "jobs": initial_jobs,
                 "mutations": 0,
-                "existing_worker": processing_enabled and all_jobs_present,
+                "existing_worker": True,
             }
         ),
         encoding="utf-8",
@@ -451,7 +458,7 @@ def test_success_requires_all_three_fixed_stage_jobs_and_fresh_200_logs(
     if log_failure != "none":
         assert result.returncode != 0
         assert "drive-work-sharing-uat produced no fresh 200" in output
-        assert state["jobs"] == {"drive-work-drain-uat": original_document}
+        assert state["jobs"] == initial_jobs
     else:
         assert result.returncode == 0, output
         assert "all three schedulers returned 200" in output

@@ -1,8 +1,8 @@
 import { MAX_CALENDAR_ACCOUNTS } from "./calendar-account-status";
 import {
   GoogleCalendarError, GoogleCalendarService, privateScheduleRead,
-  type CalendarAvailability, type CalendarBoardAccount, type CalendarBoardDay, type CalendarBoardRange,
-  type CalendarDailyResponse, type CalendarEventSummary, type CalendarOpening,
+  type CalendarAvailability, type CalendarBoardAccount, type CalendarBoardDay, type CalendarBoardRange, type CalendarBoardRangeAccount,
+  type CalendarDailyResponse, type CalendarEventSummary, type CalendarOpening, type GoogleCalendarAccount,
 } from "@/lib/services/google-calendar-service";
 import { scheduleRead } from "@/lib/services/google-calendar-transport";
 import { sessionUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
@@ -18,7 +18,11 @@ import { isCivilDate, shiftDate } from "./calendar-schedule-model";
 
 type ReadAuth = { firebaseIdToken: string; signal?: AbortSignal; isEffectCurrent?: () => boolean };
 type Duration = 15 | 30 | 60;
-export type ScheduleAccountHint = { unsupportedAccountCount?: number; accountId?: string; accountEmail?: string | null };
+/**
+ * The accounts a private agent holds, primary first. Each is read on its own login by the agent and an
+ * account that cannot be read is named instead of hiding the others. Absent, the primary account alone.
+ */
+export type ScheduleAccountHint = { unsupportedAccountCount?: number; accounts?: Pick<GoogleCalendarAccount, "account_id" | "google_email" | "connected">[] };
 
 export const MAX_RANGE_DAYS = 41;
 
@@ -30,43 +34,119 @@ function tag(events: CalendarEventSummary[], accountId: string, accountEmail: st
   return events.map(event => ({ ...event, account_id: accountId, account_email: accountEmail }));
 }
 
-/** The day, the openings that fit `durationMinutes`, and (shared only) cross-account overlaps. */
+type Target = Pick<GoogleCalendarAccount, "account_id" | "google_email" | "connected">;
+
+/** The accounts a private read covers: at most the supported number, primary first. */
+function privateTargets(params: ScheduleAccountHint): Target[] {
+  return (params.accounts?.length ? params.accounts : [{ account_id: "default", google_email: null, connected: true }]).slice(0, MAX_CALENDAR_ACCOUNTS);
+}
+
+/** The primary account is the pod's own default, so an older agent is never sent a field it does not know. */
+const accountField = (accountId: string) => accountId === "default" ? {} : { account_id: accountId };
+
+const superseded = (failure: unknown, auth: ReadAuth) =>
+  auth.signal?.aborted === true || auth.isEffectCurrent?.() === false || (failure instanceof DOMException && failure.name === "AbortError");
+
+type Read = { account_id: string; google_email: string; status: "complete" | "incomplete" | "needs_reauth" };
+
+/**
+ * One read per connected account, together. An account that cannot be read is returned as its own
+ * incomplete entry, named, so the others stay on the board. When no account could be read at all the
+ * first failure is thrown, as the single account always did.
+ */
+async function readEach<T extends Read>(
+  targets: Target[], auth: ReadAuth, read: (target: Target) => Promise<T>,
+  unavailable: (target: Target, failure: unknown | null) => T,
+): Promise<T[]> {
+  const results = await Promise.all(targets.map(async (target): Promise<{ value: T } | { failure: unknown } | { lapsed: T }> => {
+    if (!target.connected) return { lapsed: unavailable(target, null) };
+    try { return { value: await read(target) }; } catch (failure) {
+      if (superseded(failure, auth)) throw failure;
+      return { failure };
+    }
+  }));
+  const failed = results.find((result): result is { failure: unknown } => "failure" in result);
+  if (failed && !results.some(result => "value" in result)) throw failed.failure;
+  return results.map((result, index) => "value" in result ? result.value : "lapsed" in result ? result.lapsed : unavailable(targets[index]!, (result as { failure: unknown }).failure));
+}
+
+/** Why one account could not be read, in words that name it. Reconnecting is offered only when that is the fix. */
+function unreadable(target: Target, failure: unknown | null): Pick<CalendarBoardRangeAccount, "connection_status" | "status" | "events" | "unreadable_calendars" | "error" | "reason_code"> {
+  const reauth = failure === null || (failure instanceof GoogleCalendarError && (failure.recovery === "reconnect" || failure.recovery === "connect"));
+  const reason = failure instanceof GoogleCalendarError ? failure.reasonCode : null;
+  const name = target.google_email || "This calendar";
+  return {
+    connection_status: reauth ? "needs_reauth" : "connected", status: reauth ? "needs_reauth" : "incomplete", events: [], unreadable_calendars: [],
+    error: reauth ? `${name} needs you to sign in again.` : `${name} could not be checked.`,
+    ...(reason ? { reason_code: reason } : {}),
+  };
+}
+
+const unreadableDay = (target: Target, failure: unknown | null): CalendarBoardAccount =>
+  ({ account_id: target.account_id, google_email: target.google_email || "", free_windows: [], ...unreadable(target, failure) });
+const unreadableRange = (target: Target, failure: unknown | null): CalendarBoardRangeAccount =>
+  ({ account_id: target.account_id, google_email: target.google_email || "", ...unreadable(target, failure) });
+
+/** Time every account is free for at least `minutes`: the one account's own openings, or their overlap. */
+function sharedOpenings(lists: CalendarOpening[][], minutes: number): CalendarOpening[] {
+  const [first, ...rest] = lists;
+  if (!first || !rest.length) return first ?? [];
+  const spans = (list: CalendarOpening[]) => list.map(({ start_at, end_at }) => [Date.parse(start_at), Date.parse(end_at)] as const).sort((a, b) => a[0] - b[0]);
+  let common = spans(first);
+  for (const list of rest) {
+    const next: (readonly [number, number])[] = [];
+    for (const [aStart, aEnd] of common) for (const [bStart, bEnd] of spans(list)) {
+      const start = Math.max(aStart, bStart), end = Math.min(aEnd, bEnd);
+      if (end - start >= minutes * 60_000) next.push([start, end]);
+    }
+    common = next;
+  }
+  return common.map(([start, end]) => ({ start_at: new Date(start).toISOString(), end_at: new Date(end).toISOString() }));
+}
+
+/** The day, the openings that fit `durationMinutes`, and the owner's accounts side by side. Cross-account overlaps come from the shared hub only. */
 export async function readScheduleDay(params: ReadAuth & ScheduleAccountHint & {
   date: string; timeZone: string; durationMinutes: Duration;
   calendarOverridesByAccount?: Record<string, Record<string, boolean>>;
 }): Promise<CalendarBoardDay> {
   if (!isCivilDate(params.date)) throw invalid("Calendar day is invalid.");
   if (!(await sessionUsesPrivateConnectorCustody())) return GoogleCalendarService.boardDay(params);
-  if (params.accountId !== undefined && params.accountId !== "default")
-    throw new GoogleCalendarError("Only the default Calendar account is available here.", "calendar_account_unavailable", 422);
-  const accountId = "default", accountEmail = params.accountEmail || "";
-  if (Object.keys(params.calendarOverridesByAccount ?? {}).some(id => id !== accountId))
+  const targets = privateTargets(params);
+  if (Object.keys(params.calendarOverridesByAccount ?? {}).some(id => !targets.some(target => target.account_id === id)))
     throw new GoogleCalendarError("This Calendar selection is unavailable.", "calendar_account_unavailable", 422);
-  const overrides = params.calendarOverridesByAccount?.[accountId];
-  const [day, free] = await Promise.all([
-    privateScheduleRead<CalendarDailyResponse>("calendar/schedule/today", { date: params.date, time_zone: params.timeZone }, params),
-    privateScheduleRead<CalendarAvailability>("calendar/schedule/availability", {
-      date: params.date, time_zone: params.timeZone, duration_minutes: params.durationMinutes, all_windows: true,
-      ...(overrides && Object.keys(overrides).length ? { calendar_overrides: overrides } : {}),
-    }, params),
-  ]);
-  if (!day || day.date !== params.date || day.time_zone !== params.timeZone || !Array.isArray(day.events) || !Array.isArray(day.calendars) || !Array.isArray(day.unreadable_calendars)
-    || !free || free.date !== params.date || !Array.isArray(free.windows) || !Number.isInteger(free.full_count)) {
-    throw invalid("Calendar day could not be checked.");
-  }
-  const complete = !params.unsupportedAccountCount && !day.unreadable_calendars.length;
-  const openings: CalendarOpening[] = (complete ? free.windows : []).map(({ start_at, end_at }) => ({ start_at, end_at }));
-  const account: CalendarBoardAccount = {
-    account_id: accountId, google_email: accountEmail, connection_status: "connected", status: "complete",
-    events: tag(day.events, accountId, accountEmail), calendars: day.calendars,
-    calendar_options: day.calendar_options || free.calendar_options,
-    unreadable_calendars: day.unreadable_calendars, free_windows: openings, checked_at: new Date().toISOString(),
-  };
+  const overLimit = (params.accounts?.length ?? 0) > MAX_CALENDAR_ACCOUNTS;
+  const read = await readEach(targets, params, async target => {
+    const accountId = target.account_id, accountEmail = target.google_email || "";
+    const overrides = params.calendarOverridesByAccount?.[accountId];
+    const [day, free] = await Promise.all([
+      privateScheduleRead<CalendarDailyResponse>("calendar/schedule/today", { date: params.date, time_zone: params.timeZone, ...accountField(accountId) }, params),
+      privateScheduleRead<CalendarAvailability>("calendar/schedule/availability", {
+        date: params.date, time_zone: params.timeZone, duration_minutes: params.durationMinutes, all_windows: true, ...accountField(accountId),
+        ...(overrides && Object.keys(overrides).length ? { calendar_overrides: overrides } : {}),
+      }, params),
+    ]);
+    if (!day || day.date !== params.date || day.time_zone !== params.timeZone || !Array.isArray(day.events) || !Array.isArray(day.calendars) || !Array.isArray(day.unreadable_calendars)
+      || !free || free.date !== params.date || !Array.isArray(free.windows) || !Number.isInteger(free.full_count)) {
+      throw invalid("Calendar day could not be checked.");
+    }
+    const account: CalendarBoardAccount = {
+      account_id: accountId, google_email: accountEmail, connection_status: "connected", status: "complete",
+      events: tag(day.events, accountId, accountEmail), calendars: day.calendars,
+      calendar_options: day.calendar_options || free.calendar_options,
+      unreadable_calendars: day.unreadable_calendars, free_windows: free.windows.map(({ start_at, end_at }) => ({ start_at, end_at })), checked_at: new Date().toISOString(),
+    };
+    return account;
+  }, unreadableDay);
+  const complete = !params.unsupportedAccountCount && !overLimit && read.every(account => account.status === "complete" && !account.unreadable_calendars.length);
+  // One account's free time is the shared free time; several are shared only where every one is free for long enough.
+  const openings = complete ? sharedOpenings(read.map(account => account.free_windows), params.durationMinutes) : [];
+  const accounts = read.map(account => ({ ...account, free_windows: complete ? account.free_windows : [] }));
   return {
-    date: params.date, time_zone: params.timeZone, duration_minutes: params.durationMinutes, accounts: [account],
-    complete, conflicts_complete: complete, conflicts: [],
-    // One account has no cross-account overlap; its free time is the shared free time.
-    shared_free_windows: openings, checked_at: account.checked_at!,
+    date: params.date, time_zone: params.timeZone, duration_minutes: params.durationMinutes, accounts,
+    complete, ...(overLimit ? { over_limit: true, reason_code: "account_cap_exceeded" as const } : {}),
+    // Overlaps between two accounts are checked and resolved on the shared hub; a private agent reports them as unchecked.
+    conflicts_complete: complete && accounts.length === 1, conflicts: [],
+    shared_free_windows: openings, checked_at: new Date().toISOString(),
   };
 }
 
@@ -85,18 +165,21 @@ export async function readScheduleRange(params: ReadAuth & ScheduleAccountHint &
     }
     return result;
   }
-  if (params.accountId !== undefined && params.accountId !== "default")
-    throw new GoogleCalendarError("Only the default Calendar account is available here.", "calendar_account_unavailable", 422);
-  const accountId = "default", accountEmail = params.accountEmail || "";
-  const day = await privateScheduleRead<CalendarDailyResponse & { through?: string }>("calendar/schedule/today",
-    { date: params.startDate, through: params.endDate, time_zone: params.timeZone }, params);
-  if (!day || day.date !== params.startDate || day.through !== params.endDate || day.time_zone !== params.timeZone || !Array.isArray(day.events) || !Array.isArray(day.unreadable_calendars)) {
-    throw invalid("Calendar range could not be checked.");
-  }
+  const overLimit = (params.accounts?.length ?? 0) > MAX_CALENDAR_ACCOUNTS;
+  const accounts = await readEach(privateTargets(params), params, async (target): Promise<CalendarBoardRangeAccount> => {
+    const accountId = target.account_id, accountEmail = target.google_email || "";
+    const day = await privateScheduleRead<CalendarDailyResponse & { through?: string }>("calendar/schedule/today",
+      { date: params.startDate, through: params.endDate, time_zone: params.timeZone, ...accountField(accountId) }, params);
+    if (!day || day.date !== params.startDate || day.through !== params.endDate || day.time_zone !== params.timeZone || !Array.isArray(day.events) || !Array.isArray(day.unreadable_calendars)) {
+      throw invalid("Calendar range could not be checked.");
+    }
+    return { account_id: accountId, google_email: accountEmail, connection_status: "connected", status: "complete",
+      events: tag(day.events, accountId, accountEmail), unreadable_calendars: day.unreadable_calendars };
+  }, unreadableRange);
   return {
-    start_date: params.startDate, end_date: params.endDate, time_zone: params.timeZone, complete: !params.unsupportedAccountCount && !day.unreadable_calendars.length, checked_at: new Date().toISOString(),
-    accounts: [{ account_id: accountId, google_email: accountEmail, connection_status: "connected", status: "complete",
-      events: tag(day.events, accountId, accountEmail), unreadable_calendars: day.unreadable_calendars }],
+    start_date: params.startDate, end_date: params.endDate, time_zone: params.timeZone, checked_at: new Date().toISOString(), accounts,
+    complete: !params.unsupportedAccountCount && !overLimit && accounts.every(account => account.status === "complete" && !account.unreadable_calendars.length),
+    ...(overLimit ? { over_limit: true, reason_code: "account_cap_exceeded" as const } : {}),
   };
 }
 
@@ -113,8 +196,8 @@ export type CalendarEventDetail = {
  * One meeting's guests and notes from a private pod. A shared owner's event already arrives
  * with these fields on the day read, so this exists only for the private route.
  */
-export async function readPrivateEventDetail(params: ReadAuth & { id: string; date: string; timeZone: string }): Promise<CalendarEventDetail> {
-  const result = await privateScheduleRead<CalendarEventDetail>("calendar/schedule/event", { id: params.id, date: params.date, time_zone: params.timeZone }, params);
+export async function readPrivateEventDetail(params: ReadAuth & { id: string; date: string; timeZone: string; accountId?: string }): Promise<CalendarEventDetail> {
+  const result = await privateScheduleRead<CalendarEventDetail>("calendar/schedule/event", { id: params.id, date: params.date, time_zone: params.timeZone, ...accountField(params.accountId || "default") }, params);
   if (!result?.event || !result.detail || !Array.isArray(result.detail.attendees) || result.event.id !== params.id) throw invalid("Meeting could not be opened.");
   return result;
 }

@@ -2,7 +2,7 @@
 
 The production-safe default remains ``replay`` until an environment has been
 reconciled and explicitly baselined. UAT can first use ``observe`` to inspect
-the ledger and immutable checksums without executing migration bodies, then
+the ledger and immutable checksums without creating or altering it, then
 move to ``ledger`` only after preservation evidence has been accepted.
 
 This module never reads application rows and never logs SQL or credentials.
@@ -248,6 +248,32 @@ async def _ledger_rows(conn: Any) -> dict[str, dict[str, Any]]:
         """
     )
     return {str(row["migration_id"]): dict(row) for row in rows}
+
+
+async def observe_ledger_rows(conn: Any) -> dict[str, dict[str, Any]]:
+    """Read the existing ledger. A fresh database has no recorded checksums."""
+    async with conn.transaction(readonly=True, isolation="repeatable_read"):
+        state = await conn.fetchval(
+            """
+            SELECT CASE
+                WHEN has_schema_privilege('public', 'USAGE') IS NOT TRUE THEN 'inaccessible'
+                WHEN to_regclass('schema_migrations') IS DISTINCT FROM
+                     to_regclass('public.schema_migrations') THEN 'ambiguous'
+                WHEN to_regclass('public.schema_migrations') IS NULL THEN 'absent'
+                WHEN EXISTS (
+                    SELECT FROM pg_catalog.pg_class
+                    WHERE oid = to_regclass('public.schema_migrations')
+                      AND relkind = 'r' AND NOT relrowsecurity
+                ) THEN 'present'
+            END
+            """
+        )
+        if state == "absent":
+            print("Migration ledger absent. No recorded checksums to verify.")
+            return {}
+        if state != "present":
+            raise MigrationAuthorityError("Cannot verify migration ledger identity or visibility")
+        return await _ledger_rows(conn)
 
 
 def _baseline_through(rows: dict[str, dict[str, Any]]) -> int | None:
@@ -994,8 +1020,11 @@ async def apply_manifest_entries(
         rows: dict[str, dict[str, Any]] = {}
         baseline_through: int | None = None
         if mode is not MigrationMode.REPLAY:
-            await conn.execute(_ledger_ddl())
-            rows = await _ledger_rows(conn)
+            if mode is MigrationMode.OBSERVE:
+                rows = await observe_ledger_rows(conn)
+            else:
+                await conn.execute(_ledger_ddl())
+                rows = await _ledger_rows(conn)
             baseline_through = _baseline_through(rows)
             if mode is MigrationMode.LEDGER:
                 if baseline_through is None:

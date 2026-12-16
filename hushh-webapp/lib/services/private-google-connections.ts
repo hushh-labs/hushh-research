@@ -139,11 +139,25 @@ function legacyHubGrant(connector: GoogleConnector, id: string, connected: boole
   }
 }
 
+/**
+ * The agent has no account list at all (an older agent). This is the only failure that means "single login by
+ * design"; any other failed read is transient and says nothing about how many logins the agent holds.
+ */
+export class PrivateGoogleAccountListUnsupportedError extends Error {
+  constructor(connector: GoogleConnector) {
+    super(`Your private agent could not load your ${connector} accounts. Update your agent if this continues.`);
+    this.name = 'PrivateGoogleAccountListUnsupportedError';
+  }
+}
+
+const ACCOUNT_LIST_ABSENT = [404, 405, 501];
+
 export async function privateGoogleAccounts(
   connector: GoogleConnector,
   signal?: AbortSignal,
 ): Promise<PrivateGoogleAccount[]> {
   const response = await ownerPodConnectorGetWithWake(`connectors/${connector}/accounts`, signal);
+  if (ACCOUNT_LIST_ABSENT.includes(response.status)) throw new PrivateGoogleAccountListUnsupportedError(connector);
   if (!response.ok) throw new Error(`Your private agent could not load your ${connector} accounts. Update your agent if this continues.`);
   const value: unknown = await response.json();
   const accounts = (value as { accounts?: unknown } | null)?.accounts;
