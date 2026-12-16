@@ -48,6 +48,7 @@ class SubagentBudget:
     sidebar_owner_states: dict[str, str] | None = None
     roster_observation: str = "static"
     pending_handoffs: dict[str, str] | None = None
+    sidebar_reuse_candidates: dict[str, str] | None = None
 
 
 def _load_agent_config(root: Path) -> tuple[int | None, int | None, list[str]]:
@@ -95,9 +96,9 @@ def _utc(stamp, label: str) -> datetime:
     return parsed
 
 
-def _pending_handoffs(children: list[dict]) -> dict[str, str]:
-    """Report intake candidates only. Acknowledgment never releases file claims."""
-    seen, pending = set(), {}
+def _sidebar_handoffs(children: list[dict]) -> tuple[dict[str, str], dict[str, str]]:
+    """Separate intake from possible reuse. Only the parent can authorize dispatch."""
+    seen, pending, reusable = set(), {}, {}
     for item in children:
         fields = item.keys() & {"assignment_id", "acknowledged_assignment_id"}
         if not fields:
@@ -113,9 +114,13 @@ def _pending_handoffs(children: list[dict]) -> dict[str, str]:
         if assignment in seen:
             raise ValueError(f"duplicate assignment_id for {owner}")
         seen.add(assignment)
-        if item["state"] == "idle" and item.get("acknowledged_assignment_id") != assignment:
+        if item["state"] != "idle":
+            continue
+        if item.get("acknowledged_assignment_id") != assignment:
             pending[owner] = assignment
-    return pending
+        elif not item["paths"]:
+            reusable[owner] = assignment
+    return pending, reusable
 
 
 def _read_roster(path: Path, monitored: bool):
@@ -167,8 +172,8 @@ def _read_roster(path: Path, monitored: bool):
                 raise ValueError(f"future checkpoint for {owner}")
             if state == "running" and now - checkpoint >= timedelta(minutes=10):
                 overdue.append(owner)
-    pending = _pending_handoffs(children) if observation == "current" else None
-    return len(children) - len(sidebar), idle, sidebar, overdue, claims, observation, pending
+    pending, reusable = _sidebar_handoffs(children) if observation == "current" else (None, None)
+    return len(children) - len(sidebar), idle, sidebar, overdue, claims, observation, pending, reusable
 
 
 ClaimKey = tuple[int, int, tuple[str, ...]]
@@ -275,11 +280,11 @@ def compute_budget(
     if host_slots is not None and host_slots < 1:
         errors.append("host_slots must include at least the parent")
     overdue, claims = [], []
-    sidebar = pending = None
+    sidebar = pending = reusable = None
     observation = "missing" if monitored else "static"
     if roster is not None:
         try:
-            open_agents, idle_agents, sidebar, overdue, claims, observation, pending = _read_roster(roster, monitored)
+            open_agents, idle_agents, sidebar, overdue, claims, observation, pending, reusable = _read_roster(roster, monitored)
         except (OSError, ValueError) as exc:
             observation = "invalid"
             errors.append(f"invalid roster: {exc}")
@@ -309,6 +314,10 @@ def compute_budget(
     verified = host_slots is not None and open_agents is not None
     safe = verified and requested_lanes <= recommended and not errors and not close_hung
     idle_candidates = 0 if close_hung or errors else idle_agents
+    if not monitored or not verified:
+        reusable = None
+    elif close_hung or errors:
+        reusable = {}
     guidance = _budget_guidance(
         sidebar=sidebar, idle_candidates=idle_candidates, overdue=overdue, verified=verified
     )
@@ -323,6 +332,7 @@ def compute_budget(
         sidebar_owner_states=sidebar,
         roster_observation=observation,
         pending_handoffs=pending,
+        sidebar_reuse_candidates=reusable,
         recovery_slot=recovery_slot,
         requested_lanes=max(requested_lanes, 0),
         default_max_new_lanes=max_new_lanes,
@@ -344,6 +354,7 @@ def _text(payload: SubagentBudget) -> str:
         f"Open native agents supplied: {payload.open_agents}",
         f"Roster observation: {payload.roster_observation}",
         f"Pending handoffs for parent review: {json.dumps(payload.pending_handoffs) if payload.pending_handoffs is not None else 'unknown'}",
+        f"Sidebar reuse candidates for parent verification: {json.dumps(payload.sidebar_reuse_candidates) if payload.sidebar_reuse_candidates is not None else 'unknown'}",
         f"Observed sidebar sessions: {payload.observed_sidebar_sessions if payload.observed_sidebar_sessions is not None else 'unknown'}",
         f"Idle candidates for reuse: {payload.idle_candidates if payload.idle_candidates is not None else 'unknown'}",
         f"Overdue checkpoints: {', '.join(payload.overdue_owners) or 'none reported'}",

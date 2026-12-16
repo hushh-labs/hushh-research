@@ -370,6 +370,19 @@ def _budget_checks(root: Path) -> list[str]:
         check(mixed, monitored, errors=False, sidebar_owner_states=states, pending_handoffs=pending)
         check(mixed, (*monitored, "--write-path", "unclosed"), code=1, errors=True,
               sidebar_owner_states=states, pending_handoffs=pending, safe_to_spawn_requested_lanes=False)
+        # A full native budget does not consume an independently hosted sidebar.
+        released = dict(accepted, paths=[])
+        full = dict(snapshot, owners=[current, worker("peer", 1, []), released])
+        check(full, monitored, requested=1, code=1, errors=False, open_agents=2, idle_candidates=0,
+              effective_available_slots=0, recommended_new_lanes=0, safe_to_spawn_requested_lanes=False,
+              pending_handoffs={}, sidebar_reuse_candidates={"idle": "task-2"})
+        check(full, sidebar_reuse_candidates=None)
+        check(full, (*monitored, "--close-hung"), code=1, sidebar_reuse_candidates={})
+        check(full, (*monitored, "--write-path", "two"), code=1, errors=True, sidebar_reuse_candidates={})
+        for record in (accepted, dict(assigned, paths=[]), dict(released, acknowledged_assignment_id="task-1"),
+                       dict(released, state="unclosed"), dict(released, state="cleanup-failed"),
+                       dict(released, state="running", checkpoint=current["checkpoint"])):
+            check(dict(snapshot, owners=[record]), monitored, sidebar_reuse_candidates={})
         for owners in ([assigned, dict(sidebar[0], assignment_id="task-2")],
                        [dict(assigned, assignment_id=" ")], [dict(assigned, state="unloaded")],
                        [dict(retained[0], acknowledged_assignment_id="task-1")],
@@ -382,6 +395,7 @@ def _budget_checks(root: Path) -> list[str]:
                               (dict(snapshot, observed_at="bad"), "invalid")):
             check(value, monitored, code=1, errors=True, roster_observation=status, sidebar_owner_states=None,
                   effective_available_slots=0, idle_candidates=0, safe_to_spawn_requested_lanes=False)
+        check(dict(full, observed_at=late["checkpoint"]), monitored, code=1, sidebar_reuse_candidates=None)
         check(stale, code=1, roster_observation="expired")
         check(dict(stale, owners=[assigned]), monitored, code=1, pending_handoffs=None)
         _sidebar_checks(check, sidebar, current, idle, side_late, cleanup, retained)
