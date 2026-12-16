@@ -68,7 +68,7 @@ Non-owned surfaces:
 5. Treat `.agents/subagents/*.md` as the only authored fleet; no host projections or copies are created.
 6. Keep custom agents read-only. Apply the [asynchronous work checkpoint](references/delegation-contract.md#asynchronous-work) to independent lanes. Only explicitly authorized isolated workers may edit disjoint files. Branch operations, approval, merge, deploy, secrets and final decisions stay with the parent/governor.
 7. Reject vendor directories and per-host adapters; read `.agents` through root `AGENTS.md`. Release finished child sessions through supported host controls and verify closure.
-8. Keep global limits bounded at `max_threads = 6` and `max_depth = 1` unless a later review proves otherwise.
+8. Keep global limits bounded at `max_threads = 6` and `max_depth = 6` under N-level monotonic lattice decay (`Carbon -> Neon -> Hydrogen` paired with `xhigh -> high -> medium -> low -> minimal`): `Model(child) <= Model(parent)` and `Thinking(child) <= Thinking(parent)` on every hop, strict step-down on at least one axis for `depth >= 2`, byte-stable warm specialist prefix caches updated via append-only tail messages, and immediate sequential disposal of one-shot terminal leaves.
 9. Route product-direction, founder-language, One/Kai/Nav, PKM, voice/action, and PR north-star lanes through the Founder Wiki North-Star Probe when material; repo/wiki divergence is `current_state_vs_north_star_drift`.
 10. Run agent validation, fleet audit, router smoke, canonical-source check, skill lint, and repo/docs governance checks after orchestration changes.
 
