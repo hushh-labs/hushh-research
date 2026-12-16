@@ -83,4 +83,19 @@ if [ "$DELEGATE_STATUS" -eq 0 ] && command -v gh >/dev/null 2>&1; then
     fi
   fi
 fi
+# After the ordinary gate succeeds, one local worker handles Dev security patches.
+# Never change the pushed checkout, wait for a resolver, or recurse on its own push.
+if [ "$DELEGATE_STATUS" -eq 0 ] && [ "${1:-}" = origin ] &&
+   [ -z "${CI:-}" ] && [ -z "${HUSSH_SECURITY_COMPANION:-}" ] &&
+   command -v gh >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+  SECURITY_DIR=.agents/skills/dependency-security-hygiene/scripts
+  if printf '%s\n' "$REFS" | awk '
+    ($1 == "HEAD" || $1 ~ /^refs\/heads\//) && $2 !~ /^0+$/ && $3 ~ /^refs\/heads\// &&
+    $3 !~ /^refs\/heads\/(codex\/security-dev-|fix\/security-advisories-)/ { found=1 }
+    END { exit !found }' &&
+    git cat-file -e "origin/dev:$SECURITY_DIR/push_security.py" 2>/dev/null &&
+    git diff --quiet origin/dev -- "$SECURITY_DIR" .githooks/pre-push; then
+    python3 -B "$SECURITY_DIR/push_security.py" --on-push </dev/null >/dev/null 2>&1 &
+  fi
+fi
 exit "$DELEGATE_STATUS"
