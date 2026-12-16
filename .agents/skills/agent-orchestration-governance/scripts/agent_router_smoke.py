@@ -363,6 +363,13 @@ def _budget_checks(root: Path) -> list[str]:
         for record, expected in ((assigned, pending), (accepted, {})):
             check(dict(snapshot, owners=[record]), (*monitored, "--write-path", "idle"),
                   code=1, errors=True, pending_handoffs=expected)
+        # An unresolved owner retains its path without hiding another owner's handoff.
+        interrupted = dict(retained[3], assignment_id="task-3")
+        mixed = dict(snapshot, owners=[assigned, interrupted])
+        states = {"idle": "idle", "unclosed": "unclosed"}
+        check(mixed, monitored, errors=False, sidebar_owner_states=states, pending_handoffs=pending)
+        check(mixed, (*monitored, "--write-path", "unclosed"), code=1, errors=True,
+              sidebar_owner_states=states, pending_handoffs=pending, safe_to_spawn_requested_lanes=False)
         for owners in ([assigned, dict(sidebar[0], assignment_id="task-2")],
                        [dict(assigned, assignment_id=" ")], [dict(assigned, state="unloaded")],
                        [dict(retained[0], acknowledged_assignment_id="task-1")],

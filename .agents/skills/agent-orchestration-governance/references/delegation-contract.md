@@ -30,14 +30,7 @@ Rules:
 
 ## Premise Verification Before Delegation
 
-Before routing to an agent lane, the parent must extract the important claims in the prompt and classify them against repo evidence when feasible:
-
-1. `already_exists`
-2. `partially_exists`
-3. `missing`
-4. `future_state_only`
-5. `wrong_direction`
-6. `needs_verification`
+Before routing, classify the important claims against repository evidence as `already_exists`, `partially_exists`, `missing`, `future_state_only`, `wrong_direction` or `needs_verification`.
 
 Use specialist agents to inspect claims when the surface is high-risk or cross-domain, but keep the final classification with the parent or `governor`.
 
@@ -95,7 +88,15 @@ Use `--phase mid` with the router and record whether the parent spawned a new re
 
 ### Local checkpoint roster
 
-Instead of counts or child states, run `subagent_budget.py --host-slots 3 --roster tmp/roster.json --requested-lanes 0 --json` with an ignored, uncommitted local file. Include every retained owner exactly once. Use `owner_type` of `native` (the default) for host child slots. Use `sidebar` only for independently hosted sessions verified to occupy no native slot. For example, a mixed roster can contain `[{"owner":"map","owner_type":"native","state":"running","checkpoint":"2026-12-15T23:52:00Z","paths":["AGENTS.md"]},{"owner":"peer","owner_type":"sidebar","state":"idle","paths":[]}]`.
+Use the current host roster for live coordination. Record observation time in UTC and include every retained owner once. For a host with three confirmed native slots, a read-only capacity check is `subagent_budget.py --host-slots 3 --monitored --roster tmp/roster.json --requested-lanes 0 --json`. Substitute the verified limit. A static array still supports offline checks.
+
+```json
+{"observed_at":"2026-12-16T11:05:00Z","owners":[{"owner":"review","owner_type":"sidebar","assignment_id":"turn-42","state":"idle","paths":[]}]}
+```
+
+Refresh from the host before dispatch. Reject expired or future observations. Map an unloaded retained session to `unclosed` with its current assignment and claims. Keep the raw host state in the local record. Arm a completion notification for each verified assignment. If the host limits wait targets, split the waits and monitor all groups. Reconcile the roster after a notification failure or interruption. CI monitoring does not cover assignment completion.
+
+Review each `pending_handoffs` entry against its actual turn, evidence and worktree. Record the exact `acknowledged_assignment_id` after review. Release file claims separately after verified transfer or cleanup. Immediately dispatch any ready, independent work and arm a new wait. When no eligible work remains, record the blocking dependency and trigger for resumption.
 
 `open_agents`, `idle_candidates` and dispatch recommendations concern native children. `observed_sidebar_sessions` counts retained sidebar records, including idle and unresolved sessions. Without a roster that count is unknown. Verify sidebar capacity independently. Observing eleven concurrent sessions establishes neither a maximum nor available capacity.
 
@@ -172,20 +173,12 @@ python3 .agents/skills/agent-orchestration-governance/scripts/agent_fleet_audit.
 
 ## Required child handoff shape
 
-Every delegated result should include:
+Return all twelve fields in order.
 
-1. `claim_inspected`
-2. `classification`
-3. `evidence_checked`
-4. `current_repo_truth`
-5. `real_gap`
-6. `suggested_boundary`
-7. `risk_if_prompt_is_accepted_blindly`
-8. `scope_covered`
-9. `inspected_surfaces`
-10. `assumptions`
-11. `validations_run`
-12. `unresolved_risks`
+1. `claim_inspected`, `classification`, `evidence_checked`
+2. `current_repo_truth`, `real_gap`, `suggested_boundary`
+3. `risk_if_prompt_is_accepted_blindly`, `scope_covered`, `inspected_surfaces`
+4. `assumptions`, `validations_run`, `unresolved_risks`
 
 ## Current repo-scoped custom-agent baseline
 
@@ -202,7 +195,6 @@ Every delegated result should include:
 11. `security_consent_auditor`: IAM, consent, vault, and PKM trust-boundary review.
 12. `voice_systems_architect`: One Voice and Kai compatibility runtime contract review.
 13. `local_model_judge`: grades on-device small-model output via the review-queue handoff. Wave-2 addition with its own lane on purpose: the Puppy One judging contract requires that the judge is never the answerer, so no agent that produces on-device output may also grade it, and no existing agent could absorb the role without collapsing that separation.
-
 14. `ai_platform_engineer`: governed model, ADK and inference integration review.
 15. `chief_systems_architect`: cross-system architecture and invariant synthesis.
 16. `cloud_platform_engineer`: cloud capability, custody and resource lifecycle review.
@@ -222,7 +214,7 @@ per-host adapters, startup hooks or generated Markdown copies of those lanes.
 2. Use active host controls; repo files do not register tools on hosts that do not
    load them. Check state: `send_message` reaches running agents; use supported
    follow-up or resume for idle or completed agents, then verify they are running.
-3. Keep lanes read-only and return file changes to the parent; inherit the parent's model unless the canonical lane gives a reviewed reason.
+3. Default to read-only. Apply the explicit isolated-edit authorization above when granted. Return changes to the parent for integration. Inherit the parent model unless the user or canonical lane directs otherwise.
 
 Verify child terminal state, cleanup and supported closure before reclaiming capacity;
 if closure is unavailable, report it. Preserve the close freeze circuit breaker.
