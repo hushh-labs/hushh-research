@@ -32,6 +32,7 @@ import inspect
 import json
 import re
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -284,7 +285,6 @@ class TestServerSideResolution:
         for action_id, slots in (
             ("consent.request", {"proposal_id": "gone"}),
             ("consent.revoke", {"grant_id": "gone"}),
-            ("consent.cancel_request", {"request_id": "gone"}),
         ):
             resolved = _resolved_directive_slots(action_id, slots, _ctx(_state()))
             # Unchanged, so the handler refuses rather than acting on a guess.
@@ -304,15 +304,14 @@ class TestServerSideResolution:
         assert resolved["scope"] == "attr.professional.employment"
         assert resolved["requestId"] == "req_7"
 
-    def test_cancelling_without_naming_one_takes_the_most_recent(self):
-        # The documented usual case: "withdraw the request I just sent".
+    def test_cancel_only_resolves_an_explicit_request_handle(self):
         state = _state()
         state[action_tools._STATE_SENT_REQUEST_HANDLES] = {
             "r1": {"bundleId": "bundle_newest", "displayName": "Sarah Chen"},
             "r2": {"bundleId": "bundle_older", "displayName": "Dev Patel"},
         }
-        resolved = _resolved_directive_slots("consent.cancel_request", {}, _ctx(state))
-        assert resolved["bundleId"] == "bundle_newest"
+        for slots in ({}, {"bundleId": "bundle_newest"}, {"request_id": "r1", "requestId": "r2"}):
+            assert _resolved_directive_slots("consent.cancel_request", slots, _ctx(state)) == {}
         named = _resolved_directive_slots(
             "consent.cancel_request", {"request_id": "r2"}, _ctx(state)
         )
@@ -409,8 +408,6 @@ class TestRevokeAndCancelAreTargetable:
         request_handles = [row["requestId"] for row in result["requests"]]
         assert all(handle.startswith("r_") for handle in request_handles)
         assert "bundle_newest" not in json.dumps(result)
-        # Listing order remains newest first for the unnamed fallback, while
-        # each handle is keyed to its bundle identity.
         handles = state[action_tools._STATE_SENT_REQUEST_HANDLES]
         assert list(handles) == request_handles
         assert handles[request_handles[0]]["bundleId"] == "bundle_newest"
@@ -542,7 +539,9 @@ class TestRevokeAndCancelAreTargetable:
         ):
             listing = await list_my_outgoing_information_requests(_ctx(state))
             cancellation = await action_tools.run_app_action(
-                "consent.cancel_request", {}, _ctx(state)
+                "consent.cancel_request",
+                {"requestId": listing["requests"][0]["requestId"]},
+                _ctx(state),
             )
         assert listing["status"] == "partial"
         assert "count" not in listing
@@ -629,7 +628,7 @@ class TestRevokeAndCancelAreTargetable:
         resolved = _resolved_directive_slots(
             "consent.cancel_request", {"request_id": first_handles["Sarah"]}, _ctx(state)
         )
-        assert resolved == {"request_id": first_handles["Sarah"]}
+        assert resolved == {}
 
     @pytest.mark.asyncio
     async def test_both_listings_fail_closed_without_a_vault_owner_session(self):
@@ -637,37 +636,97 @@ class TestRevokeAndCancelAreTargetable:
         assert (await list_my_outgoing_information_requests(_ctx({})))["status"] == "blocked"
 
     @pytest.mark.asyncio
-    async def test_cancel_without_a_handle_refreshes_the_newest_open_request(self):
+    @pytest.mark.parametrize("hours", [(15, 9), (10, 9), (15,)])
+    @pytest.mark.parametrize("read_clock", [True, False])
+    async def test_empty_cancel_needs_selection_even_after_clock(self, hours, read_clock):
         state = {
             **_state(),
             action_tools._STATE_TYPED_CHAT_CONTEXT: True,
-            action_tools._STATE_VOICE_CONTEXT: {
-                "screen": "app",
-                "available_action_ids": [],
-                "executable_action_ids": [],
-            },
+            "hussh:timezone": "America/Los_Angeles",
         }
+        context = _ctx(state)
+        context.invocation_id = "turn"
+        context.user_content = types.Content(
+            role="user", parts=[types.Part.from_text(text="cancel the request I sent this morning")]
+        )
         sent = [
             {
-                "bundleId": "bundle_newest",
-                "personRef": PERSON_REF,
+                "bundleId": f"bundle_{hour}",
                 "displayName": "Sarah Chen",
-                "purpose": "Checking references",
-                "sentAt": "2026-09-21",
+                "sentAt": f"2026-12-15T{hour:02}:00:00-08:00",
             }
+            for hour in hours
         ]
         with (
             _auth(),
             patch.object(
                 InformationRequestService, "list_outgoing", new=AsyncMock(return_value=sent)
-            ) as list_outgoing,
+            ),
         ):
-            result = await action_tools.run_app_action("consent.cancel_request", {}, _ctx(state))
+            if read_clock:
+                with patch.object(action_tools, "datetime") as clock:
+                    clock.now.return_value = datetime.fromisoformat("2026-12-15T16:00:00-08:00")
+                    await action_tools.get_current_time(context)
+                assert state[action_tools._STATE_DOCUMENT_CLOCK_RECEIPT]["date"] == "2026-12-15"
+            result = await action_tools.run_app_action("consent.cancel_request", {}, context)
+            assert result["status"] == "input_needed"
+            assert result["missing_slot"] == "request_id"
+            assert "directive" not in result
+            assert f"{action_tools._STATE_PENDING_DIRECTIVE}:consent.cancel_request" not in state
+            assert [row["sentAt"] for row in result["requests"]] == [row["sentAt"] for row in sent]
+            assert "bundle_" not in json.dumps(result)
+            if hours == (15, 9):
+                selected = await action_tools.run_app_action(
+                    "consent.cancel_request",
+                    {"request_id": result["requests"][1]["requestId"], "bundleId": "forged"},
+                    context,
+                )
+                assert selected["status"] == "confirm_pending"
+                assert selected["directive"]["slots"]["bundleId"] == "bundle_9"
+                assert "forged" not in json.dumps(selected)
 
-        assert result["status"] == "confirm_pending"
-        assert result["directive"]["slots"]["bundleId"] == "bundle_newest"
-        assert result["directive"]["slots"]["displayName"] == "Sarah Chen"
-        list_outgoing.assert_awaited_once_with(requester_user_id="user_1", limit=11)
+    @pytest.mark.asyncio
+    async def test_removed_cancel_handle_cannot_fall_back_or_supply_a_raw_target(self):
+        state = {**_state(), action_tools._STATE_TYPED_CHAT_CONTEXT: True}
+        context = _ctx(state)
+        with (
+            _auth(),
+            patch.object(
+                InformationRequestService,
+                "list_outgoing",
+                new=AsyncMock(side_effect=[[{"bundleId": "old"}], [{"bundleId": "other"}]]),
+            ),
+        ):
+            listing = await list_my_outgoing_information_requests(context)
+            result = await action_tools.run_app_action(
+                "consent.cancel_request",
+                {"request_id": listing["requests"][0]["requestId"], "bundleId": "forged"},
+                context,
+            )
+        assert result["status"] == "input_needed"
+        assert "directive" not in result
+        assert "forged" not in json.dumps(result)
+
+    @pytest.mark.asyncio
+    async def test_cancel_cannot_use_a_cached_target_after_read_failure(self):
+        state = {**_state(), action_tools._STATE_TYPED_CHAT_CONTEXT: True}
+        context = _ctx(state)
+        with (
+            _auth(),
+            patch.object(
+                InformationRequestService,
+                "list_outgoing",
+                new=AsyncMock(side_effect=[[{"bundleId": "old"}], RuntimeError("offline")]),
+            ),
+        ):
+            listing = await list_my_outgoing_information_requests(context)
+            result = await action_tools.run_app_action(
+                "consent.cancel_request",
+                {"requestId": listing["requests"][0]["requestId"]},
+                context,
+            )
+        assert result["status"] == "failed"
+        assert "directive" not in result
 
     def test_chat_lifecycle_actions_remain_reachable_without_screen_inventory(self):
         for action_id in CONSENT_LIFECYCLE_IDS - {"consent.request"}:

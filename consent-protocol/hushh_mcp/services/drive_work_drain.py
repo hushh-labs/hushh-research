@@ -50,6 +50,7 @@ WORKER_JOB_LIMITS = {
     "document_deliveries": 8,
 }
 STAGE_WORKERS = {
+    "issued": frozenset({"document_deliveries", "owner_payouts", "refunds", "packet_orders"}),
     "groups": frozenset({"groups"}),
     "documents": frozenset({"documents"}),
     "suggestions": frozenset({"suggestions", "searches", "period_packets"}),
@@ -378,22 +379,22 @@ class DriveWorkDrain:
     ) -> None:
         # Sharing permissions precede notifications in the same stage. Other
         # stages run on their own fixed scheduler jobs, never in this request.
-        self._workers = (
-            ("groups", group_worker or DriveGroupIndexJob()),
-            ("documents", document_worker or DriveDocumentWorker()),
-            ("suggestions", suggestion_worker or DriveSuggestionWorker()),
-            ("searches", search_worker or DriveOwnerSearchWorker()),
-            ("period_packets", period_packet_worker or DrivePeriodPacketService()),
-            ("permissions", permission_worker or DrivePermissionWorker()),
-            ("bulk_shares", bulk_share_worker or DriveBulkShareWorker()),
-            ("document_deliveries", document_delivery_worker or DocumentDeliveryWorker()),
-            ("bulk_removals", bulk_removal_worker or DriveRequestBulkRemovalWorker()),
-            ("checkouts", checkout_worker or DriveRequestPaymentCheckoutWorker()),
-            ("notifications", notification_worker or DriveShareNotificationWorker()),
-            ("refunds", refund_worker or DriveRequestPaymentRefundWorker()),
-            ("owner_payouts", owner_payout_worker or DriveRequestOwnerPayoutWorker()),
+        self._factories = (
+            ("groups", group_worker, DriveGroupIndexJob),
+            ("documents", document_worker, DriveDocumentWorker),
+            ("suggestions", suggestion_worker, DriveSuggestionWorker),
+            ("searches", search_worker, DriveOwnerSearchWorker),
+            ("period_packets", period_packet_worker, DrivePeriodPacketService),
+            ("permissions", permission_worker, DrivePermissionWorker),
+            ("bulk_shares", bulk_share_worker, DriveBulkShareWorker),
+            ("document_deliveries", document_delivery_worker, DocumentDeliveryWorker),
+            ("bulk_removals", bulk_removal_worker, DriveRequestBulkRemovalWorker),
+            ("checkouts", checkout_worker, DriveRequestPaymentCheckoutWorker),
+            ("notifications", notification_worker, DriveShareNotificationWorker),
+            ("refunds", refund_worker, DriveRequestPaymentRefundWorker),
+            ("owner_payouts", owner_payout_worker, DriveRequestOwnerPayoutWorker),
             # PKM packet refunds ride the same minute-by-minute sharing drain.
-            ("packet_orders", packet_order_worker or PkmPacketOrderWorker()),
+            ("packet_orders", packet_order_worker, PkmPacketOrderWorker),
         )
 
     async def run(
@@ -415,14 +416,14 @@ class DriveWorkDrain:
 
         deadline = self._now() + deadline_seconds
         summaries: dict[str, dict[str, int]] = {}
-        for name, _ in self._workers:
-            if name not in STAGE_WORKERS[stage]:
+        workers = []
+        for name, supplied, factory in self._factories:
+            if name in STAGE_WORKERS[stage]:
+                workers.append((name, supplied if supplied is not None else factory()))
+            else:
                 summaries[name] = {"deferred": 1}
 
         async def run_worker(name, worker):
-            if name not in STAGE_WORKERS[stage]:
-                summaries[name] = {"deferred": 1}
-                return
             remaining = deadline - self._now()
             budget = min(STAGE_MAX_SECONDS[name], int(remaining))
             if budget < STAGE_MIN_SECONDS[name]:
@@ -436,6 +437,11 @@ class DriveWorkDrain:
                         else min(max_jobs_per_worker, WORKER_JOB_LIMITS[name]),
                         deadline_seconds=budget,
                         **({"v1_only": True} if stage == "v1" else {}),
+                        **(
+                            {"issued_only": True}
+                            if stage == "issued" and name == "document_deliveries"
+                            else {}
+                        ),
                     )
             except TimeoutError:
                 summaries[name] = {"deadline": 1}
@@ -447,7 +453,7 @@ class DriveWorkDrain:
         if stage == "suggestions":
             # Independent read-only leases each get a bounded slice. A slow
             # preparation cannot starve metadata searches.
-            await asyncio.gather(*(run_worker(name, worker) for name, worker in self._workers))
+            await asyncio.gather(*(run_worker(name, worker) for name, worker in workers))
         elif stage == "v1":
             # Each worker has its own V1-only candidate and claim fence. Run
             # search, Checkout preparation and paid grants together; then
@@ -455,24 +461,24 @@ class DriveWorkDrain:
             await asyncio.gather(
                 *(
                     run_worker(name, worker)
-                    for name, worker in self._workers
+                    for name, worker in workers
                     if name in {"searches", "suggestions", "checkouts", "bulk_shares"}
                 )
             )
-            for name, worker in self._workers:
+            for name, worker in workers:
                 if name == "owner_payouts":
                     await run_worker(name, worker)
             await asyncio.gather(
                 *(
                     run_worker(name, worker)
-                    for name, worker in self._workers
+                    for name, worker in workers
                     if name in {"bulk_removals", "refunds"}
                 )
             )
-        elif stage == "sharing":
-            await run_sharing(self._workers, run_worker)
+        elif stage in {"issued", "sharing"}:
+            await run_sharing(workers, run_worker)
         else:
-            for name, worker in self._workers:
+            for name, worker in workers:
                 await run_worker(name, worker)
 
         return safe_work_drain_result(

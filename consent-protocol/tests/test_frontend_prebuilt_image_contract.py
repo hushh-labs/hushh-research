@@ -1371,28 +1371,50 @@ def test_upsert_gcp_secret_skips_version_add_when_payload_unchanged(
     assert calls == []
 
 
-def test_bootstrap_profiles_get_secret_value_trims_whitespace_only() -> None:
+@pytest.mark.parametrize("source", ["gcloud", "adc"])
+@pytest.mark.parametrize("denied", [False, True])
+def test_bootstrap_profiles_opaque_secret_read(source: str, denied: bool) -> None:
     bootstrap = ROOT / "scripts" / "env" / "bootstrap_profiles.sh"
+    value = "  synthetic value\t "
     script = f"""
 set -euo pipefail
-GCLOUD_AVAILABLE="true"
-ADC_AVAILABLE="false"
+GCLOUD_AVAILABLE="{str(source == "gcloud").lower()}"
+ADC_AVAILABLE="{str(source == "adc").lower()}"
 GCLOUD_TIMEOUT_SECONDS=5
-run_with_timeout() {{ shift; "$@"; }}
-gcloud() {{ printf '   \\t \\n'; }}
-eval "$(awk '/^trim_whitespace\\(\\)/,/^\\}}/' "{bootstrap}")"
+run_with_timeout() {{ printf '%s' "$FIXTURE"; return "$CODE"; }}
+adc_rest_get() {{ printf '%s' "$FIXTURE"; return "$CODE"; }}
+decode_secret_manager_payload() {{ cat; }}
 eval "$(awk '/^get_secret_value\\(\\)/,/^\\}}/' "{bootstrap}")"
-val="$(get_secret_value p S)"
-printf '[%s]' "$val"
+get_secret_value p DB_PASSWORD
 """
-    res = _run(script)
-    assert res.returncode == 0, res.stderr
-    assert res.stdout == "[]"
+    res = _run(script, env={"FIXTURE": value, "CODE": "1" if denied else "0"})
+    assert res.returncode == (1 if denied else 0), res.stderr
+    assert res.stdout == ("" if denied else value)
 
 
 @pytest.mark.parametrize(
     "profile,secrets,expected",
     [
+        (
+            "uat",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT": "  \t ",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING": "  G-STAGING\t",
+                "NEXT_PUBLIC_GTM_ID_UAT": "  GTM-UAT  ",
+                "NEXT_PUBLIC_GTM_ID": "GTM-GENERIC",
+            },
+            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-STAGING", "NEXT_PUBLIC_GTM_ID": "GTM-UAT"},
+        ),
+        (
+            "prod",
+            {
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_PRODUCTION": "  __MISSING__  ",
+                "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": " G-GENERIC ",
+                "NEXT_PUBLIC_GTM_ID_PRODUCTION": "\t ",
+                "NEXT_PUBLIC_GTM_ID_UAT": "GTM-UAT",
+            },
+            {"NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID": "G-GENERIC"},
+        ),
         (
             "prod",
             {
@@ -1479,6 +1501,8 @@ def test_bootstrap_profiles_hydrate_frontend_cloud_precedence(
 set -euo pipefail
 FRONTEND_SERVICE="frontend"
 WARNINGS=()
+eval "$(awk '/^is_placeholder_value\\(\\)/,/^\\}}/' "{bootstrap}")"
+eval "$(awk '/^resolve_analytics_id\\(\\)/,/^\\}}/' "{bootstrap}")"
 eval "$(awk '/^hydrate_frontend_cloud\\(\\)/,/^\\}}/' "{bootstrap}")"
 set_if_non_empty() {{
   if [ -n "$3" ]; then printf '%s=%s\\n' "$2" "$3" >> "$1"; fi
