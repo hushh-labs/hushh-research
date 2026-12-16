@@ -1388,7 +1388,7 @@ def test_advisor_review_brief_surface_uses_default_access_and_fee_terms_when_emp
         c for c in surfaces[0]["createSurface"]["components"] if c["component"] == "KeyValueList"
     )
     access_row = next(r for r in kv_list["rows"] if r["label"] == "Access & fees")
-    assert "Access for one review session only" in access_row["value"]
+    assert "Read-only access for 7 days, revocable at any time." in access_row["value"]
     assert "Advisor fee confirmed in writing" in access_row["value"]
 
 
@@ -1476,3 +1476,30 @@ async def test_trailing_adk_request_confirmation_and_out_of_order_mixed_id_sibli
         ("c2", "from_c2"),
         ("c1", "from_c1"),
     ]
+
+    # 3. Negative control: ID-less historical call paired with a mismatched ID'd response
+    #    must be healed by heal_unanswered_function_calls because normalize_tool_results
+    #    drops any response whose id is not in pending.
+    idless_call = genai_types.Part(
+        function_call=genai_types.FunctionCall(id=None, name="get_market_quotes", args={})
+    )
+    stray_ided_resp = genai_types.Part.from_function_response(
+        name="get_market_quotes", response={"status": "ok"}
+    )
+    stray_ided_resp.function_response.id = "stray-id"
+    req_mismatch = SimpleNamespace(
+        contents=[
+            genai_types.Content(role="user", parts=[genai_types.Part.from_text(text="Quote SPY")]),
+            genai_types.Content(role="model", parts=[idless_call]),
+            genai_types.Content(role="user", parts=[stray_ided_resp]),
+            genai_types.Content(role="user", parts=[genai_types.Part.from_text(text="Next")]),
+        ],
+        config=None,
+    )
+    agent_tree.heal_unanswered_function_calls_before_model(cb_confirm, req_mismatch)
+    agui_turn_timing.timed_one_before_model(cb_confirm, req_mismatch)
+    assert [c.role for c in req_mismatch.contents] == ["user", "model", "user", "model", "user"]
+    kept_frs = [p.function_response for p in req_mismatch.contents[2].parts if p.function_response]
+    assert len(kept_frs) == 1
+    assert kept_frs[0].id is None
+    assert kept_frs[0].response["status"] == "interrupted_read"

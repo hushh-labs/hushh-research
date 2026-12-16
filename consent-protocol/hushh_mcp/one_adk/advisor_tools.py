@@ -798,7 +798,7 @@ async def prepare_advisor_review_brief(
             "consent_scope_plain_english": consent_scope,
             "consent_will_share": consent_will_share,
             "consent_will_not_share": consent_will_not_share,
-            "access_terms": "Access for one review session only; you can revoke it at any time.",
+            "access_terms": "Read-only access for 7 days, revocable at any time.",
             "fee_confirmation_terms": (
                 "No payment is collected now. Any consultation or advisory fee must be "
                 "presented in writing and explicitly confirmed by you before payment."
