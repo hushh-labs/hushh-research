@@ -1,4 +1,6 @@
 import { mocks } from "../fixtures/calendar-agent-page";
+import * as connections from "@/lib/services/private-google-connections";
+import { calendarAccountHash } from "@/lib/google/google-oauth-popup";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -9,6 +11,11 @@ import { CalendarAgentPage } from "@/components/calendar/calendar-agent-page";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import nativeRoutes from "@/native-route-inventory.json";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
+
+const verifiedPrimary = {
+  configured: true, connected: true, status: "connected", access_level: "manage",
+  calendar_list_access: true, scope_csv: "",
+};
 
 describe("CalendarAgentPage", () => {
   beforeEach(() => {
@@ -165,6 +172,65 @@ describe("CalendarAgentPage", () => {
     await waitFor(() => expect(mocks.status).toHaveBeenCalledTimes(2));
   });
 
+  it.each([true, false])("verifies private Calendar permissions after delivery (recovered=%s)", async recovered => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mocks.vaultOwnerToken = "synthetic-owner-capability";
+      mocks.privateConnect.mockResolvedValue({ ok: true, status: "connected" });
+      const stale = { ...verifiedPrimary, private_agent_required: true, access_level: "read" };
+      mocks.status.mockResolvedValueOnce(stale).mockResolvedValueOnce(stale)
+        .mockResolvedValue(recovered ? { ...verifiedPrimary, private_agent_required: true } : stale);
+      render(<CalendarAgentPage />);
+      fireEvent.click(await screen.findByRole("button", { name: "Review Calendar scheduling" }));
+      await waitFor(() => expect(mocks.status).toHaveBeenCalledTimes(2));
+      expect(mocks.attemptSettled).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(mocks.attemptSettled).toHaveBeenCalledExactlyOnceWith(recovered ? "returned" : "failed");
+      expect(mocks.privateConnect).toHaveBeenCalledOnce();
+      expect(mocks.startConnect).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["wrong-account", "read-only", "verified"])("checks private delivery identity and scope (%s)", async mode => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mocks.vaultOwnerToken = "synthetic-owner-capability";
+      const id = "a".repeat(32);
+      mocks.privateConnect.mockResolvedValue({ ok: true, status: "connected", accountId: id });
+      mocks.status.mockResolvedValueOnce({ ...verifiedPrimary, private_agent_required: true, access_level: "read" })
+        .mockResolvedValue({ ...verifiedPrimary, private_agent_required: true });
+      const inventory = vi.spyOn(connections, "privateGoogleAccounts").mockResolvedValue([{
+        accountId: mode === "wrong-account" ? "b".repeat(32) : id, isDefault: true,
+        connectorId: "calendar", provider: "google", status: "connected", credentialId: "synthetic",
+        email: null, accessLevel: "manage", capabilities: { read: true, manage: mode !== "read-only", calendarList: true },
+      }]);
+      render(<CalendarAgentPage />);
+      fireEvent.click(await screen.findByRole("button", { name: "Review Calendar scheduling" }));
+      await waitFor(() => expect(inventory).toHaveBeenCalled());
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(mocks.attemptSettled).toHaveBeenCalledExactlyOnceWith(mode === "verified" ? "returned" : "failed");
+      expect(mocks.privateConnect).toHaveBeenCalledOnce();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("ignores private readback after the owner changes", async () => {
+    mocks.vaultOwnerToken = "synthetic-owner-capability";
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: "connected" });
+    let finish!: (value: unknown) => void;
+    const disconnected = { configured: true, connected: false, status: "disconnected", scope_csv: "", private_agent_required: true };
+    mocks.status.mockResolvedValueOnce(disconnected)
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValue(disconnected);
+    const view = render(<CalendarAgentPage />);
+    fireEvent.click(await waitForConnectButton());
+    await waitFor(() => expect(mocks.status).toHaveBeenCalledTimes(2));
+    mocks.ownerId = "other-owner";
+    view.rerender(<CalendarAgentPage />);
+    await act(async () => finish(verifiedPrimary));
+    expect(mocks.attemptSettled).not.toHaveBeenCalledWith("returned");
+    expect(screen.queryByText("Connected")).toBeNull();
+  });
+
   it("pairs the manual Calendar disconnect only after confirmation and keeps additional accounts available", async () => {
     const second = { account_id: "second", google_email: "second@example.com", status: "connected" as const, connected: true, access_level: "manage" as const, calendar_list_access: true };
     mocks.status.mockResolvedValue({
@@ -178,7 +244,7 @@ describe("CalendarAgentPage", () => {
 
     render(<CalendarAgentPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Disconnect Calendar" }));
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
 
     await waitFor(() => expect(mocks.disconnect).toHaveBeenCalledOnce());
     expect(mocks.captureAttempt).toHaveBeenCalledExactlyOnceWith("calendar.connection.disconnect", "calendar-user");
@@ -454,6 +520,7 @@ describe("CalendarAgentPage", () => {
     expect(finish).not.toHaveBeenCalled();
     fireEvent.click(connect);
     await waitForConsentWindow();
+    mocks.status.mockResolvedValueOnce(verifiedPrimary);
     const attempt = JSON.parse(mocks.popupAttempt);
     await act(async () => window.dispatchEvent(new MessageEvent("message", {
       origin: window.location.origin, source: mocks.popup,
@@ -479,7 +546,7 @@ describe("CalendarAgentPage", () => {
     mocks.startConnect.mockRejectedValue(new Error("stop after request"));
     render(<CalendarAgentPage journeyVariant={journeyVariant} />);
     fireEvent.click(await screen.findByRole("button", { name: "Disconnect Calendar" }));
-    fireEvent.click(screen.getByRole("button", { name: "Disconnect", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
     await waitFor(() => expect(mocks.disconnect).toHaveBeenCalledWith("firebase-token", "calendar-user"));
     expect(screen.queryByTestId("calendar-connect-hero")).toBeNull();
     await act(async () => settleDisconnect({ configured: true, connected: false, status: "disconnected", scope_csv: "" }));
@@ -494,7 +561,7 @@ describe("CalendarAgentPage", () => {
     }));
   });
 
-  it("keeps a verified popup success authoritative without a second status read", async () => {
+  it("waits for authoritative primary permissions before accepting popup success", async () => {
     mocks.status.mockResolvedValue({
       configured: true, connected: false, status: "disconnected", scope_csv: "",
     });
@@ -505,6 +572,8 @@ describe("CalendarAgentPage", () => {
     fireEvent.click(await waitForConnectButton());
     await waitForConsentWindow();
     const statusReadsBeforeCallback = mocks.status.mock.calls.length;
+    let resolveStatus!: (value: unknown) => void;
+    mocks.status.mockImplementationOnce(() => new Promise(resolve => { resolveStatus = resolve; }));
     const attempt = JSON.parse(mocks.popupAttempt) as { attemptId: string };
     act(() => {
       window.dispatchEvent(new MessageEvent("message", {
@@ -516,18 +585,67 @@ describe("CalendarAgentPage", () => {
         },
       }));
     });
-    await waitFor(() =>
-      expect(
-        screen.queryByRole("button", { name: "Connect your calendar" }),
-      ).toBeNull(),
-    );
-    expect(mocks.status).toHaveBeenCalledTimes(statusReadsBeforeCallback);
+    await waitFor(() => expect(mocks.status).toHaveBeenCalledTimes(statusReadsBeforeCallback + 1));
+    expect(mocks.attemptSettled).not.toHaveBeenCalled();
+    await act(async () => resolveStatus(verifiedPrimary));
+    expect(mocks.attemptSettled).toHaveBeenCalledExactlyOnceWith("returned");
+    expect(screen.queryByRole("button", { name: "Connect your calendar" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Allow One to find subscribed calendars" })).toBeNull();
     expect(mocks.trackEvent).not.toHaveBeenCalledWith(
       "one_calendar_action",
       expect.objectContaining({ action: "connected" }),
     );
   });
+
+  it.each(["stale", "storage", "missing", "read-only", "no-list", "duplicate", "wrong-attempt"])(
+    "checks the exact added account after a %s readback", async mode => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      try {
+        const primary = { ...verifiedPrimary, account_id: "default" };
+        const added = { ...primary, account_id: "added" };
+        const unrelated = { ...primary, account_id: "other" };
+        const initial = { ...verifiedPrimary, accounts: [primary] };
+        const current = { ...initial, accounts: [primary, unrelated, added] };
+        mocks.status.mockResolvedValueOnce(initial);
+        mocks.status.mockResolvedValueOnce({ ...initial, accounts: [primary, unrelated] });
+        const rows = mode === "duplicate" ? [added, added] : [{
+          ...added, access_level: mode === "read-only" ? "read" : "manage", calendar_list_access: mode !== "no-list",
+        }];
+        mocks.status.mockResolvedValue({ ...current, accounts: [primary, unrelated, ...rows] });
+        mocks.startConnect.mockResolvedValue({ authorize_url:
+          `https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=${encodeURIComponent(new URL("/one/profile/google/oauth/return", window.location.origin).href)}` });
+        render(<CalendarAgentPage />);
+        fireEvent.click(await screen.findByRole("button", { name: "Add Calendar account" }));
+        await waitForConsentWindow();
+        const attempt = JSON.parse(mocks.popupAttempt);
+        const hash = await calendarAccountHash(mode === "wrong-attempt" ? { ...attempt, attemptId: "older" } : attempt, "added");
+        const data = { schemaVersion: 1, type: "google_oauth_settlement", attemptId: attempt.attemptId,
+          service: "calendar", outcome: "succeeded", calendarAccountHash: mode === "missing" ? undefined : hash };
+        await act(async () => {
+          if (mode === "storage") {
+            window.localStorage.setItem("one_google_oauth_popup_settlement_v1", JSON.stringify({ ...data, sentAt: Date.now() }));
+            window.dispatchEvent(new Event("focus"));
+          } else {
+            window.dispatchEvent(new MessageEvent("message", { origin: window.location.origin, source: mocks.popup, data }));
+          }
+        });
+        expect(mocks.attemptSettled).not.toHaveBeenCalledWith("returned");
+        // Allow Web Crypto to finish between the bounded retry timers.
+        for (let tick = 0; tick < 12 && !mocks.attemptSettled.mock.calls.length; tick++) {
+          await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+        }
+        if (mode === "stale" || mode === "storage") {
+          expect(mocks.attemptSettled).toHaveBeenCalledExactlyOnceWith("returned");
+          expect(screen.getByText("Allow meeting files added")).toBeVisible();
+        } else {
+          expect(mocks.attemptSettled).toHaveBeenCalledExactlyOnceWith("failed");
+          expect(screen.queryByText("Allow meeting files added")).toBeNull();
+        }
+        expect(mocks.startConnect).toHaveBeenCalledOnce();
+        expect(mocks.status.mock.calls.length).toBeLessThanOrEqual(4);
+      } finally { vi.useRealTimers(); }
+    }
+  );
 
   it("ignores an older account upgrade status after another account finishes", async () => {
     const meetScopes = "https://www.googleapis.com/auth/meetings.space.readonly https://www.googleapis.com/auth/drive.meet.readonly https://www.googleapis.com/auth/drive.metadata.readonly";
@@ -686,13 +804,29 @@ describe("CalendarAgentPage", () => {
     expect(mocks.attemptSettled).toHaveBeenCalledExactlyOnceWith("cancelled");
   });
 
+  it("does not infer a native completion from an unrelated new row", async () => {
+    mocks.native = true;
+    const primary = { ...verifiedPrimary, account_id: "default" };
+    mocks.status.mockResolvedValue({ ...verifiedPrimary, accounts: [primary] });
+    mocks.startNativeConnect.mockResolvedValue({ server_client_id: "native-client", access_level: "manage", state: "state" });
+    mocks.connectCalendar.mockResolvedValue({ serverAuthCode: "auth-code" });
+    mocks.completeNativeConnect.mockResolvedValue({ ...verifiedPrimary, completed_account_id: "missing",
+      accounts: [primary, { ...primary, account_id: "other" }] });
+    render(<CalendarAgentPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add Calendar account" }));
+    await waitFor(() => expect(mocks.trackEvent).toHaveBeenCalledWith("one_calendar_action", {
+      route_id: "one_calendar", action: "connected", result: "error",
+    }));
+    expect(mocks.attemptSettled).not.toHaveBeenCalledWith("returned");
+  });
+
   it("accepts a native additional Calendar account when the legacy default is disconnected", async () => {
     mocks.native = true;
     const existing = { account_id: "second", google_email: "second@example.com", connected: true, status: "connected", access_level: "manage", calendar_list_access: true };
     mocks.status.mockResolvedValue({ configured: true, connected: false, status: "disconnected", scope_csv: "", accounts: [existing] });
     mocks.startNativeConnect.mockResolvedValue({ server_client_id: "native-client", access_level: "manage", include_calendar_list: true, include_guest_photos: true, include_meeting_files: true, state: "state" });
     mocks.connectCalendar.mockResolvedValue({ serverAuthCode: "auth-code" });
-    mocks.completeNativeConnect.mockResolvedValue({ configured: true, connected: false, status: "disconnected", scope_csv: "", accounts: [existing, { ...existing, account_id: "third", google_email: "third@example.com" }] });
+    mocks.completeNativeConnect.mockResolvedValue({ configured: true, connected: false, status: "disconnected", scope_csv: "", completed_account_id: "third", accounts: [existing, { ...existing, account_id: "third", google_email: "third@example.com" }] });
     render(<CalendarAgentPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Add Calendar account" }));
     await waitFor(() => expect(mocks.trackEvent).toHaveBeenCalledWith("one_calendar_action", {
@@ -831,6 +965,7 @@ describe("CalendarAgentPage", () => {
     await waitFor(() => expect(mocks.status).toHaveBeenCalledTimes(2));
     fireEvent.click(await waitForConnectButton());
     await waitForConsentWindow();
+    mocks.status.mockResolvedValueOnce(verifiedPrimary);
     const attempt = JSON.parse(mocks.popupAttempt);
     await act(async () => {
       window.dispatchEvent(new MessageEvent("message", { origin: window.location.origin, source: mocks.popup, data: { schemaVersion: 1, type: "google_oauth_settlement", attemptId: attempt.attemptId, service: "calendar", outcome: "succeeded" } }));
@@ -838,12 +973,12 @@ describe("CalendarAgentPage", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Connect your calendar" })).toBeNull());
     view.rerender(<CalendarAgentPage connectionPending />);
     expect(screen.queryByTestId("calendar-connect-hero")).toBeNull();
-    expect(await screen.findByRole("heading", { name: "Calendar", exact: true })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Calendar" })).toBeTruthy();
     await act(async () => settlement === "resolve"
       ? finish({ configured: true, connected: false, status: "disconnected", scope_csv: "" })
       : fail(new Error("Stale request failed")));
     expect(screen.queryByTestId("calendar-connect-hero")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Calendar", exact: true })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Calendar" })).toBeTruthy();
   });
 
 });
