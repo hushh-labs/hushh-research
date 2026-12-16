@@ -341,6 +341,11 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
                   ? "Drop or upload a PDF, CSV, or XLSX brokerage statement, or link your brokerage directly via Plaid. Your holdings stay encrypted in your vault."
                   : "Unlock your vault to upload a statement or link a brokerage account."}
               </p>
+              {unlocked ? (
+                <p className="text-xs text-muted-foreground">
+                  Confirming an import sets it as your active portfolio snapshot while keeping earlier saved statements available under Sources.
+                </p>
+              ) : null}
             </div>
             <input ref={fileInput} hidden type="file" accept={STATEMENT_FILE_ACCEPT} onChange={event => {
               const file = event.currentTarget.files?.[0];
@@ -352,25 +357,27 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
                 type="button"
                 variant="blue"
                 size="standard"
+                className="gap-2"
                 disabled={!unlocked || busy}
                 onClick={() => fileInput.current?.click()}
               >
-                <FileUp aria-hidden="true" className="size-4" />
-                Upload your portfolio
+                <FileUp aria-hidden="true" className="size-4 shrink-0" />
+                <span>Upload your portfolio</span>
               </Button>
               <Button
                 type="button"
                 variant="muted"
                 size="standard"
+                className="gap-2"
                 disabled={!unlocked || busy}
                 onClick={() => void handlePlaidConnect()}
               >
                 {isPlaidBusy ? (
-                  <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" />
+                  <Loader2 aria-hidden="true" className="size-4 shrink-0 motion-safe:animate-spin" />
                 ) : (
-                  <Building2 aria-hidden="true" className="size-4" />
+                  <Building2 aria-hidden="true" className="size-4 shrink-0" />
                 )}
-                {isPlaidBusy ? "Opening Plaid…" : "Link via Plaid"}
+                <span>{isPlaidBusy ? "Opening Plaid…" : "Link via Plaid"}</span>
               </Button>
             </div>
           </div>

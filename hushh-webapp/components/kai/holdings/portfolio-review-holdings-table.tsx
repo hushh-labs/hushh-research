@@ -72,9 +72,13 @@ export const PortfolioReviewHoldingsTable = memo(function PortfolioReviewHolding
         if (isCash && (quantity === 0 || position.price === 0 || position.price_unavailable)) {
           return <p className="text-muted-foreground">—</p>;
         }
+        const priceMissing =
+          Boolean(position.price_unavailable) ||
+          !Number.isFinite(position.price) ||
+          position.price <= 0;
         return (
           <>
-            <p>{position.price_unavailable ? "—" : formatReviewMoney(position.price, position.currency || position.iso_currency_code)}</p>
+            <p>{priceMissing ? "—" : formatReviewMoney(position.price, position.currency || position.iso_currency_code)}</p>
             <p className="text-muted-foreground">
               {quantity.toLocaleString(undefined, { maximumFractionDigits: 4 })} {quantity === 1 ? "share" : "shares"}
             </p>

@@ -234,6 +234,7 @@ _SAFE_ACTION_READ_TOOL_NAMES = frozenset(
 _SAFE_FINANCE_MARKET_READ_TOOLS = frozenset(
     {
         "get_market_quotes",
+        "get_market_movers",
         "get_ticker_news",
         "get_cached_stock_verdict",
     }

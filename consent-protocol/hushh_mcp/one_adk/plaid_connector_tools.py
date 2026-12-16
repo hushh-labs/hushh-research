@@ -299,6 +299,33 @@ def before_plaid_connector_tool(
         return _envelope("unavailable", code="vault_required")
     if not state.get(STATE_PLAID_CLIENT_READY):
         return _envelope("unavailable", code="owner_device_required")
+    # Fail-fast (<5ms) for read_plaid_mirror when the unlocked browser explicitly
+    # reported zero linked Plaid institutions, avoiding 50-60s continuation hangs
+    # on affordability/cash-flow queries (the owner may still hold brokerage cash).
+    if name == "read_plaid_mirror":
+        screen_state = state.get("hussh:voice_context")
+        posture_text = resolve_request_secret(
+            state.get(STATE_PLAID_POSTURE), preserve_whitespace=True
+        )
+        has_posture_text = isinstance(posture_text, str) and bool(posture_text.strip())
+        if (
+            isinstance(screen_state, dict)
+            and screen_state.get("plaid_connected") is False
+            and int(screen_state.get("plaid_institution_count") or 0) == 0
+            and not has_posture_text
+        ):
+            return _envelope(
+                "connect_required",
+                connected=False,
+                institution_count=0,
+                code="plaid_not_connected",
+                message=(
+                    "No Plaid bank account is linked yet. Answer affordability or liquidity "
+                    "questions immediately using saved brokerage cash via read_portfolio_snapshot "
+                    "or read_portfolio_context, note missing bank cash-flow/debt visibility, "
+                    "and offer manage_connector(provider='plaid', operation='connect')."
+                ),
+            )
     try:
         request = validate_plaid_tool_request(name, args)
     except (ValueError, TypeError):

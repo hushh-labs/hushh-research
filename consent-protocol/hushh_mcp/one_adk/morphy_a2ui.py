@@ -1489,7 +1489,7 @@ def build_finance_portfolio_surface(
                         "delta": {"@path": "/portfolio/totalDelta"},
                     },
                     {
-                        "label": "Invested",
+                        "label": "Cost basis",
                         "value": {"@path": "/portfolio/investedValue"},
                     },
                     {
@@ -1688,12 +1688,50 @@ def build_plaid_cashflow_surface(
 def build_market_movers_surface(
     *,
     view: Literal["gainers", "losers", "movers"] = "movers",
+    gainers: Sequence[Mapping[str, Any]] | None = None,
+    losers: Sequence[Mapping[str, Any]] | None = None,
+    active: Sequence[Mapping[str, Any]] | None = None,
+    session_label: str | None = None,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
     """Compose the U.S. Market Movers A2UI v1.0 surface with live tab switching."""
     if view not in {"gainers", "losers", "movers"}:
         raise ValueError(f"Unsupported market movers view: {view!r}")
     sid = surface_id or f"market_{view}_{uuid4().hex[:12]}"
+
+    def _fmt_mover_rows(items: Sequence[Mapping[str, Any]] | None) -> list[list[str]]:
+        out: list[list[str]] = []
+        for item in list(items or [])[:8]:
+            if not isinstance(item, Mapping):
+                continue
+            sym = _clamp_table_cell(item.get("ticker") or item.get("symbol") or "", max_len=16)
+            if not sym:
+                continue
+            name = _clamp_table_cell(
+                item.get("name") or item.get("company_name") or sym, max_len=48
+            )
+            raw_p = item.get("price")
+            p_str = (
+                f"${float(raw_p):,.2f}" if isinstance(raw_p, (int, float)) and raw_p > 0 else "--"
+            )
+            raw_c = item.get("change_pct")
+            if isinstance(raw_c, (int, float)):
+                c_val = float(raw_c)
+                c_str = f"{'+' if c_val > 0 else ''}{c_val:.2f}%"
+            else:
+                c_str = "--"
+            out.append([sym, name, p_str, c_str])
+        return out
+
+    gain_rows = _fmt_mover_rows(gainers)
+    lose_rows = _fmt_mover_rows(losers)
+    active_rows = _fmt_mover_rows(active)
+    combined_rows = (gain_rows[:3] + lose_rows[:3]) or active_rows[:6]
+    top_gain = gain_rows[0] if gain_rows else None
+    top_lose = lose_rows[0] if lose_rows else None
+    top_act = active_rows[0] if active_rows else (combined_rows[0] if combined_rows else None)
+    clean_session = str(session_label or "").strip()[:120] or "U.S. equities snapshot"
+
     return _compose_card_surface(
         surface_id=sid,
         title="U.S. market movers",
@@ -1772,16 +1810,16 @@ def build_market_movers_surface(
             "surfaceKind": "market_movers",
             "view": view,
             "market": {
-                "sessionLabel": "U.S. equities snapshot",
-                "topGainer": "Loading...",
-                "topGainerDelta": "--",
-                "topLoser": "Loading...",
-                "topLoserDelta": "--",
-                "mostActive": "Loading...",
-                "mostActiveDelta": "--",
-                "moversRows": [["--", "Fetching market movers", "--", "--"]],
-                "gainersRows": [["--", "Fetching top gainers", "--", "--"]],
-                "losersRows": [["--", "Fetching top losers", "--", "--"]],
+                "sessionLabel": clean_session,
+                "topGainer": top_gain[0] if top_gain else "Loading...",
+                "topGainerDelta": top_gain[3] if top_gain else "--",
+                "topLoser": top_lose[0] if top_lose else "Loading...",
+                "topLoserDelta": top_lose[3] if top_lose else "--",
+                "mostActive": top_act[0] if top_act else "Loading...",
+                "mostActiveDelta": top_act[3] if top_act else "--",
+                "moversRows": combined_rows or [["--", "Fetching market movers", "--", "--"]],
+                "gainersRows": gain_rows or [["--", "Fetching top gainers", "--", "--"]],
+                "losersRows": lose_rows or [["--", "Fetching top losers", "--", "--"]],
             },
         },
     )
@@ -1818,6 +1856,13 @@ def build_stock_preview_surface(
     )
     clean_price = str(price_label or "").strip()[:32] or "Loading..."
     clean_change = str(change_label or "").strip()[:32] or "--"
+    change_role: str | None = (
+        "success"
+        if clean_change.startswith("+")
+        else "danger"
+        if clean_change.startswith(("-", "\u2212"))
+        else None
+    )
     clean_points = [
         {"label": str(pt.get("label") or "")[:32], "value": float(pt["value"])}
         for pt in (price_points or [])
@@ -1827,17 +1872,20 @@ def build_stock_preview_surface(
         and float(pt["value"]) > 0
     ]
     body_ids = ["stock_metrics"]
+    price_metric: dict[str, Any] = {
+        "label": "Last price",
+        "value": {"@path": "/stock/price"},
+        "delta": {"@path": "/stock/change"},
+    }
+    if change_role:
+        price_metric["semanticRole"] = change_role
     components: list[dict[str, Any]] = [
         {
             "id": "stock_metrics",
             "component": "MetricStrip",
             "items": [
                 {"label": "Ticker", "value": clean_ticker},
-                {
-                    "label": "Last price",
-                    "value": {"@path": "/stock/price"},
-                    "delta": {"@path": "/stock/change"},
-                },
+                price_metric,
                 {"label": "Your holding", "value": {"@path": "/stock/positionSummary"}},
             ],
         },
@@ -1929,7 +1977,7 @@ def build_market_quotes_surface(
         if as_of and not as_of_seen:
             as_of_seen = as_of
         rows.append([sym, name, price_str, chg_str, source])
-        if len(metric_items) < 3:
+        if len(metric_items) < 4:
             item: dict[str, Any] = {"label": sym, "value": price_str, "delta": chg_str}
             if role:
                 item["semanticRole"] = role
@@ -2214,6 +2262,133 @@ def build_verified_advisors_surface(
         data_model={
             "surfaceKind": "verified_advisors",
             "advisorCount": len(rows),
+        },
+    )
+
+
+def build_advisor_review_brief_surface(
+    *,
+    advisor_name: str = "Verified RIA (to be selected)",
+    advisor_crd: str | None = None,
+    focus_topics: Sequence[str] = (),
+    portfolio_snapshot: Mapping[str, Any] | None = None,
+    consent_will_share: Sequence[str] = (),
+    consent_will_not_share: Sequence[str] = (),
+    access_terms: str = "Access for one review session only; revocable anytime.",
+    fee_terms: str = "Advisor fee confirmed in writing before any payment.",
+    questions: Sequence[str] = (),
+    call_script: str | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose an inline grounded Advisor Review Brief card with explicit Allow/Deny consent scope."""
+    sid = surface_id or f"advisor_brief_{uuid4().hex[:12]}"
+    clean_advisor = str(advisor_name or "Verified RIA (to be selected)").strip()[:90]
+    clean_crd = str(advisor_crd or "").strip()[:32]
+    subtitle = (
+        f"Prepared for {clean_advisor} (CRD {clean_crd}) · Nothing shared until you approve."
+        if clean_crd
+        else "Draft ready in Chat · Nothing shared or booked until you approve."
+    )
+    kv_rows: list[dict[str, Any]] = []
+    clean_topics = [str(t).strip()[:80] for t in list(focus_topics)[:6] if str(t or "").strip()]
+    if clean_topics:
+        kv_rows.append({"label": "Focus topics", "value": ", ".join(clean_topics)[:260]})
+    if isinstance(portfolio_snapshot, Mapping):
+        cur = str(portfolio_snapshot.get("currency") or "USD").upper()
+        total_val = portfolio_snapshot.get("total_value")
+        h_count = portfolio_snapshot.get("holding_count")
+        loss_count = portfolio_snapshot.get("losing_count")
+        obs_date = str(portfolio_snapshot.get("observation_date") or "").strip()
+        snap_bits: list[str] = []
+        if isinstance(total_val, (int, float)):
+            snap_bits.append(f"{cur} {float(total_val):,.2f}")
+        if h_count:
+            snap_bits.append(f"{int(h_count)} holdings")
+        if loss_count:
+            snap_bits.append(f"{int(loss_count)} in loss")
+        if obs_date:
+            snap_bits.append(f"as of {obs_date}")
+        if snap_bits:
+            kv_rows.append({"label": "Portfolio snapshot", "value": " · ".join(snap_bits)[:240]})
+        if portfolio_snapshot.get("is_synthetic_test"):
+            kv_rows.append(
+                {
+                    "label": "Data note",
+                    "value": "Synthetic QA test file; replace with real brokerage statement before acting.",
+                    "semanticRole": "warning",
+                }
+            )
+    will_share_items = [
+        str(x).strip() for x in list(consent_will_share)[:4] if str(x or "").strip()
+    ]
+    if will_share_items:
+        kv_rows.append(
+            {
+                "label": "Will share (with approval)",
+                "value": "; ".join(will_share_items)[:280],
+            }
+        )
+    will_not_items = [
+        str(x).strip() for x in list(consent_will_not_share)[:4] if str(x or "").strip()
+    ]
+    if will_not_items:
+        kv_rows.append(
+            {
+                "label": "Stays private (never shared)",
+                "value": "; ".join(will_not_items)[:280],
+            }
+        )
+    kv_rows.append({"label": "Access & fees", "value": f"{access_terms} {fee_terms}".strip()[:280]})
+
+    body_ids = ["brief_overview"]
+    components: list[dict[str, Any]] = [
+        {
+            "id": "brief_overview",
+            "component": "KeyValueList",
+            "title": "Review brief & consent boundaries",
+            "rows": kv_rows,
+        }
+    ]
+    clean_questions = [str(q).strip() for q in list(questions)[:6] if str(q or "").strip()]
+    if clean_questions:
+        q_lines = "\n".join(f"{idx}. {q}" for idx, q in enumerate(clean_questions, start=1))
+        if call_script and call_script.strip():
+            q_lines = (
+                f"Questions for the advisor:\n{q_lines}\n\nReady opener: {call_script.strip()}"
+            )
+        else:
+            q_lines = f"Questions for the advisor:\n{q_lines}"
+        body_ids.append("brief_questions")
+        components.append(
+            {
+                "id": "brief_questions",
+                "component": "TextBlock",
+                "text": q_lines[:1400],
+                "emphasis": "body",
+            }
+        )
+
+    return _compose_card_surface(
+        surface_id=sid,
+        title="Advisor review brief",
+        subtitle=subtitle[:140],
+        capability_accent="ria",
+        body_ids=body_ids,
+        components=components,
+        footer_actions=[
+            {
+                "label": "Choose verified advisor & scopes",
+                "intent": "finance.share_portfolio:verified_advisor",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            }
+        ],
+        data_model={
+            "surfaceKind": "advisor_review_brief",
+            "advisorName": clean_advisor,
+            "advisorCrd": clean_crd or None,
+            "sharedSilently": False,
         },
     )
 

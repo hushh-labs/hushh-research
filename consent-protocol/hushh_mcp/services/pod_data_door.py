@@ -1251,12 +1251,18 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
                 "personRef": _bounded_str(
                     adv.get("personRef"), limit=64, field="advisor.personRef"
                 ),
+                "riaProfileId": _bounded_str(
+                    adv.get("riaProfileId") or adv.get("ria_profile_id"),
+                    limit=64,
+                    field="advisor.riaProfileId",
+                ),
                 "name": _safe_display_label(adv.get("name"), fallback="Verified advisor"),
                 "firm": _bounded_str(adv.get("firm"), limit=160, field="advisor.firm"),
                 "crd": _bounded_str(adv.get("crd"), limit=32, field="advisor.crd"),
                 "secNumber": _bounded_str(
                     adv.get("secNumber"), limit=32, field="advisor.secNumber"
                 ),
+                "locality": _bounded_str(adv.get("locality"), limit=120, field="advisor.locality"),
                 "verified": _bounded_bool(
                     adv.get("verified"), field="advisor.verified", default=True
                 ),
@@ -2054,23 +2060,29 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                 if not isinstance(item, dict):
                     continue
                 person_ref = str(item.get("personRef") or "").strip() or None
+                ria_profile_id = (
+                    str(item.get("riaProfileId") or item.get("ria_profile_id") or "").strip()
+                    or None
+                )
                 crd = str(item.get("crd") or "").strip() or None
                 dedupe_key = (crd or person_ref or str(item.get("name") or "")).lower()
                 if not dedupe_key or dedupe_key in seen_keys:
                     continue
                 seen_keys.add(dedupe_key)
                 profile_url = (
-                    f"/one/finance/advisors/{crd}"
-                    if crd
-                    else (f"/one/connect/person/{person_ref}" if person_ref else None)
+                    f"/marketplace/ria?riaId={ria_profile_id}"
+                    if ria_profile_id
+                    else (f"/people/{person_ref}" if person_ref else "/marketplace")
                 )
                 advisors.append(
                     {
                         "personRef": person_ref,
+                        "riaProfileId": ria_profile_id,
                         "name": str(item.get("name") or "Verified advisor"),
                         "firm": item.get("firmName") or item.get("firm") or None,
                         "crd": crd,
                         "secNumber": item.get("secNumber") or None,
+                        "locality": str(item.get("locality") or "").strip()[:120] or None,
                         "verified": bool(item.get("verified", True)),
                         "specialties": list(item.get("servicesOffered") or []),
                         "feeStructure": _normalize_fee_structure(
