@@ -125,6 +125,9 @@ regexes = [
   # Reproducible workflow API contract digest for Circle setup and Search actions.
   # Exact generated metadata only; future contract digests remain scanned.
   '''e8b5f1471a8ff3a3c44313dd7c8347d4dd3d3fec40c54f72a65743b02c0fb8a9''',
+  # Reproducible workflow API contract digest after the One naming sweep (E6-i)
+  # changed capability_runtime.py messages. Exact generated metadata only.
+  '''c87660bcc1f458a230458ad3521a3585b99a0dad105985103b46fde19e60b441''',
   # Python enum constant passed to token validation, never token material.
   '''ConsentScope\.VAULT_OWNER''',
   # Public algorithm identifier used by Location recipient-key fixtures.
