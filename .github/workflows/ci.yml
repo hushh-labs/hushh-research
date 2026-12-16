@@ -398,6 +398,8 @@ jobs:
             queue_selection:
               - '**'
             dependencies:
+              - '**/go.mod'
+              - '**/go.sum'
               - '**/package.json'
               - '**/package-lock.json'
               - '**/npm-shrinkwrap.json'
@@ -952,11 +954,12 @@ jobs:
           echo "Authority checks passed."
 
       # No checkout, dependency installation or privileged alert token. The
-      # existing paths job selects this only for dependency-bearing changes.
+      # Require review if the PR file API can truncate the selector's input.
       - name: Review changed dependencies
         if: >-
           (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
-          needs.paths.outputs.dependencies != 'false'
+          (needs.paths.outputs.dependencies != 'false' ||
+           (github.event_name == 'pull_request' && (github.event.pull_request.changed_files || 3000) >= 3000))
         timeout-minutes: 1
         shell: bash
         env:

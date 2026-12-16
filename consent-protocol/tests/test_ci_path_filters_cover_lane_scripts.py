@@ -155,6 +155,8 @@ def test_dependency_review_filter_is_scoped_and_wired_to_preflight():
     for path in (
         "hushh-webapp/package-lock.json",
         "packages/hushh-mcp/package.json",
+        "hushh-webapp/e2e/fixtures/direct-calls-relay/go.mod",
+        "hushh-webapp/e2e/fixtures/direct-calls-relay/go.sum",
         "consent-protocol/requirements-dev.txt",
         "consent-protocol/uv.lock",
         "consent-protocol/pyproject.toml",

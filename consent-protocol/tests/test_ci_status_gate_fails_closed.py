@@ -360,7 +360,8 @@ def test_changed_dependency_review_compares_all_pages_without_blocking_existing_
     assert not step.get("continue-on-error")
     for event in ("pull_request", "merge_group"):
         assert f"github.event_name == '{event}'" in step["if"]
-    assert "needs.paths.outputs.dependencies != 'false'" in step["if"]
+    assert "needs.paths.outputs.dependencies != 'false' ||" in step["if"]
+    assert "github.event.pull_request.changed_files || 3000) >= 3000" in step["if"]
     assert step["env"]["DEPENDENCY_BASE"] == (
         "${{ github.event.merge_group.base_sha || github.event.pull_request.base.sha }}"
     )

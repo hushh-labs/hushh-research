@@ -707,7 +707,9 @@ Fail-fast contract:
    UI Contracts, secret scan, DCO/base policy where applicable and path resolution.
 2. The `Preflight Gate` stops dependent work when those prerequisites fail.
    For PRs and uncached merge groups, the existing path filter also selects
-   dependency manifests, lockfiles and Actions changes. Before native, web
+   dependency manifests, lockfiles and Actions changes. A PR with 3,000 or
+   more files, or no file count, requires review because the file list can
+   be incomplete. Before native, web
    and protocol jobs start, compare the event base with the tested merge SHA
    using [GitHub dependency review](https://docs.github.com/en/rest/dependency-graph/dependency-review).
    The read-only step blocks an increased count of a reported advisory for
