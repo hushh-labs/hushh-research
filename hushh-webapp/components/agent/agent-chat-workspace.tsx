@@ -1863,6 +1863,11 @@ export function AgentChatWorkspace({
     ),
   );
   const responseOutputRef = useRef(hasResponseOutput);
+  // A partial answer can stay in the transcript without qualifying as a completed reply.
+  const resetResponseOutput = useCallback(() => {
+    responseOutputRef.current = false;
+    setHasResponseOutput(false);
+  }, []);
   const markResponseOutput = useCallback((delta: string) => {
     if (!delta || responseOutputRef.current) return;
     responseOutputRef.current = true;
@@ -2360,7 +2365,8 @@ export function AgentChatWorkspace({
       setIsStreaming(active.isStreaming);
       setStoppableTurn(active.stoppableTurn);
       stopActiveTurnRef.current = active.stop;
-      const streamingHasOutput = active.messages.some(
+      // A stopped stream can retain a partial bubble until its stop receipt arrives.
+      const streamingHasOutput = active.isStreaming && active.messages.some(
         (message) =>
           message.role === "assistant" &&
           message.status === "streaming" &&
@@ -3095,6 +3101,7 @@ export function AgentChatWorkspace({
     if (chatWake.livePresence === "gone") return "Not responding";
     if (milestoneMoment || replyJustFinished) return "Done";
     if (appOpening) return "Connecting";
+    if (chatWake.livePresence === "unknown") return "Connection not verified";
     return "Ready";
   }, [
     authLoading,
@@ -3155,6 +3162,7 @@ export function AgentChatWorkspace({
     if (isStreaming) {
       return "active" as const;
     }
+    if (chatWake.livePresence === "unknown") return null;
     if (!isChatLoading && !isToolWorking && !isVisiblePkmMemoryWorking && activeToolCalls.length === 0) {
       return "idle" as const;
     }
@@ -5565,6 +5573,7 @@ export function AgentChatWorkspace({
         let running: Promise<void> | undefined;
         const abort = () => controller.abort();
         const settleMessage = (status: "done" | "error", fallback?: string) => {
+          if (status === "error") resetResponseOutput();
           setIsChatLoading(false);
           setIsStreaming(false);
           setMessages(items => items.map(item => item.id === assistantId ? {
@@ -5589,6 +5598,7 @@ export function AgentChatWorkspace({
         };
         const stop = async () => {
           if (!active()) return;
+          resetResponseOutput();
           stopping = true;
           setMessages(items => items.map(item => item.id === assistantId ? {
             ...item, status: "streaming", text: item.text || "Stopping…",
@@ -5640,16 +5650,20 @@ export function AgentChatWorkspace({
               streamEvents: settleVisibleStreamEvents(item.streamEvents, "blocked"),
             } : item));
         } catch (error) {
-          if (operationCurrent()) setMessages(items => items.map(item => item.id === assistantId ? {
-            ...item, status: "error", streamEvents: settleVisibleStreamEvents(item.streamEvents, "error"), text: stopping
-              ? "Could not confirm that One stopped. Reconnect before continuing."
-              : "This connector outcome could not be verified. Reconnect before continuing.",
-          } : item));
+          if (operationCurrent()) {
+            resetResponseOutput();
+            setMessages(items => items.map(item => item.id === assistantId ? {
+              ...item, status: "error", streamEvents: settleVisibleStreamEvents(item.streamEvents, "error"), text: stopping
+                ? "Could not confirm that One stopped. Reconnect before continuing."
+                : "This connector outcome could not be verified. Reconnect before continuing.",
+            } : item));
+          }
           throw error;
         } finally {
           signal?.removeEventListener("abort", abort);
           if (stopActiveTurnRef.current === stop) stopActiveTurnRef.current = null;
           if (streamAbortControllerRef.current === controller) {
+            if (controller.signal.aborted && operationCurrent()) resetResponseOutput();
             streamAbortControllerRef.current = null;
             setActiveToolCalls([]);
             setIsChatLoading(false);
@@ -5670,7 +5684,7 @@ export function AgentChatWorkspace({
       return [...retained, ...reviews.filter(review => !retained.some(item =>
         item.reference.directiveId === review.reference.directiveId)).map(bindReview)];
     });
-  }, [isPuppySurface, applicationOwnerId, markResponseOutput]);
+  }, [isPuppySurface, applicationOwnerId, markResponseOutput, resetResponseOutput]);
 
   useEffect(() => {
     if (
@@ -7816,6 +7830,7 @@ export function AgentChatWorkspace({
       if (!isTurnSessionActive()) return;
       flushThinkingDelta(false);
       flushAssistantDelta();
+      resetResponseOutput();
       if (replacingReply) removeReplacedPlaceholder();
       updateMessage(assistantMessageId, (message) => {
         const hasRenderedSurface = Boolean(
@@ -9105,6 +9120,7 @@ export function AgentChatWorkspace({
           sendingImmediatelyRef.current = null;
           setSendingImmediately(false);
           flushAssistantDelta();
+          resetResponseOutput();
           // Stop visible work immediately. A server receipt still owns the
           // final transcript state, and the operation queue waits for it.
           patchTurnSessionState({ isChatLoading: false, isStreaming: false, stoppableTurn: false, stop: null });
@@ -9819,6 +9835,7 @@ export function AgentChatWorkspace({
             if (isWorkspaceMountedRef.current) slowNotice.finish("failed");
             flushThinkingDelta(false);
             flushAssistantDelta();
+            resetResponseOutput();
             updateMessage(assistantMessageId, (current) =>
               settleAssistantMessageError(current, message),
             );
@@ -9978,6 +9995,7 @@ export function AgentChatWorkspace({
         finishCanceledTurn();
         return;
       }
+      resetResponseOutput();
       const message = rawMessage;
       updateMessage(assistantMessageId, (current) =>
         settleAssistantMessageError(current, message, error),
@@ -10233,13 +10251,14 @@ export function AgentChatWorkspace({
     latestVisibleTurnIdRef.current = debugTurnId;
     setActiveToolCalls([]);
     setIsChatLoading(true);
-    responseOutputRef.current = false;
-    setHasResponseOutput(false);
+    resetResponseOutput();
     setIsStreaming(true);
 
     if (!chatSessionRef.current.isCurrent(chatEpoch)) return "failed";
     const streamAbortController = new AbortController();
     streamAbortControllerRef.current = streamAbortController;
+    const ownsStream = () =>
+      chatSessionRef.current.isCurrent(chatEpoch) && streamAbortControllerRef.current === streamAbortController;
     const releaseForegroundChatPriority = beginForegroundChatPriority();
 
     try {
@@ -10277,7 +10296,7 @@ export function AgentChatWorkspace({
         // confirmation turn can actually emit are wired here.
         handlers: {
           onSpecialistDirective: (directive) => {
-            if (streamAbortController.signal.aborted) return;
+            if (!ownsStream() || streamAbortController.signal.aborted) return;
             if (openPreparedGmailReview(directive, assistantMessageId)) return;
             setPendingSpecialistDirective({ ...directive, sourceAssistantMessageId: assistantMessageId });
           },
@@ -10285,14 +10304,14 @@ export function AgentChatWorkspace({
             void chatMemory.recordUsage({ requestId: usage.modelCallId, inputTokens: usage.inputTokens }).catch(() => undefined);
           },
           onReceiptPrivate: (kind) => {
-            if (streamAbortController.signal.aborted) return;
+            if (!ownsStream() || streamAbortController.signal.aborted) return;
             updateMessage(assistantMessageId, current => ({ ...current, receiptPrivate: {
               ownerId: userId, kind: kind ?? current.receiptPrivate?.kind, vaultEpoch: snapshotVaultSessionEpoch(), conversationId: conversationIdRef.current,
               expiresAt: Date.now() + 5 * 60 * 1000,
             } }));
           },
           onStreamHealth: (signal) => {
-            if (streamAbortController.signal.aborted) return;
+            if (!ownsStream() || streamAbortController.signal.aborted) return;
             if (signal.kind === "waking") {
               setIsTurnWaking(true);
             } else if (signal.kind === "bytes" || signal.kind === "activity") {
@@ -10301,20 +10320,20 @@ export function AgentChatWorkspace({
             slowNotice.signal(signal);
           },
           onStart: ({ conversationId: nextConversationId }) => {
-            if (streamAbortController.signal.aborted) return;
+            if (!ownsStream() || streamAbortController.signal.aborted) return;
             if (nextConversationId) updateConversationId(nextConversationId);
           },
           onToken: (delta) => {
-            if (streamAbortController.signal.aborted) return;
+            if (!ownsStream() || streamAbortController.signal.aborted) return;
             queueAssistantDelta(delta);
           },
           onTextEnd: () => {
-            if (streamAbortController.signal.aborted) return;
+            if (!ownsStream() || streamAbortController.signal.aborted) return;
             if (assistantFlushFrame !== null) window.cancelAnimationFrame(assistantFlushFrame);
             flushAssistantDelta(true);
           },
           onSources: (sources) => {
-            if (streamAbortController.signal.aborted) return;
+            if (!ownsStream() || streamAbortController.signal.aborted) return;
             updateMessage(assistantMessageId, (message) => ({
               ...message,
               sources,
@@ -10336,7 +10355,7 @@ export function AgentChatWorkspace({
             }));
           },
           onComplete: ({ conversationId: nextConversationId }) => {
-            if (streamAbortController.signal.aborted) return;
+            if (!ownsStream() || streamAbortController.signal.aborted) return;
             setActiveToolCalls([]);
             slowNotice.finish("answered");
             flushAssistantDelta();
@@ -10349,7 +10368,8 @@ export function AgentChatWorkspace({
             setIsStreaming(false);
           },
           onError: (message) => {
-            if (streamAbortController.signal.aborted) return;
+            if (!ownsStream() || streamAbortController.signal.aborted) return;
+            resetResponseOutput();
             setActiveToolCalls([]);
             slowNotice.finish("failed");
             flushAssistantDelta();
@@ -10365,9 +10385,10 @@ export function AgentChatWorkspace({
           },
         },
       });
-      if (!chatSessionRef.current.isCurrent(chatEpoch)) return "failed";
+      if (!ownsStream()) return "failed";
       setActiveToolCalls([]);
       if (streamAbortController.signal.aborted) {
+        resetResponseOutput();
         flushAssistantDelta();
         updateMessage(assistantMessageId, (message) => ({
           ...message,
@@ -10402,12 +10423,13 @@ export function AgentChatWorkspace({
       setIsStreaming(false);
       return "answered";
     } catch (error) {
-      if (!chatSessionRef.current.isCurrent(chatEpoch)) return "failed";
+      if (!ownsStream()) return "failed";
+      resetResponseOutput();
       setActiveToolCalls([]);
       slowNotice.finish(streamAbortController.signal.aborted ? "stopped" : "failed");
       flushAssistantDelta();
       let result: FollowUpTurnResult = "failed";
-      if (!chatSessionRef.current.isCurrent(chatEpoch)) return "failed";
+      if (!ownsStream()) return "failed";
       if (streamAbortController.signal.aborted) {
         updateMessage(assistantMessageId, (message) => ({
           ...message,
@@ -10423,7 +10445,7 @@ export function AgentChatWorkspace({
         if (consentBundleId) {
           consentFailure ??= { reason: message, error };
           result = await settleConsentFailure();
-          if (!chatSessionRef.current.isCurrent(chatEpoch)) return "failed";
+          if (!ownsStream()) return "failed";
         } else {
           updateMessage(assistantMessageId, (current) =>
             settleAssistantMessageError(current, message, error),
@@ -10435,7 +10457,7 @@ export function AgentChatWorkspace({
       setIsStreaming(false);
       return result;
     } finally {
-      if (chatSessionRef.current.isCurrent(chatEpoch)) {
+      if (ownsStream()) {
         setActiveToolCalls([]);
       }
       setIsTurnWaking(false);
@@ -10526,13 +10548,14 @@ export function AgentChatWorkspace({
     });
     setActiveToolCalls([]);
     setIsChatLoading(true);
-    responseOutputRef.current = false;
-    setHasResponseOutput(false);
+    resetResponseOutput();
     setIsStreaming(true);
 
     if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
     const streamAbortController = new AbortController();
     streamAbortControllerRef.current = streamAbortController;
+    const ownsStream = () =>
+      chatSessionRef.current.isCurrent(chatEpoch) && streamAbortControllerRef.current === streamAbortController;
 
     const stageIntroNavigation = (toolEvent: AgentChatToolEvent) => {
       if (toolEvent.execution !== "frontend" || !toolEvent.actionId) return;
@@ -10609,18 +10632,18 @@ export function AgentChatWorkspace({
             void chatMemory.recordUsage({ requestId: usage.modelCallId, inputTokens: usage.inputTokens }).catch(() => undefined);
           },
           onToken: (delta) => {
-            if (streamAbortController.signal.aborted) return;
+            if (!ownsStream() || streamAbortController.signal.aborted) return;
             assistantHasToken = true;
             queueAssistantDelta(delta);
           },
           onTextEnd: () => {
-            if (streamAbortController.signal.aborted) return;
+            if (!ownsStream() || streamAbortController.signal.aborted) return;
             if (assistantFlushFrame !== null) window.cancelAnimationFrame(assistantFlushFrame);
             flushAssistantDelta(true);
           },
           onToolWaiting: stageIntroNavigation,
           onComplete: () => {
-            if (streamAbortController.signal.aborted) return;
+            if (!ownsStream() || streamAbortController.signal.aborted) return;
             setActiveToolCalls([]);
             flushAssistantDelta();
             updateIntroMessage(assistantMessageId, (message) => ({
@@ -10636,7 +10659,8 @@ export function AgentChatWorkspace({
             setIsStreaming(false);
           },
           onError: (message) => {
-            if (streamAbortController.signal.aborted) return;
+            if (!ownsStream() || streamAbortController.signal.aborted) return;
+            resetResponseOutput();
             setActiveToolCalls([]);
             flushAssistantDelta();
             updateIntroMessage(assistantMessageId, (current) =>
@@ -10648,10 +10672,11 @@ export function AgentChatWorkspace({
         },
       });
     } catch (error) {
-      if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
+      if (!ownsStream()) return;
+      resetResponseOutput();
       setActiveToolCalls([]);
       cancelAssistantFlush();
-      if (!chatSessionRef.current.isCurrent(chatEpoch)) return;
+      if (!ownsStream()) return;
       if (streamAbortController.signal.aborted) {
         updateIntroMessage(assistantMessageId, (message) => ({
           ...message,
@@ -10671,7 +10696,7 @@ export function AgentChatWorkspace({
       setIsChatLoading(false);
       setIsStreaming(false);
     } finally {
-      if (chatSessionRef.current.isCurrent(chatEpoch)) {
+      if (ownsStream()) {
         setActiveToolCalls([]);
       }
       if (streamAbortControllerRef.current === streamAbortController) {
@@ -13102,6 +13127,7 @@ export function AgentChatWorkspace({
       let bubbleMounted = false;
       const ensureBubble = () => {
         if (bubbleMounted || !isStillMirroring()) return;
+        resetResponseOutput();
         bubbleMounted = true;
         const { timestamp, sentAtMs } = stampNow();
         setMessages((current) => {
@@ -13122,7 +13148,8 @@ export function AgentChatWorkspace({
         setIsChatLoading(true);
         setIsStreaming(true);
         setStoppableTurn(true);
-        stopActiveTurnRef.current = async () => {
+        const stopMirror = async () => {
+          if (!isStillMirroring() || stopActiveTurnRef.current !== stopMirror) return;
           const latestToken = getVaultOwnerToken();
           if (latestToken) {
             await stopMirroredPodTurn({
@@ -13130,8 +13157,16 @@ export function AgentChatWorkspace({
               vaultOwnerToken: latestToken,
             }).catch(() => false);
           }
+          if (!isStillMirroring() || stopActiveTurnRef.current !== stopMirror) return;
+          resetResponseOutput();
+          setActiveToolCalls([]);
+          setIsChatLoading(false);
+          setIsStreaming(false);
+          setStoppableTurn(false);
+          stopActiveTurnRef.current = null;
           controller.abort();
         };
+        stopActiveTurnRef.current = stopMirror;
       };
 
       void (async () => {
@@ -13249,6 +13284,7 @@ export function AgentChatWorkspace({
               },
               onError: () => {
                 if (!isStillMirroring()) return;
+                resetResponseOutput();
                 setActiveToolCalls([]);
                 updateMessage(mirrorMessageId, (message) => ({
                   ...message,
@@ -13261,6 +13297,7 @@ export function AgentChatWorkspace({
           });
           if (!isStillMirroring()) return;
           if (bubbleMounted) {
+            if (!outcome.completed) resetResponseOutput();
             setActiveToolCalls([]);
             setIsChatLoading(false);
             setIsStreaming(false);
@@ -13297,6 +13334,7 @@ export function AgentChatWorkspace({
       isPuppySurface,
       loadConversationList,
       locationChatReviewEnabled,
+      resetResponseOutput,
       restoreConversationMessages,
       updateMessage,
     ],
