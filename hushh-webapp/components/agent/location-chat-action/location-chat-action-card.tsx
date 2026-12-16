@@ -331,7 +331,7 @@ function ReviewControls({ model, busy, onConfirm, onDismiss, onDecline }: {
               className={BUTTON_CLASS}
               size="standard"
               variant={model.confirmTone}
-              disabled={busy || !hasChoice || !validDuration || !!model.error}
+              disabled={busy || !hasChoice || !validDuration}
               onClick={(event) => onConfirm({
                 choiceId: choiceId || undefined,
                 durationMinutes: untilStopped ? undefined : durationMinutes,
