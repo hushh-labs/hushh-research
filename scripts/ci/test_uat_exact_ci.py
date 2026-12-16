@@ -927,6 +927,54 @@ class ExactUatAttemptTest(unittest.TestCase):
         with self.assertRaises(subject.Refused):
             subject.verify_attempt(api, candidate, base, 123, 1)
 
+    def test_pre_sharded_candidate_workflow_qualifies_only_when_proven_in_git(self):
+        candidate, base = "a" * 40, "b" * 40
+        run = _attempt_run(candidate)
+        runs = [run]
+        check = _attempt_check(candidate)
+        pre_sharded_jobs = [
+            job
+            for job in _attempt_jobs(candidate, base)
+            if not job["name"].startswith("Protocol Database (")
+            and not job["name"].startswith("Protocol (Python) (")
+        ] + [
+            {
+                "name": f"Protocol Database ({index}/2)",
+                "run_id": 123,
+                "head_sha": candidate,
+                "status": "completed",
+                "conclusion": "success",
+                "steps": [{"name": "Run serial database contracts", "conclusion": "success"}],
+            }
+            for index in (1, 2)
+        ]
+        api = _AttemptAPI(run, pre_sharded_jobs, runs, check)
+        pre_cutover_workflow = (
+            '  protocol-check:\n    name: "Protocol (Python)"\n'
+            '  protocol-database-check:\n    name: "Protocol Database (1/2)"\n'
+            '  protocol-database-check-two:\n    name: "Protocol Database (2/2)"\n'
+        )
+        post_cutover_workflow = (
+            '  protocol-check:\n    name: "Protocol (Python)"\n'
+            '  protocol-check-two:\n    name: "Protocol (Python) (2/3)"\n'
+            '  protocol-database-check:\n    name: "Protocol Database (1/4)"\n'
+        )
+        with patch.object(subject, "git", return_value=pre_cutover_workflow.encode()) as observed:
+            self.assertEqual(
+                subject.verify_attempt(api, candidate, base, 123, 1, current=True)["run_attempt"],
+                1,
+            )
+            observed.assert_called_once_with("show", f"{candidate}:.github/workflows/ci.yml")
+        with patch.object(subject, "git", return_value=post_cutover_workflow.encode()):
+            with self.assertRaises(subject.Refused):
+                subject.verify_attempt(api, candidate, base, 123, 1, current=True)
+        with patch.object(subject, "git", return_value=pre_cutover_workflow.encode()) as observed:
+            with self.assertRaises(subject.Refused):
+                subject._verify_run_jobs(
+                    api, run, candidate, base, 123, 1, current=True, isolated_candidate="d" * 40
+                )
+            observed.assert_not_called()
+
 
 class ExactUatPartitionTest(unittest.TestCase):
     def test_full_targeted_coverage_preserves_partition(self):
