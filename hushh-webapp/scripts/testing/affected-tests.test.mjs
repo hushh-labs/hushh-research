@@ -440,6 +440,25 @@ test("AST import graph ignores comments and E2E-only dynamic fixtures", () => {
   assert.deepEqual(plan.relatedFiles, [changed]);
 });
 
+test("workspace history contract runs directly alongside related tests only for its workspace", () => {
+  const workspace = "components/agent/agent-chat-workspace.tsx";
+  const contract = "components/agent/__tests__/agent-chat-email-draft-layout.contract.test.ts";
+  const files = {
+    [`hushh-webapp/${workspace}`]: "export const history = true;\n",
+    [`hushh-webapp/${contract}`]: `import { readFileSync } from "node:fs"; readFileSync("${workspace}", "utf8");\n`,
+  };
+  for (const changed of [[workspace], [workspace, contract]]) {
+    const plan = buildImportGraphFixture(files, changed);
+    assert.equal(plan.effectiveLevel, "focused", plan.fallbackReason);
+    assert.deepEqual(plan.relatedFiles, [workspace]);
+    assert.deepEqual(plan.directFiles, [contract]);
+  }
+  const unrelated = buildImportGraphFixture(files, ["lib/fixture.ts"]);
+  assert.equal(unrelated.effectiveLevel, "focused", unrelated.fallbackReason);
+  assert.deepEqual(unrelated.relatedFiles, ["lib/fixture.ts"]);
+  assert.deepEqual(unrelated.directFiles, []);
+});
+
 test("computed unit-test imports select the importer when they resolve to changed input", () => {
   const contract = `contracts/kai/${["one-capability-graph", ".v1.json"].join("")}`;
   const testFile = "__tests__/contracts/graph-loader.test.ts";
