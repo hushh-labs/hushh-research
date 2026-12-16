@@ -532,6 +532,13 @@ export function A2uiConnectorSurfaceCard({
           >
             {accounts.map((acct) => {
               const initial = (acct.identifier[0] ?? "•").toUpperCase();
+              const rowNeedsReauth =
+                acct.status !== "connected" ||
+                (effectiveStatus === "needs_reauth" && !hasReauth);
+              const rowDetail =
+                acct.status === "connected" && rowNeedsReauth
+                  ? `${acct.isPrimary ? "Primary · " : ""}Sign in again`
+                  : acct.detail;
               return (
                 <div
                   key={acct.key}
@@ -551,13 +558,13 @@ export function A2uiConnectorSurfaceCard({
                       <p
                         className={cn(
                           "text-[11.5px] leading-[1.3]",
-                          acct.status !== "connected"
+                          rowNeedsReauth
                             ? "font-medium text-amber-600 dark:text-amber-400"
                             : "text-muted-foreground",
                         )}
                       >
                         {effectiveStatus === "unverified" && acct.status === "connected" ? "Granted · " : null}
-                        {acct.detail}
+                        {rowDetail}
                       </p>
                     </div>
                   </div>
@@ -566,7 +573,7 @@ export function A2uiConnectorSurfaceCard({
                     aria-hidden="true"
                     className={cn(
                       "size-2 shrink-0 rounded-full",
-                      acct.status !== "connected" ? "bg-amber-500"
+                      rowNeedsReauth ? "bg-amber-500"
                         : effectiveStatus === "connected" ? "bg-emerald-500/90" : "bg-muted-foreground/55",
                     )}
                   />

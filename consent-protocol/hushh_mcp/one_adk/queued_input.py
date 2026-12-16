@@ -273,6 +273,12 @@ class QueuedInputRegistry:
                 inbox.pending.clear()
         return Settlement(returned=tuple(returned))
 
+    def has_settled_conversation(self, owner_id: str, conversation_id: str) -> bool:
+        """True when a run for ``(owner_id, conversation_id)`` already settled cleanly."""
+        key = (owner_id, conversation_id)
+        with self._lock:
+            return any(settled_key == key for (settled_key, _) in self._settled)
+
     # ── run-side operations ──────────────────────────────────────────────────
     def drain(self, owner_id: str, conversation_id: str, run_id: str) -> list[_Item]:
         key = (owner_id, conversation_id)
