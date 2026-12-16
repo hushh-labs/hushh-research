@@ -147,7 +147,7 @@ async function fenced(
     return controls.cancelSignal?.aborted ? "not_connected" : outcome;
   } catch (error) {
     if (!current()) return "stale";
-    return isCancelled(error) ? "not_connected" : "failed";
+    return controls.cancelSignal?.aborted || isCancelled(error) ? "not_connected" : "failed";
   } finally {
     controls.signal?.removeEventListener("abort", close);
     close();
@@ -475,15 +475,17 @@ export function connectCalendarInPlace(
     status: Awaited<ReturnType<typeof GoogleCalendarService.status>> & {
       completed_account_id?: string;
     },
-    completedId = status.completed_account_id,
+    targetId = input.additional && accountId === "default" ? status.completed_account_id : accountId,
+    expectedEmail?: string | null,
   ) => {
     const adding = input.additional && accountId === "default";
-    const targetId = adding ? completedId : accountId;
     if (!targetId || (adding && targetId === "default") ||
         (status.completed_account_id && status.completed_account_id !== targetId)) return false;
+    if (status.accounts && status.accounts.filter(row => row.account_id === targetId).length !== 1) return false;
     const selected = calendarAccountStatus(status, targetId);
     return (
       selected?.connected === true &&
+      (!expectedEmail || selected.google_email?.trim().toLowerCase() === expectedEmail) &&
       selected.status === "connected" &&
       (accessLevel !== "manage" || selected.access_level === "manage") &&
       (!includeCalendarList || selected.calendar_list_access === true)
@@ -491,34 +493,43 @@ export function connectCalendarInPlace(
   };
 
   // Delivery can precede inventory visibility. Retry only the read, once.
-  const readAfterConsent = async <T>(
+  const readAfterConsent = async (
     current: () => boolean,
-    read: () => Promise<T>,
-    empty: (value: T) => boolean,
-  ): Promise<T> => {
+    read: () => Promise<InPlaceConnectOutcome>,
+  ): Promise<InPlaceConnectOutcome> => {
     try {
       const value = await read();
-      if (!empty(value) || !current() || input.cancelSignal?.aborted) return value;
+      if (value === "connected" || !current() || input.cancelSignal?.aborted) return value;
     } catch (error) {
       if (!current() || input.cancelSignal?.aborted || isCancelled(error)) throw error;
     }
     return read();
   };
 
-  const readCalendarStatus = (current: () => boolean, token: string) =>
-    readAfterConsent(
-      current,
-      () => GoogleCalendarService.status(token, input.applicationOwnerId),
-      value => value.accounts?.length === 0,
-    );
+  const readCalendarStatus = (
+    current: () => boolean,
+    token: string,
+    targetId: string,
+    expectedEmail?: string | null,
+  ) => readAfterConsent(current, async () => {
+    const status = await GoogleCalendarService.status(token, input.applicationOwnerId);
+    if (!current()) return "stale";
+    if (input.cancelSignal?.aborted) return "not_connected";
+    if (!status) return "failed";
+    return granted(status, targetId, expectedEmail) ? "connected" : "not_connected";
+  });
 
   const connectPrivateCalendar = async (current: () => boolean): Promise<InPlaceConnectOutcome> => {
     let intent: GoogleConnectorConnectOptions['mailAccount'];
+    let expectPrimary = !isAdditional;
+    let primaryEmail: string | undefined;
     if (accountId !== 'default') {
       const accounts = await privateGoogleAccounts('calendar', input.signal);
       if (!current()) return 'stale';
       const target = accounts.find(account => account.accountId === accountId);
       if (!target || target.custody === 'hub') return 'failed';
+      expectPrimary = target.isDefault;
+      if (expectPrimary) primaryEmail = target.email?.trim().toLowerCase();
       intent = { mode: 'reconnect', accountId, credentialId: target.credentialId };
     } else if (input.additional) {
       intent = { mode: 'add' };
@@ -530,30 +541,36 @@ export function connectCalendarInPlace(
     if (intent && !result.accountId) return 'failed';
     if (intent?.mode === 'reconnect' && result.accountId !== accountId) return 'failed';
 
-    // The private status projection only describes the default slot. Verify
-    // secondary grants directly against the owner-authenticated inventory.
-    const accounts = await readAfterConsent(
-      current,
-      () => privateGoogleAccounts("calendar", input.signal),
-      rows => rows.length === 0,
-    );
+    // A nonempty inventory may still describe only the other login. Pin an
+    // ID-less primary delivery to the first unique default we actually observe.
+    let deliveredId = result.accountId;
+    const checkGrant = async (): Promise<InPlaceConnectOutcome> => {
+      const rows = await privateGoogleAccounts("calendar", input.signal);
+      const matches = rows.filter(row => expectPrimary ? row.isDefault : row.accountId === deliveredId);
+      const selected = matches.length === 1 ? matches[0] : undefined;
+      if (!selected || selected.isDefault !== expectPrimary ||
+          (deliveredId && selected.accountId !== deliveredId)) return "failed";
+      deliveredId = selected.accountId;
+      if (expectPrimary) {
+        // A later partial inventory must not erase an already known identity.
+        const email = selected.email?.trim().toLowerCase();
+        if (primaryEmail && email && email !== primaryEmail) return "failed";
+        primaryEmail ||= email;
+      }
+      if (selected.status !== "connected" || !selected.capabilities.read ||
+          (accessLevel === "manage" && !selected.capabilities.manage) ||
+          (includeCalendarList && !selected.capabilities.calendarList)) return "not_connected";
+      return "connected";
+    };
+    const grant = await readAfterConsent(current, checkGrant);
     if (!current()) return 'stale';
     if (input.cancelSignal?.aborted) return 'not_connected';
-    const matches = accounts.filter(account => intent ? account.accountId === result.accountId : account.isDefault);
-    const selected = matches.length === 1 ? matches[0] : undefined;
-    if (!selected || (result.accountId && result.accountId !== selected.accountId) ||
-        (intent?.mode === 'add' && selected.isDefault)) return 'failed';
-    if (selected.status !== 'connected' || !selected.capabilities.read ||
-        (accessLevel === 'manage' && !selected.capabilities.manage) ||
-        (includeCalendarList && !selected.capabilities.calendarList)) return 'not_connected';
-    if (!selected.isDefault) return 'connected';
+    if (grant !== "connected" || !expectPrimary) return grant;
     const idToken = await owner.getIdToken();
     if (!current()) return 'stale';
     if (input.cancelSignal?.aborted) return 'not_connected';
-    const status = await readCalendarStatus(current, idToken);
-    if (!current()) return 'stale';
-    if (!status) return 'failed';
-    return !input.cancelSignal?.aborted && granted(status) ? 'connected' : 'not_connected';
+    // Private status projects the verified primary ID into the default slot.
+    return readCalendarStatus(current, idToken, "default", primaryEmail);
   };
 
   if (Capacitor.isNativePlatform()) {
@@ -681,10 +698,13 @@ export function connectCalendarInPlace(
         const token = await owner.getIdToken();
         if (!current()) return "stale";
         if (input.cancelSignal?.aborted) return "not_connected";
-        const status = await readCalendarStatus(current, token);
-        if (!current()) return "stale";
-        if (input.cancelSignal?.aborted) return "not_connected";
-        if (adding) {
+        if (!adding) return await readCalendarStatus(current, token, accountId);
+        // The popup binds the new login by hash. Another managed account
+        // cannot establish that this particular grant has reached the list.
+        const checkAdded = async (): Promise<InPlaceConnectOutcome> => {
+          const status = await GoogleCalendarService.status(token, input.applicationOwnerId);
+          if (!current()) return "stale";
+          if (input.cancelSignal?.aborted) return "not_connected";
           if (!Array.isArray(status.accounts)) return "failed";
           const matches: string[] = [];
           for (const row of status.accounts) {
@@ -694,8 +714,8 @@ export function connectCalendarInPlace(
           }
           if (matches.length !== 1) return "failed";
           return granted(status, matches[0]) ? "connected" : "not_connected";
-        }
-        return granted(status) ? "connected" : "not_connected";
+        };
+        return await readAfterConsent(current, checkAdded);
       } finally {
         clearGoogleOAuthAttempt(attempt.attemptId);
         consumeStoredGoogleOAuthPopupSettlement(attempt.attemptId);

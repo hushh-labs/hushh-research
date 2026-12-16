@@ -248,6 +248,7 @@ function GoogleOAuthReturnContent() {
       !userId ||
       !code ||
       !state ||
+      (attempt && attempt.ownerId !== userId) ||
       (flow.current &&
         (flow.current.ownerId !== userId ||
           flow.current.generation !== authority.current.generation))
@@ -302,8 +303,10 @@ function GoogleOAuthReturnContent() {
       if (attempt?.calendarAdditional && !connection?.completed_account_id) return false;
       const completedId = connection?.completed_account_id || "default";
       if (attempt?.targetAccountId && completedId !== attempt.targetAccountId) return false;
-      const account = connection?.accounts?.find(item => item.account_id === completedId);
-      const completedAccount = account || (completedId === "default" ? connection : null);
+      if (attempt && !attempt.calendarAdditional && !attempt.targetAccountId && completedId !== "default") return false;
+      const matches = connection?.accounts?.filter(item => item.account_id === completedId);
+      if (matches && matches.length !== 1) return false;
+      const completedAccount = matches?.[0] ?? (completedId === "default" ? connection : null);
       return Boolean(
         connection?.service === "calendar" &&
           (!attempt || connection.service === attempt.service) &&
@@ -311,7 +314,7 @@ function GoogleOAuthReturnContent() {
           completedAccount.status === "connected" &&
           (requestedAccessLevel !== "manage" ||
             completedAccount.access_level === "manage") &&
-          (!attempt?.targetAccountId || hasCalendarMeetingFileGrant(
+          (!attempt?.meetingFiles || !attempt.targetAccountId || hasCalendarMeetingFileGrant(
             connection!, attempt.targetAccountId || "", attempt.expectedSubjectSha256, attempt.priorGrantGeneration,
           )),
       );

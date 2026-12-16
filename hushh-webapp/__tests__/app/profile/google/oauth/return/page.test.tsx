@@ -174,6 +174,45 @@ describe("GoogleOAuthReturnPage", () => {
 
     await waitFor(() => expect(mocks.settle).toHaveBeenCalledWith(popup, "succeeded"));
   });
+  it.each(["renew", "wrong-id", "missing-id", "duplicate", "read-only", "meeting-required"])(
+    "checks the targeted Calendar renewal against its requested grants (%s)", async mode => {
+      const popup = { ...attempt(), accessLevel: "manage", calendarAdditional: true,
+        targetAccountId: "second", ...(mode === "meeting-required" ? { meetingFiles: true } : {}) };
+      mocks.readAttempt.mockReturnValue(popup);
+      const row = { account_id: "second", connected: true, status: "connected",
+        access_level: mode === "read-only" ? "read" : "manage" };
+      mocks.completeConnect.mockResolvedValue({
+        ...connected(), access_level: "manage",
+        completed_account_id: mode === "missing-id" ? undefined : mode === "wrong-id" ? "default" : "second",
+        accounts: [{ ...row, account_id: "default", access_level: "manage" }, row, ...(mode === "duplicate" ? [row] : [])],
+      });
+      render(<GoogleOAuthReturnPage />);
+      await waitFor(() => expect(mocks.settle).toHaveBeenCalledWith(popup,
+        mode === "renew" ? "succeeded" : "failed", ...(mode === "renew" ? [] : [expect.any(String)])));
+      expect(mocks.completeConnect).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("rejects a targeted callback for another owner before exchanging a code", async () => {
+    mocks.readAttempt.mockReturnValue({ ...attempt(), ownerId: "previous-owner", calendarAdditional: true, targetAccountId: "second" });
+    render(<GoogleOAuthReturnPage />);
+    expect(await screen.findByText(/same account/)).toBeTruthy();
+    expect(mocks.completeConnect).not.toHaveBeenCalled();
+    expect(mocks.settle).not.toHaveBeenCalled();
+  });
+
+  it.each(["wrong-id", "missing-row", "duplicate"])("requires an unambiguous primary callback (%s)", async mode => {
+    const popup = attempt();
+    const row = { account_id: "default", connected: true, status: "connected", access_level: "read" };
+    mocks.readAttempt.mockReturnValue(popup);
+    mocks.completeConnect.mockResolvedValue({ ...connected(),
+      completed_account_id: mode === "wrong-id" ? "second" : "default",
+      accounts: mode === "duplicate" ? [row, row] : [{ ...row, account_id: "second" }],
+    });
+    render(<GoogleOAuthReturnPage />);
+    await waitFor(() => expect(mocks.settle).toHaveBeenCalledWith(popup, "failed", expect.any(String)));
+  });
+
   it("settles first Calendar connection when optional meeting consent is partial", async () => {
     const popup = { ...attempt(), meetingFiles: true };
     mocks.readAttempt.mockReturnValue(popup);
