@@ -1287,22 +1287,25 @@ def _finance_tool_a2ui_surfaces(
             brief = payload["brief"]
             raw_adv = payload.get("advisor")
             adv: dict[str, Any] = raw_adv if isinstance(raw_adv, dict) else {}
-            surfaces.append(
-                build_advisor_review_brief_surface(
-                    advisor_name=str(adv.get("name") or "Verified RIA (to be selected)"),
-                    advisor_crd=str(adv.get("crd") or "") or None,
-                    focus_topics=brief.get("focus_topics") or (),
-                    portfolio_snapshot=brief.get("portfolio_snapshot")
-                    if isinstance(brief.get("portfolio_snapshot"), dict)
-                    else None,
-                    consent_will_share=brief.get("consent_will_share") or (),
-                    consent_will_not_share=brief.get("consent_will_not_share") or (),
-                    access_terms=str(brief.get("access_terms") or ""),
-                    fee_terms=str(brief.get("fee_confirmation_terms") or ""),
-                    questions=brief.get("questions_to_confirm") or (),
-                    call_script=str(brief.get("call_script") or "") or None,
-                )
-            )
+            brief_kwargs: dict[str, Any] = {
+                "advisor_name": str(adv.get("name") or "Verified RIA (to be selected)"),
+                "advisor_crd": str(adv.get("crd") or "") or None,
+                "focus_topics": brief.get("focus_topics") or (),
+                "portfolio_snapshot": brief.get("portfolio_snapshot")
+                if isinstance(brief.get("portfolio_snapshot"), dict)
+                else None,
+                "consent_will_share": brief.get("consent_will_share") or (),
+                "consent_will_not_share": brief.get("consent_will_not_share") or (),
+                "questions": brief.get("questions_to_confirm") or (),
+                "call_script": str(brief.get("call_script") or "") or None,
+            }
+            clean_access_terms = str(brief.get("access_terms") or "").strip()
+            if clean_access_terms:
+                brief_kwargs["access_terms"] = clean_access_terms
+            clean_fee_terms = str(brief.get("fee_confirmation_terms") or "").strip()
+            if clean_fee_terms:
+                brief_kwargs["fee_terms"] = clean_fee_terms
+            surfaces.append(build_advisor_review_brief_surface(**brief_kwargs))
         elif tool_name in {"search_verified_advisors", "list_verified_advisors"} and named_advisors:
             surfaces.append(
                 build_verified_advisors_surface(

@@ -52,7 +52,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Literal, Optional
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -1233,7 +1233,7 @@ _SAFE_ADVISOR_PROFILE_URL_RE = re.compile(
 
 def _safe_advisor_identifier(raw: Any) -> str | None:
     text = str(raw or "").strip()
-    if not text or not _SAFE_ADVISOR_ID_RE.fullmatch(text):
+    if not text or text in {".", ".."} or not _SAFE_ADVISOR_ID_RE.fullmatch(text):
         return None
     return text
 
@@ -1243,7 +1243,16 @@ def _safe_advisor_profile_url(
 ) -> str:
     candidate = str(raw_url or "").strip()
     if candidate and _SAFE_ADVISOR_PROFILE_URL_RE.fullmatch(candidate):
-        return candidate
+        if candidate == "/marketplace":
+            return candidate
+        if candidate.startswith("/marketplace/ria?riaId="):
+            decoded = unquote(candidate[len("/marketplace/ria?riaId=") :])
+            if _safe_advisor_identifier(decoded) is not None:
+                return candidate
+        elif candidate.startswith("/people/"):
+            decoded = unquote(candidate[len("/people/") :])
+            if _safe_advisor_identifier(decoded) is not None:
+                return candidate
     if ria_profile_id:
         return f"/marketplace/ria?riaId={quote(ria_profile_id, safe='')}"
     if person_ref:
@@ -1284,9 +1293,7 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
                 field="advisor.riaProfileId",
             )
         )
-        raw_profile_url = _bounded_str(
-            adv.get("profileUrl"), limit=256, field="advisor.profileUrl"
-        )
+        raw_profile_url = _bounded_str(adv.get("profileUrl"), limit=256, field="advisor.profileUrl")
         advisors.append(
             {
                 "personRef": safe_person_ref,

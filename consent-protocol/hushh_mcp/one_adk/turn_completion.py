@@ -113,13 +113,25 @@ def _is_shown_sidecar_response(response: Any) -> bool:
     return False
 
 
+def _is_sealed_a2ui_sidecar_response(response: Any) -> bool:
+    if response.name != A2UI_SIDECAR_TOOL_NAME:
+        return False
+    payload = response.response if isinstance(getattr(response, "response", None), dict) else {}
+    return payload.get("content_redacted") is True and _is_shown_sidecar_response(response)
+
+
 def _ends_on_answer_sidecar(event: Any) -> bool:
     """A presentation tool closed the turn after an answer in its model step."""
     responses = event.get_function_responses() if hasattr(event, "get_function_responses") else []
-    return (
-        bool(responses)
-        and any(r.name in {FOLLOW_UP_TOOL_NAME, REACTION_TOOL_NAME} for r in responses)
-        and all(_is_shown_sidecar_response(response) for response in responses)
+    if not responses or not all(_is_shown_sidecar_response(response) for response in responses):
+        return False
+    if any(r.name in {FOLLOW_UP_TOOL_NAME, REACTION_TOOL_NAME} for r in responses):
+        return True
+    # Sealed history strips react_to_message via without_message_reactions, leaving
+    # the redacted send_a2ui_json_to_client receipt on the skip_summarization final event.
+    actions = getattr(event, "actions", None)
+    return bool(getattr(actions, "skip_summarization", False)) and all(
+        _is_sealed_a2ui_sidecar_response(response) for response in responses
     )
 
 

@@ -20,8 +20,10 @@ from uuid import uuid4
 from google.adk.tools import FunctionTool, ToolContext
 
 from hushh_mcp.one_adk.external_read_boundary import (
+    STATE_CHAT_INSPECTION,
     STATE_EXECUTION_SURFACE,
-    external_read_active,
+    STATE_PROBE_UNTRUSTED,
+    STATE_RECEIPT_HANDBACK,
 )
 from hushh_mcp.one_adk.morphy_a2ui import (
     ONE_A2UI_CATALOG_ID,
@@ -287,7 +289,14 @@ def can_admit_a2ui_sidecar_call(
     args: Mapping[str, Any] | None,
     tool_context: ToolContext,
 ) -> bool:
-    """Return True only when a sibling ``send_a2ui_json_to_client`` call will succeed."""
+    """Return True only when a sibling ``send_a2ui_json_to_client`` call will succeed.
+
+    Mirrors the exact read-only admission gates enforced by ``_before_one_tool`` and
+    ``before_external_read_tool`` for ``send_a2ui_json_to_client`` without mutating
+    context actions: ordinary post-read Mail/Calendar/Drive turns permit the presenter,
+    while chat-inspection, private-receipt, consent-answer, feed-attention,
+    untrusted-probe, and receipt-handback turns block it.
+    """
     state = getattr(tool_context, "state", None)
     if state is None:
         return False
@@ -297,8 +306,22 @@ def can_admit_a2ui_sidecar_call(
         or state.get(STATE_EXECUTION_SURFACE) != "typed_chat"
         or not state.get(STATE_USER_ID)
         or not state.get("hussh:consent_token")
-        or external_read_active(tool_context)
     ):
+        return False
+    from hushh_mcp.one_adk.consent_continuation import is_consent_answer_turn
+    from hushh_mcp.one_adk.feed_attention import STATE_FEED_ATTENTION
+    from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_PRIVATE
+
+    invocation = getattr(tool_context, "invocation_id", None)
+    if invocation and state.get(STATE_CHAT_INSPECTION) == invocation:
+        return False
+    if invocation and invocation in (state.get(STATE_RECEIPT_PRIVATE) or []):
+        return False
+    if is_consent_answer_turn(tool_context) or bool(state.get(STATE_FEED_ATTENTION)):
+        return False
+    if invocation and state.get(STATE_PROBE_UNTRUSTED) == invocation:
+        return False
+    if invocation and state.get(STATE_RECEIPT_HANDBACK) == invocation:
         return False
     safe_args = args if isinstance(args, Mapping) else {}
     component = safe_args.get("component")

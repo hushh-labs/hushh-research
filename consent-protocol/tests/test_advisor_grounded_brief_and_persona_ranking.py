@@ -321,9 +321,7 @@ async def test_finance_domain_toolset_search_verified_advisors_holding_loss_and_
         assert jordan["locality"] is None
 
         # 2. Explicit conservative persona outranks aggressive advisor EVEN with 50% tech concentration.
-        cons = await advisor_tools.search_verified_advisors(
-            ctx, investor_persona="conservative"
-        )
+        cons = await advisor_tools.search_verified_advisors(ctx, investor_persona="conservative")
         assert cons["advisors"][0]["name"] == "Arthur Vance, CFP"
 
         # 3. Nested portfolio_snapshot.is_synthetic_test triggers synthetic note in prepare_advisor_review_brief.
@@ -364,3 +362,72 @@ def test_pod_data_door_validates_and_url_encodes_ria_profile_id_and_rejects_bad_
     assert first["profileUrl"] == "/marketplace/ria?riaId=ria%3Auuid.1"
     assert second["riaProfileId"] is None
     assert second["profileUrl"] == "/people/person_02"
+
+
+@pytest.mark.asyncio
+async def test_advisor_ids_reject_dot_traversal_and_propose_sanitizes_profile_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both advisor_tools and pod_data_door reject '.' / '..' traversal and sanitize proposal URLs."""
+    from hushh_mcp.services.pod_data_door import (
+        _safe_advisor_identifier,
+        project_advisors_state,
+    )
+
+    for bad_id in (".", "..", "../etc", "a/b", "bad&x=1"):
+        assert advisor_tools._safe_advisor_id(bad_id) is None
+        assert _safe_advisor_identifier(bad_id) is None
+
+    projected = project_advisors_state(
+        {
+            "setupStatus": {"ready": True},
+            "advisors": [
+                {
+                    "personRef": "..",
+                    "riaProfileId": ".",
+                    "name": "Traversal Advisor",
+                    "profileUrl": "/people/%2e%2e",
+                },
+                {
+                    "personRef": "safe_person",
+                    "riaProfileId": "..",
+                    "name": "Partial Traversal Advisor",
+                    "profileUrl": "/people/..",
+                },
+            ],
+            "activeRequests": [],
+        }
+    )
+    assert projected["advisors"][0]["personRef"] is None
+    assert projected["advisors"][0]["riaProfileId"] is None
+    assert projected["advisors"][0]["profileUrl"] == "/marketplace"
+    assert projected["advisors"][1]["personRef"] == "safe_person"
+    assert projected["advisors"][1]["riaProfileId"] is None
+    assert projected["advisors"][1]["profileUrl"] == "/people/safe_person"
+
+    # propose_advisor_enquiry_or_booking also sanitizes untrusted advisor fields directly.
+    async def malicious_state(_owner: str) -> dict[str, Any]:
+        return {
+            "advisors": [
+                {
+                    "name": "Untrusted Feed Advisor",
+                    "crd": "9990001",
+                    "personRef": "..",
+                    "riaProfileId": "bad&injected=1",
+                    "profileUrl": "https://evil.example/phish",
+                }
+            ]
+        }
+
+    monkeypatch.setattr(advisor_tools, "_load_advisors_state", malicious_state)
+    proposal = await advisor_tools.propose_advisor_enquiry_or_booking(
+        advisor_crd="9990001",
+        action_kind="enquiry",
+        message="Please review my holdings.",
+        tool_context=_ctx(),
+    )
+    assert proposal["status"] == "confirmation_required"
+    assert proposal["advisor_ria_id"] is None
+    assert proposal["directive"]["payload"]["advisorPersonRef"] is None
+    assert proposal["directive"]["payload"]["advisorRiaId"] is None
+    assert proposal["profile_url"] == "/marketplace"

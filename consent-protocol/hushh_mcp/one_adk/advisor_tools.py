@@ -17,7 +17,7 @@ import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Literal, Protocol
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import FunctionTool
@@ -222,12 +222,14 @@ def _extract_state_context(
 
 
 _SAFE_ADVISOR_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
-_SAFE_PROFILE_URL_RE = re.compile(r"^/(?:marketplace(?:/ria\?riaId=[A-Za-z0-9_.%:-]{1,128})?|people/[A-Za-z0-9_.%:-]{1,128})$")
+_SAFE_PROFILE_URL_RE = re.compile(
+    r"^/(?:marketplace(?:/ria\?riaId=[A-Za-z0-9_.%:-]{1,128})?|people/[A-Za-z0-9_.%:-]{1,128})$"
+)
 
 
 def _safe_advisor_id(raw: Any) -> str | None:
     text = str(raw or "").strip()
-    if not text or not _SAFE_ADVISOR_ID_RE.fullmatch(text):
+    if not text or text in {".", ".."} or not _SAFE_ADVISOR_ID_RE.fullmatch(text):
         return None
     return text
 
@@ -240,7 +242,16 @@ def _safe_advisor_profile_url(
 ) -> str:
     candidate = str(raw_url or "").strip()
     if candidate and _SAFE_PROFILE_URL_RE.fullmatch(candidate):
-        return candidate
+        if candidate == "/marketplace":
+            return candidate
+        if candidate.startswith("/marketplace/ria?riaId="):
+            decoded = unquote(candidate[len("/marketplace/ria?riaId=") :])
+            if _safe_advisor_id(decoded) is not None:
+                return candidate
+        elif candidate.startswith("/people/"):
+            decoded = unquote(candidate[len("/people/") :])
+            if _safe_advisor_id(decoded) is not None:
+                return candidate
     if ria_profile_id:
         return f"/marketplace/ria?riaId={quote(ria_profile_id, safe='')}"
     if person_ref:
@@ -511,9 +522,7 @@ async def search_verified_advisors(
     for _, factors, adv in scored[:bounded_max]:
         crd = adv.get("crd")
         person_ref = _safe_advisor_id(adv.get("personRef"))
-        ria_profile_id = _safe_advisor_id(
-            adv.get("riaProfileId") or adv.get("ria_profile_id")
-        )
+        ria_profile_id = _safe_advisor_id(adv.get("riaProfileId") or adv.get("ria_profile_id"))
         profile_url = _safe_advisor_profile_url(
             adv.get("profileUrl"),
             ria_profile_id=ria_profile_id,
@@ -852,19 +861,14 @@ async def propose_advisor_enquiry_or_booking(
 
     advisor_name = str((matched_advisor or {}).get("name") or f"Advisor CRD {clean_crd}")
     resolved_crd = str((matched_advisor or {}).get("crd") or clean_crd)
-    person_ref = (matched_advisor or {}).get("personRef")
-    ria_profile_id = (
-        str(
-            (matched_advisor or {}).get("riaProfileId")
-            or (matched_advisor or {}).get("ria_profile_id")
-            or ""
-        ).strip()
-        or None
+    person_ref = _safe_advisor_id((matched_advisor or {}).get("personRef"))
+    ria_profile_id = _safe_advisor_id(
+        (matched_advisor or {}).get("riaProfileId") or (matched_advisor or {}).get("ria_profile_id")
     )
-    resolved_profile_url = (matched_advisor or {}).get("profileUrl") or (
-        f"/marketplace/ria?riaId={ria_profile_id}"
-        if ria_profile_id
-        else (f"/people/{person_ref}" if person_ref else "/marketplace")
+    resolved_profile_url = _safe_advisor_profile_url(
+        (matched_advisor or {}).get("profileUrl"),
+        ria_profile_id=ria_profile_id,
+        person_ref=person_ref,
     )
     proposal_id = f"adv_rev_{secrets.token_hex(10)}"
     confirm_label = (
