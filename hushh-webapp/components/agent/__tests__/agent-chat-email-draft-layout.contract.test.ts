@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import ts from "typescript";
 import { publishValidatedAuthSessionPrincipal, snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import { titleRevision } from "@/lib/agent/chat-navigation";
 import type { ComponentProps } from "react";
 import type { EmailDraftCard } from "@/components/agent/email-draft-card";
 import { createSourceBoundEmailReply } from "@/lib/chat/email-draft-review";
@@ -67,7 +68,7 @@ const historyProgram = (() => {
     .find((fn) => fn.name?.text === "AgentChatWorkspace");
   const names = new Set([
     "historyListRequest", "historyActionRequest", "loadConversationList",
-    "handleRenameConversation", "handleDeleteConversation",
+    "offerRenameUndo", "handleRenameConversation", "handleDeleteConversation",
   ]);
   const statements = workspace?.body?.statements.filter(ts.isVariableStatement)
     .filter((statement) => statement.declarationList.declarations.some(
@@ -94,6 +95,7 @@ function historyCallbacks() {
     getVaultOwnerToken: () => "synthetic-capability",
     vaultKeyRef: { current: "synthetic-key" },
     pkmCaptureReadinessRef: { current: { authLoading: false, sessionVerificationRequired: false, isVaultUnlocked: true } },
+    titleRevision, updateAgentChatConversation: vi.fn(),
     warmAgentChatHistoryCache: vi.fn(), renameAgentChatConversation: vi.fn(), deleteAgentChatConversation: vi.fn(),
     clearAgentChatHistoryCache: vi.fn(),
     setConversations: vi.fn(), setIsLoadingHistory: vi.fn(), setHistoryActionPendingId: vi.fn(),
@@ -144,6 +146,29 @@ describe("History caller authority", () => {
       expect(deps.setHistoryActionPendingId).not.toHaveBeenCalled();
       expect(deps.historyListOwner.current).toBeNull();
     }
+    publishValidatedAuthSessionPrincipal(null);
+  });
+
+  it.each(["current", "changed owner", "stale"])("undo submits the exact server revision once for %s", async mode => {
+    const {callbacks, deps} = historyCallbacks();
+    const revision = crypto.randomUUID();
+    const id = "selected-chat";
+    deps.warmAgentChatHistoryCache.mockResolvedValue({ conversations: [] });
+    deps.renameAgentChatConversation.mockResolvedValue({ id, title: "New", is_main_chat:false, undoable:true, title_revision:revision });
+    await callbacks.handleRenameConversation(id, "New");
+    const undo = deps.toast.success.mock.calls[0][1].action.onClick;
+    if (mode === "changed owner") publishValidatedAuthSessionPrincipal(null);
+    if (mode === "stale") deps.updateAgentChatConversation.mockRejectedValue(new Error("conflict"));
+    else deps.updateAgentChatConversation.mockResolvedValue({ id, title:"Old", undoable:false, title_revision:null });
+    await Promise.all([undo(),undo()]);
+    expect(deps.updateAgentChatConversation).toHaveBeenCalledTimes(mode === "changed owner" ? 0 : 1);
+    if (mode !== "changed owner") {
+      const body = deps.updateAgentChatConversation.mock.calls[0][0];
+      expect(body).toMatchObject({conversationId:id, undoTitleRevision:revision});
+      expect(body).not.toHaveProperty("title");
+    }
+    expect(deps.toast.success).toHaveBeenCalledTimes(mode === "current" ? 2 : 1);
+    expect(deps.toast.error).toHaveBeenCalledTimes(mode === "stale" ? 1 : 0);
     publishValidatedAuthSessionPrincipal(null);
   });
 

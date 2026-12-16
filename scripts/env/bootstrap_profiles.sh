@@ -438,25 +438,18 @@ target_path.write_text("\n".join(target_lines) + "\n", encoding="utf-8")
 PY
 }
 
-trim_whitespace() {
-  local value="$1"
-  value="${value#"${value%%[![:space:]]*}"}"
-  value="${value%"${value##*[![:space:]]}"}"
-  printf '%s' "$value"
-}
-
 get_secret_value() {
   local project="$1"
   local secret="$2"
   local value=""
   if [ "$GCLOUD_AVAILABLE" = "true" ] && \
     value="$(run_with_timeout "$GCLOUD_TIMEOUT_SECONDS" gcloud secrets versions access latest --secret="$secret" --project="$project" 2>/dev/null)"; then
-    trim_whitespace "$value"
+    printf '%s' "${value%$'\r'}"
     return 0
   fi
   if [ "$ADC_AVAILABLE" = "true" ] && \
     value="$(adc_rest_get "https://secretmanager.googleapis.com/v1/projects/${project}/secrets/${secret}/versions/latest:access" | decode_secret_manager_payload)"; then
-    trim_whitespace "$value"
+    printf '%s' "${value%$'\r'}"
     return 0
   fi
   return 1
@@ -995,6 +988,28 @@ hydrate_backend_local_uatdb() {
   compose_backend_runtime_config_json "$file"
 }
 
+# Only public analytics IDs treat surrounding whitespace as formatting.
+# Opaque credentials must keep their original spaces and tabs.
+resolve_analytics_id() {
+  local project="$1" profile="$2" cache_file="$3" key="$4"
+  local suffix value
+  local suffixes=(_UAT _STAGING "")
+  if [ "$profile" = "prod" ]; then
+    suffixes=(_PRODUCTION "")
+  fi
+  for suffix in "${suffixes[@]}"; do
+    if value="$(resolve_cloud_or_cached_secret_value "$project" "$key$suffix" "$cache_file")"; then
+      value="${value#"${value%%[![:space:]]*}"}"
+      value="${value%"${value##*[![:space:]]}"}"
+      if [ -n "$value" ] && ! is_placeholder_value "$value"; then
+        printf '%s' "$value"
+        return 0
+      fi
+    fi
+  done
+  return 0
+}
+
 hydrate_frontend_cloud() {
   local file="$1"
   local profile="$2"
@@ -1059,25 +1074,8 @@ hydrate_frontend_cloud() {
 
   local measurement_id=""
   local gtm_id=""
-  if [ "$profile" = "prod" ]; then
-    measurement_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_PRODUCTION" "$cache_file" || true)"
-    gtm_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_GTM_ID_PRODUCTION" "$cache_file" || true)"
-  else
-    measurement_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_UAT" "$cache_file" || true)"
-    if [ -z "$measurement_id" ]; then
-      measurement_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID_STAGING" "$cache_file" || true)"
-    fi
-    gtm_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_GTM_ID_UAT" "$cache_file" || true)"
-    if [ -z "$gtm_id" ]; then
-      gtm_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_GTM_ID_STAGING" "$cache_file" || true)"
-    fi
-  fi
-  if [ -z "$measurement_id" ]; then
-    measurement_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID" "$cache_file" || true)"
-  fi
-  if [ -z "$gtm_id" ]; then
-    gtm_id="$(resolve_cloud_or_cached_secret_value "$project" "NEXT_PUBLIC_GTM_ID" "$cache_file" || true)"
-  fi
+  measurement_id="$(resolve_analytics_id "$project" "$profile" "$cache_file" NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID)"
+  gtm_id="$(resolve_analytics_id "$project" "$profile" "$cache_file" NEXT_PUBLIC_GTM_ID)"
   set_if_non_empty "$file" "NEXT_PUBLIC_FIREBASE_MEASUREMENT_ID" "$measurement_id"
   set_if_non_empty "$file" "NEXT_PUBLIC_GTM_ID" "$gtm_id"
 

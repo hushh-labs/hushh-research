@@ -853,9 +853,10 @@ def test_calendar_create_requests_google_meet_and_emails_the_invite(
     async def created(**kwargs: object) -> dict[str, object]:
         requests.append(kwargs)
         return {
-            "id": "google-event-id",
-            "summary": "Client call",
+            **requests[0]["payload"],
+            "status": "confirmed",
             "conferenceData": {
+                "conferenceSolution": {"key": {"type": "hangoutsMeet"}},
                 "entryPoints": [
                     {
                         "entryPointType": "video",
@@ -893,7 +894,14 @@ def test_calendar_create_requests_google_meet_and_emails_the_invite(
                     }
                 },
             },
-        }
+        },
+        {
+            "user_id": "user-1",
+            "method": "GET",
+            "path": f"/calendars/primary/events/{booking_event_id('user-1', plan)}",
+            "access": "manage",
+            "expected_binding": _Connections().binding,
+        },
     ]
     assert result["event"]["conference_url"] == "https://meet.google.com/abc-defg-hij"
     assert result["event"]["conference_status"] == "success"
@@ -931,7 +939,7 @@ def test_calendar_create_legacy_proposal_generates_a_meet_request_id(
 
     async def created(**kwargs: object) -> dict[str, object]:
         requests.append(kwargs)
-        return {"id": "google-event-id", "summary": "Client call"}
+        return {**requests[0]["payload"], "status": "confirmed"}
 
     monkeypatch.setattr(service, "_find_conflicts", _no_conflicts)
     monkeypatch.setattr(service, "_request", created)
@@ -984,8 +992,12 @@ def test_calendar_execute_records_confirmed_outcome_for_feed(
     db = _ClaimDb()
     service = GoogleCalendarService(db=db, connections=_Connections())
 
-    async def created(**_: object) -> dict[str, object]:
-        return {"id": "google-event-id", "summary": "Private event title"}
+    event = {}
+
+    async def created(**kwargs: object) -> dict[str, object]:
+        if kwargs["method"] == "POST":
+            event.update(kwargs["payload"])
+        return {**event, "status": "confirmed"}
 
     monkeypatch.setattr(service, "_find_conflicts", _no_conflicts)
     monkeypatch.setattr(service, "_request", created)
@@ -1072,7 +1084,11 @@ def _reschedule_harness(event: dict[str, object]):
                 "timeZone": "America/Los_Angeles",
                 "defaultReminders": [{"method": "email", "minutes": 60}],
             }
-        return copy.deepcopy(event) if kwargs["method"] in {"GET", "PATCH", "POST"} else {}
+        if kwargs["method"] == "POST":
+            return {"id": kwargs["payload"]["id"]}
+        if kwargs["method"] == "GET" and len(requests) > 1 and requests[-2]["method"] == "POST":
+            return {**requests[-2]["payload"], "status": "confirmed"}
+        return copy.deepcopy(event) if kwargs["method"] in {"GET", "PATCH"} else {}
 
     service._request = request  # type: ignore[method-assign]
     service._find_conflicts = _no_conflicts  # type: ignore[method-assign]
@@ -2355,13 +2371,13 @@ def test_booking_seals_exact_account_and_primary_calendar(account_id, action):
         service.execute(user_id="user-1", proposal_id=result["proposal_id"], account_id=account_id)
     )
     assert outcome["account_id"] == account_id and outcome["calendar_id"] == "primary"
-    assert all(
-        call["path"]
-        == (
-            "/calendars/primary/events" if action == "create" else "/calendars/primary/events/evt-1"
-        )
-        for call in requests
-    )
+    if action == "create":
+        assert [call["path"] for call in requests] == [
+            "/calendars/primary/events",
+            f"/calendars/primary/events/{requests[0]['payload']['id']}",
+        ]
+    else:
+        assert all(call["path"] == "/calendars/primary/events/evt-1" for call in requests)
 
 
 def test_secondary_calendar_booking_never_substitutes_primary():
