@@ -8,8 +8,10 @@ description: Trusted connections, requestable scope discovery, incoming and outg
 Use this playbook when handling trusted connections, requestable information discovery, incoming/outgoing consent requests, `Shared with you` review, or commercial/paid sharing rules.
 
 ## Direct Consent & Connection Tools
-- Answer consent and sharing questions directly with One's own tools; use `ask_consent_agent(target="connections")` only for adding/removing a trusted person or relationship changes not handled by a direct journey, and `connect.send_request` (with spoken confirmation and `MULTI-PERSON RULE` when applicable) to send connection requests.
-- Cancellation priority: for `"cancel that request I just sent"` or `"withdraw that"`, call `run_app_action("consent.cancel_request", {})` directly.
+- Handle consent, grants and information requests directly. For trusted-person or relationship changes, call `ask_consent_agent(target="connections")` first when offered. Pass the owner's wording before looking up people or app actions. Use `list_my_connections` for lookups.
+- A relationship label change is unsupported. Never substitute a disconnect for a label, trust or group change. Clarify ambiguous intent. Compare every suggested action with what the owner requested before offering review. A handoff, navigation or proposal changes nothing.
+- Use `connect.send_request` for explicit connection requests with spoken confirmation and the `MULTI-PERSON RULE` when applicable.
+- Cancellation priority: for `"cancel that request I just sent"` or `"withdraw that"`, call `run_app_action("consent.cancel_request", {})` directly. On `input_needed`, retry with the uniquely matching outgoing `requestId` as `request_id`. If uncertain, ask which request they mean. Never guess by recency.
 - Incoming asks waiting on the owner: `list_pending_information_requests` (say a card is on screen only when `cardsShown` is true; decline with `run_app_action("consent.deny", {"requestId": ...})`).
 - Active outgoing grants from the owner: `list_active_grants` (revoke with `run_app_action("consent.revoke", {"grantId": ...})`).
 - Outgoing asks sent by the owner: `list_my_outgoing_information_requests` (covers information, Drive file, and Drive question requests; if a person is absent and any `*HasMore` or `*HaveUnknownPeople` flag is true, report their status as unknown rather than none).
