@@ -112,6 +112,8 @@ async def test_declarations_only_one_attempt_with_original_roster_hash(sentinel)
     cfg = kwargs["config"]
     assert cfg.system_instruction == "synthetic instructions"
     assert cfg.automatic_function_calling.disable is True
+    assert cfg.automatic_continuation is False
+    assert cfg.thinking_config.thinking_level == types.ThinkingLevel.LOW
     assert cfg.tool_config.function_calling_config.mode == "AUTO"
     assert cfg.tool_config.include_server_side_tool_invocations is None
     assert cfg.http_options.retry_options.attempts == 1
@@ -126,6 +128,59 @@ async def test_declarations_only_one_attempt_with_original_roster_hash(sentinel)
     assert request.config.tools[0].google_search is not None
     execution.assert_not_called()
     assert_closed(sentinel)
+
+
+@pytest.mark.parametrize("reason", ["CONTINUATION", "STOP"])
+async def test_sdk_never_follows_a_continuation_token(sentinel, reason):
+    # Exercise the real SDK continuation loop; stub only its HTTP boundary.
+    from google.genai.models import AsyncModels
+
+    candidate = {"finishReason": reason, "content": {"role": "model", "parts": [{"text": "reply"}]}}
+    if reason == "CONTINUATION":
+        candidate["continuationToken"] = "bmV4dA=="
+    send = AsyncMock(
+        side_effect=[
+            types.HttpResponse(body=json.dumps({"candidates": [candidate]}), headers={}),
+            AssertionError("unexpected continuation request"),
+        ]
+    )
+    sentinel.aio.models = AsyncModels(
+        SimpleNamespace(vertexai=True, async_request=send, _verify_response=Mock())
+    )
+    request = turn("calendar_summary")
+    if reason == "STOP":
+        assert (await replay.select_first_tool(request))[0] is None
+    else:
+        with pytest.raises(RuntimeError, match="selection failed"):
+            await replay.select_first_tool(request)
+    send.assert_awaited_once()
+    assert send.await_args.args[3].retry_options.attempts == 1
+    assert_closed(sentinel)
+
+
+@pytest.mark.parametrize(
+    "level,expected",
+    [
+        (None, "LOW"),
+        ("THINKING_LEVEL_UNSPECIFIED", "LOW"),
+        ("MINIMAL", "LOW"),
+        ("LOW", "LOW"),
+        ("MEDIUM", "MEDIUM"),
+        ("HIGH", "HIGH"),
+    ],
+)
+async def test_replay_preserves_admitted_thinking(sentinel, level, expected):
+    request = turn("calendar_summary")
+    request.config.thinking_config = types.ThinkingConfig(
+        thinking_level=level, include_thoughts=True
+    )
+    generate = sentinel.aio.models.generate_content
+    generate.return_value = answer(types.Part(text="reply"))
+    await replay.select_first_tool(request)
+    thinking = generate.await_args.kwargs["config"].thinking_config
+    assert thinking.thinking_level == expected
+    assert thinking.include_thoughts is True
+    assert request.config.thinking_config.thinking_level == level
 
 
 @pytest.mark.parametrize(
@@ -161,6 +216,8 @@ async def test_gateway_must_be_declared(sentinel):
         answer(types.Part(text=" ")),
         answer(types.Part(text="hidden", thought=True)),
         answer(call("")),
+        answer(types.Part(text="unfinished"), reason=None),
+        answer(call("calendar_summary"), reason=None),
         answer(call("calendar_summary"), reason="MAX_TOKENS"),
         answer(types.Part(text="blocked"), reason="SAFETY"),
     ],
