@@ -320,6 +320,73 @@ def dispatch_env(tmp_path):
 
 
 @pytest.mark.parametrize(
+    "overrides",
+    [
+        {},
+        {"frontend_auth_domain_refresh": False},
+        {key: value for key, value in recovery.dispatch.VERIFY_DEFAULTS.items() if value},
+        {**recovery.dispatch.VERIFY_DEFAULTS, "sha": ""},
+    ],
+)
+def test_recovery_dispatch_defaults(dispatch_env, overrides):
+    payload = {"inputs": {"operation": recovery.OPERATION, **overrides}}
+    Path(dispatch_env["GITHUB_EVENT_PATH"]).write_text(json.dumps(payload))
+    assert recovery.context(dispatch_env) == {"sha": "a" * 40, "attempt": "2", "run_id": "123"}
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"unexpected": ""},
+        {"sha": None},
+        {"scope": None},
+        {"promote_dark_train": False},
+        {"frontend_auth_domain_refresh": None},
+        {"frontend_auth_domain_refresh": 0},
+        {"frontend_auth_domain_refresh": ""},
+        {"frontend_auth_domain_refresh": "False"},
+        {"frontend_auth_domain_refresh": True},
+        {"frontend_auth_domain_refresh": "true"},
+    ],
+)
+def test_sparse_dispatch_preserves_supplied_values(dispatch_env, overrides):
+    payload = {"inputs": {"operation": recovery.OPERATION, **overrides}}
+    Path(dispatch_env["GITHUB_EVENT_PATH"]).write_text(json.dumps(payload))
+    with pytest.raises(recovery.DispatchRefused, match="dispatch_inputs_invalid"):
+        recovery.context(dispatch_env)
+
+
+@pytest.mark.parametrize(
+    "payload,env_change,reason",
+    [
+        ('{"inputs":{"operation":"sensitive-fixture","operation":"other"}}', {}, "event"),
+        ('{"inputs":{}}', {}, "operation"),
+        ('{"inputs":null}', {}, "operation"),
+        (None, {"SECURITY_ATTEMPT": "sensitive-fixture"}, "binding"),
+        (None, {"GITHUB_REF": "sensitive-fixture"}, "source"),
+        (json.dumps({"inputs": {"operation": recovery.OPERATION, "sha": "sensitive-fixture"}}), {}, "inputs"),
+    ],
+)
+def test_blocked_dispatch_receipt_is_bounded(
+    dispatch_env, monkeypatch, tmp_path, capsys, payload, env_change, reason
+):
+    if payload is not None:
+        Path(dispatch_env["GITHUB_EVENT_PATH"]).write_text(payload)
+    monkeypatch.setattr(recovery, "observe", lambda *args: pytest.fail("reached provider"))
+    output = tmp_path / "blocked.json"
+    assert recovery.execute({**dispatch_env, **env_change}, output) == 1
+    assert json.loads(output.read_text()) == {
+        "schema_version": 1,
+        "operation": recovery.OPERATION,
+        "status": "blocked",
+        "stage": "dispatch",
+        "reason": f"dispatch_{reason}_invalid",
+    }
+    captured = capsys.readouterr()
+    assert "sensitive-fixture" not in captured.out + captured.err
+
+
+@pytest.mark.parametrize(
     "field", ["sha", "operation", "unexpected", *recovery.dispatch.VERIFY_DEFAULTS]
 )
 def test_no_dispatch_override(dispatch_env, field):
