@@ -10,6 +10,7 @@ import {
   getLocationAccountSettings,
   LocationAccountSettingsResource,
   locationSettingsErrorCode,
+  resumeLocationUpdates,
   updateLocationAccountSettings,
   type LocationAccountSettings,
   type LocationAccountSettingsPatch,
@@ -55,7 +56,7 @@ function sameScope(left: AutoApproveScope | null, right: AutoApproveScope | null
   return a.length === b.length && a.every((id) => b.includes(id));
 }
 
-export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIntent, autoApprovalHours, suggestedCircles, onClose, onConversationReply, onConversationText }: {
+export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIntent, autoApprovalHours, suggestedCircles, onClose, onFinished, onConversationReply, onConversationText }: {
   token: string;
   ownerId: string;
   onChanged?: () => void;
@@ -63,8 +64,10 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
   autoApprovalHours?: number;
   suggestedCircles?: readonly string[];
   onClose?: () => void;
+  onFinished?: (finished: boolean) => void;
 } & LocationConversationProps) {
   const [view, setView] = useState<SettingsView | null>(null);
+  const [trustedCircleRequested, setTrustedCircleRequested] = useState(false);
   const [reload, setReload] = useState(0);
   const [loadError, setLoadError] = useState("");
   const [review, setReview] = useState<Review | null>(null);
@@ -89,11 +92,23 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
       if (!active) return;
       if (account?.user_id && account.user_id !== ownerId) throw new Error("Location settings belong to a different account.");
       const eligibleCircles = circles.filter((circle) => circle.role === "owner" && circle.systemKind !== "trusted");
+      const askedForTrusted = (suggestedCircles ?? []).some((name) => {
+        const cleaned = name.trim().toLocaleLowerCase().replace(/\s+circle$/i, "");
+        return circles.some(
+          (circle) =>
+            circle.systemKind === "trusted" &&
+            circle.name.trim().toLocaleLowerCase().replace(/\s+circle$/i, "") === cleaned,
+        );
+      });
+      setTrustedCircleRequested(askedForTrusted);
       setView({ account, map, state, circles: eligibleCircles });
       if (autoApprovalIntent === "enable") {
-        const matches = (suggestedCircles ?? []).map((name) => eligibleCircles.filter(
-          (circle) => circle.name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase(),
-        ));
+        const matches = (suggestedCircles ?? []).map((name) => {
+          const cleaned = name.trim().toLocaleLowerCase().replace(/\s+circle$/i, "");
+          return eligibleCircles.filter(
+            (circle) => circle.name.trim().toLocaleLowerCase().replace(/\s+circle$/i, "") === cleaned,
+          );
+        });
         // A partial or ambiguous match must never silently narrow or expand standing consent.
         const circleIds = matches.length && matches.every((choices) => choices.length === 1)
           ? [...new Set(matches.map((choices) => choices[0]!.id))] : [];
@@ -211,6 +226,12 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
           throw caught;
         }
         signal.throwIfAborted();
+        if (view?.account?.is_paused) {
+          const resumed = await resumeLocationUpdates(token);
+          if (signal.aborted) return "";
+          LocationAccountSettingsResource.write(ownerId, resumed);
+          setView((current) => current && { ...current, account: resumed });
+        }
         updateOneLocationControlState(ownerId, (current) => ({ ...current, paused: false }));
         onChanged?.();
         return "Location updates are resumed on this device.";
@@ -275,7 +296,7 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
         if (windowHours !== undefined) {
           const start = Date.parse(preference.enabledAt ?? "");
           const end = Date.parse(preference.expiresAt ?? "");
-          if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || Math.abs(end - start - windowHours * 3_600_000) > 1) {
+          if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || Math.abs(end - start - windowHours * 3_600_000) > 5_000) {
             throw new Error("I couldn’t verify the automatic approval deadline.");
           }
           return `Automatic approval is on for ${scopeLabel} until ${new Date(end).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}. Shares approved under this rule end by then.`;
@@ -291,11 +312,17 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
       : directDisableReview ? autoApprovalReview(null) : null;
     return <AutomaticApprovalConversation
       onConversationReply={onConversationReply} onConversationText={onConversationText}
+      onFinished={onFinished}
       choices={choices} review={review} error={loadError || error} notice={notice} busy={busy}
       loaded={Boolean(view)} alreadyOff={Boolean(view) && autoApprovalIntent === "disable" && !view?.state.autoApprovePreference?.enabled}
+      trustedNote={trustedCircleRequested}
+      windowHours={autoApprovalIntent === "enable" ? autoApprovalHours : undefined}
       chooseScope={setScope}
       commit={(decision) => { void run(decision.run, "I couldn’t verify the change to automatic approval."); }} />;
   }
+
+  const serverPaused = Boolean(view?.account?.is_paused);
+  const effectivelyPaused = paused || serverPaused;
 
   const autoApproval = view?.state.autoApprovePreference;
   const autoOn = Boolean(autoApproval?.enabled && (!autoApproval.expiresAt || Date.parse(autoApproval.expiresAt) > Date.now()));
@@ -328,11 +355,11 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
     </div> : null}
     {!autoApprovalIntent && !review ? <section aria-label="Device location updates" className="space-y-2 border-t pt-3">
       <h4 className="text-sm font-medium">Device location updates</h4>
-      {paused ? <p className="text-sm text-muted-foreground">Paused on this device.</p> : null}
-      {paused ? <Button size="sm" variant="outline" disabled={busy} onClick={askDeviceResume}>Resume updates</Button> : null}
+      {effectivelyPaused ? <p className="text-sm text-muted-foreground">{serverPaused && view?.account?.paused_until ? `Paused until ${new Date(view.account.paused_until).toLocaleTimeString()}.` : "Paused on this device."}</p> : null}
+      {effectivelyPaused ? <Button size="sm" variant="outline" disabled={busy} onClick={askDeviceResume}>Resume updates</Button> : null}
       <LocationChatPermissionRecovery issue={permissionIssue} />
-      {!paused || nearbyAvailable ? <Button size="sm" variant="outline" disabled={busy} onClick={askDevicePause}>
-        {paused ? "Check Nearby checkout" : "Pause updates"}
+      {!effectivelyPaused || nearbyAvailable ? <Button size="sm" variant="outline" disabled={busy} onClick={askDevicePause}>
+        {effectivelyPaused ? "Check Nearby checkout" : "Pause updates"}
       </Button> : null}
     </section> : null}
     {!visibleReview && !loadError && view ? <>
@@ -402,15 +429,24 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
 }
 
 function AutomaticApprovalConversation({
-  onConversationReply, onConversationText, choices, review, error, notice, loaded, alreadyOff, busy, chooseScope, commit,
+  onConversationReply, onConversationText, onFinished, choices, review, error, notice, loaded, alreadyOff, busy, trustedNote, windowHours, chooseScope, commit,
 }: LocationConversationProps & {
+  onFinished?: (finished: boolean) => void;
   choices: { label: string; circleId: string }[];
   review: Review | null; error: string; notice: string; loaded: boolean; alreadyOff: boolean; busy: boolean;
+  trustedNote?: boolean; windowHours?: number;
   chooseScope: (scope: AutoApproveScope) => void; commit: (review: Review) => void;
 }) {
   const [cancelled, setCancelled] = useState(false);
+  useEffect(() => {
+    onFinished?.(Boolean(cancelled || notice || alreadyOff));
+  }, [alreadyOff, cancelled, notice, onFinished]);
+  const windowHint = windowHours !== undefined ? ` (for ${formatLocationDurationLabel(windowHours)})` : "";
+  const intro = trustedNote
+    ? `Trusted isn’t available as a standalone auto-approve scope. Choose “all contacts” or one of your Circles below${windowHint}:`
+    : `Whose location requests should I automatically approve${windowHint}? Type a Circle name or “all contacts”.`;
   const question = review ? `${review.description} Reply yes to confirm.`
-    : ["Whose location requests should I automatically approve? Type a Circle name or “all contacts”.",
+    : [intro,
       ...choices.map((choice, index) => `${index + 1}. ${choice.label}`)].join("\n");
   const text = cancelled ? "Cancelled. Your automatic approval settings are unchanged." : notice ||
     (error ? `${error} Ask me to review the setting again.` : busy ? "Updating automatic approval…" :
@@ -422,7 +458,8 @@ function AutomaticApprovalConversation({
     if (!loaded) return false;
     if (review && decision === "confirm") { commit(review); return true; }
     if (reply.trim().toLowerCase() === "all contacts") { chooseScope({ kind: "all_contacts" }); return true; }
-    const choice = locationChoiceFromReply(reply, choices);
+    const cleanedReply = reply.trim().replace(/\s+circle[.!]?$/i, "");
+    const choice = locationChoiceFromReply(reply, choices) ?? locationChoiceFromReply(cleanedReply, choices);
     if (!choice?.circleId) return false;
     chooseScope({ kind: "circles", circleIds: [choice.circleId] });
     return true;

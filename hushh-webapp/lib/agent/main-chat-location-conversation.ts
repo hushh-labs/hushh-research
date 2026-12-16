@@ -86,14 +86,17 @@ export function locationDurationReply(text: string) {
   if (wordMatch) {
     const amount = DURATION_NUMBER_WORDS[wordMatch[1]!];
     if (amount) {
-      const hours = amount / (wordMatch[2]!.startsWith("m") ? 60 : 1);
-      return hours >= 0.25 && hours <= 24 && Number.isInteger(hours * 60) ? hours : undefined;
+      const minutes = wordMatch[2]!.startsWith("m") ? amount : amount * 60;
+      return minutes >= 15 && minutes <= 1440 && Number.isInteger(minutes) ? minutes / 60 : undefined;
     }
   }
   const match = /^(\d+(?:\.\d+)?)\s*(minutes?|mins?|m|hours?|hrs?|h)$/.exec(cleaned);
   if (!match) return undefined;
-  const hours = Number(match[1]) / (match[2]!.startsWith("m") ? 60 : 1);
-  return hours >= 0.25 && hours <= 24 && Number.isInteger(hours * 60) ? hours : undefined;
+  const rawMinutes = Number(match[1]) * (match[2]!.startsWith("m") ? 1 : 60);
+  const roundedMinutes = Math.round(rawMinutes);
+  return Math.abs(rawMinutes - roundedMinutes) < 1e-6 && roundedMinutes >= 15 && roundedMinutes <= 1440
+    ? roundedMinutes / 60
+    : undefined;
 }
 
 export type DirectLocationShare = {
@@ -156,11 +159,14 @@ export function sameDirectShareRecipients(left: MainLocationTarget[], right: Mai
 export function exactDirectSharePlans(share: DirectLocationShare, targets: MainLocationTarget[], plans: MainLocationPlan[]) {
   const now = Date.now();
   const requestedEnd = now + share.durationHours * 3_600_000;
+  // Plans remain valid up to their 10-minute server TTL; allow a 10-minute
+  // review/clock-skew tolerance instead of rejecting after 60s of user review.
+  const toleranceMs = 10 * 60_000;
   return plans.length > 0 && plans.every(plan => plan.action === "share_live" && plan.status === "pending" &&
     plan.personDisplayLabel && targets.some(target => target.personUserId === plan.personUserId && canonicalName(target.label) === canonicalName(plan.personDisplayLabel!)) &&
     plan.durationMode === "timed" && plan.durationHours === share.durationHours && plan.personUserId && plan.recipientKey?.keyId &&
     plan.recipientKey.publicKeyJwk && plan.planId && plan.expiresAt && Date.parse(plan.expiresAt) > now && plan.nextExpiresAt &&
-    Math.abs(Date.parse(plan.nextExpiresAt) - requestedEnd) < 60_000) &&
+    Math.abs(Date.parse(plan.nextExpiresAt) - requestedEnd) < toleranceMs) &&
     new Set(plans.map(plan => plan.planId)).size === plans.length &&
     new Set(targets.map(target => target.personUserId)).size === targets.length &&
     sameDirectShareRecipients(targets, plans.map(plan => ({ label: "", personUserId: plan.personUserId ?? undefined, circleId: plan.circleId ?? undefined })));

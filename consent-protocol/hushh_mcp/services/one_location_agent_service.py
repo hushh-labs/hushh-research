@@ -13538,12 +13538,12 @@ class OneLocationAgentService:
               g.revoked_at,
               g.metadata,
               COALESCE(
-                NULLIF(TRIM(ap.display_name), ''),
-                NULLIF(TRIM(ap.email), ''),
+                NULLIF(TRIM(aic.display_name), ''),
+                NULLIF(TRIM(aic.email), ''),
                 'Connection'
               ) AS recipient_label
             FROM one_location_share_grants g
-            LEFT JOIN actor_profiles ap ON ap.user_id = g.recipient_user_id
+            LEFT JOIN actor_identity_cache aic ON aic.user_id = g.recipient_user_id
             WHERE g.owner_user_id = :owner_user_id
               AND g.created_at >= :cutoff
             ORDER BY g.created_at DESC
@@ -13655,6 +13655,8 @@ class OneLocationAgentService:
         circles_raw = circle_svc.list_circles(user_id=owner_user_id)
         circles: list[dict[str, Any]] = []
         member_circles: dict[str, list[str]] = {}
+        circle_ids: list[str] = []
+        circle_name_by_id: dict[str, str] = {}
         for c in circles_raw:
             cname = str(c.get("name") or "").strip()
             cid = str(c.get("id") or "").strip()
@@ -13667,15 +13669,56 @@ class OneLocationAgentService:
                     "kind": str(c.get("kind") or "custom"),
                 }
             )
-            if cid and hasattr(circle_svc, "list_circle_members"):
-                try:
-                    members = circle_svc.list_circle_members(user_id=owner_user_id, circle_id=cid)
-                    for m in members or []:
-                        muid = str(m.get("userId") or m.get("user_id") or "").strip()
-                        if muid:
-                            member_circles.setdefault(muid, []).append(cname)
-                except Exception:  # noqa: BLE001
-                    pass
+            if cid:
+                circle_ids.append(cid)
+                circle_name_by_id[cid] = cname
+        if circle_ids:
+            try:
+                membership_rows = self._execute_many(
+                    """
+                    SELECT
+                      CAST(m.circle_id AS TEXT) AS circle_id,
+                      m.user_id
+                    FROM one_location_circle_memberships m
+                    JOIN one_location_circles c ON c.id = m.circle_id
+                    WHERE m.circle_id = ANY(CAST(:circle_ids AS UUID[]))
+                      AND m.status = 'active'
+                      AND c.status = 'active'
+                      AND m.user_id <> :owner_user_id
+                    """,
+                    {"circle_ids": circle_ids, "owner_user_id": owner_user_id},
+                )
+                for row in membership_rows or []:
+                    muid = str(row.get("user_id") or "").strip()
+                    matched_cname = circle_name_by_id.get(
+                        str(row.get("circle_id") or "").strip()
+                    )
+                    if muid and matched_cname:
+                        names = member_circles.setdefault(muid, [])
+                        if matched_cname not in names:
+                            names.append(matched_cname)
+            except Exception:  # noqa: BLE001 - fallback for unit stubs without raw SQL table
+                for fallback_cid, fallback_cname in circle_name_by_id.items():
+                    try:
+                        if hasattr(circle_svc, "list_circle_members"):
+                            members = circle_svc.list_circle_members(
+                                user_id=owner_user_id, circle_id=fallback_cid
+                            )
+                        elif hasattr(circle_svc, "get_circle"):
+                            detail = circle_svc.get_circle(
+                                user_id=owner_user_id, circle_id=fallback_cid
+                            )
+                            members = (detail or {}).get("members") or []
+                        else:
+                            members = []
+                        for m in members or []:
+                            muid = str(m.get("userId") or m.get("user_id") or "").strip()
+                            if muid and muid != owner_user_id:
+                                names = member_circles.setdefault(muid, [])
+                                if fallback_cname not in names:
+                                    names.append(fallback_cname)
+                    except Exception:  # noqa: BLE001
+                        pass
         people: list[dict[str, Any]] = []
         for item in recipients:
             uid = str(item.get("userId") or "")
@@ -13874,12 +13917,12 @@ class OneLocationAgentService:
               g.task_label,
               g.metadata,
               COALESCE(
-                NULLIF(TRIM(ap.display_name), ''),
-                NULLIF(TRIM(ap.email), ''),
+                NULLIF(TRIM(aic.display_name), ''),
+                NULLIF(TRIM(aic.email), ''),
                 'Connection'
               ) AS recipient_label
             FROM one_location_share_grants g
-            LEFT JOIN actor_profiles ap ON ap.user_id = g.recipient_user_id
+            LEFT JOIN actor_identity_cache aic ON aic.user_id = g.recipient_user_id
             WHERE g.owner_user_id = :owner_user_id
               AND g.created_at >= :cutoff
               AND (
@@ -13929,12 +13972,12 @@ class OneLocationAgentService:
               g.expires_at,
               g.revoked_at,
               COALESCE(
-                NULLIF(TRIM(ap.display_name), ''),
-                NULLIF(TRIM(ap.email), ''),
+                NULLIF(TRIM(aic.display_name), ''),
+                NULLIF(TRIM(aic.email), ''),
                 'Emergency contact'
               ) AS recipient_label
             FROM one_location_share_grants g
-            LEFT JOIN actor_profiles ap ON ap.user_id = g.recipient_user_id
+            LEFT JOIN actor_identity_cache aic ON aic.user_id = g.recipient_user_id
             WHERE g.owner_user_id = :owner_user_id
               AND (
                 COALESCE(g.metadata->>'share_kind', '') = 'sos'
@@ -13992,7 +14035,10 @@ class OneLocationAgentService:
 
         Never returns raw coordinates or bearer URLs to LLM memory.
         """
-        state = self.list_state(user_id=owner_user_id)
+        try:
+            state = self.list_state(user_id=owner_user_id, read_only=True)
+        except TypeError:
+            state = self.list_state(user_id=owner_user_id)
         now = _utcnow()
         links: list[dict[str, Any]] = []
         for invite in state.get("publicInvites", []):
@@ -14037,12 +14083,23 @@ class OneLocationAgentService:
         recipient_user_id: str,
         include_expired: bool = False,
         days: int = 7,
+        state: dict[str, Any] | None = None,
+        read_only: bool = True,
     ) -> dict[str, Any]:
         """Metadata-only summary of incoming shares (active + optional expired window, LOC-067/069/073)."""
-        state = self.list_state(user_id=recipient_user_id)
+        if isinstance(state, dict):
+            resolved_state = state
+        else:
+            try:
+                resolved_state = self.list_state(
+                    user_id=recipient_user_id,
+                    read_only=read_only,
+                )
+            except TypeError:
+                resolved_state = self.list_state(user_id=recipient_user_id)
         now = _utcnow()
         active: list[dict[str, Any]] = []
-        for grant in state.get("receivedGrants", []):
+        for grant in resolved_state.get("receivedGrants", []):
             if grant.get("status") != "active":
                 continue
             exp_raw = grant.get("expiresAt")
@@ -14071,12 +14128,12 @@ class OneLocationAgentService:
                   g.expires_at,
                   g.revoked_at,
                   COALESCE(
-                    NULLIF(TRIM(ap.display_name), ''),
-                    NULLIF(TRIM(ap.email), ''),
+                    NULLIF(TRIM(aic.display_name), ''),
+                    NULLIF(TRIM(aic.email), ''),
                     'Connection'
                   ) AS owner_label
                 FROM one_location_share_grants g
-                LEFT JOIN actor_profiles ap ON ap.user_id = g.owner_user_id
+                LEFT JOIN actor_identity_cache aic ON aic.user_id = g.owner_user_id
                 WHERE g.recipient_user_id = :recipient_user_id
                   AND g.created_at >= :cutoff
                   AND (

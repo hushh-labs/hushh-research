@@ -2053,19 +2053,39 @@ async def get_location_sharing_history(
         raw_hist = pod_summary.get("sharingHistory") or {}
         entries = _filter_by_days(list(raw_hist.get("entries") or []), days=bounded_days)
         active_count = sum(1 for row in entries if row.get("status") == "active")
+        raw_incoming = pod_summary.get("incomingShares") or {}
+        incoming_expired = _filter_by_days(
+            list(raw_incoming.get("expiredShares") or []), days=bounded_days
+        )
         return {
             "status": "ok",
             "days": bounded_days,
             "totalCount": len(entries),
             "activeCount": active_count,
             "entries": entries,
+            "incomingExpiredCount": len(incoming_expired),
+            "incomingExpiredShares": incoming_expired,
         }
     try:
-        summary = await asyncio.to_thread(
-            lambda: OneLocationAgentService().get_owner_sharing_history_summary(
+        def _load_history() -> dict[str, Any]:
+            svc = OneLocationAgentService()
+            outgoing = svc.get_owner_sharing_history_summary(
                 owner_user_id=user_id, days=bounded_days
             )
-        )
+            incoming = svc.list_incoming_shares_summary(
+                recipient_user_id=user_id,
+                include_expired=True,
+                days=bounded_days,
+                read_only=True,
+            )
+            expired_in = list(incoming.get("expiredShares") or [])
+            return {
+                **outgoing,
+                "incomingExpiredCount": len(expired_in),
+                "incomingExpiredShares": expired_in,
+            }
+
+        summary = await asyncio.to_thread(_load_history)
     except Exception:  # noqa: BLE001
         logger.exception("get_location_sharing_history failed")
         return {
