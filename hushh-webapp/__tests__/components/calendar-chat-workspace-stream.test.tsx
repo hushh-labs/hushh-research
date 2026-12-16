@@ -84,9 +84,13 @@ it.each(["Create new chat", "Start new chat"])("allows %s to reset a locked-vaul
   }
 }, 15_000);
 
-it.each(["done", "error"])("ends Stop only on native settlement and waits for %s", async terminal => {
+it.each([
+  { terminal: "done", followUp: "And tomorrow?", draft: "" },
+  { terminal: "done", followUp: "Check tomorrow too", draft: "Keep this draft" },
+  { terminal: "error", followUp: "", draft: "Keep this draft" },
+])("ends Stop only on native settlement and waits for $terminal ($followUp)", async ({ terminal, followUp, draft }) => {
   vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
-  let turns = 0;
+  const turns: string[] = [];
   let channel!: ReadableStreamDefaultController<Uint8Array>;
   const encoder = new TextEncoder();
   const push = (event: string, payload: unknown) => act(() => {
@@ -97,8 +101,8 @@ it.each(["done", "error"])("ends Stop only on native settlement and waits for %s
       nativeAdkChatVersion: 1, nativeLocationChatReview: true, nativeLocationChatConversation: true,
     });
     if (path !== "agent-chat") return Response.json({});
-    const { threadId } = JSON.parse(String(init?.body));
-    turns++;
+    const { threadId, message } = JSON.parse(String(init?.body));
+    turns.push(message);
     return new Response(new ReadableStream<Uint8Array>({
       start(controller) {
         channel = controller;
@@ -129,24 +133,33 @@ it.each(["done", "error"])("ends Stop only on native settlement and waits for %s
     await waitFor(() => expect(stop()).toBeNull());
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     if (terminal === "done") {
-      fireEvent.change(composer, { target: { value: "And tomorrow?" } });
+      // A single plain statement can normally join a live turn. Questions bypass that path.
+      fireEvent.change(composer, { target: { value: followUp } });
       expect(screen.queryByRole("button", { name: "Send immediately" })).toBeNull();
       fireEvent.click(screen.getByRole("button", { name: "Send message" }));
       await waitFor(() => expect(composer).toHaveValue(""));
-      expect(turns).toBe(1);
+      expect(await screen.findByTestId("agent-chat-queued-text")).toHaveTextContent(followUp);
+      expect(turns).toEqual(["Read my schedule"]);
     }
+    if (draft) fireEvent.change(composer, { target: { value: draft } });
     push(terminal, terminal === "error" ? { code: "AGENT_ERROR" } : {});
     act(() => channel.close());
     if (terminal === "error") await screen.findByRole("button", { name: "Try again" });
     else {
-      await waitFor(() => expect(turns).toBe(2));
-      await screen.findByRole("button", { name: "Stop One" });
+      await waitFor(() => expect(turns).toHaveLength(2));
+      if (!draft) await screen.findByRole("button", { name: "Stop One" });
       push("message", { id: "next", author: "one", content: { parts: [{ text: "Tomorrow is clear." }] } });
       push("done", {});
       act(() => channel.close());
       await screen.findByText("Tomorrow is clear.");
       await waitFor(() => expect(stop()).toBeNull());
     }
+    expect(composer).toHaveValue(draft);
+    expect(turns).toEqual(["Read my schedule", ...(followUp ? [followUp] : [])]);
+    const offers = vi.mocked(ApiService.agentChatRequest).mock.calls.filter(
+      ([path, init]) => path.endsWith("/queue") && init.method === "POST",
+    );
+    expect(offers).toHaveLength(0);
   } finally {
     vi.unstubAllEnvs();
   }

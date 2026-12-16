@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import os
 import uuid
 from typing import Annotated, Any, Literal
 
@@ -53,10 +52,7 @@ from hushh_mcp.one_adk.conversation_search import (
     search_conversations,
 )
 from hushh_mcp.one_adk.encrypted_session_service import ConversationTitleConflict, title_revision
-from hushh_mcp.one_adk.finance_a2ui import (
-    STATE_DEV_FINANCE_VISUALS,
-    dev_finance_presentation_enabled,
-)
+from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
 from hushh_mcp.one_adk.finance_chat_cards import STATE_PORTFOLIO_SWITCH_ENABLED
 from hushh_mcp.one_adk.history_descriptors import (
     _event_text,
@@ -266,14 +262,6 @@ async def capabilities(owner: PodChatContext = Depends(context)):
             "nativeLocationChatReview": location_enabled,
             "nativeLocationChatConversation": location_enabled,
         }
-        if (
-            dev_finance_presentation_enabled()
-            and "ONE_MAIN_CHAT_LOCATION_ENABLED" not in os.environ
-        ):
-            native.update(
-                nativeLocationChatReview=True,
-                nativeLocationChatConversation=True,
-            )
     else:
         native = {}
 
