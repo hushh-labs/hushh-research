@@ -179,7 +179,8 @@ export function BookingReview({ getIdToken, reviewId, close }: {
                 </p>
                 <p>
                   {event.minimum_notice_minutes} min notice · {event.booking_window_days} days ahead · {event.before_buffer_minutes} / {event.after_buffer_minutes} min buffers ·{" "}
-                  {event.slot_interval_minutes || event.duration_minutes} min steps · {event.daily_booking_limit || "Unlimited"} per day
+                  {event.slot_interval_minutes || event.duration_minutes} min steps
+                  {!isOneUse(event) && ` · ${event.daily_booking_limit || "Unlimited"} per day`}
                 </p>
                 {event.custom_questions.map((question) => <p key={question}>{question}</p>)}
               </div>
