@@ -49,6 +49,7 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
   const plaidRequestRef = useRef(0);
   const [reviewOpen, setReviewOpen] = useState(false);
   const autoOpenedOfferRef = useRef<string | null>(null);
+  const consumedReviewRequestRef = useRef<number | null>(null);
   const [isDragOver, setIsDragOver] = useState(false);
   const [plaidBusy, setPlaidBusy] = useState(false);
   const [plaidState, setPlaidState] = useState<{
@@ -81,15 +82,29 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
 
   useEffect(() => {
     if (state?.phase === "review") {
-      const key = `${state.userId}:${state.offerId}:${state.fileName}`;
+      const key = `${state.userId}:${state.offerId}:${state.reviewId}:${state.fileName}`;
       if (autoOpenedOfferRef.current !== key) {
         autoOpenedOfferRef.current = key;
         setReviewOpen(true);
       }
-    } else if (!state) {
+    } else {
       autoOpenedOfferRef.current = null;
+      consumedReviewRequestRef.current = null;
+      setReviewOpen(false);
     }
   }, [state]);
+
+  useEffect(() => {
+    const requestedAt = meta?.reviewRequestedAt;
+    if (
+      state?.phase === "review" &&
+      typeof requestedAt === "number" &&
+      consumedReviewRequestRef.current !== requestedAt
+    ) {
+      consumedReviewRequestRef.current = requestedAt;
+      setReviewOpen(true);
+    }
+  }, [meta?.reviewRequestedAt, state?.phase]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -287,7 +302,7 @@ export function FinancePortfolioUploadCard({ offerId, allowUpload, onFollowUpPro
                       vaultOwnerToken,
                       forceRefresh: true,
                     }).catch(() => undefined);
-                    markChatStatementSaved(userId, offerId, savedPortfolio?.holdings?.length);
+                    markChatStatementSaved(userId, offerId, savedPortfolio?.holdings?.length, state.reviewId);
                     setReviewOpen(false);
                   }}
                   onReimport={() => {
