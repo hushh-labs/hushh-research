@@ -315,7 +315,8 @@ async def test_personal_sandbox_multi_account_calendar_and_inline_mail_directive
 
     conns = PodGoogleConnections(owner_user_id="user_sandbox_1")
     inv = await conns.calendar_accounts_status(user_id="user_sandbox_1", include_pictures=False)
-    assert inv["account_limit"] == 5
+    # The Hub advertises five here, but the serving Calendar runtime admits three.
+    assert inv["account_limit"] == 3
     assert len(inv["accounts"]) == 2
     work_conn = conns.for_calendar_account("acct-work-2", expected_email="work@hussh.si")
     work_tok = await work_conn.access_token(

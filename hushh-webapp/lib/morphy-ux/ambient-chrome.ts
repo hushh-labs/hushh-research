@@ -490,6 +490,7 @@ function sampleMask(mask: Element, edge: AmbientChromeEdge): Rgb | null {
 }
 
 let engineRequestSample: (() => void) | null = null;
+let engineFlushSampleSync: (() => void) | null = null;
 
 /**
  * Asks the mounted engine to re-sample the surfaces under both masks.
@@ -502,6 +503,15 @@ let engineRequestSample: (() => void) | null = null;
  */
 export function requestAmbientChromeSample(): void {
   engineRequestSample?.();
+}
+
+/**
+ * Synchronously settles both ambient masks inside an active View Transition
+ * callback so top/bottom tone attributes never fire a delayed second rAF pass
+ * mid-crossfade.
+ */
+export function flushAmbientChromeSampleSync(): void {
+  engineFlushSampleSync?.();
 }
 
 export function createAmbientChromeEngine(enabled = true): () => void {
@@ -583,6 +593,13 @@ export function createAmbientChromeEngine(enabled = true): () => void {
     if (frame) return;
     frame = window.requestAnimationFrame(sample);
   };
+  engineFlushSampleSync = () => {
+    if (frame) {
+      window.cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    sample();
+  };
   const wakeFromScroll = () => {
     if (scrollIdleTimer !== null) window.clearTimeout(scrollIdleTimer);
     scrollIdleTimer = window.setTimeout(() => {
@@ -647,6 +664,7 @@ export function createAmbientChromeEngine(enabled = true): () => void {
   };
   return () => {
     engineRequestSample = null;
+    engineFlushSampleSync = null;
     if (routeSettleTimer !== null) window.clearTimeout(routeSettleTimer);
     scrollRoot?.removeEventListener("scroll", wakeFromScroll);
     window.removeEventListener("scroll", wakeFromScroll, { capture: true });

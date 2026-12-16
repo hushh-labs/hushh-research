@@ -37,6 +37,7 @@ export type PodChatRunEvent =
 export type PodChatMirrorHandlers = {
   onStart?: () => void;
   onText: (text: string) => void;
+  onTextEnd?: () => void;
   onToolStart?: (event: AgentChatToolEvent) => void;
   onToolResult?: (event: AgentChatToolEvent) => void;
   onThinkingSummary?: (chunk: string) => void;
@@ -233,6 +234,8 @@ async function consumeMirroredAgUiStream(input: {
         if (type === "TEXT_MESSAGE_CONTENT" && typeof ev.delta === "string" && ev.delta.length > 0) {
           text += ev.delta;
           handlers.onText(text);
+        } else if (type === "TEXT_MESSAGE_END") {
+          handlers.onTextEnd?.();
         } else if (
           type === "TOOL_CALL_START" &&
           typeof ev.toolCallId === "string" &&
@@ -425,7 +428,7 @@ export async function attachPodChatLiveStream(input: {
         }
         handlers.onNativeOutput?.(output);
         const nextText = output.settledText + output.partialText;
-        if (nextText) handlers.onText(nextText);
+        if (nextText && !handlers.onNativeOutput) handlers.onText(nextText);
       },
       undefined,
       Boolean(input.locationChatReview),

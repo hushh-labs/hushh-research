@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ConversationComposer } from "@/components/app-ui/conversation-composer";
+import { guardMessagePaste, guardMessageTyping, messageLengthLabel, messageLimitFeedback } from "@/lib/direct-messages/message-length";
 import { SHELL_ICON_BUTTON_CLASSNAME } from "@/components/app-ui/shell-action-surface";
 import { MessageCircle, ImageIcon, ArrowDown, Plus, Play, FileText, Smile, X } from "@/components/icons";
 import { CONNECT_CIRCLES_LIST_HREF } from "@/lib/navigation/connect-routes";
@@ -253,6 +254,8 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [text, setText] = useState("");
+  const [draftLimitError, setDraftLimitError] = useState<string | null>(null);
+  const draftLengthFeedbackId = useId();
   const [reply, setReply] = useState<OpenMessage | null>(null);
   const [actionRequest, setActionRequest] = useState<{ message: OpenMessage; action: CircleMessageAction } | null>(null);
   const replyRef = useRef(reply); replyRef.current = reply;
@@ -337,6 +340,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
     setOutgoing(null);
     updatePending(null);
     setText("");
+    setDraftLimitError(null);
     setReply(null);
     setFile(null);
     setValidFile(null);
@@ -694,6 +698,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
   };
 
   const send = async () => {
+    if (chatLane && !pending && text.length > MAX_CHAT_TEXT) { setDraftLimitError(messageLimitFeedback(MAX_CHAT_TEXT)); return; }
     if (sendLock.current || !active.current || loading || jumping || (!pending && file && validFile !== file) || (!pending && !text.trim() && !file)) return;
     sendLock.current = true; attachmentSelection.current += 1; setSending(true); setError(null);
     let sealed = pending;
@@ -764,7 +769,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       }
     } finally { if (sendAttempt.current === attempt) sendAttempt.current = null; sendLock.current = false; if (active.current) setSending(false); }
   };
-  const latestControl = anchored.current || !atBottom && messages.length ? <Button variant={chatLane ? "text" : "ghost"} size="sm" disabled={jumping} className={chatLane ? quietStyles.action : "min-h-11 rounded-full border border-border bg-card shadow-sm"} onClick={() => {
+  const latestControl = anchored.current || !atBottom && messages.length ? <Button variant={chatLane ? "text" : "ghost"} size="sm" disabled={jumping} className={chatLane ? quietStyles.action : "rounded-full border border-border bg-card shadow-sm"} onClick={() => {
       if (anchored.current) { void showWindow(); return; }
       atBottomRef.current = true;
       if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
@@ -799,7 +804,7 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       className={chatLane
         ? `${laneStyles.transcript} overflow-y-auto overscroll-contain bg-transparent py-4 sm:py-5`
         : `${inlineStyles.transcript} h-[min(36rem,max(10rem,calc(50dvh-var(--kb-height,0px)-var(--chat-preview-height))))] overflow-y-auto overscroll-contain bg-muted/30 px-3 py-4 sm:h-[min(36rem,max(10rem,calc(48dvh-var(--kb-height,0px)-var(--chat-preview-height))))] sm:px-5 sm:py-5`}>
-      {hasOlder ? <Button variant="text" size="sm" className={`min-h-11 ${chatLane ? quietStyles.action : ""}`} disabled={loadingOlder || refreshing || jumping} onClick={async () => {
+      {hasOlder ? <Button variant="text" size="sm" className={chatLane ? quietStyles.action : undefined} disabled={loadingOlder || refreshing || jumping} onClick={async () => {
         if (!messages.length || loadingOlder || running.current) return;
         rememberReadingPosition(true);
         atBottomRef.current = false; setAtBottom(false);
@@ -875,16 +880,27 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
       <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" tabIndex={-1} aria-label="Attach photo, video, or document" data-circle-attachment-kind="photo" disabled={sending || Boolean(pending)} onChange={chooseAttachment} />
       <input ref={videoInput} type="file" accept="video/mp4,video/webm" className="hidden" tabIndex={-1} aria-label="Choose video" data-testid="circle-attachment-video" data-circle-attachment-kind="video" disabled={sending || Boolean(pending)} onChange={chooseAttachment} />
       <input ref={documentInput} type="file" accept="application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,.pdf,.docx,.txt" className="hidden" tabIndex={-1} aria-label="Choose document" data-testid="circle-attachment-document" data-circle-attachment-kind="document" disabled={sending || Boolean(pending)} onChange={chooseAttachment} />
-    <ConversationComposer placeholder={chatLane ? `Message ${circleName}` : undefined} value={text} onChange={persistedDraft.update} onSend={() => void send()} maxLength={MAX_CHAT_TEXT} visible={visible} editorRef={composerEditor}
+    <ConversationComposer placeholder={chatLane ? `Message ${circleName}` : undefined} value={text} onChange={next => {
+      if (chatLane && next.length > MAX_CHAT_TEXT) { setDraftLimitError(messageLimitFeedback(MAX_CHAT_TEXT)); return false; }
+      setDraftLimitError(null); persistedDraft.update(next); return true;
+    }} onSend={() => void send()} maxLength={MAX_CHAT_TEXT} visible={visible} editorRef={composerEditor}
+      onPaste={chatLane ? event => guardMessagePaste(event, setDraftLimitError, MAX_CHAT_TEXT) : undefined}
+      onBeforeInput={chatLane ? event => guardMessageTyping(event, setDraftLimitError, MAX_CHAT_TEXT) : undefined}
+      describedBy={chatLane ? draftLengthFeedbackId : undefined}
       busy={sending} locked={Boolean(pending)} sendLabel={pending ? "Retry message" : "Send message"}
-      sendDisabled={loading || jumping || (!pending && Boolean(file) && validFile !== file) || (!text.trim() && !file && !pending)}
+      sendDisabled={loading || jumping || (chatLane && !pending && text.length > MAX_CHAT_TEXT) || (!pending && Boolean(file) && validFile !== file) || (!text.trim() && !file && !pending)}
       showSend={!chatLane || Boolean(text.trim() || file || pending || sending)}
       trailingAction={chatLane ? <DirectMessageEmojiPicker messagesLane triggerIcon={<Smile className="size-5" />} restoreTriggerFocusOnSelect={false} disabled={sending || Boolean(pending)} dismissSignal={pickerDismissSignal} onEmojiSelect={(emoji) => {
         const editor = composerEditor.current;
         const start = editor?.selectionStart ?? text.length;
         const end = editor?.selectionEnd ?? start;
-        persistedDraft.update((current) => `${current.slice(0, start)}${emoji}${current.slice(end)}`);
-        requestAnimationFrame(() => { editor?.focus(); editor?.setSelectionRange(start + emoji.length, start + emoji.length); });
+        const next = `${text.slice(0, start)}${emoji}${text.slice(end)}`;
+        if (next.length > MAX_CHAT_TEXT) { setDraftLimitError(messageLimitFeedback(MAX_CHAT_TEXT)); return; }
+        setDraftLimitError(null); persistedDraft.update(next);
+        requestAnimationFrame(() => {
+          if (!active.current || !visibleRef.current || composerEditor.current !== editor) return;
+          editor?.focus(); editor?.setSelectionRange(start + emoji.length, start + emoji.length);
+        });
       }} /> : undefined}
       emptyAction={chatLane ? <ChatLaneMicAction /> : undefined}
       leadingAction={<DropdownMenu>
@@ -904,6 +920,10 @@ function CircleChatThread({ circleName, session, membershipJoinedAt, initialPage
           <p className="px-2 pb-0.5 pt-1 text-[11px] text-muted-foreground">Up to 5 MB</p>
         </DropdownMenuContent>
       </DropdownMenu>} />
+    {chatLane ? <p id={draftLengthFeedbackId} className={draftLimitError || text.length >= MAX_CHAT_TEXT ? "m-0 text-xs text-destructive" : text.length >= MAX_CHAT_TEXT * 0.9 ? "m-0 text-xs text-muted-foreground" : "sr-only"}
+      role={draftLimitError || text.length >= MAX_CHAT_TEXT ? "status" : undefined} aria-live="polite">
+      {draftLimitError ?? messageLengthLabel(text.length, MAX_CHAT_TEXT)}
+    </p> : null}
     {text && persistedDraft.status ? <span className="sr-only" role="status">{persistedDraft.status}</span> : null}
     {pending && !sending ? <p className="text-xs text-muted-foreground">Delivery is unconfirmed. Retry sends the same message safely.</p> : null}
     </div>

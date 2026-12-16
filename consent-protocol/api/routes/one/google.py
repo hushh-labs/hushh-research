@@ -9,8 +9,11 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.middleware import require_vault_owner_token, verify_user_id_match
+from hushh_mcp.services.google_connection_contract import CALENDAR_LIST_READ_SCOPE
 from hushh_mcp.services.google_connection_service import (
     GoogleConnectionError,
+    GoogleConnectionService,
+    _scopes_cover,
     get_google_connection_service,
 )
 from hushh_mcp.services.owner_placement_guard import hub_content_firebase
@@ -127,23 +130,19 @@ class PodGoogleAccessTokenRequest(BaseModel):
 
 
 def _normalize_calendar_scopes(raw_scopes: list[str]) -> list[str]:
-    expanded = set(raw_scopes)
-    if "https://www.googleapis.com/auth/calendar" in expanded:
-        expanded.update(
-            {
-                "https://www.googleapis.com/auth/calendar.events",
-                "https://www.googleapis.com/auth/calendar.freebusy",
-                "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
-            }
-        )
-    if "https://www.googleapis.com/auth/calendar.readonly" in expanded:
-        expanded.update(
-            {
-                "https://www.googleapis.com/auth/calendar.events.readonly",
-                "https://www.googleapis.com/auth/calendar.freebusy",
-                "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
-            }
-        )
+    granted = set(raw_scopes)
+    expanded = granted.copy()
+    # The Pod matches literal scopes. Prefer the strongest covered set so ordinary
+    # writable grants keep the same digest without a redundant read-only scope.
+    for required in (
+        set(GoogleConnectionService.scopes("calendar", "manage")),
+        set(GoogleConnectionService.scopes("calendar", "read")),
+    ):
+        if _scopes_cover(granted, required):
+            expanded.update(required)
+            break
+    if _scopes_cover(granted, {CALENDAR_LIST_READ_SCOPE}):
+        expanded.add(CALENDAR_LIST_READ_SCOPE)
     return sorted(expanded)
 
 

@@ -9,9 +9,11 @@ import secrets
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from threading import Lock
 from typing import Callable, Literal
 
 from hushh_mcp.operons.agent_sandbox.tamper_evident_audit import TamperEvidentAuditLedger
+from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import ClaimDeletion
 from hushh_mcp.services.compute_backend import is_owner_cloud_target
 
 SANDBOX_INVITE_REQUIRED = "SANDBOX_INVITE_REQUIRED"
@@ -60,6 +62,10 @@ class SandboxLeaseRecord:
     nvme_ephemeral_key: bytearray = field(repr=False)
     created_at_s: int
     destroyed_at_s: int | None = None
+    claim_namespace: str | None = None
+    claim_uid: str | None = None
+    deletion: ClaimDeletion | None = None
+    cleanup_lock: Lock = field(default_factory=Lock, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -259,14 +265,7 @@ class VirginSandboxLeaseManager:
                 "SANDBOX_LEASE_NOT_FOUND", "Unknown or foreign lease", status=404
             )
         if record.state == "DESTROYED_TOMBSTONED":
-            return SanitizationReceipt(
-                lease_id=record.lease_id,
-                sandbox_instance_id=record.sandbox_instance_id,
-                owner_id=record.owner_id,
-                key_zeroized=all(b == 0 for b in record.nvme_ephemeral_key),
-                sandbox_terminated=True,
-                tombstoned_at_s=int(record.destroyed_at_s or self._clock_s()),
-            )
+            return self._receipt(record)
         # In-place wipe of the ephemeral Local NVMe scratch encryption key.
         for idx in range(len(record.nvme_ephemeral_key)):
             record.nvme_ephemeral_key[idx] = 0
@@ -279,14 +278,27 @@ class VirginSandboxLeaseManager:
             self.audit_ledger.append(
                 lease_id=record.lease_id,
                 owner_id=record.owner_id,
-                event_type="SANDBOX_DESTROYED_SANITIZED",
+                event_type="SANDBOX_LOCAL_KEY_ZEROIZED",
                 payload={"sandbox_instance_id": record.sandbox_instance_id, "key_zeroized": True},
             )
+        return self._receipt(record)
+
+    def cleanup_receipt(self, lease_id: str, *, owner_id: str) -> SanitizationReceipt:
+        """Replay the recorded outcome without issuing another provider request."""
+        record = self._leases.get(lease_id)
+        if record is None or record.owner_id != owner_id or record.deletion is None:
+            raise SandboxAdmissionError("SANDBOX_LEASE_NOT_FOUND", "Unknown lease", status=404)
+        return self._receipt(record)
+
+    @staticmethod
+    def _receipt(record: SandboxLeaseRecord) -> SanitizationReceipt:
+        if record.destroyed_at_s is None:
+            raise RuntimeError("Cannot issue a receipt for an active sandbox")
         return SanitizationReceipt(
             lease_id=record.lease_id,
             sandbox_instance_id=record.sandbox_instance_id,
             owner_id=record.owner_id,
-            key_zeroized=all(b == 0 for b in record.nvme_ephemeral_key),
-            sandbox_terminated=True,
-            tombstoned_at_s=now_s,
+            key_zeroized=not any(record.nvme_ephemeral_key),
+            sandbox_terminated=record.deletion is ClaimDeletion.TERMINATED,
+            tombstoned_at_s=record.destroyed_at_s,
         )

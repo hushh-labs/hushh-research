@@ -18,6 +18,8 @@
  * owner's machine reported in", which is the fact a person actually wants.
  */
 
+import { resolveAppEnvironment } from "@/lib/app-env";
+
 /** Local-host chat only; the server route retains the loopback credential. */
 export async function fetchPuppyChatStream(init?: RequestInit): Promise<Response> {
   return fetch("/api/hermes/chat/stream", init);
@@ -377,6 +379,16 @@ export async function assignPuppyModel(input: {
   } catch {
     return { ok: false, error: "Puppy One is not answering on this machine." };
   }
+}
+
+/**
+ * The pairing command for this app's lane. A bare `/hussh-one connect` pairs
+ * with UAT unless the Mac's Hermes config says otherwise, so the lane is
+ * always named: `dev`, `uat` or `production`.
+ */
+export function puppyConnectCommand(): string {
+  const environment = resolveAppEnvironment();
+  return `/hussh-one connect ${environment === "development" ? "dev" : environment}`;
 }
 
 /** Where Puppy One is installed from. Public, so it is linked, not described. */

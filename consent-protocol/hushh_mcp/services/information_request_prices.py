@@ -108,7 +108,9 @@ async def information_request_prices(
     }
 
 
-async def create_reviewed_request(service: Any, *, price_binding: str, **selection: Any) -> dict:
+async def create_reviewed_request(
+    service: Any, *, price_binding: str, prevent_pending_duplicate: bool = False, **selection: Any
+) -> dict:
     """One commit for the request, its exact displayed prices and all coin holds."""
     import hashlib
 
@@ -145,6 +147,11 @@ async def create_reviewed_request(service: Any, *, price_binding: str, **selecti
                 requester_user_id=selection["requester_user_id"],
                 bundle_id=str(existing["bundle_id"]),
             )
+        if prevent_pending_duplicate:
+            await scoped._require_no_pending_duplicate(
+                requester_user_id=selection["requester_user_id"],
+                fingerprint=request_fingerprint(**selection),
+            )
         commerce = ScopeCommerceService()
         preview = await information_request_prices(
             **{
@@ -161,7 +168,11 @@ async def create_reviewed_request(service: Any, *, price_binding: str, **selecti
             )
         if preview["shortfallCoins"]:
             raise InformationRequestError("Add coins before sending this request.", status_code=409)
-        result = await scoped._create(**selection, reviewed_prices=preview)
+        result = await scoped._create(
+            **selection,
+            reviewed_prices=preview,
+            **({"prevent_pending_duplicate": True} if prevent_pending_duplicate else {}),
+        )
         amounts = {item["scopeRef"]: item["amountCoins"] for item in preview["items"]}
         for item in result["items"]:
             if not amounts[item["scopeRef"]]:

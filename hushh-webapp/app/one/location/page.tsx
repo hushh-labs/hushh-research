@@ -1,5 +1,6 @@
 "use client";
 
+import { syncCoarseClock, useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
 import { prepareCircleManagement, verifyCircleManagementReceipt, circleManagementResult,
   type CircleManagementAction, type CircleManagementBinding } from "@/lib/one-location/command-circle-management";
@@ -2383,31 +2384,9 @@ export function OneLocationAgentPageContent({
   const [requestingMoreTimeKey, setRequestingMoreTimeKey] = useState<
     string | null
   >(null);
-  // One clock for every "time left" on this screen. The countdowns read
-  // Date.now() at render and nothing re-rendered them, so "Stops in 59 min"
-  // was true when the screen opened and stayed on the glass as the hour ran
-  // out -- the single number people use to decide when to ask for more time
-  // was the one that had quietly stopped moving. 30s, not 1s: these labels
-  // are minute-grained, and re-rendering to move nothing is cost with no
-  // reader.
-  const [nowMs, setNowMs] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNowMs(Date.now()), 30_000);
-    // A screen returning from background can be minutes stale; refresh the
-    // clock on the way in rather than waiting out the next tick. The shared
-    // coarse clock does not carry this resync, and a link that ran out while
-    // the phone was away has to be seen the moment it comes back.
-    const syncNow = () => setNowMs(Date.now());
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", syncNow);
-    }
-    return () => {
-      window.clearInterval(timer);
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", syncNow);
-      }
-    };
-  }, []);
+  // One shared 30s coarse clock for every "time left" on this screen;
+  // useCoarseClock aligns wakes across surfaces and resyncs on visibilitychange.
+  const nowMs = useCoarseClock(30_000);
   const approvalsNowMs = nowMs;
   /*
    * The live share card's own time editor. Separate from the three flags above
@@ -4531,7 +4510,7 @@ export function OneLocationAgentPageContent({
   const handleLiveShareEnded = useCallback(() => {
     const userId = auth.userId;
     const endedNow = Date.now();
-    setNowMs(endedNow);
+    syncCoarseClock(30_000, endedNow);
     commitLiveShareEntries(
       pruneLiveShareEntries(liveShareEntriesRef.current, endedNow),
     );
@@ -9570,22 +9549,25 @@ export function OneLocationAgentPageContent({
       if (!vaultOwnerToken) {
         throw new Error("Unlock One before inviting people.");
       }
-      if (!inviteeUserIds.length) return;
+      if (!inviteeUserIds.length) return [];
       setBusy("circleMemberInvite");
       try {
-        await OneLocationService.createNamedCircleMemberInvites({
+        const { added: addedIds } = await OneLocationService.addNamedCircleMembers({
           vaultOwnerToken,
           circleId,
           inviteeUserIds,
         });
-        trackOneLocationJourneyAction({
-          action: "circle_member_invited",
-          routeId: "one_location",
-          targetType: "circle",
-          countBucket: oneLocationCountBucket(inviteeUserIds.length),
-        });
+        if (addedIds.length > 0) {
+          trackOneLocationJourneyAction({
+            action: "circle_member_invited",
+            routeId: "one_location",
+            targetType: "circle",
+            countBucket: oneLocationCountBucket(addedIds.length),
+          });
+        }
         scheduleNamedCircleStateRefresh();
         await refreshSmsRoster();
+        return addedIds;
       } catch (error) {
         throw new Error(
           oneLocationErrorMessage(error, "Could not add them to the Circle."),
@@ -15379,7 +15361,7 @@ export function OneLocationAgentPageContent({
                             value={selectedRecipientId}
                             onValueChange={addShareRecipient}
                           >
-                            <SelectTrigger className="h-11 w-full rounded-[14px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
+                            <SelectTrigger className="h-10 min-h-10 w-full rounded-[12px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
                               <SelectValue placeholder="Select verified person" />
                             </SelectTrigger>
                             <SelectContent>
@@ -15397,7 +15379,7 @@ export function OneLocationAgentPageContent({
                             value={durationHours}
                             onValueChange={setDurationHours}
                           >
-                            <SelectTrigger className="h-11 w-full rounded-[14px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
+                            <SelectTrigger className="h-10 min-h-10 w-full rounded-[12px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
                               <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
@@ -15519,7 +15501,7 @@ export function OneLocationAgentPageContent({
                           value={selectedRequestOwnerId}
                           onValueChange={addRequestOwner}
                         >
-                          <SelectTrigger className="h-11 w-full rounded-[14px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
+                          <SelectTrigger className="h-10 min-h-10 w-full rounded-[12px] border-black/[0.04] bg-white shadow-sm dark:border-white/[0.08] dark:bg-white/[0.07]">
                             <SelectValue placeholder="Select owner" />
                           </SelectTrigger>
                           <SelectContent>

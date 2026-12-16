@@ -138,9 +138,19 @@ class BookingLinks:
             for k, v in accounts.items()
         ]
         async with self.store.session(owner, write=True) as db:
-            if not await db.list("schedule", "default"):
+            saved = await db.list("schedule", "default")
+            if not saved:
                 await db.put(
-                    "schedule", AvailabilitySchedule.standard(q.time_zone).model_dump(mode="json")
+                    "schedule",
+                    AvailabilitySchedule.booking_default(q.time_zone).model_dump(mode="json"),
+                )
+            elif AvailabilitySchedule.is_first_provisioned(saved[0]):
+                # Owners who never chose hours were given weekday office hours on dev. Widen only that value.
+                await db.put(
+                    "schedule",
+                    AvailabilitySchedule.booking_default(saved[0]["time_zone"]).model_dump(
+                        mode="json"
+                    ),
                 )
             if q.action == "schedules":
                 return {"schedules": await db.list("schedule")}

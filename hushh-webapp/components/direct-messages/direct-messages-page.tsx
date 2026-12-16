@@ -10,12 +10,14 @@ import { beginReaction, reconcileReactions, settleReaction } from "@/lib/direct-
 import { VaultContext } from "@/lib/vault/vault-context";
 import { useMessageDraft } from "@/lib/direct-messages/use-message-draft";
 import { useConnectedPeopleSearch } from "@/lib/direct-messages/use-connected-people-search";
+import { guardMessagePaste, guardMessageTyping, messageLengthLabel, messageLimitFeedback } from "@/lib/direct-messages/message-length";
 import { MessagesDraftService, MessageDraftSessionExpiredError } from "@/lib/services/messages-draft-service";
 import { writeLastMessagesSelection, type LastMessagesSelection } from "@/lib/direct-messages/last-selection";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
+import { commitThemeTransition } from "@/lib/theme/theme-preference";
 import { toast } from "sonner";
 import { Capacitor } from "@capacitor/core";
 import { captureNativePhotos, pickNativeIosFiles, NativeAttachmentReadError } from "@/lib/services/native-attachment-picker";
@@ -24,7 +26,6 @@ import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
   FormEvent,
-  type ClipboardEvent,
   type ReactNode,
   useCallback,
   useContext,
@@ -361,34 +362,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
   </div>;
 }
 
-const MESSAGE_LIMIT_FEEDBACK = `${DIRECT_MESSAGE_MAX_LENGTH.toLocaleString()}-character limit. Your text wasn’t changed.`;
-
-function messageInsertionFits(input: HTMLTextAreaElement, text: string): boolean {
-  return input.value.length - (input.selectionEnd - input.selectionStart) + text.length <= DIRECT_MESSAGE_MAX_LENGTH;
-}
-
-function guardMessagePaste(event: ClipboardEvent<HTMLTextAreaElement>, reject: (message: string) => void) {
-  const text = event.clipboardData.getData("text/plain").replace(/\r\n?/g, "\n");
-  if (!messageInsertionFits(event.currentTarget, text)) {
-    event.preventDefault();
-    reject(`Paste not added. ${MESSAGE_LIMIT_FEEDBACK}`);
-  }
-}
-
-function guardMessageTyping(event: FormEvent<HTMLTextAreaElement> & { data?: string | null }, reject: (message: string) => void) {
-  const native = event.nativeEvent as InputEvent;
-  // Let the native bounded editor own IME pre-edit; onChange still rejects any oversized committed value.
-  if (native.isComposing || native.type === "compositionend") return;
-  const text = event.data ?? native.data ?? (native.inputType === "insertLineBreak" ? "\n" : null);
-  if (text && !messageInsertionFits(event.currentTarget, text)) {
-    event.preventDefault();
-    reject(MESSAGE_LIMIT_FEEDBACK);
-  }
-}
-
-function messageLengthLabel(length: number): string {
-  return `${length.toLocaleString()}/${DIRECT_MESSAGE_MAX_LENGTH.toLocaleString()}${length >= DIRECT_MESSAGE_MAX_LENGTH ? " · Character limit reached" : ""}`;
-}
+const MESSAGE_LIMIT_FEEDBACK = messageLimitFeedback();
 
 function conversationLabel(conversation: DirectMessageConversation): string {
   return conversation.peerDisplayName || "Connection";
@@ -2189,25 +2163,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const peopleCountLabel = !hasPeopleCount ? "People count unavailable" : nextInboxCursor
     ? `People ${inboxItems.length} loaded, more available` : `People ${inboxItems.length}`;
   const laneSwitcher = (
-    <SegmentedTabs
-      value={lane}
-      onValueChange={(next) => chooseLane(next as "people" | "circles")}
-      ariaLabel="Message lanes"
-      options={[
-        {
-          value: "people",
-          label: "People",
-          accessibleLabel: peopleCountLabel,
-          badge: peopleBadge,
-        },
-        {
-          value: "circles",
-          label: "Circles",
-          accessibleLabel: circleCount === null ? "Circles count unavailable" : `Circles ${circleCount}`,
-          badge: circleCount ?? "—",
-        },
-      ]}
-    />
+    <div className={styles.inboxLaneSwitcher}>
+      <SegmentedTabs
+        value={lane}
+        onValueChange={(next) => chooseLane(next as "people" | "circles")}
+        ariaLabel="Message lanes"
+        options={[
+          {
+            value: "people",
+            label: "People",
+            accessibleLabel: peopleCountLabel,
+            badge: peopleBadge,
+          },
+          {
+            value: "circles",
+            label: "Circles",
+            accessibleLabel: circleCount === null ? "Circles count unavailable" : `Circles ${circleCount}`,
+            badge: circleCount ?? "—",
+          },
+        ]}
+      />
+    </div>
   );
   const normalizedThemeMode: "light" | "system" | "dark" =
     theme === "light" || theme === "dark" ? theme : "system";
@@ -2222,7 +2198,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       type="button"
       className={styles.refreshButton}
       aria-label={`Theme: ${normalizedThemeMode}. Switch to ${nextThemeMode} mode`}
-      onClick={() => setTheme(nextThemeMode)}
+      onClick={() => commitThemeTransition(nextThemeMode, () => setTheme(nextThemeMode))}
     >
       {normalizedThemeMode === "light" ? (
         <SunIcon className="h-5 w-5" aria-hidden="true" />

@@ -45,6 +45,7 @@ from hushh_mcp.one_adk.connector_continuation import (
     STATE_CONNECTOR_CONTINUATION,
     admit_connector_continuation,
 )
+from hushh_mcp.one_adk.conversation_identity import REQUEST_MAIN_CHAT, main_chat_role, recent_chats
 from hushh_mcp.one_adk.conversation_search import (
     ConversationSearchRequest,
     InvalidSearchCursor,
@@ -153,7 +154,7 @@ async def context(request: Request) -> PodChatContext:
     _require_enabled()
     result = PodChatContext(
         request.headers.get("authorization"),
-        needs_key=request.method != "DELETE",
+        needs_key=True,
         browser_runtime=getattr(request.app.state, "browser_task_runtime", None),
     )
     await result.require_access()
@@ -459,12 +460,7 @@ def _trusted_turn_state(
         STATE_PLAID_CLIENT_READY: plaid_client_ready,
         STATE_CHAT_ATTACHMENTS: validate_turn_attachments(forwarded.get("chatAttachments")),
         STATE_CONNECTOR_CONTINUATION: admit_connector_continuation(forwarded),
-        "temp:hussh:is_main_chat": forwarded.get("mainChat") is True,
-        **(
-            {"hussh:thread_title": "One", "hussh:is_main_chat": True}
-            if forwarded.get("mainChat") is True
-            else {}
-        ),
+        REQUEST_MAIN_CHAT: forwarded.get("mainChat") is True,
     }
     return state, options
 
@@ -800,15 +796,17 @@ async def conversations(
     if user_id != owner.owner:
         raise HTTPException(403, detail={"code": "POD_CHAT_OWNER_MISMATCH"})
     response = await owner.sessions.list_sessions(app_name=ONE_APP_NAME, user_id=owner.owner)
-    sessions = sorted(response.sessions, key=lambda item: item.last_update_time, reverse=True)[
-        :limit
-    ]
+    sessions = recent_chats(response.sessions, limit)
+    # Old clients could stamp multiple rows as Main. Keep all readable,
+    # without choosing one by recency or changing any sealed record.
+    conflict = sum(main_chat_role(item) is True for item in response.sessions) > 1
     return {
         "user_id": owner.owner,
         "conversations": [
             {
                 "id": session.id,
                 "title": _session_title(session),
+                "is_main_chat": None if conflict and role else role,
                 "category": category,
                 "category_source": category_source,
                 "status": "active",
@@ -819,6 +817,7 @@ async def conversations(
                 "last_message_at": session.last_update_time,
             }
             for session in sessions
+            for role in [main_chat_role(session)]
             for category, category_source in [_session_category_projection(session)]
         ],
     }
@@ -947,6 +946,16 @@ class Rename(BaseModel):
         return self
 
 
+async def _require_secondary(owner: PodChatContext, conversation_id: str) -> None:
+    session = await owner.sessions.get_session(
+        app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
+    )
+    if session is None:
+        raise HTTPException(404, detail="Conversation not found.")
+    if session.id != conversation_id or main_chat_role(session) is not False:
+        raise HTTPException(409, detail={"code": "CHAT_IDENTITY_PROTECTED"})
+
+
 @router.patch("/conversations/{conversation_id}")
 async def rename(conversation_id: str, payload: Rename, owner: PodChatContext = Depends(context)):
     from hushh_mcp.services.pod_upgrade_admission import ADMISSION, pod_incarnation
@@ -954,6 +963,7 @@ async def rename(conversation_id: str, payload: Rename, owner: PodChatContext = 
     update_category = "category" in payload.model_fields_set
     permit = await ADMISSION.acquire_turn(incarnation=pod_incarnation())
     try:
+        await _require_secondary(owner, conversation_id)
         if update_category and hasattr(owner.sessions, "update_conversation_metadata"):
             session = await owner.sessions.update_conversation_metadata(
                 app_name=ONE_APP_NAME,
@@ -978,6 +988,7 @@ async def rename(conversation_id: str, payload: Rename, owner: PodChatContext = 
     return {
         "id": session.id,
         "title": _session_title(session),
+        "is_main_chat": main_chat_role(session),
         "category": category,
         "category_source": category_source,
         "status": "active",
@@ -993,6 +1004,7 @@ async def delete(conversation_id: str, owner: PodChatContext = Depends(context))
 
     permit = await ADMISSION.acquire_turn(incarnation=pod_incarnation())
     try:
+        await _require_secondary(owner, conversation_id)
         deleted = await owner.sessions.delete_owned_session(
             app_name=ONE_APP_NAME, user_id=owner.owner, session_id=conversation_id
         )

@@ -11,12 +11,12 @@ export interface AnimatedMenuCrossIconProps {
 /** Modern asymmetric staggered menu glyph that crossfades cleanly to close. */
 export function AnimatedMenuCrossIcon({ isOpen, className }: AnimatedMenuCrossIconProps) {
   return (
-    <span className={cn("pointer-events-none relative inline-flex size-[20px] items-center justify-center", className)} aria-hidden="true">
+    <span className={cn("pointer-events-none relative inline-flex size-[22px] items-center justify-center", className)} aria-hidden="true">
       <svg
         viewBox="0 0 20 20"
         fill="none"
         className={cn(
-          "absolute inset-0 size-[20px] transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+          "absolute inset-0 size-full transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
           isOpen ? "scale-90 opacity-0" : "scale-100 opacity-100",
         )}
       >
@@ -29,7 +29,7 @@ export function AnimatedMenuCrossIcon({ isOpen, className }: AnimatedMenuCrossIc
       </svg>
       <XIcon
         className={cn(
-          "absolute inset-0 size-[20px] transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+          "absolute inset-0 size-full transition-[opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
           isOpen ? "scale-100 opacity-100" : "scale-90 opacity-0",
         )}
       />
