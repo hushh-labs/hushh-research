@@ -366,6 +366,7 @@ export async function connectGoogleConnector(
       }
       if (!current()) throw new Error(changedCode());
     } catch (error) {
+      if (browserSupported && !current()) return { ok: false, code: changedCode() };
       if (connector === "gmail" && error instanceof Error && error.message === "GOOGLE_POPUP_BLOCKED" && current()) {
         clearBlockedMailPopup();
         blockedMailPopup = { key: popupKey, current, resume: authorize,
@@ -396,7 +397,7 @@ export async function connectGoogleConnector(
 /** Plain words for every outcome the person can see. */
 export function connectRefusalMessage(code: string, connectorName: string): string {
   switch (code) {
-    case "GOOGLE_POPUP_BLOCKED": return "Google sign-in was blocked. Try the same Mail action again, or allow pop-ups for this site.";
+    case "GOOGLE_POPUP_BLOCKED": return "Google sign-in was blocked. Allow pop-ups for this site, then try again.";
     case 'MAIL_BROWSER_NOT_CONFIGURED': return 'Browser sign-in is not configured on this private agent yet.';
     case 'MAIL_ACCOUNT_ALREADY_CONNECTED': return `This ${connectorName} account is already connected. Choose another Google account.`;
     case 'MAIL_ACCOUNT_MISMATCH': return `Choose the same Google account to reconnect this ${connectorName} account.`;
