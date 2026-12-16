@@ -38,7 +38,7 @@ function renderSidebar(extra: Partial<Parameters<typeof AgentHistorySidebar>[0]>
       onToggleCollapsed={vi.fn()}
       onCreateNew={vi.fn()}
       onSelectConversation={vi.fn()}
-      onRenameConversation={vi.fn()}
+      onRenameConversation={extra.onRenameConversation ?? vi.fn()}
       onDeleteConversation={vi.fn()}
     />
   );
@@ -279,6 +279,25 @@ describe("AgentHistorySidebar", () => {
     expect(actions.parentElement).not.toHaveClass("opacity-0");
     expect(actions.parentElement!.className).not.toMatch(/(^|\s)hidden(\s|$)/);
     expect(actions).toHaveClass("h-11", "w-11");
+  });
+
+  it("skips unchanged names even on form submit and sends a real edit once", async () => {
+    const rename = vi.fn();
+    renderSidebar({ onRenameConversation: rename });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Open actions for What needs a reply today?" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const input = await screen.findByRole("textbox", { name: "Rename chat" });
+    const save = screen.getByRole("button", { name: "Save chat name" });
+    expect(save).toBeDisabled();
+    fireEvent.change(input, { target: { value: " What  needs a reply today? " } });
+    expect(save).toBeDisabled();
+    fireEvent.submit(input.closest("form")!);
+    expect(rename).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "  New  title " } });
+    expect(save).toBeEnabled();
+    await act(async () => { fireEvent.click(save); });
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(rename).toHaveBeenCalledWith("conv_1", "New title");
   });
 
   it("keeps the row menu on the shared transient tier, above the phone drawer", async () => {
