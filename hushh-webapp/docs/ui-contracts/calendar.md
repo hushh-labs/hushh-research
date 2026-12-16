@@ -598,6 +598,12 @@ page, Copy single-use link, Pause or Resume). With no links the card stays one r
 is not pushed down. Guest requests that need approval show under the links with Approve and Decline;
 guest words are shown as plain text and nothing is sent until the owner decides.
 
+For linked Calendars held by a managed private agent, **Create link** and Chat's
+**Confirm** approve the same reviewed settings through the owner app session.
+Guests can see open times and reserve one meeting. On those links the receipt
+shows the meeting and its Google Meet URL when ready. It offers **Copy receipt
+link**. The host continues to manage the event in Google Calendar.
+
 New link opens [BookingLinkDialog](../../components/calendar/booking-link-dialog.tsx) with three
 choices: Title (it follows the duration until the owner types one), Duration (15, 30, 45 or 60 minutes)
 and Location (Google Meet, Phone or In person). Phone and In person add one line for the number or place,

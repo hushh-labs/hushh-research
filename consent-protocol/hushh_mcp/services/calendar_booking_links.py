@@ -56,6 +56,7 @@ class OwnerRequest(Model):
     event: EventType | None = None
     destination_account_id: Key | None = None
     expected_destination_email: str | None = Field(default=None, max_length=254)
+    private_capability: str | None = Field(default=None, min_length=43, max_length=43)
     conflict_account_ids: list[Key] | None = Field(
         default=None, max_length=MAX_CALENDAR_ACCOUNTS, min_length=1
     )
@@ -128,16 +129,90 @@ def receipt(row):
         "meet": row.get("provider", {}).get("meet"),
         "location": event["location_config"] if row["status"] == "confirmed" else None,
         "manage_token": row["manage_token"],
+        **({"receipt_only": True} if row["snapshot"].get("private_booking") else {}),
     }
 
 
 class BookingLinks:
-    def __init__(self, store=None, provider=None):
+    def __init__(self, store=None, provider=None, private_relay=None):
         self.store = store or BookingStore()
         self.provider = provider or GoogleLinkProvider()
+        self._relay = private_relay
+        self._discover_private = provider is None or private_relay is not None
+
+    def private_relay(self):
+        if self._relay is None:
+            from hushh_mcp.services.calendar_pod_booking_relay import PrivateBookingRelay
+
+            self._relay = PrivateBookingRelay()
+        return self._relay
+
+    def link_provider(self, link):
+        return self.private_relay() if link.get("private_booking") else self.provider
 
     async def owner(self, owner, q: OwnerRequest):
-        accounts = await self.provider.inventory(owner)
+        await self.provider.admit(owner)
+        if q.action in {"approve", "decline"}:
+            return await self.decide(owner, q.id, approve=q.action == "approve")
+        async with self.store.session(owner, write=True) as db:
+            return await self._owner(db, owner, q)
+
+    async def _owner(self, db, owner, q):
+        previous_review = (
+            await db.get("review", q.id) if q.action in {"preview", "confirm"} else None
+        )
+        if q.action == "preview":
+            return {
+                k: v
+                for k, v in previous_review.items()
+                if k not in {"previous", "grants", "private_pod", "target_link", "target_revision"}
+            }
+
+        old = await db.get("link", q.id) if q.action == "review" and q.id else None
+        if q.action == "confirm" and previous_review["link_id"]:
+            old = await db.get("link", previous_review["link_id"])
+        private = old and old.get("private_booking")
+        pod_id = (
+            previous_review.get("private_pod") if previous_review else private and private["pod_id"]
+        )
+        pausing = pod_id and (
+            (q.action == "review" and q.event and not q.event.is_active)
+            or (q.action == "confirm" and not previous_review["event"]["is_active"])
+        )
+        if pausing:
+            accounts = {}
+        elif pod_id:
+            actual, accounts = await self.private_relay().inventory(owner)
+            if actual != pod_id:
+                raise refusal()
+        else:
+            accounts = await self.provider.inventory(owner)
+            if (
+                self._discover_private
+                and old is None
+                and previous_review is None
+                and q.action in {"workspace", "review"}
+                and not q.schedule
+                and (
+                    not any(v["access_level"] == "manage" for v in accounts.values())
+                    or (
+                        q.expected_destination_email is not None
+                        and not any(
+                            (v.get("google_email") or "").casefold()
+                            == q.expected_destination_email.casefold()
+                            for v in accounts.values()
+                        )
+                    )
+                )
+            ):
+                try:
+                    actual, available = await self.private_relay().inventory(owner)
+                except GoogleConnectionError:
+                    if q.action != "workspace":
+                        raise
+                else:
+                    if available:
+                        pod_id, accounts = actual, available
         choices = [
             {
                 "id": k,
@@ -147,126 +222,166 @@ class BookingLinks:
             }
             for k, v in accounts.items()
         ]
-        if q.action in {"approve", "decline"}:
-            return await self.decide(owner, q.id, approve=q.action == "approve")
-        async with self.store.session(owner, write=True) as db:
-            saved = await db.list("schedule", "default")
-            if not saved:
-                await db.put(
-                    "schedule",
-                    AvailabilitySchedule.booking_default(q.time_zone).model_dump(mode="json"),
-                )
-            elif AvailabilitySchedule.is_first_provisioned(saved[0]):
-                # Owners who never chose hours were given weekday office hours on dev. Widen only that value.
-                await db.put(
-                    "schedule",
-                    AvailabilitySchedule.booking_default(saved[0]["time_zone"]).model_dump(
-                        mode="json"
-                    ),
-                )
-            if q.action == "schedules":
-                return {"schedules": await db.list("schedule")}
-            if q.action == "preview":
-                review = await db.get("review", q.id)
-                return {k: v for k, v in review.items() if k not in {"previous", "grants"}}
-            if q.action == "workspace":
-                bookings = [
-                    {
-                        "id": r["id"],
-                        "status": r["status"],
-                        "start_at": r["start_at"],
-                        "title": r["snapshot"]["event"]["title"],
-                        "untrusted_external_content": r["guest"],
-                    }
-                    for r in await db.list("reservation")
-                    if r["status"] in {"confirmed", "pending", "creating"}
-                ]
-                return {
-                    "accounts": choices,
-                    "links": [project(v) for v in await db.list("link")],
-                    "schedules": await db.list("schedule"),
-                    "bookings": bookings,
+        saved = await db.list("schedule", "default")
+        if not saved:
+            await db.put(
+                "schedule",
+                AvailabilitySchedule.booking_default(q.time_zone).model_dump(mode="json"),
+            )
+        elif AvailabilitySchedule.is_first_provisioned(saved[0]):
+            # Owners who never chose hours were given weekday office hours on dev. Widen only that value.
+            await db.put(
+                "schedule",
+                AvailabilitySchedule.booking_default(saved[0]["time_zone"]).model_dump(mode="json"),
+            )
+        if q.action == "schedules":
+            return {"schedules": await db.list("schedule")}
+        if q.action == "workspace":
+            bookings = [
+                {
+                    "id": r["id"],
+                    "status": r["status"],
+                    "start_at": r["start_at"],
+                    "title": r["snapshot"]["event"]["title"],
+                    "untrusted_external_content": r["guest"],
                 }
-            if q.action == "review":
-                old = await db.get("link", q.id) if q.id else None
-                review = {
-                    "id": identifier(),
-                    "accounts": choices,
-                    "link_id": q.id,
-                    "revision": old and old["revision"],
-                }
-                if q.schedule:
-                    current = await db.list("schedule", q.schedule.id)
-                    review.update(schedule=q.schedule.model_dump(mode="json"), previous=current)
-                else:
-                    draft = q.event or EventType()
-                    if old:
-                        draft = EventType.model_validate(
-                            {**old["event"], **draft.model_dump(exclude_unset=True, mode="json")}
-                        )
-                    event = resolve(draft, accounts)
-                    current_email = accounts[event.destination_account_id].get("google_email") or ""
-                    if q.expected_destination_email is not None and (
-                        current_email.casefold() != q.expected_destination_email.casefold()
-                    ):
-                        raise refusal(
-                            "calendar_destination_unavailable",
-                            "The selected Calendar account changed.",
-                        )
-                    settings = event.model_dump(mode="json")
-                    if event.is_active:
-                        await self.provider.check_booking_access(
-                            owner,
-                            settings,
-                            {
-                                k: accounts[k]["grant_generation"]
-                                for k in event.conflict_account_ids
-                            },
-                        )
-                    review.update(
-                        event=settings,
-                        schedule_preview=await db.get("schedule", event.schedule_id or "default"),
-                    )
-                review["grants"] = {k: v["grant_generation"] for k, v in accounts.items()}
-                await db.put("review", review, datetime.now(UTC) + timedelta(minutes=10))
-                return {k: v for k, v in review.items() if k not in {"previous", "grants"}}
-            review = await db.get("review", q.id)
-            await db.remove("review", q.id)
-            if "schedule" in review:
-                schedule = review["schedule"]
-                if await db.list("schedule", schedule["id"]) != review["previous"]:
-                    raise refusal()
-                await db.put("schedule", schedule)
-                return {"schedule": schedule}
-            data = review["event"]
-            for key in ("destination_account_id", "conflict_account_ids"):
-                if getattr(q, key):
-                    data[key] = getattr(q, key)
-            event = resolve(EventType.model_validate(data), accounts)
-            if review["schedule_preview"] != await db.get(
-                "schedule", event.schedule_id or "default"
-            ):
-                raise refusal()
-            grants = {k: accounts[k]["grant_generation"] for k in event.conflict_account_ids}
-            if any(review["grants"].get(k) != v for k, v in grants.items()):
-                raise refusal()
-            settings = event.model_dump(mode="json")
-            if event.is_active:
-                await self.provider.check_booking_access(owner, settings, grants)
-            key = review["link_id"] or identifier()
-            old = await db.get("link", key) if review["link_id"] else None
-            if old and old["revision"] != review["revision"]:
-                raise refusal()
-            link = {
-                "id": key,
-                "event": settings,
-                "revision": identifier(),
-                "grants": grants,
-                "uses": old["uses"] if old else 0,
-                "public_token": old["public_token"] if old else capability(owner, key),
+                for r in await db.list("reservation")
+                if r["status"] in {"confirmed", "pending", "creating"}
+            ]
+            return {
+                "accounts": choices,
+                "links": [project(v) for v in await db.list("link")],
+                "schedules": await db.list("schedule"),
+                "bookings": bookings,
             }
-            await db.put("link", link)
-            return project(link)
+        if q.action == "review":
+            review = {
+                "id": identifier(),
+                "accounts": choices,
+                "link_id": q.id,
+                "revision": old and old["revision"],
+                "private_pod": pod_id,
+                "target_link": q.id or identifier(),
+                "target_revision": identifier(),
+            }
+            if q.schedule:
+                current = await db.list("schedule", q.schedule.id)
+                review.update(schedule=q.schedule.model_dump(mode="json"), previous=current)
+            else:
+                draft = q.event or EventType()
+                if old:
+                    draft = EventType.model_validate(
+                        {**old["event"], **draft.model_dump(exclude_unset=True, mode="json")}
+                    )
+                event = draft if pausing else resolve(draft, accounts)
+                current_email = (
+                    accounts.get(event.destination_account_id, {}).get("google_email") or ""
+                )
+                if q.expected_destination_email is not None and (
+                    current_email.casefold() != q.expected_destination_email.casefold()
+                ):
+                    raise refusal(
+                        "calendar_destination_unavailable",
+                        "The selected Calendar account changed.",
+                    )
+                settings = event.model_dump(mode="json")
+                if event.is_active and not pod_id:
+                    await self.provider.check_booking_access(
+                        owner,
+                        settings,
+                        {k: accounts[k]["grant_generation"] for k in event.conflict_account_ids},
+                    )
+                review.update(
+                    event=settings,
+                    schedule_preview=await db.get("schedule", event.schedule_id or "default"),
+                )
+            review["grants"] = (
+                old["grants"]
+                if pausing
+                else {k: v["grant_generation"] for k, v in accounts.items()}
+            )
+            await db.put("review", review, datetime.now(UTC) + timedelta(minutes=10))
+            return {
+                k: v
+                for k, v in review.items()
+                if k not in {"previous", "grants", "private_pod", "target_link", "target_revision"}
+            }
+        review = previous_review
+        if "schedule" in review:
+            schedule = review["schedule"]
+            if await db.list("schedule", schedule["id"]) != review["previous"]:
+                raise refusal()
+            await db.put("schedule", schedule)
+            await db.remove("review", q.id)
+            return {"schedule": schedule}
+        data = review["event"]
+        for key in ("destination_account_id", "conflict_account_ids"):
+            if getattr(q, key):
+                data[key] = getattr(q, key)
+        event = EventType.model_validate(data)
+        if not pausing:
+            event = resolve(event, accounts)
+        if review["schedule_preview"] != await db.get("schedule", event.schedule_id or "default"):
+            raise refusal()
+        grants = (
+            old["grants"]
+            if pausing
+            else {k: accounts[k]["grant_generation"] for k in event.conflict_account_ids}
+        )
+        if any(review["grants"].get(k) != v for k, v in grants.items()):
+            raise refusal()
+        settings = event.model_dump(mode="json")
+        key = review.get("target_link") or review["link_id"] or identifier()
+        revision = review.get("target_revision") or identifier()
+        if old and old["revision"] != review["revision"]:
+            raise refusal()
+        private_booking = None
+        if pod_id:
+            from hushh_mcp.services.calendar_pod_booking import Approval
+            from hushh_mcp.services.pod_sync_proof import body_digest
+
+            if old:
+                # Repeating the same edit recovers a Pod approval whose Hub
+                # publication failed, without changing the grant a second time.
+                revision = body_digest(
+                    {
+                        "previous": review["revision"],
+                        "event": settings,
+                        "schedule": review["schedule_preview"],
+                        "grants": grants,
+                    }
+                )
+            approval = Approval(
+                link_id=key,
+                revision=revision,
+                previous_revision=review["revision"],
+                event=event,
+                schedule=review["schedule_preview"],
+                grants=grants,
+            )
+            if not q.private_capability:
+                return {
+                    "private_approval": {
+                        "pod_id": pod_id,
+                        "grant": approval.model_dump(mode="json"),
+                    }
+                }
+            await self.private_relay().check(owner, pod_id, approval, q.private_capability)
+            private_booking = {"pod_id": pod_id, "capability": q.private_capability}
+        elif event.is_active:
+            await self.provider.check_booking_access(owner, settings, grants)
+        link = {
+            "id": key,
+            "event": settings,
+            "revision": revision,
+            "grants": grants,
+            **({"private_booking": private_booking} if private_booking else {}),
+            "uses": old["uses"] if old else 0,
+            "public_token": old["public_token"] if old else capability(owner, key),
+        }
+        await db.put("link", link)
+        await db.remove("review", q.id)
+        return project(link)
 
     async def decide(self, owner, reservation_id, *, approve):
         async with self.store.session(owner, write=True) as db:
@@ -281,7 +396,9 @@ class BookingLinks:
                 await db.remove("reservation", row["id"])
                 return {"status": "declined"}
             await self.validate_slot(db, link, instant(row["start_at"]), row, approval=True)
-            if row.get("original") or link["event"].get("max_uses") != 1:
+            if row.get("original") or (
+                not link.get("private_booking") and link["event"].get("max_uses") != 1
+            ):
                 return await self.finish(db, link, row)
             row["status"] = "creating"
             await db.put("reservation", row)
@@ -296,12 +413,6 @@ class BookingLinks:
         if approval:
             event = event.model_copy(update={"minimum_notice_minutes": 0})
         now = datetime.now(UTC)
-        end = min(end, now + timedelta(days=event.booking_window_days))
-        start = max(start, now + timedelta(minutes=event.minimum_notice_minutes))
-        if start >= end:
-            return {"slots": [], "day_counts": {}, "first_available_date": None}
-        pad = timedelta(hours=4)
-        busy = await self.provider.busy(db.owner, link, start - pad, end + pad)
         rows = await db.list("reservation")
         reserved = [
             span(r)
@@ -309,6 +420,21 @@ class BookingLinks:
             if r["id"] not in exclude
             and r["status"] in {"held", "pending", "creating", "confirmed"}
         ]
+        if link.get("private_booking"):
+            return await self.private_relay().openings(
+                db.owner,
+                link,
+                start,
+                end,
+                tz,
+                [(left, right) for left, right in reserved if left < end and right > start],
+            )
+        end = min(end, now + timedelta(days=event.booking_window_days))
+        start = max(start, now + timedelta(minutes=event.minimum_notice_minutes))
+        if start >= end:
+            return {"slots": [], "day_counts": {}, "first_available_date": None}
+        pad = timedelta(hours=4)
+        busy = await self.provider.busy(db.owner, link, start - pad, end + pad)
         return candidate_slots(schedule, event, start, end, datetime.now(UTC), busy, reserved, tz)
 
     async def managed_receipt(self, owner, row):
@@ -321,7 +447,7 @@ class BookingLinks:
             # Conference creation can finish after the event insert. A read failure
             # must not make an already confirmed reservation look unconfirmed.
             try:
-                result["meet"] = await self.provider.meet(owner, row)
+                result["meet"] = await self.link_provider(row["snapshot"]).meet(owner, row)
             except GoogleConnectionError:
                 pass
         return result
@@ -366,7 +492,8 @@ class BookingLinks:
                 "booking": await self.managed_receipt(owner, row) if row else None,
             }
             if row and (
-                row["status"] != "confirmed"
+                row["snapshot"].get("private_booking")
+                or row["status"] != "confirmed"
                 or row["revision"] != link["revision"]
                 or not event["is_active"]
                 or (event["expires_at"] and instant(event["expires_at"]) <= datetime.now(UTC))
@@ -427,7 +554,7 @@ class BookingLinks:
                 raise refusal()
             row["provider"] = source["provider"]
             row["manage_token"] = source["manage_token"]
-        row["provider"] = await self.provider.write(
+        row["provider"] = await self.link_provider(link).write(
             db.owner, row["snapshot"], row, "move" if original else "create"
         )
         row.update(status="confirmed", version=identifier())
@@ -448,6 +575,8 @@ class BookingLinks:
             link = await db.get("link", ctx["link"])
             source = await self.managed(db, link, booking) if booking else None
             if source:
+                if source["snapshot"].get("private_booking"):
+                    raise refusal()
                 booking = source["id"]
             if q.action == "cancel":
                 if not source:
@@ -525,7 +654,7 @@ class BookingLinks:
                 r["status"] = "pending"
                 await db.put("reservation", r)
                 return receipt(r)
-            if booking or link["event"].get("max_uses") != 1:
+            if booking or (not link.get("private_booking") and link["event"].get("max_uses") != 1):
                 return await self.finish(db, link, r)
             # Commit the last use before crossing into Google. An uncertain
             # dispatch cannot reopen the link or authorize a second guest.
@@ -536,7 +665,9 @@ class BookingLinks:
 
     async def reconcile_create(self, db, row):
         try:
-            row["provider"] = await self.provider.recover_create(db.owner, row)
+            row["provider"] = await self.link_provider(row["snapshot"]).recover_create(
+                db.owner, row
+            )
         except GoogleConnectionError as exc:
             raise confirmation_pending() from exc
         row.update(status="confirmed", version=identifier())

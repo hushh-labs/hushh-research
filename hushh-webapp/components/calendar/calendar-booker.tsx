@@ -232,7 +232,7 @@ export function CalendarBooker() {
                   )}
                 </div>
                 <p className="text-sm text-muted-foreground">
-                  Save your private link to manage this meeting later.
+                  {receipt.receipt_only ? "Save your private booking receipt." : "Save your private link to manage this meeting later."}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <button
@@ -246,9 +246,9 @@ export function CalendarBooker() {
                       })
                     }
                   >
-                    {copied ? "Copied!" : "Copy manage link"}
+                    {copied ? "Copied!" : receipt.receipt_only ? "Copy receipt link" : "Copy manage link"}
                   </button>
-                  {receipt.status === "confirmed" && !page?.cancel_only && (
+                  {receipt.status === "confirmed" && !receipt.receipt_only && !page?.cancel_only && (
                     <button
                       disabled={busy}
                       className={pill}
@@ -262,7 +262,7 @@ export function CalendarBooker() {
                       Reschedule
                     </button>
                   )}
-                  <button
+                  {!receipt.receipt_only && <button
                     disabled={busy}
                     className={pill}
                     onClick={() =>
@@ -276,7 +276,7 @@ export function CalendarBooker() {
                     }
                   >
                     Cancel meeting
-                  </button>
+                  </button>}
                 </div>
               </>
             )}
