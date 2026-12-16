@@ -47,6 +47,7 @@ class SubagentBudget:
     observed_sidebar_sessions: int | None = None
     sidebar_owner_states: dict[str, str] | None = None
     roster_observation: str = "static"
+    pending_handoffs: dict[str, str] | None = None
 
 
 def _load_agent_config(root: Path) -> tuple[int | None, int | None, list[str]]:
@@ -94,11 +95,36 @@ def _utc(stamp, label: str) -> datetime:
     return parsed
 
 
+def _pending_handoffs(children: list[dict]) -> dict[str, str]:
+    """Report intake candidates only. Acknowledgment never releases file claims."""
+    seen, pending = set(), {}
+    for item in children:
+        fields = item.keys() & {"assignment_id", "acknowledged_assignment_id"}
+        if not fields:
+            continue
+        owner = item["owner"]
+        if item.get("owner_type") != "sidebar" or "assignment_id" not in fields:
+            raise ValueError(f"expected a sidebar assignment for {owner}")
+        for field in fields:
+            value = item[field]
+            if not isinstance(value, str) or not value or value.strip() != value or not value.isprintable():
+                raise ValueError(f"invalid {field} for {owner}")
+        assignment = item["assignment_id"]
+        if assignment in seen:
+            raise ValueError(f"duplicate assignment_id for {owner}")
+        seen.add(assignment)
+        if item["state"] == "idle" and item.get("acknowledged_assignment_id") != assignment:
+            pending[owner] = assignment
+    return pending
+
+
 def _read_roster(path: Path, monitored: bool):
     children = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
     now = datetime.now(timezone.utc)
     observation = "missing" if monitored else "static"
+    allowed = {"owner", "owner_type", "state", "checkpoint", "paths"}
     if isinstance(children, dict):
+        allowed.update(("assignment_id", "acknowledged_assignment_id"))
         if children.keys() - {"observed_at", "owners"}:
             raise ValueError("unexpected snapshot fields")
         observation = "missing"
@@ -115,7 +141,7 @@ def _read_roster(path: Path, monitored: bool):
     idle = 0
     sidebar: dict[str, str] = {}
     for index, item in enumerate(children):
-        if not isinstance(item, dict) or item.keys() - {"owner", "owner_type", "state", "checkpoint", "paths"}:
+        if not isinstance(item, dict) or item.keys() - allowed:
             raise ValueError(f"invalid child record at index {index}")
         owner, state, paths = item.get("owner"), item.get("state"), item.get("paths")
         if not isinstance(owner, str) or not owner.strip() or owner.strip() != owner or not owner.isprintable():
@@ -141,7 +167,8 @@ def _read_roster(path: Path, monitored: bool):
                 raise ValueError(f"future checkpoint for {owner}")
             if state == "running" and now - checkpoint >= timedelta(minutes=10):
                 overdue.append(owner)
-    return len(children) - len(sidebar), idle, sidebar, overdue, claims, observation
+    pending = _pending_handoffs(children) if observation == "current" else None
+    return len(children) - len(sidebar), idle, sidebar, overdue, claims, observation, pending
 
 
 ClaimKey = tuple[int, int, tuple[str, ...]]
@@ -248,11 +275,11 @@ def compute_budget(
     if host_slots is not None and host_slots < 1:
         errors.append("host_slots must include at least the parent")
     overdue, claims = [], []
-    sidebar = None
+    sidebar = pending = None
     observation = "missing" if monitored else "static"
     if roster is not None:
         try:
-            open_agents, idle_agents, sidebar, overdue, claims, observation = _read_roster(roster, monitored)
+            open_agents, idle_agents, sidebar, overdue, claims, observation, pending = _read_roster(roster, monitored)
         except (OSError, ValueError) as exc:
             observation = "invalid"
             errors.append(f"invalid roster: {exc}")
@@ -295,6 +322,7 @@ def compute_budget(
         observed_sidebar_sessions=len(sidebar) if sidebar is not None else None,
         sidebar_owner_states=sidebar,
         roster_observation=observation,
+        pending_handoffs=pending,
         recovery_slot=recovery_slot,
         requested_lanes=max(requested_lanes, 0),
         default_max_new_lanes=max_new_lanes,
@@ -315,6 +343,7 @@ def _text(payload: SubagentBudget) -> str:
         f"Host slots including parent: {payload.host_slots if payload.host_slots is not None else 'unknown'}",
         f"Open native agents supplied: {payload.open_agents}",
         f"Roster observation: {payload.roster_observation}",
+        f"Pending handoffs for parent review: {json.dumps(payload.pending_handoffs) if payload.pending_handoffs is not None else 'unknown'}",
         f"Observed sidebar sessions: {payload.observed_sidebar_sessions if payload.observed_sidebar_sessions is not None else 'unknown'}",
         f"Idle candidates for reuse: {payload.idle_candidates if payload.idle_candidates is not None else 'unknown'}",
         f"Overdue checkpoints: {', '.join(payload.overdue_owners) or 'none reported'}",

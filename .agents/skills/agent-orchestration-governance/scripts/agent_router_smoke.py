@@ -31,7 +31,6 @@ SCENARIOS: tuple[dict[str, Any], ...] = (
     {
         "name": "frontend-vault-feature",
         "workflow": "new-feature-tri-flow",
-        "phase": "start",
         "prompt": "implement a profile route change touching vault cache and frontend loading states",
         "paths": [
             "hushh-webapp/app/profile/page.tsx",
@@ -44,20 +43,17 @@ SCENARIOS: tuple[dict[str, Any], ...] = (
     {
         "name": "api-contract-cross-surface",
         "workflow": "api-contract-change",
-        "phase": "start",
         "prompt": "change backend API route response contract and Next proxy caller",
         "paths": [
             "consent-protocol/api/routes/account.py",
             "hushh-webapp/app/api/account/export/route.ts",
         ],
         "required_agents": {"backend_architect", "frontend_architect", "reviewer"},
-        "forbidden_agents": set(),
         "should_delegate": True,
     },
     {
         "name": "data-model-uat-parity",
         "workflow": "data-model-audit",
-        "phase": "start",
         "prompt": "review migration and UAT schema parity for PKM projection",
         "paths": [
             "consent-protocol/db/migrations/example.sql",
@@ -75,7 +71,6 @@ SCENARIOS: tuple[dict[str, Any], ...] = (
     {
         "name": "source-library-local-sqlite-boundary",
         "workflow": "security-consent-audit",
-        "phase": "start",
         "prompt": (
             "keep provider files authoritative while local SQLite mapping state "
             "tracks opaque Source Library share references"
@@ -89,13 +84,11 @@ SCENARIOS: tuple[dict[str, Any], ...] = (
             "security_consent_auditor",
             "reviewer",
         },
-        "forbidden_agents": set(),
         "should_delegate": True,
     },
     {
         "name": "product-docs-ontology",
         "workflow": "docs-sync",
-        "phase": "start",
         "prompt": "update founder docs for One Kai Nav ontology and roadmap wording",
         "paths": [
             "docs/product/principles/agent-ontology.md",
@@ -108,7 +101,6 @@ SCENARIOS: tuple[dict[str, Any], ...] = (
     {
         "name": "release-readiness-parent-only-action",
         "workflow": "release-readiness",
-        "phase": "start",
         "prompt": "verify UAT deploy, Cloud Run smoke, and release readiness",
         "paths": [
             ".github/workflows/deploy-uat.yml",
@@ -116,13 +108,11 @@ SCENARIOS: tuple[dict[str, Any], ...] = (
             "scripts/ci/verify_uat_release.py",
         ],
         "required_agents": {"repo_operator"},
-        "forbidden_agents": set(),
         "should_delegate": True,
     },
     {
         "name": "gmail-push-notifications-not-git-push",
         "workflow": "one-email-kyc-hardening",
-        "phase": "start",
         "prompt": "verify One Gmail push notifications and encrypted draft storage caveats",
         "paths": [
             "consent-protocol/hushh_mcp/services/one_email_kyc_service.py",
@@ -133,40 +123,34 @@ SCENARIOS: tuple[dict[str, Any], ...] = (
             "security_consent_auditor",
             "product_docs_architect",
         },
-        "forbidden_agents": set(),
         "should_delegate": True,
         "forbidden_parent_only_hits": {"push"},
     },
     {
         "name": "analytics-observability",
         "workflow": "analytics-observability-review",
-        "phase": "start",
         "prompt": "verify GA4 event taxonomy and BigQuery dashboard contract",
         "paths": [
             "hushh-webapp/lib/observability/events.ts",
             "docs/operations/observability/observability-event-matrix.md",
         ],
         "required_agents": {"analytics_observability_architect"},
-        "forbidden_agents": set(),
         "should_delegate": True,
     },
     {
         "name": "mobile-native-parity",
         "workflow": "mobile-parity-check",
-        "phase": "start",
         "prompt": "audit iOS Android Capacitor native parity for vault unlock",
         "paths": [
             "hushh-webapp/ios/App/App/AppDelegate.swift",
             "hushh-webapp/android/app/build.gradle",
         ],
         "required_agents": {"mobile_native_architect"},
-        "forbidden_agents": set(),
         "should_delegate": True,
     },
     {
         "name": "pr-train-no-paths",
         "workflow": "pr-governance-review",
-        "phase": "start",
         "prompt": "scan max PRs and build async PR trains with queue cohorts, patch trains, and decision waves",
         "paths": [],
         "required_agents": {
@@ -177,13 +161,11 @@ SCENARIOS: tuple[dict[str, Any], ...] = (
             "analytics_observability_architect",
             "reviewer",
         },
-        "forbidden_agents": set(),
         "should_delegate": True,
     },
     {
         "name": "pr-governance-sparse-current-head",
         "workflow": "pr-governance-review",
-        "phase": "start",
         "prompt": "audit 123",
         "paths": [],
         "required_agents": {"reviewer"},
@@ -193,17 +175,14 @@ SCENARIOS: tuple[dict[str, Any], ...] = (
     {
         "name": "trivial-no-workflow",
         "workflow": None,
-        "phase": "start",
         "prompt": "show the current branch",
         "paths": [],
         "required_agents": set(),
-        "forbidden_agents": set(),
         "should_delegate": False,
     },
     {
         "name": "no-workflow-specialist-intent",
         "workflow": None,
-        "phase": "start",
         "prompt": "investigate vault cache loading on the profile UI",
         "paths": [
             "hushh-webapp/app/profile/page.tsx",
@@ -371,7 +350,24 @@ def _budget_checks(root: Path) -> list[str]:
         snapshot = {"owners": [retained[0]], "observed_at": current["checkpoint"]}
         check(snapshot, monitored, requested=2, roster_observation="current", sidebar_owner_states={"idle": "idle"})
         check(snapshot, (*monitored, "--write-path", "idle"), code=1, errors=True, roster_observation="current")
-        check(snapshot["owners"], roster_observation="static")
+        check(snapshot["owners"], roster_observation="static", pending_handoffs=None)
+        assigned = dict(retained[0], assignment_id="task-2")
+        pending = {"idle": "task-2"}
+        accepted = dict(assigned, acknowledged_assignment_id="task-2")
+        for record, expected in (
+            (assigned, pending), (dict(assigned, acknowledged_assignment_id="task-1"), pending),
+            (accepted, {}), (retained[0], {}), (dict(sidebar[0], assignment_id="active"), {}),
+            (dict(assigned, state="unclosed"), {}), (dict(assigned, state="cleanup-failed"), {}),
+        ):
+            check(dict(snapshot, owners=[record]), monitored, pending_handoffs=expected)
+        for record, expected in ((assigned, pending), (accepted, {})):
+            check(dict(snapshot, owners=[record]), (*monitored, "--write-path", "idle"),
+                  code=1, errors=True, pending_handoffs=expected)
+        for owners in ([assigned, dict(sidebar[0], assignment_id="task-2")],
+                       [dict(assigned, assignment_id=" ")], [dict(assigned, state="unloaded")],
+                       [dict(retained[0], acknowledged_assignment_id="task-1")],
+                       [dict(assigned, acknowledged_assignment_id=None)], [dict(idle, assignment_id="native")]):
+            check(dict(snapshot, owners=owners), monitored, code=1, roster_observation="invalid", pending_handoffs=None)
         stale = dict(snapshot, observed_at=late["checkpoint"])
         for value, status in ((snapshot["owners"], "missing"), ({"owners": []}, "missing"),
                               (stale, "expired"), (dict(stale, owners=[]), "expired"),
@@ -380,6 +376,7 @@ def _budget_checks(root: Path) -> list[str]:
             check(value, monitored, code=1, errors=True, roster_observation=status, sidebar_owner_states=None,
                   effective_available_slots=0, idle_candidates=0, safe_to_spawn_requested_lanes=False)
         check(stale, code=1, roster_observation="expired")
+        check(dict(stale, owners=[assigned]), monitored, code=1, pending_handoffs=None)
         _sidebar_checks(check, sidebar, current, idle, side_late, cleanup, retained)
         _path_checks(check, root, side_late, sidebar)
         _invalid_roster_checks(check, current, idle, late, cleanup, sidebar, retained, worker("future", -60, []))
@@ -456,11 +453,11 @@ def run(root: Path) -> list[str]:
             prompt=scenario["prompt"],
             paths=scenario["paths"],
             workflow_id=scenario["workflow"],
-            phase=scenario["phase"],
+            phase=scenario.get("phase", "start"),
         )
         agents = _agent_names(payload)
         missing = scenario["required_agents"] - agents
-        forbidden = scenario["forbidden_agents"] & agents
+        forbidden = scenario.get("forbidden_agents", set()) & agents
         if bool(payload["should_delegate"]) is not scenario["should_delegate"]:
             errors.append(
                 f"{scenario['name']}: expected should_delegate={scenario['should_delegate']}, got {payload['should_delegate']}"
