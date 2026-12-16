@@ -718,7 +718,7 @@ export type LocationHubViewModel = {
   onInviteNamedCircleConnections: (
     circleId: string,
     inviteeUserIds: string[],
-  ) => Promise<void>;
+  ) => Promise<string[]>;
   onAcceptNamedCircleMemberInvite: (inviteId: string) => Promise<void>;
   onDeclineNamedCircleMemberInvite: (inviteId: string) => Promise<void>;
   onCancelNamedCircleMemberInvite: (inviteId: string) => Promise<void>;
