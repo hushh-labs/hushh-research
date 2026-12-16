@@ -68,6 +68,20 @@ describe("One presence moments", () => {
     expect(view.result.current).toBe(false);
   });
 
+  it("does not celebrate a failed partial reply or replay its hold on transcript recovery", () => {
+    const view = renderHook(({ streaming, output }) => useCompletionHold(streaming, output),
+      { initialProps: { streaming: true, output: true } });
+    view.rerender({ streaming: false, output: false });
+    expect(view.result.current).toBe(false);
+    view.rerender({ streaming: false, output: true });
+    expect(view.result.current).toBe(false);
+    view.rerender({ streaming: true, output: true });
+    view.rerender({ streaming: false, output: true });
+    expect(view.result.current).toBe(true);
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("does not read a stop, an error or a new turn as Done", () => {
     const view = renderHook(({ streaming, output }) => useCompletionHold(streaming, output),
       { initialProps: { streaming: true, output: false } });
