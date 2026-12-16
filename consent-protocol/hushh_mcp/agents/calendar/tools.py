@@ -1240,7 +1240,7 @@ async def calendar_event_detail(
 def _offer_event_attendees(
     tool_context: ToolContext, user_id: str, binding: tuple[str, ...], result: dict[str, Any]
 ) -> None:
-    from hushh_mcp.pod_connectors.contacts_tool import calendar_guest_choices
+    from hushh_mcp.one_adk.contacts_tool import calendar_guest_choices
 
     event = result.get("event")
     if (
@@ -1306,8 +1306,8 @@ async def _selected_event_attendees(
 async def _selected_mail_sender(
     tool_context: ToolContext, ordinal: int, reply_body: str | None
 ) -> tuple[str, tuple[str, str], dict[str, Any] | None] | None:
+    from hushh_mcp.one_adk.contacts_tool import calendar_guest_choices
     from hushh_mcp.one_adk.pod_connector_tools import pod_tool_owner
-    from hushh_mcp.pod_connectors.contacts_tool import calendar_guest_choices
     from hushh_mcp.services.email_delegated_read import current_mail_read_offer
     from hushh_mcp.services.gmail_delivery_service import GmailDeliveryError
     from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
@@ -1737,7 +1737,7 @@ async def propose_calendar_event(
         selected_guests, expected_binding = event_selection
         calendar_guests.extend(selected_guests)
     if contact_ordinals is not None:
-        from hushh_mcp.pod_connectors.contacts_tool import resolve_calendar_contact_attendees
+        from hushh_mcp.one_adk.contacts_tool import resolve_calendar_contact_attendees
 
         contact_selection = await resolve_calendar_contact_attendees(tool_context, contact_ordinals)
         if contact_selection is None:
@@ -1876,7 +1876,7 @@ async def propose_calendar_reschedule(
     payload.update({key: value for key, value in changes.items() if value is not None})
     contact_selection = None
     if contact_ordinals is not None:
-        from hushh_mcp.pod_connectors.contacts_tool import resolve_calendar_contact_attendees
+        from hushh_mcp.one_adk.contacts_tool import resolve_calendar_contact_attendees
 
         contact_selection = await resolve_calendar_contact_attendees(tool_context, contact_ordinals)
         if contact_selection is None:

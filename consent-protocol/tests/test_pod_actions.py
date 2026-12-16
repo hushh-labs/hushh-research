@@ -29,13 +29,13 @@ from google.genai import types
 from api.routes.one import pod_actions, pod_session, pod_turn
 from hushh_mcp.agents.calendar import tools as calendar_tools
 from hushh_mcp.agents.calendar.read_offer import STATE_OPENING_OFFER
+from hushh_mcp.one_adk.contacts_tool import (
+    STATE_CONTACT_ATTENDEE_OFFER,
+    search_my_contacts,
+)
 from hushh_mcp.one_adk.external_read_boundary import (
     before_external_read_model,
     before_external_read_tool,
-)
-from hushh_mcp.pod_connectors.contacts_tool import (
-    STATE_CONTACT_ATTENDEE_OFFER,
-    search_my_contacts,
 )
 from hushh_mcp.services import google_calendar_service, pod_consent_client
 from hushh_mcp.services import pod_connector_credentials as credentials
@@ -834,10 +834,9 @@ async def test_a_session_for_another_person_is_refused(agent, monkeypatch):
     assert response.json()["detail"]["code"] == "OWNER_MISMATCH"
 
 
-async def test_an_id_this_agent_never_minted_is_unknown(agent):
-    response = _client().post(
-        "/api/one/pod/actions/gxyz_abcdefghijklmnopqrstu/confirm", headers=OWNER_SESSION
-    )
+@pytest.mark.parametrize("proposal", ["gxyz_abcdefghijklmnopqrstu", "gchat_" + "x" * 32])
+async def test_unknown_and_delegated_proposals_cannot_use_generic_confirm(agent, proposal):
+    response = _client().post(f"/api/one/pod/actions/{proposal}/confirm", headers=OWNER_SESSION)
     assert response.status_code == 404
 
 

@@ -31,12 +31,13 @@ logger = logging.getLogger(__name__)
 
 RECORD_KIND = "pod_action_proposal_v1"
 SETTLED_KIND = "pod_action_proposal_settled_v1"
-KINDS = frozenset({"calendar", "gmail_mailbox", "drive", "sandbox_note"})
+KINDS = frozenset({"calendar", "gmail_mailbox", "drive", "sandbox_note", "chat_task"})
 PREFIXES = {
     "calendar": "gcal_",
     "gmail_mailbox": "gmod_",
     "drive": "gdrv_",
     "sandbox_note": "gsbx_",
+    "chat_task": "gchat_",
 }
 STATUS_PENDING = "pending"
 STATUS_EXECUTING = "executing"
@@ -269,7 +270,12 @@ class PodActionProposalStore:
         return None
 
     async def save_checkpoint_note(
-        self, *, proposal_id: str, owner_id: str, occurrence_id: str
+        self,
+        *,
+        proposal_id: str,
+        owner_id: str,
+        occurrence_id: str,
+        kind: Literal["sandbox_note", "chat_task"] = "sandbox_note",
     ) -> dict | None:
         """The settlement itself commits the approved note in the owner's journal."""
         from hushh_mcp.services.pod_commit_log import PodLogConflict
@@ -283,7 +289,15 @@ class PodActionProposalStore:
             proposal = held["proposal"]
             if (
                 proposal.get("ownerId") != owner_id
-                or proposal.get("kind") != "sandbox_note"
+                or kind not in {"sandbox_note", "chat_task"}
+                or proposal.get("kind") != kind
+                or (
+                    kind == "chat_task"
+                    and (
+                        proposal["payload"].get("binding") != occurrence_id
+                        or proposal["payload"].get("scope") != "save_note"
+                    )
+                )
                 or int(proposal.get("expiresAtMs") or 0) <= int(self._clock() * 1000)
             ):
                 return None
@@ -299,6 +313,26 @@ class PodActionProposalStore:
             except PodLogConflict:
                 continue
             return dict(proposal["payload"])
+        return None
+
+    async def saved_chat_note(
+        self, *, owner_id: str, binding: str, proposal_id: str
+    ) -> dict | None:
+        state, _ = await self._snapshot(self._log())
+        entry = state.get(proposal_id)
+        if (
+            not entry
+            or entry.get("checkpoint_occurrence") != binding
+            or entry["status"] != "executed"
+        ):
+            return None
+        proposal = entry["proposal"]
+        if (
+            proposal["kind"] == "chat_task"
+            and proposal["ownerId"] == owner_id
+            and proposal["payload"]["binding"] == binding
+        ):
+            return proposal["payload"]
         return None
 
     async def saved_checkpoint_notes(self, *, owner_id: str, occurrence_id: str) -> list[dict]:

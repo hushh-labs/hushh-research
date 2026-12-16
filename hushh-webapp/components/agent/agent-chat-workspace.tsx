@@ -2,6 +2,7 @@
 import { BookingWorkspace } from "@/components/calendar/booking-workspace";
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import dynamic from "next/dynamic";
+import { chatTasksAvailable } from "@/lib/agent/chat-tasks-availability";
 import { locationReviewActionForLegacyDirective, MAIN_CHAT_LOCATION_ENABLED, parseMainLocationProposal, type MainLocationContinuation } from "@/lib/agent/main-chat-location-contract";
 import { directLocationShareTerms, ownsLocationTranscript, typedLocationEnableAuthority, usesLocationChildConversation, usesLocationConversation, type DirectLocationShare, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 import { LocationChatConversationText } from "@/components/agent/location-chat-action/location-chat-conversation-text";
@@ -58,7 +59,7 @@ import {
   type ExplicitPkmSaveJobResult,
 } from "@/lib/pkm/pkm-save-job";
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
-import { chatNavigation, chatRenameReceipt, openReviewedChat } from "@/lib/agent/chat-navigation";
+import { chatNavigation, chatRenameReceipt, openReviewedChat, titleRevision } from "@/lib/agent/chat-navigation";
 import { coreFileReplacement, describeDirectiveForOwner, nativeActionReview } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
@@ -780,6 +781,7 @@ export {
 };
 
 const SOURCE_MAIL_REF_PATTERN = /^rs1\.[A-Za-z0-9_-]{32,2048}$/;
+const ChatTasksDialog = dynamic(() => import("./chat-tasks-dialog"), { ssr: false });
 const LocationChatActionPanel = dynamic(() => import("@/components/agent/location-chat-action-panel").then((module) => module.LocationChatActionPanel));
 const ComposerPortfolioUploadCard = dynamic(() =>
   import("@/components/agent/finance-portfolio-upload-card").then((module) => module.FinancePortfolioUploadCard),
@@ -2243,6 +2245,7 @@ export function AgentChatWorkspace({
   const skipInitialHistoryLoadRef = useRef(false);
   const streamAbortControllerRef = useRef<AbortController | null>(null);
   const reattachRestoreRef = useRef<Promise<void> | null>(null);
+  const [taskPanel, setTaskPanel] = useState<{ chat: string; owner: string; epoch: number; open: boolean } | null>(null);
   const conversationIdRef = useRef<string | null>(initialSelectedConversationId);
   const [loadingOlderHistory, setLoadingOlderHistory] = useState(false);
   const loadingOlderHistoryRef = useRef(false);
@@ -6610,6 +6613,35 @@ export function AgentChatWorkspace({
   const chatControlsRef = useRef(chatControls);
   chatControlsRef.current = chatControls;
 
+  const offerRenameUndo = useCallback(
+    (id: string, revision: string, current: () => boolean) => {
+      const previousRequest = historyActionRequest.current.get(id);
+      let used = false;
+      toast.success("Agent chat renamed.", {
+        action: { label: "Undo", onClick: async () => {
+          if (used || !current() || previousRequest !== historyActionRequest.current.get(id)) return;
+          const token = getVaultOwnerToken();
+          const vaultKey = vaultKeyRef.current;
+          if (!vaultKey || !token) return;
+          used = true;
+          try {
+            const restored = await updateAgentChatConversation({
+              conversationId: id, undoTitleRevision: revision, vaultOwnerToken: token, vaultKey,
+            });
+            if (!current() || previousRequest !== historyActionRequest.current.get(id)) return;
+            setConversations(rows => rows.map(row => row.id === id ? restored : row));
+            toast.success("Chat name restored.");
+          } catch {
+            if (current()) toast.error("Couldn’t verify Undo. Check the name in Chat History.");
+          } finally {
+            if (current()) void loadConversationList(true).catch(() => undefined);
+          }
+        } },
+      });
+    },
+    [getVaultOwnerToken, loadConversationList],
+  );
+
   const handleRenameConversation = useCallback(
     async (targetConversationId: string, title: string) => {
       const owner = snapshotValidatedAuthSessionOwner();
@@ -6639,7 +6671,12 @@ export function AgentChatWorkspace({
           ),
         );
         void loadConversationList(true).catch(() => undefined);
-        toast.success("Agent chat renamed.");
+        const revision = titleRevision(renamed.title_revision);
+        if (revision && renamed.is_main_chat === false && renamed.undoable === true) {
+          offerRenameUndo(targetConversationId, revision, stillCurrent);
+        } else {
+          toast.success("Agent chat renamed.");
+        }
       } catch {
         if (stillCurrent()) toast.error("Could not rename Agent chat.");
         throw new Error("CHAT_RENAME_FAILED");
@@ -6647,7 +6684,7 @@ export function AgentChatWorkspace({
         if (stillCurrent()) setHistoryActionPendingId(current => current === targetConversationId ? null : current);
       }
     },
-    [getVaultOwnerToken, loadConversationList],
+    [getVaultOwnerToken, loadConversationList, offerRenameUndo],
   );
 
   const handleCategorizeConversation = useCallback(
@@ -7593,7 +7630,7 @@ export function AgentChatWorkspace({
     const assistantMessageId = `msg-${turnId}-assistant`;
     const executedToolCalls = new Set<string>();
     const nativeReviews: AgentChatToolEvent[] = [];
-    const renamedChats = new Map<string, string>();
+    const renamedChats = new Map<string, NonNullable<ReturnType<typeof chatRenameReceipt>>>();
     const reviewIsCurrent = () =>
       isWorkspaceMountedRef.current && chatSessionRef.current.isCurrent(chatEpoch) &&
       turnOwner?.userId === userId && isValidatedAuthSessionOwnerCurrent(turnOwner) &&
@@ -9340,7 +9377,7 @@ export function AgentChatWorkspace({
             // authoritative history once when the turn finishes.
             if (toolEvent.actionId === "chat.rename_conversation") {
               const receipt = chatRenameReceipt(toolEvent.slots);
-              if (receipt) renamedChats.set(receipt.id, receipt.title);
+              if (receipt) renamedChats.set(receipt.id, receipt);
               return;
             }
             // Chat-first boundary: navigation directives (route.*, path === "route",
@@ -9425,6 +9462,11 @@ export function AgentChatWorkspace({
             if (streamAbortController.signal.aborted) return;
             setActiveToolCalls(current => current.filter(item => item.id !== toolEvent.callId));
             const resultToolName = toolEvent.raw?.toolName;
+            if (resultToolName === "propose_chat_task" && conversationId && conversationIdRef.current === conversationId &&
+              applicationOwnerId && workspaceOwnerIdRef.current === applicationOwnerId && isVaultSessionEpochCurrent(vaultSessionEpoch)) {
+              setTaskPanel({chat: conversationId, owner: applicationOwnerId, epoch: vaultSessionEpoch, open: true});
+              void loadConversationList(true);
+            }
             if (
               resultToolName === "files" ||
               resultToolName === "create_folder" ||
@@ -9846,11 +9888,14 @@ export function AgentChatWorkspace({
           if (renamedChats.size && reviewIsCurrent()) toast.error("Could not verify the new title in Chat History.");
         };
         void loadConversationList(true).then(rows => {
-          for (const [id, title] of renamedChats) {
-            if (!rows.some(row => row.id === id && row.title === title)) {
+          if (!reviewIsCurrent()) return;
+          for (const { id, title, revision } of renamedChats.values()) {
+            const chat = rows.find(row => row.id === id && row.title === title);
+            if (!chat || (revision && chat.title_revision !== revision)) {
               reportUnverified();
               break;
             }
+            if (revision && chat.is_main_chat === false) offerRenameUndo(id, revision, reviewIsCurrent);
           }
         }).catch(reportUnverified);
       }
@@ -13899,6 +13944,13 @@ export function AgentChatWorkspace({
       <AudioLines className="size-4" />
     </ShellActionSurface>
   ) : null;
+  const taskChat = isCanonicalChatActive && !isPuppySurface && !sessionVerificationRequired && hasChatAccess &&
+    chatTasksAvailable() && conversationId && applicationOwnerId && vaultKey && vaultOwnerToken
+    ? {conversationId, ownerId: applicationOwnerId, vaultKey, vaultOwnerToken, epoch: vaultSessionEpoch} : null;
+  const openChatTasks = taskChat ? () => {
+    setTaskPanel({chat: taskChat.conversationId, owner: taskChat.ownerId, epoch: taskChat.epoch, open: true});
+    void loadConversationList(true);
+  } : undefined;
   const composerActionRail = (
     <>
       {agentVoiceEnabled && !compactRootComposer ? (
@@ -16761,6 +16813,18 @@ export function AgentChatWorkspace({
               {showVoiceBar && !isCanonicalChatRoute ? (
                 <AgentBar layout="slot" />
               ) : null}
+              {taskChat && taskPanel && taskChat.conversationId === taskPanel.chat && taskChat.ownerId === taskPanel.owner &&
+                taskChat.epoch === taskPanel.epoch ? (
+                <ChatTasksDialog
+                  key={JSON.stringify([taskPanel.owner, taskPanel.epoch, taskPanel.chat])}
+                  session={taskChat}
+                  conversations={historyListOwner.current && isValidatedAuthSessionOwnerCurrent(historyListOwner.current.auth) &&
+                    isVaultSessionEpochCurrent(historyListOwner.current.epoch) ? conversations : []}
+                  open={taskPanel.open}
+                  close={() => setTaskPanel(previous => previous && {...previous, open:false})}
+                  refreshHistory={() => { void loadConversationList(true); }}
+                />
+              ) : null}
               <AgentDockExtrasPortal
                 enabled={isCanonicalChatRoute}
                 active={!isPuppySurface}
@@ -16911,6 +16975,7 @@ export function AgentChatWorkspace({
                   {nativeDockPorts?.owned ? (
                     <AgentAttachmentLeadingControls
                       hideTrigger
+                      onOpenChatTasks={openChatTasks}
                       nativeAttachRequest={nativeAttachRequest}
                       disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
                       vaultUnlocked={isVaultUnlocked}
@@ -17060,6 +17125,7 @@ export function AgentChatWorkspace({
                             {!nativeDockPorts?.owned ? (
                               <AgentAttachmentLeadingControls
                                 popoverAlign="end"
+                                onOpenChatTasks={openChatTasks}
                                 nativeAttachRequest={nativeAttachRequest}
                                 disabled={recoveryInspectionPending || isVoiceConnecting || voiceActive}
                                 vaultUnlocked={isVaultUnlocked}
