@@ -198,3 +198,107 @@ async def test_cached_stock_verdict_combines_public_screening_and_quote_without_
 
     invalid = await tools.get_cached_stock_verdict("not a ticker")
     assert invalid["status"] == "invalid_request"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("evidence", "status", "missing"),
+    [
+        ({"status": "unavailable"}, "unavailable", ["quote", "screening"]),
+        ({"quote": {"price": False}, "screening": {}}, "unavailable", ["quote", "screening"]),
+        ({"ticker": "OTHER", "quote": {"price": 42}}, "unavailable", ["quote", "screening"]),
+        ({"quote": {"price": 42}}, "partial", ["quote_time", "quote_source", "screening"]),
+        ({"screening": {"is_avoid": True}}, "partial", ["quote"]),
+        (
+            {
+                "quote": {
+                    "price": 42,
+                    "is_stale": True,
+                    "source": "fixture",
+                    "as_of": "2026-01-10",
+                },
+                "screening": {"is_investable": True},
+            },
+            "partial",
+            ["fresh_quote"],
+        ),
+    ],
+)
+async def test_stock_debate_reports_only_observed_evidence(monkeypatch, evidence, status, missing):
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk import finance_domain_toolset as domain
+    from hushh_mcp.one_adk.native_chat_output import project_post_tool_a2ui_surfaces
+
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    lookup = AsyncMock(return_value={"ticker": "AMD", "status": "ok", **evidence})
+    monkeypatch.setattr(domain, "get_cached_stock_verdict", lookup)
+    context = SimpleNamespace(user_id="owner", state={"temp:one_authenticated_pod_owner": "owner"})
+    result = await domain.run_stock_debate(context, "amd", depth="deep")
+    lookup.assert_awaited_once_with("AMD")
+    assert result["status"] == status
+    assert result["missing"] == missing
+    assert result["debate_started"] is False
+    assert not {"decision", "conviction", "artifact_id", "as_of", "pillars"}.intersection(result)
+    surfaces = project_post_tool_a2ui_surfaces("run_stock_debate", result)
+    if status == "unavailable":
+        assert surfaces == []
+    else:
+        [surface] = surfaces
+        model = surface["createSurface"]["dataModel"]
+        assert model["surfaceKind"] == "stock_preview"
+        assert "conviction" not in model
+        if "quote" in missing:
+            assert model["stock"]["price"] == "Unavailable"
+        if "fresh_quote" in missing:
+            assert "Stale quote" in surface["createSurface"]["components"][0]["subtitle"]
+
+
+@pytest.mark.asyncio
+async def test_stock_review_requires_owner_and_never_promotes_legacy_defaults(monkeypatch):
+    from types import SimpleNamespace
+
+    from hushh_mcp.one_adk import finance_domain_toolset as domain
+    from hushh_mcp.one_adk.native_chat_output import project_post_tool_a2ui_surfaces
+
+    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    lookup = AsyncMock()
+    monkeypatch.setattr(domain, "get_cached_stock_verdict", lookup)
+    context = SimpleNamespace(
+        user_id="foreign", state={"temp:one_authenticated_pod_owner": "owner"}
+    )
+    assert (await domain.run_stock_debate(context, "AMD"))["status"] == "owner_mismatch"
+    lookup.assert_not_called()
+    for payload in (
+        {},
+        {"decision": "HOLD", "conviction": 0.62, "artifact_id": "kai_decision_old"},
+    ):
+        assert (
+            project_post_tool_a2ui_surfaces(
+                "run_stock_debate", {"status": "ok", "ticker": "AMD", **payload}
+            )
+            == []
+        )
+
+
+def test_stock_tool_declarations_separate_public_research_from_confirmed_analysis():
+    from google.adk.tools import FunctionTool
+
+    from hushh_mcp.one_adk.action_tools import start_app_goal
+    from hushh_mcp.one_adk.finance_domain_toolset import run_stock_debate
+
+    goal = FunctionTool(start_app_goal)._get_declaration()
+    assert 'action_id="analysis.start"' in goal.description
+    assert 'slots={"symbol": ticker}' in goal.description
+    assert "continue_app_goal" in goal.description
+    assert "confirm the debate" in goal.description
+    assert "typed Chat analysis inline" in goal.description
+    assert "No committee runs" in FunctionTool(run_stock_debate)._get_declaration().description
+    assert (
+        "Quotes do not start"
+        in FunctionTool(tools.get_market_quotes)._get_declaration().description
+    )
+    assert (
+        "stock preview in typed Chat"
+        in FunctionTool(tools.get_cached_stock_verdict)._get_declaration().description
+    )

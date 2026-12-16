@@ -168,6 +168,34 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it("uses clear field labels without changing the requested scope", async () => {
+    const items = Array.from({ length: 12 }, (_, index) => ({
+      scopeRef: `scope-${index}`, label: index === 0 ? "Source statement period start" : `Field ${index}`, domain: "financial",
+      sensitivity: "Standard", wildcard: false,
+    }));
+    items.push({
+      scopeRef: "scope-postal", label: "Saved Places Locations Items Address Details Postal Code",
+      domain: "location", sensitivity: "Standard", wildcard: false,
+    });
+    vi.spyOn(PersonProfileService, "getViewer").mockResolvedValue({
+      personRef: "peer-ref-1", displayName: "Bob", requestableScopes: items,
+    } as Awaited<ReturnType<typeof PersonProfileService.getViewer>>);
+    mockInfoRequestHook.submitWithReceipt.mockResolvedValue({ bundle: { bundleId: UUID_V7_BUNDLE } });
+    render(<DirectMessageInfoRequestLauncher open onOpenChange={vi.fn()} peerPersonRef="peer-ref-1"
+      peerDisplayName="Bob" onSendOpaqueMessage={vi.fn().mockResolvedValue(undefined)} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Show more fields" }));
+    const postal = await screen.findByRole("button", { name: "Saved place: postal code" });
+    expect(screen.getByRole("region", { name: "Places and location" })).toBeTruthy();
+    expect(screen.getByTestId("dm-info-request-scope-row-scope-0").textContent).toContain("Statement start date");
+    fireEvent.click(postal);
+    fireEvent.change(screen.getByTestId("dm-info-request-purpose"), { target: { value: "Send a letter" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send request/i }));
+    await waitFor(() => expect(mockInfoRequestHook.submitWithReceipt).toHaveBeenCalledWith(
+      expect.objectContaining({ scopeRefs: ["scope-0", "scope-postal"] }),
+    ));
+  });
+
   it.each([false, true])("reuses an info-request retry only for the same owner (owner changed=%s)", async (ownerChanged) => {
     vi.spyOn(PersonProfileService, "getViewer").mockResolvedValue({
       personRef: "peer-ref-1",

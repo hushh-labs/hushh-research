@@ -50,6 +50,7 @@ async def native_chat_frames(
         checked_at = time.monotonic()
         opened = checked_at
         visible = False
+        final_answer_id: str | None = None
         awaiting_review = False
         unfinished_work = False
         started = False
@@ -59,6 +60,8 @@ async def native_chat_frames(
                 if not event.partial or time.monotonic() - checked_at >= 1.5:
                     await require_access()
                     checked_at = time.monotonic()
+                # A later tool or model step supersedes an earlier answer.
+                final_answer_id = None
                 if event.error_code or event.error_message:
                     yield _FAILED
                     return
@@ -91,11 +94,29 @@ async def native_chat_frames(
                     if not visible:
                         pod_phase("native_first_output", opened)
                     visible = True
+                    if (
+                        announce_start
+                        and event.author == "one"
+                        and event.is_final_response()
+                        and not event.partial
+                        and event.content
+                        and event.content.role == "model"
+                        and any(
+                            not part.thought and part.text and part.text.strip()
+                            for part in event.content.parts or []
+                        )
+                    ):
+                        final_answer_id = event.id
                     yield frame
         if not awaiting_review and (not visible or unfinished_work):
             yield _FAILED
             return
         await require_access()
+        # The runner and its tools have closed. End cancellation only. A failed
+        # save or a revoked session still has to surface as a terminal error.
+        if final_answer_id and not awaiting_review:
+            payload = json.dumps({"messageId": final_answer_id}, separators=(",", ":"))
+            yield f"event: settling\ndata: {payload}\n\n".encode()
         await settle()
         await require_access()
         pod_phase("native_session_settled", opened)

@@ -165,10 +165,10 @@ Read the authored `.agents/subagents/` lane through root `AGENTS.md`, then deleg
 10. close stale child threads sequentially; do not bulk-close or bulk-wait when the host is already near the cap.
 11. Apply the close freeze circuit breaker: if `close_agent` hangs, freezes, or is interrupted in the current turn, stop all further close/spawn attempts, treat live child state as saturated, continue locally, and report the host-management gap.
 12. If a child result is truncated or too large, ask that child for a compact handoff instead of waiting again.
-13. Compute the static guardrail with:
+13. Supply the verified host limit including the parent and count every retained child. This example is for three slots with no open children. Missing capacity or occupancy gives an estimate and a nonzero exit.
 
 ```bash
-python3 .agents/skills/agent-orchestration-governance/scripts/subagent_budget.py --requested-lanes 2
+python3 .agents/skills/agent-orchestration-governance/scripts/subagent_budget.py --host-slots 3 --open-agents 0 --requested-lanes 2
 ```
 
 14. After a close freeze, prove the local fallback with:

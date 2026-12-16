@@ -29,13 +29,13 @@ from google.genai import types
 from api.routes.one import pod_actions, pod_session, pod_turn
 from hushh_mcp.agents.calendar import tools as calendar_tools
 from hushh_mcp.agents.calendar.read_offer import STATE_OPENING_OFFER
+from hushh_mcp.one_adk.contacts_tool import (
+    STATE_CONTACT_ATTENDEE_OFFER,
+    search_my_contacts,
+)
 from hushh_mcp.one_adk.external_read_boundary import (
     before_external_read_model,
     before_external_read_tool,
-)
-from hushh_mcp.pod_connectors.contacts_tool import (
-    STATE_CONTACT_ATTENDEE_OFFER,
-    search_my_contacts,
 )
 from hushh_mcp.services import google_calendar_service, pod_consent_client
 from hushh_mcp.services import pod_connector_credentials as credentials
@@ -61,15 +61,19 @@ async def test_recent_confirmed_booking_is_exact_chat_reschedule_source(agent, t
             ).status_code
             == 200
         )
+    [insert] = google.calls("POST", EVENTS)
+    event_id = h.body(insert)["id"]
+    event_url = f"{EVENTS}/{event_id}"
+    assert len(google.calls("GET", event_url)) == 1
     event = {
-        "id": "evt1",
+        "id": event_id,
         "etag": '"reviewed-version"',
         "summary": "Lunch",
         "start": {"dateTime": "2026-10-07T12:00:00Z"},
         "end": {"dateTime": "2026-10-07T13:00:00Z"},
     }
-    google.on("GET", f"{EVENTS}/evt1", event)
-    google.on("PATCH", f"{EVENTS}/evt1", event)
+    google.on("GET", event_url, event)
+    google.on("PATCH", event_url, event)
     context = h.tool_context()
     if target == "other_chat":
         context.state["hussh:conversation_id"] = "another-conversation"
@@ -86,11 +90,11 @@ async def test_recent_confirmed_booking_is_exact_chat_reschedule_source(agent, t
     )
     if target != "same_chat":
         assert result["status"] != "confirmation_required"
-        assert google.calls("GET", f"{EVENTS}/evt1") == []
+        assert len(google.calls("GET", event_url)) == 1
         return
-    assert result["directive"]["payload"]["eventId"] == "evt1"
-    assert len(google.calls("GET", f"{EVENTS}/evt1")) == 1
-    assert google.calls("PATCH", f"{EVENTS}/evt1") == []
+    assert result["directive"]["payload"]["eventId"] == event_id
+    assert len(google.calls("GET", event_url)) == 2
+    assert google.calls("PATCH", event_url) == []
     with _client() as client:
         assert (
             client.post(
@@ -98,7 +102,7 @@ async def test_recent_confirmed_booking_is_exact_chat_reschedule_source(agent, t
             ).status_code
             == 200
         )
-    [write] = google.calls("PATCH", f"{EVENTS}/evt1")
+    [write] = google.calls("PATCH", event_url)
     assert write.headers["If-Match"] == '"reviewed-version"'
 
 
@@ -216,11 +220,13 @@ def agent(monkeypatch, tmp_path):
     monkeypatch.setattr(pod_session, "verified_session", _verified)
     google.on("POST", f"{h.CALENDAR}/freeBusy", {"calendars": {"primary": {"busy": []}}})
     google.on("GET", EVENTS, {"items": []})
-    google.on(
-        "POST",
-        EVENTS,
-        {"id": "evt1", "status": "confirmed", "summary": "Lunch", "start": {}, "end": {}},
-    )
+
+    def insert_event(request):
+        event = h.body(request)
+        google.on("GET", f"{EVENTS}/{event['id']}", {**event, "status": "confirmed"})
+        return {"id": event["id"]}
+
+    google.on("POST", EVENTS, insert_event)
     _Session.held = 0
     yield log, tokens, google
     h.uninstall()
@@ -560,6 +566,7 @@ async def test_selected_gmail_sender_remains_bound_through_calendar_confirmation
         (200, 503, "outcome_unknown"),
         (200, None, "not_sent"),
         (503, 200, "not_sent"),
+        ("missing_readback", 200, "not_sent"),
     ],
 )
 async def test_linked_calendar_and_gmail_review_settles_each_provider_once(
@@ -568,7 +575,16 @@ async def test_linked_calendar_and_gmail_review_settles_each_provider_once(
     _log, _tokens, google = agent
     context, _ = _mail_sender_context(google)
     gmail_send = f"{h.GMAIL}/messages/send"
-    google.on("POST", EVENTS, {"id": "confirmed-event"}, status=calendar_status)
+    if calendar_status == "missing_readback":
+
+        def missing_readback(request):
+            event_id = h.body(request)["id"]
+            google.on("GET", f"{EVENTS}/{event_id}", {}, status=404)
+            return {"id": event_id}
+
+        google.on("POST", EVENTS, missing_readback)
+    elif calendar_status != 200:
+        google.on("POST", EVENTS, {}, status=calendar_status)
     if gmail_status is None:
         from hushh_mcp.services.pod_google_connections import PodCalendarProposalStore
 
@@ -606,7 +622,9 @@ async def test_linked_calendar_and_gmail_review_settles_each_provider_once(
         receipt = client.get(f"{route}/status", headers=OWNER_SESSION).json()
     [invite] = google.calls("POST", EVENTS)
     assert receipt["gmail"] == expected
-    if calendar_status == 503:
+    if calendar_status == "missing_readback":
+        assert len(google.calls("GET", f"{EVENTS}/{h.body(invite)['id']}")) == 1
+    if calendar_status != 200:
         assert settled.status_code == 502
         assert receipt["calendar"] == "outcome_unknown"
         assert google.calls("POST", gmail_send) == []
@@ -617,7 +635,7 @@ async def test_linked_calendar_and_gmail_review_settles_each_provider_once(
     if gmail_status is None:
         assert google.calls("POST", gmail_send) == []
         return
-    assert receipt["eventId"] == "confirmed-event"
+    assert receipt["eventId"] == h.body(invite)["id"]
     [send] = google.calls("POST", gmail_send)
     assert google.requests.index(invite) < google.requests.index(send)
     payload = h.body(send)
@@ -834,10 +852,9 @@ async def test_a_session_for_another_person_is_refused(agent, monkeypatch):
     assert response.json()["detail"]["code"] == "OWNER_MISMATCH"
 
 
-async def test_an_id_this_agent_never_minted_is_unknown(agent):
-    response = _client().post(
-        "/api/one/pod/actions/gxyz_abcdefghijklmnopqrstu/confirm", headers=OWNER_SESSION
-    )
+@pytest.mark.parametrize("proposal", ["gxyz_abcdefghijklmnopqrstu", "gchat_" + "x" * 32])
+async def test_unknown_and_delegated_proposals_cannot_use_generic_confirm(agent, proposal):
+    response = _client().post(f"/api/one/pod/actions/{proposal}/confirm", headers=OWNER_SESSION)
     assert response.status_code == 404
 
 

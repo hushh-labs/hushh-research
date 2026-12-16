@@ -185,6 +185,9 @@ async function readVersion(state: SaveQueue) {
   if (state.revision !== undefined && !body.planRevision) return null;
   return {
     revision: body.planRevision as string | undefined,
+    // Revision "0" means no record. Older pods expose only the recording time.
+    recordedEmpty: !body.goals.length && !body.tasks.length &&
+      (body.planRevision !== undefined ? body.planRevision !== "0" : body.recordedAtMs > 0),
     fingerprint: JSON.stringify({ goals: body.goals, tasks: body.tasks }),
   };
 }
@@ -220,7 +223,17 @@ async function saveLatest(state: SaveQueue, payload: PodGoalsPlanWirePayload): P
   if (state.revision === undefined) {
     const base = await readVersion(state);
     if (!base || !state.current()) return false;
+    // Loading PKM also triggers sync. A recorded empty plan may be an explicit
+    // clear, so a cold client must see matching local state before repopulating it.
+    if (base.recordedEmpty && base.fingerprint !== fingerprint) {
+      markConflict(state);
+      return false;
+    }
     state.revision = base.revision;
+    if (base.fingerprint === fingerprint) {
+      state.acknowledged = fingerprint;
+      return true;
+    }
   }
   state.acknowledged = undefined;
   try {

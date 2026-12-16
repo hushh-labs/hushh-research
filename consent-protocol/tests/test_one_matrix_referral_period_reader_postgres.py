@@ -114,7 +114,8 @@ def test_replay_preserves_oids_owners_acls_and_definitions(matrix_db):
 
 
 @pytest.mark.db
-def test_canonical_asyncpg_replay_installs_one_atomic_batch_and_replays(matrix_db):
+@pytest.mark.parametrize("successor", [None, "lf", "crlf"])
+def test_canonical_asyncpg_replay_installs_one_atomic_batch_and_replays(matrix_db, successor):
     import asyncpg
 
     async def replay():
@@ -129,7 +130,12 @@ def test_canonical_asyncpg_replay_installs_one_atomic_batch_and_replays(matrix_d
         try:
             with matrix_db.begin() as setup:
                 _source_stubs(setup)
-            await connection.execute(PAYLOAD.decode())
+            source = _matrix_successor() if successor else PAYLOAD.decode()
+            if successor == "crlf":
+                source = source.replace("\n", "\r\n")
+            await connection.execute(source)
+            with matrix_db.connect() as check:
+                installed = _metadata(check)
             entries = build_manifest_entries(MIGRATIONS, (NAME,))
             for _ in range(2):
                 assert await apply_manifest_entries(
@@ -140,6 +146,10 @@ def test_canonical_asyncpg_replay_installs_one_atomic_batch_and_replays(matrix_d
             assert (
                 await connection.fetchval("SELECT COUNT(*) FROM one_referral_scoring_periods") == 0
             )
+            with matrix_db.connect() as check:
+                assert _metadata(check) == installed
+            if successor:
+                return
             # An error after the payload still rolls the entire simple-query
             # batch back. No outer BEGIN/COMMIT can escape canonical ownership.
             before = await connection.fetchval(
@@ -323,3 +333,74 @@ def test_rollback_refuses_to_discard_existing_projection(matrix_db):
             connection.connection.cursor().execute(down)
     with matrix_db.connect() as connection:
         assert _metadata(connection) == before
+
+
+def _matrix_successor():
+    # Only the viewer changed in Matrix b69d7e2f. Reassemble the exact release.
+    marker = b"CREATE OR REPLACE FUNCTION metrics_dashboard.referral_rankings_for_viewer("
+    viewer = (Path(__file__).parent / "fixtures/matrix_483_viewer.sql").read_bytes()
+    source = PAYLOAD.split(marker, 1)[0] + viewer
+    assert hashlib.sha256(source).hexdigest() == (
+        "94439b46c0d7d8d0133c5d44c4aa19df527022b4ba3414cc4f2d8624448c5b1e"
+    )
+    return source.decode()
+
+
+def test_483_execution_rejects_changed_history_and_ledger_checksum():
+    from dataclasses import replace
+
+    from db.migration_authority import MigrationAuthorityError
+    from db.private_agent_adoption import execution_sql
+
+    entry = build_manifest_entries(MIGRATIONS, (NAME,))[0]
+    for invalid in (replace(entry, sql=SQL + " "), replace(entry, checksum_sha256="0" * 64)):
+        with pytest.raises(MigrationAuthorityError, match="Matrix reader adoption source"):
+            execution_sql(invalid)
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    "damage", [None, "public", "settings", "partial", "body", "missing", "mixed"]
+)
+def test_matrix_successor_survives_or_fails_closed(matrix_db, damage):
+    from db.private_agent_adoption import execution_sql
+
+    with matrix_db.begin() as connection:
+        _source_stubs(connection)
+        source = _matrix_successor()
+        if damage == "mixed":
+            marker = "CREATE OR REPLACE FUNCTION metrics_dashboard.referral_rankings_for_viewer("
+            prefix, viewer = source.split(marker)
+            source = prefix + marker + viewer.replace("\n", "\r\n")
+        if damage == "body":
+            source = source.replace("verification-required", "unrecognized")
+        connection.connection.cursor().execute(source)
+        if damage == "public":
+            connection.exec_driver_sql(
+                "GRANT EXECUTE ON FUNCTION metrics_dashboard.referral_rankings_for_viewer(integer,uuid,text) TO PUBLIC"
+            )
+        elif damage == "settings":
+            connection.exec_driver_sql(
+                "ALTER FUNCTION metrics_dashboard.referral_rankings(integer,uuid) SECURITY INVOKER"
+            )
+        elif damage == "partial":
+            connection.exec_driver_sql(
+                "ALTER FUNCTION metrics_dashboard.referral_identities(text[]) COST 101"
+            )
+        elif damage == "missing":
+            connection.exec_driver_sql(
+                "DROP FUNCTION metrics_dashboard.referral_identities(text[])"
+            )
+        before = _metadata(connection)
+    entry = build_manifest_entries(MIGRATIONS, (NAME,))[0]
+    for replay in (None, _replay_sql):
+        sql = execution_sql(entry, replay=replay)
+        if damage:
+            with pytest.raises(Exception, match="483 .*approved"):
+                with matrix_db.begin() as connection:
+                    connection.connection.cursor().execute(sql)
+        else:
+            with matrix_db.begin() as connection:
+                connection.connection.cursor().execute(sql)
+        with matrix_db.connect() as connection:
+            assert _metadata(connection) == before

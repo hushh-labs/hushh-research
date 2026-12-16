@@ -80,7 +80,10 @@ async def test_missing_stripe_configuration_refuses_readiness_and_intake(
 
 
 @pytest.mark.asyncio
-async def test_delivery_worker_rotates_held_contracts_before_next_bounded_sweep(delivery_system):
+@pytest.mark.parametrize("issued_only", [False, True])
+async def test_delivery_worker_rotates_held_contracts_before_next_bounded_sweep(
+    delivery_system, issued_only
+):
     from hushh_mcp.services.document_delivery.lifecycle import DocumentDeliveryWorker
     from tests.services.test_drive_request_payment import _checkout_sdk_response
 
@@ -111,8 +114,8 @@ async def test_delivery_worker_rotates_held_contracts_before_next_bounded_sweep(
             )
         )
     worker = DocumentDeliveryWorker(service=system.service)
-    await worker.run(max_jobs=2)
-    await worker.run(max_jobs=2)
+    await worker.run(max_jobs=2, issued_only=issued_only)
+    await worker.run(max_jobs=2, issued_only=issued_only)
     with system.db.engine.connect() as connection:
         assert delivery_summary(connection, requests[-1]) == {
             "expected": 1,

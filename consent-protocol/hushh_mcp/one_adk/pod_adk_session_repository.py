@@ -73,6 +73,9 @@ class PodAdkSessionProjection:
         self._checkpoint_seq = 0
         # Only an owner-key sealed optimization, never an authority or checkpoint.
         self.chat_role_cache: dict[str, str] | None = None
+        from hushh_mcp.services.pod_chat_task_journal import ChatTaskProjection
+
+        self.chat_tasks = ChatTaskProjection()
 
     async def snapshot(
         self, *, force_save: bool = False

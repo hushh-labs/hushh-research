@@ -675,8 +675,10 @@ async def execute_create(
     before_write: Callable[[], Awaitable[None]] | None = None,
     link_booking_id: str | None = None,
 ) -> dict[str, Any]:
+    if not binding or plan.get("calendar_id", "primary") != "primary":
+        raise GoogleConnectionError("Missing primary calendar authority", status_code=403)
     if link_booking_id is not None and (
-        not before_write or not binding or plan.get("booking_source") != "booking_link"
+        not before_write or plan.get("booking_source") != "booking_link"
     ):
         raise GoogleConnectionError("Missing booking authority", status_code=403)
     if not str(plan.get("conference_request_id") or "").strip():
@@ -730,20 +732,34 @@ async def execute_create(
             **({"before_write": dispatch_guard} if dispatch_guard is not None else {}),
         )
 
+    def unconfirmed() -> GoogleConnectionError:
+        return GoogleConnectionError(
+            "Calendar did not confirm the event. Check Google Calendar before booking again.",
+            status_code=502,
+            reason_code="calendar_mutation_unconfirmed",
+        )
+
     try:
-        return await insert({**payload, "id": event_id})
+        inserted = await insert({**payload, "id": event_id})
     except GoogleConnectionError as exc:
         if exc.reason_code not in {"calendar_event_exists", "calendar_timeout"}:
             raise
-    # The same intent already exists: a retry after an uncertain answer, or a double
-    # click. Reconcile against Google instead of creating a second meeting.
-    existing = await calendar._request(
-        user_id=user_id,
-        method="GET",
-        path=f"/calendars/primary/events/{quote(event_id, safe='')}",
-        access="manage",
-        expected_binding=binding,
-    )
+    else:
+        if inserted.get("id") != event_id:
+            raise unconfirmed()
+
+    # Even a successful insert only acknowledges dispatch. Read the reviewed
+    # target under the same grant, never a provider-supplied alternative.
+    try:
+        existing = await calendar._request(
+            user_id=user_id,
+            method="GET",
+            path=f"/calendars/primary/events/{quote(event_id, safe='')}",
+            access="manage",
+            expected_binding=binding,
+        )
+    except GoogleConnectionError as exc:
+        raise unconfirmed() from exc
     if existing.get("id") == event_id and _same_booking(existing, plan):
         return existing
     cancelled = existing.get("status") == "cancelled"

@@ -15,6 +15,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import { Copy, Link2, Loader2, Share2 } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
@@ -165,7 +166,7 @@ export function LocationLinks() {
   const [durationHours, setDurationHours] = useState<number>(1);
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const [now, setNow] = useState(() => Date.now());
+  const now = useCoarseClock(30_000);
   const mountedRef = useRef(true);
 
   useEffect(() => {
@@ -173,11 +174,6 @@ export function LocationLinks() {
     return () => {
       mountedRef.current = false;
     };
-  }, []);
-
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
   }, []);
 
   const pendingRevoke = useVoiceSessionSelector((session) =>

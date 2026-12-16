@@ -51,6 +51,7 @@ from hushh_mcp.one_adk.conversation_search import (
     InvalidSearchCursor,
     search_conversations,
 )
+from hushh_mcp.one_adk.encrypted_session_service import ConversationTitleConflict, title_revision
 from hushh_mcp.one_adk.finance_a2ui import (
     STATE_DEV_FINANCE_VISUALS,
     dev_finance_presentation_enabled,
@@ -806,6 +807,7 @@ async def conversations(
             {
                 "id": session.id,
                 "title": _session_title(session),
+                "title_revision": title_revision(session),
                 "is_main_chat": None if conflict and role else role,
                 "category": category,
                 "category_source": category_source,
@@ -858,6 +860,7 @@ async def history(
     )
     await owner.require_access()
     from hushh_mcp.one_adk.browser_activity_history import browser_activity_snapshots
+    from hushh_mcp.one_adk.chat_task import receipt_text
 
     browser_snapshots = await browser_activity_snapshots(owner, session.events)
     result = project_conversation_history(
@@ -870,7 +873,7 @@ async def history(
         consent_ended=consent_ended,
         browser_activity_snapshots=browser_snapshots,
         project_event=lambda event: (
-            _event_text(event),
+            _event_text(event) or receipt_text(event, conversation_id),
             _safe_agent_history_metadata(event, submitted, providers),
         ),
     )
@@ -936,11 +939,16 @@ async def browser_activity(
 
 
 class Rename(BaseModel):
+    undo_title_revision: uuid.UUID | None = None
     title: str | None = Field(default=None, min_length=1, max_length=160)
     category: str | None = Field(default=None, max_length=32)
 
     @model_validator(mode="after")
     def _require_mutation(self) -> Rename:
+        if self.undo_title_revision is not None:
+            if self.model_fields_set != {"undo_title_revision"}:
+                raise ValueError("Undo accepts only the latest title revision.")
+            return self
         if self.title is None and "category" not in self.model_fields_set:
             raise ValueError("Provide title or category.")
         return self
@@ -964,7 +972,14 @@ async def rename(conversation_id: str, payload: Rename, owner: PodChatContext = 
     permit = await ADMISSION.acquire_turn(incarnation=pod_incarnation())
     try:
         await _require_secondary(owner, conversation_id)
-        if update_category and hasattr(owner.sessions, "update_conversation_metadata"):
+        if payload.undo_title_revision is not None:
+            session = await owner.sessions.update_conversation_metadata(
+                app_name=ONE_APP_NAME,
+                user_id=owner.owner,
+                session_id=conversation_id,
+                undo_title_revision=str(payload.undo_title_revision),
+            )
+        elif update_category and hasattr(owner.sessions, "update_conversation_metadata"):
             session = await owner.sessions.update_conversation_metadata(
                 app_name=ONE_APP_NAME,
                 user_id=owner.owner,
@@ -980,14 +995,19 @@ async def rename(conversation_id: str, payload: Rename, owner: PodChatContext = 
                 session_id=conversation_id,
                 title=payload.title or "",
             )
+    except ConversationTitleConflict:
+        raise HTTPException(409, detail={"code": "CHAT_TITLE_CHANGED"}) from None
     finally:
         await permit.release()
     if session is None:
         raise HTTPException(404, detail="Conversation not found.")
     category, category_source = _session_category_projection(session)
+    revision = title_revision(session)
     return {
         "id": session.id,
         "title": _session_title(session),
+        "title_revision": revision,
+        "undoable": payload.title is not None and revision is not None,
         "is_main_chat": main_chat_role(session),
         "category": category,
         "category_source": category_source,

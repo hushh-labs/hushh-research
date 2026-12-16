@@ -33,6 +33,15 @@ _TERMINAL_MANAGERS: dict[tuple[str, str, str], Any] = {}
 
 
 class PodChatContext:
+    async def _propose_task(self, **fields):
+        from hushh_mcp.services.pod_chat_task_journal import Propose
+        from hushh_mcp.services.pod_chat_tasks import ChatTasks
+
+        proposal = Propose(**fields)
+        task = await ChatTasks(self, proposal.conversation_id).propose(proposal)
+        await self.require_access()
+        return {"status": task.state, "task_id": str(task.task_id), "confirmation_required": True}
+
     async def _finish_snapshot(self, _input: Any) -> None:
         await self.require_access()
         # Catch up the in-memory session projection before RUN_FINISHED; the
@@ -315,6 +324,7 @@ class PodChatContext:
                     owner_id=self.owner,
                     sessions=self.sessions,
                     require_access=self.require_access,
+                    propose_task=self._propose_task,
                 )
             ),
             pod_tasks_feed_scope(

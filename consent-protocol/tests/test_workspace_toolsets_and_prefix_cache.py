@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
+import pytest
 from ag_ui_adk import AGUIToolset
 from google.genai import types
 
-from hushh_mcp.one_adk import agent_tree, agui_turn_timing, connector_chat_tools, workspace_toolsets
+from hushh_mcp.one_adk import (
+    agent_tree,
+    agui_turn_timing,
+    connector_chat_tools,
+    prompt_kernel,
+    workspace_toolsets,
+)
 from hushh_mcp.one_adk.account_context_contract import ACCOUNT_INSTRUCTION
 from hushh_mcp.one_adk.email_memory_turn import (
     STATE_EMAIL_MEMORY_PENDING,
@@ -103,6 +110,119 @@ async def test_personal_sandbox_gates_schemas_on_live_connection(monkeypatch):
     ):
         ctx = SimpleNamespace(state={**connected, "temp:one_execution_surface": surface})
         assert [tool.name for tool in await mail.get_tools(ctx)] == expected
+
+
+@pytest.mark.parametrize("runtime", ["hub", "sandbox", "owner", "legacy"])
+@pytest.mark.parametrize(
+    "providers",
+    [[], [" GMAIL "], ["drive", "calendar"], ["gmail", "drive", "calendar", "contacts"]],
+)
+async def test_provider_cues_follow_explicit_workspace_toolsets(monkeypatch, runtime, providers):
+    pod = runtime != "hub"
+    monkeypatch.setattr(workspace_toolsets, "private_pod_runtime", lambda: pod)
+    monkeypatch.setattr(
+        workspace_toolsets,
+        "personal_sandbox_workspace_runtime",
+        lambda: runtime in {"sandbox", "owner"},
+    )
+    for module in (workspace_toolsets, prompt_kernel):
+        monkeypatch.setattr(module, "pod_mode", lambda: pod)
+        monkeypatch.setattr(module, "owner_cloud_agent", lambda: runtime == "owner")
+    monkeypatch.setattr(prompt_kernel, "hosted_ace_runtime", lambda: runtime == "sandbox")
+    monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *args: True)
+    ctx = SimpleNamespace(
+        state={
+            "temp:one_execution_surface": "typed_chat",
+            "hussh:user_id": "owner",
+            STATE_CONNECTED_WORKSPACE_PROVIDERS: providers,
+            prompt_kernel.STATE_DRIVE_SEARCH_SELECTION: "one_secret_ref:synthetic",
+        }
+    )
+    blocks = agent_tree.build_one_instruction_blocks(ctx, split_clock=True, is_pod_mode=pod)
+    gmail = bool(await GmailToolset([_dummy_a]).get_tools(ctx))
+    drive = bool(await DriveToolset([_dummy_a]).get_tools(ctx))
+    assert ("gmail_search_mail" in blocks.context) is gmail
+    assert ("call get_current_time first" in blocks.volatile) is gmail
+    assert ("inspect_selected_drive_files" in blocks.context) is drive
+    assert "ask_documents_agent" in blocks.context
+    assert "ask_email_agent" in blocks.context
+    assert ("EMAIL ADDRESSING" in blocks.legacy_draft) is gmail
+    assert ("OWNER-SELECTED DRIVE RESULT" in blocks.volatile) is (drive and not pod)
+    if pod:
+        calendar = bool(await CalendarToolset([_dummy_a]).get_tools(ctx))
+        contacts = bool(await ContactsToolset([_dummy_a]).get_tools(ctx))
+        assert ("calendar_free_slots" in blocks.context) is calendar
+        assert ("mail_sender_ordinal" in blocks.context) is (calendar and gmail)
+        assert ("search_my_contacts" in blocks.context) is (calendar and contacts)
+
+
+@pytest.mark.parametrize("providers", [None, "gmail", ["gmail", "drive"]])
+def test_provider_cues_preserve_unknown_surface_and_feature_gates(monkeypatch, providers):
+    state = {"temp:one_execution_surface": "typed_chat", "hussh:user_id": "owner"}
+    if providers is not None:
+        state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = providers
+    ctx = SimpleNamespace(state=state)
+    monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *args: True)
+    enabled = agent_tree.build_one_instruction_blocks(ctx)
+    assert "gmail_search_mail" in enabled.context
+    assert "DRIVE READ ADMISSION: enabled" in enabled.context
+    state["temp:one_execution_surface"] = "voice"
+    voice = agent_tree.build_one_instruction_blocks(ctx)
+    assert "MAIL READ ADMISSION: disabled" in voice.context
+    assert "DRIVE READ ADMISSION: disabled" in voice.context
+    state["temp:one_execution_surface"] = "typed_chat"
+    monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *args: False)
+    disabled = agent_tree.build_one_instruction_blocks(ctx)
+    assert disabled.stable == enabled.stable
+    assert "MAIL READ ADMISSION: disabled" in disabled.context
+    assert "DRIVE READ ADMISSION: disabled" in disabled.context
+
+
+@pytest.mark.parametrize("split", [True, False])
+@pytest.mark.parametrize("explicit", [True, False])
+@pytest.mark.parametrize("zone", ["America/Los_Angeles", None])
+async def test_calendar_only_pod_preserves_turn_clock_and_specialists(
+    monkeypatch, split, explicit, zone
+):
+    for module in (agent_tree, workspace_toolsets, prompt_kernel):
+        monkeypatch.setattr(module, "pod_mode", lambda: True)
+    monkeypatch.setattr(workspace_toolsets, "private_pod_runtime", lambda: True)
+    monkeypatch.setattr(workspace_toolsets, "personal_sandbox_workspace_runtime", lambda: True)
+    monkeypatch.setattr(prompt_kernel, "hosted_ace_runtime", lambda: True)
+    monkeypatch.setattr(prompt_kernel, "owner_cloud_agent", lambda: False)
+    monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *args: True)
+    lookup = AsyncMock(side_effect=lambda provider, state: provider == "calendar")
+    monkeypatch.setattr(workspace_toolsets, "_pod_provider_connected", lookup)
+    state = {
+        "temp:one_execution_surface": "typed_chat",
+        "temp:hussh:split_dynamic_context": split,
+        "temp:hussh:turn_started_at": 1_800_000_000,
+        "hussh:timezone": zone,
+        "hussh:user_id": "owner",
+    }
+    if explicit:
+        state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = ["calendar"]
+    ctx = SimpleNamespace(state=state, invocation_id="calendar-only")
+    assert await CalendarToolset([_dummy_a]).get_tools(ctx)
+    assert not await GmailToolset([_dummy_a]).get_tools(ctx)
+    assert not await DriveToolset([_dummy_a]).get_tools(ctx)
+    request = SimpleNamespace(
+        contents=[types.Content(role="user", parts=[types.Part(text="Schedule")])]
+    )
+    prompt = agent_tree._one_runtime_instruction(ctx)
+    agent_tree.inject_dynamic_turn_context_before_model(ctx, request)
+    prompt += "".join(part.text for content in request.contents for part in content.parts)
+    assert lookup.await_count == (0 if explicit else 3)
+    assert "ask_email_agent" in prompt and "ask_documents_agent" in prompt
+    assert "Calendar and Contacts tools are active" not in prompt
+    if explicit:
+        assert "mail_sender_ordinal" not in prompt and "gmail_search_mail" not in prompt
+    else:
+        assert "only when offered this turn" in prompt
+    if zone:
+        assert "Today=2027-01-15; tomorrow=2027-01-16 [America/Los_Angeles]" in prompt
+    else:
+        assert "Calendar date unknown: use get_current_time" in prompt
 
 
 async def test_scheduled_mail_cannot_persist_drafts_even_with_confirmation(monkeypatch):
@@ -299,11 +419,13 @@ async def test_manage_connector_reads_sandbox_credentials_directly(monkeypatch):
     monkeypatch.setattr("hushh_mcp.one_adk.pod_connector_tools.owner_cloud_agent", lambda: False)
     monkeypatch.setattr("hushh_mcp.services.pod_owner_cloud.hosted_ace_runtime", lambda: True)
     monkeypatch.setattr("hushh_mcp.services.pod_owner_cloud.private_pod_runtime", lambda: True)
-    monkeypatch.setattr(creds, "active_connector_credential", lambda _provider: None)
-    monkeypatch.setattr(creds, "mail_account_credentials", lambda: ())
+    monkeypatch.setattr(creds, "ensure_loaded", AsyncMock(return_value=True))
+    accounts = Mock(return_value=())
+    monkeypatch.setattr(creds, "connector_account_credentials", accounts)
 
     ctx = SimpleNamespace(state={}, user_id="u1")
     result = await connector_chat_tools.manage_connector("gmail", ctx, operation="status")
+    accounts.assert_called_once_with("gmail", include_hub_bridge=True)
     assert result["status"] == "connect_required"
     assert result["connection"] == "disconnected"
     assert result["connected"] is False

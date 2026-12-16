@@ -54,6 +54,8 @@ Non-owned surfaces:
 7. `.agents/skills/repo-operations/references/agent-trigger-policy.md`
 8. `.agents/skills/repo-operations/references/anti-rationalization.md`
 
+For concurrent changes and repeated CI runs, use the [parallel checkpoint checklist](references/parallel-checkpoints.md) before combining work or requesting another run.
+
 ## Workflow
 
 Follow [Main-owned release control](../../../docs/operations/releases/ci.md#main-owned-release-control), [the Dev pod runbook](../../../docs/operations/hosting/dev-pod-first-light-runbook.md), [release and pod authority](references/release-and-pod-authority.md), and [safe infra and credential change preflight](references/safe-infra-change-preflight.md) for live-team review, CI timing, WIF provenance, queue owner-merge, additive IAM/secret ordering, and private pod hosting.

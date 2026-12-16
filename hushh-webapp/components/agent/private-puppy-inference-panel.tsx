@@ -1,14 +1,24 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown } from "@/components/icons";
+import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
+import { ChevronDown, Laptop } from "@/components/icons";
 import { PuppyComposer, PuppyControlRibbon } from "@/components/agent/puppy-chat-controls";
+import { PuppyPairingCard } from "@/components/agent/puppy-pairing-card";
+import { clearPuppySetupTiming, markPuppyFirstLocalText } from "@/lib/agent/puppy-setup-timing";
 
 import { useAuth } from "@/lib/firebase";
 import { useVault } from "@/lib/vault/vault-context";
 import { usePuppyLink } from "@/lib/hermes/use-puppy-link";
+import {
+  buildProfilePaneHref,
+  openProfilePane,
+  type ProfilePaneLocation,
+} from "@/lib/navigation/profile-pane";
 import { ApiService } from "@/lib/services/api-service";
+import { usePuppyConnectionCheck } from "@/lib/agent/use-puppy-connection-check";
 import { PodMemoryConsentRow } from "@/components/agent/pod-memory-consent-row";
 import { PuppyChatMessage } from "@/components/agent/puppy-chat-message";
 import { PuppyRemoteModelPicker, type PuppyMachineState } from "@/components/agent/puppy-remote-model-picker";
@@ -24,6 +34,10 @@ import { computeSendRevealScrollTop, measureTranscriptReveal, TRANSCRIPT_FOLLOW_
 import { AgentDockExtrasPortal, AgentDockPortal, useAgentDockFrame } from "@/components/agent/agent-dock";
 
 const SUGGESTIONS = ["What do you remember about me?", "Help me plan my day", "Draft a short thank-you note"];
+const TRUSTED_DEVICES: ProfilePaneLocation = {
+  panel: "security",
+  detail: "trusted-devices",
+};
 
 /** Revocations the pod has not received yet, read from the owner-pod store. */
 function usePendingRevocations(uid: string | null, linkKey: string) {
@@ -172,9 +186,16 @@ export function PrivatePuppyInferencePanel({
   const { userId } = useAuth();
   const { vaultOwnerToken } = useVault();
   const link = usePuppyLink();
+  const pathname = usePathname() || "/";
+  const searchParams = useSearchParams();
   const [chatModel, setChatModel] = useState<PuppyChatModel>(initialModel ?? null);
   const machine = puppyMachineNoun(link?.device?.name);
-  const { turns, busy, stage, elapsedSeconds, send, stop, prepend } = usePuppyTurn({ conversationId, chatModel, machine, saved });
+  // Per account, so a switch in this tab cannot reuse another owner's start.
+  const timingScopeKey = `pod:${userId ?? ""}`;
+  // Only a reply streaming now counts; reopening saved history is not setup.
+  const onFirstToken = useCallback(() => markPuppyFirstLocalText(timingScopeKey), [timingScopeKey]);
+  const { turns, busy, stage, elapsedSeconds, send, stop, prepend } = usePuppyTurn({ conversationId, chatModel, machine, saved, onFirstToken });
+  const stopTurn = useCallback(() => { clearPuppySetupTiming(timingScopeKey); stop(); }, [stop, timingScopeKey]);
   useEffect(() => { onBusy?.(conversationId, busy); }, [onBusy, conversationId, busy]);
   const hushhId = useActiveAgentId(userId);
   const pending = usePendingRevocations(userId, `${link?.state ?? ""}:${link?.device?.id ?? ""}`);
@@ -188,6 +209,54 @@ export function PrivatePuppyInferencePanel({
   const [menuCloses, setMenuCloses] = useState(0);
   const memoryWord = usePodMemoryConsentWord(hushhId, menuCloses);
 
+  // Only show pairing setup and lock the composer when the link is confirmed
+  // unlinked or revoked; null (initial poll), live, quiet, and unavailable keep
+  // frame-1 greeting and pod wake behavior unchanged.
+  const pairingMode =
+    link?.state === "unlinked" || link?.state === "revoked" ? link.state : null;
+  const composerLocked = composerDisabled || !active || pairingMode !== null;
+
+  const connection = usePuppyConnectionCheck(userId ?? null);
+  const clearCheckNote = connection.clearNote;
+  useEffect(() => {
+    if (pairingMode === null) clearCheckNote();
+  }, [pairingMode, clearCheckNote]);
+
+  const trustedDevicesHref = buildProfilePaneHref(
+    pathname,
+    searchParams,
+    TRUSTED_DEVICES,
+  );
+  const openTrustedDevices = useCallback(
+    (event: MouseEvent<HTMLAnchorElement>) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+      event.preventDefault();
+      openProfilePane(pathname, searchParams, TRUSTED_DEVICES, {
+        returnsToOrigin: true,
+      });
+    },
+    [pathname, searchParams],
+  );
+
+  const trustedDevicesLink = (
+    <Link
+      href={trustedDevicesHref}
+      onClick={openTrustedDevices}
+      className="underline underline-offset-2 hover:text-foreground"
+    >
+      Trusted devices
+    </Link>
+  );
+
   const picker = (
         <PuppyRemoteModelPicker
           hushhId={hushhId}
@@ -195,7 +264,7 @@ export function PrivatePuppyInferencePanel({
           vaultOwnerToken={vaultOwnerToken ?? null}
           chatModel={chatModel?.model ?? null}
           inline={pickerHost?.hasAttribute("data-puppy-inline-picker")}
-          active={active && !composerDisabled}
+          active={!composerLocked}
           busy={busy}
           hasTurns={turns.length > 0}
           machineState={machineState}
@@ -235,7 +304,25 @@ export function PrivatePuppyInferencePanel({
           {inWorkspace ? <PuppyMachineSheet active={active && !composerDisabled} triggerHost={machineHost} className="contents" /> : null}
           {loadOlder ? <button type="button" className="self-center py-2 text-sm" disabled={busy}
             onClick={() => void loadOlder(prepend)}>{olderFailed ? "Couldn’t load earlier messages. Try again" : "Load earlier messages"}</button> : null}
-          {turns.length === 0 ? <PuppyGreeting machine={machine} onPick={(prompt) => { if (!composerDisabled) void send(prompt); }} /> : null}
+          {turns.length === 0 ? (
+            pairingMode ? (
+              <div className="flex flex-1 flex-col items-center justify-center gap-4 px-4 py-8 text-center">
+                <Laptop className="size-8 text-[color:var(--app-accent)]" aria-hidden />
+                <PuppyPairingCard
+                  mode={pairingMode}
+                  checking={connection.checking}
+                  checkNote={connection.note}
+                  onCheckConnection={() => void connection.check()}
+                  trustedDevicesLink={trustedDevicesLink}
+                  trackSetupTiming={active}
+                  timingScopeKey={timingScopeKey}
+                  className="max-w-md text-sm text-muted-foreground"
+                />
+              </div>
+            ) : (
+              <PuppyGreeting machine={machine} onPick={(prompt) => { if (!composerLocked) void send(prompt); }} />
+            )
+          ) : null}
           {turns.map((turn, index) => (
             <ChatTranscriptRowErrorBoundary key={turn.id} resetKey={turn.id}>
               <PuppyChatMessage
@@ -244,10 +331,22 @@ export function PrivatePuppyInferencePanel({
                 stage={stage}
                 elapsedSeconds={elapsedSeconds}
                 machine={machine}
-                onRetry={!composerDisabled && turn.failure?.retryable && turn.id === retryableId ? () => void send(turn.text, turn.id) : undefined}
+                onRetry={!composerLocked && turn.failure?.retryable && turn.id === retryableId ? () => void send(turn.text, turn.id) : undefined}
               />
             </ChatTranscriptRowErrorBoundary>
           ))}
+          {turns.length > 0 && pairingMode ? (
+            <div className="mt-4 flex justify-center rounded-2xl border border-border/60 bg-foreground/[0.02] px-4 py-5 text-center">
+              <PuppyPairingCard
+                mode={pairingMode}
+                checking={connection.checking}
+                checkNote={connection.note}
+                onCheckConnection={() => void connection.check()}
+                trustedDevicesLink={trustedDevicesLink}
+                className="max-w-md text-sm text-muted-foreground"
+              />
+            </div>
+          ) : null}
           {pendingForDevice.length > 0 ? (
             <p className="mt-4 text-xs text-muted-foreground" data-testid="puppy-revocation-pending">
               Removing this computer&apos;s access. It takes effect the next time your agent checks in.
@@ -265,7 +364,7 @@ export function PrivatePuppyInferencePanel({
         </AgentDockExtrasPortal>
       ) : null}
       <AgentDockPortal enabled={sharedDock} active={active} visible>
-        <PuppyComposer embedded={sharedDock} active={active} disabled={composerDisabled || !active} busy={busy} stopping={stage === "stopping"} onSend={(message) => void send(message)} onStop={stop} />
+        <PuppyComposer embedded={sharedDock} active={active} disabled={composerLocked} busy={busy} stopping={stage === "stopping"} onSend={(message) => void send(message)} onStop={stopTurn} />
       </AgentDockPortal>
     </div>
   );

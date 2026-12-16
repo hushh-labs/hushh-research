@@ -120,6 +120,34 @@ def verify(tag: str, *, public: str = "", image: str = "", candidate: str = "") 
     return url
 
 
+def verify_live(*, image: str = "") -> str:
+    """Prove the live public sandbox gateway points strictly to the live API and pool."""
+    edge = describe("services", EDGE)["status"]
+    hub = describe("services", API)["status"]["url"]
+    edge_url = edge["url"]
+    traffic = edge["traffic"]
+    serving = [r for r in traffic if r.get("percent", 0)]
+    require(
+        len(serving) == 1 and serving[0]["percent"] == 100, "ambiguous public traffic"
+    )
+    live = serving[0]["revisionName"]
+    current = container(live)
+    require(
+        setting(current, "HUSSH_HUB_URL") == hub, "public Edge must use the live API"
+    )
+    require(
+        setting(current, "HUSSH_SANDBOX_POOL") == "hussh-one-warm-pool",
+        "unexpected public pool",
+    )
+    require(
+        setting(current, "HUSSH_SANDBOX_EDGE_PUBLIC_URL") == edge_url,
+        "public Edge URL mismatch",
+    )
+    if image:
+        require(current["image"] == image, "public Edge image mismatch")
+    return str(live)
+
+
 def verify_stage(
     document: dict[str, Any], baseline: str, candidate: str, deployed: bool
 ) -> None:
@@ -146,12 +174,24 @@ def verify_stage(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tag", required=True)
+    parser.add_argument("--live", action="store_true")
+    parser.add_argument("--tag", default="")
     parser.add_argument("--public", default="")
     parser.add_argument("--image", default="")
     parser.add_argument("--candidate", default="")
     args = parser.parse_args()
-    require(
-        not (args.image or args.candidate) or args.public, "missing public baseline"
-    )
-    print(verify(**vars(args)))
+    if args.live:
+        print(verify_live(image=args.image))
+    else:
+        require(args.tag, "missing --tag")
+        require(
+            not (args.image or args.candidate) or args.public, "missing public baseline"
+        )
+        print(
+            verify(
+                args.tag,
+                public=args.public,
+                image=args.image,
+                candidate=args.candidate,
+            )
+        )

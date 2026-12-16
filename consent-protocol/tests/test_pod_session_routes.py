@@ -149,6 +149,9 @@ async def pod(tmp_path, monkeypatch, hub_key):
     monkeypatch.setenv("HUSSH_POD_MODE", "1")
     monkeypatch.setenv("HUSSH_POD_TURN_ENABLED", "true")
     monkeypatch.setattr(pod_agui_context, "_projection", None)
+    from api.routes.one.pod_chat_tasks import router as tasks_router
+
+    app.include_router(tasks_router)
     app.include_router(chat_router)
     app.add_middleware(ChatKeyMiddleware)
     for error in CHAT_KEY_ERRORS:
@@ -893,3 +896,175 @@ async def test_private_chat_recovers_with_owner_key_and_refuses_device_or_other_
         == 404
     )
     assert client.get(path, headers=headers).status_code == 200
+
+
+async def test_direct_chat_task_admission_and_recovery(pod, monkeypatch):
+    from uuid import uuid4
+
+    from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+    from hushh_mcp.one_adk.pod_agui_context import PodChatContext
+    from hushh_mcp.services.chat_key import RequestChatKey, bind_request_chat_key
+    from tests.test_pod_chat_tasks import fixture_model
+
+    monkeypatch.setenv("ONE_CHAT_TASKS_ENABLED", "1")
+    model = fixture_model(monkeypatch, [])
+    client = pod["client"]
+    app = _admit(client, Subject("tdv_tasks_app", "web"))
+    device = _admit(client, Subject("tdv_tasks_device", "macos"))
+    restricted = Subject("tdv_tasks_restricted", "web")
+    limited = _admit(client, restricted, restricted.binding(scopes=["pod.act"]))
+    reader = Subject("tdv_tasks_reader", "web")
+    read_only = _admit(client, reader, reader.binding(scopes=["pkm.read"]))
+    headers = {**_auth(app), "X-Hussh-Chat-Key": "hck1." + (b"c" * 32).hex()}
+    with bind_request_chat_key(RequestChatKey(b"c" * 32)):
+        owner = PodChatContext(headers["Authorization"])
+        await owner.sessions.create_session(
+            app_name=ONE_APP_NAME, user_id=USER, session_id="parent"
+        )
+
+    path = "/api/one/pod/chat-tasks"
+    key = dict(conversation_id="parent", task_id=str(uuid4()))
+    proposal = dict(**key, operation="propose", request="Make a plan")
+    for refused in (
+        _auth(app),
+        {**headers, **_auth(limited)},
+        {**headers, **_auth(read_only)},
+        {**headers, **_auth(device)},
+        {**headers, "X-Hussh-Chat-Key": "hck1." + (b"x" * 32).hex()},
+    ):
+        response = client.post(path, headers=refused, json=proposal)
+        assert response.status_code == 403, response.text
+        assert "Make a plan" not in response.text
+    proposed = client.post(path, headers=headers, json=proposal)
+    assert proposed.status_code == 200, proposed.text
+    assert not model._advertised
+    confirmed = client.post(
+        path,
+        headers=headers,
+        json=dict(**key, operation="confirm", revision=1, runtimeCredential="offline-fixture"),
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    assert "offline-fixture" not in confirmed.text
+    task = confirmed.json()["tasks"][0]
+    assert task["state"] == "completed"
+    for chat in ("parent", task["child_conversation_id"]):
+        history = client.get("/api/one/pod/agent-chat/history/" + chat, headers=headers)
+        assert history.status_code == 200
+        assert "Chat task finished." in history.text
+        assert "offline-fixture" not in history.text
+
+    from unittest.mock import AsyncMock
+
+    # Read the same owner's request through the actual Edge route and Pod ASGI
+    # middleware. Substitute only local HTTP transport and the pre-leased address.
+    import httpx
+
+    from hushh_mcp.services.agent_sandbox.edge_gateway_app import (
+        ActiveOwnerLease,
+        SandboxEdgeGatewayManager,
+        create_sandbox_edge_gateway_app,
+    )
+
+    manager = SandboxEdgeGatewayManager(
+        claim_client=AsyncMock(),
+        master_seed=b"m" * 32,
+        deploy_env="dev",
+        allowed_app_origins="https://dev.one.hussh.ai",
+    )
+    manager._leases[OWNER] = ActiveOwnerLease(
+        hushh_id=OWNER,
+        lease_id="lease-fixture",
+        claim_name="claim-fixture",
+        sandbox_name="sandbox-fixture",
+        pod_ip="127.0.0.1",
+        port=8000,
+        pod_key_id=POD_KEY_ID,
+        pod_public_key=POD_PUBLIC_KEY,
+        last_activity_s=manager._clock_s(),
+    )
+
+    async def local_send(_client, request, **kwargs):
+        assert request.url.path == path
+        return await httpx.ASGITransport(app=client.app).handle_async_request(request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", local_send)
+    with TestClient(create_sandbox_edge_gateway_app(manager, enable_reaper=False)) as edge:
+        response = edge.post(
+            f"/u/{OWNER}{path}",
+            headers=headers,
+            json={"operation": "status", "conversation_id": "parent"},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["tasks"] == [task]
+        assert "offline-fixture" not in response.text
+
+
+async def test_rename_and_single_use_undo_bind_current_owner_chat_and_title(pod, monkeypatch):
+    from hushh_mcp.one_adk import pod_agui_context
+    from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME
+    from hushh_mcp.one_adk.pod_chat_tools import (
+        PodChatSessionAccess,
+        pod_chat_session_scope,
+        rename_chat,
+    )
+    from hushh_mcp.services.chat_key import RequestChatKey, bind_request_chat_key
+    from tests.test_pod_chat_inspection import _context, _message
+
+    client = pod["client"]
+    app = _admit(client, Subject("tdv_title_app", "web"))
+    auth = _auth(app)
+    headers = {**auth, "X-Hussh-Chat-Key": "hck1." + (b"t" * 32).hex()}
+    endpoint = "/api/one/pod/agent-chat/conversations/"
+    with bind_request_chat_key(RequestChatKey(b"t" * 32)):
+        owner = pod_agui_context.PodChatContext(auth["Authorization"])
+        for chat in ("main", "secondary", "other"):
+            if chat == "main":
+                owner.sessions.request_main_chat(user_id=USER, session_id=chat)
+            session = await owner.sessions.create_session(
+                app_name=ONE_APP_NAME,
+                user_id=USER,
+                session_id=chat,
+                state={"hussh:thread_summary_title": "Generated title"},
+            )
+            await owner.sessions.append_event(session, _message("first", "user", "Planning"))
+        ctx = _context()
+        ctx.user_id = USER
+        ctx.state["hussh:user_id"] = USER
+        with pod_chat_session_scope(
+            PodChatSessionAccess(USER, owner.sessions, owner.require_access)
+        ):
+            result = await rename_chat("secondary", "Plans", ctx)
+        assert result["status"] == "ok" and result["undoable"]
+        receipt = result["directive"]["payload"]
+        assert receipt["previousTitle"] == "Generated title"
+        revision = receipt["titleRevision"]
+    monkeypatch.setattr(pod_agui_context, "_projection", None)
+    listed = client.get(endpoint + USER, headers=headers).json()["conversations"]
+    renamed = next(row for row in listed if row["id"] == "secondary")
+    assert renamed["title"] == "Plans" and renamed["title_revision"] == revision
+
+    def change(chat="secondary", **kwargs):
+        return client.patch(endpoint + chat, headers=headers, json=kwargs)
+
+    undo = {"undo_title_revision": revision}
+    assert change("other", **undo).status_code == 409
+    assert change("main", **undo).status_code == 409
+    assert change("main", title="Home").status_code == 409
+    assert change(**undo, title="Override").status_code == 422
+    assert change(**undo, category=None).status_code == 422
+    assert client.patch(endpoint + "secondary", headers=auth, json=undo).status_code == 403
+    assert change(category="other").status_code == 200
+    restored = change(**undo).json()
+    assert restored["title"] == "Generated title" and restored["title_revision"] is None
+    assert not restored["undoable"]
+    assert change(**undo).status_code == 409
+
+    first = change(title="Version one").json()
+    assert first["undoable"] and first["title_revision"]
+    assert change(title="Version two").status_code == 200
+    latest = change(title="Version one").json()
+    assert first["title_revision"] != latest["title_revision"]
+    assert change(undo_title_revision=first["title_revision"]).status_code == 409
+    assert change(undo_title_revision=latest["title_revision"]).json()["title"] == "Version two"
+    sealed = json.dumps(await pod["log"].replay())
+    assert "Version two" not in sealed and revision not in sealed

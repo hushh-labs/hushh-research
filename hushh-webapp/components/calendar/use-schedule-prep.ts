@@ -45,7 +45,7 @@ export function usePrepSourcesState({ enabled, date, zone, candidates, getIdToke
         const firebaseIdToken = await token.current();
         if (!isCurrent()) return;
         const first = held.current[0]!;
-        const range = await readScheduleRange({ firebaseIdToken, startDate: shiftDate(date, -HISTORY_DAYS), endDate: date, timeZone: zone, accountId: first.account_id, accountEmail: first.account_email, signal: controller.signal, isEffectCurrent: isCurrent });
+        const range = await readScheduleRange({ firebaseIdToken, startDate: shiftDate(date, -HISTORY_DAYS), endDate: date, timeZone: zone, accounts: [{ account_id: first.account_id || "default", google_email: first.account_email ?? null, connected: true }], signal: controller.signal, isEffectCurrent: isCurrent });
         const past = range.accounts.flatMap(account => account.events);
         const sources = held.current.flatMap(meeting => {
           const start = eventInterval(meeting)!.start, series = seriesKey(meeting);

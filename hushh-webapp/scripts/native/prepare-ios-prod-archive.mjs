@@ -84,6 +84,14 @@ function ensureProdEnv() {
       ),
     ),
   };
+  const runtimeValues = buildIosProdRuntimeEnv(prodValues, process.env.BACKEND_TARGET);
+  applyEnvValues(runtimeValues);
+  writeNativeRuntimeEnv(runtimeValues);
+  console.log(`==> Production native backend host: ${hostname(runtimeValues.NEXT_PUBLIC_BACKEND_URL)}`);
+  return runtimeValues.NEXT_PUBLIC_BACKEND_URL;
+}
+
+export function buildIosProdRuntimeEnv(prodValues, backendTarget) {
   const backendUrl = String(prodValues.NEXT_PUBLIC_BACKEND_URL || "").trim().replace(/\/$/, "");
 
   if (!backendUrl || isLocalBackend(backendUrl) || isUatBackend(backendUrl)) {
@@ -97,10 +105,15 @@ function ensureProdEnv() {
     throw new Error("Production iOS archive prep requires NEXT_PUBLIC_APP_ENV=production.");
   }
 
-  const runtimeValues = {
+  return {
     NEXT_DIST_DIR: ".next-native-prod",
     APP_RUNTIME_PROFILE: prodValues.APP_RUNTIME_PROFILE || "prod",
     NEXT_PUBLIC_APP_ENV: "production",
+    // Always overwrite a prior UAT/dark overlay on a public archive.
+    NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED:
+      backendTarget === "stage_dark" &&
+      backendUrl === "https://stage.api.hussh.ai" &&
+      prodValues.NEXT_PUBLIC_APP_URL === "https://stage.one.hussh.ai" ? "1" : "0",
     NEXT_PUBLIC_BACKEND_URL: backendUrl,
     NEXT_PUBLIC_APP_URL: prodValues.NEXT_PUBLIC_APP_URL || "https://one.hussh.ai",
     NEXT_PUBLIC_PASSKEY_RP_ID: prodValues.NEXT_PUBLIC_PASSKEY_RP_ID || "one.hushh.ai",
@@ -130,11 +143,6 @@ function ensureProdEnv() {
     NEXT_PUBLIC_OBSERVABILITY_DEBUG: prodValues.NEXT_PUBLIC_OBSERVABILITY_DEBUG,
     NEXT_PUBLIC_OBSERVABILITY_SAMPLE_RATE: prodValues.NEXT_PUBLIC_OBSERVABILITY_SAMPLE_RATE,
   };
-  applyEnvValues(runtimeValues);
-  writeNativeRuntimeEnv(runtimeValues);
-
-  console.log(`==> Production native backend host: ${hostname(backendUrl)}`);
-  return backendUrl;
 }
 
 function main() {
@@ -154,4 +162,6 @@ function main() {
   console.log("==> iOS project is ready for a production Xcode Archive");
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

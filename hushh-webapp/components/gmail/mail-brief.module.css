@@ -250,7 +250,8 @@
   display: flex;
   flex-direction: column;
   gap: 28px;
-  padding-block: 12px 8px;
+  /* No top padding: the first row starts where Location's first card does, directly under the tab strip. */
+  padding-block: 0 8px;
   /* The app sizes every heading from these tokens (with !important); the brief sets its own scale here. */
   --foundation-title2-size: var(--type-section-label-size);
   --foundation-title2-line: var(--type-section-label-line);

@@ -73,6 +73,22 @@ const goalDomain = (items: Goal[] = [goal], tasks: TodoItem[] = [task]) => ({
 describe("Goals sharing the encrypted task domain", () => {
   beforeEach(() => { vi.clearAllMocks(); });
 
+  it("refuses a stale rename or delayed commit after its owner review is no longer current", async () => {
+    let current = true;
+    await TodoListPkmService.update({ ...persistence, taskId: task.id, update: { title: "Reviewed name" },
+      expectedRevision: 0, isCurrent: () => current });
+    const write = vi.mocked(PkmWriteCoordinator.saveMergedDomain).mock.lastCall![0];
+    const saved = await write.build({ ...coordinatorContext, currentDomainData: goalDomain() });
+    expect(readTodoListState(saved.domainData).tasks[0].title).toBe("Reviewed name");
+    for (const tasks of [[], [{ ...task, revision: 1 }], [{ ...task, status: "deleted" as const }]]) {
+      expect(() => write.build({ ...coordinatorContext, currentDomainData: goalDomain([goal], tasks) })).toThrow("This task changed");
+    }
+    expect(write.beforeEffect).toBeTypeOf("function");
+    current = false;
+    await expect(write.beforeEffect!()).rejects.toThrow("Session changed");
+    expect(write.mayPublish!()).toBe(false);
+  });
+
   it("fences reviewed task completion on each merge attempt", async () => {
     const automatic = { ...task, type: "automatic" as const };
     await TodoListPkmService.setStatus({ ...persistence, task: automatic, status: "done", expectedRevision: 0 });

@@ -195,7 +195,7 @@ describe("top shell breadcrumbs", () => {
   it("gives Wallet a single current crumb beside the shared Back control", () => {
     expect(resolveTopShellBreadcrumb("/one/wallet")).toEqual({
       backHref: "/one",
-      width: "content",
+      width: "agent",
       align: "center",
       suppressFallbackTitle: true,
       items: [{ label: "Dashboard", href: "/one" }, { label: "Wallet" }],
@@ -246,7 +246,7 @@ describe("top shell breadcrumbs", () => {
     fromSetup.set("from", "/one/setup");
     expect(resolveTopShellBreadcrumb("/one/kai", fromSetup)).toEqual({
       backHref: "/one/setup",
-      width: "content",
+      width: "agent",
       align: "center",
       suppressFallbackTitle: true,
       items: [{ label: "Finance" }],
@@ -255,7 +255,7 @@ describe("top shell breadcrumbs", () => {
     // No origin → Kai home still falls back to One home (unchanged behavior).
     expect(resolveTopShellBreadcrumb("/one/kai")).toEqual({
       backHref: "/one",
-      width: "content",
+      width: "agent",
       align: "center",
       suppressFallbackTitle: true,
       items: [{ label: "Finance" }],

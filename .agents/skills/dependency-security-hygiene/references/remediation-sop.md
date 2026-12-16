@@ -1,9 +1,54 @@
 # Dependency Security Hygiene SOP
 
+## Push-time remediation
+
+Verify `git config --get core.hooksPath` reports `.githooks` after repository
+setup. Existing clones need the reviewed hook on their current branch and a
+fresh `origin/dev`. An ordinary push to the canonical origin starts a
+background check after the
+local validation gates pass. It uses the developer's authenticated GitHub CLI,
+requires Python 3.11+ and leaves the original worktree and its index alone.
+The reviewed hook and scripts must match `origin/dev`. A file lock coalesces
+overlapping pushes. The hook prints a start message or the reason it skipped
+an eligible push. Check the receipt timestamp before relying on a result.
+No hosted polling workflow is installed.
+
+1. Check the current Dev SHA, all open alert pages and package-specific PR
+   claims. Read each affected manifest once per check. Compare every resolved
+   version against the advisory range, including nested npm packages.
+2. Resolve compatible web npm and protocol uv fixes separately. Only an isolated
+   companion checkout can receive changes. Disable install scripts and builds,
+   check the lock and exports and reject unrelated changes. A version number
+   alone cannot establish compatibility.
+3. Sign off the focused change, claim a new remote branch only if absent,
+   verify the PR identity and request protected auto-merge on the exact head.
+   Verify actual queue admission and the landed tree separately. No Admin
+   bypass. Pushes of companion branches do not start another worker.
+4. Read the latest local status with
+   `cat "$(git rev-parse --git-common-dir)/security/latest.json"`.
+   For a fresh read-only report, run
+   `python3 .agents/skills/dependency-security-hygiene/scripts/push_security.py`.
+   Missing evidence, unsatisfied constraints, unsupported ecosystems, major
+   upgrades and failed checks need review. Reconcile an existing branch or PR
+   before retrying. Track breaking changes on Project 79. Follow the existing
+   protected promotion process for UAT and Main. Never infer alert closure from
+   a Dev branch change.
+
+## Preflight findings
+
+Check the [CI fail-fast contract](../../../../docs/operations/releases/ci.md)
+before requesting a rerun. For an added advisory, inspect the affected manifest
+and review the exact pin against its parent constraints. Check existing Dev
+companions and the push receipt. An advisory newly introduced on a feature
+branch needs correction on that branch even if Dev is clean. Route a major
+upgrade for review. Refresh generated notices when dependency versions change.
+Retry a missing or malformed API response after checking service availability.
+Do not waive the gate or suppress a finding to unblock an unrelated build.
+
 ## 1. Trigger and Deduplication Contract
 
 1. Every coding agent running `./bin/hushh agents pre-pr` executes `check_dependency_advisories.py` against the target branch (`dev`, `uat`, or `main`).
-2. The check is sub-second and non-blocking to feature PR validation:
+2. Advisory findings do not block unrelated feature PRs.
    - If `status == "clean"` or `status == "unavailable"`, proceed immediately with the active feature PR.
    - If an advisory is listed in `claimed_by_open_pr` or `already_patched_on_target`, do not open a second PR.
 

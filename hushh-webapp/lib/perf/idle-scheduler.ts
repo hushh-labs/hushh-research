@@ -87,6 +87,9 @@ function wake(): void {
     const at = Date.now();
     for (const task of due) {
       if (tasks.get(task.id) !== task) continue; // unregistered while we waited
+      // A synchronous handler (such as visibilitychange on useCoarseClock)
+      // may already have caught this task up and pushed nextAt forward.
+      if (task.nextAt > at + 50) continue;
       runTask(task, at);
     }
     schedule();

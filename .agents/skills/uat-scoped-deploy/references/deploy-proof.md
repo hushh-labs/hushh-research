@@ -48,6 +48,27 @@ gh workflow run deploy-uat.yml --ref main -f scope=auto \
   -f ci_run_attempt=<attempt> -f ci_base_sha=<serving-uat-sha>
 ```
 
+### Match Drive maintenance to the deployment
+
+A successful inspection verifies the pinned candidate and CI. Before the deploy
+command, check the current hosted document configuration, serving drain mode,
+standalone worker inventory and scheduler state in the verified UAT region.
+Treat a failed inventory read as unknown. Keep operator-paused jobs paused.
+
+- The default `preserve_paused_drive_worker=true` refuses configured hosted
+  copies. When normal maintenance is active and no pause needs preserving,
+  verify the runtime scheduler grant and explicitly pass
+  `-f preserve_paused_drive_worker=false`.
+- For a backend change with normal maintenance, isolated UAT or
+  `verify_candidate_before_promotion=true` requires a serving
+  `consent-protocol-drive-worker` revision and processor compatibility.
+  An enabled API drain flag cannot supply that proof. If this recovery is
+  required and the worker is retired, stop before dispatch and reconcile
+  the recovery path.
+- Ordinary protected UAT defaults to post-promotion checks. When both
+  standalone workers are retired, record skipped worker and text recovery
+  steps. A healthy receipt alone cannot verify backlog recovery.
+
 The locked release rechecks the exact candidate, current full-CI attempt, both
 observed serving revisions, schema compatibility and qualified rollback. Different
 frontend/backend serving SHAs are supported. Legacy `uat-isolated` recovery retains

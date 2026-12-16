@@ -371,6 +371,36 @@ If a feature cannot provide that declaration, it is not agent-only compliant.
   spending limit. Expect differentiated tasks with known facts, one question
   for a material unknown, and no sensitive financial details saved by default.
 
+### Chat tasks in a Private Pod
+
+- On a separate typed owner turn, `propose_chat_task` can offer a task for
+  review. Discovery and inspection remain read-only. The owner can also
+  propose directly through `POST /api/one/pod/chat-tasks`. The app session
+  needs `pkm.read`, `pod.act` and the chat key. Only confirmation of the current revision
+  starts the isolated `one_chat_task` ADK task. A new destination is created at
+  confirmation. Steering invalidates the previous attempt and requires review
+  again. A cancellation fences late answers but cannot recall a model request.
+- The child sees the confirmed request, scope and up to six visible excerpts
+  from the target, each limited to 500 characters. Shared turns are excluded.
+  Its only tool is `finish_task`. The runtime checks returned message IDs
+  against the excerpts. A finished answer establishes generation, not factual
+  accuracy. No child can delegate, inherit connector access or execute a write.
+- `read_chat` returns an answer. `save_note` and `create_task` require a
+  second review of the exact note or title and an app session with `pod.act`.
+  Only the bound chat-task approval can consume the proposal. Verify the saved
+  note in the Pod log or read back the created task from One's Pod task
+  store. The task has normal priority and no due date. This does not sync the
+  PKM Tasks workspace. No external actions are supported.
+- The owner-key sealed journal records both chats, request, expiry, revision,
+  attempt and outcome. After worker loss, check status and reconcile without
+  repeating a write. An unverified write remains unknown. Only the history
+  endpoint renders the non-model receipts. Task details stay in Chat tasks.
+- The Pod defaults on in `dev`, `development` and `local` deployments.
+  Elsewhere enable explicitly with `ONE_CHAT_TASKS_ENABLED=1` and the web
+  switch `NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED=1`. Set the Pod switch to `0`
+  to refuse new proposals, runs and actions while preserving status,
+  cancellation and reconciliation.
+
 ### Declared: Saved goals and tasks in Chat
 
 - In Dev, UAT and production, only an explicit request to create a private

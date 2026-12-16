@@ -715,7 +715,7 @@ def propose_location_action(
     terms_check: LocationTerms | None = None,
     complete_turn: bool = False,
 ) -> dict[str, Any]:
-    """Prepare a review in the current conversation for a Location action.
+    """Prepare an inline Location review only when LOCATION IN CHAT is active.
 
     Actions are share_options, share_private, share_public, share_live, ask, view, list_shares, list_requests,
     stop, set_duration, extend, ask_extension, approve, decline, setup_location,

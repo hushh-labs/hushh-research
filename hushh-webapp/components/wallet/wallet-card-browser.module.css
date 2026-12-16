@@ -46,7 +46,7 @@
 
 
 /* The content panel follows Mail; payment-card faces retain their real proportions. */
-.browser { max-width:820px; margin-top:16px; padding:20px; border:1px solid var(--app-card-border-standard); border-radius:var(--app-card-radius-feature); background:var(--app-card-surface-default-solid); box-shadow:var(--app-card-shadow-feature); }
+.browser { max-width:none; margin-top:16px; padding:20px; border:1px solid var(--app-card-border-standard); border-radius:var(--app-card-radius-feature); background:var(--app-card-surface-default-solid); box-shadow:var(--app-card-shadow-feature); }
 .selectedFace { width:100%; max-width:min(420px, calc((100dvh - 260px) * 1.586)); margin-inline:auto; }
 .overviewSummary { align-items:flex-start; text-align:left; }
 .overviewSummary strong { font-size:40px; font-weight:600; line-height:1.1; }

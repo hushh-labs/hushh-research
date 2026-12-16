@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import secrets
 import time
 from collections.abc import Awaitable, Callable
@@ -132,6 +133,11 @@ class InMemoryPodTasksStore:
         return owner_map.pop(task_id, None) is not None
 
 
+def reviewed_task_id(proposal_id: str) -> str:
+    """Allocate the effect identity before dispatch for read-only reconciliation."""
+    return "task_" + hashlib.sha256(proposal_id.encode()).hexdigest()[:20]
+
+
 class PodCommitLogTasksStore:
     """PodTasksPort persisted to the pod's encrypted hash-chained commit log."""
 
@@ -215,12 +221,19 @@ class PodCommitLogTasksStore:
         due_at: str = "",
         notes: str = "",
         priority: TaskPriority = "normal",
+        reviewed_proposal_id: str | None = None,
     ) -> dict[str, Any]:
         async with self._lock:
             await self._admit()
             await self._sync_locked()
             now_ms = int(time.time() * 1000)
-            task_id = f"task_{secrets.token_hex(10)}"
+            task_id = (
+                reviewed_task_id(reviewed_proposal_id)
+                if reviewed_proposal_id
+                else f"task_{secrets.token_hex(10)}"
+            )
+            if task_id in self._tasks.get(owner_id, {}):
+                raise ValueError("Task already exists")
             record: dict[str, Any] = {
                 "task_id": task_id,
                 "title": title,

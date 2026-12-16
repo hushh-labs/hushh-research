@@ -130,10 +130,9 @@ describe("the tapped share cannot post past its own warning", () => {
     // people arrives with a ten-minute-old "now", and the comparison below
     // decides whether a live share is about to be cut short.
     expect(HUB_SOURCE).toContain("shareReplacementsLosingTime");
-    const effect = HUB_SOURCE.slice(
-      HUB_SOURCE.indexOf('if (step !== "details") return;'),
-    ).slice(0, 260);
-    expect(effect).toContain("setNowMs(Date.now());");
+    expect(HUB_SOURCE).toContain(
+      'useCoarseClock(30_000, { enabled: step === "details" })',
+    );
   });
 
   it("closes the dialog when there is no longer anything to confirm", () => {
