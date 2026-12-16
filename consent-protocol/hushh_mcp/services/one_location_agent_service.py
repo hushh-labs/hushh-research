@@ -13633,20 +13633,24 @@ class OneLocationAgentService:
                 )
                 for row in membership_rows or []:
                     muid = str(row.get("user_id") or "").strip()
-                    cname = circle_name_by_id.get(str(row.get("circle_id") or "").strip())
-                    if muid and cname:
+                    matched_cname = circle_name_by_id.get(
+                        str(row.get("circle_id") or "").strip()
+                    )
+                    if muid and matched_cname:
                         names = member_circles.setdefault(muid, [])
-                        if cname not in names:
-                            names.append(cname)
+                        if matched_cname not in names:
+                            names.append(matched_cname)
             except Exception:  # noqa: BLE001 - fallback for unit stubs without raw SQL table
-                for cid, cname in circle_name_by_id.items():
+                for fallback_cid, fallback_cname in circle_name_by_id.items():
                     try:
                         if hasattr(circle_svc, "list_circle_members"):
                             members = circle_svc.list_circle_members(
-                                user_id=owner_user_id, circle_id=cid
+                                user_id=owner_user_id, circle_id=fallback_cid
                             )
                         elif hasattr(circle_svc, "get_circle"):
-                            detail = circle_svc.get_circle(user_id=owner_user_id, circle_id=cid)
+                            detail = circle_svc.get_circle(
+                                user_id=owner_user_id, circle_id=fallback_cid
+                            )
                             members = (detail or {}).get("members") or []
                         else:
                             members = []
@@ -13654,8 +13658,8 @@ class OneLocationAgentService:
                             muid = str(m.get("userId") or m.get("user_id") or "").strip()
                             if muid and muid != owner_user_id:
                                 names = member_circles.setdefault(muid, [])
-                                if cname not in names:
-                                    names.append(cname)
+                                if fallback_cname not in names:
+                                    names.append(fallback_cname)
                     except Exception:  # noqa: BLE001
                         pass
         people: list[dict[str, Any]] = []
