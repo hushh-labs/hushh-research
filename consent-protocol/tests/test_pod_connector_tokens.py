@@ -600,3 +600,67 @@ async def test_competing_clear_invalidates_projected_rotation(log, monkeypatch):
     )
     assert store.held_connector_ids() == ()
     assert await store.read_connector_credentials(log, hushh_id=OWNER) == ({}, {"gmail": 1})
+
+
+async def test_rotated_oauth_client_projects_needs_reauth_across_inventory_and_advances_log(
+    log, monkeypatch
+):
+    primary = await _connect(log, mail_account={"mode": "add"})
+    secondary = await _connect(
+        log,
+        issued=2,
+        credential_id="22222222-3333-4444-8555-666666666666",
+        subject="33333333",
+        mail_account={"mode": "add"},
+    )
+    assert store.effective_credential_status(primary) == store.STATUS_CONNECTED
+
+    # Negative control: an unset env var must not degrade read-time status.
+    monkeypatch.delenv("GOOGLE_IOS_CONNECTOR_CLIENT_ID", raising=False)
+    assert store.effective_credential_status(primary) == store.STATUS_CONNECTED
+
+    # Active OAuth client rotation (e.g. v1 -> v2 project cutover) projects needs_reauth immediately.
+    rotated_client = "987654321098-zyxwvutsrqponmlk.apps.googleusercontent.com"
+    monkeypatch.setenv("GOOGLE_IOS_CONNECTOR_CLIENT_ID", rotated_client)
+    assert store.effective_credential_status(primary) == store.STATUS_NEEDS_REAUTH
+    assert store.effective_credential_status(secondary) == store.STATUS_NEEDS_REAUTH
+    assert store.connector_states()["gmail"] == store.STATUS_NEEDS_REAUTH
+
+    from unittest.mock import AsyncMock
+
+    from api.routes.one import pod_connectors, pod_mail_accounts
+
+    monkeypatch.setattr(pod_connectors, "_admit", AsyncMock())
+    monkeypatch.setattr(pod_mail_accounts, "admit_owner_local", AsyncMock())
+    status_body = await pod_connectors.run_connector_get("gmail", consent_token="tok", log=log)
+    assert status_body["status"] == store.STATUS_NEEDS_REAUTH
+    assert status_body["capabilities"] == {"read": False, "manage": False}
+
+    inventory = await pod_mail_accounts.account_inventory(
+        consent_token="tok", connector_id="gmail", log=log
+    )
+    assert [row["status"] for row in inventory["accounts"]] == [
+        store.STATUS_NEEDS_REAUTH,
+        store.STATUS_NEEDS_REAUTH,
+    ]
+    assert all(
+        row["capabilities"] == {"read": False, "manage": False} for row in inventory["accounts"]
+    )
+
+    fake = _Google(_ok("must-not-call-google"))
+    source = _source(log, fake)
+    with pytest.raises(ConnectorTokenError) as exc_info:
+        await source.access_token("gmail")
+    assert exc_info.value.code == NEEDS_REAUTH
+    assert fake.forms == []
+    # Non-destructive: sealed refresh token survives transient env rollback, while effective status is needs_reauth.
+    assert store.active_connector_credential("gmail").refresh_token == REFRESH
+    assert (
+        store.effective_credential_status(store.active_connector_credential("gmail"))
+        == store.STATUS_NEEDS_REAUTH
+    )
+    monkeypatch.setenv("GOOGLE_IOS_CONNECTOR_CLIENT_ID", CLIENT)
+    assert (
+        store.effective_credential_status(store.active_connector_credential("gmail"))
+        == store.STATUS_CONNECTED
+    )
