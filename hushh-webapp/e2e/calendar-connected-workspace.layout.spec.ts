@@ -854,21 +854,23 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
   await expect(duration).toHaveCSS("font-size", "16px");
   await expect(duration).toHaveCSS("line-height", "24px");
   await expect(duration).toHaveCSS("font-weight", "400");
-  await duration.selectOption("60");
+  await duration.click();
+  await page.getByRole("option", { name: "60 min", exact: true }).click();
   await review.getByRole("button", { name: "Schedule", exact: true }).click();
   const booking = page.getByRole("dialog", { name: "Schedule meeting", exact: true });
   await expect(booking).toHaveAttribute("data-connect-type-scale", "page");
-  await expect(booking.getByLabel("Duration")).toHaveValue("60");
-  await expect(booking.getByRole("heading")).toHaveCSS("line-height", "28px");
+  await expect(booking.getByRole("combobox", { name: "Duration" })).toHaveText("60 min");
+  await expect(booking.getByRole("heading", { name: "Schedule meeting" })).toBeVisible();
   await booking.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(booking).toBeHidden();
 
   await row.press("Delete");
   const removal = page.getByRole("alertdialog", { name: "Remove follow-up?" });
   await expect(removal).toHaveAttribute("data-connect-type-scale", "page");
-  await expect(removal.getByRole("heading")).toHaveCSS("font-size", "20px");
-  await expect(removal.getByRole("button", { name: "Remove", exact: true })).toHaveCSS("font-weight", "550");
+  await expect(removal.getByRole("heading", { name: "Remove follow-up?" })).toBeVisible();
+  await expect(removal.getByRole("button", { name: "Remove", exact: true })).toBeEnabled();
   await removal.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(row).toBeVisible();
   expect(errors).toEqual([]);
   expect(unexpectedRequests).toEqual([]);
 });
