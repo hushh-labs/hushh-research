@@ -246,12 +246,37 @@ describe("One conversation session entry welcome", () => {
     view.unmount();
   });
 
+  it("retires parked Calendar data across vault changes even while unmounted", () => {
+    const view = renderHook((chat: string) => useOneComposerDraft(true, "owner", chat), { initialProps: "a" });
+    const select = view.result.current.setPendingSlot;
+    act(() => {
+      view.result.current.setInput("Unsent attendee");
+      select(slot);
+    });
+    view.rerender("b");
+    act(() => select(null));
+    expect(view.result.current.pendingSlot).toBeFalsy();
+    view.unmount();
+    expect(useOneConversationSession.getState().parkedDrafts[0].pendingSlot).toMatchObject({ selection: slot });
+    advanceVaultSessionEpoch();
+    expect(useOneConversationSession.getState().parkedDrafts[0].pendingSlot).toBe("expired");
+    const restored = renderHook(() => useOneComposerDraft(true, "owner", "a"));
+    expect(restored.result.current).toMatchObject({ input: "Unsent attendee", pendingSlot: "expired" });
+    act(() => restored.result.current.setPendingSlot(null));
+    expect(restored.result.current.pendingSlot).toBeNull();
+    restored.unmount();
+  });
+
   it.each(["delete", "lock", "replace", "clear"])("drops parked drafts on %s", reason => {
     const view = renderHook(({ owner, id }) => useOneComposerDraft(true, owner, id), {
       initialProps: { owner: "owner-a" as string | null, id: "a" },
     });
-    act(() => view.result.current.setInput("Private"));
+    act(() => {
+      view.result.current.setInput("Private");
+      view.result.current.setPendingSlot({ ...slot, ownerId: "owner-a" });
+    });
     view.rerender({ owner: "owner-a", id: "b" });
+    expect(view.result.current.pendingSlot).toBeFalsy();
     if (reason === "delete") {
       act(() => useOneConversationSession.getState().forgetComposerDraft("owner-a", "a"));
     } else if (reason === "clear") {
@@ -262,6 +287,7 @@ describe("One conversation session entry welcome", () => {
     }
     view.rerender({ owner: "owner-a", id: "a" });
     expect(view.result.current.input).toBe("");
+    expect(view.result.current.pendingSlot).toBeFalsy();
     view.unmount();
   });
 
@@ -292,7 +318,8 @@ describe("One conversation session entry welcome", () => {
       session.ensureComposerDraft("owner-a", String(index));
       const active = useOneConversationSession.getState().composerDraft!;
       session.updateComposerDraft("owner-a", active.context, draft => ({
-        ...draft, input: index === 13 ? "x".repeat(1_000_001) : String(index),
+        ...draft, input: index === 13 ? "x".repeat(1_000_000) : String(index),
+        pendingSlot: { selection: { ...slot, ownerId: "owner-a" }, epoch: snapshotVaultSessionEpoch() },
       }));
     }
     session.startNewComposerDraft("owner-a");
