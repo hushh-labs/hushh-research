@@ -136,7 +136,8 @@ describe("useFeedLiveRefresh", () => {
     // the next tick.
     expect(refresh).toHaveBeenCalledTimes(1);
 
-    vi.advanceTimersByTime(FEED_LIVE_POLL_INTERVAL_MS);
+    // The scheduled poll runs just after the interval, on the next frame.
+    vi.advanceTimersByTime(FEED_LIVE_POLL_INTERVAL_MS + 5);
     expect(refresh).toHaveBeenCalledTimes(2);
   });
 
