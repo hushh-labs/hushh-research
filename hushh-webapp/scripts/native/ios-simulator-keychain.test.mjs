@@ -100,10 +100,11 @@ test("both audit runners preflight new and reused apps before simulator changes"
   for (const name of ["ios-route-audit.mjs", "ios-ui-interaction-audit.mjs"]) {
     const source = script(name);
     assert.match(source, /"-sdk", "iphonesimulator",\s+"CODE_SIGNING_ALLOWED=YES",\s+"CODE_SIGN_IDENTITY=-"/);
-    const branches = source.slice(source.lastIndexOf("SKIP_BUILD"), source.lastIndexOf("ensureSimulatorBooted();"));
-    assert.match(branches, /buildApp\(\);/);
-    assert.match(branches, /verifyPrebuilt(?:NativeEnvironment|App)\(/);
-    assert.match(branches, /}\s*verifyIosSimulatorKeychain\(appPath\);\s*$/);
+    assert.match(source, /"-configuration", "Debug"/);
+    assert.match(source, /const appPath = iosAuditAppPath\(derivedDataPath, skipBuild, process.env.IOS_APP_PATH\)/);
+    assert.match(source, /if \(!skipBuild\) buildApp\(\);\s*verify(?:PrebuiltNativeEnvironment|AuditApp)\([^;]*;\s*verifyIosSimulatorKeychain\(appPath\);\s*ensureSimulatorBooted\(\);/);
+    assert.match(source, /verifyPrebuiltNativeEnvironment\(\{ appPath, env: process.env \}\)/);
+    assert.match(source, /"simctl", "install", simulatorDevice, appPath/);
   }
   const runner = script("ios-test.sh");
   assert.ok(runner.includes('if [[ "$SDK" != "iphonesimulator" ]]'));

@@ -2,9 +2,8 @@
 
 import { verifyIosSimulatorKeychain } from "./ios-simulator-keychain.mjs";
 import fs from "node:fs";
-import { applyNativeAuditBuildEnvironment } from "./native-build-environment.mjs";
 import path from "node:path";
-import { verifyPrebuiltNativeEnvironment } from "./native-build-environment.mjs";
+import { applyNativeAuditBuildEnvironment, iosAuditAppPath, verifyPrebuiltNativeEnvironment } from "./native-build-environment.mjs";
 import { execFileSync, execSync } from "node:child_process";
 import {
   defaultReviewerIdentityEnvFiles,
@@ -41,9 +40,8 @@ const derivedDataPath = path.resolve(
   repoRoot,
   process.env.IOS_DERIVED_DATA_PATH || "ios/App/build/DerivedData"
 );
-const appPath =
-  process.env.IOS_APP_PATH ||
-  path.join(derivedDataPath, "Build/Products/Debug-iphonesimulator/App.app");
+const skipBuild = process.env.IOS_ROUTE_AUDIT_SKIP_BUILD === "true";
+const appPath = iosAuditAppPath(derivedDataPath, skipBuild, process.env.IOS_APP_PATH);
 const destination =
   process.env.IOS_TEST_DESTINATION ||
   resolveSimulatorDestination(process.env.IOS_TEST_DEVICE_NAME || "iPhone 14 Plus");
@@ -257,7 +255,6 @@ function ensureNativeTestBuildEnv() {
 }
 
 function buildApp() {
-  ensureNativeTestBuildEnv();
   execSync("npm run cap:build", {
     cwd: repoRoot,
     stdio: "inherit",
@@ -277,6 +274,7 @@ function buildApp() {
     destination,
     "-derivedDataPath",
     derivedDataPath,
+    "-configuration", "Debug",
     "-sdk", "iphonesimulator",
     "CODE_SIGNING_ALLOWED=YES",
     "CODE_SIGN_IDENTITY=-",
@@ -399,13 +397,9 @@ function runAudit() {
   // route-audit completion by a developer or a downstream check.
   fs.rmSync(reportPath, { force: true });
 
-  if (process.env.IOS_ROUTE_AUDIT_SKIP_BUILD !== "true") {
-    buildApp();
-  } else {
-    ensureNativeTestBuildEnv();
-    verifyPrebuiltNativeEnvironment({ appPath, env: process.env });
-    console.log("==> verified prebuilt native backend and Firebase identity");
-  }
+  ensureNativeTestBuildEnv();
+  if (!skipBuild) buildApp();
+  verifyPrebuiltNativeEnvironment({ appPath, env: process.env });
   verifyIosSimulatorKeychain(appPath);
   ensureSimulatorBooted();
   tryRun("xcrun", ["simctl", "terminate", simulatorDevice, bundleId]);

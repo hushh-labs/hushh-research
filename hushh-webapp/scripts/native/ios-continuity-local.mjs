@@ -10,6 +10,7 @@
  * Headless by default; pass --visible only for an explicitly requested desktop UI.
  */
 
+import { verifyExplicitUatContinuity } from "./native-build-environment.mjs";
 import { verifyIosSimulatorKeychain } from "./ios-simulator-keychain.mjs";
 import { execFileSync, spawn } from "node:child_process";
 
@@ -79,6 +80,7 @@ try {
 if (BUNDLE_ID === "com.hushh.app") {
   try {
     verifyIosSimulatorKeychain(appPath);
+    verifyExplicitUatContinuity({ appPath, env: process.env });
   } catch (error) {
     fail(error.message);
     process.exit();

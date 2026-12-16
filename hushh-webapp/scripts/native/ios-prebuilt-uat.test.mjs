@@ -5,13 +5,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { UAT_IOS_ANALYTICS_APP_ID, SHARED_IOS_FIREBASE_RESOURCE } from "./ios-firebase-config.mjs";
-import { verifyPrebuiltNativeEnvironment } from "./native-build-environment.mjs";
+import { iosAuditAppPath, verifyExplicitUatContinuity, verifyPrebuiltNativeEnvironment } from "./native-build-environment.mjs";
 
 const env = {
   APP_RUNTIME_PROFILE: "uat",
   NEXT_PUBLIC_BACKEND_URL: "https://fixture.example",
   NEXT_PUBLIC_FIREBASE_PROJECT_ID: "hushh-pda-uat",
 };
+const plugins = Object.fromEntries([
+  "HushhRuntime", "HushhVault", "HushhConsent", "Kai", "HushhNotifications",
+  "PersonalKnowledgeModel", "HushhAccount", "HushhSync",
+].map(name => [name, { backendUrl: env.NEXT_PUBLIC_BACKEND_URL }]));
 const current = "synthetic-current.apps.googleusercontent.com";
 const stale = "synthetic-stale.apps.googleusercontent.com";
 const reverse = client => client.split(".").reverse().join(".");
@@ -35,9 +39,7 @@ function fixture(t, { source = current, identity = current, gid = current, callb
   if (source) writeFileSync(path.join(root, "GoogleService-Info.plist"), plist(source));
   writeFileSync(path.join(appPath, "GoogleService-Info.plist"), plist(stale));
   writeFileSync(shared, plist(identity, identityScheme));
-  writeFileSync(path.join(appPath, "capacitor.config.json"), JSON.stringify({
-    plugins: { One: { backendUrl: env.NEXT_PUBLIC_BACKEND_URL } },
-  }));
+  writeFileSync(path.join(appPath, "capacitor.config.json"), JSON.stringify({ plugins }));
   const info = `<plist version="1.0"><dict>
     <key>GIDClientID</key><string>${gid}</string>
     <key>CFBundleURLTypes</key><array>
@@ -83,3 +85,39 @@ for (const [name, overrides] of Object.entries({
     });
   });
 }
+
+test("only an explicit reuse can select an app outside Debug simulator products", () => {
+  const derived = "/fixture/Derived Data";
+  const built = path.join(derived, "Build/Products/Debug-iphonesimulator/App.app");
+  const other = "/stale/App.app";
+  assert.equal(iosAuditAppPath(derived, false, other), built);
+  assert.equal(iosAuditAppPath(derived, true, other), other);
+  assert.equal(iosAuditAppPath(derived, true), built);
+});
+
+test("rejects each missing UAT backend even if the remaining plugins agree", t => {
+  const input = fixture(t);
+  for (const name of Object.keys(plugins)) {
+    const partial = { ...plugins };
+    delete partial[name];
+    writeFileSync(path.join(input.appPath, "capacitor.config.json"), JSON.stringify({ plugins: partial }));
+    assert.throws(() => verifyPrebuiltNativeEnvironment(input), /rebuild the app/);
+  }
+});
+
+test("explicit UAT continuity checks the installed client and endpoint without opting Dev in", t => {
+  const input = fixture(t);
+  const selected = {
+    ...env, NEXT_PUBLIC_APP_URL: "https://web.example", NEXT_PUBLIC_FIREBASE_APP_ID: "fixture",
+    NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN: "fixture.example", NEXT_PUBLIC_FIREBASE_API_KEY: "fixture",
+    NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: "fixture",
+  };
+  verifyExplicitUatContinuity({ ...input, env: selected });
+  assert.throws(() => verifyExplicitUatContinuity({
+    ...input, env: { ...selected, APP_RUNTIME_PROFILE: "uat-remote", NEXT_PUBLIC_BACKEND_URL: "https://rotated.example" },
+  }), /rebuild the app/);
+  const staleInput = fixture(t, { identity: stale, gid: stale, callback: stale });
+  assert.throws(() => verifyExplicitUatContinuity({ ...staleInput, env: selected }), /rebuild the app/);
+  verifyExplicitUatContinuity({ ...staleInput, env: {} });
+  verifyExplicitUatContinuity({ ...staleInput, env: { APP_RUNTIME_PROFILE: "dev", NEXT_PUBLIC_APP_ENV: "uat" } });
+});
