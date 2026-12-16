@@ -2179,6 +2179,99 @@ async def test_proof1d_real_advisor_thesis_source_and_round2_peer_summaries_reac
 
 
 @pytest.mark.asyncio
+async def test_fetch_shared_sec_facts_public_loader_uses_real_http_pool_import(monkeypatch):
+    """Regression guard: public SEC loader imports hushh_mcp.market_data.http_pool.market_http_client cleanly."""
+    import httpx
+
+    from hushh_mcp.agents.kai.stock_committee_adk import (
+        _has_real_sec_filing_evidence,
+        fetch_shared_sec_facts,
+    )
+    from hushh_mcp.operons.kai import fetchers as fetchers_mod
+
+    class _FakeResp:
+        def __init__(self, payload: dict[str, Any]) -> None:
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return self._payload
+
+    requested_urls: list[str] = []
+
+    class _FakeAsyncClient:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        async def __aenter__(self) -> _FakeAsyncClient:
+            return self
+
+        async def __aexit__(self, *_exc: Any) -> None:
+            return None
+
+        async def get(self, url: str, **_kwargs: Any) -> _FakeResp:
+            requested_urls.append(url)
+            if url.endswith("company_tickers.json"):
+                return _FakeResp({"0": {"cik_str": 1045810, "ticker": "NVDA"}})
+            if "/submissions/CIK0001045810.json" in url:
+                return _FakeResp(
+                    {
+                        "cik": "0001045810",
+                        "filings": {
+                            "recent": {
+                                "form": ["10-K"],
+                                "filingDate": ["2026-02-25"],
+                                "accessionNumber": ["0001045810-26-000012"],
+                            }
+                        },
+                    }
+                )
+            return _FakeResp(
+                {
+                    "entityName": "NVIDIA CORP",
+                    "facts": {
+                        "us-gaap": {
+                            "Revenues": {
+                                "units": {
+                                    "USD": [
+                                        {
+                                            "form": "10-K",
+                                            "fy": 2026,
+                                            "fp": "FY",
+                                            "start": "2025-01-27",
+                                            "end": "2026-01-25",
+                                            "filed": "2026-02-25",
+                                            "val": 215_938_000_000,
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    },
+                }
+            )
+
+    async def _passthrough_public_info(_key: str, *, fresh: int, stale: int, fetcher):
+        return await fetcher()
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(
+        fetchers_mod,
+        "get_market_runtime",
+        lambda: SimpleNamespace(public_information=_passthrough_public_info),
+    )
+
+    facts = await fetch_shared_sec_facts("NVDA")
+    assert facts is not None
+    assert facts["source"] == "SEC EDGAR"
+    assert facts["filing_date"] == "2026-02-25"
+    assert _has_real_sec_filing_evidence(facts) is True
+    assert len(requested_urls) == 3
+
+
+@pytest.mark.asyncio
 async def test_proof2c_inline_directive_spoofing_rejected_and_staging_hardening():
     """Proof 2c: inline MCP directive spoofing rejected by _validate_client_directive, compact commit slots, and staging TTL/SHA/cleanup hardening."""
     from datetime import datetime, timedelta, timezone
