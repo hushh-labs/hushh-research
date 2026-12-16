@@ -93,9 +93,12 @@ created. Jobs expire after 24 hours and visibly stop incomplete at 10,000 files.
 
 Release acceptance for this search change requires the focused REST/delegation,
 PostgreSQL restart/lease/expiry/owner-isolation and 1,000-file/40-page automation,
-the backend lane, plus a healthy deployed Drive worker and authenticated UAT
-replay of the named-file search and continuation after tab closure. Unit tests
-alone do not establish live OAuth, provider latency or deployed worker progress.
+the backend lane and authenticated UAT replay of the named-file search and
+continuation after tab closure. Verify the runtime that actually processes
+the search. If the legacy worker is retired and no replacement handles
+search, record that coverage as unavailable. Do not recreate the worker to
+pass acceptance. Unit tests alone cannot establish live OAuth, provider
+latency or deployed progress.
 `consent-protocol/scripts/eval_drive_search_planner.py` is the opt-in synthetic
 One delegation → Documents planner check; it performs no Drive I/O and must
 complete all repetitions without a find-to-read misclassification.
@@ -365,19 +368,19 @@ the production policy. Verify the production Google client registration and
 the existing production prerequisite gate before activation; this additive
 source change does not authorize enabling a disabled production connector.
 
-## Required UAT Drive work-drain configuration
+## UAT Drive acceptance after worker retirement
 
-The source route is intentionally default-off. After the governed backend candidate containing
-migration 235 is deployed, the UAT operator must configure these non-secret runtime values on
-that exact revision:
+Follow the [worker lifecycle and evidence requirements](../../../deploy/drive/README-production.md#standalone-worker-retirement).
+A successful service inventory must establish whether the legacy and V1
+workers still exist. Missing permissions or a failed lookup leaves that
+question open. If both services are absent, skip their deployment, scheduler
+and retention checks. Keep retired services absent. A partial inventory
+requires reconciliation before a release that needs either worker.
 
-```text
-ENVIRONMENT=uat
-DRIVE_WORK_DRAIN_ENABLED=true
-DRIVE_WORK_DRAIN_SCHEDULER_PROJECT_ID=hushh-pda-uat
-DRIVE_WORK_DRAIN_SCHEDULER_SERVICE_ACCOUNT_EMAIL=drive-work-drain-sched@hushh-pda-uat.iam.gserviceaccount.com
-DRIVE_WORK_DRAIN_SCHEDULER_AUDIENCE=https://<exact-backend-origin>
-```
+For a retained paused lane, use the [paused release contract](../../../deploy/drive/README-production.md#uat-background-processing-pause).
+Test historical document access with the approved reviewer account and
+confirm that unrelated accounts cannot read those documents. Keep this
+evidence separate from fresh background processing and payout receipts.
 
 Drive connection, selected-file setup, and owner-authorized Gmail/Drive Chat reads
 no longer require rollout flags or reviewer-cohort membership. A configured OAuth
@@ -406,20 +409,16 @@ and `drive_permission_rest.timing` records each permission operation with fixed
 operation, outcome and provider-reason class labels (`reason=other` counts an
 unrecognized Google reason by class only). Neither log includes provider URLs,
 file IDs, recipient identities, provider messages, or request content.
-The Scheduler identity must be the exact same-project address above;
-the route rejects missing/non-OIDC tokens, a non-Google issuer, another project, a mismatched
-audience or an unverified service-account email.
 
-The current Drive worker [release script](../../../deploy/drive/deploy_worker_service.sh)
-invokes [`setup_work_drain_scheduler.sh`](../../../deploy/drive/setup_work_drain_scheduler.sh)
-once per fixed UAT stage with its stage-specific job name, schedule, worker origin,
-and matching OIDC audience. A direct helper run defaults to the documents stage
-only. Each sharing invocation attempts up to 20 permission jobs, up to 20 request and payment notices right after Checkout (beside grants), and a combined 20 notifications after grants, under the existing stage deadlines; documents and suggestions remain one job per invocation. All three jobs run every minute. Each posts to the fixed drain
-route and verifies its OIDC target. If Cloud Run ingress requires IAM invocation,
-grant only that scheduler account `roles/run.invoker` through the approved infrastructure path before
-running the helper; do not weaken the route or make a direct Cloud Run deployment. A successful
-Scheduler attempt means a bounded work dispatch occurred—not that Firebase delivered a push,
-someone opened a review, or Google shared a file.
+### Retained legacy worker only
+
+The [legacy release script](../../../deploy/drive/deploy_worker_service.sh)
+can update the three existing UAT jobs for documents, suggestions and sharing
+on an authorized active release. The endpoint verifies the exact project,
+Google issuer, verified service account and audience. A successful Scheduler
+attempt records a dispatch. Check delivery, reviewer access and provider
+receipts separately. The issued maintenance stage cannot run these legacy
+jobs or create new hosted copies.
 
 Worker startup requires the baked local model's synthetic query and the scanner's
 fresh-signature/EICAR attestation before admitting traffic. These checks share a
@@ -437,11 +436,10 @@ own agent and model and fetches its own token. That step has its own
 150-second bound, is logged as `drive_worker_startup stage=planner` (a warning
 unless ready), and never decides readiness.
 
-With those checks, a cold worker instance takes about 2.5 minutes to become
-ready, and each instance runs one drain at a time. The release therefore keeps
-four budgeted instances warm with the service-level `--min=4` floor. That
-covers the three regular drains and one prompt wake when all slots start
-free. Extra concurrent drains wait for a slot. The floor follows the traffic split, so tagged
+A prior UAT rehearsal observed about 2.5 minutes of cold startup. An active
+legacy release uses the admitted worker capacity profile for the service
+floor. Each instance runs one drain at a time. Extra concurrent drains wait
+for a slot. The floor follows the traffic split, so tagged
 candidates and retired revisions still scale to zero, and the revision-level
 minimum stays 0. The connection budget is unchanged because it counts each
 retained revision at its maximum scale. Concurrency stays 1 because the

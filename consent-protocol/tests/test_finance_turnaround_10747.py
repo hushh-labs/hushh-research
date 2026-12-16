@@ -775,6 +775,7 @@ async def test_finance_semantic_prerouter_baking_principle9_and_prefetch_cancell
     debate_decision = await router.classify("run a full debate on AAPL")
     assert debate_decision.route_id == "finance.stock_verdict_debate"
     assert debate_decision.thinking_level == "MEDIUM"
+    assert "FinanceStockPreview for confirmation" in debate_decision.layer3_slice
 
     wallet_decision = await router.classify("can I sync Apple Pay?")
     assert wallet_decision.route_id == "finance.wallet_cards"
@@ -1180,7 +1181,7 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
         == "PortfolioOptimizerSurface"
     )
 
-    # Stock debate returns DecisionCard + artifact_id and auto-projects FinanceStockDecision.
+    # Public research can prepare a preview. Only the confirmed workflow runs a debate.
     monkeypatch.setattr(
         fdt,
         "get_cached_stock_verdict",
@@ -1191,6 +1192,7 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
                 "quote": {
                     "name": "NVIDIA Corporation",
                     "price": 127.95,
+                    "source": "fixture",
                     "change_percent_today": 1.9,
                     "as_of": "2026-12-11T20:55:24Z",
                 },
@@ -1205,14 +1207,15 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
         ),
     )
     debate = await fdt.run_stock_debate(owner_ctx, ticker="NVDA", depth="standard")
-    assert debate["status"] == "ok"
-    assert debate["decision"] == "BUY"
-    assert debate["artifact_id"].startswith("kai_decision_nvda_")
-    debate_surfaces = _finance_tool_a2ui_surfaces("run_stock_debate", debate, "ok")
+    assert debate["status"] == "preview_only"
+    assert debate["missing"] == []
+    assert debate["debate_started"] is False
+    assert not {"decision", "conviction", "artifact_id", "pillars"}.intersection(debate)
+    assert debate["screening"]["recommendation_bias"] == "BUY"
+    debate_surfaces = _finance_tool_a2ui_surfaces("run_stock_debate", debate, debate["status"])
     assert len(debate_surfaces) == 1
-    assert (
-        debate_surfaces[0]["createSurface"]["components"][0]["component"] == "FinanceStockDecision"
-    )
+    assert debate_surfaces[0]["createSurface"]["dataModel"]["surfaceKind"] == "stock_preview"
+    assert debate_surfaces[0]["createSurface"]["dataModel"]["stock"]["price"] == "$127.95"
 
     # Form ADV Part 2A brochure reader marks untrusted_data=True and keeps absent min as None (never 0).
     monkeypatch.setattr(

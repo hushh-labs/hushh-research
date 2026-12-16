@@ -110,6 +110,7 @@ const OWNER_POD_ROUTES = new Set([
   "memory/provider-consent",
   "status",
   "config",
+  "chat-tasks",
   "agent-chat/search",
   "agent-chat/browser-activity",
   "circle-rules",
@@ -478,6 +479,10 @@ export async function ownerPodRequest(
   const validateBrowserSession = (session: OwnerPodConnection["session"]) => {
     // The existing Chat callback returns to the Pod that admitted this turn.
     // Recheck on credential refresh before any result leaves the browser.
+    if (route === "chat-tasks" && (path !== route || method !== "POST" || session.role !== "app" ||
+      !session.scopes.includes("pod.act") || !session.scopes.includes("pkm.read"))) {
+      throw new Error("POD_CHAT_REQUEST_INVALID");
+    }
     if (route === PLAID_CHAT_RESULT) {
       if (!expectedHushhId || path !== route || method !== "POST" ||
           session.role !== "app" || !session.scopes.includes("pkm.read")) {
