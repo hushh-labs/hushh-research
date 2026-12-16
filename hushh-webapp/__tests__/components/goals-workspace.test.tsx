@@ -273,7 +273,6 @@ describe("Goals workspace", () => {
     const secondGoal = { ...goal, id: "goal-b", targetDate: "2028-06-01", revision: 4 };
     const readyTask = { ...task, status: "pending" as const, revision: 3, completedAt: null };
     mocks.loadWorkspace.mockResolvedValue({ goals: [goal, secondGoal], tasks: [readyTask] });
-    mocks.savePlan.mockResolvedValue({ success: true });
     mocks.setStatus.mockResolvedValue({ success: true });
     mocks.setTaskStatus.mockResolvedValue({ success: true });
     const onEditorOpenChange = vi.fn();
@@ -300,6 +299,7 @@ describe("Goals workspace", () => {
     const added = ["Collect", "Submit", "Verify"].map((title, index) => ({
       ...readyTask, id: "new-" + index, title, revision: 1,
     }));
+    mocks.savePlan.mockResolvedValue({ success: true, appendedStepIds: added.map(step => step.id) });
     const revised = { ...secondGoal, title: "Launch checklist confirmed", revision: 5,
       taskIds: [readyTask.id, ...added.map(step => step.id)] };
     fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: revised.title } });
@@ -380,27 +380,33 @@ describe("Goals workspace", () => {
     },
   );
 
-  it("withholds a goal edit receipt when the new revision lacks the reviewed step", async () => {
-    const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
-    mocks.loadWorkspace.mockResolvedValueOnce({ goals: [goal], tasks: [task] })
-      .mockResolvedValueOnce({ goals: [{ ...goal, revision: 2 }], tasks: [task] });
-    mocks.savePlan.mockResolvedValue({ success: true });
-    render(<ChatSavedGoalsCard active busy={false} credentials={credentials} onEditorOpenChange={vi.fn()}
-      offer={{ target: "goal", intent: "edit", query: goal.title, updates: { steps: ["Verify"] } }} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit goal" }));
-    fireEvent.submit(screen.getByRole("form", { name: "Edit goal" }));
-    await screen.findByText(/save couldn’t be confirmed/);
-    expect(screen.queryByText("Goal updated.")).toBeNull();
-    const step = { ...task, id: "new", title: "Verify", status: "pending", completedAt: null };
-    mocks.loadWorkspace.mockResolvedValueOnce({
-      goals: [{ ...goal, revision: 2, taskIds: [task.id, step.id] }], tasks: [task, step],
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Refresh saved items" }));
-    expect(await screen.findByText(/1 of 2 steps complete/)).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Edit goal" }));
-    expect(screen.queryByLabelText("Task 1")).toBeNull();
-    expect(mocks.savePlan).toHaveBeenCalledTimes(1);
-  });
+  it.each(["missing step", "same title with wrong ID", "missing writer IDs"])(
+    "withholds a goal edit receipt for %s", async scenario => {
+      const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
+      const step = { ...task, id: "new", title: "Verify", status: "pending", completedAt: null };
+      const seen = scenario === "same title with wrong ID" ? { ...step, id: "substitute" } : step;
+      mocks.loadWorkspace.mockResolvedValueOnce({ goals: [goal], tasks: [task] })
+        .mockResolvedValueOnce(scenario === "missing step" ? { goals: [{ ...goal, revision: 2 }], tasks: [task] } : {
+          goals: [{ ...goal, revision: 2, taskIds: [task.id, seen.id] }], tasks: [task, seen],
+        });
+      mocks.savePlan.mockResolvedValue(scenario === "missing writer IDs"
+        ? { success: true } : { success: true, appendedStepIds: [step.id] });
+      render(<ChatSavedGoalsCard active busy={false} credentials={credentials} onEditorOpenChange={vi.fn()}
+        offer={{ target: "goal", intent: "edit", query: goal.title, updates: { steps: ["Verify"] } }} />);
+      fireEvent.click(await screen.findByRole("button", { name: "Edit goal" }));
+      fireEvent.submit(screen.getByRole("form", { name: "Edit goal" }));
+      await screen.findByText(/save couldn’t be confirmed/);
+      expect(screen.queryByText("Goal updated.")).toBeNull();
+      mocks.loadWorkspace.mockResolvedValueOnce({
+        goals: [{ ...goal, revision: 2, taskIds: [task.id, step.id] }], tasks: [task, step],
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Refresh saved items" }));
+      expect(await screen.findByText(/1 of 2 steps complete/)).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: "Edit goal" }));
+      expect(screen.queryByLabelText("Task 1")).toBeNull();
+      expect(mocks.savePlan).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("releases the active editor when its Chat review is no longer current", async () => {
     const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };

@@ -251,15 +251,26 @@ describe("Goals sharing the encrypted task domain", () => {
     expect(() => build({ ...coordinatorContext, currentDomainData: goalDomain([]) })).toThrow("goal_conflict");
   });
 
+  it("does not return allocated step IDs when a goal edit fails", async () => {
+    vi.mocked(PkmWriteCoordinator.saveMergedDomain).mockResolvedValueOnce({
+      success: false, saveState: "failed", fullBlob: {},
+    });
+    const result = await GoalsPkmService.savePlan({ ...goalEdit, plan: { ...goal, steps: ["Verify"] } });
+    expect(result.success).toBe(false);
+    expect(result).not.toHaveProperty("appendedStepIds");
+  });
+
   it("checks new plan links on the same revision as the rest of the edit", async () => {
     const save = mockSuccessfulWrite();
     const plan = { title: "Updated outcome", outcome: goal.outcome, taskIds: [task.id] };
     const steps = ["Collect", "Submit", "Verify"];
-    await GoalsPkmService.savePlan({ ...goalEdit, plan: { ...plan, steps } });
+    const receipt = await GoalsPkmService.savePlan({ ...goalEdit, plan: { ...plan, steps } });
     const build = save.mock.calls[0]![0].build;
     const updated = await build({ ...coordinatorContext, currentDomainData: goalDomain() });
     const rows = readTodoListState(updated.domainData).tasks.slice(0, 3);
     expect(rows.map(row => row.title)).toEqual(steps);
+    if (!receipt.success) throw new Error("Expected a successful goal edit");
+    expect(receipt.appendedStepIds).toEqual(rows.map(row => row.id));
     const expected = { ...plan, revision: 2, taskIds: [task.id, ...rows.map(row => row.id)] };
     expect(readGoals(updated.domainData)[0]).toMatchObject(expected);
     const retry = await build({ ...coordinatorContext, attempt: 1, currentDomainData: goalDomain() });

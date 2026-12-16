@@ -22,7 +22,9 @@ function isGoal(item: SavedItem): item is Goal {
   return "taskIds" in item;
 }
 
-function matchesReviewedChange(workspace: Workspace, item: SavedItem, plan?: GoalPlanInput) {
+function matchesReviewedChange(
+  workspace: Workspace, item: SavedItem, plan?: GoalPlanInput, appendedStepIds: readonly string[] = [],
+) {
   const revision = (item.revision ?? 0) + 1;
   if (!isGoal(item)) {
     const task = workspace.tasks.find(row => row.id === item.id);
@@ -36,11 +38,12 @@ function matchesReviewedChange(workspace: Workspace, item: SavedItem, plan?: Goa
   const steps = goalStepTitles(plan.steps ?? []);
   if (goal.status !== item.status || goal.title !== expected.title || goal.outcome !== expected.outcome ||
     goal.category !== expected.category || (goal.targetDate ?? null) !== (expected.targetDate ?? null) ||
-    goal.taskIds.length !== plan.taskIds.length + steps.length ||
+    appendedStepIds.length !== steps.length || goal.taskIds.length !== plan.taskIds.length + steps.length ||
     !plan.taskIds.every((id, index) => goal.taskIds[index] === id)) return false;
-  // The writer allocates step IDs. Follow the ordered links on the saved goal.
   return steps.every((title, index) => {
-    const task = workspace.tasks.find(row => row.id === goal.taskIds[plan.taskIds.length + index]);
+    const id = appendedStepIds[index];
+    if (goal.taskIds[plan.taskIds.length + index] !== id) return false;
+    const task = workspace.tasks.find(row => row.id === id);
     return task?.revision === 1 && task.status === "pending" && task.title === title;
   });
 }
@@ -158,7 +161,8 @@ export function ChatSavedGoalsCard({
   useBackLayer(ROUTES.HOME, active && editor ? 3 : 0, closeEditor);
 
   async function confirm(
-    change: () => Promise<{ success: boolean; conflict?: boolean }>, receipt: string, item: SavedItem, plan?: GoalPlanInput,
+    change: () => Promise<{ success: boolean; conflict?: boolean; appendedStepIds?: readonly string[] }>,
+    receipt: string, item: SavedItem, plan?: GoalPlanInput,
   ) {
     if (!isCurrent() || busy || inFlight.current || status !== "ready") return;
     inFlight.current = true;
@@ -181,7 +185,9 @@ export function ChatSavedGoalsCard({
       setStatus("loading");
       const next = await GoalsPkmService.loadWorkspace(credentials, { fresh: true });
       if (!isCurrent()) return;
-      if (!matchesReviewedChange(next, item, plan)) throw new Error("Unconfirmed saved item");
+      if (!matchesReviewedChange(next, item, plan, result.appendedStepIds)) {
+        throw new Error("Unconfirmed saved item");
+      }
       setWorkspace(next);
       setStatus("ready");
       if (plan) setQuery(plan.title.trim());
