@@ -297,7 +297,7 @@ describe("Initial history warm return", () => {
         storedMessagesToAgentMessages: (value: unknown) => value,
         mergePendingConsentMessages: (value: unknown) => value, createGreetingMessage: () => ({ id: "greeting" }),
         setConversations: vi.fn(), setMessages: vi.fn(), updateConversationId: vi.fn(),
-        conversationIdRef: { current: null as string | null },
+        conversationIdRef: { current: "selected-chat" as string | null },
         restoreHistoryConversation: vi.fn(),
         setHistoryReadyForSlot: vi.fn(), setIsLoadingHistory: vi.fn(), setSlotHistoryFailed: vi.fn(),
         restorePendingMcpReviews: vi.fn(async () => undefined),

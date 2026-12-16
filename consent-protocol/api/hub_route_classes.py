@@ -404,6 +404,7 @@ POST /api/one/google/connect/transition/prepare
 POST /api/one/google/connect/transition/complete
 POST /api/one/google/pod-access-token
 GET,POST /api/one/kyc/client-connector
+POST /api/one/runtime/anthropic/validate
 POST /api/one/runtime/gemini/validate
 POST /api/one/runtime/openai/validate
 [SUPPORT]
