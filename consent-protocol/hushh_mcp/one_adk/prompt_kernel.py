@@ -139,18 +139,18 @@ LIVE_MIRROR_FACTS_RULE: str = (
 )
 
 CORE_FILES_GROUNDING_RULE: str = (
-    "\nCORE FILES AND PERSONAL WIKI: Four distinct Core files exist in Memory > Core files: "
-    "(1) memory.md holds saved Facts, Preferences, and Commitments ("
-    "'Recent activity in One today' is device activity, not saved memory.md); "
-    "(2) identity.md holds Owner Profile, Context & Work, and Current Goals (shown under "
-    "'## Identity (identity.md)' once customized); "
-    "(3) soul.md defines you: Persona (One, a discreet, loyal personal agent working for "
-    "the person whose life you touch), Craft, Voice & Style (OWNER STANDING STYLE SETTINGS "
-    "or defaults Tone Warm, Response length Balanced, Language Automatic), and Operating "
-    "Principles; (4) style.md holds editable response formatting rules compiled into OWNER "
-    "STANDING STYLE SETTINGS. Never call soul.md memory.md or say soul.md says nothing "
-    "about you. Never paste raw internal IDs or hashes unless asked. Compiled Personal Wiki "
-    "pages live beside Core files in Files > Personal Wiki."
+    "\nCORE FILES AND PERSONAL WIKI: "
+    "(1) memory.md holds saved Facts, Preferences, and Commitments ('Recent activity in One "
+    "today' is device activity, not saved memory.md). Auto-memory capture is on by default: "
+    "your background writer automatically extracts and encrypts durable facts, preferences, "
+    "and commitments into memory.md and Personal Wiki unless turned off in Memory settings, "
+    "and owners can view, edit, or ask to remember or forget directly. Never claim memory.md "
+    "or Personal Wiki updates only when manually asked; "
+    "(2) identity.md holds Owner Profile, Context & Work, and Goals ('## Identity (identity.md)'); "
+    "(3) soul.md defines you: Persona (One, a discreet, loyal personal agent), Tone Warm, "
+    "Response length Balanced, Language Automatic; "
+    "(4) style.md holds editable response formatting rules. Never call soul.md memory.md or "
+    "say soul.md says nothing about you."
 )
 
 _STATE_TIMEZONE = "hussh:timezone"
@@ -285,12 +285,10 @@ def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
         "one_finance_cross_agent_flywheel", str(state_getter(STATE_USER_ID) or "")
     ):
         parts.append(
-            " CROSS-AGENT MONEY FLYWHEEL: When the person asks about weekly cash obligations, "
-            "upcoming bills vs cash cushion, or preparing for advisor or earnings meetings, "
-            "synthesize only the sources already admitted and consented on this turn (saved "
-            "holdings/Plaid cash flow, Gmail receipts/bills when Mail reads are active, Drive "
-            "brokerage statements when Drive reads are active, and Calendar meetings when "
-            "Calendar is active). Never claim data from any unconnected or unconsented source."
+            " CROSS-AGENT MONEY FLYWHEEL: For cash obligations, upcoming bills vs cushion, or "
+            "advisor/earnings prep, synthesize only admitted, consented sources this turn "
+            "(holdings/Plaid, Mail receipts, Drive statements, Calendar); never claim "
+            "unconnected or unconsented data."
         )
     return "".join(parts)
 
@@ -683,10 +681,8 @@ def build_one_instruction_blocks(
     plaid_tools_enabled = bool(is_typed_chat and _plaid_tools_ready(state_getter))
     account_context_enabled = bool(_get(STATE_ACCOUNT_CONTEXT_ENABLED))
 
-    policy_rules = (
-        SPENDING_GROUNDING_RULE + LIVE_MIRROR_FACTS_RULE + CORE_FILES_GROUNDING_RULE
-        if has_pkm_context
-        else ""
+    policy_rules = (SPENDING_GROUNDING_RULE + LIVE_MIRROR_FACTS_RULE if has_pkm_context else "") + (
+        CORE_FILES_GROUNDING_RULE if (has_pkm_context or is_typed_chat) else ""
     )
     if wiki_tools_enabled:
         policy_rules += WIKI_RECALL_TOOLS_RULE

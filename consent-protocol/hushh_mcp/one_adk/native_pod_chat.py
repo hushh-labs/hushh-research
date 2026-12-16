@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -32,6 +33,7 @@ from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.pod_mcp_restore import resolve_pending_mcp_reviews
 from hushh_mcp.services.action_directive_ledger import ActionDirectiveAuthorityError
 from hushh_mcp.services.pod_upgrade_admission import ADMISSION, PodUpgradeAdmission
+from hushh_mcp.services.sandbox_timing import pod_phase
 
 if TYPE_CHECKING:
     from google.adk.memory.base_memory_service import BaseMemoryService
@@ -131,6 +133,7 @@ async def run_native_pod_chat(
                     message = review.confirmation_message(confirmed=turn.decision.confirmed)
                     await prepare_memory(turn)
                 artifact_service = PodEncryptedArtifactService(owner_id=owner.owner)
+                closing: float | None = None
                 async with (
                     pending_resume_scope(approval),
                     queued_input.run_scope(
@@ -166,8 +169,12 @@ async def run_native_pod_chat(
                             ) as events:
                                 async for event in events:
                                     yield event
+                                # Duration of normal iterator and runner scope teardown.
+                                closing = time.monotonic()
                     finally:
                         queued_input.settle(queued)
+                if closing is not None:
+                    pod_phase("native_runner_close", closing)
             finally:
                 if turn.portfolio_read is not None:
                     turn.portfolio_read.finish()

@@ -75,6 +75,8 @@ def _adk_context_cache_config(
         return None
     if os.getenv("PYTEST_CURRENT_TEST") and os.getenv("HUSHH_ADK_CONTEXT_CACHE_FORCE_TEST") != "1":
         return None
+    from google.adk.models.anthropic_llm import AnthropicLlm
+
     from hushh_mcp.runtime_settings import pod_sentinel_model_enabled
 
     sentinel_active = pod_sentinel_model_enabled()
@@ -82,10 +84,12 @@ def _adk_context_cache_config(
     if sentinel_active and not sentinel_cache_opt_in:
         return None
     model = getattr(root_agent, "model", None)
-    supports_gemini_cache = (isinstance(model, str) and model.startswith("gemini-")) or (
-        type(model) is Gemini and not getattr(model, "use_interactions_api", False)
+    supports_prefix_cache = (
+        (isinstance(model, str) and model.startswith("gemini-"))
+        or (type(model) is Gemini and not getattr(model, "use_interactions_api", False))
+        or isinstance(model, AnthropicLlm)
     )
-    if not supports_gemini_cache:
+    if not supports_prefix_cache:
         return None
     resolved_ttl = ttl_seconds if ttl_seconds is not None else (900 if sentinel_active else 1800)
     return ContextCacheConfig(
