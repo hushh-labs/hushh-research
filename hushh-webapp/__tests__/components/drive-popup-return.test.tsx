@@ -100,7 +100,7 @@ describe("Drive popup completion", () => {
         <Callback />
       </StrictMode>,
     );
-    await screen.findByText(/Authorization saved/);
+    await screen.findByText(/Google Drive sign-in is still being verified/);
     expect(mocks.complete).toHaveBeenCalledExactlyOnceWith({
       idToken: "firebase-only",
       code: "secret-code",
@@ -113,6 +113,29 @@ describe("Drive popup completion", () => {
       /secret-code|synthetic-attempt-id|firebase-only/,
     );
   });
+  it("confirms only a verified Google Drive connection", async () => {
+    mocks.complete.mockResolvedValueOnce({ connectorId: "google_drive", status: "connected" });
+    render(<Callback />);
+    await screen.findByText("Google Drive sign-in complete. Return to chat.");
+    expect(mocks.notify).toHaveBeenCalledExactlyOnceWith(expect.anything(), "succeeded");
+  });
+
+  it("refuses a connected result for a different provider", async () => {
+    mocks.complete.mockResolvedValueOnce({ connectorId: "notion", status: "connected" });
+    render(<Callback />);
+    await screen.findByText(/Google Drive sign-in was not completed/);
+    expect(mocks.notify).toHaveBeenCalledExactlyOnceWith(expect.anything(), "failed");
+  });
+
+  it("does not treat an unknown provider error as a cancellation", async () => {
+    window.history.replaceState(null, "", `?error=provider_secret&state=${SIGNED_STATE}`);
+    render(<Callback />);
+    await screen.findByText(/Google Drive sign-in was not completed/);
+    expect(mocks.notify).toHaveBeenCalledExactlyOnceWith(expect.anything(), "failed");
+    expect(mocks.complete).not.toHaveBeenCalled();
+    expect(document.body.textContent).not.toContain("provider_secret");
+  });
+
   it("cannot dispatch stale completion after sign-out during token resolution", async () => {
     let resolve!: (token: string) => void;
     mocks.auth.user!.getIdToken = () =>
@@ -166,7 +189,7 @@ describe("Drive popup completion", () => {
     await act(async () => {
       resolve({ connectorId: "google_drive", status: "verifying" });
     });
-    await screen.findByText(/Authorization saved/);
+    await screen.findByText(/Google Drive sign-in is still being verified/);
     expect(mocks.complete).toHaveBeenCalledOnce();
     expect(mocks.notify).toHaveBeenCalledOnce();
   });
@@ -188,7 +211,7 @@ describe("Drive popup completion", () => {
   it("gives an organizer who started from a meeting-file request a working way back to that request", async () => {
     markMeetingReviewOAuthReturn("owner-a", "request-0123456789");
     render(<Callback />);
-    await screen.findByText("Authorization saved. Return to the meeting request.");
+    await screen.findByText("Google Drive sign-in is still being verified. Return to the meeting request.");
     const link = screen.getByRole("link", { name: "Back to the request" });
     expect(link.getAttribute("href")).toBe(meetingReviewReturnHref("request-0123456789"));
     // The context is used once; a later Drive connection is not redirected.
@@ -200,7 +223,7 @@ describe("Drive popup completion", () => {
     markMeetingReviewOAuthReturn("owner-a", "request-0123456789");
     mocks.complete.mockRejectedValue(new Error("provider detail"));
     render(<Callback />);
-    await screen.findByText("Authorization was not completed. Return to the meeting request and try again.");
+    await screen.findByText("Google Drive sign-in was not completed. Return to the meeting request and try again.");
     expect(screen.getByRole("link", { name: "Back to the request" }).getAttribute("href"))
       .toBe(meetingReviewReturnHref("request-0123456789"));
     expect(document.body.textContent).not.toContain("provider detail");
@@ -208,13 +231,13 @@ describe("Drive popup completion", () => {
   it("does not use another account's meeting-request context", async () => {
     markMeetingReviewOAuthReturn("owner-b", "request-0123456789");
     render(<Callback />);
-    await screen.findByText("Authorization saved. Return to chat.");
+    await screen.findByText("Google Drive sign-in is still being verified. Return to chat.");
     expect(screen.queryByRole("link", { name: "Back to the request" })).toBeNull();
     expect(readMeetingReviewOAuthReturn("owner-b")).toEqual({ requestId: "request-0123456789" });
   });
   it("keeps the chat wording and no request link when nothing started from a meeting request", async () => {
     render(<Callback />);
-    await screen.findByText("Authorization saved. Return to chat.");
+    await screen.findByText("Google Drive sign-in is still being verified. Return to chat.");
     expect(screen.queryByRole("link", { name: "Back to the request" })).toBeNull();
   });
   it("routes a different full-page attempt past a stale Drive popup marker", async () => {

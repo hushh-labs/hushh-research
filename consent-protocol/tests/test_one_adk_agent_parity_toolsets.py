@@ -295,6 +295,7 @@ async def test_chat_management_toolset_gating_and_main_vs_secondary_operations(
         events=[
             Event(
                 id="e1",
+                invocation_id="turn-e1",
                 author="user",
                 content=genai_types.Content(
                     role="user", parts=[genai_types.Part(text="Check my morning brief")]
@@ -307,10 +308,11 @@ async def test_chat_management_toolset_gating_and_main_vs_secondary_operations(
         id="conv_tax",
         app_name="hussh_one",
         user_id="owner_parity",
-        state={"hussh:thread_title": "Tax Planning 2026"},
+        state={"hussh:thread_title": "Tax Planning 2026", "hussh:is_main_chat": False},
         events=[
             Event(
                 id="e2",
+                invocation_id="turn-e2",
                 author="user",
                 content=genai_types.Content(
                     role="user", parts=[genai_types.Part(text="Review quarterly estimated taxes")]
@@ -340,7 +342,7 @@ async def test_chat_management_toolset_gating_and_main_vs_secondary_operations(
         assert [m["conversation_id"] for m in found["matches"]] == ["conv_tax"]
         assert "estimated taxes" in found["matches"][0]["excerpt"]
 
-        # Main Chat rename is protected; secondary rename succeeds with undoable receipt
+        # Main Chat rename is protected; secondary rename returns a prior title without an undo token
         main_rename = await pod_chat_tools.rename_chat("conv_main", "Other", ctx)
         assert main_rename["status"] == "blocked"
         assert main_rename["code"] == "MAIN_CHAT_RENAME_PROTECTED"
@@ -349,7 +351,17 @@ async def test_chat_management_toolset_gating_and_main_vs_secondary_operations(
         assert renamed["status"] == "ok"
         assert renamed["title"] == "2026 CPA Prep"
         assert renamed["previous_title"] == "Tax Planning 2026"
-        assert renamed["undoable"] is True
+        assert renamed["undoable"] is False
+        assert renamed["directive"]["payload"]["undoable"] is False
+
+        # A display name, even with stale Main hints, cannot change the target.
+        assert (await pod_chat_tools.rename_chat("conv_tax", "  oNe ", ctx))["status"] == "ok"
+        collision = await pod_chat_tools.search_chats("one", ctx)
+        assert {hit["conversation_id"]: hit["is_main_chat"] for hit in collision["matches"]} == {
+            "conv_main": True,
+            "conv_tax": False,
+        }
+        assert (await pod_chat_tools.rename_chat("conv_tax", "One", ctx))["status"] == "ok"
 
         # Switch & start_new_chat emit typed client directives
         switched = await pod_chat_tools.switch_chat("conv_tax", ctx)
@@ -381,6 +393,27 @@ async def test_chat_management_toolset_gating_and_main_vs_secondary_operations(
         assert sec_prop["is_main_chat"] is False
         assert sec_prop["mode"] == "delete"
         assert sec_prop["confirm_label"] == "Delete conversation"
+
+    legacy = Session(
+        id="old", app_name="hussh_one", user_id="owner_parity", state={"hussh:thread_title": "One"}
+    )
+    stale = _typed_ctx(conversation_id="conv_tax", extra_state={"temp:hussh:is_main_chat": True})
+    with pod_chat_tools.pod_chat_session_scope(
+        pod_chat_tools.PodChatSessionAccess(
+            owner_id="owner_parity",
+            sessions=_FakeSessionsService([legacy, sec_session]),
+            require_access=AsyncMock(),
+        )
+    ):
+        assert (await pod_chat_tools.switch_chat("conv_tax", stale))["is_main_chat"] is False
+        assert (await pod_chat_tools.rename_chat("old", "Changed", stale))["status"] == "blocked"
+        assert (await pod_chat_tools.propose_clear_or_delete_chat("old", stale))[
+            "status"
+        ] == "blocked"
+        assert legacy.state == {"hussh:thread_title": "One"}
+    assert (await pod_chat_tools.propose_clear_or_delete_chat("conv_tax", ctx))[
+        "status"
+    ] == "unavailable"
 
 
 # ---------------------------------------------------------------------------

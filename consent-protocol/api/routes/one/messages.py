@@ -6,7 +6,7 @@ import json
 import logging
 import time
 from contextlib import aclosing
-from typing import Any, AsyncGenerator
+from typing import Any, AsyncGenerator, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request, Response
@@ -152,6 +152,7 @@ async def list_conversations(
     response: Response,
     limit: int = Query(default=100, ge=1, le=100),
     cursor: str | None = Query(default=None, min_length=1, max_length=512),
+    inbox_filter: Literal["all", "unread", "favorites"] = Query(default="all", alias="filter"),
     firebase_uid: str = Depends(require_firebase_auth),
 ):
     response.headers["Cache-Control"] = "private, no-store"
@@ -161,6 +162,7 @@ async def list_conversations(
             firebase_uid,
             limit=limit,
             cursor=cursor,
+            **({"inbox_filter": inbox_filter} if inbox_filter != "all" else {}),
         )
     except Exception as exc:  # noqa: BLE001
         raise _handle(exc) from exc

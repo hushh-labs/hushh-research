@@ -74,6 +74,42 @@ def test_inbox_continuation_reaches_101st_unread_and_survives_removed_anchor(
     assert seen == sorted(seen, reverse=True)
     assert service.list_conversations("alice", limit=1)["nextCursor"]
 
+    # These collections must query the whole inbox, not filter the first100 rows.
+    from hushh_mcp.services.direct_message_preferences import DirectMessagePreferencesService
+
+    preferences = DirectMessagePreferencesService(projection_db)
+    unread = service.list_conversations("alice", inbox_filter="unread")
+    assert unread["filter"] == "unread"
+    assert [item["id"] for item in unread["items"]] == [oldest["conversation"]["id"]]
+    assert unread["nextCursor"] is None and unread["unreadCount"] == 1
+    other = next(item for item in first["items"] if item["id"] != anchor)
+    preferences.update("alice", oldest["conversation"]["id"], {"favorite": True})
+    preferences.update("alice", other["id"], {"favorite": True})
+    # A peer's private favorite must not change the viewer's collection.
+    foreign = next(item for item in first["items"] if item["id"] not in {anchor, other["id"]})
+    with projection_db.engine.connect() as connection:
+        peer = connection.execute(
+            text("SELECT participant_b_user_id FROM conversations WHERE id=CAST(:id AS uuid)"),
+            {"id": foreign["id"]},
+        ).scalar_one()
+    preferences.update(peer, foreign["id"], {"favorite": True})
+    favorite_head = service.list_conversations("alice", inbox_filter="favorites", limit=1)
+    assert favorite_head["filter"] == "favorites"
+    favorite_tail = service.list_conversations(
+        "alice", inbox_filter="favorites", limit=1, cursor=favorite_head["nextCursor"]
+    )
+    assert {item["id"] for item in favorite_head["items"] + favorite_tail["items"]} == {
+        oldest["conversation"]["id"],
+        other["id"],
+    }
+    assert all(item["favorite"] for item in favorite_head["items"] + favorite_tail["items"])
+    assert favorite_tail["nextCursor"] is None
+    preferences.update("alice", other["id"], {"favorite": False})
+    assert [
+        item["id"]
+        for item in service.list_conversations("alice", inbox_filter="favorites")["items"]
+    ] == [oldest["conversation"]["id"]]
+
 
 @pytest.mark.parametrize("viewer,peer", [("alice", "bob"), ("bob", "alice")])
 def test_private_message_delete_refreshes_only_the_owners_sessions(
@@ -729,6 +765,7 @@ def projection_db():
                     "441_sms_alarm_capability.sql",
                     "295_direct_message_attachments.sql",
                     "327_direct_message_delivery_receipts.sql",
+                    "494_direct_message_conversation_preferences.sql",
                 ]
             )
 

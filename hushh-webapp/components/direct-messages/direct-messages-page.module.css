@@ -1743,7 +1743,8 @@ article[data-message-role="peer"] .messageCluster {
   color: var(--chat-accent);
   background: var(--chat-row-active);
 }
-.inboxSearch { padding: 4px 16px 10px; }
+.inboxSearch { padding: 4px var(--messages-pane-inset) 10px; }
+.inboxLaneSwitcher { min-width: 0; padding: 0 var(--messages-pane-inset) 12px; }
 .inboxSearchField {
   min-height: 42px;
   border-radius: 14px;

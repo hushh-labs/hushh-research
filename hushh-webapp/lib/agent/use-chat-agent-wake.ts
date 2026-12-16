@@ -24,6 +24,7 @@ export function useChatAgentWake(
   userId: string | null,
   enabled: boolean,
 ): {
+  isChecking: boolean;
   isWaking: boolean;
   isWarmingUp: boolean;
   wakeNow: (reason: string) => void;
@@ -48,6 +49,7 @@ export function useChatAgentWake(
   });
   if (localOverride || recentAnswer) {
     return {
+      isChecking: false,
       isWaking: false,
       isWarmingUp: false,
       wakeNow: () => undefined,
@@ -68,6 +70,7 @@ export function useChatAgentWake(
         isAgentAsleep(deployment.health) &&
         wake.livePresence !== "awake"));
   return {
+    isChecking: wake.isChecking,
     isWaking: wake.isWaking,
     isWarmingUp,
     wakeNow: wake.wakeNow,

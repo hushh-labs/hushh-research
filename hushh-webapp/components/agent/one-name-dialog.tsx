@@ -48,7 +48,7 @@ export function OneNameDialog({ userId, vaultKey, vaultOwnerToken, name }: {
       setOpen(next);
     }}>
       <DialogTrigger asChild>
-        <Button type="button" variant="ghost" size="sm" className="min-h-11">
+        <Button type="button" variant="ghost" size="sm">
           Rename
         </Button>
       </DialogTrigger>
