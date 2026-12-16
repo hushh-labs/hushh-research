@@ -4,6 +4,7 @@
 """Verify a distribution export before the existing Xcode upload flow."""
 
 import argparse
+import os
 import plistlib
 import subprocess
 import sys
@@ -19,6 +20,8 @@ def export_distribution(
     key_id: str,
     issuer_id: str,
     dry_run: bool,
+    *,
+    uat_build: str | None = None,
 ) -> None:
     with options_path.open("rb") as handle:
         options = plistlib.load(handle)
@@ -26,6 +29,22 @@ def export_distribution(
         raise ValueError("Distribution export requires App Store Connect signing")
     if options.get("manageAppVersionAndBuildNumber") is not False:
         raise ValueError("Distribution export must preserve the resolved build number")
+
+    def verify_uat(app: Path, build: str) -> None:
+        subprocess.run(
+            [
+                sys.executable,
+                str(Path(__file__).with_name("verify-uat-bundle.py")),
+                "--app", str(app),
+                "--expected-backend", os.environ["NEXT_PUBLIC_BACKEND_URL"],
+                "--version", os.environ["IOS_MARKETING_VERSION"],
+                "--build", build,
+            ],
+            check=True,
+        )
+
+    if uat_build is not None:
+        verify_uat(archive / "Products/Applications/App.app", uat_build)
 
     common = [
         "xcodebuild",
@@ -72,6 +91,8 @@ def export_distribution(
             ],
             check=True,
         )
+        if uat_build is not None:
+            verify_uat(apps[0], uat_build)
         print("Production APNs distribution export verified before upload.", flush=True)
         if dry_run:
             return
@@ -100,7 +121,10 @@ def main() -> None:
     parser.add_argument("--key-id", required=True)
     parser.add_argument("--issuer-id", required=True)
     parser.add_argument("--dry-run", required=True, choices=("true", "false"))
+    parser.add_argument("--uat-build")
     args = parser.parse_args()
+    if args.uat_build is not None and not args.uat_build.isdigit():
+        parser.error("UAT verification requires a numeric build number")
     export_distribution(
         args.archive,
         args.export_path,
@@ -109,6 +133,7 @@ def main() -> None:
         args.key_id,
         args.issuer_id,
         args.dry_run == "true",
+        uat_build=args.uat_build,
     )
 
 
