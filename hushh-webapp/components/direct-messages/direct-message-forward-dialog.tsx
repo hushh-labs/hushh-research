@@ -150,19 +150,19 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
           className="flex size-11 shrink-0 items-center justify-center rounded-full text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
           <ArrowLeft className="size-5" aria-hidden="true" />
         </button>
-        <h1 ref={heading} tabIndex={-1} id="forward-title" className="text-lg font-semibold outline-none">Forward message</h1>
+        <h1 ref={heading} tabIndex={-1} id="forward-title" className="ui-text-navigation-title outline-none">Forward message</h1>
       </header>
       {!forwardable ? <p role="alert" className="px-5 py-5 text-sm">This message can no longer be forwarded.</p> : <>
         <div className="px-4 py-3">
           <div className="flex min-h-11 items-center gap-2 rounded-xl bg-muted px-3">
             <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <input type="search" aria-label="Search connections" placeholder="Search" value={query}
-              className="min-w-0 flex-1 bg-transparent py-3 text-sm outline-none placeholder:text-muted-foreground"
+              className="ui-text-input-value min-w-0 flex-1 bg-transparent py-3 outline-none placeholder:text-muted-foreground"
               onChange={event => { setQuery(event.target.value); setPage(1); setPeople([]); setHasMore(false); }} />
           </div>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4" aria-label="Connections">
-          <p className="px-2 pb-2 text-xs font-medium text-muted-foreground">Connections</p>
+          <p className="ui-text-section-label px-2 pb-2">Connections</p>
           {loading && !people.length ? <p role="status" className="px-2 text-sm text-muted-foreground">Loading connections?</p> : null}
           {loadError ? <div role="alert" className="px-2"><p className="text-sm">Connections are unavailable.</p><Button type="button" variant="none" className="min-h-11"
             onClick={() => setLoadAttempt(value => value + 1)}>Try again</Button></div> : null}
@@ -176,7 +176,7 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
               onClick={() => { setSelected(active ? null : person); setError(null); }}>
               <ConnectionPersonAvatar label={person.displayName || "Connection"} photoUrl={person.photoUrl}
                 verified={person.isRia} fromContacts={person.connectedFromContacts} size="list" />
-              <span className="min-w-0 flex-1 text-left"><span className="block truncate text-sm font-medium">{person.displayName || "Connection"}</span>{detail ? <span className="block text-xs text-muted-foreground">{detail}</span> : null}</span>
+              <span className="min-w-0 flex-1 text-left"><span className="ui-text-row-label block truncate">{person.displayName || "Connection"}</span>{detail ? <span className="ui-text-row-description block">{detail}</span> : null}</span>
               <span aria-hidden="true" className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${active ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50"}`}>
                 {active ? <Check className="size-3" /> : null}
               </span>
@@ -187,8 +187,8 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
         <footer className="border-t border-border px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
           {error ? <p role="alert" className="mb-2 text-sm text-destructive">{error}</p> : null}
           <div className="flex min-h-11 items-center gap-3">
-            <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{selected ? selected.displayName || "Connection" : "Select a connection"}</span>
-            <Button type="button" className="min-h-11 gap-2" disabled={!selected || sending} onClick={() => void forward()}>
+            <span className="ui-text-row-description min-w-0 flex-1 truncate">{selected ? selected.displayName || "Connection" : "Select a connection"}</span>
+            <Button type="button" className="ui-text-button-label min-h-11 gap-2 rounded-full px-5" disabled={!selected || sending} onClick={() => void forward()}>
               {sending ? "Sending?" : "Send"}<Send className="size-4" aria-hidden="true" />
             </Button>
           </div>
