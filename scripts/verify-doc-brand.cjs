@@ -50,6 +50,7 @@ const targets = [
   ".agents/skills/repo-context/scripts/repo_scan.py",
   ".agents/skills/repo-operations/scripts/ci_monitor.py",
   ".agents/skills",
+  ".agents/subagents",
   ".agents/workflows",
 ];
 

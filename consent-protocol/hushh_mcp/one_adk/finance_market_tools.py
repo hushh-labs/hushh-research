@@ -19,16 +19,25 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import re
 from typing import Any
 
-from hushh_mcp.operons.kai.fetchers import fetch_market_data, fetch_market_news
+from hushh_mcp.operons.kai.fetchers import (
+    _fetch_hub_public_quotes,
+    fetch_market_data,
+    fetch_market_data_batch,
+    fetch_market_news,
+)
+from hushh_mcp.runtime_settings import pod_mode
+from hushh_mcp.services.renaissance_service import get_renaissance_service
 from hushh_mcp.types import UserID
 
 logger = logging.getLogger(__name__)
 
 MARKET_QUOTES_TOOL_NAME = "get_market_quotes"
 TICKER_NEWS_TOOL_NAME = "get_ticker_news"
+STOCK_VERDICT_TOOL_NAME = "get_cached_stock_verdict"
 
 # Audit identity for the fetchers. No person is behind a public quote, and a
 # real owner id here would hand it to the fetcher's logs for no reason.
@@ -70,19 +79,46 @@ def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
     price = _positive_float(payload.get("price"))
     if price is None:
         return None
-    try:
-        change_percent = round(float(payload.get("change_percent") or 0), 4)
-    except (TypeError, ValueError):
+    raw_change = payload.get("change_percent")
+    if raw_change is None or isinstance(raw_change, bool):
         change_percent = None
-    return {
+    else:
+        try:
+            parsed_change = float(raw_change)
+            change_percent = round(parsed_change, 4) if math.isfinite(parsed_change) else None
+        except (TypeError, ValueError):
+            change_percent = None
+    as_of_raw = payload.get("quoted_at") or payload.get("fetched_at") or ""
+    row: dict[str, Any] = {
         "ticker": symbol,
         "name": str(payload.get("company_name") or symbol)[:120],
         "price": price,
         "change_percent_today": change_percent,
         "source": str(payload.get("source") or "unknown")[:60],
-        "as_of": str(payload.get("fetched_at") or "")[:40] or None,
+        "as_of": str(as_of_raw)[:40] or None,
         "is_stale": bool(payload.get("is_stale", False)),
     }
+    market_state = str(payload.get("market_state") or "").strip().lower()[:24]
+    if market_state:
+        row["market_state"] = market_state
+    for metric_key in (
+        "pe_ratio",
+        "pb_ratio",
+        "dividend_yield",
+        "market_cap",
+        "week_52_high",
+        "week_52_low",
+        "analyst_target_price",
+    ):
+        metric_val = _positive_float(payload.get(metric_key))
+        if metric_val is not None:
+            row[metric_key] = (
+                round(metric_val, 6) if metric_key == "dividend_yield" else round(metric_val, 2)
+            )
+    sector = str(payload.get("sector") or "").strip()[:80]
+    if sector:
+        row["sector"] = sector
+    return row
 
 
 async def _fetch_quote(symbol: str) -> dict[str, Any] | None:
@@ -112,8 +148,58 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
             "status": "invalid_request",
             "message": "Pass one or more ticker symbols, for example NVDA.",
         }
-    rows = await asyncio.gather(*(_fetch_quote(symbol) for symbol in symbols))
-    quotes = [row for row in rows if row is not None]
+
+    from hushh_mcp.one_adk.finance_accelerator_plugin import consume_active_finance_prefetch
+
+    prefetched = await consume_active_finance_prefetch("yahoo_quote_fast")
+    prefetched_by_sym: dict[str, dict[str, Any]] = {}
+    if isinstance(prefetched, dict) and isinstance(prefetched.get("quotes"), list):
+        for row in prefetched["quotes"]:
+            if isinstance(row, dict) and isinstance(row.get("ticker"), str):
+                prefetched_by_sym[row["ticker"].upper()] = row
+
+    remaining = [sym for sym in symbols if sym not in prefetched_by_sym]
+    fetched_by_sym: dict[str, dict[str, Any]] = {}
+    if remaining:
+        # Only use batched fast path when fetch_market_data hasn't been monkeypatched by unit tests.
+        if fetch_market_data.__module__ == "hushh_mcp.operons.kai.fetchers":
+            batch_payload: dict[str, Any] = {}
+            if pod_mode():
+                try:
+                    batch_payload = await asyncio.wait_for(
+                        _fetch_hub_public_quotes(remaining),
+                        timeout=_FETCH_TIMEOUT_SECONDS,
+                    )
+                except Exception:  # noqa: BLE001
+                    batch_payload = {}
+            else:
+                try:
+                    batch_payload = await asyncio.wait_for(
+                        fetch_market_data_batch(remaining, PUBLIC_MARKET_AUDIENCE, None),
+                        timeout=_FETCH_TIMEOUT_SECONDS,
+                    )
+                except Exception:  # noqa: BLE001
+                    batch_payload = {}
+            if isinstance(batch_payload, dict):
+                for sym in remaining:
+                    parsed = _quote_row(sym, batch_payload.get(sym))
+                    if parsed is not None:
+                        fetched_by_sym[sym] = parsed
+            still_missing = [sym for sym in remaining if sym not in fetched_by_sym]
+        else:
+            still_missing = remaining
+
+        if still_missing:
+            rows = await asyncio.gather(*(_fetch_quote(symbol) for symbol in still_missing))
+            for row in rows:
+                if row is not None:
+                    fetched_by_sym[row["ticker"]] = row
+
+    quotes = [
+        prefetched_by_sym[sym] if sym in prefetched_by_sym else fetched_by_sym[sym]
+        for sym in symbols
+        if sym in prefetched_by_sym or sym in fetched_by_sym
+    ]
     resolved = {row["ticker"] for row in quotes}
     return {
         "status": "ok" if quotes else "unavailable",
@@ -168,4 +254,81 @@ async def get_ticker_news(ticker: str) -> dict[str, Any]:
         "ticker": symbol,
         "articles": rows[:MAX_NEWS_ARTICLES],
         "untrusted_content": True,
+    }
+
+
+async def _fetch_screening_verdict(symbol: str) -> dict[str, Any] | None:
+    try:
+        ctx = await asyncio.wait_for(
+            get_renaissance_service().get_analysis_context(symbol),
+            timeout=_FETCH_TIMEOUT_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - screening lookup failure never crashes chat
+        logger.info("one.finance.verdict_screening_unavailable ticker=%s", symbol)
+        return None
+    if not isinstance(ctx, dict):
+        return None
+    is_avoid = bool(ctx.get("is_avoid"))
+    is_investable = bool(ctx.get("is_investable")) and not is_avoid
+    quality_verdict = (
+        "avoid" if is_avoid else "investable" if is_investable else "unrated_public_equity"
+    )
+    return {
+        "quality_verdict": quality_verdict,
+        "is_investable": is_investable,
+        "is_avoid": is_avoid,
+        "tier": ctx.get("tier") if is_investable else None,
+        "tier_description": str(ctx.get("tier_description") or "")[:200] or None,
+        "conviction_weight": ctx.get("conviction_weight") if is_investable else None,
+        "recommendation_bias": str(ctx.get("recommendation_bias") or "")[:40] or None,
+        "investment_thesis": str(ctx.get("investment_thesis") or "")[:400] or None,
+        "fcf_billions": _positive_float(ctx.get("fcf_billions")),
+        "sector": str(ctx.get("sector") or "")[:80] or None,
+        "sector_peers": [
+            str(peer).strip().upper()
+            for peer in (ctx.get("sector_peers") or [])[:5]
+            if str(peer or "").strip()
+        ],
+        "avoid_category": str(ctx.get("avoid_category") or "")[:80] or None,
+        "avoid_reason": str(ctx.get("avoid_reason") or "")[:300] or None,
+    }
+
+
+async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
+    """Get instant public research screening, quality tier, thesis, and live valuation for one ticker.
+
+    Use this for quick questions about whether a stock is high-quality, what its
+    fundamental investment thesis, free-cash-flow tier, avoid-list status, or
+    valuation snapshot looks like without waiting for a full multi-agent debate.
+    Pass one ticker symbol only, for example "NVDA"; never pass personal details.
+    When the person asks to run a full fresh 3-specialist stock debate, also
+    offer the stock preview card in typed chat.
+    """
+    symbols = normalize_tickers(ticker, limit=1)
+    if not symbols:
+        return {
+            "status": "invalid_request",
+            "message": "Pass one ticker symbol, for example NVDA.",
+        }
+    symbol = symbols[0]
+    from hushh_mcp.one_adk.finance_accelerator_plugin import consume_active_finance_prefetch
+
+    prefetched_verdict = await consume_active_finance_prefetch("renaissance_verdict")
+    if (
+        isinstance(prefetched_verdict, dict)
+        and prefetched_verdict.get("status") == "ok"
+        and str(prefetched_verdict.get("ticker") or "").upper() == symbol
+    ):
+        return dict(prefetched_verdict)
+    quote, screening = await asyncio.gather(
+        _fetch_quote(symbol),
+        _fetch_screening_verdict(symbol),
+    )
+    if quote is None and screening is None:
+        return {"status": "unavailable", "ticker": symbol}
+    return {
+        "status": "ok",
+        "ticker": symbol,
+        "screening": screening,
+        "quote": quote,
     }

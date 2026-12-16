@@ -45,7 +45,11 @@ from hushh_mcp.one_adk.morphy_a2ui_toolset import (
     send_a2ui_json_to_client,
 )
 from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
-from hushh_mcp.one_adk.pod_schedule_proposal import propose_pod_schedule
+from hushh_mcp.one_adk.pod_schedule_proposal import (
+    pod_schedule_control_from_result,
+    propose_pod_schedule,
+    review_pod_schedule_control,
+)
 from hushh_mcp.one_adk.skill_toolset import EXPECTED_ONE_SKILL_NAMES, load_one_domain_skills
 from hushh_mcp.one_adk.state_keys import STATE_USER_ID
 from hushh_mcp.one_adk.workspace_toolsets import GmailToolset
@@ -202,6 +206,30 @@ def test_send_a2ui_json_to_client_validates_and_sanitizes_history() -> None:
     )
     assert bad_res["status"] == "invalid_a2ui_surface"
 
+    bars = [{"label": "Write first", "value": 30}, {"label": "Meet first", "value": 45}]
+    comparison = send_a2ui_json_to_client(
+        ctx,
+        a2ui_json={
+            "version": "1.0",
+            "createSurface": {
+                "catalogId": ONE_A2UI_CATALOG_ID,
+                "components": [
+                    {"id": "root", "component": "SectionStack", "children": ["comparison"]},
+                    {
+                        "id": "comparison",
+                        "component": "BarChart",
+                        "label": "Preparation time",
+                        "unit": "minutes",
+                        "bars": bars,
+                    },
+                ],
+            },
+        },
+    )
+    assert comparison["status"] == "card_offered"
+    restored = sanitize_a2ui_surfaces_for_history(comparison)
+    assert restored[0]["createSurface"]["components"][1]["bars"] == bars
+
     # History sanitizer replaces OtpField with expired StatusBadge and strips untrusted dataModel keys
     ephemeral_handle = f"ephemeral_otp_handle_{999}"
     otp_surface = build_sensitive_code_surface(secret_ref=ephemeral_handle)
@@ -226,7 +254,103 @@ def test_send_a2ui_json_to_client_validates_and_sanitizes_history() -> None:
     assert any(d.get("activityType") == "one.a2ui_surface.v1" for d in descriptors)
 
 
-def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completions() -> None:
+def test_saved_schedule_control_can_offer_review_only_in_dev_typed_chat(monkeypatch):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    context = SimpleNamespace(state={"temp:one_execution_surface": "typed_chat"})
+    preview = review_pod_schedule_control("resume", refer_to_last=True, tool_context=context)
+    assert preview == {
+        "status": "review_requested",
+        "type": "pod.schedule_control",
+        "operation": "resume",
+        "query": "",
+        "refer_to_last": True,
+    }
+    assert pod_schedule_control_from_result({**preview, "schedule_id": "untrusted"}) == preview
+    assert pod_schedule_control_from_result({**preview, "query": "a different run"}) is None
+    context.state["temp:one_execution_surface"] = "scheduled_task"
+    assert review_pod_schedule_control("pause", "Pending work", tool_context=context) == {
+        "status": "invalid_proposal"
+    }
+
+
+@pytest.mark.parametrize("lane", ["dev", "uat", "production"])
+def test_schedule_review_delivers_terms_without_a_second_card(monkeypatch, lane):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", lane)
+    proposal = propose_pod_schedule(
+        "Next meeting prep",
+        "Prepare for the next meeting on Calendar.",
+        "weekly",
+        "2026-12-14T07:30:00-08:00",
+        "America/Los_Angeles",
+        "2026-12-28T07:30:00-08:00",
+    )
+    event = SimpleNamespace(
+        id="evt_1",
+        invocation_id="inv_1",
+        author="one",
+        partial=False,
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="propose_pod_schedule",
+                    response={**proposal, "request_id": "untrusted"},
+                )
+            ],
+        ),
+    )
+    raw = encode_native_chat_output(event)
+    decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
+    assert decoded["content"]["parts"] == [
+        {"functionResponse": {"name": "propose_pod_schedule", "response": proposal}}
+    ]
+    assert proposal["ends_at"] == "2026-12-28T15:30:00+00:00"
+    assert "7:30 AM PST" in proposal["display_time"]
+
+    # An inclusive final date must include that morning's run. The storage
+    # contract rejects every slot at or after the authorization cutoff.
+    recurring = ("Morning note", "Return one line", "daily", "2026-12-13T03:50:00+05:30")
+    inclusive = propose_pod_schedule(*recurring, "Asia/Kolkata", "2026-12-22")
+    assert inclusive["ends_at"] == "2026-12-22T18:30:00+00:00"
+    assert "ends_at" not in propose_pod_schedule(*recurring, "Asia/Kolkata", "2026-02-30")
+    assert "ends_at" not in propose_pod_schedule(*recurring, "Invalid/Zone", "2026-12-22")
+
+
+@pytest.mark.parametrize("environment", ["dev", "uat", "prod"])
+def test_schedule_controls_project_only_valid_terms_in_every_environment(monkeypatch, environment):
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
+    control = review_pod_schedule_control(
+        "resume",
+        refer_to_last=True,
+        tool_context=SimpleNamespace(state={"temp:one_execution_surface": "typed_chat"}),
+    )
+    event = SimpleNamespace(
+        id="evt_1",
+        invocation_id="inv_1",
+        author="one",
+        partial=False,
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="review_pod_schedule_control", response=control
+                ),
+                types.Part.from_function_response(
+                    name="propose_pod_schedule", response={"status": "proposal_ready"}
+                ),
+            ],
+        ),
+    )
+    raw = encode_native_chat_output(event)
+    decoded = json.loads(raw.decode("utf-8").split("data: ", 1)[1].strip())
+    assert decoded["content"]["parts"] == [
+        {"functionResponse": {"name": "review_pod_schedule_control", "response": control}}
+    ]
+
+
+def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completions(
+    monkeypatch,
+) -> None:
     cases = [
         (
             "manage_connector",
@@ -249,17 +373,6 @@ def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completion
             "calendar_proposal",
         ),
         (
-            "propose_pod_schedule",
-            propose_pod_schedule(
-                title="Weekly Portfolio Digest",
-                instruction="Compile weekly portfolio movers.",
-                repeat="weekly",
-                run_at="2026-12-14T07:30:00-08:00",
-                timezone_name="America/Los_Angeles",
-            ),
-            "schedule_proposal",
-        ),
-        (
             "propose_drive_file_share",
             {
                 "status": "proposal_ready",
@@ -270,6 +383,7 @@ def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completion
         ),
     ]
     for tool_name, payload, expected_kind in cases:
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
         event = SimpleNamespace(
             id="evt_1",
             invocation_id="inv_1",
@@ -291,9 +405,10 @@ def test_native_chat_output_projects_a2ui_surfaces_from_enriched_tool_completion
 
 
 def test_tier0_lean_core_budget_13_skills_and_parallel_a2ui_read_boundary() -> None:
-    assert len(EXPECTED_ONE_SKILL_NAMES) == 13
+    assert len(EXPECTED_ONE_SKILL_NAMES) == 15
     skills = load_one_domain_skills()
-    assert len(skills) == 13
+    assert len(skills) == 15
+    assert tuple(skill.name for skill in skills) == EXPECTED_ONE_SKILL_NAMES
     for skill in skills:
         for text in (skill.frontmatter.description, skill.instructions):
             assert "\u2014" not in text, f"Em dash found in skill {skill.frontmatter.name}"
@@ -341,3 +456,190 @@ async def test_workspace_connector_toolset_fails_closed_outside_private_pod(monk
     )
     tools = await toolset.get_tools(readonly_context=non_pod_live_ctx)
     assert tools == []
+
+
+def test_calendar_datetime_dict_formatting_everyday_persona() -> None:
+    import json
+
+    from hushh_mcp.one_adk.morphy_a2ui import (
+        build_browser_live_preview_surface,
+        build_calendar_schedule_surface,
+        build_connector_status_surface,
+        build_schedule_proposal_surface,
+    )
+    from hushh_mcp.one_adk.native_chat_output import _enriched_tool_a2ui_surfaces
+
+    # 1. Real Google Calendar nested start/end dicts never leak `{'dateTime': ...}`
+    schedule = build_calendar_schedule_surface(
+        events=[
+            {
+                "summary": "Product Design Review",
+                "start": {
+                    "dateTime": "2026-12-12T10:00:00-08:00",
+                    "timeZone": "America/Los_Angeles",
+                },
+                "end": {"dateTime": "2026-12-12T10:30:00-08:00", "timeZone": "America/Los_Angeles"},
+                "status": "confirmed",
+            },
+            {
+                "summary": "Company Offsite",
+                "start": {"date": "2026-12-14"},
+                "end": {"date": "2026-12-15"},
+                "status": "tentative",
+            },
+        ]
+    )
+    schedule_json = json.dumps(schedule, ensure_ascii=False)
+    assert "dateTime" not in schedule_json
+    assert "{'" not in schedule_json
+    assert "Sat, Dec 12 · 10:00 AM - 10:30 AM" in schedule_json
+    assert "Mon, Dec 14 · All day" in schedule_json
+    assert '"Confirmed"' in schedule_json
+    assert '"Tentative"' in schedule_json
+
+    # 2. Calendar proposal enrichment reads nested plan/start dicts cleanly
+    proposal_surfaces = _enriched_tool_a2ui_surfaces(
+        "propose_calendar_event",
+        {
+            "status": "proposal_ready",
+            "plan": {
+                "title": "Founder Sync",
+                "start_at": "2026-12-12T14:00:00-08:00",
+                "end_at": "2026-12-12T14:45:00-08:00",
+                "duration_minutes": 45,
+            },
+        },
+    )
+    assert len(proposal_surfaces) == 1
+    prop_json = json.dumps(proposal_surfaces[0], ensure_ascii=False)
+    assert "dateTime" not in prop_json
+    assert "Sat, Dec 12" in prop_json
+    assert "2:00 PM - 2:45 PM" in prop_json
+    assert "45 min" in prop_json
+
+    # 3. Everyday user persona: zero "sandbox", "private pod", or "MCP" in A2UI surfaces
+    for surface in (
+        build_connector_status_surface(
+            provider="gmail",
+            status="connected",
+            accounts=[{"email": "owner@hussh.si", "status": "connected", "primary": True}],
+        ),
+        build_connector_status_surface(provider="custom", status="connect_required"),
+        build_browser_live_preview_surface(
+            task_id="task_12345678",
+            title="Amazon Search",
+            origin="https://www.amazon.com",
+        ),
+        build_schedule_proposal_surface(
+            title="Morning Brief",
+            cadence_label="Daily",
+            instruction_summary="Check urgent emails",
+        ),
+    ):
+        dumped = json.dumps(surface).lower()
+        assert "sandbox" not in dumped
+        assert "private pod" not in dumped
+        assert "mcp" not in dumped
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("populated", [True, False])
+async def test_visual_calendar_read_preserves_adk_hook_and_wire_result(populated):
+    from contextlib import aclosing
+
+    from google.adk.agents import LlmAgent
+    from google.adk.models.base_llm import BaseLlm
+    from google.adk.models.llm_response import LlmResponse
+    from google.adk.runners import Runner
+    from google.adk.sessions import InMemorySessionService
+
+    from hushh_mcp.one_adk import external_read_boundary as boundary
+    from hushh_mcp.one_adk.chat_adk_app import build_native_visual_chat_app
+    from hushh_mcp.one_adk.native_chat_output import STATE_NATIVE_VISUAL_CHAT
+
+    class CalendarModel(BaseLlm):
+        requested: bool = False
+
+        async def generate_content_async(self, llm_request, stream=False):
+            part = types.Part(text="Finished.")
+            if not self.requested:
+                self.requested = True
+                part = types.Part(function_call=types.FunctionCall(name="calendar_events", args={}))
+            yield LlmResponse(content=types.Content(role="model", parts=[part]))
+
+    meeting = {"title": "Sample", "start": "2026-12-14T11:00:00Z", "end": "2026-12-14T12:00:00Z"}
+    result = {"status": "ok", "events": [meeting] if populated else []}
+
+    async def calendar_events() -> dict:
+        """Read the synthetic calendar."""
+        return result
+
+    executed = []
+
+    def after(tool, args, tool_context, tool_response):
+        value = boundary.after_external_read_tool(tool, args, tool_context, tool_response)
+        executed.append(bool(tool_context.state.get(boundary.STATE_INVOCATION_TOOLS_EXECUTED)))
+        return value
+
+    head = LlmAgent(
+        name="one",
+        model=CalendarModel(model="synthetic"),
+        tools=[calendar_events],
+        before_tool_callback=before_external_read_tool,
+        after_tool_callback=after,
+    )
+    app = build_native_visual_chat_app(head, app_name="one")
+    sessions = InMemorySessionService()
+    session = await sessions.create_session(app_name=app.name, user_id="owner")
+    responses = []
+    frames = []
+    async with Runner(app=app, session_service=sessions) as runner:
+        async with aclosing(
+            runner.run_async(
+                user_id=session.user_id,
+                session_id=session.id,
+                state_delta={
+                    boundary.STATE_EXECUTION_SURFACE: "typed_chat",
+                    STATE_NATIVE_VISUAL_CHAT: True,
+                },
+                new_message=types.Content(role="user", parts=[types.Part(text="My calendar")]),
+            )
+        ) as events:
+            async for event in events:
+                for part in (event.content.parts if event.content else []) or []:
+                    if part.function_response:
+                        responses.append(part.function_response.response)
+                        frames.append(encode_native_chat_output(event))
+
+    assert executed == [True]
+    assert responses == [result]
+    assert bool(b"validated_a2ui_json" in b"".join(frames)) is populated
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_location_has_only_the_gated_review_path(enabled):
+    from hushh_mcp.one_adk.location_chat_proposal import propose_location_action
+
+    proposal = propose_location_action("share_live", ["Example"], duration_hours=1)
+    event = SimpleNamespace(
+        id="event0",
+        invocation_id="invocation0",
+        author="one",
+        partial=False,
+        actions=SimpleNamespace(state_delta={}),
+        content=types.Content(
+            role="user",
+            parts=[
+                types.Part.from_function_response(
+                    name="propose_location_action",
+                    response=proposal,
+                )
+            ],
+        ),
+    )
+    frame = encode_native_chat_output(event, location_chat_review=enabled)
+    if enabled:
+        assert b"propose_location_action" in frame
+        assert b"validated_a2ui_json" not in frame
+    else:
+        assert frame == b""

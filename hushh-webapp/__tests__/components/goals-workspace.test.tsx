@@ -1,13 +1,17 @@
 import type { ComponentProps } from "react";
 import type { NativeWorkspaceRoute } from "@/lib/capacitor/native-workspace-surface";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatPlanningReceipt } from "@/components/agent/chat-planning-preview";
 import GoalsPage from "@/app/one/goals/page";
 import { GoalsWorkspace } from "@/components/goals/goals-workspace";
-import { ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
-import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import { readGoalPlanProposal } from "@/lib/goals/goal-plan-proposal";
+import { ChatGoalDraft, ChatGoalPlanCard } from "@/components/goals/chat-goal-plan-card";
+import { ChatSavedGoalsCard } from "@/components/goals/chat-saved-goals-card";
+import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { readGoalChatProposal, readGoalPlanProposal, type GoalWorkspaceOffer } from "@/lib/goals/goal-plan-proposal";
 import { dismissTopmostOverlay, unwindBackLayer } from "@/lib/navigation/back-layers";
+import { ApiService } from "@/lib/services/api-service";
+import { AuthService } from "@/lib/services/auth-service";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -24,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   findByDraft: vi.fn(),
   savePlan: vi.fn(),
   setStatus: vi.fn(),
+  setTaskStatus: vi.fn(),
   findRelevantGoalTasks: vi.fn(),
 }));
 
@@ -52,7 +57,10 @@ vi.mock("@/lib/services/todo-suggestion-service", () => ({
   findRelevantGoalTasks: mocks.findRelevantGoalTasks,
   MAX_GOAL_TASK_CANDIDATES: 100,
 }));
-vi.mock("@/lib/services/todo-list-pkm-service", () => ({ TODO_LIST_PKM_DOMAIN: "one_todos" }));
+vi.mock("@/lib/services/todo-list-pkm-service", () => ({
+  TODO_LIST_PKM_DOMAIN: "one_todos",
+  TodoListPkmService: { setStatus: mocks.setTaskStatus },
+}));
 
 const task: TodoItem = {
   id: "task-a", title: "Draft agenda", type: "manual", date: null, time: null,
@@ -88,6 +96,171 @@ describe("Goals workspace", () => {
     mocks.native = false;
     mocks.search = "";
     mocks.loadWorkspace.mockResolvedValue({ goals: [], tasks: [task] });
+  });
+
+  it("opens only the receipt goal in production Chat and keeps adding steps review-only", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
+    try {
+      const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
+      const fresh = { ...goal, id: "fresh", taskIds: [], outcome: "Check the launch plan" };
+      const open = vi.fn();
+      const receipt = { kind: "goal", state: "saved", goalId: fresh.id } as const;
+      const view = render(<ChatPlanningReceipt outcome={receipt} />);
+      expect(screen.queryByRole("link")).toBeNull();
+      view.rerender(<ChatPlanningReceipt outcome={receipt} onOpenGoal={open} />);
+      fireEvent.click(screen.getByRole("button", { name: "View goal" }));
+      expect(open).toHaveBeenCalledExactlyOnceWith(fresh.id);
+      const card = (id: string) => <ChatSavedGoalsCard key={id} receiptGoalId={id} active busy={false}
+        offer={{ target: "goal", intent: "view", query: "" }} credentials={credentials} onEditorOpenChange={vi.fn()} />;
+      mocks.loadWorkspace.mockResolvedValue({ goals: [goal, fresh], tasks: [task] });
+      view.rerender(card(fresh.id));
+      expect(await screen.findByText(fresh.outcome)).toBeVisible();
+      expect(screen.queryByText(goal.outcome)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Add steps" }));
+      expect(screen.getByLabelText("Task 1")).toHaveValue("");
+      expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+      expect(mocks.savePlan).not.toHaveBeenCalled();
+      view.rerender(card("gone"));
+      expect(await screen.findByText("This goal is no longer available.")).toBeVisible();
+      expect(screen.queryByText(goal.title)).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("edits a selected goal and completes saved goals and tasks only after confirmation", async () => {
+    const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
+    const secondGoal = { ...goal, id: "goal-b", targetDate: "2028-06-01", revision: 4 };
+    const readyTask = { ...task, status: "pending" as const, revision: 3, completedAt: null };
+    mocks.loadWorkspace.mockResolvedValue({ goals: [goal, secondGoal], tasks: [readyTask] });
+    mocks.savePlan.mockResolvedValue({ success: true });
+    mocks.setStatus.mockResolvedValue({ success: true });
+    mocks.setTaskStatus.mockResolvedValue({ success: true });
+    const onEditorOpenChange = vi.fn();
+    const card = (offer: GoalWorkspaceOffer["workspace"]) => (
+      <ChatSavedGoalsCard key={offer.target + offer.intent} active busy={false}
+        offer={offer} credentials={credentials} onEditorOpenChange={onEditorOpenChange} />
+    );
+    const request = readGoalChatProposal("review_saved_goal_workspace", {
+      status: "workspace_requested", type: "goals.workspace",
+      workspace: { target: "goal", intent: "edit", query: goal.title, updates: { title: "Launch checklist reviewed", steps: ["Collect", "Submit", "Verify"] } },
+    });
+    if (!request || !("workspace" in request)) throw new Error("Expected a saved-goal edit offer");
+    const view = render(card(request.workspace));
+    const match = await screen.findByRole("button", { name: /Plan launch.*2028-06-01/ });
+    expect(mocks.savePlan).not.toHaveBeenCalled();
+    fireEvent.click(match);
+    expect(screen.getByText(/0 of 1 steps complete/)).toBeVisible();
+    expect(screen.getByRole("list", { name: "Linked tasks" })).toHaveTextContent(/Next.*Draft agenda/);
+    fireEvent.click(screen.getByRole("button", { name: "Edit goal", exact: true }));
+    expect(screen.getByLabelText("Task 3")).toHaveValue("Verify");
+    expect(screen.getByLabelText("Goal name")).toHaveValue("Launch checklist reviewed");
+    expect(mocks.savePlan).not.toHaveBeenCalled();
+    const form = screen.getByRole("form", { name: "Edit goal" });
+    const revised = { ...secondGoal, title: "Launch checklist confirmed", revision: 5 };
+    fireEvent.change(screen.getByLabelText("Goal name"), { target: { value: revised.title } });
+    mocks.loadWorkspace.mockResolvedValueOnce({ goals: [goal, revised], tasks: [readyTask] });
+    fireEvent.submit(form);
+    await screen.findByText("Goal updated.");
+    expect(mocks.savePlan).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      goalId: secondGoal.id, expectedRevision: 4, confirmedByUser: true,
+      plan: expect.objectContaining({ title: revised.title, steps: ["Collect", "Submit", "Verify"] }),
+    }));
+    expect(mocks.create).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit goal" }));
+    expect(screen.getByLabelText("Goal name")).toHaveValue(revised.title);
+
+    view.rerender(card({ target: "goal", intent: "complete", query: goal.title }));
+    fireEvent.click(await screen.findByRole("button", { name: /Plan launch.*2028-06-01/ }));
+    const completeGoal = screen.getByRole("button", { name: "Mark goal complete" });
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+    fireEvent.click(completeGoal);
+    await screen.findByText("Goal marked complete.");
+    expect(mocks.setStatus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      goalId: secondGoal.id, expectedRevision: 4, confirmedByUser: true, status: "completed",
+    }));
+
+    view.rerender(card({ target: "task", intent: "complete", query: readyTask.title }));
+    const complete = await screen.findByRole("button", { name: "Mark task complete" });
+    expect(mocks.setTaskStatus).not.toHaveBeenCalled();
+    const next = { ...readyTask, id: "step-b", title: "Confirm agenda" };
+    mocks.loadWorkspace.mockResolvedValueOnce({
+      goals: [{ ...goal, taskIds: [task.id, next.id], targetDate: "2000-01-01" }], tasks: [next, task],
+    });
+    fireEvent.click(complete);
+    await screen.findByText("Task marked complete.");
+    expect(await screen.findByText(/1 of 2 steps complete/)).toHaveTextContent(/Behind.*overdue/);
+    expect(screen.getByRole("list", { name: "Linked tasks" })).toHaveTextContent(/Draft agenda.*Done.*Next.*Confirm agenda/);
+    expect(mocks.setTaskStatus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      task: readyTask, expectedRevision: 3, status: "done",
+    }));
+  });
+
+  it("releases the active editor when its Chat review is no longer current", async () => {
+    const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
+    const offer = { target: "goal", intent: "edit", query: goal.title } as const;
+    const onEditorOpenChange = vi.fn();
+    mocks.loadWorkspace.mockResolvedValue({ goals: [goal], tasks: [] });
+    const renderCard = (active: boolean) => <ChatSavedGoalsCard active={active} busy={false}
+      offer={offer} credentials={credentials} onEditorOpenChange={onEditorOpenChange} />;
+    const view = render(renderCard(true));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit goal" }));
+    expect(onEditorOpenChange).toHaveBeenLastCalledWith(true);
+    view.rerender(renderCard(false));
+    expect(onEditorOpenChange).toHaveBeenLastCalledWith(false);
+    expect(screen.queryByRole("form", { name: "Edit goal" })).not.toBeInTheDocument();
+    expect(mocks.savePlan).not.toHaveBeenCalled();
+  });
+
+  it("replies to one question and saves only the updated draft after explicit confirmation", async () => {
+    const wire = {
+      status: "proposal_ready", type: "goals.plan", title: "Prepare for the launch review",
+      outcome: "Arrive ready for the review", category: null, steps: ["Read the agenda"],
+    };
+    const question = {
+      question: "Which decision are you preparing for?",
+      answers: ["I own the launch date.", "I own support coverage.", "I own both.", "I’m taking notes."],
+    };
+    expect(readGoalPlanProposal({
+      ...wire, clarification: { ...question, answers: ["Launch date", " launch date "] },
+    })).toBeNull();
+    const onAnswer = vi.fn();
+    const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
+    const { rerender } = render(<ChatGoalPlanCard key="first" conversational credentials={credentials}
+      onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, clarification: question })!} />);
+    expect(screen.getByText(question.question)).toBeVisible();
+    expect(screen.getByText("Read the agenda")).toBeVisible();
+    rerender(<ChatGoalPlanCard key="first" conversational hidden credentials={credentials}
+      onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, clarification: question })!} />);
+    expect(screen.getByText(question.question)).toBeVisible();
+    expect(screen.queryByRole("group", { name: "Answers" })).not.toBeInTheDocument();
+    rerender(<ChatGoalPlanCard key="choose-first" conversational credentials={credentials}
+      onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, steps: [], clarification: question })!} />);
+    expect(screen.getByText(question.question)).toBeVisible();
+    expect(screen.queryByText("Read the agenda")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save goal" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: question.answers[1] }));
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith(question.answers[1]);
+    expect(mocks.create).not.toHaveBeenCalled();
+
+    const steps = ["Map launch-day support hours", "Flag coverage gaps"];
+    rerender(<>
+      <ChatGoalDraft plan={readGoalPlanProposal({ ...wire, steps: [], clarification: question })!} />
+      <ChatGoalPlanCard key="next" conversational credentials={credentials}
+        onAnswer={onAnswer} proposal={readGoalPlanProposal({ ...wire, steps })!} />
+    </>);
+    expect(screen.getByText(question.question)).toBeVisible();
+    const earlier = within(screen.getByRole("region", { name: "Earlier goal draft" }));
+    for (const answer of question.answers) expect(earlier.getByRole("button", { name: answer })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Refine in Chat" })).not.toBeInTheDocument();
+    expect(screen.getByText(steps[0])).toBeVisible();
+    expect(screen.getByRole("button", { name: "Edit details" })).toBeVisible();
+    mocks.create.mockResolvedValueOnce({ goalId: goal.id, result: { success: true } });
+    fireEvent.click(screen.getByRole("button", { name: "Save goal" }));
+    expect(await screen.findByRole("link", { name: "View goal" })).toBeVisible();
+    expect(mocks.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ steps }),
+      expect.objectContaining({ confirmedByUser: true, draftId: expect.any(String) }));
   });
 
   it("binds native collection and detail to the same editor and authored return path", async () => {
@@ -221,6 +394,51 @@ describe("Goals workspace", () => {
       }),
       expect.objectContaining({ confirmedByUser: true, draftId: expect.any(String) }),
     );
+  });
+
+  it("keeps a third reviewed approach selectable directly in Chat", () => {
+    const approaches = [
+      { label: "Buy gradually", tradeoff: "Spread out purchases.", steps: ["Prioritize purchases"] },
+      { label: "Upgrade comfort first", tradeoff: "Spend more on seating.", steps: ["Try chairs"] },
+      { label: "Reuse what I own", tradeoff: "Keep initial costs low, but check the old desk and chair for comfort first.", steps: ["Inventory available gear"] },
+    ];
+    const proposal = readGoalPlanProposal({ status: "proposal_ready", type: "goals.plan",
+      title: "Set up a home office", outcome: "A comfortable place for focused work",
+      category: "Home", steps: approaches[0].steps, approaches });
+    expect(proposal?.approaches).toHaveLength(3);
+    const credentials = { userId: mocks.owner, vaultKey: "test-key", vaultOwnerToken: "test-token" };
+    const onAnswer = vi.fn();
+    const view = render(<ChatGoalPlanCard conversational proposal={proposal!} credentials={credentials} onAnswer={onAnswer} />);
+    for (const option of approaches) {
+      expect(screen.getByRole("button", { name: option.label })).toHaveAccessibleDescription(option.tradeoff);
+      expect(screen.getByText(option.tradeoff)).toBeVisible();
+    }
+    // The shared button label is single-line. Both lines must wrap inside it and select the same path.
+    const description = screen.getByText(approaches[2].tradeoff);
+    const wrappingContent = description.closest("span.whitespace-normal");
+    expect(wrappingContent).toContainElement(screen.getByText(approaches[2].label));
+    fireEvent.click(description);
+    expect(onAnswer).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(approaches[2].label));
+    expect(screen.queryByRole("button", { name: "Save goal" })).not.toBeInTheDocument();
+    view.rerender(<ChatGoalPlanCard conversational earlierTurn hidden proposal={proposal!} credentials={credentials} onAnswer={onAnswer} />);
+    for (const option of approaches) {
+      const button = screen.getByRole("button", { name: option.label });
+      expect(button).toBeDisabled();
+      expect(screen.getByText(option.tradeoff)).toBeVisible();
+      fireEvent.click(button);
+    }
+    expect(onAnswer).toHaveBeenCalledTimes(1);
+    view.rerender(<ChatGoalPlanCard conversational proposal={proposal!} credentials={credentials} />);
+    fireEvent.click(screen.getByRole("button", { name: approaches[2].label }));
+    expect(screen.getByRole("button", { name: approaches[2].label })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText(approaches[2].steps[0])).toBeVisible();
+    expect(screen.queryByText(approaches[0].steps[0])).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save goal" })).toBeEnabled();
+    view.rerender(<ChatGoalDraft plan={{ ...proposal!, approaches: undefined, steps: approaches[2].steps }} />);
+    expect(screen.getByText(approaches[2].steps[0])).toBeVisible();
+    expect(screen.getByRole("button", { name: "Save goal" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Edit details" })).toBeDisabled();
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 
   it.each([false, true])("reconciles a chosen approach after an uncertain save (saved: %s)", async (alreadySaved) => {
@@ -406,5 +624,78 @@ describe("Goals workspace", () => {
     expect(screen.queryByRole("checkbox", { name: /Draft agenda/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Other tasks" }));
     expect(screen.getByRole("checkbox", { name: /Draft agenda/ })).not.toBeChecked();
+  });
+
+  it("hydrates read-only projected goals and linked step progress from Private Pod Agent-Custody on cold open before vault unlock", async () => {
+    mocks.unlocked = false;
+    publishValidatedAuthSessionPrincipal({
+      ownerId: mocks.owner,
+      firebaseUid: mocks.owner,
+      accountGeneration: 1,
+    });
+    const authSpy = vi
+      .spyOn(AuthService, "getCurrentUser")
+      .mockReturnValue({ uid: mocks.owner } as ReturnType<typeof AuthService.getCurrentUser>);
+    const statusSpy = vi
+      .spyOn(ApiService, "getPersonalAgentStatus")
+      .mockResolvedValue({ hostingMode: "hussh_pods" } as Awaited<
+        ReturnType<typeof ApiService.getPersonalAgentStatus>
+      >);
+    const podSpy = vi
+      .spyOn(ApiService, "ownerPodRequest")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            goals: [
+              {
+                id: "goal-cold-1",
+                title: "Ship autonomous pod readiness",
+                outcome: "Cold opens read agent-custody state without foreground unlock.",
+                status: "active",
+                target_date: "2028-02-29",
+                task_ids: ["task-cold-1"],
+                revision: 2,
+                updated_at: "2026-12-11T10:00:00.000Z",
+              },
+            ],
+            tasks: [
+              {
+                id: "task-cold-1",
+                title: "Verify cold open readback",
+                status: "done",
+                due_at: null,
+                revision: 1,
+                updated_at: "2026-12-11T10:00:00.000Z",
+              },
+            ],
+            sourceUpdatedAt: "2026-12-11T10:00:00.000Z",
+            recordedAtMs: 1_765_447_200_000,
+            sessionOnlyLockdown: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      );
+    try {
+      render(<GoalsWorkspace />);
+      const card = await screen.findByRole("button", {
+        name: /Ship autonomous pod readiness/,
+      });
+      expect(
+        screen.getByText(
+          "Synced from your private agent. Unlock your vault to add or edit goals.",
+        ),
+      ).toBeVisible();
+      expect(mocks.loadWorkspace).not.toHaveBeenCalled();
+      expect(screen.getByRole("button", { name: "New goal" })).toBeDisabled();
+
+      fireEvent.click(card);
+      expect(await screen.findByText("1 of 1 done")).toBeVisible();
+      expect(screen.getByText("Verify cold open readback")).toBeVisible();
+      expect(screen.getByText("Done")).toBeVisible();
+    } finally {
+      authSpy.mockRestore();
+      statusSpy.mockRestore();
+      podSpy.mockRestore();
+    }
   });
 });

@@ -6,7 +6,7 @@
  * Surfaces the two consent-preserving ways to add loved ones to a named Circle
  * *in context* (Check-In, SMS contacts, the share composer, …) instead of only
  * from the Circle detail screen:
- *   1. Invite an existing connection (targeted member invite they must accept).
+ *   1. Add existing connections, who join right away.
  *   2. Share the 12-character Circle code via the native/web share sheet.
  *
  * PRESENTATION + LOCAL SELECTION STATE ONLY. Every network mutation is delegated
@@ -60,6 +60,24 @@ function growErrorMessage(error: unknown, fallback: string): string {
     : fallback;
 }
 
+export function notifyCircleAddResult(
+  added: number,
+  requested: number,
+  fullMessage = added === 1
+    ? "Added to the Circle."
+    : `${added} people added to the Circle.`,
+): void {
+  const options = { className: connectTypography.toast };
+  if (!added) {
+    toast.warning("No people were added.", options);
+    return;
+  }
+  toast.success(
+    added < requested ? `Added ${added} of ${requested} people.` : fullMessage,
+    options,
+  );
+}
+
 /**
  * Self-contained "Add people" bottom sheet. Mirrors the Circle detail sheet but
  * owns its own eligibility/selection state so it can be embedded anywhere.
@@ -91,7 +109,7 @@ export function CircleInvitePeopleSheet({
   onInviteConnections: (
     circleId: string,
     inviteeUserIds: string[],
-  ) => Promise<void>;
+  ) => Promise<string[]>;
   onCancelMemberInvite: (inviteId: string) => Promise<void>;
   onInvited?: () => void;
 }) {
@@ -230,12 +248,8 @@ export function CircleInvitePeopleSheet({
     submitInFlightRef.current = true;
     setSubmitting(true);
     try {
-      await onInviteConnections(circleId, inviteeUserIds);
-      toast.success(
-        inviteeUserIds.length === 1
-          ? "Circle invitation sent."
-          : `${inviteeUserIds.length} Circle invitations sent.`, { className: connectTypography.toast },
-      );
+      const addedIds = await onInviteConnections(circleId, inviteeUserIds);
+      notifyCircleAddResult(addedIds.length, inviteeUserIds.length);
       setSelectedConnections(new Map());
       onInvited?.();
       await load();
@@ -286,7 +300,7 @@ export function CircleInvitePeopleSheet({
         <SheetHeader>
           <SheetTitle>Add people to {circleName}</SheetTitle>
           <SheetDescription>
-            Choose connections. They join after accepting.
+            Choose connections. They join right away.
           </SheetDescription>
         </SheetHeader>
 
@@ -517,7 +531,7 @@ export function CircleGrowActions({
   onInviteConnections: (
     circleId: string,
     inviteeUserIds: string[],
-  ) => Promise<void>;
+  ) => Promise<string[]>;
   onCancelMemberInvite: (inviteId: string) => Promise<void>;
   onInvited?: () => void;
   className?: string;

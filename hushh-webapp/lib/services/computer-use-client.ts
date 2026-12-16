@@ -81,6 +81,7 @@ export type DiscoveredBrowserTask = {
   binding: ComputerUseBinding;
   phase: ComputerUsePhase;
   current: boolean;
+  conversationId?: string | null;
 };
 
 async function boundedOwnerRequest<T>(
@@ -234,6 +235,9 @@ export class ComputerUseClient {
           },
           phase,
           current,
+          ...(typeof item?.conversation_id === "string" && item.conversation_id
+            ? { conversationId: item.conversation_id }
+            : {}),
         };
       });
     });
@@ -298,6 +302,7 @@ export class ComputerUseClient {
       goal: string;
       allowedOrigins: string[];
       startPaused?: boolean;
+      conversationId?: string;
     },
     signal: AbortSignal,
   ): Promise<ComputerUseSnapshot> {
@@ -312,6 +317,7 @@ export class ComputerUseClient {
       goal: string;
       allowedOrigins: string[];
       startPaused?: boolean;
+      conversationId?: string;
     },
     signal: AbortSignal,
   ): Promise<ComputerUseSnapshot> {
@@ -319,6 +325,11 @@ export class ComputerUseClient {
       throw new Error("BROWSER_CLOUD_GATE_UNAVAILABLE");
     const admission = this.admission;
     const expectedIncarnation = this.incarnation;
+    const safeConversationId =
+      typeof input.conversationId === "string" &&
+      /^[a-zA-Z0-9_.:-]{1,256}$/.test(input.conversationId)
+        ? input.conversationId
+        : undefined;
     const response = await this.request("/api/one/pod/browser/tasks", {
       method: "POST",
       signal,
@@ -332,6 +343,7 @@ export class ComputerUseClient {
         allowed_origins: input.allowedOrigins,
         fields: [],
         ...(input.startPaused ? { start_paused: true } : {}),
+        ...(safeConversationId ? { conversation_id: safeConversationId } : {}),
       }),
     });
     if (!response.ok) throw new Error("BROWSER_TASK_UNAVAILABLE");
@@ -363,8 +375,29 @@ export class ComputerUseClient {
   }
 
   transport(): ComputerUseTransport {
-    return createDirectComputerUseTransport(this.request, (binding, reviewId, signal) =>
-      boundedOwnerRequest(signal, request => this.confirmReview(binding, reviewId, request)),
+    return createDirectComputerUseTransport(
+      this.request,
+      (binding, reviewId, signal) =>
+        boundedOwnerRequest(signal, (request) =>
+          this.confirmReview(binding, reviewId, request),
+        ),
+      async (binding, signal) => {
+        if (
+          signal.aborted ||
+          !this.isCurrent() ||
+          binding.ownerId !== this.ownerId ||
+          binding.podId !== this.admission?.podId
+        ) {
+          return null;
+        }
+        if (typeof ApiService.resolveOwnerPodBrowserStreamSession !== "function") {
+          return null;
+        }
+        return ApiService.resolveOwnerPodBrowserStreamSession(
+          binding.podId,
+          () => this.isCurrent() && !signal.aborted,
+        );
+      },
     );
   }
 

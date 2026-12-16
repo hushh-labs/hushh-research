@@ -18,8 +18,7 @@ def test_prompt_permits_handoff_and_public_links():
     # still refuses the dangerous patterns
     assert "without owner approval" in text
     assert "notification" in text  # refuses coordinates in notifications
-    # never offers unsupported channels
-    assert "sms" in text or "email" in text
+    assert "unbounded links" in text  # refuses arbitrary/unbounded links
 
 
 def test_prompt_still_forbids_agent_returning_coordinates():
@@ -30,5 +29,5 @@ def test_prompt_still_forbids_agent_returning_coordinates():
 def test_prompt_instructs_choice_and_confirmation_tools():
     text = _manifest().system_instruction.lower()
     assert "request_" in text  # references the choice/confirmation tools
-    assert "do not guess" in text or "don't guess" in text
-    assert "confirm" in text and ("irreversible" in text or "bulk" in text or "everyone" in text)
+    assert "never invent or guess" in text or "do not guess" in text or "don't guess" in text
+    assert "request_confirmation" in text and "confirm" in text

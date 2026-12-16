@@ -201,7 +201,7 @@ export function CommunicationPreferencesSection(props: CommunicationPreferencesP
           icon={LockedRowIcon}
           iconTone="capability"
           title="Unlock to edit"
-          description="Stored in your vault."
+          description="Unlock to customize how One writes to you."
           onClick={props.onRequestUnlock}
           chevron
         />

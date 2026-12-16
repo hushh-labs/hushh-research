@@ -206,14 +206,13 @@ type ErrorPayload = {
 };
 
 function feedRequestError(payload: ErrorPayload, status: number): Error {
-  const detail = payload.detail;
-  const message =
-    typeof detail === "string"
-      ? detail
-      : detail && typeof detail.message === "string"
-        ? detail.message
-        : payload.error;
-  return new Error(message || `Request failed: ${status}`);
+  const { detail } = payload;
+  const { message, code } = typeof detail === "string" ? { message: detail, code: undefined } : detail ?? {};
+  const reason = typeof message === "string" ? message : payload.error;
+  return Object.assign(new Error(reason || `Request failed: ${status}`), {
+    code: typeof code === "string" ? code : undefined,
+    status,
+  });
 }
 
 async function authHeader(idToken: string): Promise<Record<string, string>> {

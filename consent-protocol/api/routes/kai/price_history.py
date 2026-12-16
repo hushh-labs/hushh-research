@@ -125,6 +125,14 @@ async def get_stock_price_history(
         "NASDAQ",
         "NYSE",
         "AMEX",
+        "ARCA",
+        "PCX",
+        "BTS",
+        "NMS",
+        "NGM",
+        "NCM",
+        "NYQ",
+        "ASE",
         "NYSE AMERICAN",
         "NYSE ARCA",
         "CBOE",
@@ -135,7 +143,7 @@ async def get_stock_price_history(
         "NASDAQ GLOBAL SELECT MARKET",
         "NASDAQ CAPITAL MARKET",
     }:
-        raise HTTPException(status_code=422, detail="Select a supported US-listed stock.")
+        raise HTTPException(status_code=422, detail="Select a supported US-listed security.")
     verify_listing = market == "US" and not exchange
     if verify_listing:
         # Unknown symbols are limited to plain US ticker and share-class syntax.

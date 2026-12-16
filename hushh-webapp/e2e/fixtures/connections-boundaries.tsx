@@ -2,6 +2,7 @@
 // transport, popup controller, Picker adapter and card actions are unchanged.
 import { createContext, useState } from "react";
 export function usePathname() { return "/"; }
+export function useSearchParams() { return new URLSearchParams(); }
 // This layout fixture has no unlocked encrypted custom-connector catalog.
 export const loadCustomConnectorConfigurations = async () => [];
 export const loadCustomConnectorSnapshot = async () => ({
@@ -32,7 +33,7 @@ export const AuthService = {
   linkGoogleIdentity: async () => { throw new Error("No identity mutation in the layout fixture"); },
 };
 export function useVault() {
-  return { vaultOwnerToken: "synthetic-owner", isVaultUnlocked: true, getVaultOwnerToken: () => "synthetic-owner" };
+  return { vaultKey: privateConnectors() ? "synthetic-vault" : undefined, vaultOwnerToken: "synthetic-owner", isVaultUnlocked: true, getVaultOwnerToken: () => "synthetic-owner" };
 }
 // Same synthetic vault as `useVault`, for components that read the context.
 export const VaultContext = createContext<{ vaultOwnerToken: string } | null>({
@@ -75,6 +76,18 @@ export async function connectVaultPlaid() {
 export async function disconnectVaultPlaid() {
   throw new Error("No Plaid mutation in the layout fixture");
 }
+export function hasVaultConnections() {
+  return false;
+}
+export function buildVaultPlaidStatus() {
+  return null;
+}
+export async function refreshVaultConnections() {
+  return {};
+}
+export async function loadFinancialForVault() {
+  return null;
+}
 export function useRouter() {
   return {
     push: (href: string) => window.history.pushState({}, "", href),
@@ -87,6 +100,10 @@ export const HushhAuth = {
 export async function streamAgentChat() {
   throw new Error("Private chat is not admitted in the layout fixture");
 }
+// The native cloud-chat relay imports these readers; no private trace exists here.
+export const parseSafeAdkTrace = () => null;
+export const buildNativeAdkToolEvent = () => null;
+export const parseNativeClientDirectiveToToolEvent = () => null;
 export const app = null;
 export const auth = null;
 export const prepareRecaptchaVerifier = () => {
@@ -105,6 +122,7 @@ export const buildTodo = taskMutationUnavailable;
 export const calendarTodoInput = taskMutationUnavailable;
 export const createTodo = taskMutationUnavailable;
 export const isLiveAgentTodo = taskMutationUnavailable;
+export const calendarTodoSourceId = () => null;
 export const TodoListPkmService = {
   load: async () => { throw new Error("No task reads in the public layout fixture"); },
   setStatus: async () => { throw new Error("No task writes in the public layout fixture"); },
@@ -124,9 +142,24 @@ export const HushhVault = unavailableNativeBridge("HushhVault");
 export const HushhConsent = unavailableNativeBridge("HushhConsent");
 export const HushhNotifications = unavailableNativeBridge("HushhNotifications");
 export const HushhLocation = unavailableNativeBridge("HushhLocation");
+const privateConnectors = () => document.documentElement.dataset.privateConnectors === "true";
+const ownerStatus = async () => privateConnectors()
+  ? { hostingMode: "hussh_pods", state: "active" }
+  : { hostingMode: "shared" };
 export const ApiService = {
-  // This fixture explicitly rehearses a recorded Shared owner.
-  getPersonalAgentStatus: async () => ({ hostingMode: "shared" as const }),
+  getPersonalAgentStatus: ownerStatus,
+  getPersonalAgentStatusForRouting: ownerStatus,
+  ownerPodRequest: async (path: string, init?: RequestInit) => {
+    if (!privateConnectors() || (init?.method ?? "GET") !== "GET") {
+      throw new Error("Unexpected private connector request");
+    }
+    const connectorId = /^connectors\/(gmail|calendar|drive|contacts)$/.exec(path)?.[1];
+    if (!connectorId) return new Response(null, { status: 404 });
+    return Response.json({
+      connectorId, status: connectorId === "gmail" ? "connected" : "absent",
+      capabilities: { read: connectorId === "gmail" },
+    });
+  },
   getAuthHeaders: (token: string) => ({ Authorization: `Bearer ${token}` }),
   // eslint-disable-next-line no-restricted-syntax -- Synthetic ApiService transport intercepted by the browser harness; never a product component.
   apiFetch: (path: string, options: RequestInit) => fetch(path, options),

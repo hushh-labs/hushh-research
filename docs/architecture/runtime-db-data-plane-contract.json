@@ -356,10 +356,11 @@
       "exact_tables": [
         "conversations",
         "direct_message_blocks",
+        "direct_message_conversation_preferences",
         "direct_message_reactions"
       ],
-      "primary_access_path": "Firebase-authenticated Direct Messages service and /api/one/messages routes. Conversation creation and message insertion lock and verify only the canonical active connections pair; they never infer eligibility from Circle membership, trusted_connections, or a connection origin. Read paths remain participant-scoped after a connection ends.",
-      "retention_policy": "Conversation-pair, directed block, and participant reaction metadata remain while both accounts exist. Ending a connection does not delete a conversation; it changes the write gate to read-only. A directed block remains until its blocker explicitly removes it or either account is deleted, including through a later reconnection.",
+      "primary_access_path": "Firebase-authenticated Direct Messages service and /api/one/messages routes. Conversation creation and message insertion lock and verify only the canonical active connections pair; they never infer eligibility from Circle membership, trusted_connections, or a connection origin. Read paths remain participant-scoped after a connection ends. Private mute, favorite, pin and archive setters bind the authenticated owner to that existing participant history; they never grant send access. Push eligibility checks the recipient's saved mute both before dispatch and at the provider boundary.",
+      "retention_policy": "Conversation-pair, directed block, participant reaction and owner preference metadata remain while both accounts exist. Preferences are bounded to two rows per conversation and cascade with their owner or conversation; no retention job or copied message content is added. Ending a connection does not delete a conversation; it changes the send gate to read-only while owner-private notification and organization choices remain editable. A directed block remains until its blocker explicitly removes it or either account is deleted, including through a later reconnection.",
       "deletion_behavior": "Actor-profile foreign keys cascade conversation, directed block, and reaction rows on account deletion; message rows cascade from a deleted conversation and their reactions cascade with them. AccountService also removes the participant graph explicitly so no relationship history is retained for an erased account.",
       "trust_boundary": "Only canonical participant IDs, opaque UUIDs and timestamps are plaintext. RLS is default-deny with no client-table policies; authenticated routes/service enforce participant reads, block ownership and response shaping. The database trigger locks the canonical connection row and rejects new writes after revocation or either directed block, while history remains readable through the participant API.",
       "plaintext_posture": "relationship_metadata_only",
@@ -622,6 +623,21 @@
       "trust_boundary": "Legacy provider-derived receipt summaries and preview artifacts are read-only. Trigger 265 blocks INSERT and UPDATE on the receipt and artifact tables, while API gates prevent new server-side Gmail receipt reads and summary creation.",
       "plaintext_posture": "legacy_sensitive_derived_cache_read_only_no_new_writes",
       "expected_row_growth": "frozen_pending_device_owned_reader"
+    },
+    {
+      "id": "calendar_booking_records",
+      "owner": "backend-runtime-governance",
+      "data_class": "personal_encrypted",
+      "lifecycle_status": "current",
+      "exact_tables": [
+        "calendar_booking_records"
+      ],
+      "primary_access_path": "Owner Calendar booking routes and the public guest booker. A guest reaches one record only through a sealed capability, and every owner read and write is scoped to the owner. Competing writes for one owner are serialized with a transaction advisory lock.",
+      "retention_policy": "One row per availability schedule, booking link, reservation or one-time review receipt. A row that carries retire_at stops being readable once that time passes and is deleted on the owner's next write session. A row without retire_at stays until the owner removes it or deletes the account.",
+      "deletion_behavior": "The owner can remove a record at any time. Owner deletion removes every row through the actor_profiles cascade, and the migration refreshes the account deletion write guards.",
+      "trust_boundary": "Every record body, including link and guest capabilities, is authenticated ciphertext bound to the owner, record kind and record id, so a row cannot be replayed under another owner or kind. The table holds no provider token, vault key or plaintext guest detail. Guest input is untrusted and cannot itself execute tools, send mail or write PKM.",
+      "plaintext_posture": "owner_kind_record_id_and_retirement_time_only_with_all_content_sealed",
+      "expected_row_growth": "bounded_by_each_owner_s_schedules_links_and_reservations_with_review_receipts_and_holds_retired_by_time"
     },
     {
       "id": "calendar_incremental_sync_state",
@@ -1020,7 +1036,7 @@
       "exact_tables": [
         "trusted_connections"
       ],
-      "primary_access_path": "Generalized directional trusted-connection graph. Written only via Agent One (add/remove/list intents delegated to the agent_connections lane) and via circle-invite claim (one-way claimerâ†’inviter edge); read in-process by any backend agent (e.g. Location, Email) through TrustedConnectionsService for SOS recipient resolution and check-in targeting. People are resolved read-only through the One Location verified-recipient directory. Supersedes the former one_location_network_connections table; its forward-only removal is pending live row-count, retention, and backup preflight.",
+      "primary_access_path": "Generalized directional trusted-connection graph. Written only via Agent One (add/remove/list intents delegated to the agent_connections lane) and via circle-invite claim (one-way claimer\u00e2\u2020\u2019inviter edge); read in-process by any backend agent (e.g. Location, Email) through TrustedConnectionsService for SOS recipient resolution and check-in targeting. People are resolved read-only through the One Location verified-recipient directory. Supersedes the former one_location_network_connections table; its forward-only removal is pending live row-count, retention, and backup preflight.",
       "retention_policy": "Active directed edges persist as the owner's relationship graph; revoked edges are retained only for bounded operational review before compaction.",
       "deletion_behavior": "Delete rows where the deleting account is the owner or the trusted user; revoke active edges before deletion where possible.",
       "trust_boundary": "Backend stores only connection metadata (owner and trusted-user references, status, source, resolution method, optional label, timestamps). It stores no raw contact identifiers, coordinates, or PKM values, and a connection grants no data access on its own.",
@@ -2632,6 +2648,38 @@
       "trust_boundary": "Recipient Finance ciphertext is withheld until verified RIA acceptance atomically activates the canonical connection. Every read rechecks participant, status, expiry, advisor role, current key and connection. Blocking/disconnection is terminal. Explicit two-party time agreement precedes the existing Calendar review/execute boundary. Test-mode Stripe price, plan revision, destination and provider payment state are authoritative; payment never broadens consent or permits trading.",
       "plaintext_posture": "introduction_relationship_meeting_and_billing_metadata_only_finance_contents_recipient_encrypted",
       "expected_row_growth": "one_open_review_per_owner_advisor_pair_one_payment_per_offer_revision_and_bounded_provider_cleanup_refs"
+    },
+    {
+      "id": "feed_attention_owner_presentation",
+      "owner": "backend-runtime-governance",
+      "data_class": "personal_metadata",
+      "lifecycle_status": "uat_synthetic",
+      "exact_tables": [
+        "feed_attention_activations",
+        "feed_attention_case_state",
+        "feed_attention_preferences"
+      ],
+      "primary_access_path": "Opt-in owner-authenticated Feed attention read and explicit presentation feedback; never source action authority.",
+      "retention_policy": "One current revision per owner/case and explicit preference key while the account exists. No source contents or historical telemetry.",
+      "deletion_behavior": "Foreign-key cascade on actor deletion and existing account deletion write guards; feature rollback retains records and switches the reader off.",
+      "trust_boundary": "Owner-bound opaque case/person digests, closed agent/type enums, material/seen/dismissed hashes and timestamps only. No coordinates, names, message/document contents, payment values, keys or provider credentials.",
+      "plaintext_posture": "bounded_owner_presentation_metadata_only",
+      "expected_row_growth": "bounded_by_owner_cases_and_explicit_preferences"
+    },
+    {
+      "id": "feed_attention_runtime_switch",
+      "owner": "repo-operations",
+      "data_class": "reference",
+      "lifecycle_status": "uat_synthetic",
+      "exact_tables": [
+        "feed_attention_runtime"
+      ],
+      "primary_access_path": "Request-time server read of a single operator-controlled UAT presentation kill switch; no public write endpoint.",
+      "retention_policy": "One fixed reference row.",
+      "deletion_behavior": "Retain on application rollback; empty-only schema down path.",
+      "trust_boundary": "Boolean opt-in and revision only; positive UAT deployment lane also required. No owner records or secrets.",
+      "plaintext_posture": "non_personal_rollout_metadata_only",
+      "expected_row_growth": "one_fixed_row"
     }
   ]
 }

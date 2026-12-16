@@ -24,6 +24,7 @@ def build_scheduled_one_agent(
     from hushh_mcp.one_adk.agent_tree import build_one_text_agent
     from hushh_mcp.one_adk.scheduled_action_approval import (
         propose_scheduled_checkpoint_note,
+        propose_scheduled_gmail_send,
         scheduled_verification_tools_enabled,
     )
 
@@ -43,6 +44,10 @@ def build_scheduled_one_agent(
             from google.adk.tools import FunctionTool
 
             head.tools = [*head.tools, FunctionTool(propose_scheduled_checkpoint_note)]
+    if environment == "dev":
+        from google.adk.tools import FunctionTool
+
+        head.tools = [*head.tools, FunctionTool(propose_scheduled_gmail_send)]
     if require_function_call:
         # Task-mode prose ends the Gemini turn without an ADK result. Keep every
         # admitted tool available, including the native, schema-validated finish.

@@ -250,7 +250,17 @@ async def test_a_calendar_change_runs_once_on_the_owners_own_confirmation(agent)
     assert google.calls("POST", EVENTS) == [], "nothing reaches Google before confirmation"
 
     client = _client()
-    first = client.post(f"/api/one/pod/actions/{proposal_id}/confirm", headers=OWNER_SESSION)
+    wrong = client.post(
+        f"/api/one/pod/actions/{proposal_id}/confirm",
+        headers=OWNER_SESSION,
+        json={"account_id": "another"},
+    )
+    assert wrong.status_code == 409 and not google.calls("POST", EVENTS)
+    first = client.post(
+        f"/api/one/pod/actions/{proposal_id}/confirm",
+        headers=OWNER_SESSION,
+        json={"account_id": "default"},
+    )
     again = client.post(f"/api/one/pod/actions/{proposal_id}/confirm", headers=OWNER_SESSION)
 
     assert first.status_code == 200, first.text

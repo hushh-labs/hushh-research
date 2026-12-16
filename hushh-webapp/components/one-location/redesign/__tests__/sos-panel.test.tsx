@@ -609,12 +609,33 @@ describe("SosPanel", () => {
       name: /press and hold for two seconds/i,
     })).toBeNull();
     expect(screen.queryByText("No emergency contacts")).toBeNull();
+    expect(screen.getByTestId("sms-empty-setup-guide")).toBeInTheDocument();
+    expect(screen.getByText("How Save My Soul works")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Add emergency contacts" }),
     ).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(3_000));
     expect(onTrigger).not.toHaveBeenCalled();
     expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("shows a plain-text local emergency number reference without a call link when emergency info is available", () => {
+    render(
+      <SosPanel
+        {...baseProps}
+        recipients={[]}
+        emergency={{
+          countryCode: "US",
+          countryName: "United States",
+          number: "911",
+          label: "Emergency services",
+        }}
+      />,
+    );
+    const ref = screen.getByTestId("sms-local-emergency-reference");
+    expect(ref).toHaveTextContent("911");
+    expect(ref).toHaveTextContent("United States");
+    expect(screen.queryByRole("link")).toBeNull();
   });
 
   it("does not flash the empty state while the SMS Circle roster is refreshing", () => {

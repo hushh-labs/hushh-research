@@ -7,6 +7,7 @@ vi.mock('@/lib/services/private-agent-specialist-chat', () => ({ ownerContentIsP
 const mocks = vi.hoisted(() => ({
   native: false,
   privateConnect: vi.fn(),
+  accounts: vi.fn(),
   gmailStartConnect: vi.fn(),
   gmailGetStatus: vi.fn(),
   gmailStartNative: vi.fn(),
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   connectCalendar: vi.fn(),
 }));
 
+vi.mock('@/lib/services/private-google-connections', () => ({ privateGoogleAccounts: mocks.accounts }));
 vi.mock('@/lib/one/google-native-connect', () => ({ connectGoogleConnector: mocks.privateConnect }));
 vi.mock("@capacitor/core", () => ({
   Capacitor: { isNativePlatform: () => mocks.native },
@@ -137,6 +139,47 @@ describe("connectGmailInPlace (web)", () => {
       expect(mocks.gmailStartConnect).not.toHaveBeenCalled();
       expect(mocks.gmailStartNative).not.toHaveBeenCalled();
     } finally { window.removeEventListener('hushh:google-connector-intent', receive); }
+  });
+
+  it('completes 1-account hosted-web private Gmail sign-in in Agent Chat and returns connected (regression for boolean->not_connected bug)', async () => {
+    placement.mockResolvedValue(true);
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: 'connected' });
+    mocks.gmailGetStatus.mockResolvedValue({
+      connected: true,
+      scope_csv: '',
+      compose_permission_granted: true,
+      modify_permission_granted: true,
+      send_permission_granted: true,
+    });
+    const start = connectGmailInPlace({
+      owner,
+      purpose: 'read',
+      vaultOwnerCapability: 'synthetic-capability',
+    });
+    await expect(start.result).resolves.toBe('connected');
+    expect(popup.close).toHaveBeenCalled();
+    expect(mocks.privateConnect).toHaveBeenCalledWith('gmail', expect.objectContaining({
+      vaultOwnerCapability: 'synthetic-capability',
+    }));
+    expect(mocks.gmailStartConnect).not.toHaveBeenCalled();
+  });
+
+  it('fails a private Gmail recheck without a server verdict', async () => {
+    placement.mockResolvedValue(true);
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: 'connected' });
+    mocks.gmailGetStatus.mockRejectedValueOnce(new Error('offline'));
+    await expect(connectGmailInPlace({ owner, purpose: 'send' }).result).resolves.toBe('failed');
+  });
+
+  it('maps GOOGLE_POPUP_BLOCKED on hosted-web private Gmail sign-in to window_blocked instead of failed', async () => {
+    placement.mockResolvedValue(true);
+    mocks.privateConnect.mockResolvedValue({ ok: false, code: 'GOOGLE_POPUP_BLOCKED' });
+    const start = connectGmailInPlace({
+      owner,
+      purpose: 'read',
+      vaultOwnerCapability: 'synthetic-capability',
+    });
+    await expect(start.result).resolves.toBe('window_blocked');
   });
 
   it("opens the window synchronously, before any await, and never navigates this window", () => {
@@ -519,11 +562,111 @@ describe("connectCalendarInPlace", () => {
   });
 
   it("does not report connected after denied Calendar consent", async () => {
+    mocks.calendarStatus.mockResolvedValue({ connected: true, status: "connected", access_level: "manage" });
     const start = connectCalendarInPlace({ owner, accessLevel: "manage" });
     await vi.waitFor(() => expect(popup.location.replace).toHaveBeenCalled());
     const { attemptId } = attemptIn(popup, GOOGLE_ATTEMPT_KEY);
     post(calendarSettlement(attemptId, "cancelled"), popup);
     await expect(start.result).resolves.not.toBe("connected");
+  });
+
+  it('does not infer an added account from a successful popup and existing permissions', async () => {
+    mocks.calendarStatus.mockResolvedValue({ accounts: [
+      { account_id: 'default', status: 'connected', connected: true, access_level: 'manage' },
+      { account_id: 'existing', status: 'connected', connected: true, access_level: 'manage' },
+    ] });
+    const start = connectCalendarInPlace({ owner, accessLevel: 'manage', additional: true });
+    await vi.waitFor(() => expect(popup.location.replace).toHaveBeenCalled());
+    post(calendarSettlement(attemptIn(popup, GOOGLE_ATTEMPT_KEY).attemptId), popup);
+    await expect(start.result).resolves.toBe('failed');
+    expect(inPlaceConnectCopy('calendar', 'failed')).toContain('Refresh Calendar');
+  });
+
+  const primary = {
+    accountId: 'a'.repeat(32), isDefault: true, status: 'connected',
+    capabilities: { read: true, manage: true, calendarList: true },
+  };
+  const secondary = { ...primary, accountId: 'b'.repeat(32), isDefault: false, credentialId: 'synthetic' };
+
+  it.each([
+    [true, true, true, 'connected'],
+    [false, true, true, 'not_connected'],
+    [true, false, true, 'not_connected'],
+    [true, true, false, 'not_connected'],
+  ] as const)('checks the private reconnect target for read=%s manage=%s list=%s', async (read, manage, calendarList, expected) => {
+    placement.mockResolvedValue(true);
+    mocks.native = true;
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: 'connected', accountId: secondary.accountId });
+    mocks.accounts.mockResolvedValue([primary, { ...secondary, capabilities: { read, manage, calendarList } }]);
+    const start = connectCalendarInPlace({ owner, accountId: secondary.accountId, accessLevel: 'manage', includeCalendarList: true });
+    await expect(start.result).resolves.toBe(expected);
+    expect(mocks.privateConnect).toHaveBeenCalledWith('calendar', expect.objectContaining({
+      mailAccount: { mode: 'reconnect', accountId: secondary.accountId, credentialId: secondary.credentialId },
+    }));
+  });
+
+  it.each([undefined, primary.accountId, 'c'.repeat(32)])('rejects an unverified added account %s', async accountId => {
+    placement.mockResolvedValue(true);
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: 'connected', accountId });
+    mocks.accounts.mockResolvedValue([primary, secondary]);
+    mocks.calendarStatus.mockResolvedValue({ accounts: [{ account_id: 'default', status: 'connected', connected: true, access_level: 'manage' }] });
+    await expect(connectCalendarInPlace({ owner, additional: true, accessLevel: 'manage' }).result).resolves.not.toBe('connected');
+  });
+
+  it('fails a private Calendar recheck without a server verdict', async () => {
+    placement.mockResolvedValue(true);
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: 'connected' });
+    mocks.accounts.mockResolvedValue([primary]);
+    mocks.calendarStatus.mockRejectedValueOnce(new Error('offline'));
+    await expect(connectCalendarInPlace({ owner, accessLevel: 'manage' }).result).resolves.toBe('failed');
+  });
+
+  it("completes 1-account and multi-account hosted-web private Calendar sign-in in Agent Chat and returns connected", async () => {
+    placement.mockResolvedValue(true);
+    mocks.privateConnect.mockResolvedValue({ ok: true, status: "connected" });
+    mocks.calendarStatus.mockResolvedValue({
+      connected: true,
+      status: "connected",
+      access_level: "manage",
+      calendar_list_access: true,
+      accounts: [
+        { account_id: "default", connected: true, status: "connected", access_level: "manage", calendar_list_access: true },
+        { account_id: "acct_2", connected: true, status: "connected", access_level: "manage", calendar_list_access: true },
+      ],
+    });
+    mocks.accounts.mockResolvedValue([primary, secondary]);
+    const single = connectCalendarInPlace({
+      owner,
+      accessLevel: "manage",
+      includeCalendarList: true,
+      vaultOwnerCapability: "synthetic-capability",
+    });
+    await expect(single.result).resolves.toBe("connected");
+    expect(mocks.privateConnect).toHaveBeenCalledWith(
+      "calendar",
+      expect.objectContaining({
+        includeCalendarList: true,
+        vaultOwnerCapability: "synthetic-capability",
+      }),
+    );
+
+    mocks.privateConnect.mockResolvedValueOnce({ ok: true, status: 'connected', accountId: secondary.accountId });
+    const additional = connectCalendarInPlace({
+      owner,
+      accessLevel: "manage",
+      additional: true,
+      includeCalendarList: true,
+      vaultOwnerCapability: "synthetic-capability",
+    });
+    await expect(additional.result).resolves.toBe("connected");
+    expect(mocks.privateConnect).toHaveBeenLastCalledWith(
+      "calendar",
+      expect.objectContaining({
+        mailAccount: { mode: "add" },
+        includeCalendarList: true,
+        vaultOwnerCapability: "synthetic-capability",
+      }),
+    );
   });
 
   it("connects natively through the platform sheet", async () => {

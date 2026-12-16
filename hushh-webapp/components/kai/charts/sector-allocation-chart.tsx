@@ -5,8 +5,7 @@ import { ChevronDown, ChevronUp } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { allocationColor } from "@/lib/kai/allocation-colors";
-import { formatCurrencyAdaptive as formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoney, formatSavedPortfolioMoneyWhole } from "@/lib/kai/market-value-format";
 import styles from "@/components/kai/shared/finance-workspace.module.css";
 import { cn } from "@/lib/utils";
 import { AllocationSection } from "./allocation-section";
@@ -25,10 +24,14 @@ interface SectorAllocationChartProps {
   title?: string;
   subtitle?: string;
   embedded?: boolean;
+  currency?: string;
 }
 
-export function SectorAllocationChart({ holdings, className, responsive = true, title = "Sector Allocation", subtitle, embedded }: SectorAllocationChartProps) {
-  useMarketCurrency();
+export function SectorAllocationChart({ holdings, className, responsive = true, title = "Sector Allocation", subtitle, embedded, currency = "USD" }: SectorAllocationChartProps) {
+  const money = (amount: number) =>
+    amount >= 1_000_000
+      ? formatSavedPortfolioMoney(amount, currency, true)
+      : formatSavedPortfolioMoneyWhole(amount, currency);
   const [windowWidth, setWindowWidth] = useState(1024);
   const [pages, setPages] = useState<Record<string, number>>({});
   const [openSectors, setOpenSectors] = useState<Record<string, boolean>>({});
@@ -70,14 +73,14 @@ export function SectorAllocationChart({ holdings, className, responsive = true, 
               <span aria-hidden="true" className={styles.allocationDot} style={{ background: sector.color }} />
               <span className={styles.allocationText}><span className={styles.allocationName}>{sector.name}</span><span className={styles.allocationMeta}>{sector.holdings.length} holding{sector.holdings.length === 1 ? "" : "s"}</span></span>
               <span className={styles.allocationMeter} aria-hidden="true"><span style={{ width: sector.percent + "%", background: sector.color }} /></span>
-              <span className={styles.allocationAmount}><span>{formatCurrency(sector.value)}</span><span className={styles.allocationMeta}>{sector.percent.toFixed(1)}%</span></span>
+              <span className={styles.allocationAmount}><span>{money(sector.value)}</span><span className={styles.allocationMeta}>{sector.percent.toFixed(1)}%</span></span>
               {open ? <ChevronUp className="size-4 shrink-0 text-muted-foreground" /> : <ChevronDown className="size-4 shrink-0 text-muted-foreground" />}
             </button>
           </CollapsibleTrigger>
           <CollapsibleContent><div className={styles.allocationDetail}>
             {sector.holdings.slice(start, start + pageSize).map((holding, index) => <div className={styles.portfolioListRow} key={holding.symbol + ":" + (start + index)}>
               <span className={styles.allocationText}><span className={styles.allocationName}>{holding.name || "Unnamed security"}</span><span className={styles.allocationMeta}>{holding.symbol || "—"}</span></span>
-              <span className="shrink-0 text-right text-sm tabular-nums">{formatCurrency(holding.market_value || 0)}</span>
+              <span className="shrink-0 text-right text-sm tabular-nums">{money(holding.market_value || 0)}</span>
             </div>)}
             {pageCount > 1 ? <div className={styles.allocationPager}>
               <span>Showing {start + 1}–{Math.min(start + pageSize, sector.holdings.length)} of {sector.holdings.length}</span>
@@ -90,7 +93,7 @@ export function SectorAllocationChart({ holdings, className, responsive = true, 
         </Collapsible>;
       })}
     </div>
-    <p className={styles.allocationMeta}>Percentages of the {formatCurrency(total)} shown</p>
+    <p className={styles.allocationMeta}>Percentages of the {money(total)} shown</p>
   </AllocationSection>;
 }
 

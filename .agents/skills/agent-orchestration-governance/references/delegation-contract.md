@@ -4,7 +4,7 @@ Use this reference when changing repo-scoped custom agents or the orchestration 
 
 The shared truth-first reasoning contract lives at `.agents/skills/skill-authoring/references/truth-first-operating-kernel.md`. Delegation uses that kernel for claim labels, evidence order, domain probes, and child handoff shape.
 
-Product-agent delegation (One delegating to Kai/Nav/KYC/email/location specialists at runtime) is governed by the Project-Wide Agent Architecture Doctrine in `.agents/instructions.md` (loaded by `AGENTS.md`). Shared-runtime context comes from owner-scoped, consented turn/session state, A2A task payloads, and scoped encrypted exports; the private pod has separate owner-isolated encrypted recovery and explicit recall. Delegation wraps the existing dispatch contract without breaking it. The doctrine specifies ADK modes within a runtime, official A2A Tasks across process or deployment boundaries, MCP for consented tools and resources, subsystem-owned shared state behind replaceable seams, and one routing authority per surface. This file governs ENGINEERING delegation lanes (coding-agent subagents); do not conflate them with product agents.
+Product-agent delegation (One delegating to Kai/Nav/KYC/email/location specialists at runtime) is governed by the Project-Wide Agent Architecture Doctrine in `.agents/instructions.md` (loaded by `AGENTS.md`). `One` chat executes exclusively inside the owner's Private Pod (`Confidential Sandbox` or `Deploy to Your Own Cloud`) with owner-isolated encrypted recovery and explicit recall, while any control-plane or stateless task endpoint supplies context strictly from owner-scoped turn state, A2A task payloads, and scoped encrypted exports. Delegation wraps the existing dispatch contract without breaking it. The doctrine specifies ADK modes within a runtime, official A2A Tasks across process or deployment boundaries, MCP for consented tools and resources, subsystem-owned shared state behind replaceable seams, and one routing authority per surface. This file governs ENGINEERING delegation lanes (coding-agent subagents); do not conflate them with product agents.
 
 ## Baseline policy
 
@@ -41,22 +41,7 @@ Before routing to an agent lane, the parent must extract the important claims in
 
 Use specialist agents to inspect claims when the surface is high-risk or cross-domain, but keep the final classification with the parent or `governor`.
 
-Delegated prompts should ask for evidence in this shape:
-
-1. `claim_inspected`
-2. `classification`
-3. `evidence_checked`
-4. `current_repo_truth`
-5. `real_gap`
-6. `suggested_boundary`
-7. `risk_if_prompt_is_accepted_blindly`
-8. `scope_covered`
-9. `inspected_surfaces`
-10. `assumptions`
-11. `validations_run`
-12. `unresolved_risks`
-
-Do not ask a child agent only "is this okay?" or "summarize this." That creates agreeable but weak evidence.
+Delegated prompts must request the 12-field evidence structure defined in [Required child handoff shape](#required-child-handoff-shape) below. Do not ask a child agent only "is this okay?" or "summarize this." That creates agreeable but weak evidence.
 
 ## Subagent suitability checkpoint
 
@@ -101,15 +86,26 @@ Run a second delegation checkpoint during execution when new evidence reveals a 
 
 Use `--phase mid` with the router and record whether the parent spawned a new read-only evidence lane or kept the work local.
 
+## Asynchronous work
+
+1. Record the owner, goal, dependencies, isolated worktree, exact file set, focused verification and next UTC checkpoint in the [parallel change record](../../repo-operations/references/parallel-checkpoints.md). Keep specialists read-only. Explicit authorization for isolated worker edits covers only the assigned disjoint files. Include parent edits and generated outputs. Serialize overlapping work under one owner.
+2. Launch ready independent lanes together within verified capacity. Continue separate parent work immediately. Queue dependent or excess work and wait only when the next step requires it. Reuse an eligible idle session before spawning. Supply one `--child-state` per retained session to see idle candidates separately from new slots. Verify its prior handoff first.
+3. At least every ten minutes and on blockers or handoff, report progress, checks, changed paths, blockers and next step. On a missed checkpoint, inspect live state and ask once for a compact update. A slow check with fresh progress can continue. If stalled, redirect or stop only the owned lane through supported controls. Keep working elsewhere.
+4. Before reassignment, verify the writer stopped, preserve and review partial changes, reconcile owned processes and temporary resources, then transfer ownership explicitly. Retain unresolved paths and count unclosed sessions. Record cleanup failures, retry safe cleanup and report outstanding ownership. Silence or a stop request cannot release a slot. Apply the close freeze circuit breaker below on management failure.
+
+### Local checkpoint roster
+
+Instead of counts or child states, run `subagent_budget.py --host-slots 3 --roster tmp/roster.json --requested-lanes 0 --json` with an ignored, uncommitted local file. Include each retained child exactly once and list only its exact repository-relative file claims. Supply parent and proposed files separately with `--write-path`. Example input is `[{"owner":"map","state":"running","checkpoint":"2026-12-15T23:52:00Z","paths":["AGENTS.md"]},{"owner":"peer","state":"idle","paths":[]}]`.
+
+Use `running`, `idle`, `stalled`, `cleanup-failed` or `unclosed`. Record the last actual UTC check-in for running owners. At ten minutes, `overdue_owners` names workers to follow up with. Recheck on each invocation. A missed check-in releases neither paths nor capacity. Resolve invalid input and conflicting claims before dispatch.
+
 ## Bounded defaults
 
 1. Keep `agents.max_threads = 6` unless a later review proves a different cap is necessary.
 2. Keep `agents.max_depth = 1` unless a later review proves recursive delegation is worth the cost and predictability risk.
-3. Treat these as repository caps, not as the normal spawn target. The effective
-   limit is also bounded by the actual host; this static script cannot discover
-   host capacity. The effective-spawn budget is `max_threads - open_child_threads - 1`.
-4. Always reserve one thread for recovery, synthesis, or governor-style follow-up.
-5. The CLI fallback of two read-only evidence lanes is an estimate, not a target. For identified independent work, request the matching lane count from `subagent_budget.py` with `--requested-lanes` and `--max-new-lanes`; run up to the verified effective host and repository budget when that shortens the critical path. Reuse idle child sessions and reserve recovery/synthesis capacity. Avoid duplicate investigations, overlapping file ownership and parallel heavy verification. After each handoff, verify owned workers, descendants and temporary resources are reconciled; close sessions through supported host controls. If closure is unavailable, report it and never claim a thread or its memory was released.
+3. The effective-spawn budget is the lesser of verified host slots and the repository cap, less reserved slots and all open children, floored at zero. Always reserve one thread for parent synthesis and recovery. Three total slots leave room for two children at most.
+4. Run `subagent_budget.py --host-slots 3 --open-agents 0 --requested-lanes 2 --max-new-lanes 2` with actual counts before dispatch. The fallback of two read-only evidence lanes is an estimate. Without verified capacity, continue locally. Replace `--open-agents` with one `--child-state` per retained child to account for stalled or unresolved cleanup. Count each child once.
+5. For authorized edits pass `--write-path` once per assigned repository-relative file per owner across existing and proposed work. Resolve duplicate claims before dispatch. Recheck dependencies and shared outputs separately. At handoff verify owned workers, descendants and temporary resources, then close sessions through supported controls. If unavailable, report it and never claim a thread or its memory was released.
 6. close stale child threads sequentially; do not bulk-close or bulk-wait when the host is already near the cap.
 7. Ask children for compact handoffs. If a wait result is too large or truncated, ask that child for a bounded summary instead of waiting again.
 8. Apply the close freeze circuit breaker: if a `close_agent` call hangs, freezes, or is interrupted in the current turn, stop all further close/spawn attempts, treat open child state as saturated, continue locally, and report the host-management gap.

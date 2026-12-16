@@ -9,8 +9,11 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from api.middleware import require_vault_owner_token, verify_user_id_match
+from hushh_mcp.services.google_connection_contract import CALENDAR_LIST_READ_SCOPE
 from hushh_mcp.services.google_connection_service import (
     GoogleConnectionError,
+    GoogleConnectionService,
+    _scopes_cover,
     get_google_connection_service,
 )
 from hushh_mcp.services.owner_placement_guard import hub_content_firebase
@@ -118,7 +121,8 @@ async def complete_connect(
 
 class PodGoogleAccessTokenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True)
-    action: Literal["grant", "access_token", "accounts"] = "access_token"
+    action: Literal["grant", "access_token", "accounts", "calendar_review"] = "access_token"
+    calendar_review: dict | None = None
     service: Literal["calendar", "gmail", "drive"]
     level: Literal["read", "manage", "read_calendar_list"] = "read"
     account_id: str = Field(default="default", alias="accountId", max_length=128)
@@ -126,23 +130,19 @@ class PodGoogleAccessTokenRequest(BaseModel):
 
 
 def _normalize_calendar_scopes(raw_scopes: list[str]) -> list[str]:
-    expanded = set(raw_scopes)
-    if "https://www.googleapis.com/auth/calendar" in expanded:
-        expanded.update(
-            {
-                "https://www.googleapis.com/auth/calendar.events",
-                "https://www.googleapis.com/auth/calendar.freebusy",
-                "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
-            }
-        )
-    if "https://www.googleapis.com/auth/calendar.readonly" in expanded:
-        expanded.update(
-            {
-                "https://www.googleapis.com/auth/calendar.events.readonly",
-                "https://www.googleapis.com/auth/calendar.freebusy",
-                "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
-            }
-        )
+    granted = set(raw_scopes)
+    expanded = granted.copy()
+    # The Pod matches literal scopes. Prefer the strongest covered set so ordinary
+    # writable grants keep the same digest without a redundant read-only scope.
+    for required in (
+        set(GoogleConnectionService.scopes("calendar", "manage")),
+        set(GoogleConnectionService.scopes("calendar", "read")),
+    ):
+        if _scopes_cover(granted, required):
+            expanded.update(required)
+            break
+    if _scopes_cover(granted, {CALENDAR_LIST_READ_SCOPE}):
+        expanded.add(CALENDAR_LIST_READ_SCOPE)
     return sorted(expanded)
 
 
@@ -191,16 +191,45 @@ async def broker_pod_google_access_token(
 
     acct = (payload.account_id or "default").strip() or "default"
 
+    if payload.action == "calendar_review":
+        from hushh_mcp.services.calendar_booking_links import BookingLinks, OwnerRequest
+        from hushh_mcp.services.google_connection_contract import (
+            GoogleConnectionError as BookingError,
+        )
+
+        try:
+            if payload.service == "calendar" and payload.calendar_review == {
+                "action": "default_hours"
+            }:
+                from hushh_mcp.services.calendar_booking_store import saved_schedule
+
+                saved = await saved_schedule(owner_id)
+                return {"status": "ok", "data": saved.model_dump(mode="json") if saved else None}
+            query = OwnerRequest.model_validate(payload.calendar_review)
+            if payload.service != "calendar" or query.action not in {
+                "schedules",
+                "workspace",
+                "review",
+            }:
+                raise HTTPException(403)
+            return {"status": "ok", "data": await BookingLinks().owner(owner_id, query)}
+        except BookingError as exc:
+            raise HTTPException(exc.status_code, detail={"code": exc.reason_code}) from None
+        except ValueError:
+            raise HTTPException(422) from None
+
     if payload.action == "accounts":
         svc = get_google_connection_service()
         if payload.service == "calendar":
+            from hushh_mcp.services.google_calendar_account_status import calendar_account_capacity
+
             cal_status = await svc.calendar_accounts_status(
                 user_id=owner_id, include_pictures=False
             )
             return {
                 "status": "ok",
                 "accounts": cal_status.get("accounts", []),
-                "accountLimit": int(cal_status.get("account_limit") or 5),
+                "accountLimit": calendar_account_capacity(cal_status),
             }
         if payload.service == "gmail":
             from hushh_mcp.services.gmail_receipts_service import (  # noqa: PLC0415
@@ -302,6 +331,48 @@ async def broker_pod_google_access_token(
         return {**base, "accessToken": token, "expiresInS": 900}
 
     if payload.service == "gmail":
+        from hushh_mcp.services.gmail_receipts_service import (  # noqa: PLC0415
+            GmailApiError,
+            get_gmail_receipts_service,
+        )
+
+        gsvc = None
+        grow = None
+        if acct == "default":
+            gsvc = get_gmail_receipts_service()
+            grow = await asyncio.to_thread(gsvc._fetch_connection_row, user_id=owner_id)
+            gstatus_initial = str((grow or {}).get("status") or "").strip()
+            has_legacy_gmail = bool(
+                grow
+                and not grow.get("revoked")
+                and gstatus_initial in {"connected", "needs_reauth"}
+            )
+            if not has_legacy_gmail:
+                svc = get_google_connection_service()
+                cal_status = await svc.calendar_accounts_status(
+                    user_id=owner_id, include_pictures=False
+                )
+                fallback_reauth_acct: str | None = None
+                for item in cal_status.get("accounts", []):
+                    if not isinstance(item, dict) or item.get("account_id") == "default":
+                        continue
+                    if not item.get("gmail_read_enabled"):
+                        continue
+                    candidate_acct = str(item.get("account_id") or "").strip()
+                    if not candidate_acct:
+                        continue
+                    if item.get("connected"):
+                        acct = candidate_acct
+                        break
+                    if (
+                        fallback_reauth_acct is None
+                        and str(item.get("status") or "") == "needs_reauth"
+                    ):
+                        fallback_reauth_acct = candidate_acct
+                else:
+                    if fallback_reauth_acct:
+                        acct = fallback_reauth_acct
+
         if acct != "default":
             svc = get_google_connection_service()
             try:
@@ -360,13 +431,9 @@ async def broker_pod_google_access_token(
                 ) from None
             return {**base, "accessToken": token, "expiresInS": 900}
 
-        from hushh_mcp.services.gmail_receipts_service import (  # noqa: PLC0415
-            GmailApiError,
-            get_gmail_receipts_service,
-        )
-
-        gsvc = get_gmail_receipts_service()
-        grow = await asyncio.to_thread(gsvc._fetch_connection_row, user_id=owner_id)
+        if gsvc is None:
+            gsvc = get_gmail_receipts_service()
+            grow = await asyncio.to_thread(gsvc._fetch_connection_row, user_id=owner_id)
         if not grow:
             return {"status": "absent", "connected": False}
         gstatus = str(grow.get("status") or "").strip()

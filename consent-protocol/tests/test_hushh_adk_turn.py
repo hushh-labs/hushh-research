@@ -548,3 +548,53 @@ async def test_real_nested_agent_progress_prevents_false_idle_timeout(monkeypatc
     assert result.final_text == "child answer"
     assert result.llm_calls == 3
     assert [receipt.name for receipt in result.tool_results] == ["read_value", "child"]
+
+
+class StreamingLlm(BaseLlm):
+    """Answers in pieces when asked to stream, the way a streaming model does, then the whole answer."""
+
+    _pieces: list = PrivateAttr()
+    _streamed: list = PrivateAttr(default_factory=list)
+
+    def __init__(self, pieces):
+        super().__init__(model="fixture")
+        self._pieces = list(pieces)
+
+    async def generate_content_async(self, llm_request, stream=False):
+        self._streamed.append(stream)
+        if stream:
+            for piece in self._pieces:
+                yield LlmResponse(
+                    content=types.Content(role="model", parts=[types.Part.from_text(text=piece)]),
+                    partial=True,
+                )
+        yield response(text="".join(self._pieces))
+
+
+@pytest.mark.asyncio
+async def test_a_watched_turn_reports_the_answer_as_it_grows_and_still_returns_the_whole_answer():
+    model = StreamingLlm(['{"body": "Hel', "lo there", '"}'])
+    heard: list[str] = []
+    result = await run(agent(model), on_partial_text=heard.append)
+    assert heard == ['{"body": "Hel', '{"body": "Hello there', '{"body": "Hello there"}']
+    assert result.final_text == '{"body": "Hello there"}'
+    assert model._streamed == [True]
+
+
+@pytest.mark.asyncio
+async def test_an_unwatched_turn_does_not_ask_the_model_to_stream():
+    model = StreamingLlm(["whole"])
+    result = await run(agent(model))
+    assert result.final_text == "whole"
+    assert model._streamed == [False]
+
+
+@pytest.mark.asyncio
+async def test_a_watcher_that_fails_never_breaks_the_turn():
+    model = StreamingLlm(["a", "b"])
+
+    def broken(_text: str) -> None:
+        raise RuntimeError("the screen went away")
+
+    result = await run(agent(model), on_partial_text=broken)
+    assert result.final_text == "ab"

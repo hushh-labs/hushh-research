@@ -6,8 +6,7 @@ import { Button } from "@/lib/morphy-ux/button";
 import { Card, CardContent } from "@/lib/morphy-ux/card";
 import { Icon } from "@/lib/morphy-ux/ui";
 
-import { formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/kai/market-value-format";
 export interface HoldingPosition {
   symbol: string;
   name: string;
@@ -29,7 +28,6 @@ function tickerFallback(symbol: string): string {
 }
 
 export function HoldingPositionCard({ holding, onAnalyze, onManage }: HoldingPositionCardProps) {
-  useMarketCurrency();
   const positive = holding.gainLossValue >= 0;
 
   return (

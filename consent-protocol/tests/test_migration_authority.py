@@ -32,6 +32,7 @@ from db.migration_authority import (
     load_preservation_evidence,
     manifest_checksum,
 )
+from tests.helpers.postgres_budget import TEST_SERVER_OPTIONS, cluster_lease
 
 
 @pytest.fixture
@@ -79,6 +80,7 @@ def referral_replay_postgres():
         pytest.skip("PostgreSQL server binaries are incomplete")
 
     directory = Path(tempfile.mkdtemp(prefix="hussh-referral-replay-"))
+    (directory / ".metadata_never_index").touch()
     data = directory / "data"
     port = 20000 + secrets.randbelow(40000)
     started = False
@@ -92,43 +94,45 @@ def referral_replay_postgres():
             timeout=30,
         )
 
-    try:
-        run(
-            "initdb",
-            "-D",
-            data,
-            "-A",
-            "trust",
-            "-U",
-            "referral_fixture_owner",
-            "--no-locale",
-            "--encoding=UTF8",
-        )
-        run(
-            "pg_ctl",
-            "-D",
-            data,
-            "-l",
-            directory / "server.log",
-            "-o",
-            f"-k {directory} -h '' -p {port}",
-            "-w",
-            "-t",
-            "20",
-            "start",
-        )
-        started = True
-        conn = psycopg2.connect(
-            host=str(directory), port=port, dbname="postgres", user="referral_fixture_owner"
-        )
+    with cluster_lease():
         try:
-            yield conn, conn.dsn
+            run(
+                "initdb",
+                "-D",
+                data,
+                "-A",
+                "trust",
+                "-U",
+                "referral_fixture_owner",
+                "--no-sync",
+                "--no-locale",
+                "--encoding=UTF8",
+            )
+            run(
+                "pg_ctl",
+                "-D",
+                data,
+                "-l",
+                directory / "server.log",
+                "-o",
+                f"-k {directory} -h '' -p {port} {TEST_SERVER_OPTIONS}",
+                "-w",
+                "-t",
+                "20",
+                "start",
+            )
+            started = True
+            conn = psycopg2.connect(
+                host=str(directory), port=port, dbname="postgres", user="referral_fixture_owner"
+            )
+            try:
+                yield conn, conn.dsn
+            finally:
+                conn.close()
         finally:
-            conn.close()
-    finally:
-        if started:
-            run("pg_ctl", "-D", data, "-m", "immediate", "-w", "-t", "20", "stop")
-        shutil.rmtree(directory)
+            if started or (data / "postmaster.pid").exists():
+                run("pg_ctl", "-D", data, "-m", "fast", "-w", "-t", "20", "stop")
+            shutil.rmtree(directory)
 
 
 def test_referral_v2_replay_accepts_only_an_intact_later_lineage(referral_replay_postgres):
@@ -417,12 +421,55 @@ def test_referral_v2_replay_accepts_only_an_intact_later_lineage(referral_replay
                     assert not replay_errors
 
 
+def test_location_duration_replay_preserves_only_validated_circle_trips(referral_replay_postgres):
+    conn, _ = referral_replay_postgres
+    entry = build_manifest_entries(
+        Path(__file__).resolve().parents[1] / "db/migrations",
+        ["150_one_location_until_stopped_grants.sql"],
+    )[0]
+    with conn.cursor() as cur:
+        cur.execute("""
+            CREATE TABLE one_location_share_grants (
+                owner_user_id text, recipient_user_id text, status text, created_at timestamptz,
+                duration_hours numeric(6, 2) NOT NULL, expires_at timestamptz NOT NULL,
+                source_circle_id uuid
+            )
+        """)
+        cur.execute(_replay_sql(entry))
+        insert = """INSERT INTO one_location_share_grants
+            (source_circle_id, duration_hours, expires_at) VALUES (%s, %s, now() - interval '1 day')"""
+        circle = str(uuid.uuid4())
+        with pytest.raises(psycopg2.errors.CheckViolation):
+            cur.execute(insert, (circle, 72))
+        conn.rollback()
+        cur.execute("""
+            ALTER TABLE one_location_share_grants
+                DROP CONSTRAINT one_location_share_grants_duration_contract,
+                ADD CONSTRAINT one_location_share_grants_duration_contract CHECK (
+                    (duration_mode = 'timed' AND duration_hours IS NOT NULL AND duration_hours > 0
+                    AND (duration_hours <= 24 OR (source_circle_id IS NOT NULL AND duration_hours <= 720))
+                    AND expires_at IS NOT NULL)
+                    OR (duration_mode = 'until_stopped' AND duration_hours IS NULL AND expires_at IS NULL)
+                )
+        """)
+        cur.execute(insert, (circle, 720))
+        for _ in range(2):
+            cur.execute(_replay_sql(entry))
+        cur.execute("SELECT duration_hours FROM one_location_share_grants")
+        assert cur.fetchall() == [(720,)]
+        for row in [(None, 25), (circle, 721)]:
+            with pytest.raises(psycopg2.errors.CheckViolation):
+                cur.execute(insert, row)
+            conn.rollback()
+
+
 @pytest.mark.parametrize(
     "filename",
     (
         "289_one_referral_program_settings_v2.sql",
         "338_one_referral_usd_catalogue.sql",
         "425_account_phone_transfers.sql",
+        "150_one_location_until_stopped_grants.sql",
         "341_pwm_research_lifecycle.sql",
     ),
 )

@@ -62,7 +62,9 @@ It does not own:
 | Learn the 3-agent debate system | [reference/kai-agents.md](./reference/kai-agents.md) |
 | Understand the product-facing One Voice contract | [../../docs/architecture/one/one-voice-runtime-architecture.md](../../docs/architecture/one/one-voice-runtime-architecture.md) |
 | Understand the current One Voice Kai compatibility runtime | [../../docs/architecture/one/one-voice-kai-compatibility-runtime.md](../../docs/architecture/one/one-voice-kai-compatibility-runtime.md) |
-| Implement consumer scope pricing and payments | [reference/consumer-scope-commerce.md](./reference/consumer-scope-commerce.md) |
+| Honor the deterministic vs model-semantic decision boundary | [reference/backend-semantic-boundary.md](./reference/backend-semantic-boundary.md) |
+| Understand the Private Pod Chromium browser runtime | [reference/private-browser-runtime.md](./reference/private-browser-runtime.md) |
+| Review the permission gateway & handshake economics | [PERMISSION_GATEWAY.md](./PERMISSION_GATEWAY.md) · [HANDSHAKE_ECONOMICS.md](./HANDSHAKE_ECONOMICS.md) |
 | Understand the consent token model | [reference/consent-protocol.md](./reference/consent-protocol.md) |
 | Implement the Hermes trusted-device vault handoff | [reference/trusted-device-vault-handoff.md](./reference/trusted-device-vault-handoff.md) |
 | FCM push notification architecture | [reference/fcm-notifications.md](./reference/fcm-notifications.md) |

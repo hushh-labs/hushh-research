@@ -850,6 +850,8 @@ def test_one_adoption_deploy_binds_only_pinned_versions_on_one_uat(
         assert result.stdout.splitlines() == [
             "BASE=baseline",
             "ONE_METRICS_UAT_ADOPTION_ENABLED=true",
+            "ONE_PLG_ACTIVITY_SURFACE_ADVERTISE=true",
+            "ONE_METRICS_FEATURE_SURFACE_EXPORT=true",
             "BASE=BASE:latest,"
             "ONE_METRICS_UAT_ADOPTION_SECRET=ONE_METRICS_UAT_ADOPTION_SECRET:1,"
             "ONE_METRICS_UAT_ADOPTION_BINDING_JSON=ONE_METRICS_UAT_ADOPTION_BINDING_JSON:23,"
@@ -874,6 +876,8 @@ def _run_adoption_binding(tmp_path, lane, project, service, prefix):
         if line.startswith(
             (
                 'append_optional_env "ONE_METRICS_UAT_ADOPTION_ENABLED" ',
+                'append_optional_env "ONE_PLG_ACTIVITY_SURFACE_ADVERTISE" ',
+                'append_optional_env "ONE_METRICS_FEATURE_SURFACE_EXPORT" ',
                 'append_optional_env "ONE_METRICS_ADOPTION_ENABLED" ',
                 'append_optional_env "ONE_PLG_ACTIVITY_ENABLED" ',
                 'append_optional_env "ONE_PLG_ACTIVITY_ALL_REGISTERED" ',

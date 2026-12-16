@@ -115,7 +115,8 @@ export interface HushhNativeChromePlugin {
   getCapabilities(): Promise<NativeChromeCapabilities>;
   restoreFocus(options: ChromeIdentity & { updateSequence: number; focusSequence: number }): Promise<ChromeFocusAcknowledgement>;
   update(options: ChromeIdentity & ChromeUpdate & { updateSequence: number; presentationRegionRevision?: number; privacyGeneration?: number }): Promise<ChromeUpdateAcknowledgement>;
-  setCanvasAppearance(options: { documentId: string; revision: number; backgroundHex: string; appearance?: "light" | "dark" }): Promise<{ documentId: string; revision: number }>;
+  setCanvasAppearance(options: { documentId: string; revision: number; backgroundHex: string; appearance?: "light" | "dark" | "system" }): Promise<{ documentId: string; revision: number }>;
+  getSystemAppearance?(): Promise<{ appearance: "light" | "dark" }>;
   prepare(options: ChromeProjection): Promise<ChromeAcknowledgement>;
   prepareBackReplacement(options: ChromeProjection & { previousRevision: number }): Promise<ChromeAcknowledgement>;
   prepareHistoryReplacement(options: ChromeProjection & { previousRevision: number }): Promise<ChromeAcknowledgement>;
@@ -127,6 +128,7 @@ export interface HushhNativeChromePlugin {
   addListener(eventName: "invalidated", listener: (event: ChromeLifecycleEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: "readmissionRequested", listener: (event: ChromeLifecycleEvent) => void): Promise<PluginListenerHandle>;
   addListener(eventName: "contentPaneHandoffChanged", listener: (event: { documentId: string }) => void): Promise<PluginListenerHandle>;
+  addListener(eventName: "systemAppearanceChange", listener: (event: { appearance: "light" | "dark" }) => void): Promise<PluginListenerHandle>;
 }
 
 export const nativeChrome = registerPlugin<HushhNativeChromePlugin>("HushhNativeChrome");
@@ -187,10 +189,77 @@ export function measureNativeChromeGeometry(slot: HTMLElement, kind: ChromeFamil
       presentationGeneration: panel.presentationGeneration } : {}) };
 }
 
+/** Read the true device OS appearance unpoisoned by WebView trait overrides. */
+export async function getNativeSystemAppearance(): Promise<"light" | "dark" | null> {
+  if (typeof window === "undefined" || !Capacitor.isNativePlatform()) return null;
+  const platform = Capacitor.getPlatform();
+  if (platform === "ios") {
+    try {
+      const result = await nativeChrome.getSystemAppearance?.();
+      if (result?.appearance === "dark" || result?.appearance === "light") {
+        return result.appearance;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+  if (platform === "android") {
+    const seeded = (window as unknown as { __HUSHH_NATIVE_SYSTEM_APPEARANCE__?: unknown })
+      .__HUSHH_NATIVE_SYSTEM_APPEARANCE__;
+    if (seeded === "dark" || seeded === "light") return seeded;
+  }
+  return null;
+}
+
+/** Subscribe to live OS Dark/Light mode changes on iOS and Android native. */
+export function subscribeNativeSystemAppearance(
+  listener: (appearance: "light" | "dark") => void,
+): () => void {
+  if (typeof window === "undefined" || !Capacitor.isNativePlatform()) {
+    return () => {};
+  }
+  let active = true;
+  let pluginHandle: PluginListenerHandle | null = null;
+  const platform = Capacitor.getPlatform();
+  if (platform === "ios") {
+    void nativeChrome
+      .addListener("systemAppearanceChange", (event) => {
+        if (!active) return;
+        if (event?.appearance === "dark" || event?.appearance === "light") {
+          listener(event.appearance);
+        }
+      })
+      .then((handle) => {
+        if (!active) void handle.remove();
+        else pluginHandle = handle;
+      })
+      .catch(() => undefined);
+  }
+  const onDomEvent = (event: Event) => {
+    if (!active) return;
+    const detail = (event as CustomEvent<{ appearance?: unknown }>).detail;
+    if (detail?.appearance === "dark" || detail?.appearance === "light") {
+      listener(detail.appearance);
+    }
+  };
+  window.addEventListener("hushh-native-system-appearance", onDomEvent);
+  return () => {
+    active = false;
+    window.removeEventListener("hushh-native-system-appearance", onDomEvent);
+    if (pluginHandle) void pluginHandle.remove();
+  };
+}
+
 /** The existing CSS canvas is authoritative even when no native control is visible. */
-export async function syncNativeCanvasAppearance(): Promise<boolean> {
+export async function syncNativeCanvasAppearance(themePreference?: string): Promise<boolean> {
   const backgroundHex = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
-  const appearance = document.documentElement.classList.contains("dark") ? "dark" as const : "light" as const;
+  const appearance =
+    themePreference === "system"
+      ? ("system" as const)
+      : document.documentElement.classList.contains("dark")
+        ? ("dark" as const)
+        : ("light" as const);
   if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(backgroundHex)) return false;
   // Reserve ordering before discovery: a delayed older request must never
   // repaint a theme that React has already replaced.
@@ -198,7 +267,8 @@ export async function syncNativeCanvasAppearance(): Promise<boolean> {
   const capability = await getNativeChromeCapabilities();
   if (capability?.canvasAppearance !== true) return false; // Older wrappers retain their existing canvas.
   if (projection.revision !== canvasRevision ||
-      getComputedStyle(document.documentElement).getPropertyValue("--background").trim() !== backgroundHex ||
+      getComputedStyle(document.documentElement).getPropertyValue("--background").trim() !== backgroundHex) return false;
+  if (appearance !== "system" &&
       document.documentElement.classList.contains("dark") !== (appearance === "dark")) return false;
   const ack = await bounded(nativeChrome.setCanvasAppearance({ ...projection,
     ...(capability.contentBackedPresentation ? { appearance } : {}) }));

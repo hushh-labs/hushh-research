@@ -81,10 +81,41 @@ export function humanizeConsentScope(scope: string | null | undefined): string {
     .replace(/\b\w/g, (char) => char.toUpperCase()));
 }
 
+/**
+ * Strips internal consent governance jargon (such as "Personal agent standing
+ * read (Nav-governed)") into a crisp 1-line plain-English explanation.
+ */
+export function humanizeConsentDescription(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const lower = trimmed.toLowerCase();
+  if (lower.includes("personal agent standing read") && lower.includes("revoked")) {
+    return "One no longer has automatic access to read your private memory.";
+  }
+  if (lower.includes("personal agent standing read")) {
+    return "One can read your private memory when you ask.";
+  }
+  if (lower.includes("personal agent location live view")) {
+    return "One can check your live location when you ask.";
+  }
+  const cleaned = trimmed
+    .replace(/\s*\(\s*nav-governed\s*\)/gi, "")
+    .replace(/\s*\(\s*owner re-approved\s*\)/gi, "")
+    .replace(/\bstanding read\b/gi, "memory access")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return cleaned || null;
+}
+
 export function resolveConsentSupportingCopy(input: ConsentDisplayInput): string {
-  if (input.additionalAccessSummary) return input.additionalAccessSummary;
-  if (input.scopeDescription) return input.scopeDescription;
-  if (input.reason) return input.reason;
+  if (input.additionalAccessSummary) {
+    return humanizeConsentDescription(input.additionalAccessSummary) ?? input.additionalAccessSummary;
+  }
+  if (input.scopeDescription) {
+    return humanizeConsentDescription(input.scopeDescription) ?? input.scopeDescription;
+  }
+  if (input.reason) return humanizeConsentDescription(input.reason) ?? input.reason;
   if (input.kind === "invite") return "Invitation waiting for investor approval.";
   if (input.isScopeUpgrade && (input.existingGrantedScopes?.length || 0) > 0) {
     return "Additional access is requested beyond what is already approved.";

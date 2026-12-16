@@ -62,8 +62,15 @@ export function AdvisorReviewHub({
   const router = useRouter();
   const pathname = usePathname();
   const search = useSearchParams();
+  const focusParam = search.get("focus");
+  const focusTicker = search.get("ticker");
   const requested = search.get("advisorReview");
   const id = requested && /^[a-f0-9-]{36}$/i.test(requested) ? requested : null;
+  useEffect(() => {
+    if (!advisor && focusParam === "advisors" && context && source && !id) {
+      setCreating(true);
+    }
+  }, [advisor, context, focusParam, id, source, focusTicker]);
   const select = (value: string | null) => {
     const next = new URLSearchParams(search.toString());
     if (value) next.set("advisorReview", value);

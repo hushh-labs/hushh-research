@@ -16,6 +16,7 @@ from hushh_mcp.one_adk.chat_adk_app import _adk_context_cache_config
 from hushh_mcp.services.agent_sandbox.edge_gateway_app import (
     SandboxEdgeGatewayManager,
     create_sandbox_edge_gateway_app,
+    derive_owner_pod_identity,
 )
 from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
     ClaimedSandboxEndpoint,
@@ -165,8 +166,16 @@ async def test_edge_gateway_active_http_count_blocks_mid_stream_idle_reap() -> N
     upstream_app = FastAPI()
 
     @upstream_app.post("/internal/v1/activate-lease")
-    async def activate() -> dict[str, str]:
-        return {"status": "activated"}
+    async def activate(payload: dict[str, Any]) -> dict[str, str]:
+        owner = payload["hushh_id"]
+        _, public, key_id = derive_owner_pod_identity(seed, owner)
+        return {
+            "status": "activating",
+            "hushh_id": owner,
+            "lease_id": payload["lease_id"],
+            "podKeyId": key_id,
+            "publicKey": public,
+        }
 
     @upstream_app.get("/health")
     async def health() -> dict[str, str]:
@@ -214,9 +223,10 @@ async def test_edge_gateway_active_http_count_blocks_mid_stream_idle_reap() -> N
 
     now_val = [100.0]
     claims = LocalClaimClient()
+    seed = secrets.token_bytes(32)
     mgr = SandboxEdgeGatewayManager(
         claim_client=claims,
-        master_seed=secrets.token_bytes(32),
+        master_seed=seed,
         idle_timeout_s=10.0,
         clock_s=lambda: now_val[0],
     )

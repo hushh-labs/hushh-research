@@ -1,13 +1,11 @@
 "use client";
 
 import type { PortfolioData } from "@/components/kai/views/portfolio-review-view";
-import { findHoldingValidationIssue } from "@/lib/kai/holding-validation";
 import { ApiService } from "@/lib/services/api-service";
 import { KAI_PORTFOLIO_IMPORT_IDLE_TIMEOUT_MS } from "@/lib/services/kai-import-stream-config";
 import { VaultService } from "@/lib/services/vault-service";
 import { consumeCanonicalKaiStream } from "@/lib/streaming/kai-stream-client";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { commitStatementPortfolio } from "./commit-statement-portfolio";
 import { MAX_STATEMENT_FILE_SIZE_MESSAGE, readStatementImportResult, statementFileError, statementImportForm } from "./statement-upload";
 
 type ImportPhase =
@@ -16,21 +14,31 @@ type ImportPhase =
   | { phase: "review"; portfolio: PortfolioData; fileName: string };
 
 type ImportState = ImportPhase & { userId: string; offerId: string };
+export type ChatStatementImportMeta = {
+  userId: string;
+  offerId: string;
+  fileName?: string;
+  stageLabel?: string;
+  holdingsCount?: number;
+};
 type ImportRequest = {
   userId: string;
   offerId: string;
   file: File;
   vaultKey: string;
   vaultOwnerToken: string;
+  onStarted?: () => void;
 };
 
 const listeners = new Set<() => void>();
 let state: ImportState | null = null;
+let stateMeta: ChatStatementImportMeta | null = null;
 let releaseEpoch: (() => void) | undefined;
 let activeAbortController: AbortController | null = null;
 
-function publish(value: ImportState | null) {
+function publish(value: ImportState | null, meta: ChatStatementImportMeta | null = null) {
   state = value;
+  stateMeta = value ? meta : null;
   for (const listener of listeners) listener();
 }
 
@@ -43,6 +51,31 @@ export function readChatStatementImport(): ImportState | null {
   return state;
 }
 
+export function readChatStatementImportMeta(): ChatStatementImportMeta | null {
+  return stateMeta;
+}
+
+export function isChatStatementImportBusy(): boolean {
+  return state?.phase === "processing" || state?.phase === "review";
+}
+
+export function tryStartAttachedPortfolioImport(
+  request: ImportRequest,
+): { started: boolean; busy: boolean; promise: Promise<boolean> } {
+  if (isChatStatementImportBusy()) {
+    return { started: false, busy: true, promise: Promise.resolve(false) };
+  }
+  let started = false;
+  const promise = startChatStatementImport({
+    ...request,
+    onStarted: () => {
+      started = true;
+      request.onStarted?.();
+    },
+  });
+  return { started, busy: false, promise };
+}
+
 export function cancelChatStatementImport(userId: string, offerId: string): void {
   if (state?.userId === userId && state.offerId === offerId && state.phase === "processing") {
     activeAbortController?.abort();
@@ -51,9 +84,17 @@ export function cancelChatStatementImport(userId: string, offerId: string): void
   }
 }
 
-export function markChatStatementSaved(userId: string, offerId: string): void {
+export function markChatStatementSaved(userId: string, offerId: string, holdingsCount?: number): void {
   if (state?.userId === userId && state.offerId === offerId && state.phase === "review") {
-    publish({ userId, offerId, phase: "saved" });
+    publish(
+      { userId, offerId, phase: "saved" },
+      {
+        userId,
+        offerId,
+        fileName: state.fileName,
+        holdingsCount: holdingsCount ?? state.portfolio.holdings?.length,
+      },
+    );
   }
 }
 
@@ -63,9 +104,9 @@ export function discardChatStatementReview(userId: string, offerId: string): voi
   }
 }
 
-export async function startChatStatementImport(request: ImportRequest): Promise<void> {
-  const { userId, offerId, file, vaultKey } = request;
-  if (state?.phase === "processing" || state?.phase === "review") return;
+export async function startChatStatementImport(request: ImportRequest): Promise<boolean> {
+  const { userId, offerId, file } = request;
+  if (isChatStatementImportBusy()) return false;
   releaseEpoch?.();
   const epoch = snapshotVaultSessionEpoch();
   const controller = new AbortController();
@@ -74,8 +115,13 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
   const requireCurrent = async () => {
     if (!mayPublish()) throw new DOMException("Import session ended", "AbortError");
   };
-  const update = (phase: ImportPhase) => {
-    if (mayPublish()) publish({ userId, offerId, ...phase });
+  const update = (phase: ImportPhase, meta?: Omit<ChatStatementImportMeta, "userId" | "offerId">) => {
+    if (mayPublish()) {
+      publish(
+        { userId, offerId, ...phase },
+        meta ? { userId, offerId, ...meta } : null,
+      );
+    }
   };
   releaseEpoch = subscribeVaultSessionEpoch(() => {
     controller.abort();
@@ -87,12 +133,12 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
   const fileError = statementFileError(file);
   if (fileError) {
     update({ phase: "failed", message: fileError });
-    return;
+    return false;
   }
-  update({ phase: "processing" });
+  update({ phase: "processing" }, { fileName: file.name, stageLabel: "Uploading & reading brokerage statement…" });
+  request.onStarted?.();
   const deadline = setTimeout(() => controller.abort(), 6 * 60_000);
   let vaultOwnerToken = request.vaultOwnerToken;
-  const importedAt = new Date().toISOString();
   const formData = statementImportForm(file, userId);
   const extract = () => ApiService.importPortfolioStream({
     formData, vaultOwnerToken, signal: controller.signal,
@@ -119,28 +165,36 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
         portfolio = readStatementImportResult(payload);
       } else if (event === "aborted" || event === "error") {
         throw new Error("Statement extraction did not complete");
+      } else {
+        const record = payload && typeof payload === "object" ? (payload as Record<string, unknown>) : null;
+        const message = typeof record?.message === "string" && record.message.trim() ? record.message.trim() : null;
+        const stage = typeof record?.stage === "string" ? record.stage.toLowerCase() : event.toLowerCase();
+        const stageLabel =
+          message ??
+          (stage.includes("extract") || stage.includes("parse")
+            ? "Extracting holdings, shares & cost basis…"
+            : stage.includes("valid") || stage.includes("quality") || stage.includes("enrich")
+              ? "Verifying holdings & portfolio totals…"
+              : "Processing your portfolio statement…");
+        update({ phase: "processing" }, { fileName: file.name, stageLabel });
       }
     }, { signal: controller.signal, idleTimeoutMs: KAI_PORTFOLIO_IMPORT_IDLE_TIMEOUT_MS, requireTerminal: true });
     clearTimeout(deadline);
     await requireCurrent();
     if (!portfolio?.holdings?.length) throw new Error("No holdings in statement");
 
-    const gate = portfolio.quality_report_v2?.quality_gate;
-    if (portfolio.parse_fallback || gate?.passed !== true || gate.severity !== "pass" ||
-        findHoldingValidationIssue(portfolio.holdings)) {
-      update({ phase: "review", portfolio, fileName: file.name });
-      return;
-    }
-    failureMessage = "Couldn’t save this portfolio to your vault.";
-    await commitStatementPortfolio({
-      userId, vaultKey, vaultOwnerToken, portfolio: { ...portfolio }, fileName: file.name,
-      importedAt, beforeEffect: requireCurrent, mayPublish,
-    });
-    update({ phase: "saved" });
+    // Always present the same holdings review step in Chat as in the Finance tab
+    // so the user can inspect and edit any extracted number before saving to Vault.
+    update(
+      { phase: "review", portfolio, fileName: file.name },
+      { fileName: file.name, holdingsCount: portfolio.holdings.length },
+    );
+    return true;
   } catch {
     if (isVaultSessionEpochCurrent(epoch) && !controller.signal.aborted) {
       publish({ phase: "failed", userId, offerId, message: failureMessage });
     }
+    return true;
   } finally {
     if (activeAbortController === controller) activeAbortController = null;
     clearTimeout(deadline);

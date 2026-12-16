@@ -3,7 +3,8 @@ import type { InformationRequestPrice } from "@/lib/services/person-profile-serv
 import { PersonProfileLink } from "@/components/connections/person-profile-link";
 import { InformationRequestReceipt } from "@/components/agent/information-request-receipt";
 
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps } from "react";
+import { BrowserTaskReceipt } from "@/components/computer-use/computer-use-active-tasks";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import { usePersonInformationRequest } from "@/lib/consent/use-person-information-request";
@@ -125,6 +126,20 @@ export type InformationRequestSubmissionReceipt = {
 
 export { AgentTranscriptRevealContext };
 
+// The task timeline owns browser controls on both streamed and restored turns.
+// Keep composite cards (downloads, review requests and other actions) intact.
+export function AgentTurnSurface(props: ComponentProps<typeof A2uiSurfaceView>) {
+  const { components } = props.surface;
+  const root = components.get("root");
+  if (root?.component === "SurfaceCard" && root.children.length === 1) {
+    const frame = components.get(root.children[0]!);
+    if (frame?.component === "LivePreviewFrame" && frame.taskId) {
+      return <BrowserTaskReceipt taskId={frame.taskId} phase={frame.phase} />;
+    }
+  }
+  return <A2uiSurfaceView {...props} />;
+}
+
 export function AgentStructuredExperienceView(props: {
   experience: AgentStructuredExperience;
   conversationId?: string | null;
@@ -138,6 +153,7 @@ export function AgentStructuredExperienceView(props: {
   onDownloadDriveNotes?: () => void;
   driveCompilation?: DriveCompilationUiState;
   onMailQuickAction?: (prompt: string) => void;
+  onFollowUpPrompt?: (prompt: string) => void;
   onA2uiSurfaceAction?: A2uiSurfaceActionHandler;
 }) {
   if (!props.experience || typeof props.experience.type !== "string") {
@@ -166,6 +182,7 @@ function AgentStructuredExperienceBody({
   onDownloadDriveNotes,
   driveCompilation,
   onMailQuickAction,
+  onFollowUpPrompt,
   onA2uiSurfaceAction,
 }: {
   experience: AgentStructuredExperience;
@@ -180,20 +197,22 @@ function AgentStructuredExperienceBody({
   onDownloadDriveNotes?: () => void;
   driveCompilation?: DriveCompilationUiState;
   onMailQuickAction?: (prompt: string) => void;
+  onFollowUpPrompt?: (prompt: string) => void;
   onA2uiSurfaceAction?: A2uiSurfaceActionHandler;
 }) {
   const selectPerson = useContext(AgentPersonSelectionContext);
+  const followUp = onFollowUpPrompt ?? onMailQuickAction;
   switch (experience.type) {
     case "one.a2ui_surface.v1":
       return (
-        <A2uiSurfaceView
+        <AgentTurnSurface
           surfaceId={experience.surfaceId}
           surface={experience.surface}
           allowFinanceShare={Boolean(allowPortfolioUpload)}
           financeActionOfferId={allowPortfolioUpload ? experience.surfaceId : undefined}
           onConfirmFinanceAnalysis={onConfirmFinanceAnalysis}
           onSurfaceAction={onA2uiSurfaceAction}
-          onFollowUpPrompt={onMailQuickAction}
+          onFollowUpPrompt={followUp}
           portfolioConversationId={conversationId ?? undefined}
         />
       );
@@ -205,11 +224,32 @@ function AgentStructuredExperienceBody({
       if (experience.section === "switch") {
         return <FinancePortfolioSwitchCard allowSwitch={allowPortfolioUpload && !experience.historical} />;
       }
-      return <FinancePortfolioCard section={experience.section} conversationId={conversationId} />;
+      return (
+        <FinancePortfolioCard
+          section={experience.section}
+          conversationId={conversationId}
+          defaultOpen={experience.section !== "sources" && Boolean(allowPortfolioUpload && !experience.historical)}
+          onFollowUpPrompt={followUp}
+        />
+      );
     case "one.finance_portfolio_upload.v1":
-      return <FinancePortfolioUploadCard offerId={experience.offerId} allowUpload={allowPortfolioUpload && !experience.historical} />;
+      return (
+        <FinancePortfolioUploadCard
+          offerId={experience.offerId}
+          allowUpload={allowPortfolioUpload && !experience.historical}
+          onFollowUpPrompt={followUp}
+        />
+      );
     case "one.finance_stock_preview.v1":
-      return <FinanceStockPreviewCard ticker={experience.ticker} allowStart={allowFinancePreviewStart} onConfirm={onConfirmFinanceAnalysis} />;
+      return (
+        <FinanceStockPreviewCard
+          ticker={experience.ticker}
+          allowStart={allowFinancePreviewStart}
+          defaultOpen={allowFinancePreviewStart}
+          onConfirm={onConfirmFinanceAnalysis}
+          onFollowUpPrompt={followUp}
+        />
+      );
     case "one.shared_with_me_card.v1":
       return <div className="space-y-3">
         {experience.cards.map((card) => (

@@ -19,7 +19,10 @@ from hushh_mcp.services.calendar_schedule_service import (
     local_day_window,
 )
 from hushh_mcp.services.calendar_time_zone import normalize_time_zone
-from hushh_mcp.services.google_calendar_account_status import calendar_account_capacity
+from hushh_mcp.services.google_calendar_account_status import (
+    account_coverage,
+    calendar_account_capacity,
+)
 from hushh_mcp.services.google_calendar_service import GoogleCalendarService
 from hushh_mcp.services.google_connection_service import (
     GoogleConnectionError,
@@ -227,13 +230,198 @@ def _next_quarter_hour(moment: datetime) -> datetime:
     return moment + timedelta(minutes=(-moment.minute) % 15)
 
 
+def _next_mark(moment: datetime, step: int) -> datetime:
+    """The first minute that is a whole ``step`` of the hour at or after ``moment``."""
+    moment = moment.replace(second=0, microsecond=0) + (
+        timedelta(minutes=1) if moment.second or moment.microsecond else timedelta()
+    )
+    return moment + timedelta(minutes=(-moment.minute) % step)
+
+
+def _utc(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _same_time_of_day(original: datetime, date: str, time_zone: str) -> datetime:
+    """The instant that has the original's local clock time on ``date``: where nearby times are measured from."""
+    zone = ZoneInfo(time_zone)
+    day = datetime.fromisoformat(date).date()
+    return datetime.combine(day, original.astimezone(zone).time(), tzinfo=zone).astimezone(UTC)
+
+
+def _nearest_openings(
+    gaps: list[tuple[datetime, datetime]],
+    minutes: int,
+    anchor: datetime,
+    limit: int,
+    *,
+    step: int,
+) -> tuple[list[dict[str, str]], bool]:
+    """Full-length starts inside free gaps: the ``limit`` nearest ``anchor``, in time order.
+
+    A start is the free gap's own edge or a whole ``step`` of the hour, so offered times read
+    naturally. Nothing here decides what is free: ``gaps`` is the verified free time.
+    """
+    duration = timedelta(minutes=minutes)
+    candidates: list[tuple[datetime, datetime]] = []
+    for left, right in gaps:
+        starts = {left}
+        cursor = _next_mark(left, step)
+        while cursor + duration <= right:
+            starts.add(cursor)
+            cursor += timedelta(minutes=step)
+        candidates.extend((start, right) for start in starts if start + duration <= right)
+    ranked = sorted(candidates, key=lambda item: (abs(item[0] - anchor), item[0]))[:limit]
+    return (
+        [
+            {
+                "start_at": _utc(start),
+                "end_at": _utc(start + duration),
+                "available_until": _utc(until),
+            }
+            for start, until in sorted(ranked)
+        ],
+        len(candidates) > limit,
+    )
+
+
+# Calendars Google refuses are named by asking for each one; an account with more is reported whole.
+_PER_CALENDAR_RETRY = 20
+_PUBLIC_REASONS = frozenset(
+    {
+        "calendar_reauthorization_required",
+        "calendar_selection_empty",
+        "calendar_selection_changed",
+        "calendar_unreadable",
+        "calendar_provider_unavailable",
+        "calendar_invalid_response",
+        "calendar_accounts_unavailable",
+    }
+)
+
+
+def _failure_reason(exc: GoogleConnectionError) -> str:
+    """Why an account could not be read, as a code the owner's screen can act on."""
+    if exc.status_code == 401:
+        return "calendar_reauthorization_required"
+    return exc.reason_code if exc.reason_code in _PUBLIC_REASONS else "calendar_unavailable"
+
+
 def _calendar_label(calendar: dict[str, Any]) -> dict[str, str]:
     return {"id": str(calendar.get("id") or ""), "name": str(calendar.get("name") or "")}
+
+
+# Consumer mail domains. An address here says nothing about an organisation, so it never selects
+# an account to ask on someone's behalf and never prompts "sign in with your work account".
+_PERSONAL_MAIL_DOMAINS = frozenset(
+    {
+        "gmail.com",
+        "googlemail.com",
+        "outlook.com",
+        "hotmail.com",
+        "live.com",
+        "msn.com",
+        "yahoo.com",
+        "icloud.com",
+        "me.com",
+        "mac.com",
+        "aol.com",
+        "proton.me",
+        "protonmail.com",
+    }
+)
+
+
+def workspace_domain(email: object) -> str | None:
+    """The organisation an address belongs to, or None for a personal mailbox or no address."""
+    address = str(email or "").strip().casefold()
+    local, _, domain = address.rpartition("@")
+    if not local or not domain or "." not in domain or domain in _PERSONAL_MAIL_DOMAINS:
+        return None
+    return domain
 
 
 class CalendarAccountBoardService:
     def __init__(self, connections: GoogleConnectionService | None = None) -> None:
         self.connections = connections or get_google_connection_service()
+
+    async def owner_identities(self, *, user_id: str) -> tuple[list[dict[str, Any]], int]:
+        """The owner's connected Google accounts and how many this runtime admits.
+
+        Used only to decide whose credential may ask about a colleague and whose address is the
+        owner's own. A list that cannot be read, or that does not hold together, is ``([], 0)``:
+        nothing is then asked through another account and nobody is called the owner.
+        """
+        if not callable(getattr(self.connections, "calendar_accounts_status", None)):
+            return [], 0
+        try:
+            status = await self.connections.calendar_accounts_status(
+                user_id=user_id, include_pictures=False
+            )
+        except GoogleConnectionError:
+            return [], 0
+        listed = status.get("accounts", []) if isinstance(status, dict) else []
+        identities = [item for item in listed if isinstance(item, dict)]
+        capacity = calendar_account_capacity(status if isinstance(status, dict) else None)
+        if (
+            len(identities) != len(listed)
+            or len(identities) > capacity
+            or len({item.get("account_id") for item in identities}) != len(identities)
+        ):
+            return [], 0
+        return identities, capacity
+
+    async def colleague_busy(
+        self,
+        *,
+        user_id: str,
+        emails: list[str],
+        identities: list[dict[str, Any]],
+        invited_account_id: str,
+        start_at: str,
+        end_at: str,
+    ) -> dict[str, dict[str, Any]]:
+        """Busy time of people the invited account could not see, asked through the owner's own
+        connected account in their organisation.
+
+        A personal address invited to a work meeting cannot see its colleagues' calendars, while
+        the owner's work account can. Each person is asked about only through another connected,
+        healthy account whose address is on the same domain, never through a personal mailbox and
+        never by guessing. Free/busy only: Google returns intervals, never a title. Only answers
+        that are ``known`` are returned; anyone still hidden stays unknown for the caller, and an
+        account that cannot answer never fails the day.
+        """
+        pending = list(dict.fromkeys(emails))
+        found: dict[str, dict[str, Any]] = {}
+        for identity in identities:
+            if not pending:
+                break
+            account_id = str(identity.get("account_id") or "")
+            domain = workspace_domain(identity.get("google_email"))
+            if not identity.get("connected") or account_id == invited_account_id or not domain:
+                continue
+            asked = [email for email in pending if workspace_domain(email) == domain]
+            if not asked:
+                continue
+            try:
+                schedule = account_schedule(account_id, self.connections)
+                binding = await schedule._read_binding(user_id)
+                answers = await schedule.calendar.attendee_freebusy(
+                    user_id=user_id,
+                    start_at=start_at,
+                    end_at=end_at,
+                    emails=asked,
+                    expected_binding=binding,
+                )
+                await schedule.calendar._check_read_binding(user_id, binding)
+            except GoogleConnectionError:
+                # This account could not help; those people stay unknown, never free.
+                continue
+            for email, answer in answers.items():
+                if answer.get("status") == "known":
+                    found[email] = answer
+                    pending = [item for item in pending if item != email]
+        return found
 
     async def invitation_coverage(
         self,
@@ -407,6 +595,154 @@ class CalendarAccountBoardService:
         await schedule.calendar._check_read_binding(user_id, binding)
         return intervals
 
+    async def _account_day(
+        self, identity: dict[str, Any], user_id: str, start: datetime, end: datetime
+    ) -> tuple[dict[str, Any], list[tuple[datetime, datetime]]]:
+        """One connected account's busy time for a stretch, and why it could not be read if it could not.
+
+        Never raises for a provider or connection problem: the account is reported with a public
+        reason (not connected, no calendar chosen for availability, a calendar Google will not
+        show, the provider unavailable) and no busy time, so the caller names it and never treats
+        it as free. When only some calendars of an account cannot be read, those are named and
+        the others still contribute their busy time.
+        """
+        account: dict[str, Any] = {
+            "account_id": str(identity.get("account_id") or ""),
+            "account_email": identity.get("google_email"),
+            "status": "unavailable",
+            "reason_code": None,
+            "unchecked_calendars": [],
+        }
+        if not identity.get("connected"):
+            return {**account, "reason_code": "calendar_reauthorization_required"}, []
+        try:
+            schedule = account_schedule(identity["account_id"], self.connections)
+            binding = await schedule._read_binding(user_id)
+            calendars, _ = schedule._availability_selection(
+                await schedule._included_calendars(user_id, binding=binding)
+            )
+            ids = [item["id"] for item in calendars]
+            try:
+                intervals = await schedule._busy_intervals(
+                    user_id=user_id, start=start, end=end, calendar_ids=ids, binding=binding
+                )
+            except GoogleConnectionError as exc:
+                if exc.reason_code != "calendar_unreadable" or len(calendars) > _PER_CALENDAR_RETRY:
+                    raise
+                # Google refused at least one calendar: ask for each, so the ones it refuses are named.
+                answers = await asyncio.gather(
+                    *(
+                        schedule._busy_intervals(
+                            user_id=user_id,
+                            start=start,
+                            end=end,
+                            calendar_ids=[item["id"]],
+                            binding=binding,
+                        )
+                        for item in calendars
+                    ),
+                    return_exceptions=True,
+                )
+                refused = [
+                    _calendar_label(item)
+                    for item, answer in zip(calendars, answers, strict=True)
+                    if isinstance(answer, GoogleConnectionError)
+                ]
+                if not refused:
+                    raise
+                for answer in answers:
+                    if isinstance(answer, BaseException) and not isinstance(
+                        answer, GoogleConnectionError
+                    ):
+                        raise answer
+                await schedule.calendar._check_read_binding(user_id, binding)
+                return (
+                    {
+                        **account,
+                        "status": "incomplete",
+                        "reason_code": "calendar_unreadable",
+                        "unchecked_calendars": refused,
+                    },
+                    _union_busy([answer for answer in answers if isinstance(answer, list)]),
+                )
+            await schedule.calendar._check_read_binding(user_id, binding)
+        except GoogleConnectionError as exc:
+            return {**account, "reason_code": _failure_reason(exc)}, []
+        return {**account, "status": "checked"}, intervals
+
+    async def _owner_day(
+        self, *, user_id: str, day_start: datetime, day_end: datetime
+    ) -> tuple[list[dict[str, Any]], list[tuple[datetime, datetime]]]:
+        """Every connected account's busy time for a stretch: who was read, who was not, and the union."""
+        try:
+            status = await self.connections.calendar_accounts_status(
+                user_id=user_id, include_pictures=False
+            )
+        except GoogleConnectionError:
+            status = {}
+        identities = [item for item in status.get("accounts", []) if isinstance(item, dict)]
+        if len(identities) > calendar_account_capacity(status):
+            return [
+                {
+                    "account_id": item["account_id"],
+                    "account_email": item.get("google_email"),
+                    "status": "unavailable",
+                    "reason_code": "account_cap_exceeded",
+                    "unchecked_calendars": [],
+                }
+                for item in identities
+            ], []
+        if (
+            not identities
+            or len(identities) != len(status.get("accounts", []))
+            or len({item.get("account_id") for item in identities}) != len(identities)
+        ):
+            # Without the account inventory the other calendars are unknown, never free.
+            return [
+                {
+                    "account_id": "*",
+                    "account_email": None,
+                    "status": "unavailable",
+                    "reason_code": "calendar_accounts_unavailable",
+                    "unchecked_calendars": [],
+                }
+            ], []
+        results = await asyncio.gather(
+            *(self._account_day(item, user_id, day_start, day_end) for item in identities)
+        )
+        return [account for account, _ in results], _union_busy([busy for _, busy in results])
+
+    async def day_view(
+        self,
+        *,
+        user_id: str,
+        focus: dict[str, Any],
+        time_zone: str,
+        date: str,
+    ) -> dict[str, Any]:
+        """The owner's own busy time across every connected account for one local day.
+
+        Free/busy only: no title, no place, nothing of any event. ``complete`` is true only when
+        every connected account and calendar was read for the whole day; otherwise ``accounts``
+        says which was not and why, and the day is never reported as free.
+        """
+        day_start, day_end = day_window(date, time_zone, "00:00", "24:00")
+        accounts, busy = await self._owner_day(
+            user_id=user_id, day_start=day_start, day_end=day_end
+        )
+        original_start, original_end = event_bounds(focus, time_zone)
+        return {
+            "complete": all(item["status"] == "checked" for item in accounts),
+            "accounts": accounts,
+            "busy": [
+                {"start_at": _utc(max(left, day_start)), "end_at": _utc(min(right, day_end))}
+                for left, right in busy
+                if left < day_end and right > day_start
+            ],
+            "window": {"start_at": _utc(day_start), "end_at": _utc(day_end)},
+            "original": {"start_at": _utc(original_start), "end_at": _utc(original_end)},
+        }
+
     async def day_openings(
         self,
         *,
@@ -415,46 +751,46 @@ class CalendarAccountBoardService:
         time_zone: str,
         date: str,
         limit: int = 20,
+        people_busy: list[tuple[datetime, datetime]] | None = None,
     ) -> dict[str, Any]:
         """Openings on one local day that fit the invitation's full length on every connected account.
 
-        This does not depend on whether the original request is free. ``complete`` is true only
+        This does not depend on whether the original request is free. The whole local day is
+        offered (an 11 pm invitation can be moved to the evening), and the openings returned are
+        the ``limit`` nearest the original's time of day, in time order. ``complete`` is true only
         when every connected account and calendar was read for the whole day, so a read that
-        failed is "not checked", never "no openings". The original requested interval is held
-        back as busy so it is never offered as the alternative, past time is never offered, and
-        the owner's active holds count as busy because each one is an opaque event on the
-        calendar. Nothing is written.
+        failed is "not checked", never "no openings", and ``accounts`` names which account (and
+        which calendar) was not read and why. The original requested interval is held back as
+        busy so it is never offered as the alternative, past time is never offered, and the
+        owner's active holds count as busy because each one is an opaque event on the calendar.
+        ``people_busy`` is the busy time of the other people on the invitation whose calendars
+        could be read: an opening is then free for them too. A person who could not be read is
+        left out of it (unknown never blocks and is never taken as free). Nothing is written.
         """
-        from hushh_mcp.services.calendar_opening_selection import opening_options
-
-        unchecked = {"date": date, "openings": [], "complete": False, "limited": False}
+        unchecked: dict[str, Any] = {
+            "date": date,
+            "openings": [],
+            "complete": False,
+            "limited": False,
+            "accounts": [],
+        }
         start, end = event_bounds(focus, time_zone)
         minutes = int((end - start).total_seconds() // 60)
         if not 1 <= minutes <= 1440:
             return unchecked
         # A bad date or zone is the caller's mistake and is reported as one, not as "no openings".
-        day_start, day_end = day_window(date, time_zone, "09:00", "17:00")
-        status = await self.connections.calendar_accounts_status(
-            user_id=user_id, include_pictures=False
-        )
-        identities = [item for item in status.get("accounts", []) if isinstance(item, dict)]
-        if (
-            not identities
-            or len(identities) > calendar_account_capacity(status)
-            or not all(item.get("connected") for item in identities)
-        ):
-            return unchecked
+        day_start, day_end = day_window(date, time_zone, "00:00", "24:00")
         day_start = max(day_start, _next_quarter_hour(datetime.now(UTC) + timedelta(minutes=1)))
         if day_end - day_start < end - start:
             # Nothing left of the day, or the invitation is longer than the day: known, not unread.
             return {**unchecked, "complete": True}
-        try:
-            groups = await asyncio.gather(
-                *(self._account_busy(item, user_id, day_start, day_end) for item in identities)
-            )
-        except GoogleConnectionError:
-            return unchecked
-        blocked = _union_busy([*groups, [(start, end)]])
+        accounts, owner_busy = await self._owner_day(
+            user_id=user_id, day_start=day_start, day_end=day_end
+        )
+        if any(item["status"] != "checked" for item in accounts):
+            # An unread account leaves the day unknown. Say which, and offer nothing from it.
+            return {**unchecked, "accounts": accounts}
+        blocked = _union_busy([owner_busy, [(start, end)], list(people_busy or [])])
         gaps = CalendarScheduleService._free_gaps(
             day_start,
             day_end,
@@ -464,12 +800,16 @@ class CalendarAccountBoardService:
                 if left < day_end and right > day_start
             ],
         )
-        options = opening_options(gaps, minutes, min(max(limit, 1), 20))
+        anchor = _same_time_of_day(start, date, time_zone)
+        openings, limited = _nearest_openings(
+            gaps, minutes, anchor, min(max(limit, 1), 20), step=15 if minutes < 30 else 30
+        )
         return {
             "date": date,
-            "openings": options["openings"],
+            "openings": openings,
             "complete": True,
-            "limited": options["suggestions_limited"],
+            "limited": limited,
+            "accounts": accounts,
         }
 
     async def availability(
@@ -496,9 +836,29 @@ class CalendarAccountBoardService:
             raise GoogleConnectionError(
                 "Connect Calendar first", status_code=403, reason_code="calendar_not_connected"
             )
-        if not 1 <= len(identities) <= calendar_account_capacity(status) or len(
-            {x["account_id"] for x in identities}
-        ) != len(identities):
+        coverage = account_coverage(len(identities), calendar_account_capacity(status))
+        if coverage:
+            return {
+                **coverage,
+                "date": date,
+                "time_zone": time_zone,
+                "duration_minutes": duration_minutes,
+                "time_min": GoogleCalendarService._utc_iso(start),
+                "time_max": GoogleCalendarService._utc_iso(end),
+                "accounts": [
+                    {
+                        "account_id": item["account_id"],
+                        "account_email": item.get("google_email"),
+                        "status": "incomplete",
+                        "reason_code": "account_cap_exceeded",
+                        "free_windows": [],
+                    }
+                    for item in identities
+                ],
+                "shared_free_windows": [],
+                "board_accounts": [],
+            }
+        if len({x["account_id"] for x in identities}) != len(identities):
             raise GoogleConnectionError("Calendar accounts changed", status_code=409)
 
         async def load(identity: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -584,12 +944,24 @@ class CalendarAccountBoardService:
                 "Connect Calendar first", status_code=403, reason_code="calendar_not_connected"
             )
 
+        coverage = account_coverage(len(identities), calendar_account_capacity(status))
+
         async def load(identity: dict[str, Any]) -> dict[str, Any]:
             base = {
                 "account_id": identity["account_id"],
                 "google_email": identity["google_email"],
                 "connection_status": identity["status"],
             }
+            if coverage:
+                return {
+                    **base,
+                    "status": "incomplete",
+                    "events": [],
+                    "free_windows": [],
+                    "unreadable_calendars": [],
+                    "reason_code": "account_cap_exceeded",
+                    "error": "Disconnect extra accounts before checking Calendar.",
+                }
             if not identity["connected"]:
                 return {
                     **base,
@@ -646,6 +1018,7 @@ class CalendarAccountBoardService:
                 "Calendar account list changed. Refresh the schedule.", status_code=409
             )
         return {
+            **coverage,
             "start_date": start_date,
             "end_date": end_date,
             "time_zone": zone,
@@ -677,12 +1050,24 @@ class CalendarAccountBoardService:
                 "Calendar account selection changed. Refresh the board.", status_code=409
             )
 
+        coverage = account_coverage(len(identities), calendar_account_capacity(status))
+
         async def load(identity: dict[str, Any]) -> dict[str, Any]:
             base = {
                 "account_id": identity["account_id"],
                 "google_email": identity["google_email"],
                 "connection_status": identity["status"],
             }
+            if coverage:
+                return {
+                    **base,
+                    "status": "incomplete",
+                    "events": [],
+                    "free_windows": [],
+                    "unreadable_calendars": [],
+                    "reason_code": "account_cap_exceeded",
+                    "error": "Disconnect extra accounts before checking Calendar.",
+                }
             if not identity["connected"]:
                 return {
                     **base,
@@ -729,7 +1114,9 @@ class CalendarAccountBoardService:
                     "calendars": day["calendars"],
                     "calendar_options": availability["calendar_options"],
                     "unreadable_calendars": day["unreadable_calendars"],
-                    "free_windows": availability["windows"],
+                    "free_windows": availability["windows"]
+                    if not day["unreadable_calendars"]
+                    else [],
                     "checked_at": datetime.now(UTC).isoformat(),
                 }
             except GoogleConnectionError as exc:
@@ -755,7 +1142,10 @@ class CalendarAccountBoardService:
             )
         for account, identity in zip(accounts, latest["accounts"], strict=True):
             account["profile_photo_url"] = identity.get("profile_photo_url")
-        complete = all(account["status"] == "complete" for account in accounts)
+        complete = all(
+            account["status"] == "complete" and not account["unreadable_calendars"]
+            for account in accounts
+        )
         shared = _shared_free_windows(accounts, duration_minutes) if complete else []
         conflicts_complete = complete and not any(
             account["unreadable_calendars"] for account in accounts
@@ -766,6 +1156,7 @@ class CalendarAccountBoardService:
             "duration_minutes": duration_minutes,
             "accounts": accounts,
             "complete": complete,
+            **coverage,
             "conflicts_complete": conflicts_complete,
             "conflicts": _conflicts(accounts, time_zone),
             # The same HUSSH names and photos Invitations shows, so a person looks

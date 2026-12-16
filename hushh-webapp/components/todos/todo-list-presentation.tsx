@@ -133,10 +133,17 @@ function CircularCheckbox({
         "h-11 w-11 disabled:cursor-wait",
         checked
           ? "!bg-[color:var(--app-accent)] !text-[color:var(--app-accent-fg)]"
-          : "!text-[color:var(--app-accent)]",
+          : "!text-muted-foreground",
       )}
     >
-      <Check className="size-4" aria-hidden="true" />
+      {checked ? (
+        <Check className="size-4" aria-hidden="true" />
+      ) : (
+        <span
+          aria-hidden="true"
+          className="size-[18px] rounded-full border-[1.75px] border-foreground/30 transition-colors group-hover:border-foreground/55 dark:border-white/35"
+        />
+      )}
     </ShellActionSurface>
   );
 }
@@ -189,18 +196,20 @@ function useRowSwipe({
 export function TodoRow({
   task,
   saving,
+  readOnly = false,
   onToggle,
   onDelete,
   onOpen,
 }: {
   task: TodoItem;
   saving: boolean;
+  readOnly?: boolean;
   onToggle: (task: TodoItem, complete: boolean) => void;
   onDelete: (task: TodoItem, trigger?: HTMLButtonElement) => void;
   onOpen?: (task: TodoItem) => void;
 }) {
   const swipe = useRowSwipe({
-    enabled: !saving,
+    enabled: !saving && !readOnly,
     onComplete: () => onToggle(task, true),
     onDelete: () => onDelete(task),
   });
@@ -234,7 +243,7 @@ export function TodoRow({
         <div className="flex shrink-0 items-center">
           <CircularCheckbox
             checked={task.status === "done"}
-            disabled={saving}
+            disabled={saving || readOnly}
             label={`Mark ${task.title} as ${task.status === "done" ? "not completed" : "completed"}`}
             onChange={() => onToggle(task, task.status !== "done")}
           />
@@ -242,7 +251,7 @@ export function TodoRow({
             className="h-11 w-11 hover:text-destructive"
             aria-label={`Delete ${task.title}`}
             onClick={(event) => onDelete(task, event.currentTarget)}
-            disabled={saving}
+            disabled={saving || readOnly}
           >
             <Trash2 className="size-4" aria-hidden="true" />
           </ShellActionSurface>
@@ -503,6 +512,7 @@ export function TodoRows({
   tasks,
   savingTaskIds,
   dueReceipts = [],
+  readOnly = false,
   onToggle,
   onDelete,
   onOpen,
@@ -510,6 +520,7 @@ export function TodoRows({
   tasks: TodoItem[];
   savingTaskIds: ReadonlySet<string>;
   dueReceipts?: DueReceiptItem[];
+  readOnly?: boolean;
   onToggle: (task: TodoItem, complete: boolean) => void;
   onDelete: (task: TodoItem, trigger?: HTMLButtonElement) => void;
   onOpen?: (task: TodoItem) => void;
@@ -551,6 +562,7 @@ export function TodoRows({
                 key={task.id}
                 task={task}
                 saving={savingTaskIds.has(task.id)}
+                readOnly={readOnly}
                 onToggle={onToggle}
                 onDelete={onDelete}
                 onOpen={onOpen}
@@ -583,6 +595,7 @@ export function TodoRows({
                 key={task.id}
                 task={task}
                 saving={savingTaskIds.has(task.id)}
+                readOnly={readOnly}
                 onToggle={onToggle}
                 onDelete={onDelete}
                 onOpen={onOpen}

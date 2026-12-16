@@ -994,6 +994,140 @@ def test_goal_plan_tool_offers_two_approaches_with_a_legacy_checklist():
     }
 
 
+def test_saved_goal_workspace_is_an_owner_review_offer_only(monkeypatch):
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.goal_plan_proposal import (
+        goal_plan_proposal_from_result,
+        review_saved_goal_workspace,
+    )
+
+    context = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
+    workspace = {"target": "goal", "intent": "complete", "query": "Plan launch"}
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    offer = review_saved_goal_workspace(**workspace, tool_context=context)
+    assert offer == {
+        "status": "workspace_requested",
+        "type": "goals.workspace",
+        "workspace": workspace,
+    }
+    assert (
+        goal_plan_proposal_from_result(
+            {**offer, "workspace": {**workspace, "goal_id": "ignored", "revision": 99}},
+            workspace=True,
+        )
+        == offer
+    )
+    assert goal_plan_proposal_from_result(offer) is None
+    assert review_saved_goal_workspace(
+        "goal", "edit", "Plan launch", updates={"title": "Launch checklist"}, tool_context=context
+    )["workspace"]["updates"] == {"title": "Launch checklist"}
+    assert review_saved_goal_workspace(
+        "goal", "complete", updates={"title": "Do not change"}, tool_context=context
+    ) == {"status": "invalid_proposal"}
+    added = {"steps": ["Collect documents", "Submit application", "Verify status"]}
+    edit = review_saved_goal_workspace("goal", "edit", "Plan", added, context)
+    assert goal_plan_proposal_from_result(edit, workspace=True)["workspace"]["updates"] == added
+    for invalid in ([], [""], ["extra"] * 9):
+        assert review_saved_goal_workspace("goal", "edit", "Plan", {"steps": invalid}, context) == {
+            "status": "invalid_proposal"
+        }
+    assert review_saved_goal_workspace("task", "edit", tool_context=context) == {
+        "status": "invalid_proposal"
+    }
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    assert review_saved_goal_workspace(**workspace, tool_context=context) == offer
+    background = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "scheduled_task"})
+    assert review_saved_goal_workspace(**workspace, tool_context=background) == {
+        "status": "invalid_proposal"
+    }
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "production")
+    assert review_saved_goal_workspace(**workspace, tool_context=context) == offer
+
+
+def test_dev_goal_question_survives_native_chat_projection(monkeypatch):
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.goal_plan_proposal import (
+        GOAL_PLAN_TOOL,
+        goal_conversation_instruction,
+        propose_goal_plan,
+    )
+
+    state = {STATE_EXECUTION_SURFACE: "typed_chat"}
+    args = ("Prepare for the launch review", "Arrive with a recommendation", ["Read the agenda"])
+    question = {
+        "question": "Which decision are you preparing for?",
+        "answers": [
+            "I own the launch date.",
+            "I own support coverage.",
+            "I own both decisions.",
+            "I am attending to take notes.",
+        ],
+    }
+    context = SimpleNamespace(state=state)
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    assert "one clarification" in goal_conversation_instruction(state.get)
+    draft = propose_goal_plan(*args, tool_context=context, clarification=question)
+    assert draft["clarification"] == question
+    assert draft["steps"] == ["Read the agenda"]
+
+    def project(payload):
+        event = Event(
+            author="one",
+            content=genai_types.Content(
+                parts=[
+                    genai_types.Part.from_function_response(name=GOAL_PLAN_TOOL, response=payload)
+                ]
+            ),
+        )
+        return encode_native_chat_output(event)
+
+    output = json.loads(project(draft)[6:])
+    assert output["content"]["parts"][0]["functionResponse"]["response"] == draft
+    first_choice = propose_goal_plan(
+        *args[:2], [], tool_context=context, clarification=question, approaches=[]
+    )
+    assert first_choice["steps"] == [] and "approaches" not in first_choice
+    projected = json.loads(project(first_choice)[6:])["content"]["parts"][0]
+    assert projected["functionResponse"]["response"]["clarification"] == question
+    invalid_question = {
+        **question,
+        "answers": ["I own support coverage.", " I own support coverage. "],
+    }
+    assert project({**draft, "clarification": invalid_question}) == b""
+    approaches = [
+        {"label": "Write", "tradeoff": "Prepare alone first.", "steps": ["Draft recommendation"]},
+        {"label": "Interview", "tradeoff": "Gather firsthand input.", "steps": ["Talk to support"]},
+        {
+            "label": "Pilot",
+            "tradeoff": "Collect evidence before deciding.",
+            "steps": ["Run a pilot"],
+        },
+    ]
+    choice = propose_goal_plan(*args[:2], [], approaches=approaches, tool_context=context)
+    assert choice["approaches"] == approaches
+    assert (
+        json.loads(project(choice)[6:])["content"]["parts"][0]["functionResponse"]["response"]
+        == choice
+    )
+    assert (
+        project({**choice, "approaches": [*approaches, {**approaches[-1], "label": "Repeat"}]})
+        == b""
+    )
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    assert propose_goal_plan(*args[:2], [], approaches=approaches, tool_context=context) == {
+        "status": "invalid_proposal"
+    }
+    assert project(choice) == b""
+    assert not goal_conversation_instruction(state.get)
+    assert propose_goal_plan(*args, tool_context=context, clarification=question) == {
+        "status": "invalid_proposal"
+    }
+    assert propose_goal_plan(*args, tool_context=context)["status"] == "proposal_ready"
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "dev")
+    assert propose_goal_plan(*args, clarification=question) == {"status": "invalid_proposal"}
+
+
 def test_native_goal_plan_projects_only_valid_review_fields():
     from hushh_mcp.one_adk.goal_plan_proposal import GOAL_PLAN_TOOL, propose_goal_plan
 

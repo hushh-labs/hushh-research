@@ -641,52 +641,10 @@ def test_circle_service_reuses_same_name_inside_owning_transaction(db):
     assert len(db.execute_raw("SELECT id FROM one_location_circles").data) == 1
 
 
-def test_request_receipt_survives_approval_and_rolls_back_with_effect(db):
-    from contextlib import contextmanager
+def test_request_receipt_survives_approval_and_rolls_back_with_effect(db, monkeypatch):
+    from hushh_mcp.services.one_location_agent_service import OneLocationAgentError
 
-    from hushh_mcp.services.one_location_agent_service import (
-        OneLocationAgentError,
-        OneLocationAgentService,
-    )
-
-    db.execute_raw("""CREATE TABLE one_location_access_requests (
-      id UUID PRIMARY KEY DEFAULT gen_random_uuid(), owner_user_id TEXT, requester_user_id TEXT,
-      referred_by_user_id TEXT, status TEXT, message TEXT, requested_at TIMESTAMPTZ,
-      expires_at TIMESTAMPTZ, resolved_at TIMESTAMPTZ, metadata JSONB,
-      requested_duration_hours DOUBLE PRECISION, requested_duration_mode TEXT,
-      extends_grant_id UUID, approved_grant_id UUID, request_revision INT)""")
-
-    class Service(OneLocationAgentService):
-        def __init__(self):
-            self.fail_event = False
-
-        @contextmanager
-        def _event_bound_writer(self):
-            with db.engine.begin() as connection:
-                self.connection = connection
-                yield
-
-        def _execute_one(self, sql, params=None):
-            row = self.connection.execute(text(sql), params or {}).mappings().first()
-            return dict(row) if row else None
-
-        def _execute_many(self, sql, params=None):
-            return db.execute_raw(sql, params).data
-
-        def _active_grant_between(self, **kwargs):
-            return None
-
-        def _repair_legacy_direct_request_deadlines(self, _owner, *, requester_user_id=None):
-            pass
-
-        def _identity_row(self, _user):
-            return None
-
-        def _insert_event(self, **kwargs):
-            if self.fail_event:
-                raise RuntimeError("event rejected")
-
-    service = Service()
+    service = audience_writer_schema(db, monkeypatch)()
     args = dict(
         requester_user_id="other",
         owner_user_id="owner",
@@ -694,16 +652,23 @@ def test_request_receipt_survives_approval_and_rolls_back_with_effect(db):
         requested_duration_mode="timed",
         client_operation_id="command-operation",
         notify_owner=False,
+        enforce_peer_eligibility=True,
     )
     first = service.request_access(**args)
-    db.execute_raw("UPDATE one_location_access_requests SET status='approved',resolved_at=NOW()")
+    service.approve_request(
+        owner_user_id="owner", request_id=first["id"], duration_hours=None, approval_mode="manual"
+    )
     replay = service.request_access(**args)
     assert replay["id"] == first["id"] and replay["status"] == "approved"
     assert len(db.execute_raw("SELECT id FROM one_location_access_requests").data) == 1
     with pytest.raises(OneLocationAgentError):
         service.request_access(**{**args, "requested_duration_hours": 2})
-    service.fail_event = True
-    with pytest.raises(RuntimeError):
+
+    def fail_event(**_):
+        raise RuntimeError("event rejected")
+
+    monkeypatch.setattr(service, "_insert_event", fail_event)
+    with pytest.raises(RuntimeError, match="event rejected"):
         service.request_access(**{**args, "client_operation_id": "second"})
     rows = db.execute_raw("SELECT metadata FROM one_location_access_requests").data
     assert len(rows) == 1 and "second" not in rows[0]["metadata"]["command_operations"]
@@ -1192,6 +1157,62 @@ async def test_actual_private_share_commits_ciphertext_events_and_audience_recei
         Service().create_grant_with_initial_envelope(
             **{**args, "command_operation_id": None, "share_kind": "sos"}
         )
+
+
+def test_private_share_replacement_receipt_replays_without_touching_other_lanes(db, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    service = audience_writer_schema(db, monkeypatch)()
+    now = datetime.now(UTC)
+    args = dict(
+        owner_user_id="owner",
+        recipient_user_id="other",
+        recipient_key_id="key",
+        duration_hours=2,
+        duration_mode="timed",
+        share_kind="share",
+        enforce_connection=True,
+        client_operation_id=str(uuid4()),
+        confirmed_at=now,
+        envelope={
+            "algorithm": "ECDH-P256-AES256-GCM",
+            "recipientKeyId": "key",
+            "ciphertext": "synthetic-ciphertext",
+            "iv": "fixture-iv",
+            "senderEphemeralPublicKeyJwk": {"kty": "EC"},
+            "capturedAt": now.isoformat(),
+            "sourcePlatform": "web",
+            "metadata": {"plaintext": False},
+        },
+    )
+    first = service.create_grant_with_initial_envelope(**args)
+    assert first["replacedGrants"] == []
+    protected_ids = []
+    for metadata in [
+        {"share_kind": "sos"},
+        {"share_kind": "pin"},
+        {"share_kind": "share", "starts_at": (now + timedelta(days=1)).isoformat()},
+    ]:
+        protected_id = str(uuid4())
+        protected_ids.append(protected_id)
+        db.execute_raw(
+            """INSERT INTO one_location_share_grants
+            (id,owner_user_id,recipient_user_id,recipient_key_id,duration_hours,expires_at,metadata)
+            VALUES (CAST(:id AS UUID),'owner','other','key',2,NOW()+interval '26 hours',CAST(:metadata AS JSONB))""",
+            {"id": protected_id, "metadata": json_text(metadata)},
+        )
+    second_args = {**args, "client_operation_id": str(uuid4())}
+    second = service.create_grant_with_initial_envelope(**second_args)
+    assert {row["id"] for row in second["replacedGrants"]} == {first["grant"]["id"]}
+    assert all(row["status"] == "revoked" and row["revokedAt"] for row in second["replacedGrants"])
+    replay = service.create_grant_with_initial_envelope(**second_args)
+    assert replay["idempotentReplay"] is True
+    assert replay["replacedGrants"] == second["replacedGrants"]
+    statuses = {
+        str(row["id"]): row["status"]
+        for row in db.execute_raw("SELECT id,status FROM one_location_share_grants").data
+    }
+    assert all(statuses[grant_id] == "active" for grant_id in protected_ids)
 
 
 def test_legacy_request_deadline_repair_skips_deleted_counterparty(db, monkeypatch):

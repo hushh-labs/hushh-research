@@ -191,7 +191,7 @@ async def test_route_admits_style_as_an_opaque_turn_reference(
         SimpleNamespace(is_legacy_session=AsyncMock(return_value=False)),
     )
     # This branch reads vault authority from the consent header on shared hosting.
-    monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
     request = Request(
         {
             "type": "http",

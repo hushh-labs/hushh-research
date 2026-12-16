@@ -35,6 +35,22 @@ const state = vi.hoisted(() => ({
   disconnectMail: vi.fn(),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("@/lib/one/connector-custody", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/one/connector-custody")>();
+  return {
+    ...actual,
+    ownerUsesPrivateConnectorCustody: async (uid?: string) => {
+      const status = await ApiService.getPersonalAgentStatusForRouting();
+      if ((status as { testHubExchangeSeam?: boolean } | null)?.testHubExchangeSeam) return false;
+      return actual.ownerUsesPrivateConnectorCustody(uid);
+    },
+    sessionUsesPrivateConnectorCustody: async () => {
+      const status = await ApiService.getPersonalAgentStatusForRouting();
+      if ((status as { testHubExchangeSeam?: boolean } | null)?.testHubExchangeSeam) return false;
+      return actual.sessionUsesPrivateConnectorCustody();
+    },
+  };
+});
 vi.mock("@capacitor/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@capacitor/core")>();
   return {
@@ -150,7 +166,7 @@ describe("Connectors owner and mutation fences", () => {
     vi.spyOn(AuthService, "getCurrentUser").mockImplementation(
       () => ({ uid: state.uid, getIdToken: async () => "firebase" }) as ReturnType<typeof AuthService.getCurrentUser>,
     );
-    vi.spyOn(ApiService, "getPersonalAgentStatusForRouting").mockResolvedValue({ hostingMode: "shared" });
+    vi.spyOn(ApiService, "getPersonalAgentStatusForRouting").mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active", testHubExchangeSeam: true } as never);
     state.overview.mockResolvedValue(overview());
     state.documents.mockResolvedValue([]);
     state.remove.mockResolvedValue(undefined);
@@ -569,6 +585,10 @@ describe("Connectors owner and mutation fences", () => {
           drive_document_indexing: true,
         },
       });
+      state.nativePickerConfirm.mockImplementation(async () => {
+        state.nativePickerPending.mockResolvedValue(null);
+        return { documents: [] };
+      });
       state.nativePickerPending.mockResolvedValue({
         attemptId: "picker_1234567890123",
         expiresAt: new Date(Date.now() + 30_000).toISOString(),
@@ -591,6 +611,7 @@ describe("Connectors owner and mutation fences", () => {
       });
       await screen.findByRole("region", { name: "Confirm selected files" });
       expect(screen.getByText("Six months of statements.pdf")).toBeVisible();
+      expect(screen.getByText("Previously added files").closest("details")).not.toHaveAttribute("open");
       expect(state.nativePickerConfirm).not.toHaveBeenCalled();
       expect(state.documents).not.toHaveBeenCalledWith(
         expect.stringContaining("drive_file"),
@@ -627,9 +648,11 @@ describe("Connectors owner and mutation fences", () => {
           screen.getByRole("button", { name: "Add selected files" }),
         ),
       );
-      fireEvent.click(
-        screen.getByRole("button", { name: "Add selected files" }),
-      );
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Add selected files" }),
+        );
+      });
       await waitFor(() =>
         expect(state.nativePickerConfirm).toHaveBeenCalledWith(
           expect.objectContaining({
@@ -644,11 +667,10 @@ describe("Connectors owner and mutation fences", () => {
           screen.queryByRole("region", { name: "Confirm selected files" }),
         ).toBeNull(),
       );
-      await waitFor(() =>
-        expect(document.activeElement).toBe(
-          screen.getByRole("button", { name: "Choose files" }),
-        ),
-      );
+      const choose = screen.getByRole("button", { name: "Choose files" });
+      await waitFor(() => expect(choose).toHaveFocus());
+      expect(choose).toBeVisible();
+      expect(state.nativePickerConfirm).toHaveBeenCalledTimes(1);
     } finally {
       restoreAnimationFrames();
     }
@@ -685,6 +707,9 @@ describe("Connectors owner and mutation fences", () => {
 
   it("cancels a staged native Picker selection without adding documents", async () => {
     state.native = true;
+    state.nativePickerCancel.mockImplementation(async () => {
+      state.nativePickerPending.mockResolvedValue(null);
+    });
     state.nativePickerPending.mockResolvedValue({
       attemptId: "picker_1234567890123",
       expiresAt: new Date(Date.now() + 30_000).toISOString(),
@@ -705,12 +730,21 @@ describe("Connectors owner and mutation fences", () => {
       );
     });
     await screen.findByRole("region", { name: "Confirm selected files" });
-    fireEvent.click(screen.getByRole("button", { name: "Cancel selection" }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Cancel selection" }));
+    });
     await waitFor(() =>
       expect(state.nativePickerCancel).toHaveBeenCalledWith(
         expect.objectContaining({ attemptId: "picker_1234567890123" }),
       ),
     );
+    await waitFor(() =>
+      expect(screen.queryByRole("region", { name: "Confirm selected files" })).toBeNull(),
+    );
+    const choose = screen.getByRole("button", { name: "Choose files" });
+    await waitFor(() => expect(choose).toHaveFocus());
+    expect(choose).toBeVisible();
+    expect(state.nativePickerCancel).toHaveBeenCalledTimes(1);
     expect(state.nativePickerConfirm).not.toHaveBeenCalled();
   });
 

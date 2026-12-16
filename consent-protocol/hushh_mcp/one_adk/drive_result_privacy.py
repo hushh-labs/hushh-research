@@ -17,6 +17,9 @@ _WORKSPACE_PROVIDERS = frozenset({"drive", "gmail", "calendar"})
 _CONTACTS_TOOL = "search_my_contacts"
 _PRIVATE_TOOLS = frozenset(
     {
+        "list_chats",
+        "search_chats",
+        "inspect_chat",
         DRIVE_READ_TOOL_NAME,
         "inspect_selected_drive_files",
         "read_workspace_tool",
@@ -26,6 +29,7 @@ _PRIVATE_TOOLS = frozenset(
 )
 _PRIVATE_SOURCES = frozenset(
     {
+        "pod_chat_history",
         DRIVE_PRIVATE_SOURCE,
         SELECTED_STATUS_SOURCE,
         "workspace_mcp",
@@ -162,10 +166,36 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         "search_files",
         "read_file",
         "write_file",
+        "edit_file",
         "create_folder",
         "organize_file",
+        "propose_file_trash",
+        "restore_file",
+        "undo_file_change",
+        "promote_chat_attachment",
+        "unpromote_chat_attachment",
         "propose_file_schedule",
         "propose_pod_schedule",
+        "read_core_file",
+        "propose_core_file_edit",
+        "list_chats",
+        "search_chats",
+        "inspect_chat",
+        "rename_chat",
+        "switch_chat",
+        "start_new_chat",
+        "propose_clear_or_delete_chat",
+        "list_tasks",
+        "create_task",
+        "complete_task",
+        "propose_remove_task",
+        "list_feed_activity",
+        "dismiss_feed_item",
+        "set_theme",
+        "set_accent_color",
+        "set_agent_name",
+        "set_reasoning_trace",
+        "check_or_enable_notifications",
     }:
         return "memory"
     if tool_name in {

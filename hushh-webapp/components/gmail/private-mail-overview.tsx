@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "@/hooks/use-auth";
 import { MailOverviewError, type OpenedOverviewMessage } from "@/lib/mail/mail-overview-client";
-import type { AttentionItem, BriefEvidence, MailBrief, MailOrigin } from "@/lib/mail/mail-brief-client";
+import type { AttentionItem, BriefEvidence, MailBrief, MailOrigin, UpdateItem } from "@/lib/mail/mail-brief-client";
 import { mergeAttention, mergeBriefs, mergeReminderRows, mergeUpdates } from "@/lib/mail/mail-all-mail";
 import {
   cardStamp,
@@ -15,7 +15,9 @@ import {
   reconcileMailItems,
   reminderInstant,
   reminderRows,
+  updateStamp,
   visibleAttention,
+  visibleUpdates,
   type MailReminder,
   type ReminderRow,
 } from "@/lib/mail/mail-reminder-model";
@@ -190,6 +192,13 @@ export function PrivateMailOverview({
       },
     );
   }, [lanes, viewAll, decided, now]);
+  // Recent updates: a notice that came several times is one row, and one the owner removed stays off.
+  const updates = useMemo(() => {
+    const read = lanes.filter((lane) => lane.brief);
+    const items = decided ?? [];
+    if (!viewAll) return read[0] ? visibleUpdates(read[0].brief!.updates, items, placeOf(read[0].box)) : [];
+    return mergeUpdates(read.map((lane) => ({ origin: lane.box, items: visibleUpdates(lane.brief!.updates, items, placeOf(lane.box)) })));
+  }, [lanes, viewAll, decided]);
   const rows = useMemo(() => {
     const read = lanes.filter((lane) => lane.brief);
     const items = decided ?? [];
@@ -276,6 +285,18 @@ export function PrivateMailOverview({
         const evidence = sourceEvidence(row);
         if (evidence) setWhy({ title: row.title, reason: row.reason ?? undefined, evidence: [evidence], openFirst: true });
       },
+    }),
+    [decide, metaOf],
+  );
+  // Removing a Recent update only hides it. It never touches the email, and it returns if the same notice comes again.
+  const updateActions = useMemo(
+    () => ({
+      remove: (update: UpdateItem) =>
+        decide({
+          meta: metaOf(update.origin, "update", update.id, "dismissed", updateStamp(update), update.evidence[0]?.sourceId ?? null),
+          title: update.title,
+          status: "deleted",
+        }),
     }),
     [decide, metaOf],
   );
@@ -454,6 +475,7 @@ export function PrivateMailOverview({
           reason: obligation.reason,
           ...(obligation.due ? { due: obligation.due.label } : {}),
           status: obligation.status,
+          ...(obligation.rescheduleMissed && { reschedule_missed: true }),
         })),
         // The finding the brief already checked against the email, so the follow-up is recorded from it.
         ...(() => {
@@ -507,6 +529,8 @@ export function PrivateMailOverview({
         inlineSuggestions
         brief={brief}
         attention={cards}
+        updates={updates}
+        updateActions={persistence ? updateActions : undefined}
         now={now}
         cardActions={cardActions}
         reminders={{ rows, actions: reminderActions, canWrite: persistence !== null }}
@@ -520,13 +544,18 @@ export function PrivateMailOverview({
         onOpenIntent={openAhead}
         onDraftIntent={(request: DraftRequest) => {
           const from = originOf(request.sourceId);
-          if (from.account !== box.account || from.connection !== box.connection || !box.address) return;
+          if (!from.address || !persistence) return;
+          // A card from All Mail can belong to another connected mailbox. Use only
+          // its own verified source mapping, and never start a board check here.
+          if (from !== box && !lanes.some(lane => lane.box === from &&
+              (lane.brief?.attention.some(card => card.action.sourceId === request.sourceId) ||
+               lane.brief?.updates.some(item => item.action.sourceId === request.sourceId)))) return;
           const info = draftInfo.get(`${from.account}/${from.connection}`)?.get(request.key);
           MailFollowupsService.draftAhead(
-            box,
+            from,
             request.sourceId,
             info?.expectation ?? "Reply to this message.",
-            { obligations: info?.obligations ?? [], signer: ownerSignatureName(user, box.address) },
+            { obligations: info?.obligations ?? [], signer: ownerSignatureName(user, from.address) },
           );
         }}
         onDraft={(request: DraftRequest) => {

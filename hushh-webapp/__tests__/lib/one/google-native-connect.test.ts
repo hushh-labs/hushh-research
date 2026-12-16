@@ -249,7 +249,9 @@ describe("google native connect", () => {
   });
   it('accepts only connector intent in a QR, without any owner, endpoint or OAuth material', () => {
     expect(parseGoogleConnectorIntent('hushh://one/connect/google/gmail/add')).toEqual({ connector: 'gmail', addMailbox: true });
-    expect(parseGoogleConnectorIntent('hushh://one/connect/google/drive/add')).toBeNull();
+    expect(parseGoogleConnectorIntent('hushh://one/connect/google/drive/add')).toEqual({ connector: 'drive', addMailbox: true });
+    expect(parseGoogleConnectorIntent('hushh://one/connect/google/calendar/add')).toEqual({ connector: 'calendar', addMailbox: true });
+    expect(parseGoogleConnectorIntent('hushh://one/connect/google/contacts/add')).toEqual({ connector: 'contacts', addMailbox: true });
     expect(parseGoogleConnectorIntent('hushh://one/connect/google/gmail/add?accountId=owner')).toBeNull();
     expect(googleConnectorIntent('hushh://one/connect/google/drive')).toBe('drive');
     for (const suffix of ['?code=secret', '?owner=user', '?endpoint=https://evil', '#verifier']) {
@@ -257,34 +259,41 @@ describe("google native connect", () => {
     }
     expect(googleConnectorIntent('https://evil/connect/google/drive')).toBeNull();
   });
-  it('keeps Android closed without explicit dev opt-in and accepts the dev lane runtime identity', () => {
-    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID', IOS_CLIENT);
-    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI', 'com.hussh.app:/oauth2redirect');
-    vi.stubEnv('NEXT_PUBLIC_APP_ENV', 'uat');
-    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_DEV_ENABLED', 'false');
+  it('resolves Android public PKCE client across dev, uat, stage_dark, and production with reversed-client default and custom-scheme override', () => {
+    const reversedScheme = `com.googleusercontent.apps.${IOS_CLIENT.replace(/\.apps\.googleusercontent\.com$/, '')}`;
+    const reversedRedirect = `${reversedScheme}:/oauth2redirect`;
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID', '');
     expect(nativeGoogleClient('android')).toBeNull();
-    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_DEV_ENABLED', 'true');
-    // The governed dev resource profile deliberately uses UAT runtime identity.
-    for (const environment of ['uat', 'dev', 'development']) {
+
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_CLIENT_ID', IOS_CLIENT);
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI', '');
+    for (const environment of ['dev', 'development', 'uat', 'production']) {
       vi.stubEnv('NEXT_PUBLIC_APP_ENV', environment);
       expect(nativeGoogleClient('android')).toEqual({
-        profile: 'hussh_android', clientId: IOS_CLIENT,
-        redirectUri: 'com.hussh.app:/oauth2redirect',
+        profile: 'hussh_android',
+        clientId: IOS_CLIENT,
+        redirectUri: reversedRedirect,
       });
     }
-    for (const environment of ['production', 'unknown']) {
-      vi.stubEnv('NEXT_PUBLIC_APP_ENV', environment);
-      expect(nativeGoogleClient('android')).toBeNull();
-    }
+
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI', 'com.hussh.app:/oauth2redirect');
+    expect(nativeGoogleClient('android')).toEqual({
+      profile: 'hussh_android',
+      clientId: IOS_CLIENT,
+      redirectUri: 'com.hussh.app:/oauth2redirect',
+    });
+
+    vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_REDIRECT_URI', 'https://evil.example/callback');
+    expect(nativeGoogleClient('android')).toBeNull();
   });
-  it('forwards the same explicit dev qualification to the existing native adapter', async () => {
+  it('forwards authorization request cleanly to the native adapter across environments', async () => {
     const authorizationUrl = 'https://accounts.google.com/o/oauth2/v2/auth';
     const redirectUri = 'com.hussh.app:/oauth2redirect';
     nativeOpen.mockResolvedValue({ redirectUrl: redirectUri });
     for (const [environment, flag, devEnabled] of [
       ['uat', 'true', true],
       ['uat', 'false', false],
-      ['production', 'true', false],
+      ['production', '', true],
     ] as const) {
       vi.stubEnv('NEXT_PUBLIC_APP_ENV', environment);
       vi.stubEnv('NEXT_PUBLIC_GOOGLE_ANDROID_CONNECTOR_DEV_ENABLED', flag);

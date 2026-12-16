@@ -62,6 +62,7 @@ import { MailHeader } from "@/components/gmail/mail-header";
 import { MailManageMailboxes } from "@/components/gmail/mail-manage-mailboxes";
 import briefStyles from "@/components/gmail/mail-brief.module.css";
 import { MailOverviewError } from "@/lib/mail/mail-overview-client";
+import { prepareMessageAhead } from "@/lib/mail/prepared-message";
 import { prepareReply, prepareReplyAhead } from "@/lib/mail/prepared-reply";
 import { mailReplyFailureCopy } from "@/lib/mail/mail-overview-copy";
 import { useMailBrief } from "@/lib/mail/use-mail-brief";
@@ -217,7 +218,13 @@ export type GmailReceiptsPageProps = {
 
 export default function GmailReceiptsPage(props: GmailReceiptsPageProps) {
   const mail = usePrivateMailSession();
-  return <MailPageContent key={mail?.private && props.surface !== "kyc" ? mail.selected?.credentialId ?? "private" : "default"} {...props} />;
+  const stableModeKey =
+    props.surface === "kyc"
+      ? "kyc"
+      : mail?.private
+        ? "private"
+        : "default";
+  return <MailPageContent key={stableModeKey} {...props} />;
 }
 
 function MailPageContent({
@@ -1556,6 +1563,12 @@ function MailPageContent({
     prepareReplyAhead({ ownerKey: userId, vaultOwnerToken, expectedAccount: gmail.status?.google_sub ?? null, sourceId: request.sourceId });
   }, [gmail.status?.google_sub, userId, vaultOwnerToken]);
 
+  // The owner reaching for a card's email gets it read before the click lands.
+  const prepareOpenAhead = useCallback((sourceId: string) => {
+    if (!vaultOwnerToken) return;
+    prepareMessageAhead({ vaultOwnerToken, expectedAccount: gmail.status?.google_sub ?? null, sourceId });
+  }, [gmail.status?.google_sub, vaultOwnerToken]);
+
   const openReceiptFinding = useCallback((id: string) => {
     setReceiptsView("all");
     setFindingRequest({ id, nonce: Date.now() });
@@ -2186,6 +2199,7 @@ function MailPageContent({
           onViewChange={setReceiptsView}
           trailingLabel={receiptsView === "all" ? "Activity" : "History"}
           onTrailing={() => setActivityOpen(true)}
+          dockTabsInTopBar={journeyVariant !== "workspace" || standaloneKyc}
         />
       ) : null}
       {isConnected && hasSealedReceiptAccess && receiptsView === "all" ? (
@@ -2426,12 +2440,14 @@ function MailPageContent({
   }] });
   const briefProps = {
     brief: mailBrief.brief,
+    stage: mailBrief.stage,
     ownerInitial: (gmail.status?.google_email ?? "").trim().charAt(0).toUpperCase() || "Y",
     draftBusy,
     draftFailure,
     onWhy: setWhyTarget,
     onDraft: (request: DraftRequest) => void startDraft(request),
     onDraftIntent: prepareDraftAhead,
+    onOpenIntent: prepareOpenAhead,
     onOpenReceipt: openReceiptFinding,
     onOpenFollowups: () => setWorkspace("followups"),
     onRetry: mailBrief.refresh,
@@ -2479,7 +2495,9 @@ function MailPageContent({
   const content = (
     <AppPageShell ref={nativeFrame}
       as="div"
-      width="reading"
+      // The workspace shares Location's agent column with the top bar and the
+      // tab strip; setup and KYC keep the narrower reading measure.
+      width={journeyVariant === "workspace" && !standaloneKyc ? "agent" : "reading"}
       headerContentSpacing="compact"
       className={`${mailStyles.typography} ${journeyVariant === "workspace" && !standaloneKyc ? "" : mailStyles.fullPageTitle} pb-[calc(var(--app-bottom-fixed-ui,96px)+1.5rem)]`}
       nativeTest={{
@@ -2664,7 +2682,7 @@ function MailPageContent({
                   </>
                 ),
                 followups: privateMail ? (privateMailbox && userId && vaultKey && vaultOwnerToken ?
-                  <MailFollowupsScreen key={privateMailbox.credentialId} savedTasks={mailSession?.savedTasks} overviewCount={mailSession?.attentionCounts[privateMailbox.accountId]} account={privateMailbox.accountId} connection={privateMailbox.credentialId} verifiedAddress={privateMailbox.email ?? undefined} ownerName={ownerSignatureName(user, privateMailbox.email)}
+                  <MailFollowupsScreen key={privateMailbox.credentialId} savedTasks={mailSession?.savedTasks} account={privateMailbox.accountId} connection={privateMailbox.credentialId} verifiedAddress={privateMailbox.email ?? undefined} ownerName={ownerSignatureName(user, privateMailbox.email)}
                     session={{ userId, vaultKey, vaultOwnerToken }} /> :
                   privateMailbox ? <PrivateMailState cause="checking" onReconnect={() => {}} onAdd={addPrivateMailbox} onRetry={() => mailSession?.refresh()} /> : privateMailState) : (
                   <>
@@ -2681,6 +2699,8 @@ function MailPageContent({
                         onWhy={setWhyTarget}
                         onDraft={briefProps.onDraft}
                         onDraftIntent={briefProps.onDraftIntent}
+                        onOpenIntent={briefProps.onOpenIntent}
+                        stage={briefProps.stage}
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
@@ -2694,6 +2714,8 @@ function MailPageContent({
                         onWhy={setWhyTarget}
                         onDraft={briefProps.onDraft}
                         onDraftIntent={briefProps.onDraftIntent}
+                        onOpenIntent={briefProps.onOpenIntent}
+                        stage={briefProps.stage}
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}

@@ -5,7 +5,7 @@
  * their own (the container is communication-preferences-section.tsx).
  *
  * Layout contract, checked by e2e/style-settings.layout.spec.ts: the rows are
- * the shared SettingsRow geometry, every text control is 44 px tall with one
+ * the shared SettingsRow geometry, every inline control is 36 px tall with one
  * shared right edge, the note block and the footer keep the row's 16 px side
  * inset, and the surfaces are flat.
  */
@@ -44,7 +44,7 @@ const NO_PREFERENCE = "none";
 const CONTROL_WIDTH = "w-full min-w-0";
 // The select matches the text field beside it: one height, fill, corner and
 // value type (the pairing e2e/gemini-endpoint-fields.layout.spec.ts guards).
-const SELECT_CLASSNAME = `${CONTROL_WIDTH} data-[size=default]:h-11 gap-0.5 border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] px-1.5 ui-text-input-value shadow-none dark:bg-[color:var(--app-secondary-surface)] dark:hover:bg-[color:var(--app-secondary-surface)] [&>svg]:!size-3`;
+const SELECT_CLASSNAME = `${CONTROL_WIDTH} data-[size=default]:h-9 data-[size=default]:min-h-9 rounded-[10px] px-2.5 gap-0.5 border-[color:var(--app-separator)] bg-[color:var(--app-secondary-surface)] ui-text-input-value shadow-none dark:bg-[color:var(--app-secondary-surface)] dark:hover:bg-[color:var(--app-secondary-surface)] [&>svg]:!size-3`;
 // Keep the field beside its label, sized against the pane rather than viewport.
 const ROW_CLASSNAME = "profile-preferences-control-row";
 
@@ -65,6 +65,7 @@ function ChoiceSelect<T extends string>({
 }) {
   return (
     <Select
+      preferMorphyPopover
       value={value ?? NO_PREFERENCE}
       disabled={disabled}
       onValueChange={(next) => onChange(next === NO_PREFERENCE ? undefined : (next as T))}
@@ -120,10 +121,19 @@ export function CommunicationPreferencesGroup({
         title="How One writes to you"
         testId="style-settings-group"
         titleAction={
-          <MorphyButton type="button" size="sm" disabled={!dirty || disabled || unavailable} onClick={onSave}
-            className="min-h-11 shrink-0 px-6" data-testid="style-settings-save" data-profile-role="action">
-            {saving ? "Saving" : "Save"}
-          </MorphyButton>
+          <span className="inline-flex min-h-9 items-center">
+            <MorphyButton
+              type="button"
+              size="sm"
+              disabled={!dirty || disabled || unavailable}
+              onClick={onSave}
+              className="h-[30px] min-h-[30px] shrink-0 px-3.5 text-[12px] font-medium"
+              data-testid="style-settings-save"
+              data-profile-role="action"
+            >
+              {saving ? "Saving" : "Save"}
+            </MorphyButton>
+          </span>
         }
       >
         <SettingsRow
@@ -137,7 +147,7 @@ export function CommunicationPreferencesGroup({
               placeholder="Your name"
               aria-label="Name One calls you"
               disabled={disabled}
-              className={`${CONTROL_WIDTH} px-1.5`}
+              className={`${CONTROL_WIDTH} h-9 min-h-9 rounded-[10px] px-2.5`}
               onChange={(event) => set("preferred_name", event.target.value)}
             />
           }
@@ -182,8 +192,8 @@ export function CommunicationPreferencesGroup({
           iconTone="capability"
           title="Avoid em dashes"
           trailing={
-            // A 44 px tall target, so this row sits on the same 60 px rhythm.
-            <span className="inline-flex h-11 items-center">
+            // A 36 px inline row rhythm matching the four controls above.
+            <span className="inline-flex h-9 items-center">
               <Switch
                 checked={value.avoid_em_dashes === true}
                 disabled={disabled}
@@ -216,13 +226,17 @@ export function CommunicationPreferencesGroup({
           </p>
         </div>
       </SettingsGroup>
-      <div className="flex min-h-11 items-center justify-between gap-4 px-4" data-testid="style-settings-footer">
-        <p className="min-w-0 flex-1 text-sm text-muted-foreground" role="status" data-testid="style-settings-status">
-          {unavailable
-            ? "Couldn't load your writing style. Reopen to try again."
-            : suggested ? "Suggested in chat. Check it, then save." : dirty ? "Unsaved changes." : "Saved in your vault."}
-        </p>
-      </div>
+      {unavailable || suggested || dirty ? (
+        <div className="flex min-h-9 items-center justify-between gap-4 px-4" data-testid="style-settings-footer">
+          <p className="min-w-0 flex-1 text-sm text-muted-foreground" role="status" data-testid="style-settings-status">
+            {unavailable
+              ? "Couldn't load your writing style. Reopen to try again."
+              : suggested
+                ? "Suggested in chat. Check it, then save."
+                : "Unsaved changes."}
+          </p>
+        </div>
+      ) : null}
     </div>
   );
 }

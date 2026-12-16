@@ -56,8 +56,17 @@ def _adk_events_compaction_config(summarizer: Any | None = None) -> Any | None:
     )
 
 
-def _adk_context_cache_config(root_agent: Any) -> Any | None:
-    """Enable ADK implicit prompt/tool context caching only when supported on native Gemini."""
+def _adk_context_cache_config(
+    root_agent: Any,
+    *,
+    ttl_seconds: int | None = None,
+) -> Any | None:
+    """Enable ADK implicit/explicit prompt+tool context caching when transport supports it.
+
+    On Sentinel pods, caching stays off unless ``SENTINEL_CONTEXT_CACHE_ENABLED=1``
+    (matching ``receipt_runner.py``), with an active-chat default TTL of 900s
+    (and 300s override for ephemeral committee dossiers).
+    """
     if os.getenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", "").strip().lower() in {
         "1",
         "true",
@@ -68,7 +77,9 @@ def _adk_context_cache_config(root_agent: Any) -> Any | None:
         return None
     from hushh_mcp.runtime_settings import pod_sentinel_model_enabled
 
-    if pod_sentinel_model_enabled():
+    sentinel_active = pod_sentinel_model_enabled()
+    sentinel_cache_opt_in = os.getenv("SENTINEL_CONTEXT_CACHE_ENABLED") == "1"
+    if sentinel_active and not sentinel_cache_opt_in:
         return None
     model = getattr(root_agent, "model", None)
     supports_gemini_cache = (isinstance(model, str) and model.startswith("gemini-")) or (
@@ -76,9 +87,10 @@ def _adk_context_cache_config(root_agent: Any) -> Any | None:
     )
     if not supports_gemini_cache:
         return None
+    resolved_ttl = ttl_seconds if ttl_seconds is not None else (900 if sentinel_active else 1800)
     return ContextCacheConfig(
         min_tokens=2048,
-        ttl_seconds=1800,
+        ttl_seconds=int(resolved_ttl),
         cache_intervals=10,
         create_http_options=genai_types.HttpOptions(timeout=5000),
     )
@@ -90,13 +102,23 @@ def build_chat_adk_app(
     app_name: str,
     plugins: list[BasePlugin] | None = None,
     allow_context_cache: bool = True,
+    context_cache_ttl_seconds: int | None = None,
+    summarizer: Any | None = None,
 ) -> App:
     resolved_plugins = list(plugins or [])
     if not any(isinstance(plugin, SafeSchemaRetryToolPlugin) for plugin in resolved_plugins):
-        resolved_plugins.append(SafeSchemaRetryToolPlugin())
+        resolved_plugins.insert(0, SafeSchemaRetryToolPlugin())
     if not any(isinstance(plugin, PodMultimodalAttachmentPlugin) for plugin in resolved_plugins):
-        resolved_plugins.append(PodMultimodalAttachmentPlugin())
-    compaction = _adk_events_compaction_config()
+        retry_idx = next(
+            (
+                i
+                for i, plugin in enumerate(resolved_plugins)
+                if isinstance(plugin, SafeSchemaRetryToolPlugin)
+            ),
+            -1,
+        )
+        resolved_plugins.insert(retry_idx + 1, PodMultimodalAttachmentPlugin())
+    compaction = _adk_events_compaction_config(summarizer=summarizer)
     return App(
         name=app_name,
         root_agent=root_agent,
@@ -104,7 +126,13 @@ def build_chat_adk_app(
         resumability_config=ResumabilityConfig(is_resumable=True),
         **(
             {"context_cache_config": cache}
-            if allow_context_cache and (cache := _adk_context_cache_config(root_agent)) is not None
+            if allow_context_cache
+            and (
+                cache := _adk_context_cache_config(
+                    root_agent, ttl_seconds=context_cache_ttl_seconds
+                )
+            )
+            is not None
             else {}
         ),
         **({"events_compaction_config": compaction} if compaction is not None else {}),
@@ -146,19 +174,46 @@ def build_native_visual_chat_app(
         and getattr(tool, "name", None) not in legacy_finance_cards
     ]
     root_agent.tools.append(presenter)
+    effective_plugins: list[BasePlugin] = list(plugins or [])
+    resolved_summarizer: Any | None = None
+    if not finance_only:
+        from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+
+        semantic_brain = one_finance_chat_semantic_brain_enabled()
+        if semantic_brain:
+            from hushh_mcp.one_adk.consent_safe_summarizer import ConsentSafeEventSummarizer
+            from hushh_mcp.one_adk.finance_accelerator_plugin import (
+                FinanceLatencyBudgetPlugin,
+                FinanceSemanticAcceleratorPlugin,
+            )
+
+            # The app installs retry and attachment handling before these hooks.
+            # A visual plugin returning a result would suppress later callbacks.
+            # Project tool results only when the native stream is encoded.
+            if not any(isinstance(p, FinanceSemanticAcceleratorPlugin) for p in effective_plugins):
+                effective_plugins.append(FinanceSemanticAcceleratorPlugin())
+            if not any(isinstance(p, FinanceLatencyBudgetPlugin) for p in effective_plugins):
+                effective_plugins.append(FinanceLatencyBudgetPlugin())
+
+            def _live_revoked_bundles() -> tuple[str, ...]:
+                try:
+                    from hushh_mcp.services.pod_consent_revocation import installed_revocation_list
+
+                    held = installed_revocation_list()
+                    if held is not None and held.revoked:
+                        return tuple(held.revoked)
+                except Exception:  # noqa: BLE001
+                    pass
+                return ()
+
+            resolved_summarizer = ConsentSafeEventSummarizer(
+                max_output_tokens=768,
+                revoked_bundles_provider=_live_revoked_bundles,
+            )
     return build_chat_adk_app(
         root_agent,
         app_name=app_name,
-        plugins=plugins,
+        plugins=effective_plugins,
         allow_context_cache=not finance_only,
+        summarizer=resolved_summarizer,
     )
-
-
-def _official_visual_presenter(root_agent: LlmAgent) -> FunctionTool:
-    """Compatibility helper returning the first-party Morphy-One A2UI presenter."""
-    if not is_morphy_a2ui_available():
-        raise ImportError("Morphy-One A2UI v1.0 catalog is unavailable.")
-    presenter = build_morphy_a2ui_presenter_tool()
-    if any(getattr(tool, "name", None) == presenter.name for tool in root_agent.tools):
-        raise ValueError("The visual tool is already attached.")
-    return presenter

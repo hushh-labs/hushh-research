@@ -16,8 +16,7 @@ import { cn } from "@/lib/utils";
 import styles from "@/components/kai/shared/finance-workspace.module.css";
 import { allocationColor } from "@/lib/kai/allocation-colors";
 
-import { formatCurrencyAdaptive as formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoneyAdaptive as formatCurrency } from "@/lib/kai/market-value-format";
 export interface PortfolioAllocationDatum {
   name: string;
   value: number;
@@ -52,7 +51,6 @@ export function PortfolioAllocationBar({
   description = "Select a category to focus its holdings.",
   formatValue = formatCurrency,
 }: PortfolioAllocationBarProps) {
-  useMarketCurrency();
   const { segments, total, chartConfig, chartRow } = useMemo(() => {
     const eligible = data.filter(
       (entry) => Number.isFinite(entry.value) && entry.value > 0,

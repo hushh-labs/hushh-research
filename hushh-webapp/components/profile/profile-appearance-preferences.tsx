@@ -1,13 +1,22 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
-import { Activity, Brain, ChevronDown } from "@/components/icons";
+import { ChevronRight as CaretRight } from "@/components/icons";
+import { useSettingsRowIconMotion } from "@/components/app-ui/settings-ui";
 import {
   ProfilePreferenceAccentIcon,
+  ProfilePreferenceAiConnectionIcon,
   ProfilePreferenceAppearanceIcon,
+  ProfilePreferenceReasoningIcon,
   ProfilePreferenceVoiceIcon,
 } from "./profile-pane-icons";
 import { ThemeToggleLean } from "@/components/theme-toggle";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useSettings } from "@/lib/services/settings-service";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
@@ -25,33 +34,6 @@ type AppearancePreferencesProps = {
   onGeminiClick: () => void;
   onVoiceClick: () => void;
 };
-
-function RowIcon({ children }: { children: ReactNode }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      width="20"
-      height="20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {children}
-    </svg>
-  );
-}
-
-function ChevronIcon() {
-  return (
-    <RowIcon>
-      <path d="m9 6 6 6-6 6" />
-    </RowIcon>
-  );
-}
 
 function RowCopy({ title, description }: { title: string; description?: string }) {
   return (
@@ -72,32 +54,29 @@ export function ProfileAppearancePreferences({
   onVoiceClick,
 }: AppearancePreferencesProps) {
   const [settings, updateSettings] = useSettings();
-  const [savingTrace, setSavingTrace] = useState(false);
+  const appearanceMotion = useSettingsRowIconMotion<HTMLDivElement>(true);
+  const accentMotion = useSettingsRowIconMotion<HTMLDivElement>(true);
+  const reasoningMotion = useSettingsRowIconMotion<HTMLDivElement>(true);
+  const aiMotion = useSettingsRowIconMotion<HTMLButtonElement>(true);
+  const voiceMotion = useSettingsRowIconMotion<HTMLButtonElement>(true);
   const toggleAgentTrace = async (showAgentTrace: boolean) => {
-    if (savingTrace) return;
-    setSavingTrace(true);
-    const operation = updateSettings({ showAgentTrace });
-    void morphyToast.promise(operation, {
-      loading: "Saving…",
-      success: showAgentTrace ? "Reasoning and tools shown in Chat" : "Reasoning and tools hidden",
-      error: "Couldn’t save preference.",
-    });
     try {
-      await operation;
+      await updateSettings({ showAgentTrace });
     } catch {
-      /* Action-bound toast owns transient failure feedback. */
-    } finally {
-      setSavingTrace(false);
+      morphyToast.error("Couldn’t save preference.");
     }
   };
   return (
     <section
       className={styles.root}
-      aria-label="Appearance and preferences"
+      aria-label="Preferences"
       data-profile-appearance-preferences
     >
       <div className={styles.card}>
-        <div className={`${styles.row} ${styles.themeRow}`}>
+        <div
+          className={`${styles.row} ${styles.themeRow}`}
+          {...appearanceMotion}
+        >
           <div className={styles.themeHeading}>
             <span className={styles.icon}>
               <ProfilePreferenceAppearanceIcon />
@@ -113,38 +92,66 @@ export function ProfileAppearancePreferences({
           </span>
         </div>
 
-        <div className={styles.row}>
+        <div
+          className={styles.row}
+          {...accentMotion}
+        >
           <span className={styles.icon}>
             <ProfilePreferenceAccentIcon />
           </span>
           <RowCopy title="Accent" description="Highlights, tabs, and actions." />
           <span className={styles.trailing}>
-            <span className={styles.selectWrap} data-accent-picker="true">
-              <span
-                aria-hidden="true"
-                className={styles.accentDot}
-                data-accent-choice={accent}
-              />
-              <span aria-hidden="true" className={styles.selectLabel}>
-                {ACCENT_LABELS[accent] ?? "Blue"}
-              </span>
-              <ChevronDown aria-hidden="true" className={styles.selectChevron} />
-              <select
-                className={styles.select}
-                value={accent}
-                onChange={(event) => onAccentChange(event.target.value as AppAccent)}
+            <Select
+              preferMorphyPopover
+              value={accent}
+              onValueChange={(next) => onAccentChange(next as AppAccent)}
+            >
+              <SelectTrigger
+                className={styles.selectWrap}
+                data-accent-picker="true"
                 aria-label="App accent color"
               >
-                <option value="blue">Blue</option>
-                <option value="gold">Molten Gold</option>
-              </select>
-            </span>
+                <span className="inline-flex items-center gap-2">
+                  <span
+                    aria-hidden="true"
+                    className={styles.accentDot}
+                    data-accent-choice={accent}
+                  />
+                  <SelectValue>{ACCENT_LABELS[accent] ?? "Blue"}</SelectValue>
+                </span>
+              </SelectTrigger>
+              <SelectContent align="end" position="popper">
+                <SelectItem value="blue">
+                  <span className="inline-flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={styles.accentDot}
+                      style={{ background: "var(--accent-preview-blue)" }}
+                    />
+                    <span>Blue</span>
+                  </span>
+                </SelectItem>
+                <SelectItem value="gold">
+                  <span className="inline-flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={styles.accentDot}
+                      style={{ background: "var(--accent-preview-gold)" }}
+                    />
+                    <span>Molten Gold</span>
+                  </span>
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </span>
         </div>
 
-        <div className={styles.row}>
+        <div
+          className={styles.row}
+          {...reasoningMotion}
+        >
           <span className={styles.icon}>
-            <Activity />
+            <ProfilePreferenceReasoningIcon />
           </span>
           <RowCopy
             title="Reasoning & tools"
@@ -155,7 +162,7 @@ export function ProfileAppearancePreferences({
               size="ios"
               aria-label="Reasoning and tools"
               checked={settings?.showAgentTrace === true}
-              disabled={!settings || savingTrace}
+              disabled={!settings}
               onCheckedChange={(checked) => void toggleAgentTrace(checked)}
             />
           </span>
@@ -165,13 +172,14 @@ export function ProfileAppearancePreferences({
           type="button"
           className={`${styles.row} ${styles.action}`}
           onClick={onGeminiClick}
+          {...aiMotion}
         >
           <span className={styles.icon}>
-            <Brain />
+            <ProfilePreferenceAiConnectionIcon />
           </span>
           <RowCopy title="AI connection" description="Cloud or your own key." />
           <span className={`${styles.trailing} ${styles.chevron}`}>
-            <ChevronIcon />
+            <CaretRight aria-hidden="true" />
           </span>
         </button>
 
@@ -179,13 +187,14 @@ export function ProfileAppearancePreferences({
           type="button"
           className={`${styles.row} ${styles.action}`}
           onClick={onVoiceClick}
+          {...voiceMotion}
         >
           <span className={styles.icon}>
             <ProfilePreferenceVoiceIcon />
           </span>
           <RowCopy title="Voice" description="Abilities and safety controls." />
           <span className={`${styles.trailing} ${styles.chevron}`}>
-            <ChevronIcon />
+            <CaretRight aria-hidden="true" />
           </span>
         </button>
       </div>

@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
 import { useAuth } from "@/hooks/use-auth";
+import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { ApiService } from "@/lib/services/api-service";
 import { useVault } from "@/lib/vault/vault-context";
 import { AgentChatTurnNotifier } from "@/components/agent/agent-chat-turn-notifier";
@@ -13,6 +15,8 @@ import { AgentReleaseNotifier } from "@/components/agent/agent-release-notifier"
 export function AgentAppNotifiers() {
   const { userId } = useAuth();
   const { isVaultUnlocked } = useVault();
+  const pathname = normalizeStaticExportPathname(usePathname() ?? "");
+  const isCanonicalChatSurface = pathname === ROUTES.HOME;
   const warmedUserRef = useRef<string | null>(null);
   const warmedUnlockedUserRef = useRef<string | null>(null);
 
@@ -46,6 +50,6 @@ export function AgentAppNotifiers() {
     <AgentChatTurnNotifier />
     <AgentConsentContinuationNotifier />
     <AgentFeedAttentionNotifier />
-    <AgentReleaseNotifier />
+    {!isCanonicalChatSurface ? <AgentReleaseNotifier /> : null}
   </>;
 }

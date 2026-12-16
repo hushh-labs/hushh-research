@@ -1,5 +1,6 @@
 "use client";
 
+import { BrowserTabManager } from "@/components/computer-use/browser-tab-manager";
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
@@ -72,9 +73,10 @@ import { appHaptic } from "@/lib/capacitor/app-haptics";
 import {
   SIDE_PANE_SHEET_OVERLAY_CLASSNAME,
   SIDE_PANE_SHEET_SURFACE_CLASSNAME,
+  isCrossControlSidePaneGhostClick,
   isDuplicateSidePaneClick,
   isPrimarySidePanePointerDown,
-  nowSidePaneTimestamp,
+  recordSidePanePointerToggle,
 } from "@/components/app-ui/side-pane-surface";
 import { cn } from "@/lib/utils";
 
@@ -857,13 +859,19 @@ function WebOneAgentProfile({
           aria-label="Close One profile"
           onPointerDown={(event) => {
             if (!isPrimarySidePanePointerDown(event)) return;
-            closePointerActivationRef.current = nowSidePaneTimestamp();
+            event.preventDefault();
+            event.stopPropagation();
+            closePointerActivationRef.current = recordSidePanePointerToggle("right");
             appHaptic("light");
             onOpenChange(false);
           }}
           onClick={(event) => {
-            if (isDuplicateSidePaneClick(event, closePointerActivationRef.current)) {
+            if (
+              isDuplicateSidePaneClick(event, closePointerActivationRef.current) ||
+              isCrossControlSidePaneGhostClick(event, "right")
+            ) {
               event.preventDefault();
+              event.stopPropagation();
               return;
             }
             appHaptic("light");
@@ -1212,7 +1220,12 @@ function OneProfileContent({
           </TabsList>
         </div>
         <div ref={scrollRef} className={styles.scroll} data-one-profile-scroll>
-          <TabsContent value="activity">{activity}</TabsContent>
+          <TabsContent value="activity">
+            {open && tab === "activity" && user && userId && isVaultUnlocked && vaultKey && vaultOwnerToken ? (
+              <BrowserTabManager ownerId={userId} onOpenPreview={() => onOpenChange(false)} />
+            ) : null}
+            {activity}
+          </TabsContent>
           <TabsContent value="todo">{todo}</TabsContent>
           <TabsContent value="approvals">{approvals}</TabsContent>
         </div>

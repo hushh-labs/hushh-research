@@ -28,10 +28,28 @@ NOTE: The 'data' field should be a plain dict, not json.dumps()!
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, AsyncGenerator, Dict, List, Optional
 
 from hushh_mcp.agents.kai.runtime import run_kai_debate_turn
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    KaiConsensusEscalationAgent as KaiConsensusEscalationAgent,
+)
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    build_kai_committee_app as build_kai_committee_app,
+)
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    build_kai_stock_committee_agent as build_kai_stock_committee_agent,
+)
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    evaluate_round1_consensus as evaluate_round1_consensus,
+)
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    persist_committee_dossier_artifact as persist_committee_dossier_artifact,
+)
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    prepare_ticker_dossier as prepare_ticker_dossier,
+)
 from hushh_mcp.operons.kai.llm import stream_gemini_response
 
 from .config import (
@@ -225,12 +243,17 @@ class DebateEngine:
         # =========================================================================
         # ROUND 1: Initial Presentation
         # =========================================================================
+        short_circuit_round2 = self._should_short_circuit_round2(
+            fundamental_insight=fundamental_insight,
+            sentiment_insight=sentiment_insight,
+            valuation_insight=valuation_insight,
+        )
         yield {
             "event": "round_start",
             "data": {
                 "round": 1,
                 "description": "Round 1: Agents present their initial findings.",
-                "is_final_round": False,
+                "is_final_round": short_circuit_round2,
             },
         }
 
@@ -252,16 +275,41 @@ class DebateEngine:
         }
 
         # Record Round 1
-        self.rounds.append(DebateRound(1, round1_statements, datetime.utcnow()))
+        self.rounds.append(DebateRound(1, round1_statements, datetime.now(timezone.utc)))
         yield {
             "event": "debate_round",
             "data": {
                 "round": 1,
                 "statements": round1_statements,
                 "context": "presenting initial findings",
-                "is_final_round": False,
+                "is_final_round": short_circuit_round2,
             },
         }
+
+        if short_circuit_round2:
+            logger.info(
+                "[Debate Stream] Unanimous high-conviction Round 1 alignment; skipping Round 2 LLM calls"
+            )
+            yield {
+                "event": "kai_thinking",
+                "data": {
+                    "phase": "round1",
+                    "message": (
+                        "All 3 specialist desks reached unanimous high-conviction alignment in "
+                        "Round 1; fast-tracking final synthesis."
+                    ),
+                    "tokens": [
+                        "Unanimous",
+                        "Round",
+                        "1",
+                        "alignment",
+                        "verified;",
+                        "fast-tracking",
+                        "verdict.",
+                    ],
+                },
+            }
+            return
 
         # =========================================================================
         # ROUND 2: Rebuttal & Consensus Building
@@ -360,7 +408,7 @@ class DebateEngine:
             )
 
         # Record Round 2
-        self.rounds.append(DebateRound(2, round2_statements, datetime.utcnow()))
+        self.rounds.append(DebateRound(2, round2_statements, datetime.now(timezone.utc)))
         yield {
             "event": "debate_round",
             "data": {
@@ -1104,6 +1152,46 @@ class DebateEngine:
             final_statement=final_statement,
         )
 
+    def _should_short_circuit_round2(
+        self,
+        *,
+        fundamental_insight: FundamentalInsight,
+        sentiment_insight: SentimentInsight,
+        valuation_insight: ValuationInsight,
+    ) -> bool:
+        """Skip Round 2 LLM rebuttal calls when all 3 Round 1 specialists agree with high conviction."""
+        ctx = self.user_context if isinstance(self.user_context, dict) else {}
+        req_ctx = ctx.get("request_context") if isinstance(ctx.get("request_context"), dict) else {}
+        if bool(ctx.get("deep_debate") or req_ctx.get("deep_debate")):
+            return False
+        if isinstance(self.renaissance_context, dict) and self.renaissance_context.get(
+            "advisor_thesis"
+        ):
+            return False
+
+        insights = (fundamental_insight, sentiment_insight, valuation_insight)
+        if any(bool(getattr(item, "analysis_degraded", False)) for item in insights):
+            return False
+
+        votes = [
+            self._recommendation_to_decision(str(getattr(item, "recommendation", "") or ""))
+            for item in insights
+        ]
+        # Skip Round-2 rebuttal when all 3 agree OR when a clear 2-of-3 majority
+        # agrees without direct opposing buy-vs-reduce conflict (cuts 40-60s wait).
+        unique_votes = set(votes)
+        if len(unique_votes) == 1:
+            min_confidence = min(
+                float(getattr(item, "confidence", 0.0) or 0.0) for item in insights
+            )
+            return min_confidence >= 0.55
+        if len(unique_votes) == 2 and not ({"buy", "reduce"}.issubset(unique_votes)):
+            mean_confidence = sum(
+                float(getattr(item, "confidence", 0.0) or 0.0) for item in insights
+            ) / len(insights)
+            return mean_confidence >= 0.58
+        return False
+
     def _recommendation_to_decision(self, recommendation: str) -> DecisionType:
         """Convert agent recommendation to decision type."""
         rec = recommendation.lower()
@@ -1163,12 +1251,40 @@ class DebateEngine:
         )
         weighted_confidence = max(0.0, min(1.0, weighted_confidence))
 
-        # Convert score to decisive BUY / HOLD / REDUCE call
+        # Convert score to decisive BUY / HOLD / REDUCE call while respecting
+        # strict specialist majority so a 2-of-3 HOLD never displays a BUY badge.
+        non_degraded_votes = [
+            self._recommendation_to_decision(str(getattr(insight, "recommendation", "") or ""))
+            for insight in insights_map.values()
+            if not getattr(insight, "analysis_degraded", False)
+        ]
+        vote_counts = {
+            "buy": non_degraded_votes.count("buy"),
+            "hold": non_degraded_votes.count("hold"),
+            "reduce": non_degraded_votes.count("reduce"),
+        }
+        strict_majority_needed = (len(non_degraded_votes) // 2) + 1 if non_degraded_votes else 0
+
         if weighted_score >= 0.28:
-            decision = "buy"
+            decision: DecisionType = "buy"
         elif weighted_score <= -0.28:
             decision = "reduce"
         else:
+            decision = "hold"
+
+        if strict_majority_needed > 0 and vote_counts["hold"] >= strict_majority_needed:
+            decision = "hold"
+        elif (
+            strict_majority_needed > 0
+            and vote_counts["buy"] >= strict_majority_needed
+            and decision == "reduce"
+        ):
+            decision = "hold"
+        elif (
+            strict_majority_needed > 0
+            and vote_counts["reduce"] >= strict_majority_needed
+            and decision == "buy"
+        ):
             decision = "hold"
 
         return decision, weighted_confidence

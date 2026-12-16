@@ -16,7 +16,7 @@ import re
 import secrets
 import time
 import urllib.parse
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -33,9 +33,11 @@ from websockets.exceptions import ConnectionClosed, InvalidStatus
 from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
     ClaimedSandboxEndpoint,
     LiveK8sSandboxClaimClient,
+    SandboxClaimCleanupPending,
     SandboxClaimPort,
     SentinelControlClient,
 )
+from hushh_mcp.services.sandbox_timing import EdgeRequestTiming, edge_failure, edge_phase
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +207,31 @@ def _parse_allowed_origins(raw: Sequence[str] | str | None) -> tuple[str, ...]:
     return tuple(cleaned)
 
 
+async def _settle_operations(*operations: Awaitable[Any]) -> list[Any]:
+    """Cancellation cannot stop a worker thread. Join all writers before retiring its lease."""
+    pending = asyncio.gather(*operations, return_exceptions=True)
+    cancelled = False
+    while not pending.done():
+        try:
+            await asyncio.shield(pending)
+        except asyncio.CancelledError:
+            cancelled = True
+    results = pending.result()
+    if cancelled:
+        raise asyncio.CancelledError
+    for result in results:
+        if isinstance(result, BaseException):
+            raise result
+    return results
+
+
+@dataclass
+class _Retirement:
+    # Cleared independently as each idempotent operation is acknowledged.
+    lease_id: str | None
+    claim_name: str | None
+
+
 class SandboxEdgeGatewayManager:
     """Coalesces concurrent owner requests onto 1 active sandbox and reaps idle leases."""
 
@@ -226,6 +253,7 @@ class SandboxEdgeGatewayManager:
         consent_ed25519_public_keys: str | None = None,
         owner_feed_ed25519_public_keys: str | None = None,
         ios_connector_client_id: str | None = None,
+        android_connector_client_id: str | None = None,
         private_meeting_files_enabled: bool = False,
         allowed_app_origins: Sequence[str] | str | None = None,
         sentinel_model_gateway_url: str | None = None,
@@ -255,6 +283,7 @@ class SandboxEdgeGatewayManager:
         self.consent_ed25519_public_keys = (consent_ed25519_public_keys or "").strip()
         self.owner_feed_ed25519_public_keys = (owner_feed_ed25519_public_keys or "").strip()
         self.ios_connector_client_id = (ios_connector_client_id or "").strip()
+        self.android_connector_client_id = (android_connector_client_id or "").strip()
         # Default off. Only the hub-side deploy configuration can turn this on, after the Calendar
         # private meeting-file security review is recorded (api-connectors-and-external.md).
         self.private_meeting_files_enabled = bool(private_meeting_files_enabled)
@@ -269,6 +298,7 @@ class SandboxEdgeGatewayManager:
         self.proxy_read_timeout_s = max(1.0, float(proxy_read_timeout_s))
         self._clock_s = clock_s or time.monotonic
         self._leases: dict[str, ActiveOwnerLease] = {}
+        self._retiring: dict[str, _Retirement] = {}
         self._owner_locks: dict[str, asyncio.Lock] = {}
         self._hub_http_client: httpx.AsyncClient | None = None
         self._hub_http_loop: asyncio.AbstractEventLoop | None = None
@@ -391,6 +421,7 @@ class SandboxEdgeGatewayManager:
         priv_b64, pub_b64, pod_key_id = derive_owner_pod_identity(
             bytes(self._master_seed), hushh_id
         )
+        edge_phase("activation")
         base_url = f"{_endpoint_scheme(endpoint)}://{endpoint.pod_ip}:{endpoint.port}"
         payload: dict[str, str] = {
             "hushh_id": hushh_id,
@@ -423,6 +454,8 @@ class SandboxEdgeGatewayManager:
             payload["consent_ed25519_public_keys"] = self.consent_ed25519_public_keys
         if self.ios_connector_client_id:
             payload["ios_connector_client_id"] = self.ios_connector_client_id
+        if self.android_connector_client_id:
+            payload["android_connector_client_id"] = self.android_connector_client_id
         if self.private_meeting_files_enabled:
             payload["private_meeting_files_enabled"] = "true"
         if self.owner_feed_ed25519_public_keys:
@@ -475,7 +508,7 @@ class SandboxEdgeGatewayManager:
                     )
                 )
             if sentinel_tasks:
-                sentinel_results = await asyncio.gather(*sentinel_tasks)
+                sentinel_results = await _settle_operations(*sentinel_tasks)
                 if has_surrogate:
                     surrogate = str(sentinel_results[-1])
                     payload["model_gateway_token"] = surrogate
@@ -490,6 +523,13 @@ class SandboxEdgeGatewayManager:
         if self._activation_guard:
             headers["X-Sandbox-Activation-Token"] = self._activation_guard
 
+        expected_identity = {
+            "hushh_id": hushh_id,
+            "lease_id": lease_id,
+            "podKeyId": pod_key_id,
+            "publicKey": pub_b64,
+        }
+        optional_identity = {"owner_id": hushh_id, "hushhId": hushh_id, "podPublicKey": pub_b64}
         inspect_termination = getattr(self.claim_client, "inspect_pod_termination", None)
         async with httpx.AsyncClient(timeout=15.0, trust_env=False) as client:
             last_exc: Exception | None = None
@@ -501,6 +541,17 @@ class SandboxEdgeGatewayManager:
                         headers=headers,
                     )
                     if resp.status_code == 200:
+                        try:
+                            receipt = resp.json()
+                        except ValueError:
+                            raise SandboxActivationError("Invalid activation receipt") from None
+                        if (
+                            not isinstance(receipt, dict)
+                            or receipt.get("status") != "activating"
+                            or any(receipt.get(k) != v for k, v in expected_identity.items())
+                            or any(receipt.get(k, v) != v for k, v in optional_identity.items())
+                        ):
+                            raise SandboxActivationError("Sandbox activation identity mismatch")
                         last_exc = None
                         break
                     if 400 <= resp.status_code < 500:
@@ -530,6 +581,8 @@ class SandboxEdgeGatewayManager:
                     raise SandboxStandbyUnreachableError(str(last_exc)) from last_exc
                 raise last_exc
 
+            edge_phase("health")
+            health_identity = expected_identity | optional_identity
             last_pod_check_s = 0.0
             health_timeout = httpx.Timeout(2.5, connect=0.20)
             deadline = time.monotonic() + max(2.0, self.health_poll_timeout_s)
@@ -541,6 +594,7 @@ class SandboxEdgeGatewayManager:
                         health_body = h_resp.json()
                     except Exception:  # noqa: BLE001 - non-JSON health is still not virgin_ready
                         health_body = None
+                    health_status = ""
                     if isinstance(health_body, dict):
                         health_status = str(health_body.get("status") or "").strip().lower()
                         if health_status in _TERMINAL_HEALTH_STATUSES:
@@ -563,11 +617,18 @@ class SandboxEdgeGatewayManager:
                                 phase="unlocking",
                             )
                     if h_resp.status_code == 200:
-                        if (
-                            not isinstance(health_body, dict)
-                            or health_body.get("status") != "virgin_ready"
+                        # Production health is generic. It cannot replace the activation
+                        # receipt, and any identity it does supply must agree with it.
+                        if not isinstance(health_body, dict) or any(
+                            health_body[k] != v
+                            for k, v in health_identity.items()
+                            if k in health_body
                         ):
+                            raise SandboxActivationError("Invalid sandbox health identity")
+                        if health_status in {"healthy", "ok"}:
                             return pub_b64, pod_key_id
+                        if health_status not in {"virgin_ready", "activating_handoff"}:
+                            raise SandboxActivationError("Invalid sandbox readiness status")
                 except SandboxActivationError:
                     raise
                 except httpx.HTTPError:
@@ -591,6 +652,32 @@ class SandboxEdgeGatewayManager:
                 await asyncio.sleep(0.03)
         raise TimeoutError(f"Sandbox {endpoint.sandbox_name} /health did not turn Ready after bind")
 
+    async def _finish_retirement(self, owner: str) -> None:
+        """Called under the owner lock. A failed leg remains fenced from new admission."""
+        pending = self._retiring.get(owner)
+        if pending is None:
+            return
+        try:
+            if pending.lease_id and self.sentinel_control is not None:
+                control = self.sentinel_control
+                if hasattr(control, "delete_lease"):
+                    if await asyncio.to_thread(control.delete_lease, pending.lease_id) is False:
+                        raise RuntimeError("Sentinel retirement unconfirmed")
+                else:
+                    await asyncio.to_thread(control.revoke_lease, pending.lease_id)
+                pending.lease_id = None
+        finally:
+            if pending.claim_name:
+                await asyncio.to_thread(self.claim_client.delete_claim, pending.claim_name)
+                pending.claim_name = None
+        del self._retiring[owner]
+
+    async def _retire_locked(self, lease: ActiveOwnerLease) -> None:
+        owner = lease.hushh_id
+        del self._leases[owner]
+        self._retiring[owner] = _Retirement(lease.lease_id, lease.claim_name)
+        await self._finish_retirement(owner)
+
     async def invalidate_lease(self, hushh_id: str, expected_lease_id: str | None = None) -> None:
         clean_id = str(hushh_id or "").strip()
         async with self._lock_for(clean_id):
@@ -599,13 +686,7 @@ class SandboxEdgeGatewayManager:
                 return
             if expected_lease_id is not None and current.lease_id != expected_lease_id:
                 return
-            self._leases.pop(clean_id, None)
-            if self.sentinel_control is not None:
-                if hasattr(self.sentinel_control, "delete_lease"):
-                    await asyncio.to_thread(self.sentinel_control.delete_lease, current.lease_id)
-                else:
-                    await asyncio.to_thread(self.sentinel_control.revoke_lease, current.lease_id)
-            await asyncio.to_thread(self.claim_client.delete_claim, current.claim_name)
+            await self._retire_locked(current)
 
     async def ensure_owner_lease(self, hushh_id: str) -> ActiveOwnerLease:
         clean_id = str(hushh_id or "").strip()
@@ -615,7 +696,9 @@ class SandboxEdgeGatewayManager:
                 detail={"code": SANDBOX_OWNER_ID_INVALID, "message": "Invalid owner identifier"},
             )
         async with self._lock_for(clean_id):
+            await self._finish_retirement(clean_id)
             now_s = self._clock_s()
+            edge_phase("lease_check")
             existing = self._leases.get(clean_id)
             if existing is not None:
                 claim_shutdown_s = self._claim_shutdown_seconds()
@@ -666,20 +749,7 @@ class SandboxEdgeGatewayManager:
                     and existing.active_ws_count <= 0
                 )
                 if should_rotate_claim or should_rotate_surrogate:
-                    self._leases.pop(clean_id, None)
-                    if self.sentinel_control is not None:
-                        if hasattr(self.sentinel_control, "delete_lease"):
-                            with contextlib.suppress(Exception):
-                                await asyncio.to_thread(
-                                    self.sentinel_control.delete_lease, existing.lease_id
-                                )
-                        else:
-                            with contextlib.suppress(Exception):
-                                await asyncio.to_thread(
-                                    self.sentinel_control.revoke_lease, existing.lease_id
-                                )
-                    with contextlib.suppress(Exception):
-                        await asyncio.to_thread(self.claim_client.delete_claim, existing.claim_name)
+                    await self._retire_locked(existing)
                 else:
                     if (
                         self.sentinel_control is not None
@@ -704,15 +774,18 @@ class SandboxEdgeGatewayManager:
                                 60, int(existing.surrogate_expires_at_s - now_s)
                             )
                         with contextlib.suppress(Exception):
-                            await asyncio.to_thread(
-                                self.sentinel_control.set_lease_policy_with_ip,
-                                **sync_kwargs,
+                            await _settle_operations(
+                                asyncio.to_thread(
+                                    self.sentinel_control.set_lease_policy_with_ip,
+                                    **sync_kwargs,
+                                )
                             )
                             existing.last_sentinel_sync_s = now_s
                     existing.last_activity_s = now_s
                     return existing
 
             claim_shutdown_s = self._claim_shutdown_seconds()
+            edge_phase("claim")
             surrogate_ttl = (
                 max(14400, min(28800, int(self.idle_timeout_s * 8)))
                 if self.sentinel_control is not None
@@ -730,7 +803,7 @@ class SandboxEdgeGatewayManager:
                 claim_name = f"claim-{secrets.token_hex(6)}"
                 lease_id = f"lease_{secrets.token_hex(12)}"
                 claim_created_at_s = self._clock_s()
-                endpoint, placement_epoch = await asyncio.gather(
+                claim = asyncio.create_task(
                     asyncio.to_thread(
                         self.claim_client.create_and_wait_claim,
                         claim_name=claim_name,
@@ -739,9 +812,11 @@ class SandboxEdgeGatewayManager:
                         idle_shutdown_seconds=claim_shutdown_s,
                         timeout_s=self.claim_timeout_s,
                     ),
-                    self._resolve_owner_placement_epoch(clean_id),
                 )
                 try:
+                    endpoint, placement_epoch = await _settle_operations(
+                        claim, self._resolve_owner_placement_epoch(clean_id)
+                    )
                     pub_b64, pod_key_id = await self._activate_claimed_sandbox(
                         hushh_id=clean_id,
                         lease_id=lease_id,
@@ -749,13 +824,16 @@ class SandboxEdgeGatewayManager:
                         placement_epoch=placement_epoch,
                     )
                     break
-                except Exception as exc:
-                    if self.sentinel_control is not None and hasattr(
-                        self.sentinel_control, "delete_lease"
-                    ):
-                        with contextlib.suppress(Exception):
-                            await asyncio.to_thread(self.sentinel_control.delete_lease, lease_id)
-                    await asyncio.to_thread(self.claim_client.delete_claim, claim_name)
+                except (Exception, asyncio.CancelledError) as exc:
+                    # The allocation thread is settled, even if its caller was cancelled.
+                    # A failed POST (including 409) never authorizes deleting that name.
+                    if not claim.cancelled():
+                        error = claim.exception()
+                        if error is None:
+                            self._retiring[clean_id] = _Retirement(lease_id, claim_name)
+                            await self._finish_retirement(clean_id)
+                        elif isinstance(error, SandboxClaimCleanupPending):
+                            self._retiring[clean_id] = _Retirement(None, claim_name)
                     if claim_attempt == 0 and isinstance(exc, SandboxStandbyUnreachableError):
                         continue
                     raise
@@ -788,6 +866,7 @@ class SandboxEdgeGatewayManager:
     ) -> dict[str, Any] | None:
         clean_id = str(hushh_id or "").strip()
         async with self._lock_for(clean_id):
+            await self._finish_retirement(clean_id)
             lease = self._leases.get(clean_id)
             if lease is None:
                 return None
@@ -795,13 +874,7 @@ class SandboxEdgeGatewayManager:
                 deadline = time.monotonic() + float(drain_timeout_s)
                 while lease.active_http_count > 0 and time.monotonic() < deadline:
                     await asyncio.sleep(0.05)
-            self._leases.pop(clean_id, None)
-            if self.sentinel_control is not None:
-                if hasattr(self.sentinel_control, "delete_lease"):
-                    await asyncio.to_thread(self.sentinel_control.delete_lease, lease.lease_id)
-                else:
-                    await asyncio.to_thread(self.sentinel_control.revoke_lease, lease.lease_id)
-            await asyncio.to_thread(self.claim_client.delete_claim, lease.claim_name)
+            await self._retire_locked(lease)
             return {
                 "hushh_id": lease.hushh_id,
                 "lease_id": lease.lease_id,
@@ -810,20 +883,28 @@ class SandboxEdgeGatewayManager:
                 "released": True,
             }
 
+    def _idle(self, lease: ActiveOwnerLease) -> bool:
+        return (
+            lease.active_ws_count == 0
+            and lease.active_http_count == 0
+            and self._clock_s() - lease.last_activity_s >= self.idle_timeout_s
+        )
+
     async def reap_idle_leases(self) -> list[str]:
-        now = self._clock_s()
-        expired = [
-            hid
-            for hid, lease in list(self._leases.items())
-            if lease.active_ws_count <= 0
-            and lease.active_http_count <= 0
-            and (now - lease.last_activity_s) >= self.idle_timeout_s
-        ]
+        # Keep the observed object, never just a stale list of owner IDs.
+        candidates = {key: lease for key, lease in self._leases.items() if self._idle(lease)}
         reaped: list[str] = []
-        for hid in expired:
-            res = await self.release_owner_lease(hid)
-            if res is not None:
-                reaped.append(hid)
+        for owner in [*self._retiring, *candidates]:
+            try:
+                async with self._lock_for(owner):
+                    await self._finish_retirement(owner)
+                    lease = candidates.get(owner)
+                    if lease is not None and self._leases.get(owner) is lease and self._idle(lease):
+                        await self._retire_locked(lease)
+                        reaped.append(owner)
+            except Exception as exc:
+                # One failed dependency must not terminate the periodic sweep.
+                logger.warning("sandbox_edge.retirement_pending error_type=%s", type(exc).__name__)
         return reaped
 
 
@@ -895,6 +976,7 @@ def create_sandbox_edge_gateway_app(
             await manager.aclose()
 
     gateway = FastAPI(title="Hussh Sandbox Edge Gateway", lifespan=_lifespan)
+    gateway.add_middleware(EdgeRequestTiming)
     gateway.state.manager = manager
 
     @gateway.get("/healthz")
@@ -942,7 +1024,6 @@ def create_sandbox_edge_gateway_app(
             await websocket.close(code=1008, reason="Invalid owner identifier")
             return
         lease = await manager.ensure_owner_lease(hushh_id)
-        lease.active_ws_count += 1
         query_string = str(websocket.url.query or "").strip()
         upstream_url = f"ws://{lease.pod_ip}:{lease.port}{upstream_path}" + (
             f"?{query_string}" if query_string else ""
@@ -970,13 +1051,17 @@ def create_sandbox_edge_gateway_app(
                     canon = "-".join(part.capitalize() for part in key_lower.split("-"))
                     forward_headers[canon] = clean_val
 
+        accepted = False
+        lease.active_ws_count += 1
         try:
             async with websockets.connect(
                 upstream_url,
                 additional_headers=forward_headers,
                 open_timeout=max(2.0, min(15.0, manager.proxy_connect_timeout_s * 2.0)),
+                max_size=5 * 1024 * 1024,
             ) as upstream_ws:
                 await websocket.accept()
+                accepted = True
 
                 async def _client_to_upstream() -> None:
                     while True:
@@ -999,6 +1084,11 @@ def create_sandbox_edge_gateway_app(
                                 await websocket.send_bytes(payload)
                             else:
                                 await websocket.send_text(str(payload))
+                        if upstream_path == "/api/one/puppy/relay":
+                            await websocket.close(
+                                code=upstream_ws.close_code or 1000,
+                                reason=upstream_ws.close_reason or "",
+                            )
                     except ConnectionClosed as closed:
                         rc = getattr(closed, "rcvd", None)
                         code = rc.code if rc and 1000 <= rc.code <= 4999 else 1000
@@ -1010,14 +1100,23 @@ def create_sandbox_edge_gateway_app(
                     asyncio.create_task(_client_to_upstream()),
                     asyncio.create_task(_upstream_to_client()),
                 ]
-                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                for p in pending:
-                    p.cancel()
-                for d in done:
-                    with contextlib.suppress(WebSocketDisconnect, asyncio.CancelledError):
-                        await d
+                try:
+                    await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    # An ASGI cancellation can interrupt the wait itself. Keep the
+                    # lease active until both forwarding loops have finished.
+                    for task in tasks:
+                        if not task.done():
+                            task.cancel()
+                    await asyncio.gather(*tasks, return_exceptions=True)
+                for task in tasks:
+                    if not task.cancelled():
+                        task.result()
+        except WebSocketDisconnect:
+            return
         except ConnectionClosed as closed:
-            await websocket.accept()
+            if not accepted:
+                await websocket.accept()
             rc = getattr(closed, "rcvd", None)
             code = rc.code if rc and 1000 <= rc.code <= 4999 else 1008
             reason = rc.reason if rc and rc.reason else "Upstream relay closed"
@@ -1037,6 +1136,17 @@ def create_sandbox_edge_gateway_app(
 
     @gateway.websocket("/u/{hushh_id}/api/one/puppy/relay")
     async def puppy_relay_bridge(websocket: WebSocket, hushh_id: str) -> None:
+        from hushh_mcp.services.puppy_placement import puppy_sandbox_relay_enabled
+
+        # The pod authenticates the bearer. Reject unrelated traffic before claiming a lease.
+        auth = websocket.headers.get("authorization", "")
+        if (
+            not puppy_sandbox_relay_enabled(manager.deploy_env)
+            or websocket.scope.get("query_string")
+            or not re.fullmatch(r"Bearer pst1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", auth)
+        ):
+            await websocket.close(code=1008, reason="Puppy relay unavailable")
+            return
         await _bridge_pod_websocket(
             websocket, hushh_id, upstream_path="/api/one/puppy/relay", include_voice_headers=False
         )
@@ -1198,10 +1308,12 @@ def create_sandbox_edge_gateway_app(
 
         for attempt in range(2):
             try:
+                edge_phase("lease")
                 lease = await manager.ensure_owner_lease(hushh_id)
             except HTTPException:
                 raise
             except SandboxActivationError as exc:
+                edge_failure(exc)
                 return _unavailable_response(
                     request,
                     code=exc.code,
@@ -1209,10 +1321,7 @@ def create_sandbox_edge_gateway_app(
                     message="Personal sandbox could not finish starting. Try again shortly.",
                 )
             except (TimeoutError, httpx.HTTPError, RuntimeError) as exc:
-                logger.warning(
-                    "sandbox_edge.proxy_waking phase=ensure_lease error_type=%s",
-                    type(exc).__name__,
-                )
+                edge_failure(exc)
                 return _waking_response(request)
 
             lease.active_http_count += 1
@@ -1233,24 +1342,25 @@ def create_sandbox_edge_gateway_app(
                         **built.extensions["timeout"],
                         "read": float(DISPATCH_DEADLINE_SECONDS),
                     }
+                edge_phase("upstream_headers")
                 upstream = await client.send(built, stream=True)
+                edge_phase("body")
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
                 lease.active_http_count = max(0, lease.active_http_count - 1)
                 await manager.invalidate_lease(hushh_id, expected_lease_id=lease.lease_id)
                 if attempt == 0:
                     continue
-                logger.warning(
-                    "sandbox_edge.proxy_waking phase=upstream_connect error_type=%s",
-                    type(exc).__name__,
-                )
+                edge_failure(exc)
                 return _waking_response(request)
-            except httpx.RemoteProtocolError:
+            except httpx.RemoteProtocolError as exc:
+                edge_failure(exc)
                 lease.active_http_count = max(0, lease.active_http_count - 1)
                 if attempt == 0 and request.method.upper() in {"GET", "HEAD", "OPTIONS"}:
                     await manager.invalidate_lease(hushh_id, expected_lease_id=lease.lease_id)
                     continue
                 return _waking_response(request)
-            except httpx.HTTPError:
+            except httpx.HTTPError as exc:
+                edge_failure(exc)
                 lease.active_http_count = max(0, lease.active_http_count - 1)
                 return _waking_response(request)
             except BaseException:
@@ -1269,6 +1379,7 @@ def create_sandbox_edge_gateway_app(
             if content_type.startswith("text/event-stream"):
                 resp_headers.setdefault("Cache-Control", "no-cache, no-store, no-transform")
                 resp_headers.setdefault("X-Accel-Buffering", "no")
+                edge_phase("stream")
 
                 async def _stream_sse(
                     upstream_resp: httpx.Response = upstream,
@@ -1383,6 +1494,7 @@ def create_edge_gateway_from_env() -> FastAPI:
         deploy_env=os.environ.get("HUSHH_DEPLOY_ENV"),
         consent_ed25519_public_keys=os.environ.get("CONSENT_ED25519_PUBLIC_KEYS"),
         ios_connector_client_id=os.environ.get("GOOGLE_IOS_CONNECTOR_CLIENT_ID"),
+        android_connector_client_id=os.environ.get("GOOGLE_ANDROID_CONNECTOR_CLIENT_ID"),
         private_meeting_files_enabled=(
             (os.environ.get("ONE_PRIVATE_MEETING_FILES_ENABLED") or "").strip().lower() == "true"
         ),

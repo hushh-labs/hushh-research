@@ -119,6 +119,7 @@ describe("pod-chat-live-mirror", () => {
           'data: {"type":"TOOL_CALL_RESULT","toolCallId":"tc-1"}\n\n',
           'data: {"type":"TEXT_MESSAGE_CONTENT","delta":"Hello "}\n\n',
           'data: {"type":"TEXT_MESSAGE_CONTENT","delta":"from iPhone"}\n\n',
+          'data: {"type":"TEXT_MESSAGE_END"}\n\n',
           'data: {"type":"RUN_FINISHED"}\n\n',
         ],
         { "X-One-Chat-Transport": "ag-ui" },
@@ -129,6 +130,7 @@ describe("pod-chat-live-mirror", () => {
     const startedTools: string[] = [];
     const finishedTools: string[] = [];
     const onComplete = vi.fn();
+    const onTextEnd = vi.fn();
 
     const outcome = await attachPodChatLiveStream({
       conversationId: "conv-agui",
@@ -139,6 +141,7 @@ describe("pod-chat-live-mirror", () => {
         onText: (t) => texts.push(t),
         onToolStart: (ev) => startedTools.push(String(ev.raw?.toolName ?? "")),
         onToolResult: (ev) => finishedTools.push(String(ev.raw?.toolName ?? "")),
+        onTextEnd,
         onComplete,
       },
     });
@@ -147,6 +150,7 @@ describe("pod-chat-live-mirror", () => {
     expect(startedTools).toEqual(["gmail_search_mail"]);
     expect(finishedTools).toEqual(["gmail_search_mail"]);
     expect(texts).toEqual(["Hello ", "Hello from iPhone"]);
+    expect(onTextEnd).toHaveBeenCalledBefore(onComplete);
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
@@ -162,5 +166,48 @@ describe("pod-chat-live-mirror", () => {
       handlers: { onText: vi.fn() },
     });
     expect(outcome).toEqual({ attached: false, completed: false });
+  });
+
+  it("forwards locationChatProposal on native-adk-v1 mirrored turns when locationChatReview is enabled", async () => {
+    const proposalId = "123e4567-e89b-12d3-a456-426614174000";
+    vi.spyOn(ApiService, "ownerPodRequest").mockResolvedValueOnce(
+      sseResponse(
+        [
+          'event: start\ndata: {"sessionId":"conv-loc"}\n\n',
+          `event: message\ndata: {"author":"one","partial":false,"id":"msg-loc","content":{"parts":[{"functionResponse":{"name":"propose_location_action","response":{"type":"location.chat_action","status":"proposal_ready","id":"${proposalId}","action":"share_live","people":["Neelesh"],"durationHours":0.25,"conversation":true}}}]}}\n\n`,
+          'event: done\ndata: {}\n\n',
+        ],
+        { "X-One-Chat-Transport": "native-adk-v1" },
+      ),
+    );
+
+    const onLocationProposal = vi.fn();
+    const onComplete = vi.fn();
+
+    const outcome = await attachPodChatLiveStream({
+      conversationId: "conv-loc",
+      vaultOwnerToken: "tok",
+      isCurrent: () => true,
+      signal: new AbortController().signal,
+      locationChatReview: true,
+      handlers: {
+        onText: vi.fn(),
+        onLocationProposal,
+        onComplete,
+      },
+    });
+
+    expect(outcome).toEqual({ attached: true, completed: true });
+    expect(onLocationProposal).toHaveBeenCalledTimes(1);
+    expect(onLocationProposal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: proposalId,
+        action: "share_live",
+        people: ["Neelesh"],
+        durationHours: 0.25,
+        conversation: true,
+      }),
+    );
+    expect(onComplete).toHaveBeenCalledTimes(1);
   });
 });

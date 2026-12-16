@@ -37,6 +37,7 @@ vi.mock("@/lib/capacitor/platform", () => ({
 
 import {
   RECIPIENT_KEY_UNAVAILABLE_MESSAGE,
+  clearOneLocationKeyMemoryCache,
   decryptLocationEnvelope,
   encryptLocationForRecipient,
   ensureLocationRecipientKey,
@@ -334,5 +335,31 @@ describe("one-location cross-device vault-synced recipient key", () => {
     });
     expect(wrongKeyDevice.keyId).not.toBe(deviceA.keyId);
     expect(wrongKeyDevice.needsRegister).toBe(true);
+  });
+
+  it("reuses the in-memory CryptoKey cache across repeated decryptions without re-hitting native Keychain", async () => {
+    const { HushhKeychain } = await import("@/lib/capacitor");
+    const key = await ensureLocationRecipientKey(USER_ID);
+    const envelope = await encryptLocationForRecipient({
+      point: samplePoint(),
+      recipientPublicKeyJwk: key.publicKeyJwk,
+      recipientKeyId: key.keyId,
+    });
+
+    // Warm the RAM cache on first decrypt.
+    const first = await decryptLocationEnvelope({ userId: USER_ID, envelope });
+    expect(first.latitude).toBeCloseTo(samplePoint().latitude);
+
+    const keychainGetCallsBefore = vi.mocked(HushhKeychain.get).mock.calls.length;
+    const second = await decryptLocationEnvelope({ userId: USER_ID, envelope });
+    const third = await decryptLocationEnvelope({ userId: USER_ID, envelope });
+    expect(second.latitude).toBeCloseTo(samplePoint().latitude);
+    expect(third.latitude).toBeCloseTo(samplePoint().latitude);
+    expect(vi.mocked(HushhKeychain.get).mock.calls.length).toBe(keychainGetCallsBefore);
+
+    // Explicit clear forces a fresh storage resolution without breaking decrypt.
+    clearOneLocationKeyMemoryCache();
+    const fourth = await decryptLocationEnvelope({ userId: USER_ID, envelope });
+    expect(fourth.latitude).toBeCloseTo(samplePoint().latitude);
   });
 });

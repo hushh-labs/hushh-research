@@ -703,14 +703,18 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       !pinnedBottomChrome &&
       !bottomChromeHidden,
   );
-  // Add a root platform class for native-iOS specific CSS hooks.
+  // Add root platform classes for native iOS and Android CSS hooks.
   useEffect(() => {
     if (typeof document === "undefined") return;
     const root = document.documentElement;
-    const isNativeIOS =
-      Capacitor.isNativePlatform() && Capacitor.getPlatform() === "ios";
-    root.classList.toggle("native-ios", isNativeIOS);
-    return () => root.classList.remove("native-ios");
+    const isNative = Capacitor.isNativePlatform();
+    const platform = isNative ? Capacitor.getPlatform() : "web";
+    root.classList.toggle("native-ios", isNative && platform === "ios");
+    root.classList.toggle("native-android", isNative && platform === "android");
+    return () => {
+      root.classList.remove("native-ios");
+      root.classList.remove("native-android");
+    };
   }, []);
 
   // The shared route envelope is the only page-transition owner. In
@@ -1057,6 +1061,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
       {!hidesPersistentChrome ? <AgentVoiceEdgeGlow /> : null}
       {!hidesPersistentChrome ? <AppEdgeBackGesture /> : null}
       <AppProfileEdgeGesture enabled={profilePaneEnabled} />
+      <ConsentNotificationProvider>
       <Fragment key={interfaceRevision}>
         <AppBottomShell model={bottomShellModel} />
         {profilePaneEnabled ? (
@@ -1098,7 +1103,16 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
               fallback={
                 <>
                   {/* Flex container for proper scroll behavior */}
-                  <div className="flex flex-col flex-1 min-h-0">
+                  <div
+                    className="flex flex-col flex-1 min-h-0"
+                    data-infinity-scroll-stage={
+                      !isCanonicalChatRoute &&
+                      !hideGlobalChrome &&
+                      !shouldLockFullscreenRoot
+                        ? "route"
+                        : undefined
+                    }
+                  >
                     <div
                       data-app-scroll-root="true"
                       data-app-scroll-mode={
@@ -1144,7 +1158,6 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                 </>
               }
             >
-              <ConsentNotificationProvider>
                 <ConsentSheetProvider>
                   <RetainedPrimaryTabDeck
                     key={`${userId ?? "anon"}:${interfaceRevision}`}
@@ -1155,7 +1168,16 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                   />
                   {activeRetainedSlot === null ? (
                     /* Flex container for proper scroll behavior */
-                    <div className="flex flex-col flex-1 min-h-0">
+                    <div
+                      className="flex flex-col flex-1 min-h-0"
+                      data-infinity-scroll-stage={
+                        !isCanonicalChatRoute &&
+                        !hideGlobalChrome &&
+                        !shouldLockFullscreenRoot
+                          ? "route"
+                          : undefined
+                      }
+                    >
                       {/* Main scroll container: extends under fixed bar so content can scroll behind it; padding clears bar height */}
                       <div
                         data-app-scroll-root="true"
@@ -1208,11 +1230,11 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
                     </div>
                   ) : null}
                 </ConsentSheetProvider>
-              </ConsentNotificationProvider>
             </Suspense>
           </div>
         </ContactInvitationSessionProvider>
       </WorldModelProvider>
+      </ConsentNotificationProvider>
     </>
   );
 }

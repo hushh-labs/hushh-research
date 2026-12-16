@@ -7,9 +7,9 @@ import { ChevronLeft } from "@/components/icons";
 import type { BriefEvidence } from "@/lib/mail/mail-brief-client";
 import {
   MailOverviewError,
-  openMailMessage,
   type OpenedOverviewMessage,
 } from "@/lib/mail/mail-overview-client";
+import { openPreparedMessage } from "@/lib/mail/prepared-message";
 import {
   formatEvidenceDay,
   mailReadFailureCopy,
@@ -90,7 +90,7 @@ export function MailWhySheet({
     setLoaded({ status: "loading" });
     (readMessage
       ? readMessage(sourceId, controller.signal)
-      : openMailMessage({ vaultOwnerToken: vaultOwnerToken as string, expectedAccount, sourceId, signal: controller.signal }).then(({ message }) => message)
+      : openPreparedMessage({ vaultOwnerToken: vaultOwnerToken as string, expectedAccount, sourceId, signal: controller.signal })
     )
       .then((message) => {
         if (!controller.signal.aborted) setLoaded({ status: "ready", message });

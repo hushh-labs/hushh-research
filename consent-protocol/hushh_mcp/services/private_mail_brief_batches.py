@@ -444,6 +444,10 @@ class _Run:
         others = self._others(pool, pending)
         self.related_offered += len(others)
         while todo and rounds < allowed:
+            # Once an initial reading consumed the scan budget, checkpoint verified
+            # threads before retrying rejects. Do not lose the whole group on disconnect.
+            if rounds and stash and todo <= stash.keys() and self._out_of_time():
+                break
             rounds += 1
             asking = todo if only is None else todo & only
             subset = [row for row in pool if row["thread_id"] in asking]
@@ -597,7 +601,8 @@ class _Run:
                 owner_of.update({message: thread for message in fresh})
                 pool.extend(await self._fetch(fresh, owner_of, set()))
         for thread, items in stash.items():
-            # Read twice and never decided the second time: what verified the first time is kept.
+            # Keep the first reading until the next attempt settles it.
+            self._why[thread] = feedback.get(thread, ())
             for slot in range(5):
                 found[thread][slot].extend(items[slot])
             unverified.setdefault(thread, everything)

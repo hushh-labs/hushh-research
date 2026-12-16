@@ -16,12 +16,14 @@ every write is a compare-and-set against the log head it read.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Optional
+from weakref import WeakKeyDictionary
 
 from hushh_mcp.services.pod_connector_credential_seal import (
     GOOGLE_CONNECTORS,
@@ -149,9 +151,28 @@ def credentials_from_records(
 
 
 async def _snapshot(log: Any, *, hushh_id: str) -> tuple[dict, dict, int]:
-    records = await log.replay()
+    from hushh_mcp.services.pod_ai_selection import _same_owner_journal
+    from hushh_mcp.services.pod_recovery_projection import replay_owner_records_with_cursor
+    from hushh_mcp.services.pod_session_authority import active_session_authority
+
+    authority = active_session_authority()
+    authority_log = getattr(getattr(authority, "store", None), "_log", None)
+    shared = getattr(authority, "recovery_projection", None) is not None and _same_owner_journal(
+        log, authority_log, hushh_id
+    )
+    recovered = await replay_owner_records_with_cursor(log) if shared else None
+    if recovered is not None:
+        records, cursor = recovered
+        # Unrelated commits advance the CAS head even when no records were retained.
+        last_seq = cursor.seq if cursor else 0
+    else:
+        records = await log.replay()
+        if shared:
+            # The projection budget can force a long full replay after its lease check.
+            await authority.require_held()
+        last_seq = int(records[-1]["seq"]) if records else 0
     current, floors = credentials_from_records(records, hushh_id=hushh_id)
-    return current, floors, int(records[-1]["seq"]) if records else 0
+    return current, floors, last_seq
 
 
 async def read_connector_credentials(
@@ -159,7 +180,8 @@ async def read_connector_credentials(
 ) -> tuple[dict[str, ConnectorCredential], dict[str, int]]:
     if log is None:
         return {}, {}
-    return credentials_from_records(await log.replay(), hushh_id=hushh_id)
+    current, floors, _ = await _snapshot(log, hushh_id=hushh_id)
+    return current, floors
 
 
 Build = Callable[[dict, dict], tuple[Optional[str], Optional[dict], Any]]
@@ -179,10 +201,11 @@ async def _append_against_snapshot(log: Any, *, hushh_id: str, build: Build) -> 
         except MailAccountAlreadyConnected as exc:
             if projection_version != _ACTIVE_VERSION:
                 continue
-            existing = find_account(current, exc.account_id)
+            existing = find_account(current, exc.account_id, exc.connector_id)
             if existing is not None:
                 _refresh_active(
-                    connector=credential_key("gmail", existing.account_id), credential=existing
+                    connector=credential_key(existing.connector_id, existing.account_id),
+                    credential=existing,
                 )
             raise
         if kind is None or payload is None:
@@ -225,9 +248,10 @@ def _payload(hushh_id: str, credential: ConnectorCredential) -> dict[str, Any]:
 
 
 class MailAccountAlreadyConnected(ConnectorCredentialRefused):
-    def __init__(self, account_id: str):
+    def __init__(self, account_id: str, connector_id: str = "gmail"):
         super().__init__("MAIL_ACCOUNT_ALREADY_CONNECTED")
         self.account_id = account_id
+        self.connector_id = connector_id
 
 
 async def record_connector_credential(
@@ -248,14 +272,25 @@ async def record_connector_credential(
             raise ConnectorCredentialRefused(STALE_CREDENTIAL)
         try:
             account_id, previous = connection_slot(current, opened, account_subject)
+            if opened.connector_id == "calendar" and previous is None:
+                from hushh_mcp.services.google_calendar_account_status import MAX_CALENDAR_ACCOUNTS
+
+                if (
+                    sum(item.connector_id == "calendar" for item in current.values())
+                    >= MAX_CALENDAR_ACCOUNTS
+                ):
+                    raise ConnectorCredentialRefused("account_cap_exceeded")
         except ValueError as exc:
             if str(exc) == "MAIL_ACCOUNT_ALREADY_CONNECTED":
                 existing = next(
                     item
                     for item in current.values()
-                    if item.connector_id == "gmail" and item.account_subject == account_subject
+                    if item.connector_id == opened.connector_id
+                    and item.account_subject == account_subject
                 )
-                raise MailAccountAlreadyConnected(public_account_id(existing)) from None
+                raise MailAccountAlreadyConnected(
+                    public_account_id(existing), opened.connector_id
+                ) from None
             raise ConnectorCredentialRefused(str(exc)) from None
         credential = ConnectorCredential(
             credential_id=opened.credential_id,
@@ -373,6 +408,7 @@ _ACTIVE: dict[str, ConnectorCredential] = {}
 _ACTIVE_VERSION = 0
 _KNOWN_CONNECTORS: set[str] = set()
 _LOAD_FAILED = True
+_LOAD_LOCKS: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = WeakKeyDictionary()
 
 
 def _refresh_active(*, connector: str, credential: Optional[ConnectorCredential]) -> None:
@@ -442,7 +478,7 @@ def _hub_bridged_credential(
             account_id=account_id or "default",
         )
     except PodHubUnavailable:
-        return None
+        raise ConnectorCredentialsUnavailable("Google connection lookup unavailable") from None
     status = str(body.get("status") or STATUS_ABSENT)
     if status not in {STATUS_CONNECTED, STATUS_NEEDS_REAUTH}:
         _HUB_GRANT_CACHE[slot] = (None, now + 5.0)
@@ -473,22 +509,78 @@ def active_connector_credential(
     """The login a connector uses now, or None. Raises when the logins could not be read."""
     if _LOAD_FAILED:
         raise ConnectorCredentialsUnavailable("this pod could not read its connector logins")
-    local = _ACTIVE.get(credential_key(connector_id, account_id))
+    normalized_account = "" if account_id == "default" else account_id
+    local = _ACTIVE.get(credential_key(connector_id, normalized_account))
+    if normalized_account:
+        if local is None:
+            local = find_account(_ACTIVE, normalized_account, connector_id)
+        if local is not None:
+            return local
+        return _hub_bridged_credential(connector_id, account_id=normalized_account)
+    if local is not None and local.status == STATUS_CONNECTED:
+        return local
+    extras = [
+        item
+        for key, item in _ACTIVE.items()
+        if item.connector_id == connector_id and key != connector_id
+    ]
+    if connector_id == "calendar" and extras:
+        return local
+    connected_extra = next((item for item in extras if item.status == STATUS_CONNECTED), None)
+    if connected_extra is not None:
+        return connected_extra
     if local is not None:
         return local
-    return _hub_bridged_credential(connector_id, account_id=account_id)
+    if extras:
+        return extras[0]
+    return _hub_bridged_credential(connector_id, account_id="")
+
+
+def connector_account_credentials(
+    connector_id: str, *, include_hub_bridge: bool = False
+) -> tuple[ConnectorCredential, ...]:
+    if _LOAD_FAILED:
+        raise ConnectorCredentialsUnavailable("this pod could not read its connector logins")
+    primary = _ACTIVE.get(connector_id)
+    extras = [
+        item
+        for key, item in _ACTIVE.items()
+        if item.connector_id == connector_id and key != connector_id
+    ]
+    ordered = ([primary] if primary is not None else []) + extras
+    if not ordered and include_hub_bridge:
+        bridged = _hub_bridged_credential(connector_id)
+        if bridged is not None:
+            return (bridged,)
+    return tuple(ordered)
+
+
+def active_connector_account(
+    connector_id: str, account_id: str, *, include_hub_bridge: bool = False
+) -> Optional[ConnectorCredential]:
+    if _LOAD_FAILED:
+        raise ConnectorCredentialsUnavailable("this pod could not read its connector logins")
+    found = find_account(_ACTIVE, account_id, connector_id)
+    if found is not None:
+        return found
+    if account_id in {"", "default"}:
+        local = _ACTIVE.get(connector_id)
+        if local is not None:
+            return local
+        return _hub_bridged_credential(connector_id) if include_hub_bridge else None
+    return (
+        _hub_bridged_credential(connector_id, account_id=account_id) if include_hub_bridge else None
+    )
 
 
 def mail_account_credentials() -> tuple[ConnectorCredential, ...]:
-    if _LOAD_FAILED:
-        raise ConnectorCredentialsUnavailable("this pod could not read its connector logins")
-    return tuple(item for item in _ACTIVE.values() if item.connector_id == "gmail")
+    return connector_account_credentials("gmail")
 
 
 def active_mail_account(account_id: str) -> Optional[ConnectorCredential]:
     if _LOAD_FAILED:
         raise ConnectorCredentialsUnavailable("this pod could not read its connector logins")
-    return find_account(_ACTIVE, account_id)
+    return find_account(_ACTIVE, account_id, "gmail")
 
 
 def held_connector_ids() -> tuple[str, ...]:
@@ -509,10 +601,16 @@ def connector_states() -> Optional[dict[str, str]]:
     """``connected|needs_reauth|absent`` per Google connector; None while unreadable."""
     if _LOAD_FAILED:
         return None
-    return {
-        name: (_ACTIVE[name].status if name in _ACTIVE else STATUS_ABSENT)
-        for name in GOOGLE_CONNECTORS
-    }
+    result: dict[str, str] = {}
+    for name in GOOGLE_CONNECTORS:
+        accounts = connector_account_credentials(name)
+        if any(item.status == STATUS_CONNECTED for item in accounts):
+            result[name] = STATUS_CONNECTED
+        elif any(item.status == STATUS_NEEDS_REAUTH for item in accounts):
+            result[name] = STATUS_NEEDS_REAUTH
+        else:
+            result[name] = STATUS_ABSENT
+    return result
 
 
 def connector_permissions(
@@ -578,6 +676,26 @@ async def load_connector_credentials(log: Any = None, *, records: Any = None) ->
     logger.info("pod_connector_credentials.loaded count=%d", len(current))
 
 
+async def ensure_loaded(log: Any = None, *, force: bool = False) -> bool:
+    """Self-heal cold or failed connector credential loads from the pod commit log.
+
+    Returns True when the in-memory projection is readable and False when the
+    pod still cannot read its connector store.
+    """
+    if not force and not _LOAD_FAILED:
+        return True
+    loop = asyncio.get_running_loop()
+    lock = _LOAD_LOCKS.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _LOAD_LOCKS[loop] = lock
+    async with lock:
+        if not force and not _LOAD_FAILED:
+            return True
+        await load_connector_credentials(log)
+        return not _LOAD_FAILED
+
+
 __all__ = [
     "CLEARED_KIND",
     "RECORD_KIND",
@@ -587,12 +705,15 @@ __all__ = [
     "ConnectorCredential",
     "ConnectorCredentialsUnavailable",
     "ConnectorStoreMissing",
+    "active_connector_account",
     "active_connector_credential",
     "advance_credential",
     "clear_connector_credential",
+    "connector_account_credentials",
     "connector_states",
     "connector_permissions",
     "credentials_from_records",
+    "ensure_loaded",
     "held_connector_ids",
     "known_connector_ids",
     "load_connector_credentials",

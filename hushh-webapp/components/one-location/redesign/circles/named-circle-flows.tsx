@@ -22,6 +22,7 @@ import {
   UsersRound,
 } from "@/components/icons";
 import { AddPeopleAction } from "@/components/app-ui/add-people-action";
+import { notifyCircleAddResult } from "./circle-grow-actions";
 
 import { Button, buttonVariants } from "@/components/ui/button";
 import { INPUT_CLASSNAME } from "@/components/ui/input";
@@ -640,7 +641,7 @@ export type CreateCircleFlowProps = {
   /** Location hides the choice and retains the existing family default. */
   showCircleType?: boolean;
   onLoadPeople: CirclePeoplePageLoader;
-  onAddPeople: (circleId: string, userIds: string[]) => Promise<unknown>;
+  onAddPeople: (circleId: string, userIds: string[]) => Promise<string[]>;
   onComplete: (circleId: string) => void;
   pathname?: string;
   backLayerQuery?: Readonly<Record<string, string>>;
@@ -1362,6 +1363,7 @@ const CIRCLE_MEMBERS_HEADING_ID = "one-location-circle-members-heading";
 
 function CircleMemberRow({
   member,
+  memberProfileOrigin,
   currentUserId,
   isOwner,
   busy,
@@ -1373,6 +1375,7 @@ function CircleMemberRow({
   cancelling = false,
 }: {
   member: OneLocationCircleMember;
+  memberProfileOrigin: string;
   currentUserId: string | null;
   isOwner: boolean;
   busy: boolean;
@@ -1573,7 +1576,7 @@ function CircleMemberRow({
           profileHref={
             member.publicPersonRef
               ? buildPersonProfileRoute(member.publicPersonRef, {
-                  from: ROUTES.ONE_LOCATION,
+                  from: memberProfileOrigin,
                 })
               : null
           }
@@ -1618,6 +1621,7 @@ function normalizeCircleName(value: string): string {
 
 export function CircleDetailFlow({
   circleId,
+  memberProfileOrigin = ROUTES.ONE_LOCATION,
   initialCircleSummary,
   sessionScope,
   currentUserId,
@@ -1650,6 +1654,8 @@ export function CircleDetailFlow({
   onPhotoUpdate,
 }: {
   circleId: string;
+  /** Return destination for a member profile opened outside the retained preview. */
+  memberProfileOrigin?: string;
   /** Display identity only; fresh detail remains the sole authority for actions. */
   initialCircleSummary?: Pick<OneLocationCircleSummary, "id" | "name" | "memberCount">;
   /** In-memory unlock identity; never serialized or used as an access grant. */
@@ -1722,7 +1728,7 @@ export function CircleDetailFlow({
   onInviteConnections: (
     circleId: string,
     inviteeUserIds: string[],
-  ) => Promise<void>;
+  ) => Promise<string[]>;
   onCancelMemberInvite: (inviteId: string) => Promise<void>;
   onLeave: (circleId: string) => Promise<void>;
   onDelete: (circleId: string) => Promise<void>;
@@ -2315,13 +2321,9 @@ export function CircleDetailFlow({
     peopleSubmitInFlightRef.current = true;
     setPeopleSubmitting(true);
     try {
-      await onInviteConnections(circle.id, inviteeUserIds);
+      const addedIds = await onInviteConnections(circle.id, inviteeUserIds);
       if (scope !== peopleMutationScopeRef.current) return;
-      toast.success(
-        inviteeUserIds.length === 1
-          ? "Added to the Circle."
-          : `${inviteeUserIds.length} people added to the Circle.`, { className: connectTypography.toast },
-      );
+      notifyCircleAddResult(addedIds.length, inviteeUserIds.length);
       // Adding is the sheet's terminal action for any selection size, so close
       // it and let the toast confirm. Bump the request ref first so a slower
       // in-flight eligibility load cannot repopulate a dismissed sheet, and
@@ -2393,13 +2395,17 @@ export function CircleDetailFlow({
     try {
       // Selection is local and instant, like SMS Circle. Membership continues
       // to come exclusively from the existing atomic batch mutation and reads.
-      await onInviteConnections(circle.id, userIds);
+      const addedIds = await onInviteConnections(circle.id, userIds);
       if (scope !== peopleMutationScopeRef.current) return;
-      toast.success("Circle members updated.", { className: connectTypography.toast });
+      notifyCircleAddResult(
+        addedIds.length,
+        userIds.length,
+        "Circle members updated.",
+      );
       setPeopleSheetOpen(false);
       peopleRequestRef.current += 1;
       setSelectedConnections(new Map());
-      setEligibleConnections((current) => current.filter((person) => !userIds.includes(person.userId)));
+      setEligibleConnections((current) => current.filter((person) => !addedIds.includes(person.userId)));
     } catch (error) {
       if (scope !== peopleMutationScopeRef.current) return;
       toast.error(circleFlowErrorMessage(error, "Could not add them."), { className: connectTypography.toast });
@@ -2559,7 +2565,7 @@ export function CircleDetailFlow({
       const cta = !self && member.relationship && member.relationship !== "self" ? relationshipCta(member.relationship) : null;
       const actions: NonNullable<NativeWorkspaceSurfaceSection["rows"][number]["inlineActions"]> = [
         ...(!self && member.publicPersonRef ? [{ key: "profile", label: "Profile", tone: "ghost" as const, placement: "menu" as const,
-          run: () => requestInternalAppNavigation({ href: buildPersonProfileRoute(member.publicPersonRef!, { from: ROUTES.ONE_LOCATION }), replace: false, scroll: false, source: "tap", transitionMode: "full" }) }] : []),
+          run: () => requestInternalAppNavigation({ href: buildPersonProfileRoute(member.publicPersonRef!, { from: memberProfileOrigin }), replace: false, scroll: false, source: "tap", transitionMode: "full" }) }] : []),
         ...(!self && member.publicPersonRef && member.relationship === "connected" ? [{ key: "message", label: "Message", tone: "ghost" as const, placement: "menu" as const,
           run: () => requestInternalAppNavigation({ href: buildDirectMessageRoute({ personRef: member.publicPersonRef! }), replace: false, scroll: false, source: "tap", transitionMode: "full" }) }] : []),
         ...(!self && member.secureLocationReady ? [{ key: "share", label: "Share location", enabled: !busy, tone: "ghost" as const, placement: "menu" as const, run: () => onShareWithMember(circle.id, member.userId) }] : []),
@@ -3368,6 +3374,7 @@ export function CircleDetailFlow({
                   <CircleMemberRow
                     key={member.userId}
                     member={member}
+                    memberProfileOrigin={memberProfileOrigin}
                     currentUserId={currentUserId}
                     isOwner={Boolean(isOwner)}
                     busy={busy}

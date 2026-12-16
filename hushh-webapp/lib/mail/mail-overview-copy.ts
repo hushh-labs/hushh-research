@@ -4,6 +4,7 @@
  */
 
 import type { MailOverviewError } from "@/lib/mail/mail-overview-client";
+import type { BriefStage } from "@/lib/mail/mail-brief-client";
 
 export type MailFailureAction = "retry" | "reconnect" | "unlock" | null;
 
@@ -172,4 +173,14 @@ export function formatSentStamp(iso: string): string {
   const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(date);
   const time = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" }).format(date);
   return `${day} · ${time}`;
+}
+
+
+/** What the owner reads while the brief is built: the step the hub is on, in plain words. */
+export function briefStageLine(stage: BriefStage | null): string {
+  if (!stage || stage.stage === "connecting") return "Checking recent mail…";
+  if (stage.stage === "reading") return "Reading your recent mail…";
+  return stage.messages
+    ? `Working out what needs you across ${stage.messages.toLocaleString("en-US")} messages…`
+    : "Working out what needs you…";
 }

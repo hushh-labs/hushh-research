@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, truncateSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -142,6 +142,7 @@ test("release keeps the named account-deletion owner unless this attempt owns it
   const ordinary = buildPlan({ env: baseEnv });
   assert.ok(ordinary.coreFiles.includes(DELETE_TEST));
   assert.ok(ordinary.directFiles.includes(DELETE_TEST));
+  assert.ok(!ordinary.excludeFiles.includes(DELETE_TEST));
 
   const untrustedOwnerFlag = buildPlan({
     env: { ...baseEnv, CI_ACCOUNT_DELETION_CLIENT_OWNED: "1" },
@@ -186,12 +187,12 @@ test("focused related tests count as completed work when no direct tests remain"
   assert.equal(fullRuns, 0);
 });
 
-test("release deduplicates tests already selected by related imports", () => {
+test("release deduplicates direct and core tests already selected by related imports", () => {
   const plan = {
     effectiveLevel: "release",
     fallbackReason: null,
     relatedFiles: ["lib/services/agent-chat-client.ts"],
-    directFiles: [],
+    directFiles: [DIRECT_TEST],
     coreFiles: [DIRECT_TEST, DELETE_TEST],
     excludeFiles: [],
   };
@@ -242,11 +243,27 @@ test("affected shard exits before npm setup; diagnostic shard still reaches its 
   try {
     const bin = path.join(tmp, "bin");
     mkdirSync(bin);
+    // Give the fake installer a private package root even when the real
+    // checkout borrows node_modules. Keep the selector and CI scripts real.
+    writeFileSync(path.join(tmp, ".metadata_never_index"), "");
+    const web = path.join(tmp, "hushh-webapp");
+    mkdirSync(path.join(web, "scripts/testing"), { recursive: true });
+    symlinkSync(path.join(REPO_ROOT, "scripts"), path.join(tmp, "scripts"), "junction");
+    symlinkSync(path.join(WEB_ROOT, "scripts/architecture"), path.join(web, "scripts/architecture"), "junction");
+    const selector = "scripts/testing/affected-tests.mjs";
+    copyFileSync(path.join(WEB_ROOT, selector), path.join(web, selector));
+    mkdirSync(path.dirname(path.join(web, DIRECT_TEST)), { recursive: true });
+    writeFileSync(path.join(web, DIRECT_TEST), "export {};\n");
+    writeFileSync(path.join(web, "tsconfig.json"), JSON.stringify({ files: [DIRECT_TEST] }));
+    writeFileSync(path.join(web, "package-lock.json"), "{}");
+    writeFileSync(path.join(web, "next.config.ts"), "");
+    assert.equal(spawnSync("git", ["init", "--quiet", tmp]).status, 0);
+    assert.equal(spawnSync("git", ["add", DIRECT_TEST], { cwd: web }).status, 0);
     const npmLog = path.join(tmp, "npm.log");
     writeFileSync(npmLog, "");
     writeFileSync(path.join(bin, "npm"), "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$NPM_TEST_LOG\"\nexit 0\n", { mode: 0o755 });
     const run = (level) => spawnSync("bash", ["scripts/ci/web-full-suite-check.sh"], {
-      cwd: REPO_ROOT,
+      cwd: tmp,
       encoding: "utf8",
       env: {
         ...process.env,

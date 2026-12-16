@@ -6,6 +6,8 @@ import { ArrowUpRight, ConsentAgentIcon, ExternalLink, ShieldCheck, ShieldOff, W
 
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { humanizeConsentDescription } from "@/lib/consent/consent-display";
 import { REQUEST_DURATION_OPTIONS } from "@/lib/agent/action-directive-summary";
 import { AuthService } from "@/lib/services/auth-service";
 import {
@@ -73,7 +75,7 @@ export function SpecialistDirectiveCard({
           {details.map((line) => (
             <div key={line.label} className="flex gap-2">
               <dt className="shrink-0 text-foreground/55">{line.label}</dt>
-              <dd className={`min-w-0 break-words text-foreground/90 ${brand === "calendar" ? calendarPresentation.windowPrimary : "font-medium"}`}>
+              <dd className={`min-w-0 whitespace-pre-wrap break-words text-foreground/90 ${brand === "calendar" ? calendarPresentation.windowPrimary : "font-medium"}`}>
                 {line.value}
               </dd>
             </div>
@@ -826,50 +828,36 @@ export function SpecialistPendingConsentRequestCard({
                 {duration} · Funded
               </span>
             ) : (
-              <div className="relative inline-flex items-center">
-                <select
-                  aria-label="For how long"
-                  data-testid="specialist-pending-consent-term-select"
-                  disabled={busy}
-                  value={selectedOptionValue}
-                  onChange={(event) => {
-                    const raw = event.target.value;
-                    if (!raw) {
-                      setOverrideHours(null);
-                      return;
-                    }
-                    const parsed = Number(raw);
-                    if (Number.isFinite(parsed) && parsed > 0) {
-                      setOverrideHours(Math.round(parsed));
-                    }
-                  }}
-                  className="h-9 min-h-9 cursor-pointer appearance-none rounded-full border border-[color:var(--app-separator)] bg-[color:var(--app-neutral-fill)] pl-3 pr-7 text-[16px] font-medium leading-[18px] tracking-[-0.008em] text-foreground transition-colors duration-[140ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:border-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-[color:var(--app-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:text-[13px] [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-neutral-fill-strong)]"
-                >
-                  {!selectedOptionValue ? <option value="">Default term</option> : null}
-                  {hasCustomDurationOption && duration ? (
-                    <option value={selectedOptionValue}>{duration}</option>
-                  ) : null}
-                  {REQUEST_DURATION_OPTIONS.map((option) => (
-                    <option key={option.hours} value={String(option.hours)}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-                <svg
-                  aria-hidden="true"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  className="pointer-events-none absolute right-2.5 size-3.5 text-[color:var(--app-secondary-label)]"
-                >
-                  <path
-                    d="M4.25 6.25L8 10L11.75 6.25"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              </div>
+              <MorphyCombobox
+                aria-label="For how long"
+                data-testid="specialist-pending-consent-term-select"
+                variant="pill"
+                size="sm"
+                disabled={busy}
+                value={selectedOptionValue}
+                placeholder="Default term"
+                options={[
+                  ...(!selectedOptionValue ? [{ value: "", label: "Default term" }] : []),
+                  ...(hasCustomDurationOption && duration
+                    ? [{ value: selectedOptionValue, label: duration }]
+                    : []),
+                  ...REQUEST_DURATION_OPTIONS.map((option) => ({
+                    value: String(option.hours),
+                    label: option.label,
+                  })),
+                ]}
+                onValueChange={(raw) => {
+                  if (!raw) {
+                    setOverrideHours(null);
+                    return;
+                  }
+                  const parsed = Number(raw);
+                  if (Number.isFinite(parsed) && parsed > 0) {
+                    setOverrideHours(Math.round(parsed));
+                  }
+                }}
+                className="border-[color:var(--app-separator)] bg-[color:var(--app-neutral-fill)] font-medium text-foreground shadow-none [@media(hover:hover)_and_(pointer:fine)]:hover:bg-[color:var(--app-neutral-fill-strong)]"
+              />
             )
           ) : (
             <span />
@@ -999,17 +987,18 @@ export function OneStreamEventCard({
   const badgeLabel = resolved
     ? resolvedOneStreamStatusLabels[item.status as Exclude<OneStreamEventStatus, "pending">]
     : isSharedAccess
-      ? "Encrypted"
+      ? null
       : isSettlement
         ? "Settlement"
         : "Invite";
   const badgeToneClass = resolved
     ? "border-black/[0.08] bg-black/[0.04] text-muted-foreground dark:border-white/[0.1] dark:bg-white/[0.06]"
-    : isSharedAccess
-      ? "border-emerald-500/20 bg-emerald-500/[0.09] text-emerald-700 dark:border-emerald-400/25 dark:bg-emerald-400/[0.12] dark:text-emerald-300"
-      : isSettlement
-        ? "border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
-        : "border-black/[0.08] bg-black/[0.04] text-[color:var(--app-secondary-label)] dark:border-white/[0.1] dark:bg-white/[0.06]";
+    : isSettlement
+      ? "border-[color:var(--app-accent)]/20 bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
+      : "border-black/[0.08] bg-black/[0.04] text-[color:var(--app-secondary-label)] dark:border-white/[0.1] dark:bg-white/[0.06]";
+  const cleanDetail = item.detail
+    ? humanizeConsentDescription(item.detail) ?? item.detail
+    : null;
 
   return (
     <div
@@ -1053,20 +1042,22 @@ export function OneStreamEventCard({
             >
               {item.headline}
             </p>
-            <span
-              data-consent-role={resolved ? "status" : "meta"}
-              data-testid={resolved ? "one-stream-event-status" : "one-stream-event-badge"}
-              className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-[14px] tracking-[-0.005em] ${badgeToneClass}`}
-            >
-              {badgeLabel}
-            </span>
+            {badgeLabel ? (
+              <span
+                data-consent-role={resolved ? "status" : "meta"}
+                data-testid={resolved ? "one-stream-event-status" : "one-stream-event-badge"}
+                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium leading-[14px] tracking-[-0.005em] ${badgeToneClass}`}
+              >
+                {badgeLabel}
+              </span>
+            ) : null}
           </div>
-          {item.detail ? (
+          {cleanDetail ? (
             <p
               data-consent-role="body"
               className="text-[12.5px] leading-[17px] text-muted-foreground [overflow-wrap:anywhere]"
             >
-              {item.detail}
+              {cleanDetail}
             </p>
           ) : null}
         </div>

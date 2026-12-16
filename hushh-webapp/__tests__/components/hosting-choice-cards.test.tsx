@@ -39,7 +39,6 @@ vi.mock("@/lib/services/api-service", () => ({
     suggestByocProject: vi.fn().mockResolvedValue(null),
     saveByocProject: vi.fn(),
     selectHostedCloud: vi.fn(),
-    selectSharedHosting: vi.fn(),
     beginByocAuthorize: vi.fn(),
   },
 }));
@@ -65,8 +64,8 @@ vi.mock("@/components/app-ui/page-sections", () => ({
   PageHeader: ({ title }: { title: string }) => <h1>{title}</h1>,
 }));
 
-async function renderSharedDefault(owningRoute?: "/one/setup" | "/one/setup/cloud") {
-  vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValue({ featureEnabled: true, hostingMode: "shared" } as never);
+async function renderUnplacedDefault(owningRoute?: "/one/setup" | "/one/setup/cloud") {
+  vi.mocked(ApiService.getPersonalAgentStatus).mockResolvedValue({ featureEnabled: true, hostingMode: "unplaced" } as never);
   vi.mocked(ApiService.getByocSetupStatus).mockResolvedValue({ status: "none" } as never);
   render(<ByocCloudSetupPage owningRoute={owningRoute} />);
   return screen.findByRole("radiogroup", { name: "Where your agent runs" });
@@ -83,66 +82,44 @@ describe("Hosting choice cards on the cloud step", () => {
     vi.unstubAllEnvs();
   });
 
-  it("starts on the confirmed Shared default, one tab stop, Hussh Pods paused", async () => {
-    await renderSharedDefault();
-    const shared = screen.getByRole("radio", { name: "Hussh Shared" });
+  it("presents only Hussh Confidential Sandbox and Bring your own cloud without Hussh Shared", async () => {
+    await renderUnplacedDefault();
+    expect(screen.queryByRole("radio", { name: "Hussh Shared" })).toBeNull();
+    const sandbox = screen.getByRole("radio", { name: "Hussh Confidential Sandbox" });
     const own = screen.getByRole("radio", { name: "Bring your own cloud" });
-    const pods = screen.getByRole("radio", { name: "Hussh Pods" });
 
-    expect(shared).toHaveAttribute("aria-checked", "true");
-    expect(shared).toHaveAttribute("tabindex", "0");
+    expect(sandbox).toHaveAttribute("tabindex", "0");
     expect(own).toHaveAttribute("tabindex", "-1");
-    expect(pods).toBeDisabled();
-    expect(pods).toHaveAttribute("aria-checked", "false");
-    expect(pods).toHaveAccessibleDescription(
-      "A dedicated agent we run for you. Paused for maintenance",
-    );
-    expect(screen.getByTestId("cloud-tier-shared-continue")).toHaveTextContent(
-      "Continue with Hussh Shared",
-    );
+    expect(screen.queryByTestId("cloud-tier-shared-continue")).toBeNull();
   });
 
-  it("moves the selection with the arrows, skips the paused option, and commits nothing", async () => {
-    await renderSharedDefault();
-    const shared = screen.getByRole("radio", { name: "Hussh Shared" });
+  it("moves the selection with the arrows between Confidential Sandbox and Bring your own cloud without committing", async () => {
+    await renderUnplacedDefault();
+    const sandbox = screen.getByRole("radio", { name: "Hussh Confidential Sandbox" });
+    fireEvent.click(sandbox);
+    expect(sandbox).toHaveAttribute("aria-checked", "true");
 
-    fireEvent.keyDown(shared, { key: "ArrowDown" });
+    fireEvent.keyDown(sandbox, { key: "ArrowDown" });
     const own = screen.getByRole("radio", { name: "Bring your own cloud" });
     expect(own).toHaveAttribute("aria-checked", "true");
     expect(own).toHaveFocus();
-    // Own cloud opens the provider step beneath the cards; the cards stay.
     expect(screen.getByTestId("byoc-cloud-card")).toBeInTheDocument();
-    expect(screen.queryByTestId("cloud-tier-shared-continue")).toBeNull();
 
-    // Hussh Pods is paused, so the next stop wraps back to Shared.
     fireEvent.keyDown(own, { key: "ArrowDown" });
-    expect(screen.getByRole("radio", { name: "Hussh Shared" })).toHaveAttribute("aria-checked", "true");
+    expect(sandbox).toHaveAttribute("aria-checked", "true");
     expect(screen.queryByTestId("byoc-cloud-card")).toBeNull();
 
-    expect(ApiService.selectSharedHosting).not.toHaveBeenCalled();
     expect(ApiService.selectHostedCloud).not.toHaveBeenCalled();
   });
 
-  it("commits Shared only from the button under the cards", async () => {
-    vi.mocked(ApiService.selectSharedHosting).mockResolvedValue({ featureEnabled: true, hostingMode: "shared" } as never);
-    await renderSharedDefault();
-
-    await act(async () => {
-      fireEvent.click(screen.getByTestId("cloud-tier-shared-continue"));
-    });
-
-    expect(ApiService.selectSharedHosting).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId("cloud-tier-shared-continue")).toHaveTextContent("Hussh Shared selected");
-    expect(screen.getByTestId("cloud-tier-shared-continue")).toBeDisabled();
-  });
-
-  it.each(["/one/setup", "/one/setup/cloud"] as const)("keeps %s active during a pending hosting selection", async (route) => {
+  it.each(["/one/setup", "/one/setup/cloud"] as const)("keeps %s active during a pending Confidential Sandbox selection", async (route) => {
     let settle!: () => void;
-    vi.mocked(ApiService.selectSharedHosting).mockImplementation(() => new Promise(resolve => {
-      settle = () => resolve({ featureEnabled: true, hostingMode: "shared" } as never);
+    vi.mocked(ApiService.selectHostedCloud).mockImplementation(() => new Promise(resolve => {
+      settle = () => resolve({ deploymentTarget: "ace", assurance: "Isolated", migratable: true, nextStep: "" } as never);
     }));
-    await renderSharedDefault(route);
-    fireEvent.click(screen.getByTestId("cloud-tier-shared-continue"));
+    await renderUnplacedDefault(route);
+    fireEvent.click(screen.getByRole("radio", { name: "Hussh Confidential Sandbox" }));
+    fireEvent.click(screen.getByTestId("cloud-tier-hosted-continue"));
     expect(unwindBackLayer(route)).toBe(true);
     expect(unwindBackLayer(`${route}/index.html`)).toBe(true);
     const otherRoute = route === "/one/setup" ? "/one/setup/cloud" : "/one/setup";
@@ -152,21 +129,20 @@ describe("Hosting choice cards on the cloud step", () => {
   });
 
   it("names Azure only on a build where it can be chosen", async () => {
-    await renderSharedDefault();
+    await renderUnplacedDefault();
     expect(screen.getByRole("radio", { name: "Bring your own cloud" })).toHaveAccessibleDescription(
       "Your agent runs in your own Google Cloud Platform account. You own it and pay for it.",
     );
   });
 
-  it("offers Hussh Pods through the same single button once it reopens", async () => {
-    vi.stubEnv("NEXT_PUBLIC_HOSTED_POD_TIER_MAINTENANCE", "0");
+  it("commits Hussh Confidential Sandbox through the single explicit button under the cards", async () => {
     vi.mocked(ApiService.selectHostedCloud).mockReturnValue(new Promise(() => {}) as never);
-    await renderSharedDefault();
+    await renderUnplacedDefault();
 
-    fireEvent.click(screen.getByRole("radio", { name: "Hussh Pods" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Hussh Confidential Sandbox" }));
     expect(ApiService.selectHostedCloud).not.toHaveBeenCalled();
     const commit = screen.getByTestId("cloud-tier-hosted-continue");
-    expect(commit).toHaveTextContent("Set up Hussh Pods");
+    expect(commit).toHaveTextContent("Start Hussh Confidential Sandbox");
 
     await act(async () => {
       fireEvent.click(commit);

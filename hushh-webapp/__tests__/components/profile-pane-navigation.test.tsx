@@ -4,7 +4,7 @@ import { createEvent, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppProfileEdgeGesture } from "@/components/app-ui/app-profile-edge-gesture";
-import { PROFILE_PANE_OPEN_EVENT } from "@/lib/navigation/profile-pane";
+import { PROFILE_PANE_OPEN_EVENT, PROFILE_PANE_PREVIEW_EVENT } from "@/lib/navigation/profile-pane";
 
 const navigation = vi.hoisted(() => ({ pathname: "/one" }));
 const native = vi.hoisted(() => ({ coherent: false }));
@@ -20,6 +20,32 @@ describe("Profile pane touch navigation", () => {
   beforeEach(() => {
     navigation.pathname = "/one";
     native.coherent = false;
+  });
+
+  it("only settles a preview that actually moved, including across tab switches", () => {
+    const events: string[] = [];
+    const record = (event: Event) => events.push((event as CustomEvent).detail.phase);
+    window.addEventListener(PROFILE_PANE_PREVIEW_EVENT, record);
+    const view = render(<AppProfileEdgeGesture enabled />);
+    const point = (x: number, y = 160) => ({ identifier: 1, clientX: x, clientY: y });
+    try {
+      fireEvent.blur(window);
+      fireEvent(document, new Event("visibilitychange"));
+      fireEvent.touchStart(document, { touches: [point(320)] });
+      fireEvent.touchEnd(document, { changedTouches: [point(320)] });
+      fireEvent.touchStart(document, { touches: [point(320)] });
+      fireEvent.touchMove(document, { touches: [point(311, 161)] });
+      fireEvent.touchEnd(document, { changedTouches: [point(311, 161)] });
+      expect(events).toEqual([]);
+      fireEvent.touchStart(document, { touches: [point(320)] });
+      fireEvent.touchMove(document, { touches: [point(284)] });
+      fireEvent.blur(window);
+      fireEvent(document, new Event("visibilitychange"));
+      expect(events).toEqual(["drag", "cancel"]);
+    } finally {
+      view.unmount();
+      window.removeEventListener(PROFILE_PANE_PREVIEW_EVENT, record);
+    }
   });
 
   it("leaves opening to the native Profile button instead of a competing React edge gesture", () => {

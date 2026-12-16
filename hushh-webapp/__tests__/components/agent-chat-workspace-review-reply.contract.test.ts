@@ -16,6 +16,22 @@ describe("the Location review surface", () => {
     expect(source).toContain("locationChatReviewEnabled && message.locationChatProposal");
     expect(source).not.toMatch(/(?:locationChatReviewEnabled|MAIN_CHAT_LOCATION_ENABLED)\s*&&\s*isMainChatTurn/);
   });
+
+  it("preserves conversational Location composer authority on retry and mirrored live streams", () => {
+    const retryHandler = source.slice(
+      source.indexOf("const handleRetryAssistantResponse ="),
+      source.indexOf("const handleRetryAssistantResponseRef ="),
+    );
+    expect(retryHandler).toContain("directLocationComposer: directLocationRetry");
+    expect(retryHandler).toContain("locationShareSubmission");
+
+    const mirrorCall = source.slice(
+      source.indexOf("attachPodChatLiveStream({"),
+      source.indexOf("onThinkingSummary:", source.indexOf("attachPodChatLiveStream({")),
+    );
+    expect(mirrorCall).toContain("locationChatReview: locationChatReviewEnabled");
+    expect(mirrorCall).toContain("onLocationProposal:");
+  });
 });
 
 describe("chat consent review boundary", () => {
@@ -91,5 +107,16 @@ describe("typed reply to a connector review card", () => {
       handler.indexOf("pendingMcpReviewsRef.current[0]"),
     );
     expect(source).toContain("onDecidingChange={(deciding)");
+  });
+
+  it("mirrors conversational Location text into the active turn session so stream settlement cannot wipe it", () => {
+    const start = source.indexOf("const writeLocationConversationText = useCallback(");
+    const end = source.indexOf("const lastCachedLocationText =", start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const writer = source.slice(start, end);
+    expect(writer).toContain("peekActiveAgentTurnSession<AgentMessage>(applicationOwnerId, vaultSessionEpoch)");
+    expect(writer).toContain("applyActiveAgentTurnMessages<AgentMessage>(");
+    expect(writer).toContain("setMessages(applyLocationText)");
   });
 });

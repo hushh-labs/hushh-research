@@ -19,11 +19,13 @@ describe("Portfolio workspace hierarchy", () => {
       { id: "statement-b", label: "July", fileName: "holdings.csv" },
       { id: "statement-c", label: "August" },
       { id: "statement-d", label: "September", fileName: "holdings.xlsx" },
+      { id: "statement-e", label: "October", fileName: "holdings.txt" },
     ];
     expect(portfolioImportLabel("statement", snapshots, "statement-a")).toBe("PDF");
     expect(portfolioImportLabel("statement", snapshots, "statement-b")).toBe("CSV");
     expect(portfolioImportLabel("statement", snapshots, "statement-c")).toBe("Statement");
-    expect(portfolioImportLabel("statement", snapshots, "statement-d")).toBe("Statement");
+    expect(portfolioImportLabel("statement", snapshots, "statement-d")).toBe("XLSX");
+    expect(portfolioImportLabel("statement", snapshots, "statement-e")).toBe("Statement");
     expect(portfolioImportLabel("statement", snapshots, "missing")).toBe("Statement");
     expect(portfolioImportLabel("plaid", snapshots, "statement-a")).toBe("Plaid");
   });

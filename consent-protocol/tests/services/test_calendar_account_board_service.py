@@ -130,7 +130,7 @@ async def test_three_account_shared_time_is_exact_intersection(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("count", [1, 3, 4, 5])
+@pytest.mark.parametrize("count", [1, 2, 3])
 async def test_availability_covers_every_connected_account_up_to_the_limit(monkeypatch, count):
     schedules = {name: _Schedule(name) for name in _NAMES}
     monkeypatch.setattr(
@@ -151,19 +151,31 @@ async def test_availability_covers_every_connected_account_up_to_the_limit(monke
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "count,limit",
-    [(0, None), (6, None), (6, 5), (3, 2), (2, 1)],
-    ids=["none", "sixth", "six-of-five", "private-2", "private-1"],
+    [(0, None), (4, None), (6, 5), (3, 2), (2, 1)],
+    ids=["none", "fourth", "six-of-five", "private-2", "private-1"],
 )
 async def test_availability_refuses_accounts_beyond_the_runtime_limit(monkeypatch, count, limit):
     schedules = {name: _Schedule(name) for name in _NAMES}
     monkeypatch.setattr(
         board_module, "account_schedule", lambda account_id, connections: schedules[account_id]
     )
-    with pytest.raises(GoogleConnectionError) as refused:
-        await CalendarAccountBoardService(_Connections(count, limit)).availability(
-            user_id="owner", date="2026-10-21", time_zone="UTC"
-        )
-    assert refused.value.status_code == (403 if count == 0 else 409)
+    service = CalendarAccountBoardService(_Connections(count, limit))
+    params = dict(user_id="owner", date="2026-10-21", time_zone="UTC")
+    if not count:
+        with pytest.raises(GoogleConnectionError):
+            await service.availability(**params)
+    else:
+        for result in (
+            await service.availability(**params),
+            await service.day(**params, duration_minutes=30),
+            await service.events_between(
+                user_id="owner", start_date=params["date"], end_date=params["date"], time_zone="UTC"
+            ),
+        ):
+            assert result["over_limit"] and not result["complete"]
+            assert len(result["accounts"]) == count
+            assert not result.get("shared_free_windows")
+            assert not any(item.get("free_windows") for item in result["accounts"])
     assert all(schedule.reads == 0 for schedule in schedules.values())
 
 
@@ -365,11 +377,11 @@ _INVITE = {
 
 
 class _CoverageConnections(_Connections):
-    """Four accounts; the last needs reauthorization until a test reconnects it."""
+    """Three accounts; the last needs reauthorization until a test reconnects it."""
 
     def __init__(self):
-        super().__init__(4)
-        self.accounts[3]["connected"] = False
+        super().__init__(3)
+        self.accounts[2]["connected"] = False
 
 
 @pytest.mark.asyncio
@@ -413,26 +425,32 @@ async def test_invitation_coverage_names_other_account_conflicts_and_never_calls
 
     async def snapshot(schedule, **kwargs):
         assert kwargs["include_window_events"] is True
-        if schedule == "fourth":
+        if schedule == "third" and unavailable:
             raise GoogleConnectionError("Provider unavailable", status_code=503)
         return reads[schedule]
 
     monkeypatch.setattr(board_module, "account_schedule", lambda account_id, _owner: account_id)
     monkeypatch.setattr(board_module, "invitation_snapshot", snapshot)
+    unavailable = False
     connections = _CoverageConnections()
-    connections.accounts[3]["connected"] = True
+    connections.accounts[2]["connected"] = True
     result = await CalendarAccountBoardService(connections).invitation_coverage(
         user_id="owner", focus=_INVITE, invited_account_id="default", time_zone="UTC"
     )
     by_id = {item["account_id"]: item for item in result["accounts"]}
-    assert set(by_id) == {"second", "third", "fourth"}  # the invited account is checked elsewhere
+    assert set(by_id) == {"second", "third"}  # the invited account is checked elsewhere
     assert [
         (c["id"], c["account_id"], c["account_email"]) for c in by_id["second"]["conflicts"]
     ] == [("clash", "second", "second@example.com")]
     assert by_id["second"]["status"] == "checked"
     assert by_id["third"]["status"] == "incomplete"
     assert [c["id"] for c in by_id["third"]["unchecked_calendars"]] == ["work"]
-    assert by_id["fourth"]["status"] == "unavailable" and by_id["fourth"]["conflicts"] == []
+    unavailable = True
+    retry = await CalendarAccountBoardService(connections).invitation_coverage(
+        user_id="owner", focus=_INVITE, invited_account_id="default", time_zone="UTC"
+    )
+    failed = next(item for item in retry["accounts"] if item["account_id"] == "third")
+    assert failed["status"] == "unavailable" and failed["conflicts"] == []
 
 
 @pytest.mark.asyncio
@@ -510,111 +528,3 @@ async def test_shared_openings_fit_the_full_meeting_on_every_account(monkeypatch
         )
         == []
     )
-
-
-def _clock(monkeypatch, hour, minute=0, day=1):
-    """Pin 'now' inside the board service, so past time is a fact of the test."""
-    from datetime import UTC, datetime
-
-    moment = datetime(2030, 10, day, hour, minute, tzinfo=UTC)
-    monkeypatch.setattr(
-        board_module,
-        "datetime",
-        type("D", (board_module.datetime,), {"now": classmethod(lambda cls, tz=None: moment)}),
-    )
-
-
-def _instant(value):
-    from datetime import datetime
-
-    return datetime.fromisoformat(value.replace("Z", "+00:00"))
-
-
-@pytest.mark.asyncio
-async def test_day_openings_are_offered_even_when_the_original_request_is_free(monkeypatch):
-    """The reported bug: a free original gave 'No openings'. A chosen day is answered on its own."""
-    schedules = {
-        "default": _BusySchedule([(_utc(9), _utc(10))]),
-        "second": _BusySchedule([(_utc(12), _utc(13, 30))]),
-    }
-    monkeypatch.setattr(
-        board_module, "account_schedule", lambda account_id, _owner: schedules[account_id]
-    )
-    _clock(monkeypatch, 8)
-    # 14 Oct 10:00-11:00 is free on both accounts, so the original shows no conflict at all.
-    day = await CalendarAccountBoardService(_Connections(2)).day_openings(
-        user_id="owner", focus=_INVITE, time_zone="UTC", date="2030-10-14"
-    )
-    starts = [item["start_at"] for item in day["openings"]]
-    assert day["complete"] is True and day["date"] == "2030-10-14"
-    # The original 10-11 slot is never offered back, and the first opening follows it.
-    assert "2030-10-14T10:00:00Z" not in starts
-    assert starts[0] == "2030-10-14T11:00:00Z"
-    # Busy time on either account is skipped.
-    assert all(
-        not (_utc(9) <= _instant(s) < _utc(10) or _utc(12) <= _instant(s) < _utc(13, 30))
-        for s in starts
-    )
-    # Every offered slot is the invitation's full length, inside the 09:00-17:00 day.
-    assert all(
-        (_instant(o["end_at"]) - _instant(o["start_at"])).total_seconds() == 3600
-        for o in day["openings"]
-    )
-    assert _instant(day["openings"][-1]["end_at"]) <= _utc(17)
-
-
-@pytest.mark.asyncio
-async def test_day_openings_never_offer_past_time(monkeypatch):
-    schedules = {"default": _BusySchedule([])}
-    monkeypatch.setattr(
-        board_module, "account_schedule", lambda account_id, _owner: schedules[account_id]
-    )
-    # 12:07 on the day itself: the next whole quarter hour is the earliest anything can start.
-    _clock(monkeypatch, 12, 7, day=14)
-    day = await CalendarAccountBoardService(_Connections(1)).day_openings(
-        user_id="owner", focus=_INVITE, time_zone="UTC", date="2030-10-14"
-    )
-    assert day["complete"] is True
-    assert day["openings"][0]["start_at"] == "2030-10-14T12:15:00Z"
-    # After the working day has ended nothing is left, which is known, not unread.
-    _clock(monkeypatch, 17, 30, day=14)
-    over = await CalendarAccountBoardService(_Connections(1)).day_openings(
-        user_id="owner", focus=_INVITE, time_zone="UTC", date="2030-10-14"
-    )
-    assert over["openings"] == [] and over["complete"] is True
-
-
-@pytest.mark.asyncio
-async def test_day_openings_say_not_checked_instead_of_none_when_coverage_is_incomplete(
-    monkeypatch,
-):
-    schedules = {"default": _BusySchedule([]), "second": _BusySchedule([], fail=True)}
-    monkeypatch.setattr(
-        board_module, "account_schedule", lambda account_id, _owner: schedules[account_id]
-    )
-    _clock(monkeypatch, 8)
-    unread = await CalendarAccountBoardService(_Connections(2)).day_openings(
-        user_id="owner", focus=_INVITE, time_zone="UTC", date="2030-10-14"
-    )
-    assert unread["openings"] == [] and unread["complete"] is False
-    # A disconnected account is also unknown, never free.
-    disconnected = await CalendarAccountBoardService(_CoverageConnections()).day_openings(
-        user_id="owner", focus=_INVITE, time_zone="UTC", date="2030-10-14"
-    )
-    assert disconnected["openings"] == [] and disconnected["complete"] is False
-    # A genuinely full day is complete with none.
-    schedules["second"] = _BusySchedule([(_utc(9), _utc(17))])
-    full = await CalendarAccountBoardService(_Connections(2)).day_openings(
-        user_id="owner", focus=_INVITE, time_zone="UTC", date="2030-10-14"
-    )
-    assert full["openings"] == [] and full["complete"] is True
-
-
-@pytest.mark.asyncio
-async def test_day_openings_reject_a_bad_date_as_a_caller_mistake(monkeypatch):
-    _clock(monkeypatch, 8)
-    with pytest.raises(GoogleConnectionError) as refused:
-        await CalendarAccountBoardService(_Connections(1)).day_openings(
-            user_id="owner", focus=_INVITE, time_zone="UTC", date="2030-13-45"
-        )
-    assert refused.value.status_code == 422

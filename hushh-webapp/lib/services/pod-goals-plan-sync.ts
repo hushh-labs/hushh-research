@@ -9,10 +9,14 @@
  * remains strictly fenced by `session_only_lockdown` and `background_prep_enabled`.
  */
 
+import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
+import { snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { readGoals, type Goal } from "@/lib/goals/goal-model";
 import { ApiService } from "@/lib/services/api-service";
 import { ownerContentIsPrivate } from "@/lib/services/private-agent-specialist-chat";
 import { readTodoListState, type TodoItem } from "@/lib/services/todo-list-pkm-service";
+import { normalizeTodoDate } from "@/lib/todos/todo-list-model";
 
 const MAX_PROJECTED_GOALS = 32;
 const MAX_PROJECTED_TASKS = 64;
@@ -45,7 +49,32 @@ export interface PodGoalsPlanWirePayload {
   source_updated_at: string;
 }
 
-const lastSyncedFingerprintByUser = new Map<string, string>();
+type Save = {
+  payload: PodGoalsPlanWirePayload;
+  finish: (saved: boolean) => void;
+};
+
+type SaveQueue = {
+  ownerId: string;
+  conflicted: boolean;
+  current: () => boolean;
+  active: boolean;
+  pending?: Save;
+  acknowledged?: string;
+  itemRevisions?: Map<string, number>;
+  revision?: string;
+};
+
+// Only one signed-in owner can dispatch in this browser context.
+let queue: SaveQueue | undefined;
+
+function ownerSession(userId: string) {
+  const principal = snapshotValidatedAuthSessionPrincipal();
+  if (!principal || principal.ownerId !== userId) return null;
+  const epoch = snapshotVaultSessionEpoch();
+  const current = () => isFirebaseSessionOwnerCurrent(principal) && isVaultSessionEpochCurrent(epoch);
+  return current() ? current : null;
+}
 
 function mapGoalStatus(status: Goal["status"]): ProjectedGoalWire["status"] | null {
   if (status === "active") return "active";
@@ -94,12 +123,16 @@ function mapTask(task: TodoItem): ProjectedTaskWire | null {
 export function buildPodGoalsPlanPayload(
   domainData: Record<string, unknown> | null | undefined,
 ): PodGoalsPlanWirePayload | null {
+  return projectPlan(domainData)?.payload ?? null;
+}
+
+function projectPlan(domainData: Record<string, unknown> | null | undefined) {
   if (!domainData || typeof domainData !== "object") return null;
   let goals: Goal[] = [];
   try {
     goals = readGoals(domainData);
   } catch {
-    goals = [];
+    return null;
   }
   const todoState = readTodoListState(domainData);
   const projectedGoals = goals
@@ -124,45 +157,155 @@ export function buildPodGoalsPlanPayload(
     .sort()
     .at(-1) ?? "";
 
+  // Keep the latest local revision even for deletions and items outside the wire limits.
+  // A delayed domain load or connector retry can arrive after a newer owner edit.
+  const itemRevisions = new Map<string, number>();
+  for (const goal of goals) itemRevisions.set("goal:" + goal.id, goal.revision);
+  for (const task of todoState.tasks) itemRevisions.set("task:" + task.id, task.revision ?? 0);
   return {
-    goals: projectedGoals,
-    tasks: projectedTasks,
-    source_updated_at: latestTimestamp,
+    itemRevisions,
+    payload: {
+      goals: projectedGoals,
+      tasks: projectedTasks,
+      source_updated_at: latestTimestamp,
+    },
   };
+}
+
+async function readVersion(state: SaveQueue) {
+  if (!state.current()) return null;
+  const response = await ApiService.ownerPodRequest("goals-plan", {
+    method: "GET", cache: "no-store", signal: AbortSignal.timeout(POD_GOALS_SYNC_TIMEOUT_MS),
+  }, false, undefined, undefined, state.current);
+  if (!response.ok) return null;
+  const body = await response.json();
+  if (!state.current() || !Array.isArray(body?.goals) || !Array.isArray(body.tasks)) return null;
+  if (body.planRevision !== undefined &&
+      (typeof body.planRevision !== "string" || !body.planRevision)) return null;
+  if (state.revision !== undefined && !body.planRevision) return null;
+  return {
+    revision: body.planRevision as string | undefined,
+    fingerprint: JSON.stringify({ goals: body.goals, tasks: body.tasks }),
+  };
+}
+
+function markConflict(state: SaveQueue) {
+  // Retain the last trusted base. Only a matching readback can establish a new one.
+  state.conflicted = true;
+  state.acknowledged = undefined;
+  state.pending?.finish(false);
+  state.pending = undefined;
+}
+
+async function saveLatest(state: SaveQueue, payload: PodGoalsPlanWirePayload): Promise<boolean> {
+  if (!state.current()) return false;
+  const fingerprint = JSON.stringify({ goals: payload.goals, tasks: payload.tasks });
+  if (!(await ownerContentIsPrivate()) || !state.current()) return false;
+
+  // A local receipt cannot prove the plan still exists on the current pod.
+  if (state.conflicted || state.acknowledged === fingerprint) {
+    const observed = await readVersion(state);
+    if (!observed || !state.current()) return false;
+    if (observed.fingerprint !== fingerprint) {
+      markConflict(state);
+      return false;
+    }
+    state.conflicted = false;
+    state.revision = observed.revision;
+    state.acknowledged = fingerprint;
+    return true;
+  }
+
+  // Read the base once per session. Older pods omit planRevision and accept only v1 fields.
+  if (state.revision === undefined) {
+    const base = await readVersion(state);
+    if (!base || !state.current()) return false;
+    state.revision = base.revision;
+  }
+  state.acknowledged = undefined;
+  try {
+    const response = await ApiService.ownerPodRequest("goals-plan", {
+      method: "PUT",
+      signal: AbortSignal.timeout(POD_GOALS_SYNC_TIMEOUT_MS),
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...payload, expected_plan_revision: state.revision }),
+    }, false, undefined, undefined, state.current);
+    if (!state.current()) return false;
+    if (response.ok) {
+      const receipt = await response.json();
+      if (!state.current() || typeof receipt?.updated !== "boolean") return false;
+      if (state.revision !== undefined && !receipt.planRevision) return false;
+      if (typeof receipt.planRevision === "string") state.revision = receipt.planRevision;
+      state.acknowledged = fingerprint;
+      return true;
+    }
+    if (response.status === 409) {
+      markConflict(state);
+      return false;
+    }
+    if (response.status < 500) return false;
+  } catch {
+    // A timeout can follow a successful commit. Verify before acknowledging it.
+  }
+  const observed = await readVersion(state);
+  if (!observed || !state.current()) return false;
+  if (observed.fingerprint !== fingerprint) {
+    if (observed.revision !== state.revision) markConflict(state);
+    return false;
+  }
+  state.revision = observed.revision;
+  state.acknowledged = fingerprint;
+  return true;
+}
+
+async function drain(state: SaveQueue, first: Save) {
+  state.active = true;
+  let job: Save | undefined = first;
+  while (job) {
+    const saved = await saveLatest(state, job.payload).catch(() => false);
+    job.finish(saved && state.current());
+    job = state.pending;
+    state.pending = undefined;
+  }
+  state.active = false;
 }
 
 export async function syncGoalsPlanToPodCustody(input: {
   userId: string;
   domainData: Record<string, unknown> | null | undefined;
 }): Promise<boolean> {
-  const cleanUser = (input.userId || "").trim();
-  if (!cleanUser || typeof ApiService.ownerPodRequest !== "function") {
-    return false;
+  const ownerId = (input.userId || "").trim();
+  const current = ownerSession(ownerId);
+  if (!current || typeof ApiService.ownerPodRequest !== "function") return false;
+  const projected = projectPlan(input.domainData);
+  if (!projected) return false;
+  const { payload, itemRevisions } = projected;
+  if (!queue?.current()) {
+    // Credential renewal must not turn a conflicted edit into an unconditional retry.
+    // Never carry pending payloads or acknowledgements across epochs.
+    const previous = queue?.ownerId === ownerId ? queue : undefined;
+    const next: SaveQueue = {
+      ownerId,
+      active: false,
+      current: () => queue === next && current(),
+      conflicted: previous?.conflicted ?? false,
+      revision: previous?.revision,
+    };
+    queue = next;
   }
-  const payload = buildPodGoalsPlanPayload(input.domainData);
-  if (!payload) return false;
-
-  const fingerprint = JSON.stringify({ goals: payload.goals, tasks: payload.tasks });
-  if (lastSyncedFingerprintByUser.get(cleanUser) === fingerprint) {
-    return true;
+  const state = queue;
+  for (const [id, revision] of itemRevisions) {
+    if ((state.itemRevisions?.get(id) ?? 0) > revision) return false;
   }
-
-  const isPrivatePod = await ownerContentIsPrivate().catch(() => false);
-  if (!isPrivatePod) return false;
-
-  const response = await ApiService.ownerPodRequest(
-    "goals-plan",
-    {
-      method: "PUT",
-      signal: AbortSignal.timeout(POD_GOALS_SYNC_TIMEOUT_MS),
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    },
-    false,
-  );
-  if (!response.ok) return false;
-  lastSyncedFingerprintByUser.set(cleanUser, fingerprint);
-  return true;
+  state.itemRevisions = itemRevisions;
+  return new Promise<boolean>((finish) => {
+    if (!state.active) {
+      void drain(state, { payload, finish });
+      return;
+    }
+    state.pending?.finish(false);
+    state.pending = { payload, finish };
+  });
 }
 
 export function syncGoalsPlanToPodCustodyBestEffort(input: {
@@ -172,6 +315,164 @@ export function syncGoalsPlanToPodCustodyBestEffort(input: {
   void syncGoalsPlanToPodCustody(input).catch(() => undefined);
 }
 
+export interface PodGoalsPlanReadbackResult {
+  isPrivatePod: boolean;
+  available: boolean;
+  sessionOnlyLockdown: boolean;
+  goals: Goal[];
+  tasks: TodoItem[];
+}
+
+function unprojectGoal(raw: unknown, fallbackTimestamp: string): Goal | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const item = raw as Record<string, unknown>;
+  const id = typeof item.id === "string" ? item.id.trim() : "";
+  const title = typeof item.title === "string" ? item.title.trim().slice(0, 240) : "";
+  if (!id || !title) return null;
+  const rawStatus = typeof item.status === "string" ? item.status : "active";
+  const status: Goal["status"] =
+    rawStatus === "completed"
+      ? "completed"
+      : rawStatus === "paused" || rawStatus === "cancelled"
+        ? "archived"
+        : "active";
+  const updatedAt =
+    typeof item.updated_at === "string" && item.updated_at.trim()
+      ? item.updated_at.trim().slice(0, 64)
+      : fallbackTimestamp;
+  const targetDate =
+    typeof item.target_date === "string" && item.target_date.trim()
+      ? normalizeTodoDate(item.target_date.trim().slice(0, 10))
+      : null;
+  const taskIds = Array.isArray(item.task_ids)
+    ? item.task_ids
+        .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+        .slice(0, MAX_TASK_LINKS_PER_GOAL)
+    : [];
+  return {
+    id,
+    title,
+    outcome: typeof item.outcome === "string" ? item.outcome.trim().slice(0, 1000) : "",
+    category: null,
+    targetDate,
+    status,
+    taskIds,
+    revision: Math.max(1, Math.trunc(Number(item.revision) || 1)),
+    createdAt: updatedAt,
+    updatedAt,
+    completedAt: status === "completed" ? updatedAt : null,
+    deletedAt: null,
+  };
+}
+
+function unprojectTask(raw: unknown, fallbackTimestamp: string): TodoItem | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const item = raw as Record<string, unknown>;
+  const id = typeof item.id === "string" ? item.id.trim() : "";
+  const title = typeof item.title === "string" ? item.title.trim().slice(0, 240) : "";
+  if (!id || !title) return null;
+  const status: TodoItem["status"] = item.status === "done" ? "done" : "pending";
+  const dueRaw = typeof item.due_at === "string" ? item.due_at.trim() : "";
+  const date = dueRaw ? normalizeTodoDate(dueRaw.slice(0, 10)) : null;
+  const timeMatch = dueRaw ? dueRaw.match(/T(\d{2}:\d{2})/) : null;
+  const time = date && timeMatch ? timeMatch[1] ?? null : null;
+  const updatedAt =
+    typeof item.updated_at === "string" && item.updated_at.trim()
+      ? item.updated_at.trim().slice(0, 64)
+      : fallbackTimestamp;
+  return {
+    id,
+    title,
+    type: "manual",
+    date,
+    time,
+    status,
+    sourceAgent: null,
+    sourceId: null,
+    link: null,
+    notes: null,
+    createdAt: updatedAt,
+    updatedAt,
+    completedAt: status === "done" ? updatedAt : null,
+    deletedAt: null,
+    revision: Math.max(1, Math.trunc(Number(item.revision) || 1)),
+  };
+}
+
+export async function readGoalsPlanFromPodCustody(input: {
+  userId: string;
+  signal?: AbortSignal;
+}): Promise<PodGoalsPlanReadbackResult> {
+  const empty: PodGoalsPlanReadbackResult = {
+    isPrivatePod: false,
+    available: false,
+    sessionOnlyLockdown: false,
+    goals: [],
+    tasks: [],
+  };
+  const cleanUser = (input.userId || "").trim();
+  if (!cleanUser || typeof ApiService.ownerPodRequest !== "function") {
+    return empty;
+  }
+  const isPrivatePod = await ownerContentIsPrivate().catch(() => false);
+  if (!isPrivatePod || input.signal?.aborted) {
+    return empty;
+  }
+  const response = await ApiService.ownerPodRequest(
+    "goals-plan",
+    {
+      method: "GET",
+      cache: "no-store",
+      signal: input.signal ?? AbortSignal.timeout(POD_GOALS_SYNC_TIMEOUT_MS),
+    },
+    false,
+  );
+  if (!response.ok) {
+    return { ...empty, isPrivatePod: true };
+  }
+  const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object") {
+    return { ...empty, isPrivatePod: true };
+  }
+  const sessionOnlyLockdown = body.sessionOnlyLockdown === true;
+  const recordedAtMs =
+    typeof body.recordedAtMs === "number" && Number.isFinite(body.recordedAtMs)
+      ? body.recordedAtMs
+      : null;
+  if (sessionOnlyLockdown || recordedAtMs === null) {
+    return {
+      isPrivatePod: true,
+      available: false,
+      sessionOnlyLockdown,
+      goals: [],
+      tasks: [],
+    };
+  }
+  const fallbackTimestamp =
+    typeof body.sourceUpdatedAt === "string" && body.sourceUpdatedAt.trim()
+      ? body.sourceUpdatedAt.trim().slice(0, 64)
+      : new Date(recordedAtMs).toISOString();
+  const goals = Array.isArray(body.goals)
+    ? body.goals
+        .map((entry) => unprojectGoal(entry, fallbackTimestamp))
+        .filter((entry): entry is Goal => entry !== null)
+        .slice(0, MAX_PROJECTED_GOALS)
+    : [];
+  const tasks = Array.isArray(body.tasks)
+    ? body.tasks
+        .map((entry) => unprojectTask(entry, fallbackTimestamp))
+        .filter((entry): entry is TodoItem => entry !== null)
+        .slice(0, MAX_PROJECTED_TASKS)
+    : [];
+  return {
+    isPrivatePod: true,
+    available: true,
+    sessionOnlyLockdown: false,
+    goals,
+    tasks,
+  };
+}
+
 export function resetPodGoalsPlanSyncCacheForTests(): void {
-  lastSyncedFingerprintByUser.clear();
+  queue = undefined;
 }

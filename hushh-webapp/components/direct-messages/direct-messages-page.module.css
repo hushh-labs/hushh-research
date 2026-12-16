@@ -253,6 +253,27 @@
   color: var(--muted-foreground);
 }
 
+.conversationPreview {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.conversationPreview > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.inboxDeliveryState {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.inboxDeliveryState[aria-label="Read"] {
+  color: var(--chat-accent);
+}
+
 .conversationMeta {
   display: grid;
   align-self: stretch;
@@ -452,6 +473,39 @@
   background: color-mix(in oklab, var(--foreground) 8%, transparent);
   color: var(--foreground);
   outline: none;
+}
+
+.threadSearchResults {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 0.5rem;
+  padding-inline: 1rem;
+  border-bottom: 1px solid var(--one-chat-divider);
+}
+
+.threadSearchNavigation {
+  display: flex;
+  margin-left: auto;
+}
+
+.threadSearchNavigation button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.messageSearchHighlight {
+  border-radius: 2px;
+  background: color-mix(in oklab, var(--app-accent) 20%, transparent);
+  color: inherit;
+}
+
+.messageList [data-search-current="true"] .messageSearchHighlight {
+  background: color-mix(in oklab, var(--app-accent) 38%, transparent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 
 .messageList {
@@ -1689,7 +1743,8 @@ article[data-message-role="peer"] .messageCluster {
   color: var(--chat-accent);
   background: var(--chat-row-active);
 }
-.inboxSearch { padding: 4px 16px 10px; }
+.inboxSearch { padding: 4px var(--messages-pane-inset) 10px; }
+.inboxLaneSwitcher { min-width: 0; padding: 0 var(--messages-pane-inset) 12px; }
 .inboxSearchField {
   min-height: 42px;
   border-radius: 14px;
@@ -2172,6 +2227,8 @@ article[data-message-role="peer"] .messageActionError { grid-row: 3; }
   background: var(--chat-surface); color: var(--chat-text);
   font-size: var(--messages-reaction-size); line-height: 18px;
 }
-.reactionChip { place-items: center; }
+/* Attach the badge to its bubble edge; keep the remaining 44px target below it. */
+.reactionChip { place-items: start; }
+article[data-message-role="user"] .reactionChip { justify-items: end; }
 .reactionChip[data-reacted-by-viewer="true"] .reactionBadge { border-color: var(--chat-accent); background: var(--chat-blue-tint); }
 .messageDeliveryState svg { width: var(--messages-receipt-icon-size); height: var(--messages-receipt-icon-size); }

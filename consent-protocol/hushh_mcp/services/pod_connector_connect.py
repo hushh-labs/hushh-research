@@ -237,7 +237,7 @@ async def _connect_google_code(
     if opened.mail_account is not None:
         from hushh_mcp.services.pod_mail_accounts import find_account
 
-        previous = find_account(held, opened.mail_account.get("accountId", ""))
+        previous = find_account(held, opened.mail_account.get("accountId", ""), opened.connector_id)
     secret = _owner_client_secret(opened, held)
     if opened.client_profile != "owner_client":
         try:
@@ -273,7 +273,7 @@ async def _connect_google_code(
         # bounded provider outcome to the route's cleanup receipt.
         exc.__dict__["provider_revoked"] = revoked
         raise
-    google_token_source().forget(opened.connector_id)
+    google_token_source().forget(opened.connector_id, account_id=recorded.account_id)
     await _retire_replaced(log, hushh_id=hushh_id, previous=previous, kept=refresh_token, post=post)
     return recorded
 

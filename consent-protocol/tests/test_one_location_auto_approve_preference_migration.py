@@ -17,6 +17,8 @@ REQUIRED_COLUMNS = {
     "circle_ids",
     "enabled_at",
     "rule_version",
+    # Added by migration 466 (auto-approve expiry window).
+    "expires_at",
     "created_at",
     "updated_at",
 }

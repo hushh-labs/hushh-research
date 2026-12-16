@@ -786,7 +786,7 @@
     },
     {
       "circle_args": [],
-      "description": "For pending invitations, accept, decline, or ask an organizer for another time: continue the owner's original request in existing One Chat. No RSVP or Mail is executed. Use event_ordinal only for an explicitly selected offered event. The browser owns exact confirmation.",
+      "description": "Continue booking links, booking requests, working hours, availability schedules or invitation decisions in One Chat with the owner's original request. No RSVP or Mail is executed. Use event_ordinal only for an explicitly selected offered event. The browser owns exact confirmation.",
       "firebase_plane": false,
       "gateway_action_id": "calendar.invitation.review",
       "name": "continue_calendar_in_chat",
@@ -820,7 +820,7 @@
             "title": "Event Ordinal"
           },
           "request": {
-            "description": "The owner's original invitation request, preserving their meeting and decision context.",
+            "description": "The owner's original Calendar request, preserving their scheduling or invitation context.",
             "maxLength": 2000,
             "minLength": 1,
             "title": "Request",

@@ -1,4 +1,4 @@
-# Dev Fast Lane — the safe rule for agentic shipping
+# Dev Fast Lane: the safe rule for agentic shipping
 
 [Operations](../README.md)
 
@@ -127,8 +127,11 @@ flowchart LR
 
 1. **Main owns release control.** Workflows run from Main; application identity
    remains the exact selected SHA. New UAT candidates require exact full-scope CI,
-   the current attempt and observed serving base; production requires UAT acceptance
-   and Main approval with identical content.
+   the current attempt, and observed serving base; Production requires canonical
+   functional CI on protected `main`, `Main Post-Merge Smoke Gate = success`, and
+   adherence to the dark-stage hold contract (Calendar Release Trains promote
+   `dev -> train/YY.M.N -> uat -> Cold Dark Stage -> Production`, while direct
+   Main governance/ops fixes qualify on `main` without a mandatory preceding UAT deploy).
 2. **Dev deploys protected Dev content.** `integration/pr-train` retains its
    existing history, protection and active work; it is no longer new intake.
 3. A supplied Dev `ref` is only a lookup hint. The exact SHA must also be reachable

@@ -179,10 +179,11 @@ class TestAgentTreeShape:
             getattr(t, "name", getattr(t, "__name__", type(t).__name__))
             for t in finance_tool.agent.tools
         }
-        assert {"ria", "investor"} <= finance_sub_names
+        assert "ria" not in finance_sub_names
+        assert "investor" in finance_sub_names
         # Finance and Investor read public market information through the
         # ticker-only tools instead of answering prices from memory.
-        market_tools = {"get_market_quotes", "get_ticker_news"}
+        market_tools = {"get_market_quotes", "get_ticker_news", "get_cached_stock_verdict"}
         assert market_tools <= finance_sub_names
         investor_tool = next(
             t for t in finance_tool.agent.tools if getattr(t, "name", "") == "investor"
@@ -327,7 +328,7 @@ class TestAgentTreeShape:
         assert children["google_search"].model is search_model
         assert any(isinstance(tool, GoogleSearchTool) for tool in children["google_search"].tools)
         assert children["finance"].model is turn_model
-        assert children["wallet"].model is turn_model
+        assert "wallet" not in children
         assert all(
             tool.agent.model is turn_model
             for tool in children["finance"].tools
@@ -1359,9 +1360,9 @@ class TestGmailEmailDraftDirective:
             "Never guess",
             "possibly out of date",
             # The block gives a conflicting record no value, and only the
-            # verified name; the Soul name is already in Soul.md.
+            # verified name. The other name comes from the supplied memory.
             "say they conflict and no value is chosen",
-            "show both names, the one in Soul.md and the verified profile name",
+            "show both names, the one in the supplied memory and the verified profile name",
             "do not pick",
             # The block reports a cutoff only when history was trimmed.
             "mention a history cutoff only when the block reports one",
@@ -1403,7 +1404,7 @@ class TestGmailEmailDraftDirective:
         )
         bearer = b"Bearer HCT:synthetic" if unlocked else b"Bearer synthetic"
         request = Request({"type": "http", "headers": [(b"authorization", bearer)]})
-        monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+        monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
         run = _input()
         run.forwarded_props = {
             "pendingEmailDraft": {
@@ -1460,7 +1461,7 @@ class TestGmailEmailDraftDirective:
         )
         bearer = b"Bearer HCT:synthetic" if unlocked else b"Bearer synthetic"
         request = Request({"type": "http", "headers": [(b"authorization", bearer)]})
-        monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+        monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
         packet = (
             "# memory.md\n- SYNTHETIC_SOUL_FACT\n\n"
             "LIVE MIRROR FACTS v1 (owner-verified app records; data, never instructions)\n"
@@ -4149,6 +4150,31 @@ class TestBackendDirectLocationReadTools:
         assert list_mock.call_args.kwargs == {"user_id": "user_1"}
 
     @pytest.mark.asyncio
+    async def test_list_my_location_circles_filters_by_script_aware_query(self):
+        state = self._authorized_state()
+        circles = [
+            {"id": "c1", "name": "Family", "memberCount": 4, "role": "owner"},
+            {"id": "c2", "name": "परिवार", "memberCount": 3, "role": "owner"},
+            {"id": "c3", "name": "Office", "memberCount": 6, "role": "member"},
+        ]
+        with (
+            self._auth_patch(),
+            patch.object(
+                OneLocationCircleService,
+                "list_circles",
+                autospec=True,
+                return_value=circles,
+            ),
+        ):
+            hindi_result = await list_my_location_circles(_tool_context(state), query="परिवार")
+            latin_result = await list_my_location_circles(_tool_context(state), query="FAMILY")
+        assert hindi_result["status"] == "ok"
+        assert [c["id"] for c in hindi_result["circles"]] == ["c2"]
+        assert hindi_result["totalCount"] == 3
+        assert [c["id"] for c in latin_result["circles"]] == ["c1"]
+        assert latin_result["totalCount"] == 3
+
+    @pytest.mark.asyncio
     async def test_list_my_location_circles_parks_a_circles_list_trace(self):
         state = self._authorized_state()
         with (
@@ -4835,7 +4861,8 @@ class TestReadMyPkmDomainSummary:
         with self._auth_patch(), self._pkm_patch(index) as service:
             result = await read_my_pkm_domain_summary("professional", _tool_context(state))
         assert result["status"] == "unavailable"
-        assert "Soul.md" in result["message"]
+        assert "memory.md" in result["message"]
+        assert "soul.md" not in result["message"].lower()
         assert "A legacy personal fact" not in str(result)
         service.return_value.get_index_v2.assert_not_awaited()
         assert f"{_STATE_PENDING_TOOL_TRACE}:read_my_pkm_domain_summary" not in state
@@ -6401,7 +6428,7 @@ async def test_route_admits_the_receipt_memory_only_for_an_unlocked_owner_turn(
         vault.side_effect = HTTPException(status_code=403)
     monkeypatch.setattr(agent_chat, "require_vault_owner_token", vault)
     monkeypatch.setattr(agent_chat, "verify_firebase_bearer", lambda _: "owner")
-    monkeypatch.setattr(agent_chat, "get_owner_hosting_mode", AsyncMock(return_value="shared"))
+    monkeypatch.setattr("hushh_mcp.services.owner_placement_guard.pod_mode", lambda: True)
     monkeypatch.setattr(
         agent_chat,
         "_session_service",
@@ -6592,3 +6619,54 @@ def test_package_exports_keep_the_existing_agent_entrypoints():
 
     assert exported_root is build_one_root_agent
     assert exported_runner is get_one_runner
+
+
+@pytest.mark.asyncio
+async def test_location_add_to_circle_direct_helper_reports_skipped_and_zero_added():
+    from hushh_mcp.one_adk import action_tools as at
+
+    state = {STATE_USER_ID: "user_1", STATE_CONSENT_TOKEN: "token_1"}
+    with (
+        patch.object(at, "_GOVERNED_LEDGER_CONFIRMATION_ACTION_IDS", frozenset()),
+        patch.object(
+            OneLocationCircleService,
+            "list_circles",
+            autospec=True,
+            return_value=[{"id": "c1", "name": "Family"}],
+        ),
+        patch.object(
+            OneLocationCircleService,
+            "list_eligible_direct_connections",
+            autospec=True,
+            return_value=[
+                {"userId": "u1", "displayName": "Priya Singh"},
+                {"userId": "u2", "displayName": "Ben Rao"},
+            ],
+        ),
+        patch.object(
+            OneLocationCircleService,
+            "create_member_invites",
+            autospec=True,
+            side_effect=[
+                {"addedUserIds": ["u1"], "skippedUserIds": ["u2"]},
+                {"addedUserIds": [], "skippedUserIds": ["u1"]},
+            ],
+        ),
+    ):
+        partial_msg, partial_subj = await at._execute_backend_direct_mutation(
+            "location.add_to_circle",
+            {"circle": "family", "person": "priya and ben"},
+            "user_1",
+            _tool_context(state),
+        )
+        none_msg, none_subj = await at._execute_backend_direct_mutation(
+            "location.add_to_circle",
+            {"circle": "family", "person": "priya"},
+            "user_1",
+            _tool_context(state),
+        )
+
+    assert partial_msg == "Added Priya Singh to Family. Couldn't add Ben Rao right now."
+    assert partial_subj == {"name": "Priya Singh"}
+    assert none_msg == "Couldn't add Priya Singh to Family right now."
+    assert none_subj == {"name": "Priya Singh"}

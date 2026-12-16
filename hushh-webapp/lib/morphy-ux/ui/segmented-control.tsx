@@ -179,36 +179,32 @@ export function SegmentedControl({
     }
   };
 
+  const usesSlidingThumb =
+    !isExpanding && mobileColumns !== 2 && options.length > 0;
+
   return (
     <div
       role="radiogroup"
       aria-label={ariaLabel}
       aria-disabled={disabled || undefined}
-      style={isSliding ? { minWidth: options.length * 44 + 6 } : undefined}
       className={cn(
-        "relative inline-flex items-center rounded-full",
-        isSliding
-          ? "h-11 px-[3px]"
-          : "bg-black/[0.04] dark:bg-white/[0.06] backdrop-blur-md border border-black/[0.06] dark:border-white/[0.08] shadow-[inset_0_1px_2px_rgba(0,0,0,0.02)]",
-        !isSliding && config.container,
+        "relative inline-flex items-center rounded-full p-[3px] bg-[color:var(--app-segmented-track-surface,rgba(120,120,128,0.12))] dark:bg-[color:var(--app-segmented-track-surface,rgba(255,255,255,0.09))]",
+        isSliding ? "h-10" : config.container,
         mobileColumns === 2 && !isSliding && "grid h-auto grid-cols-2 sm:inline-flex",
         disabled && "opacity-50",
         className
       )}
     >
-      {isSliding ? (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 inset-y-1 rounded-full bg-black/[0.05] ring-1 ring-inset ring-black/[0.06] dark:bg-white/[0.08] dark:ring-white/[0.09]"
-        />
-      ) : null}
-      {isSliding && activeIndex >= 0 ? (
+      {usesSlidingThumb && activeIndex >= 0 ? (
         <span
           aria-hidden="true"
           data-slot="segmented-selection"
-          className="pointer-events-none absolute inset-y-[6px] left-[2px] rounded-full bg-white shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)] will-change-transform transition-transform duration-[200ms] ease-(--motion-curve-enter) motion-reduce:transition-none dark:bg-white/[0.17] dark:shadow-[0_1px_2.5px_rgba(0,0,0,0.38),inset_0_0.5px_0_rgba(255,255,255,0.12)]"
+          className={cn(
+            "pointer-events-none absolute rounded-full bg-white shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)] will-change-transform transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:bg-white/[0.17] dark:shadow-[0_1px_2.5px_rgba(0,0,0,0.38),inset_0_0.5px_0_rgba(255,255,255,0.12)]",
+            size === "lg" && !isSliding ? "inset-y-1 left-1" : "inset-y-[3px] left-[3px]",
+          )}
           style={{
-            width: `calc((100% - 4px) / ${options.length})`,
+            width: `calc((100% - ${size === "lg" && !isSliding ? "8px" : "6px"}) / ${options.length})`,
             transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
           }}
         />
@@ -249,26 +245,23 @@ export function SegmentedControl({
             }}
             className={cn(
               // Base styles
-              "group/segment relative flex items-center justify-center rounded-full select-none",
-              isSliding ? "gap-1" : "gap-1.5",
-              // Critically damped color/shadow transitions; Dual-Envelope keeps
-              // the 44pt hit area on `sliding` while painting the balanced 36pt
-              // optical track (`inset-y-1`) and 32pt inner capsule (`inset-y-[6px]`).
-              "transition-[color,background-color,box-shadow] duration-[160ms] ease-(--motion-curve-enter)",
-              isSliding ? "z-10 h-full min-w-0 overflow-visible px-0.5 focus-visible:outline-none" : config.segment,
-              !isSliding && "overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1",
+              "group/segment relative z-10 flex items-center justify-center rounded-full select-none",
+              isSliding ? "gap-1.5" : "gap-1.5",
+              "transition-colors duration-[160ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-focus-ring)]",
+              isSliding ? "h-full min-w-0 px-1.5" : cn("overflow-hidden", config.segment),
               "font-normal tracking-tight",
               mobileColumns === 2 && !isSliding && "min-h-11",
 
               // Active state
-              isActive && (isSliding ? "text-slate-950 font-semibold dark:text-white" : [
+              isActive && (usesSlidingThumb ? "text-[color:var(--app-accent-deep,var(--foreground))] font-semibold dark:text-[color:var(--app-accent-bright,#ffffff)]" : [
                 "bg-white text-neutral-900 font-semibold shadow-[0_1px_2.5px_rgba(0,0,0,0.08),0_0_0_0.5px_rgba(0,0,0,0.04)]",
                 "dark:bg-white/[0.16] dark:text-white dark:shadow-[0_1px_2.5px_rgba(0,0,0,0.34),inset_0_0.5px_0_rgba(255,255,255,0.1)]",
               ]),
 
               // Inactive state
               !isActive && [
-                isSliding ? "text-slate-500 dark:text-zinc-400" : "text-muted-foreground/75",
+                isSliding ? "text-slate-600 dark:text-zinc-400" : "text-muted-foreground/75",
                 "hover:text-foreground",
               ],
 
@@ -276,21 +269,10 @@ export function SegmentedControl({
               isExpanding && isActive && config.expandedWidth,
               isExpanding && !isActive && config.collapsedWidth,
 
-              // Equal width for compact variant
+              // Equal width for sliding and compact variants
               !isExpanding && "flex-1",
             )}
           >
-            {isSliding ? (
-              <span
-                aria-hidden="true"
-                className={cn(
-                  "pointer-events-none absolute inset-x-[1px] inset-y-[7px] rounded-full transition-colors duration-150",
-                  !isActive &&
-                    "[@media(hover:hover)_and_(pointer:fine)]:group-hover/segment:bg-foreground/[0.045]",
-                  "group-focus-visible/segment:ring-2 group-focus-visible/segment:ring-[color:var(--app-focus-ring)]",
-                )}
-              />
-            ) : null}
             {/* Icon */}
             {Icon && (
               <Icon
@@ -324,13 +306,15 @@ export function SegmentedControl({
               </span>
             )}
 
-            {/* Contained Silk Ripple — strictly clipped to the painted capsule */}
-            <MaterialRipple
-              variant="none"
-              effect="glass"
-              disableHover
-              className={isSliding ? "inset-x-[1px] inset-y-[7px] rounded-full" : undefined}
-            />
+            {/* Contained Silk Ripple — omitted on sliding-thumb controls so a
+                competing glass pulse never flashes over the sliding pill thumb */}
+            {!isSliding ? (
+              <MaterialRipple
+                variant="none"
+                effect="glass"
+                disableHover
+              />
+            ) : null}
           </button>
         );
       })}

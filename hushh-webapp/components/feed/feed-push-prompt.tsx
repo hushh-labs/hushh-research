@@ -5,6 +5,8 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 import { useConsentNotificationState } from "@/components/consent/notification-provider";
 import { Bell, BellOff, Loader2, X } from "@/components/icons";
+import { PROFILE_ICONS } from "@/components/icons/profile-icons";
+import { SettingsRow } from "@/components/profile/settings-ui";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -18,6 +20,8 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/lib/morphy-ux/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
+import { normalizeBreadcrumbPathname } from "@/lib/navigation/back-navigation-graph";
+import { resolveTopShellBreadcrumb } from "@/lib/navigation/top-shell-breadcrumbs";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import { cn } from "@/lib/utils";
 import { useVault } from "@/lib/vault/vault-context";
@@ -169,7 +173,12 @@ function browserPermission(): BrowserPermission {
 export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
   const { deliveryMode, deliveryDetail, retryPushRegistration, isRetryingPushRegistration } =
     useConsentNotificationState();
-  const [permission, setPermission] = useState<BrowserPermission>("unsupported");
+  const [permission, setPermission] = useState<BrowserPermission>(() => {
+    if (Capacitor.isNativePlatform()) {
+      return deliveryMode === "push_blocked" ? "denied" : "default";
+    }
+    return browserPermission();
+  });
   const [isRequestingPermission, setIsRequestingPermission] = useState(false);
   const alarmPermissionNeeded =
     Capacitor.isNativePlatform() && deliveryDetail === "native_emergency_alarm_not_authorized";
@@ -183,16 +192,11 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
 
   useEffect(() => {
     if (Capacitor.isNativePlatform()) {
-      if (deliveryMode === "push_blocked" || quietNative) {
-        setPermission("denied");
-      } else if (deliveryMode === "push_failed_fallback_active") {
-        setPermission("granted");
-      } else {
-        setPermission("default");
-      }
-    } else {
-      setPermission(browserPermission());
+      setPermission(deliveryMode === "push_blocked" || quietNative ? "denied" : "default");
+      return undefined;
     }
+    setPermission(browserPermission());
+    return undefined;
   }, [deliveryMode, quietNative]);
 
   if (deliveryDetail && UNSUPPORTED_DELIVERY_DETAILS.has(deliveryDetail)) {
@@ -214,7 +218,7 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
           retryPushRegistration();
           return;
         }
-        if (permission === "denied") {
+        if (permission === "denied" || quietNative) {
           const { NotificationSettingsService } = await import("@/lib/services/notification-settings-service");
           await NotificationSettingsService.open();
           return;
@@ -272,7 +276,7 @@ export function useFeedPushPrompt(context: FeedPushPromptContext = "app") {
           : "Notifications are off.";
 
   const actionLabel =
-    permission === "denied"
+    permission === "denied" || quietNative
       ? "Open settings"
       : alarmPermissionNeeded
         ? "Allow alarms"
@@ -341,6 +345,46 @@ export function FeedPushPromptView({
     voiceControlId ?? (context === "location" ? "one-location-notification-recovery" : undefined);
 
   const isBusy = isRetryingPushRegistration || isRequestingPermission;
+
+  if (context === "settings" && variant === "inline" && !onDismiss) {
+    return (
+      <SettingsRow
+        icon={muted ? PROFILE_ICONS.bellOff : PROFILE_ICONS.bell}
+        iconTone="capability"
+        title="Device alerts"
+        description={
+          <>
+            <span>Messages, shares, and requests</span>
+            {" · "}
+            <span role="status" data-profile-role="description">
+              {isBusy ? "Reconnecting notifications…" : message}
+            </span>
+          </>
+        }
+        trailing={
+          canAct ? (
+            <span className="inline-flex min-h-9 items-center">
+              <Button
+                data-profile-role="action"
+                type="button"
+                data-voice-control-id={resolvedVoiceControlId}
+                variant="none"
+                effect="fade"
+                size="sm"
+                className="h-[30px] min-h-[30px] min-w-[64px] shrink-0 justify-center rounded-full bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] px-3.5 py-0 text-[12px] font-medium leading-[16px] text-[color:var(--app-accent)] transition-[background-color,opacity] duration-150 hover:bg-[color:color-mix(in_srgb,var(--app-accent)_18%,transparent)] disabled:opacity-60"
+                disabled={isBusy}
+                onClick={() => void enable()}
+              >
+                {isBusy ? "Retrying…" : actionLabel}
+              </Button>
+            </span>
+          ) : undefined
+        }
+        className={className}
+        testId="feed-push-prompt"
+      />
+    );
+  }
 
   return (
     <div
@@ -427,6 +471,21 @@ export function isOneNotificationBannerSuppressedRoute(
   );
 }
 
+const AGENT_COLUMN_BANNER_CLASSNAME = "max-w-[var(--app-shell-agent)]";
+const READING_COLUMN_BANNER_CLASSNAME = "max-w-[var(--app-shell-reading)]";
+
+/**
+ * The recovery strip sits in the same column as the page under it. Pages in the
+ * shared agent column (Location, Mail, Calendar, Finance, Wallet, Files) get
+ * that column, so the strip shares its edges with the tab strip and the cards.
+ * Every other page keeps the narrower reading column.
+ */
+function notificationBannerMeasureClassName(pathname: string | null | undefined): string {
+  const path = normalizeBreadcrumbPathname(normalizeStaticExportPathname(pathname ?? ""));
+  const width = resolveTopShellBreadcrumb(path, null, { setupDismissed: true })?.width;
+  return width === "agent" ? AGENT_COLUMN_BANNER_CLASSNAME : READING_COLUMN_BANNER_CLASSNAME;
+}
+
 /**
  * Global One-wide notification permission flow:
  * - Presents a one-time Apple-style generic permission dialog ("Allow notifications?")
@@ -437,7 +496,7 @@ export function OneAppNotificationBanner({
   enabled = true,
   dialogEnabled = false,
   pathname,
-  maxWidthClassName = "max-w-[var(--app-shell-reading)]",
+  maxWidthClassName,
   className,
 }: {
   enabled?: boolean;
@@ -453,7 +512,7 @@ export function OneAppNotificationBanner({
       bannerAllowed={bannerAllowed}
       dialogEnabled={dialogEnabled}
       pathname={pathname}
-      maxWidthClassName={maxWidthClassName}
+      maxWidthClassName={maxWidthClassName ?? notificationBannerMeasureClassName(pathname)}
       className={className}
     />
   );

@@ -3,7 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { PkmNaturalPanel } from "@/components/profile/pkm-natural-panel";
 
 const route = vi.hoisted(() => ({ pathname: "/one/pkm/" }));
-vi.mock("next/navigation", () => ({ usePathname: () => route.pathname }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => route.pathname,
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock("@/components/profile/native-memory-workspace", () => ({
   NativeMemoryWorkspace: () => <div data-testid="memory-workspace" />,
 }));

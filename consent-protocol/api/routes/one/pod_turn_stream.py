@@ -33,6 +33,7 @@ _CANCELLED_TURNS: dict[TurnKey, float] = {}
 CANCEL_RECEIPT_TTL_SECONDS = 60
 MAX_CANCEL_RECEIPTS = 64
 _METADATA = (
+    "conversation",
     "model",
     "modelReported",
     "provider",

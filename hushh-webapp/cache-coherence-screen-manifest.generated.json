@@ -10,15 +10,15 @@
     "cache_reference": "../docs/development/contracts/cache-coherence.md"
   },
   "summary": {
-    "total_screens": 169,
-    "physical_page_count": 168,
-    "route_contract_count": 169,
-    "surface_map_count": 169,
+    "total_screens": 171,
+    "physical_page_count": 170,
+    "route_contract_count": 171,
+    "surface_map_count": 171,
     "class_counts": {
       "public/auth-split": 1,
       "redirect/alias": 50,
-      "vault-backed": 68,
-      "hidden flow": 23,
+      "vault-backed": 69,
+      "hidden flow": 24,
       "auth/pre-vault": 6,
       "RIA/provider": 8,
       "realtime/SSE": 3,
@@ -236,6 +236,51 @@
       ],
       "realtime_policy": "not realtime",
       "reviewer_fixture": "/c/[token]",
+      "surface_map_present": true,
+      "route_contract_present": true,
+      "evidence": {
+        "cache_service": false,
+        "use_stale_resource": false,
+        "device_cache": false,
+        "secure_cache": false,
+        "cache_sync": false,
+        "resource_wrapper": false,
+        "direct_fetch": false,
+        "api_service": false,
+        "hushh_loader": false,
+        "sse_or_streaming": false,
+        "native_beacon": false
+      },
+      "findings": [
+        "no local cache primitive detected in page/contract source"
+      ]
+    },
+    {
+      "route": "/calendar/book",
+      "page_file": "app/calendar/book/page.tsx",
+      "route_contract_mode": "hidden",
+      "screen_class": "hidden flow",
+      "cache_policy": "memory-only",
+      "cache_keys": [],
+      "resource_classes": [
+        "unknown"
+      ],
+      "sensitivity_class": "app-metadata",
+      "ttl_class": "CACHE_TTL.MEDIUM",
+      "warm_source": "Route-local resource loader",
+      "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+      "mutation_invalidator": "CacheSyncService user/session invalidation",
+      "best_available_ux_path": [
+        "fresh memory",
+        "cold loader"
+      ],
+      "readiness_kpis": [
+        "route_readiness_completed",
+        "cache_resource_resolved",
+        "route_refresh_completed"
+      ],
+      "realtime_policy": "not realtime",
+      "reviewer_fixture": "/calendar/book",
       "surface_map_present": true,
       "route_contract_present": true,
       "evidence": {
@@ -2283,12 +2328,13 @@
         "resource_wrapper": false,
         "direct_fetch": false,
         "api_service": false,
-        "hushh_loader": false,
+        "hushh_loader": true,
         "sse_or_streaming": false,
         "native_beacon": false
       },
       "findings": [
-        "no local cache primitive detected in page/contract source"
+        "no local cache primitive detected in page/contract source",
+        "loader detected; verify warm cache path avoids blocking loader"
       ]
     },
     {
@@ -6309,6 +6355,51 @@
       "findings": []
     },
     {
+      "route": "/one/vault",
+      "page_file": "app/one/vault/page.tsx",
+      "route_contract_mode": "standard",
+      "screen_class": "vault-backed",
+      "cache_policy": "memory-only",
+      "cache_keys": [],
+      "resource_classes": [
+        "unknown"
+      ],
+      "sensitivity_class": "app-metadata",
+      "ttl_class": "CACHE_TTL.MEDIUM",
+      "warm_source": "Route-local resource loader",
+      "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+      "mutation_invalidator": "CacheSyncService user/session invalidation",
+      "best_available_ux_path": [
+        "fresh memory",
+        "cold loader"
+      ],
+      "readiness_kpis": [
+        "route_readiness_completed",
+        "cache_resource_resolved",
+        "route_refresh_completed"
+      ],
+      "realtime_policy": "not realtime",
+      "reviewer_fixture": "/login?redirect=%2Fone%2Fvault",
+      "surface_map_present": true,
+      "route_contract_present": true,
+      "evidence": {
+        "cache_service": false,
+        "use_stale_resource": false,
+        "device_cache": false,
+        "secure_cache": false,
+        "cache_sync": false,
+        "resource_wrapper": false,
+        "direct_fetch": false,
+        "api_service": false,
+        "hushh_loader": false,
+        "sse_or_streaming": false,
+        "native_beacon": true
+      },
+      "findings": [
+        "no local cache primitive detected in page/contract source"
+      ]
+    },
+    {
       "route": "/one/wallet",
       "page_file": "app/one/wallet/page.tsx",
       "route_contract_mode": "standard",
@@ -7606,5 +7697,5 @@
       ]
     }
   ],
-  "content_sha256": "2b3c7821991f228e3613ca8e02591b021db5c1c44c4816f7310bc598b5f42641"
+  "content_sha256": "0cc2d775a3b8321c3ace3bdc6834ad6c91899d9921b9b6e9cb4ea68c1483e37f"
 }

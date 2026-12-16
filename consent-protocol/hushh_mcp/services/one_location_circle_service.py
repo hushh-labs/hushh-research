@@ -926,7 +926,7 @@ class OneLocationCircleService:
         )
         active = active_directory_user_ids(
             [str(row["user_id"]) for row in (result.data or []) if row.get("user_id")],
-            use_cache=False,
+            use_cache=True,
         )
         return sorted(
             exclude_retired_account_ids(
@@ -3693,7 +3693,7 @@ class OneLocationCircleService:
         if not ids:
             return rows
         try:
-            active = active_directory_user_ids(ids, use_cache=False)
+            active = active_directory_user_ids(ids, use_cache=True)
             active = exclude_retired_account_ids(
                 sorted(active),
                 lambda sql, params: self._db.execute_raw(sql, params).data or [],
@@ -4159,6 +4159,12 @@ class OneLocationCircleService:
                             "One or more selected connections are already in the Circle.",
                             status_code=409,
                         )
+                    if len(set(blocked_reasons.values())) > 1:
+                        raise OneLocationCircleError(
+                            "LOCATION_CIRCLE_MEMBER_LEFT_RECENTLY",
+                            "None of these people can be added right now.",
+                            status_code=429,
+                        )
                     # The longest wait among everyone blocked this way, so the
                     # toast never understates how long the cooldown actually
                     # runs when more than one person is affected at once.
@@ -4222,17 +4228,6 @@ class OneLocationCircleService:
                     )
                 )
                 direct_by_user_id = {str(row.get("user_id") or ""): row for row in connection_rows}
-                missing_connection = [
-                    user_id
-                    for user_id in cleaned_invitee_user_ids
-                    if user_id not in direct_by_user_id
-                ]
-                if missing_connection:
-                    raise OneLocationCircleError(
-                        "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
-                        "Every selected person must still be a connection.",
-                        status_code=409,
-                    )
                 connection_ids = [str(row.get("connection_id") or "") for row in connection_rows]
                 # Lock whatever provenance keeps each connection alive, of any
                 # kind, so a concurrent revoke or Circle-leave cannot slip
@@ -4257,13 +4252,23 @@ class OneLocationCircleService:
                 live_origin_connection_ids = {
                     str(row.get("connection_id") or "") for row in live_origin_rows
                 }
-                if any(
-                    connection_id not in live_origin_connection_ids
-                    for connection_id in connection_ids
-                ):
+                connected_user_ids = {
+                    user_id
+                    for user_id, row in direct_by_user_id.items()
+                    if str(row.get("connection_id") or "") in live_origin_connection_ids
+                }
+                for user_id in cleaned_invitee_user_ids:
+                    if user_id not in connected_user_ids:
+                        blocked_reasons[user_id] = "direct_connection_required"
+                cleaned_invitee_user_ids = [
+                    user_id for user_id in cleaned_invitee_user_ids if user_id in connected_user_ids
+                ]
+                if not cleaned_invitee_user_ids:
                     raise OneLocationCircleError(
                         "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
-                        "Every selected person must still be a connection.",
+                        "None of these people can be added right now."
+                        if len(set(blocked_reasons.values())) > 1
+                        else "Every selected person must still be a connection.",
                         status_code=409,
                     )
                 existing_rows = _all(
@@ -4327,9 +4332,6 @@ class OneLocationCircleService:
                 # that invitation would have produced -- so the invitation is
                 # retired below instead of standing in the way of itself.
                 pending_invite_ids = [str(row.get("id") or "") for row in pending_rows]
-                # Everyone named here is an active direct connection of the
-                # actor; the check above requires it. So everyone named here is
-                # added, and nobody is left waiting.
                 new_user_ids = list(cleaned_invitee_user_ids)
                 cooldown_invite_rows = [
                     row
@@ -4338,21 +4340,46 @@ class OneLocationCircleService:
                     and str(row.get("status") or "") in {"declined", "cancelled", "expired"}
                 ]
                 if cooldown_invite_rows:
-                    now = datetime.now(timezone.utc)
-                    responded_at_values = [
-                        value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+                    cooldown_user_ids = {
+                        str(row.get("invitee_user_id") or "")
                         for row in cooldown_invite_rows
-                        if isinstance(value := row.get("updated_at"), datetime)
+                        if row.get("invitee_user_id")
+                    }
+                    for user_id in cooldown_user_ids:
+                        blocked_reasons[user_id] = "invite_cooldown"
+                    new_user_ids = [
+                        user_id for user_id in new_user_ids if user_id not in cooldown_user_ids
                     ]
-                    cooldown_until = max(responded_at_values, default=now) + timedelta(
-                        hours=CIRCLE_MEMBER_REINVITE_COOLDOWN_HOURS
-                    )
-                    retry_in = _format_cooldown_remaining((cooldown_until - now).total_seconds())
-                    raise OneLocationCircleError(
-                        "LOCATION_CIRCLE_INVITE_COOLDOWN",
-                        f"This person recently responded to a Circle invitation. Try again {retry_in}.",
-                        status_code=429,
-                    )
+                    pending_rows = [
+                        row
+                        for row in pending_rows
+                        if str(row.get("invitee_user_id") or "") in new_user_ids
+                    ]
+                    pending_invite_ids = [str(row.get("id") or "") for row in pending_rows]
+                    if not new_user_ids:
+                        if len(set(blocked_reasons.values())) > 1:
+                            raise OneLocationCircleError(
+                                "LOCATION_CIRCLE_INVITE_COOLDOWN",
+                                "None of these people can be added right now.",
+                                status_code=429,
+                            )
+                        now = datetime.now(timezone.utc)
+                        responded_at_values = [
+                            value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+                            for row in cooldown_invite_rows
+                            if isinstance(value := row.get("updated_at"), datetime)
+                        ]
+                        cooldown_until = max(responded_at_values, default=now) + timedelta(
+                            hours=CIRCLE_MEMBER_REINVITE_COOLDOWN_HOURS
+                        )
+                        retry_in = _format_cooldown_remaining(
+                            (cooldown_until - now).total_seconds()
+                        )
+                        raise OneLocationCircleError(
+                            "LOCATION_CIRCLE_INVITE_COOLDOWN",
+                            f"This person recently responded to a Circle invitation. Try again {retry_in}.",
+                            status_code=429,
+                        )
                 capacity_row = _first(
                     conn.execute(
                         text(
@@ -4820,7 +4847,7 @@ class OneLocationCircleService:
             raise self._safe_db_failure("plan_direct_connection_adds", exc) from exc
 
         candidate_ids = [str(row["user_id"]) for row in connection_rows if row.get("user_id")]
-        active_ids = active_directory_user_ids(candidate_ids, use_cache=False)
+        active_ids = active_directory_user_ids(candidate_ids, use_cache=True)
         active_ids = exclude_retired_account_ids(
             sorted(active_ids),
             lambda sql, params: self._db.execute_raw(sql, params).data or [],
@@ -4923,6 +4950,15 @@ class OneLocationCircleService:
                             raise
                         skipped_reasons.update(dict.fromkeys(chunk, "already_member"))
                         continue
+                    if any(
+                        str(reason) != "already_member"
+                        for reason in dict(written.get("skippedReasons") or {}).values()
+                    ):
+                        raise OneLocationCircleError(
+                            "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
+                            "Your connections changed. Check again before adding anyone.",
+                            status_code=409,
+                        )
                     added_user_ids.extend(str(item) for item in written.get("addedUserIds") or [])
                     skipped_reasons.update(
                         {
@@ -5938,6 +5974,15 @@ class OneLocationCircleService:
             with (
                 nullcontext(_connection) if _connection is not None else self._db.engine.begin()
             ) as conn:
+                # Acquire per-user fences in deterministic sorted order before
+                # locking circles so reciprocal Trusted Circle removals between
+                # two users never deadlock in AB-BA order.
+                if not _reciprocal_trusted:
+                    fence_users = sorted({u for u in (actor_user_id, target_user_id) if u})
+                    if fence_users:
+                        AccountDeletionLifecycleService.lock_user_writes_in_transaction(
+                            conn, user_ids=fence_users
+                        )
                 circle_row = _first(
                     conn.execute(
                         text(

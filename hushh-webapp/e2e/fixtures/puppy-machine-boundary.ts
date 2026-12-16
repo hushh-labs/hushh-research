@@ -13,3 +13,13 @@ export async function setPuppyJobPaused() { return { ok: true }; }
 
 export async function fetchPuppyModelOptions() { throw new Error("Model execution is outside this layout fixture"); }
 export async function assignPuppyModel() { throw new Error("Model assignment is outside this layout fixture"); }
+
+export const PUPPY_INFERENCE_DEADLINE_MS = 120_000;
+export const PUPPY_TURN_DEADLINE_MS = 240_000;
+export const useAuth = () => ({ userId: "layout-owner" });
+export const useVault = () => ({ vaultOwnerToken: "layout-only" });
+export const pendingRevocations = async () => [];
+export const ApiService = {
+  getPersonalAgentStatus: async () => ({ state: "active", hushhId: "layout-pod" }),
+  getPodMemoryStatus: async () => null,
+};

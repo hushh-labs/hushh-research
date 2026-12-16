@@ -12,6 +12,9 @@
 /** Abort reason for a stream the app stops reading while the turn continues. */
 export const AGENT_TURN_DETACH_REASON = "hussh:agent-turn-detached";
 
+/** The live queue already owns the Stop request and its returned message IDs. */
+export const AGENT_TURN_STOP_SENT_REASON = "hussh:agent-turn-stop-sent";
+
 /** The server's bound on a detached turn (its chat key's 300 s ceiling), plus a margin. */
 export const AGENT_TURN_WATCH_WINDOW_MS = 310_000;
 

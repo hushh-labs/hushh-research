@@ -259,8 +259,10 @@ async def run_connector_put(
 
 
 async def _connection_result(recorded: Any, opened: Any, cleanup_confirmed: bool) -> dict:
+    from hushh_mcp.services.pod_connector_credential_seal import GOOGLE_CONNECTORS
+
     result = {"connectorId": recorded.connector_id, "status": recorded.status}
-    if recorded.connector_id == "gmail" and opened.mail_account is not None:
+    if recorded.connector_id in GOOGLE_CONNECTORS and opened.mail_account is not None:
         from hushh_mcp.services.pod_mail_accounts import public_account_id
 
         result["accountId"] = public_account_id(recorded)
@@ -332,10 +334,22 @@ async def run_connector_get(
     await _admit(consent_token, verifier, session, SCOPE_POD_STATUS)
     try:
         held = store.active_connector_credential(connector_id)
+        if held is None and connector_id != "calendar":
+            extras = store.connector_account_credentials(connector_id)
+            held = next(
+                (item for item in extras if item.status == store.STATUS_CONNECTED),
+                extras[0] if extras else None,
+            )
     except store.ConnectorCredentialsUnavailable:
         await store.load_connector_credentials(log)  # heal on read
         try:
             held = store.active_connector_credential(connector_id)
+            if held is None and connector_id != "calendar":
+                extras = store.connector_account_credentials(connector_id)
+                held = next(
+                    (item for item in extras if item.status == store.STATUS_CONNECTED),
+                    extras[0] if extras else None,
+                )
         except store.ConnectorCredentialsUnavailable:
             raise HTTPException(
                 status_code=503, detail={"code": "CONNECTOR_CREDENTIALS_UNAVAILABLE"}
@@ -346,6 +360,27 @@ async def run_connector_get(
     )
     from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime  # noqa: PLC0415
 
+    unsupported_count = 0
+    if connector_id == "calendar":
+        from hushh_mcp.services.pod_google_connections import PodGoogleConnections
+        from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
+
+        local = store.connector_account_credentials(connector_id)
+        unsupported_count = sum(bool(item.account_id) for item in local)
+        if not local and PodGoogleConnections._hosted_ace_brokered():
+            from hushh_mcp.services.google_connection_contract import GoogleConnectionError
+
+            try:
+                inventory = await PodGoogleConnections().calendar_accounts_status(
+                    user_id=pod_owner_user_id()
+                )
+            except GoogleConnectionError:
+                raise HTTPException(
+                    status_code=503, detail={"code": "CALENDAR_ACCOUNTS_UNAVAILABLE"}
+                ) from None
+            unsupported_count = sum(
+                item.get("account_id") != "default" for item in inventory["accounts"]
+            )
     browser = {}
     if connector_id in HOSTED_WEB_GOOGLE_CONNECTORS and hosted_ace_runtime():
         client_id = await google.ready_browser_web_client("hussh_web")
@@ -366,6 +401,7 @@ async def run_connector_get(
         "connectorId": connector_id,
         "status": held.status if held else store.STATUS_ABSENT,
         **account,
+        **({"unsupportedAccountCount": unsupported_count} if unsupported_count else {}),
         **browser,
         **store.connector_permissions(held, connector_id=connector_id),
     }

@@ -188,3 +188,34 @@ def test_hub_read_and_dual_auth_routes(monkeypatch):
         action="revealed",
         reason="link_accessed",
     )
+
+
+def test_only_exact_prepare_path_uses_app_session():
+    from api.middlewares.pod_ingress import is_app_surface
+
+    path = "/api/one/pod/information-exchange/prepare"
+    assert is_app_surface(path)
+    assert not is_app_surface(path + "/untrusted")
+    assert not is_app_surface("/api/one/pod/information-exchange/envelopes/allow")
+
+
+def test_pod_prepare_rejects_missing_scope_before_any_connector_work(monkeypatch):
+    from api.routes.one import pod_session
+    from hushh_mcp.services.pod_session_authority import ROLE_APP
+
+    authority = MagicMock()
+    authority.verify_session.return_value = {"user_id": "owner", "scopes": ["pod.status"]}
+    monkeypatch.setattr(pod_session, "authority_or_503", lambda: authority)
+    monkeypatch.setattr(pod_route, "_require_enabled", lambda: None)
+    dispatcher = MagicMock()
+    monkeypatch.setattr(pod_route, "_dispatcher", dispatcher)
+    app = FastAPI()
+    app.include_router(pod_route.router)
+    result = TestClient(app).post(
+        "/api/one/pod/information-exchange/prepare",
+        json={"request_id": "test_request", "query": "files"},
+        headers={"Authorization": "Bearer synthetic"},
+    )
+    assert result.status_code == 403
+    authority.verify_session.assert_called_once_with("synthetic", expected_role=ROLE_APP)
+    dispatcher.assert_not_called()

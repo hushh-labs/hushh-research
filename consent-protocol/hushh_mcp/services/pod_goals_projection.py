@@ -19,15 +19,26 @@ Security invariants:
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import re
 import time
 from collections.abc import Mapping
+from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from hushh_mcp.services.pod_config import config_from_records
+from hushh_mcp.services.pod_commit_log import (
+    PodLogConflict,
+    PodLogCursor,
+    PodLogFenced,
+    PodLogTampered,
+)
+from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND, PodConfig, config_from_records
+from hushh_mcp.services.pod_memory_replay import _location
 
 logger = logging.getLogger(__name__)
 
@@ -226,6 +237,146 @@ def snapshot_from_records(
         return None, 0
 
 
+@dataclass(frozen=True)
+class GoalsSnapshot:
+    plan: PodGoalsPlanPayload | None = field(repr=False)
+    recorded_at_ms: int
+    config: PodConfig
+    revision: str
+    head_seq: int
+    cleared: bool
+
+    def require_plan(self) -> PodGoalsPlanPayload:
+        if self.plan is None:
+            raise PodLogTampered("Missing committed Goals plan")
+        return self.plan
+
+
+@dataclass
+class _Checkpoint:
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    sealed: bytes | None = field(default=None, repr=False)
+
+
+@lru_cache(maxsize=8)
+def _checkpoint(binding: str) -> _Checkpoint:
+    # Only ciphertext survives a request. A cold process rebuilds from the v1 log.
+    return _Checkpoint()
+
+
+def _restore(log, sealed: bytes | None, binding: str):
+    if sealed is None:
+        return None, {}
+    value = log._unseal(sealed)
+    if (
+        set(value) != {"binding", "cursor", "latest"}
+        or value["binding"] != binding
+        or not isinstance(value["cursor"], dict)
+        or set(value["cursor"]) != {"seq", "key", "sha"}
+        or not isinstance(value["latest"], dict)
+    ):
+        raise PodLogTampered("Invalid Goals checkpoint")
+    cursor = PodLogCursor(**value["cursor"])
+    for kind, row in value["latest"].items():
+        if (
+            kind not in (POD_GOALS_PROJECTION_KIND, POD_CONFIG_RECORD_KIND)
+            or not isinstance(row, dict)
+            or row.get("kind") != kind
+            or type(row.get("seq")) is not int
+            or type(cursor.seq) is not int
+            or not 0 < row["seq"] <= cursor.seq
+        ):
+            raise PodLogTampered("Invalid Goals checkpoint record")
+    return cursor, value["latest"]
+
+
+async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) -> GoalsSnapshot:
+    """Fold both kinds to one verified head, including explicit clears and policy changes."""
+    from hushh_mcp.services.pod_session_authority import active_session_authority
+
+    if log is None:
+        raise GoalsProjectionValidationError(
+            "GOALS_PROJECTION_STORE_UNAVAILABLE",
+            "This pod has no durable encrypted store for Goals projection.",
+        )
+    if not hushh_id or not owner_user_id:
+        raise GoalsProjectionValidationError(
+            "OWNER_IDENTITY_REQUIRED", "Owner and pod identities are required."
+        )
+    authority = active_session_authority()
+    if getattr(log, "_owner_id", None) != hushh_id or (
+        authority is not None and authority.hushh_id != hushh_id
+    ):
+        raise GoalsProjectionValidationError(
+            "GOALS_PROJECTION_OWNER_MISMATCH",
+            "Pod commit log owner does not match requested pod identity.",
+        )
+    location = _location(log)
+    binding = json.dumps(
+        ["goals.v1", hushh_id, owner_user_id, location, authority.epoch if authority else None],
+        sort_keys=True,
+    )
+    cache = _checkpoint(binding) if location is not None else _Checkpoint()
+    async with cache.lock:
+        if authority is not None:
+            await authority.require_held()
+        await log.require_open()
+        anchor, latest = _restore(log, cache.sealed, binding)
+        tail = {}
+
+        def visit(row):
+            kind = row.get("kind")
+            if kind not in (POD_CONFIG_RECORD_KIND, POD_GOALS_PROJECTION_KIND) or kind in tail:
+                return
+            payload = row.get("payload")
+            if not isinstance(payload, dict) or payload.get("hushh_id") != hushh_id:
+                return
+            if kind == POD_GOALS_PROJECTION_KIND and payload.get("owner_user_id") != owner_user_id:
+                return
+            tail[kind] = row
+
+        cursor = await log.fold_since(anchor, visit)
+        latest.update(tail)
+        for kind, row in latest.items():
+            payload = row.get("payload")
+            if not isinstance(payload, dict) or payload.get("hushh_id") != hushh_id:
+                raise PodLogTampered("Goals checkpoint owner mismatch")
+            if kind == POD_CONFIG_RECORD_KIND:
+                cfg = payload.get("config")
+                if not isinstance(cfg, dict) or any(
+                    k in cfg and type(cfg[k]) is not bool
+                    for k in ("session_only_lockdown", "background_prep_enabled")
+                ):
+                    raise PodLogTampered("Invalid Goals background policy")
+            elif payload.get("owner_user_id") != owner_user_id:
+                raise PodLogTampered("Goals checkpoint user mismatch")
+
+        plan, ts = snapshot_from_records(
+            latest.values(), hushh_id=hushh_id, owner_user_id=owner_user_id
+        )
+        saved = latest.get(POD_GOALS_PROJECTION_KIND)
+        if saved and plan is None:
+            raise PodLogTampered("Invalid stored Goals plan")
+        config = config_from_records(latest.values(), hushh_id=hushh_id)
+        if authority is not None:
+            await authority.require_held()
+        await log.require_open(force=True)
+        if active_session_authority() is not authority:
+            raise PodLogFenced("Goals authority changed")
+        if cursor is not None and cursor != anchor and location is not None:
+            sealed = log._seal({"binding": binding, "cursor": asdict(cursor), "latest": latest})
+            if len(sealed) <= 2 * 1024 * 1024:
+                cache.sealed = sealed
+        return GoalsSnapshot(
+            plan,
+            ts,
+            config,
+            saved["sha"] if saved else "0",
+            cursor.seq if cursor else 0,
+            cleared=saved is not None and saved["payload"].get("cleared") is True,
+        )
+
+
 async def read_pod_goals_projection(
     log: Any,
     *,
@@ -233,26 +384,68 @@ async def read_pod_goals_projection(
     owner_user_id: str,
     background: bool = False,
 ) -> tuple[PodGoalsPlanPayload | None, int]:
-    """Read the owner's latest sealed Goals and Tasks projection from ``log``."""
-    clean_hushh = str(hushh_id or "").strip()
-    clean_owner = str(owner_user_id or "").strip()
-    if log is None or not clean_hushh or not clean_owner:
+    hushh_id, owner_user_id = (hushh_id or "").strip(), (owner_user_id or "").strip()
+    if log is None or not hushh_id or not owner_user_id:
         return None, 0
-    log_owner = getattr(log, "_owner_id", None)
-    if log_owner is not None and log_owner != clean_hushh:
-        raise GoalsProjectionValidationError(
-            "GOALS_PROJECTION_OWNER_MISMATCH",
-            "Pod commit log owner does not match requested pod identity.",
-        )
-    await log.require_open()
-    records = await log.replay()
-    await log.require_open()
-    return snapshot_from_records(
-        records,
-        hushh_id=clean_hushh,
-        owner_user_id=clean_owner,
-        background=background,
-    )
+    state = await read_goals_snapshot(log, hushh_id=hushh_id, owner_user_id=owner_user_id)
+    if background and (
+        state.config.session_only_lockdown or not state.config.background_prep_enabled
+    ):
+        return None, 0
+    return state.plan, state.recorded_at_ms
+
+
+def _check_revisions(previous: PodGoalsPlanPayload, incoming: PodGoalsPlanPayload) -> None:
+    for old, new in ((previous.goals, incoming.goals), (previous.tasks, incoming.tasks)):
+        by_id = {item.id: item for item in old}
+        for item in new:
+            prior = by_id.get(item.id)
+            if prior and item.revision < prior.revision:
+                raise PodLogConflict("An older item cannot replace a newer revision")
+
+
+async def save_goals_snapshot(
+    log: Any,
+    *,
+    hushh_id: str,
+    owner_user_id: str,
+    payload: Mapping[str, Any] | None,
+    expected_revision: str | None = None,
+    now_ms: int | None = None,
+) -> tuple[GoalsSnapshot, bool]:
+    """Only the explicit clear operation passes None. Never rebase over another Goals edit."""
+    hushh_id, owner_user_id = (hushh_id or "").strip(), (owner_user_id or "").strip()
+    plan = PodGoalsPlanPayload() if payload is None else validate_goals_plan_payload(payload)
+    for _ in range(3):
+        current = await read_goals_snapshot(log, hushh_id=hushh_id, owner_user_id=owner_user_id)
+        if expected_revision is not None and expected_revision != current.revision:
+            raise PodLogConflict("The Goals plan changed")
+        expected_revision = current.revision
+        if payload is not None and current.plan is not None:
+            if current.plan == plan:
+                return current, False
+            _check_revisions(current.plan, plan)
+        try:
+            record = await log.append(
+                POD_GOALS_PROJECTION_KIND,
+                {
+                    "hushh_id": hushh_id,
+                    "owner_user_id": owner_user_id,
+                    "version": POD_GOALS_PROJECTION_VERSION,
+                    "cleared": payload is None,
+                    "plan": plan.model_dump(),
+                    "recorded_at_ms": now_ms if now_ms is not None else _now_ms(),
+                },
+                expected_seq=current.head_seq,
+            )
+        except PodLogConflict:
+            continue
+        # append returns no cursor key. Verify and publish the actual committed tail.
+        saved = await read_goals_snapshot(log, hushh_id=hushh_id, owner_user_id=owner_user_id)
+        if saved.revision != record["sha"]:
+            raise PodLogConflict("A later Goals edit won")
+        return saved, True
+    raise PodLogConflict("The Goals log kept moving")
 
 
 async def write_pod_goals_projection(
@@ -263,51 +456,10 @@ async def write_pod_goals_projection(
     payload: Mapping[str, Any],
     now_ms: int | None = None,
 ) -> tuple[PodGoalsPlanPayload, int, bool]:
-    """Validate and seal an updated Goals and Tasks plan snapshot into ``log``."""
-    clean_hushh = str(hushh_id or "").strip()
-    clean_owner = str(owner_user_id or "").strip()
-    if log is None:
-        raise GoalsProjectionValidationError(
-            "GOALS_PROJECTION_STORE_UNAVAILABLE",
-            "This pod has no durable encrypted store for Goals projection.",
-        )
-    if not clean_hushh or not clean_owner:
-        raise GoalsProjectionValidationError(
-            "OWNER_IDENTITY_REQUIRED",
-            "Owner and pod identities are required.",
-        )
-    log_owner = getattr(log, "_owner_id", None)
-    if log_owner is not None and log_owner != clean_hushh:
-        raise GoalsProjectionValidationError(
-            "GOALS_PROJECTION_OWNER_MISMATCH",
-            "Pod commit log owner does not match requested pod identity.",
-        )
-    validated = validate_goals_plan_payload(payload)
-    await log.require_open()
-    records = await log.replay()
-    existing, existing_ts = snapshot_from_records(
-        records,
-        hushh_id=clean_hushh,
-        owner_user_id=clean_owner,
-        background=False,
+    saved, appended = await save_goals_snapshot(
+        log, hushh_id=hushh_id, owner_user_id=owner_user_id, payload=payload, now_ms=now_ms
     )
-    if existing is not None and existing.model_dump() == validated.model_dump():
-        return existing, existing_ts, False
-
-    ts = now_ms if now_ms is not None else _now_ms()
-    await log.append(
-        POD_GOALS_PROJECTION_KIND,
-        {
-            "hushh_id": clean_hushh,
-            "owner_user_id": clean_owner,
-            "version": POD_GOALS_PROJECTION_VERSION,
-            "cleared": False,
-            "plan": validated.model_dump(),
-            "recorded_at_ms": ts,
-        },
-    )
-    await log.require_open()
-    return validated, ts, True
+    return saved.require_plan(), saved.recorded_at_ms, appended
 
 
 async def clear_pod_goals_projection(
@@ -317,50 +469,24 @@ async def clear_pod_goals_projection(
     owner_user_id: str,
     now_ms: int | None = None,
 ) -> int:
-    """Append an explicit cleared tombstone snapshot for ``(hushh_id, owner_user_id)``."""
-    clean_hushh = str(hushh_id or "").strip()
-    clean_owner = str(owner_user_id or "").strip()
-    if log is None:
-        raise GoalsProjectionValidationError(
-            "GOALS_PROJECTION_STORE_UNAVAILABLE",
-            "This pod has no durable encrypted store for Goals projection.",
-        )
-    if not clean_hushh or not clean_owner:
-        raise GoalsProjectionValidationError(
-            "OWNER_IDENTITY_REQUIRED",
-            "Owner and pod identities are required.",
-        )
-    log_owner = getattr(log, "_owner_id", None)
-    if log_owner is not None and log_owner != clean_hushh:
-        raise GoalsProjectionValidationError(
-            "GOALS_PROJECTION_OWNER_MISMATCH",
-            "Pod commit log owner does not match requested pod identity.",
-        )
-    await log.require_open()
-    ts = now_ms if now_ms is not None else _now_ms()
-    await log.append(
-        POD_GOALS_PROJECTION_KIND,
-        {
-            "hushh_id": clean_hushh,
-            "owner_user_id": clean_owner,
-            "version": POD_GOALS_PROJECTION_VERSION,
-            "cleared": True,
-            "plan": PodGoalsPlanPayload().model_dump(),
-            "recorded_at_ms": ts,
-        },
+    saved, _ = await save_goals_snapshot(
+        log, hushh_id=hushh_id, owner_user_id=owner_user_id, payload=None, now_ms=now_ms
     )
-    await log.require_open()
-    return ts
+    return saved.recorded_at_ms
 
 
-def format_pod_goals_grounding(plan: PodGoalsPlanPayload | None) -> str | None:
+def format_pod_goals_grounding(
+    plan: PodGoalsPlanPayload | None, *, goal_id: str | None = None
+) -> str | None:
     """Render a bounded, prompt-safe summary of active Goals and Tasks for sleeping runs."""
     if plan is None or (not plan.goals and not plan.tasks):
         return None
 
     tasks_by_id = {task.id: task for task in plan.tasks}
     active_goals = [g for g in plan.goals if g.status in {"active", "paused"}]
-    open_tasks = [t for t in plan.tasks if t.status == "pending"]
+    if goal_id is not None:
+        active_goals = [g for g in active_goals if g.id == goal_id]
+    open_tasks = [t for t in plan.tasks if t.status == "pending"] if goal_id is None else []
     if not active_goals and not open_tasks:
         return None
 

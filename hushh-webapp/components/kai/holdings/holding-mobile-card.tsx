@@ -1,10 +1,9 @@
 "use client";
 
 import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
 import { cn } from "@/lib/utils";
 
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 function formatShares(value: number): string {
   return value.toLocaleString("en-US", { maximumFractionDigits: 4 });
 }
@@ -18,7 +17,7 @@ function formatSignedPercent(value: number | null): string {
 function formatSignedCurrency(value: number | null, currency?: string): string {
   if (value === null || !Number.isFinite(value)) return "N/A";
   const sign = value > 0 ? "+" : value < 0 ? "-" : "";
-  return `${sign}${formatCurrency(Math.abs(value), currency)}`;
+  return `${sign}${formatSavedPortfolioMoney(Math.abs(value), currency)}`;
 }
 
 export interface HoldingMobileCardViewModel {
@@ -26,7 +25,7 @@ export interface HoldingMobileCardViewModel {
   symbol: string;
   name: string;
   currency?: string;
-  marketValue: number;
+  marketValue: number | null;
   shares: number;
   gainLossValue: number | null;
   gainLossPct: number | null;
@@ -40,7 +39,7 @@ export interface HoldingMobileCardViewModel {
   valuationKind?: "statement" | "linked";
   identifierType?: "ticker" | "cusip" | "derived";
   showCompanyLogo?: boolean;
-  portfolioWeightPct: number;
+  portfolioWeightPct: number | null;
   sector: string | null;
   isCash: boolean;
   pendingDelete: boolean;
@@ -55,7 +54,6 @@ export function HoldingMobileCard({
   holding,
   onOpen,
 }: HoldingMobileCardProps) {
-  useMarketCurrency();
   const gainLossTone =
     holding.gainLossPct === null
       ? "text-muted-foreground"
@@ -66,7 +64,7 @@ export function HoldingMobileCard({
       : "text-muted-foreground";
 
   const averagePriceText =
-    holding.averagePrice !== null ? formatCurrency(holding.averagePrice, holding.currency) : "N/A";
+    holding.averagePrice !== null ? formatSavedPortfolioMoney(holding.averagePrice, holding.currency) : "N/A";
 
   return (
     <div
@@ -128,7 +126,7 @@ export function HoldingMobileCard({
                 holding.pendingDelete && "line-through"
               )}
             >
-              {formatCurrency(holding.marketValue, holding.currency)}
+              {formatSavedPortfolioMoney(holding.marketValue, holding.currency)}
             </p>
             <p className={cn("app-feature-point", gainLossTone, holding.pendingDelete && "line-through")}>
               {formatSignedCurrency(holding.gainLossValue, holding.currency)}

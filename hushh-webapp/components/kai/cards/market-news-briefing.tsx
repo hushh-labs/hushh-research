@@ -72,7 +72,9 @@ export function marketNewsImageUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
   try {
     const url = new URL(value);
-    if (url.hostname === "s.yimg.com" && url.pathname === "/rz/stage/p/yahoo_finance_en-US_h_p_finance_2.png") return null;
+    const host = url.hostname.toLowerCase();
+    if (host === "s.yimg.com" && url.pathname === "/rz/stage/p/yahoo_finance_en-US_h_p_finance_2.png") return null;
+    if (host === "chartmill.com" || host.endsWith(".chartmill.com")) return null;
     return url.protocol === "https:" && !url.username && !url.password ? url.href : null;
   } catch { return null; }
 }

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  coreFileReplacement,
   describeDirectiveForOwner,
+  nativeActionReview,
   formatStandardDurationHours,
   formatStandardDurationSeconds,
   names,
@@ -250,5 +252,24 @@ describe("describeDirectiveForOwner", () => {
       }),
     ];
     for (const sentence of sentences) expectOwnerSafe(sentence);
+  });
+});
+
+describe("native action review", () => {
+  it("uses the exact replacement for both preview and execution", () => {
+    const markdown = "One\n  Two  ";
+    const slots = { file_name: "style.md", content_or_patch: markdown, summary: "Other text" };
+    expect(coreFileReplacement(slots)).toEqual({ fileName: "style.md", markdown });
+    expect(nativeActionReview("core_files.apply_edit", slots)?.details)
+      .toEqual([{ label: "New text", value: markdown }]);
+  });
+
+  it("does not turn an unbound effect or malformed proposal into a confirmation button", () => {
+    expect(nativeActionReview("messages.send_direct", { recipientName: "Alex", body: "Hello" })).toBeNull();
+    expect(nativeActionReview("chat.clear_main", {})).toBeNull();
+    expect(nativeActionReview("preferences.set_theme", { theme: ["dark"] })).toBeNull();
+    for (const contentOrPatch of [null, [], "  ", { hidden: "text" }]) {
+      expect(nativeActionReview("core_files.apply_edit", { fileName: "style.md", contentOrPatch })).toBeNull();
+    }
   });
 });

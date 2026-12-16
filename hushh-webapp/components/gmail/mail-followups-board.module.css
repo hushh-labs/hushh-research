@@ -9,7 +9,8 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 12px;
-  padding-block: 4px 16px;
+  /* No top padding, for the same reason as the Overview brief. */
+  padding-block: 0 16px;
 }
 .title {
   display: flex;
@@ -266,4 +267,3 @@
   font-size: 14px;
   line-height: 19px;
 }
-.overviewNote { margin-top: 4px; max-width: 46ch; }

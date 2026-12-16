@@ -101,6 +101,10 @@ def invalidate_standing_door_grant_cache(user_id: str | None = None) -> None:
     _STANDING_DOOR_GRANT_CACHE.pop((user_id, True), None)
 
 
+class PersonalAgentConsentLookupUnavailable(PermissionError):
+    """The consent ledger could not establish a grant's status."""
+
+
 class PersonalAgentDisabledError(RuntimeError):
     """Raised when a standing read is requested while the feature is off."""
 
@@ -300,7 +304,9 @@ class PersonalAgentGrantService:
             rows = await lookup(user_id, agent_id=pod_agent_id, scope=ConsentScope.PKM_READ.value)
         except Exception as exc:  # noqa: BLE001 - unavailable authority cannot permit minting
             logger.info("personal_agent.standing_read_lookup_failed %s", type(exc).__name__)
-            raise PermissionError("personal agent consent lookup unavailable") from None
+            raise PersonalAgentConsentLookupUnavailable(
+                "personal agent consent lookup unavailable"
+            ) from None
 
         for row in rows or []:
             expires_at = int(row.get("expires_at") or 0)
@@ -430,7 +436,9 @@ class PersonalAgentGrantService:
                 scope.value,
                 type(exc).__name__,
             )
-            raise PermissionError("personal agent consent lookup unavailable") from None
+            raise PersonalAgentConsentLookupUnavailable(
+                "personal agent consent lookup unavailable"
+            ) from None
 
         for row in rows or []:
             expires_at = int(row.get("expires_at") or 0)

@@ -18,11 +18,10 @@ flowchart LR
 
 ## Status and activation boundary
 
-PR #8028 was merged before this extension. Its scanner, encrypted Wallet writer,
-network resolver, private artwork segment and authenticated artwork endpoints are
-the integration base. The missing pieces were a configured metadata adapter,
-approved feed ingestion, real image decoding, visual candidate previews, and
-independent saved-version approval. This extension adds those pieces.
+The Wallet scanner, encrypted Wallet writer, network resolver, private artwork
+segment, and authenticated artwork endpoints form the core local pipeline, paired
+with the default-off approved-feed metadata adapter, feed ingestion CLI, worker-thread
+image decoding, visual candidate previews, and independent saved-version approval.
 
 **No licensed live provider or sandbox account is configured.** The separate
 [reviewed atlas](./wallet-card-atlas.md) supplies owner-selected bank designs; it
@@ -90,7 +89,7 @@ Product proof requires a product ID and evidence reference. Variant proof also
 requires independent variant verification and an artwork version. Candidates
 respect provider namespace, network, country, product and proven variant/version.
 Conflicting imported mappings lower confidence; there is no majority vote.
-Only one approved design under authoritative product+variant proof is exact.
+Only one approved card artwork under authoritative product+variant proof is exact.
 An exact product with unknown physical variant remains ambiguous, even with one
 available image. Issuer-only candidates require owner selection. Unknown uses a
 reviewed local photo or a simple design. No examples are hardcoded into React.
@@ -118,8 +117,8 @@ Each grant declares `provider_id`, `adapter: approved_feed_v1`, exact
 `blank_artwork_review_reference`, `approved_by`, `approved_at`,
 `rights_policy: perpetual_private_display`,
 `audience: all_authenticated_wallet_owners`, `metadata_stripping_allowed: true`,
-`countries`, `networks`, `timeout_seconds` (1–15, default 5), and
-`approval_max_age_seconds` (60–86400, default 3600).
+`countries`, `networks`, `timeout_seconds` (1 to 15, default 5), and
+`approval_max_age_seconds` (60 to 86400, default 3600).
 No vendor response can create this grant. Changing any grant field invalidates
 its imported approvals until re-admission, including with the same feed revision.
 
@@ -158,14 +157,14 @@ uv run python scripts/sync_wallet_artwork.py --provider approved-source-id --app
 Dry-run is the default and writes no files. `--apply` is a privileged operator
 action, never a browser/owner route. Exit 2 means unconfigured; other failures
 produce a closed `provider_sync_failed` code, aggregate counters and nonzero exit.
-The operator schedule is intentionally not deployed or enabled by this PR.
+No operator sync schedule is deployed or enabled by default.
 
 The complete snapshot first publishes verified revocations/omissions and marks
 that source incomplete. New selections from an incomplete source are rejected.
 Images are decoded and re-encoded in a worker thread, preserving proportions and
 pixels while stripping metadata. Only single-frame PNG/JPEG/WebP is accepted:
 source <=1 MiB, output <=512 KiB, <=2048 per side, <=2 million pixels,
-landscape/portrait long-to-short ratio 1.45–1.75. SVG, animation, corrupt information,
+landscape/portrait long-to-short ratio 1.45 to 1.75. SVG, animation, corrupt information,
 wrong MIME, oversized images and dirty published rasters fail closed. The
 independent source review and per-asset issuer blank-art attestation address
 personalized content; image decoding cannot prove absence of printed secrets.
@@ -229,7 +228,7 @@ secrets. UAT requires its own reviewed source grant, sandbox entitlement and
 isolated secret/storage mount. Production requires all activation conditions
 above, environment-specific secrets, monitored sync and native/device release
 proof. Missing configuration leaves Wallet's photo and simple designs working.
-No production activation, merge or deployment is part of this change.
+Production activation requires a separate reviewed deployment once all conditions above are met.
 
 ## Visual verification
 

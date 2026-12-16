@@ -17,8 +17,7 @@ import { cn } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle } from "@/lib/morphy-ux/card";
 import { Icon } from "@/lib/morphy-ux/ui";
 
-import { formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/kai/market-value-format";
 // =============================================================================
 // TYPES
 // =============================================================================
@@ -95,7 +94,6 @@ function FlowRow({ label, value, type = "neutral", highlight, icon }: FlowRowPro
 // =============================================================================
 
 export function CashFlowCard({ cashFlow, className }: CashFlowCardProps) {
-  useMarketCurrency();
   if (!cashFlow) {
     return null;
   }

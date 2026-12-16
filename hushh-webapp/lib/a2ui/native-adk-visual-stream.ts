@@ -2,7 +2,8 @@ import { parseSSEBlocks } from "../streaming/sse-parser";
 import { boundedAgentEvents } from "../services/agent-event-boundary";
 import { parseMainLocationProposal, type MainLocationProposal } from "../agent/main-chat-location-contract";
 import { readFileScheduleProposal, type FileScheduleProposal } from "../agent/file-schedule-proposal";
-import { readGoalPlanProposal, type GoalPlanProposal } from "../goals/goal-plan-proposal";
+import { readPodScheduleControl, readPodScheduleProposal, type PodScheduleReview } from "../agent/pod-schedule-proposal";
+import { readGoalChatProposal, type GoalChatProposal } from "../goals/goal-plan-proposal";
 import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 
 const ONE_ROOT = "one";
@@ -11,8 +12,26 @@ const NATIVE_ERROR_CODES = [
   "POD_CHAT_BUSY", "POD_CHAT_UPDATING", "AGENT_ERROR", "PUPPY_NOT_CONFIGURED",
   "PUPPY_SESSION_UNAVAILABLE", "PUPPY_KEY_REFUSED", "PUPPY_UNAVAILABLE",
 ] as const;
-const NATIVE_EVENTS = new Set(["message", "start", "activity", "portfolio_context", "review", "done", "error", "browser_task"]);
+const NATIVE_EVENTS = new Set([
+  "message",
+  "start",
+  "activity",
+  "portfolio_context",
+  "plaid_context",
+  "review",
+  "done",
+  "error",
+  "browser_task",
+  "client_directive",
+]);
 type NativeErrorCode = typeof NATIVE_ERROR_CODES[number];
+
+export type NativeClientDirective = {
+  id: string;
+  kind: "action" | "confirm_action" | "navigate";
+  payload: Record<string, unknown>;
+};
+type ClientDirectiveObserver = (directive: NativeClientDirective, sessionId?: string) => void;
 
 export type NativeBrowserTaskReceipt = {
   invocationId: string;
@@ -32,9 +51,11 @@ export type NativeAdkTurnOutput = {
   serverMessageId?: string;
   activity?: string[];
   locationChatProposal?: MainLocationProposal;
-  goalPlanProposal?: GoalPlanProposal;
+  goalPlanProposal?: GoalChatProposal;
   fileScheduleProposal?: FileScheduleProposal;
+  podScheduleProposal?: PodScheduleReview;
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
+  plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
 };
 
 export function createNativeAdkTurnOutput(): NativeAdkTurnOutput {
@@ -73,10 +94,24 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   let locationChatProposal = output.locationChatProposal;
   let goalPlanProposal = output.goalPlanProposal;
   let fileScheduleProposal = output.fileScheduleProposal;
+  let podScheduleProposal = output.podScheduleProposal;
   for (const part of projected) {
     const response = object(part?.functionResponse);
-    if (output.sessionId && response?.name === "propose_goal_plan") {
-      goalPlanProposal ??= readGoalPlanProposal(response.response) ?? undefined;
+    if (output.sessionId && (response?.name === "propose_goal_plan" || response?.name === "review_saved_goal_workspace")) {
+      // The agent can refine a draft after a lookup. Keep the first action's
+      // kind fixed and never replace a saved-item review with a different action.
+      const candidate = readGoalChatProposal(response.name, response.response);
+      if (!goalPlanProposal && candidate) {
+        goalPlanProposal = candidate;
+      } else if (goalPlanProposal && !("workspace" in goalPlanProposal) && candidate && !("workspace" in candidate) &&
+        (candidate.clarification || candidate.steps?.length)) {
+        goalPlanProposal = candidate;
+      }
+      continue;
+    }
+    if (output.sessionId && (response?.name === "propose_pod_schedule" || response?.name === "review_pod_schedule_control")) {
+      const readProposal = response.name === "review_pod_schedule_control" ? readPodScheduleControl : readPodScheduleProposal;
+      podScheduleProposal ??= readProposal(response.response) ?? undefined;
       continue;
     }
     if (output.sessionId && response?.name === "propose_file_schedule") {
@@ -93,8 +128,9 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     for (const message of messages) surfaces = applyA2uiMessage(surfaces, message);
   }
   if (!text && surfaces === output.surfaces && locationChatProposal === output.locationChatProposal &&
-      goalPlanProposal === output.goalPlanProposal && fileScheduleProposal === output.fileScheduleProposal) return output;
-  const next = { ...output, surfaces, locationChatProposal, goalPlanProposal, fileScheduleProposal };
+      goalPlanProposal === output.goalPlanProposal && fileScheduleProposal === output.fileScheduleProposal &&
+      podScheduleProposal === output.podScheduleProposal) return output;
+  const next = { ...output, surfaces, locationChatProposal, goalPlanProposal, fileScheduleProposal, podScheduleProposal };
   if (!text) return next;
   // ADK's settled text is the aggregate from the model call. Replace its
   // provisional chunks instead of appending the same answer twice.
@@ -103,10 +139,31 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   return { ...next, settledText: output.settledText + text, partialText: "", serverMessageId: eventId };
 }
 
+function clientDirectiveEvent(value: unknown): NativeClientDirective | null {
+  const record = object(value);
+  const payload = object(record?.payload);
+  if (!record || !payload) return null;
+  const id = typeof record.id === "string" ? record.id.trim() : "";
+  const kind = record.kind;
+  if (
+    !id ||
+    id.length > 200 ||
+    !/^[A-Za-z0-9_.:-]+$/.test(id) ||
+    (kind !== "action" && kind !== "confirm_action" && kind !== "navigate")
+  ) {
+    return null;
+  }
+  const actionId = typeof payload.actionId === "string" ? payload.actionId.trim() : "";
+  const type = typeof payload.type === "string" ? payload.type.trim() : "";
+  if (!actionId && !type) return null;
+  return { id, kind, payload };
+}
+
 export function consumeNativeAdkFrames(
   output: NativeAdkTurnOutput, chunk: string, remainder = "",
   onBrowserTask?: BrowserTaskObserver,
   locationChatReview = false,
+  onClientDirective?: ClientDirectiveObserver,
 ): { output: NativeAdkTurnOutput; remainder: string } {
   const parsed = parseSSEBlocks(chunk, remainder, "message");
   let next = output;
@@ -131,6 +188,11 @@ export function consumeNativeAdkFrames(
       if (receipt) onBrowserTask?.(receipt, next.sessionId);
       continue;
     }
+    if (event === "client_directive") {
+      const directive = clientDirectiveEvent(payload);
+      if (directive) onClientDirective?.(directive, next.sessionId);
+      continue;
+    }
     if (event === "start" && !next.sessionId && typeof payload.sessionId === "string" &&
         /^[A-Za-z0-9_.:-]{1,200}$/.test(payload.sessionId)) {
       next = { ...next, sessionId: payload.sessionId };
@@ -143,6 +205,14 @@ export function consumeNativeAdkFrames(
         requestId: payload.requestId,
         request: payload.request,
         ...(payload.allocationValues === true ? { allocationValues: true } : {}),
+      } };
+    } else if (event === "plaid_context" && next.sessionId &&
+        typeof payload.requestId === "string" && /^[a-f0-9]{48}$/.test(payload.requestId) &&
+        (payload.tool === "read_plaid_mirror" || payload.tool === "sync_plaid_connector")) {
+      next = { ...next, plaidContext: {
+        requestId: payload.requestId,
+        tool: payload.tool,
+        request: payload.request,
       } };
     } else if (event === "done" && Object.keys(payload).length === 0) {
       next = { ...next, status: "complete", settledText: next.settledText + next.partialText, partialText: "" };
@@ -162,6 +232,7 @@ export async function readNativeAdkTurn(
   onOutput: (turn: NativeAdkTurnOutput) => void,
   onBrowserTask?: BrowserTaskObserver,
   locationChatReview = false,
+  onClientDirective?: ClientDirectiveObserver,
 ): Promise<NativeAdkTurnOutput> {
   const type = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   if (!response.ok || type !== "text/event-stream" || !response.body) {
@@ -176,7 +247,14 @@ export async function readNativeAdkTurn(
     while (output.status === "streaming") {
       const { value, done } = await reader.read();
       if (done) break;
-      const next = consumeNativeAdkFrames(output, decoder.decode(value, { stream: true }), remainder, onBrowserTask, locationChatReview);
+      const next = consumeNativeAdkFrames(
+        output,
+        decoder.decode(value, { stream: true }),
+        remainder,
+        onBrowserTask,
+        locationChatReview,
+        onClientDirective,
+      );
       remainder = next.remainder;
       if (next.output !== output) {
         output = next.output;

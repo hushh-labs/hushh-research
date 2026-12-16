@@ -2411,6 +2411,8 @@ def store_location_envelope(
 @router.get("/location/grants/{grant_id}/envelope")
 def view_latest_location_envelope(
     grant_id: _GrantId,
+    request: Request,
+    response: Response,
     allow_empty: bool = Query(
         False,
         description=(
@@ -2420,14 +2422,35 @@ def view_latest_location_envelope(
             "error contract they branch on."
         ),
     ),
+    last_envelope_id: str | None = Query(
+        None,
+        description=(
+            "Optional client-known latest envelope UUID. When unchanged, returns "
+            "HTTP 304 Not Modified without emitting duplicate location_share_viewed events."
+        ),
+    ),
     token_data: dict = Depends(require_vault_owner_token),
 ):
+    _set_private_no_store(response)
     try:
-        return _service().view_latest_envelope(
+        if_none_match = request.headers.get("if-none-match")
+        result = _service().view_latest_envelope(
             recipient_user_id=_user_id(token_data),
             grant_id=grant_id,
             allow_empty=allow_empty,
+            if_none_match=if_none_match,
+            last_envelope_id=last_envelope_id,
         )
+        if result.get("status") == "not_modified":
+            etag_id = str(result.get("envelopeId") or "").strip()
+            headers = {"Cache-Control": "private, no-store"}
+            if etag_id:
+                headers["ETag"] = f'"{etag_id}"'
+            return Response(status_code=304, headers=headers)
+        envelope = result.get("envelope")
+        if isinstance(envelope, dict) and envelope.get("id"):
+            response.headers["ETag"] = f'"{envelope["id"]}"'
+        return result
     except Exception as exc:
         raise _handle_error(exc) from exc
 

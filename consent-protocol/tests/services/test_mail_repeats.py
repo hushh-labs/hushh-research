@@ -299,3 +299,126 @@ def test_the_private_ledger_shows_one_card_for_an_ask_saved_under_two_conversati
         ledger.threads["t1"][2][0]["id"] == "att_a" and ledger.threads["t2"][2][0]["id"] == "att_b"
     )
     assert "repeat_count" not in ledger.threads["t1"][2][0]
+
+
+# --- a repeat is recognised by what the message says, counted by distinct messages, in any order ---
+
+FORWARDED = (
+    "FYI please see below\n\n---------- Forwarded message ---------\n"
+    "From: Priya Nair <priya@example.com>\nSubject: Vendor agreement\n\n" + ASK + "."
+)
+
+
+def _three_sends(threads):
+    """Two identical sends and a forward of them, under three different subjects."""
+    return [
+        _row("a", thread=threads[0], day=19, subject="Expense report for November"),
+        _row("b", thread=threads[1], day=20, subject="Expense report for November"),
+        _row(
+            "fwd",
+            thread=threads[2],
+            name="Ravi Rao",
+            address="ravi@example.com",
+            subject="Fwd: Expense report for November",
+            text=FORWARDED,
+            day=21,
+        ),
+    ]
+
+
+def test_two_identical_sends_and_a_forward_in_one_conversation_are_counted_three_times():
+    rows = _three_sends(["t1", "t1", "t1"])
+    result = _verify(rows, lambda ids: [_reply(*ids["b"])])
+    assert [card["repeat_count"] for card in result["attention"]] == [3]
+
+
+def test_the_same_three_in_three_conversations_are_one_card_counted_three_times_whatever_the_model_called_them():
+    rows = _three_sends(["t1", "t2", "t3"])
+    titles = ["Approve the expense report", "Review the November report", "Sign off on expenses"]
+    quotes = [ASK, ASK[:40], ASK[10:]]
+
+    def asks(ids):
+        return [
+            _reply(*ids[name], title=titles[n], quote=quotes[n])
+            for n, name in enumerate(["a", "b", "fwd"])
+        ]
+
+    result = _verify(rows, asks)
+    assert [card["repeat_count"] for card in result["attention"]] == [3]
+    # What was counted is private: neither the fingerprint nor the message list leaves the brief.
+    assert not any(key.startswith("_") for card in result["attention"] for key in card)
+
+
+def test_a_reply_that_repeats_the_body_under_a_new_subject_folds_into_the_same_card():
+    rows = [
+        _row("a", thread="t1", day=19, subject="Q4 budget - final numbers", text=ASK),
+        _row("b", thread="t2", day=20, subject="Re: Q4 budget - final numbers", text=ASK),
+    ]
+    result = _verify(
+        rows,
+        lambda ids: [
+            _reply(*ids["a"], title="Approve the final budget"),
+            _reply(*ids["b"], title="Confirm the final numbers", quote=ASK[:50]),
+        ],
+    )
+    assert [card["repeat_count"] for card in result["attention"]] == [2]
+
+
+def test_the_same_subject_and_title_with_a_different_body_stay_two_cards():
+    other = ASK.replace("28 Nov", "5 Dec")
+    rows = [
+        _row("a", thread="t1", day=19, subject="Vendor agreement", text=ASK),
+        _row("b", thread="t2", day=20, subject="Vendor agreement", text=other),
+    ]
+    result = _verify(
+        rows,
+        lambda ids: [
+            _reply(*ids["a"]),
+            _reply(ids["b"][0], ids["b"][1], quote=other, date="2026-12-05", date_text="5 Dec"),
+        ],
+    )
+    assert len(result["attention"]) == 2
+    assert all("repeat_count" not in card for card in result["attention"])
+
+
+def test_two_conversations_that_name_the_same_message_count_it_once():
+    first = _card("att_a", on="2026-11-20", _body="d1", _body_long=True, _proofs=["m1", "m2"])
+    second = _card("att_b", on="2026-11-21", _body="d1", _body_long=True, _proofs=["m2", "m3"])
+    (merged,) = merge_repeats([first, second])
+    assert merged["repeat_count"] == 3
+    assert merged["_proofs"] == ["m1", "m2", "m3"]
+
+
+def test_the_groups_and_the_count_do_not_depend_on_the_order_the_cards_were_read():
+    cards = [
+        _card(f"att_{name}", on="2026-11-20", _body="d1", _body_long=True, _proofs=[name])
+        for name in ("c", "a", "b")
+    ]
+    forward = merge_repeats(cards)
+    backward = merge_repeats(list(reversed(cards)))
+    assert forward == backward
+    assert [card["id"] for card in forward] == ["att_a"]
+    assert forward[0]["repeat_count"] == 3
+
+
+def test_a_short_body_is_tied_to_one_person_and_a_long_one_is_not():
+    short = _card("att_a", person="Priya Nair", _body="s1", _body_long=False, _proofs=["m1"])
+    other = _card("att_b", person="Sam Iyer", _body="s1", _body_long=False, _proofs=["m2"])
+    assert len(merge_repeats([short, other])) == 2
+    long_a = _card("att_c", person="Priya Nair", _body="l1", _body_long=True, _proofs=["m3"])
+    long_b = _card("att_d", person="Ravi Rao", _body="l1", _body_long=True, _proofs=["m4"])
+    assert len(merge_repeats([long_a, long_b])) == 1
+
+
+def test_proof_union_never_invents_a_second_delivery_and_counts_the_whole_window():
+    def card(key, proofs):
+        return _card(key, _body="same", _sender_key="sender", person=key, _proofs=proofs)
+
+    a = card("a", ["one"])
+    b = card("b", ["one"])
+    assert "repeat_count" not in merge_repeats([a, b])[0]
+    first = card("first", ["one", "two", "three"])
+    second = card("second", ["four", "five", "six"])
+    for rows in ([a, b, first, second], [second, first, b, a]):
+        [merged] = merge_repeats(rows)
+        assert merged["repeat_count"] == 6

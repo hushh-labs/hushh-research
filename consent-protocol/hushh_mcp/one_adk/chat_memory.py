@@ -292,6 +292,73 @@ def _groups(contents: list[Any]) -> list[list[Any]]:
     return groups
 
 
+# A cold 102-tool Puppy request already uses ~19k prompt tokens. Another
+# 8k took prefill past 15 s on the reference Mac. Limit *history* to about
+# half that increment for ordinary text. The active turn is never clipped.
+_PUPPY_HISTORY_BYTES = 16 * 1024
+
+
+def _fit_puppy_history(
+    request: Any, budget: ContextBudget, reserve: int, total: int
+) -> tuple[int, int]:
+    """Fit complete exchanges, including the digest, without re-encoding the tools per cut."""
+    from hushh_mcp.one_adk.rolling_horizon import (
+        HORIZON_CACHE_STEP_TURNS,
+        digest_trimmed_history,
+    )
+
+    contents = list(request.contents or [])
+    groups = _groups(contents)
+    # Count the ADK envelope separately. It includes untransmitted declaration
+    # fields. ~110k serialized bytes gave ~19k tokens on the reference catalog.
+    # Keep a margin on that estimate and charge variable input byte for byte.
+    body = len(_json(contents).encode())
+    fixed = total - body
+    prefix = math.ceil(fixed / 4)
+    available = budget.context - reserve - prefix
+    # Queued user input can follow the turn carrying fresh owner context.
+    active = next(
+        (
+            i
+            for i, group in enumerate(groups)
+            if any(
+                (part.text or "").startswith("[TURN RUNTIME CONTEXT")
+                for item in group
+                for part in item.parts or []
+            )
+        ),
+        len(groups) - 1,
+    )
+    if active <= 0:
+        return total, prefix + body
+    live = [item for group in groups[active:] for item in group]
+    limit = min(available, len(_json(live).encode()) + _PUPPY_HISTORY_BYTES)
+    if body <= limit:
+        return total, prefix + body
+
+    # Prefer stable four-turn cuts. At the last block retain the newest
+    # complete exchange whenever possible, even if only that pair fits.
+    cuts = list(range(HORIZON_CACHE_STEP_TURNS, active - 1, HORIZON_CACHE_STEP_TURNS))
+    if active > 1:
+        cuts.append(active - 1)
+    cuts.append(active)
+    for cut in cuts:
+        kept = [item for group in groups[cut:] for item in group]
+        remaining = limit - len(_json(kept).encode())
+        if remaining < 0:
+            continue
+        removed = [item for group in groups[:cut] for item in group]
+        candidate = digest_trimmed_history(removed, kept, remaining_bytes=remaining)
+        size = len(_json(candidate).encode())
+        if size <= limit:
+            request.contents = candidate
+            return fixed + size, prefix + size
+    # An oversized current invocation still belongs to the model in full.
+    request.contents = live
+    size = len(_json(live).encode())
+    return fixed + size, prefix + size
+
+
 def fit_recent_context(
     request: Any,
     budget: ContextBudget,
@@ -416,30 +483,53 @@ def _record_usage(value: dict) -> None:
 def chat_memory_before_model(callback_context: Any, llm_request: Any) -> None:
     """Final root callback: account, schedule without awaiting, then fit context."""
     session = callback_context.session
-    budget = context_budget(llm_request.model)
+    # Capacity belongs to the admitted model instance. A local model ID
+    # alone cannot tell us which window the owner actually loaded.
+    from hushh_mcp.runtime_providers.adk_model import ProviderAdkModel
+
+    get_invocation = getattr(callback_context, "get_invocation_context", None)
+    model = get_invocation().agent.model if callable(get_invocation) else None
+    if (
+        isinstance(model, ProviderAdkModel)
+        and model.provider == "puppy"
+        and model.loaded_context_tokens
+    ):
+        budget = ContextBudget(model.loaded_context_tokens, 2048, "device_loaded_window")
+    else:
+        budget = context_budget(llm_request.model)
     reserve = getattr(llm_request.config, "max_output_tokens", None) or budget.output
     state = callback_context.state
     ratio = _calibration_ratio(llm_request, state)
     applied = _apply_checkpoint(llm_request, session)
     estimated_bytes = estimate_request_tokens(llm_request)
     pending = False
-    if math.ceil(estimated_bytes * ratio) + reserve >= int(budget.context * 0.75):
-        pending = _schedule(callback_context, summary_snapshot(session))
-    final_bytes = fit_recent_context(
-        llm_request,
-        budget,
-        summary_applied=applied,
-        token_ratio=ratio,
-        estimated_bytes=estimated_bytes,
-    )
+    method = "calibrated_estimate" if ratio != 1.0 else "conservative_utf8_bytes"
+    if budget.kind == "device_loaded_window" and not applied:
+        # Pod text turns rebuild an in-memory session and have no prior usage
+        # sample. Reuse their deterministic digest without launching a summary.
+        final_bytes, input_tokens = _fit_puppy_history(
+            llm_request, budget, reserve, estimated_bytes
+        )
+        method = "device_prefix_estimate"
+    else:
+        if math.ceil(estimated_bytes * ratio) + reserve >= int(budget.context * 0.75):
+            pending = _schedule(callback_context, summary_snapshot(session))
+        final_bytes = fit_recent_context(
+            llm_request,
+            budget,
+            summary_applied=applied,
+            token_ratio=ratio,
+            estimated_bytes=estimated_bytes,
+        )
+        input_tokens = math.ceil(final_bytes * ratio)
     invocation_id = str(callback_context.invocation_id)
     usage = {
         "invocationId": invocation_id,
         "modelCallId": f"{invocation_id}:{uuid.uuid4().hex}",
-        "inputTokens": math.ceil(final_bytes * ratio),
+        "inputTokens": input_tokens,
         "outputReserveTokens": reserve,
         "contextBudgetTokens": budget.context,
-        "tokenCountMethod": "calibrated_estimate" if ratio != 1.0 else "conservative_utf8_bytes",
+        "tokenCountMethod": method,
         "contextBudgetKind": budget.kind,
         "summaryApplied": applied,
         "summaryPending": pending,

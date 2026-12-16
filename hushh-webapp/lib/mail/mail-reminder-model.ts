@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import type { AttentionItem, BriefPriority, BriefReminder, MailOrigin, PriorityLevel } from "@/lib/mail/mail-brief-client";
+import type { AttentionItem, BriefPriority, BriefReminder, MailOrigin, PriorityLevel, UpdateItem } from "@/lib/mail/mail-brief-client";
+import { foldAttentionRepeats, foldUpdateRepeats } from "@/lib/mail/mail-repeats";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
 /**
@@ -21,8 +22,8 @@ export const mailReminderSchema = z.object({
   account: identity,
   connection: identity,
   /** Which list the decision is about. */
-  subject: z.enum(["reminder", "attention"]),
-  /** The Overview item: a reminder's `rem_…` id, a card's id, or the id of a reminder the owner wrote. */
+  subject: z.enum(["reminder", "attention", "update"]),
+  /** The Overview item: a reminder's `rem_…` id, a card's id, a Recent update's id, or the id of a reminder the owner wrote. */
   item: z.string().min(1).max(64),
   /** `set`: the owner asked to be reminded. `snoozed`: hidden until its time. `dismissed`: hidden. */
   state: z.enum(["set", "snoozed", "dismissed"]),
@@ -160,18 +161,61 @@ function endsAfter(task: TodoItem, now: Date): boolean {
 }
 
 /**
- * Which cards are on the Overview. A card the owner snoozed is hidden until its time; one they
- * dismissed is hidden. Either returns when the conversation changes (a new message to answer). A
- * decision about a card the brief no longer holds changes nothing.
+ * The message a Recent update is about: what a decision about the update is tied to. When another copy of the
+ * same notice arrives the newest message changes, so the update is news again and is shown again.
+ */
+export function updateStamp(update: Pick<UpdateItem, "evidence">): string | null {
+  return update.evidence[0]?.sourceId ?? null;
+}
+
+/** The messages the owner already has a Follow-up for in this mailbox, whatever column it is in. */
+function followedMessages(tasks: readonly TodoItem[], mailbox: Mailbox): Set<string> {
+  const followed = new Set<string>();
+  for (const task of tasks) {
+    const item = task.mailFollowup;
+    if (
+      item &&
+      task.status !== "deleted" &&
+      task.sourceAgent === "gmail" &&
+      item.account === mailbox.account &&
+      item.connection === mailbox.connection
+    )
+      followed.add(item.source);
+  }
+  return followed;
+}
+
+/**
+ * Which cards are on the Overview. A card whose conversation is already a Follow-up (a draft was started or sent,
+ * or the owner tracks it) has moved there and is not listed twice. A card the owner snoozed is hidden until its
+ * time; one they dismissed is hidden. Either returns when the conversation changes (a new message to answer). A
+ * decision about a card the brief no longer holds changes nothing. The same ask that arrived more than once is one
+ * card that says how many times it came.
  */
 export function visibleAttention(cards: readonly AttentionItem[], tasks: readonly TodoItem[], mailbox: Mailbox, now: Date): AttentionItem[] {
   const held = decisions(tasks, mailbox, "attention");
-  return cards.filter((card) => {
+  const followed = followedMessages(tasks, mailbox);
+  return foldAttentionRepeats(cards).filter((card) => {
+    // The follow-up is tied to the message the draft was written on, so a newer message to answer is a new card.
+    if (followed.has(card.action.sourceId)) return false;
     const decision = held.get(card.id);
     if (!decision || decision.meta.stamp !== cardStamp(card)) return true;
     if (decision.meta.state === "dismissed") return decision.task.status !== "deleted";
     if (decision.meta.state === "snoozed") return !(decision.task.status === "pending" && endsAfter(decision.task, now));
     return true;
+  });
+}
+
+/**
+ * Which Recent updates are listed. A notice that came several times is one row that says how many. One the owner
+ * removed is hidden until another copy arrives; keeping one changes nothing.
+ */
+export function visibleUpdates(updates: readonly UpdateItem[], tasks: readonly TodoItem[], mailbox: Mailbox): UpdateItem[] {
+  const held = decisions(tasks, mailbox, "update");
+  return foldUpdateRepeats(updates).filter((update) => {
+    const decision = held.get(update.id);
+    if (!decision || decision.meta.stamp !== updateStamp(update)) return true;
+    return !(decision.meta.state === "dismissed" && decision.task.status === "deleted");
   });
 }
 

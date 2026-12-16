@@ -50,6 +50,7 @@ from hushh_mcp.services.pod_session_authority import (
     role_for_platform,
     verify_subject_proof,
 )
+from hushh_mcp.services.puppy_placement import puppy_placement_matches, puppy_sandbox_ready
 
 logger = logging.getLogger(__name__)
 
@@ -208,7 +209,8 @@ class PodBindingService:
             and _clean(readiness.get("serviceUid")) == service_uid
             and _clean(choice.get("podKeyId")) == _clean(row.get("pod_key_id"))
             and _clean(choice.get("serviceUid")) == service_uid
-            and is_owner_cloud_target(row.get("deployment_target"))
+            and "erasure" not in metadata
+            and puppy_placement_matches(row, choice)
         )
 
     async def set_puppy_access(
@@ -222,11 +224,14 @@ class PodBindingService:
                 "TRUSTED_DEVICE_NOT_ACTIVE", "An active Puppy device is required.", status=403
             )
         if (
-            not is_owner_cloud_target(row.get("deployment_target"))
+            not (
+                is_owner_cloud_target(row.get("deployment_target"))
+                or puppy_sandbox_ready(row, withdrawal=not enabled)
+            )
             or _clean(row.get("status")) != "provisioned"
         ):
             raise PodBindingError(
-                "PUPPY_REQUIRES_BYOC_POD", "Puppy requires your active BYOC pod.", status=409
+                "PUPPY_REQUIRES_BYOC_POD", "Puppy requires an eligible private pod.", status=409
             )
         metadata = (
             row.get("backend_metadata") if isinstance(row.get("backend_metadata"), dict) else {}
@@ -239,21 +244,45 @@ class PodBindingService:
                 status=409,
             )
         if enabled:
-            await self.endpoint(user_id=user_id)
+            await self.endpoint(user_id=user_id, authorized_row=row)
         choice = {
             "enabled": enabled,
             "podKeyId": pod_key_id,
             "serviceUid": _clean(metadata.get("serviceUid")),
             "updatedAt": int(self._clock() * 1000),
         }
+        if row.get("deployment_target") == "ace":
+            choice["sandboxAdmission"] = metadata["hostedAceAdmission"]
         binding_version = await self._registry.record_puppy_access(
-            user_id=user_id, device_id=device_id, access=choice
+            user_id=user_id,
+            device_id=device_id,
+            access=choice,
+            readiness=metadata.get("directReadiness"),
+            previous=(metadata.get("puppyAccess") or {}).get(device_id),
         )
-        return {"deviceId": device_id, "bindingVersion": binding_version, **choice}
+        if binding_version is None:
+            raise PodBindingError(
+                "POD_BINDING_CHANGED", "Device or pod changed. Refresh it.", status=409
+            )
+        return {
+            "deviceId": device_id,
+            "bindingVersion": binding_version,
+            **{k: v for k, v in choice.items() if k != "sandboxAdmission"},
+        }
 
     async def get_puppy_access(self, *, user_id: str, device_id: str) -> dict[str, Any]:
         row = await self._owner_row(user_id, request_id=f"puppy-access-read:{device_id}")
-        return {"deviceId": device_id, "enabled": self.puppy_access_approved(row, device_id)}
+        enabled = self.puppy_access_approved(row, device_id)
+        result = {"deviceId": device_id, "enabled": enabled}
+        if not enabled and puppy_sandbox_ready(row, withdrawal=True):
+            metadata = row["backend_metadata"]
+            choice = (metadata.get("puppyAccess") or {}).get(device_id) or {}
+            if (
+                choice.get("enabled") is True
+                and choice.get("sandboxAdmission") == metadata["hostedAceAdmission"]
+            ):
+                result["withdrawalAvailable"] = True
+        return result
 
     # -- bindings -------------------------------------------------------------------
 
@@ -264,10 +293,12 @@ class PodBindingService:
         row = await self._owner_row(user_id, request_id=f"pod-binding:{device_id}")
         pod_key_id, _pod_public_key, _url = self._deployment(row)
         deployment_target = _clean(row.get("deployment_target")) or None
-        if puppy_inference and not is_owner_cloud_target(deployment_target):
+        if puppy_inference and not (
+            is_owner_cloud_target(deployment_target) or puppy_sandbox_ready(row)
+        ):
             raise PodBindingError(
                 "PUPPY_REQUIRES_BYOC_POD",
-                "Puppy inference is available only on the owner's BYOC pod.",
+                "Puppy inference requires an eligible private pod.",
                 status=409,
             )
         device = self._devices.active_device(user_id=user_id, device_id=device_id)
@@ -326,12 +357,7 @@ class PodBindingService:
                 "envelope": envelope,
             },
             puppy_approval=(
-                {
-                    "podKeyId": pod_key_id,
-                    "serviceUid": _clean((row.get("backend_metadata") or {}).get("serviceUid")),
-                }
-                if puppy_inference
-                else None
+                row["backend_metadata"]["puppyAccess"][device_id] if puppy_inference else None
             ),
         )
         if recorded is False:
@@ -361,6 +387,10 @@ class PodBindingService:
             return None
         if "puppy.inference" in (record.get("scopes") or []) and not self.puppy_access_approved(
             row, device_id
+        ):
+            return None
+        if _clean(record.get("role")) == "app" and not set(APP_SCOPES).issubset(
+            set(record.get("scopes") or [])
         ):
             return None
         return {

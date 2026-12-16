@@ -24,8 +24,10 @@ import {
 import { cn } from "@/lib/utils";
 import { marketSnapshotForTicker, type TickerMarketSnapshot } from "@/lib/kai/market-snapshot";
 
-import { formatCurrency } from "@/lib/kai/market-value-format";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import {
+  formatNativeCurrency,
+  inferListingCurrency,
+} from "@/lib/kai/market-value-format";
 function formatPercent(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "Change unavailable";
   const sign = value > 0 ? "+" : "";
@@ -88,7 +90,6 @@ export function StockComparisonPreview({
   embeddedInDetailSurface?: boolean;
   showStartAction?: boolean;
 }) {
-  useMarketCurrency();
   const displaySources = preview?.pick_sources || [];
   const selectedSource =
     displaySources.find((source) => source.id === (activePickSource || preview?.active_pick_source)) ||
@@ -99,6 +100,10 @@ export function StockComparisonPreview({
   const fallback = marketSnapshotForTicker(marketSnapshot, preview?.symbol ?? marketSnapshot?.ticker ?? "");
   const usingSnapshot = fallback?.last_price != null && !(directQuote?.price != null && directQuote.price > 0);
   const price = usingSnapshot ? fallback.last_price : directQuote?.price;
+  const quoteCurrency = inferListingCurrency(
+    preview?.symbol ?? marketSnapshot?.ticker,
+    (directQuote as { currency?: string | null } | undefined)?.currency,
+  );
   const change = usingSnapshot ? fallback.change_pct : directQuote?.change_pct;
   const asOf = usingSnapshot ? fallback.observed_at : directQuote?.as_of;
   const quoteCard = (
@@ -112,7 +117,7 @@ export function StockComparisonPreview({
         {!embeddedInDetailSurface && preview ? <Badge variant="secondary">{preview.symbol}</Badge> : null}
       </div>
       <div className={cn("flex flex-wrap items-end gap-x-4 gap-y-2", embeddedInDetailSurface ? "mt-2" : "mt-4")}>
-        <p className="ui-text-row-label-emphasized tabular-nums">{formatCurrency(price)}</p>
+        <p className="ui-text-row-label-emphasized tabular-nums">{formatNativeCurrency(price, quoteCurrency)}</p>
         {change != null ? <p className={cn("ui-text-row-label-emphasized tabular-nums", change > 0 ? "text-emerald-600" : change < 0 ? "text-rose-600" : "text-muted-foreground")}>
           {formatPercent(change)}
         </p> : null}

@@ -39,6 +39,17 @@ import { useNativePanelPresentation } from "@/lib/capacitor/native-panel-present
 
 const selector =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+// A drawer with Connectors returns to that control. Keep the chat-only
+// fallback separate so DOM order cannot focus Search ahead of Connectors.
+function focusHistoryControl(panel: HTMLElement | null) {
+  const target = panel?.querySelector<HTMLElement>("[data-chat-connectors-button]:enabled")
+    ?? panel?.querySelector<HTMLElement>(
+      '[data-chat-new-button]:enabled, input[type="search"]:enabled, [data-agent-history-controls] > button:enabled',
+    );
+  target?.focus({ preventScroll: true });
+}
+
 export type ConnectionsDrawerMode = "chats" | "connections";
 
 export type ConnectionsDrawerState = {
@@ -200,8 +211,7 @@ export function AgentConnectionsDrawer({
       void Promise.allSettled(entry.map(animation => animation.finished)).then(() => {
         if (!current || body !== drawer.current || modalActive.current || drawer.current?.closest("[inert]") ||
             document.activeElement !== initialFocus) return;
-        drawer.current?.querySelector<HTMLElement>('[aria-label="Open Connectors"]')
-          ?.focus({ preventScroll: true });
+        focusHistoryControl(drawer.current);
       });
     });
     return () => { current = false; cancelAnimationFrame(frame); };
@@ -269,7 +279,7 @@ export function AgentConnectionsDrawer({
         // A bottom sheet's grabber may retain focus through exit. Complete the
         // handoff after Radix releases its trap, preserving newer History input.
         if (active === document.body || active instanceof HTMLElement && active.closest('[data-connector-host], [data-slot="sheet-content"], [data-slot="dialog-content"]')) {
-          drawer.current?.querySelector<HTMLElement>('[aria-label="Open Connectors"]')?.focus({ preventScroll: true });
+          focusHistoryControl(drawer.current);
         }
         return;
       }

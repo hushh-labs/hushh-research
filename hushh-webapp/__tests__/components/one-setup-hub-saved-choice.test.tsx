@@ -33,7 +33,7 @@ const state = vi.hoisted(() => ({
   updatePreferences: vi.fn(),
   acknowledgeSetupExit: vi.fn(),
   emailStatus: "loading" as "loading" | "saving" | "failed",
-  personalAgentStatus: { hostingMode: "shared", state: "none", deploymentTarget: null as string | null } as Record<string, unknown>,
+  personalAgentStatus: { hostingMode: "unplaced", state: "none", deploymentTarget: null as string | null } as Record<string, unknown>,
 }));
 vi.mock("@/components/account/use-marketing-preference", () => ({ useMarketingPreference: () => ({
   value: state.emailStatus === "saving" ? { enabled: false, frequency: "weekly" } : null,
@@ -127,7 +127,7 @@ beforeEach(() => {
   state.hasCloudProject = true;
   state.saved = false;
   state.emailStatus = "loading";
-  state.personalAgentStatus = { hostingMode: "shared", state: "none", deploymentTarget: null };
+  state.personalAgentStatus = { hostingMode: "unplaced", state: "none", deploymentTarget: null };
   state.choice = "hushh_managed_vertex";
   state.stagedGeminiKey = false;
   state.savedGeminiKey = false;

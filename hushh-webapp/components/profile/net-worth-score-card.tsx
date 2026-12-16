@@ -28,7 +28,7 @@ export function NetWorthScoreCard({
 }) {
   const display = netWorthScoreDisplay(report);
   return (
-    <section aria-label="Net Worth Score" className="min-w-0 rounded-2xl border [font-family:var(--font-app-body)] border-emerald-700 bg-[#102c23] p-5 text-[#f2efe3]">
+    <section aria-label="Net Worth Score" className="min-h-[124px] min-w-0 rounded-2xl border [font-family:var(--font-app-body)] border-emerald-700 bg-[#102c23] p-5 text-[#f2efe3]">
       {!detail && <h2 className="text-base font-semibold">
         {onOpen ? <button type="button" onClick={onOpen}
           className="flex min-h-11 w-full items-center justify-between gap-2 text-start">

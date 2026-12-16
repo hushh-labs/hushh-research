@@ -4,7 +4,6 @@ import { useEffect, useMemo, useState } from "react";
 import { Lightbulb } from "@/components/icons";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
-import { PortfolioDeclineChart } from "@/components/kai/charts/portfolio-decline-chart";
 import { PortfolioHistoryChart } from "@/components/kai/charts/portfolio-history-chart";
 import type { PortfolioData } from "@/components/kai/types/portfolio";
 import { FinancePersonaBadge } from "@/components/kai/onboarding/finance-persona-form";
@@ -19,6 +18,7 @@ import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events"
 import { portfolioDownsideFacts } from "./portfolio-analysis-facts";
 import type { DashboardViewModel } from "./dashboard-data-mapper";
 import { overviewFacts } from "./portfolio-display-facts";
+import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
 
 function largestPosition(model?: DashboardViewModel) {
   if (!model || model.hero.totalValue <= 0) return null;
@@ -169,6 +169,16 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
     slices.push(`${color} ${start}% ${sliceEnd}%`);
   }
   const estimate = `−${(weight * drop).toFixed(1)}%`;
+  const portfolioCurrency =
+    model?.canonicalModel.positions.find((pos) => pos.currency)?.currency || "USD";
+  const estimatedDropAmount =
+    total > 0 && Number.isFinite(weight) && weight > 0
+      ? Math.round(((weight * drop) / 100) * total)
+      : null;
+  const formattedDropAmount =
+    estimatedDropAmount !== null && estimatedDropAmount > 0
+      ? `−${formatSavedPortfolioMoney(estimatedDropAmount, portfolioCurrency)}`
+      : null;
 
   return (
     <section className="grid gap-3 md:grid-cols-2" aria-label="Portfolio analysis" data-testid="portfolio-analysis">
@@ -188,7 +198,12 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
                       <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: color }} />
                       <span className="truncate" title={name}>{name}</span>
                     </dt>
-                    <dd className="shrink-0 ui-text-row-label-emphasized tabular-nums">{(value / mixTotal * 100).toFixed(1)}%</dd>
+                    <dd className="shrink-0 ui-text-row-label-emphasized tabular-nums">
+                      <span className="font-normal text-muted-foreground">
+                        {formatSavedPortfolioMoney(value, portfolioCurrency)} ·{" "}
+                      </span>
+                      <span>{(value / mixTotal * 100).toFixed(1)}%</span>
+                    </dd>
                   </div>
                 ))}
               </dl>
@@ -215,11 +230,14 @@ export function PortfolioAnalysis({ model, loading = false }: { model?: Dashboar
                 </ShellActionSurface>
               ))}
             </div>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-2" aria-live="polite">
-              <span className="ui-text-row-description">Estimated portfolio change</span>
-              <strong className="ui-text-row-label-emphasized tabular-nums">{estimate}</strong>
-            </div>
-            <PortfolioDeclineChart drop={drop} />
+            <p className="rounded-xl border border-border/60 bg-muted/35 px-3 py-2.5 text-sm leading-relaxed text-foreground" aria-live="polite" data-testid="downside-plain-sentence">
+              <strong>Hypothetical stress check (not a real loss):</strong> If {scenarioSubject || "your investments"} fell{" "}
+              <strong>{drop}%</strong>, your overall portfolio would drop by roughly <strong>{estimate}</strong>
+              {formattedDropAmount ? (
+                <> (about <strong>{formattedDropAmount}</strong>)</>
+              ) : null}
+              .
+            </p>
             <p className={styles.description}>{scenario.assumptions}</p>
           </SurfaceCardContent>
         </SurfaceCard>
