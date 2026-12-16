@@ -653,7 +653,7 @@ describe("CalendarAgentPage", () => {
     );
   });
 
-  it.each(["stale", "storage", "missing", "read-only", "no-list", "duplicate", "wrong-attempt"])(
+  it.each(["stale", "storage", "missing", "read-only", "no-list", "duplicate", "wrong-attempt", "owner-switch"])(
     "checks the exact added account after a %s readback", async mode => {
       // Keep Web Crypto on real time and shorten only the inventory retry delay.
       const schedule = window.setTimeout.bind(window);
@@ -665,16 +665,19 @@ describe("CalendarAgentPage", () => {
         const added = { ...primary, account_id: "added" };
         const unrelated = { ...primary, account_id: "other" };
         const initial = { ...verifiedPrimary, accounts: [primary] };
-        const current = { ...initial, accounts: [primary, unrelated, added] };
         mocks.status.mockResolvedValueOnce(initial);
         mocks.status.mockResolvedValueOnce({ ...initial, accounts: [primary, unrelated] });
         const rows = mode === "duplicate" ? [added, added] : [{
           ...added, access_level: mode === "read-only" ? "read" : "manage", calendar_list_access: mode !== "no-list",
         }];
-        mocks.status.mockResolvedValue({ ...current, accounts: [primary, unrelated, ...rows] });
+        const readback = { ...initial, accounts: [primary, unrelated, ...rows] };
+        // Hold the second post-callback read independently of timer and Web Crypto ordering.
+        let finishRead!: (value: typeof readback) => void;
+        mocks.status.mockImplementationOnce(() => new Promise<typeof readback>(resolve => { finishRead = resolve; }));
+        mocks.status.mockResolvedValue(readback);
         mocks.startConnect.mockResolvedValue({ authorize_url:
           `https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=${encodeURIComponent(new URL("/one/profile/google/oauth/return", window.location.origin).href)}` });
-        render(<CalendarAgentPage />);
+        const view = render(<CalendarAgentPage />);
         fireEvent.click(await screen.findByRole("button", { name: "Add Calendar account" }));
         await waitForConsentWindow();
         const attempt = JSON.parse(mocks.popupAttempt);
@@ -689,17 +692,38 @@ describe("CalendarAgentPage", () => {
             window.dispatchEvent(new MessageEvent("message", { origin: window.location.origin, source: mocks.popup, data }));
           }
         });
-        expect(mocks.attemptSettled).not.toHaveBeenCalledWith("returned");
+        await waitFor(() => expect(mocks.status).toHaveBeenCalledTimes(3));
+        expect(mocks.attemptSettled).not.toHaveBeenCalled();
+        expect(screen.queryByText("Allow meeting files added")).toBeNull();
+        if (mode === "owner-switch") {
+          mocks.ownerId = "other-owner";
+          mocks.status.mockResolvedValue({ ...initial, accounts: [{ ...primary, account_id: "replacement" }] });
+          act(() => {
+            publishValidatedAuthSessionPrincipal({ firebaseUid: "other-owner", ownerId: "other-owner", accountGeneration: 1 });
+          });
+          view.rerender(<CalendarAgentPage />);
+          await screen.findByText("Allow meeting files replacement");
+          await act(async () => finishRead(readback));
+          expect(mocks.status).toHaveBeenCalledTimes(4);
+          expect(mocks.status).toHaveBeenLastCalledWith("firebase-token", "other-owner");
+          expect(mocks.attemptSettled).not.toHaveBeenCalled();
+          expect(screen.queryByText("Allow meeting files added")).toBeNull();
+          expect(screen.getByText("Allow meeting files replacement")).toBeVisible();
+          expect(mocks.startConnect).toHaveBeenCalledOnce();
+          return;
+        }
+        await act(async () => finishRead(readback));
         await waitFor(() => expect(mocks.attemptSettled).toHaveBeenCalled(), { timeout: 3000 });
         if (mode === "stale" || mode === "storage") {
+          expect(mocks.status).toHaveBeenCalledTimes(3);
           expect(mocks.attemptSettled).toHaveBeenCalledExactlyOnceWith("returned");
           expect(screen.getByText("Allow meeting files added")).toBeVisible();
         } else {
+          expect(mocks.status).toHaveBeenCalledTimes(4);
           expect(mocks.attemptSettled).toHaveBeenCalledExactlyOnceWith("failed");
           expect(screen.queryByText("Allow meeting files added")).toBeNull();
         }
         expect(mocks.startConnect).toHaveBeenCalledOnce();
-        expect(mocks.status.mock.calls.length).toBeLessThanOrEqual(4);
       } finally { retries.mockRestore(); }
     }
   );
