@@ -1390,3 +1390,89 @@ def test_advisor_review_brief_surface_uses_default_access_and_fee_terms_when_emp
     access_row = next(r for r in kv_list["rows"] if r["label"] == "Access & fees")
     assert "Access for one review session only" in access_row["value"]
     assert "Advisor fee confirmed in writing" in access_row["value"]
+
+
+@pytest.mark.asyncio
+async def test_trailing_adk_request_confirmation_and_out_of_order_mixed_id_siblings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Round-3 proof: trailing adk_request_confirmation maintains alternation and out-of-order mixed-ID siblings preserve both IDs."""
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk import agui_turn_timing, queued_input, tool_history
+
+    reg = queued_input.QueuedInputRegistry()
+    monkeypatch.setattr(queued_input, "registry", reg)
+    monkeypatch.setattr(
+        agent_tree, "_one_dynamic_turn_context", lambda _ctx: "Current time: 2026-12-16"
+    )
+
+    session_service = SimpleNamespace(append_event=AsyncMock(return_value=None))
+    invocation = SimpleNamespace(
+        invocation_id="inv-confirm-orphan",
+        branch="",
+        session_service=session_service,
+        session=SimpleNamespace(events=[]),
+    )
+
+    # 1. Trailing orphaned adk_request_confirmation (status="aborted_in_prior_turn")
+    #    followed by inject_dynamic_turn_context_before_model + club_queued_input.
+    req_confirm = SimpleNamespace(
+        contents=[
+            genai_types.Content(
+                role="model",
+                parts=[
+                    genai_types.Part(
+                        function_call=genai_types.FunctionCall(
+                            id=None,
+                            name="adk_request_confirmation",
+                            args={"hint": "Approve portfolio share"},
+                        )
+                    )
+                ],
+            )
+        ],
+        config=None,
+    )
+    cb_confirm = SimpleNamespace(
+        invocation_id="inv-confirm-orphan",
+        state={"temp:hussh:split_dynamic_context": True},
+        _invocation_context=invocation,
+    )
+    async with queued_input.run_scope("owner-1", "thread-confirm", "run-c", accepting=True):
+        reg.enqueue("owner-1", "thread-confirm", "client-msg-confirm-1", "Cancel that, check SPY")
+        agent_tree.heal_unanswered_function_calls_before_model(cb_confirm, req_confirm)
+        agui_turn_timing.timed_one_before_model(cb_confirm, req_confirm)
+        agent_tree.inject_dynamic_turn_context_before_model(cb_confirm, req_confirm)
+        await queued_input.club_queued_input(cb_confirm, req_confirm)
+
+    roles = [c.role for c in req_confirm.contents]
+    assert roles == ["model", "user", "model", "user"]
+    assert all(roles[i] != roles[i + 1] for i in range(len(roles) - 1))
+    healed_fr = req_confirm.contents[1].parts[0].function_response
+    assert healed_fr.name == "adk_request_confirmation"
+    assert healed_fr.response["status"] == "aborted_in_prior_turn"
+    # Dynamic context was NOT appended directly into the function_response turn.
+    assert len(req_confirm.contents[1].parts) == 1
+    assert any("Cancel that, check SPY" in (p.text or "") for p in req_confirm.contents[-1].parts)
+
+    # 2. Out-of-order mixed-ID sibling responses: [fr(id=None, "foo"), fr(id="c1", "foo")]
+    #    for calls (c1, c2) must assign c2 to the ID-less response and keep explicit c1!
+    c1 = genai_types.Part(function_call=genai_types.FunctionCall(id="c1", name="foo", args={}))
+    c2 = genai_types.Part(function_call=genai_types.FunctionCall(id="c2", name="foo", args={}))
+    fr_idless = genai_types.Part.from_function_response(name="foo", response={"result": "from_c2"})
+    fr_c1 = genai_types.Part.from_function_response(name="foo", response={"result": "from_c1"})
+    fr_c1.function_response.id = "c1"
+    mixed_contents = [
+        genai_types.Content(role="user", parts=[genai_types.Part.from_text(text="Run both")]),
+        genai_types.Content(role="model", parts=[c1, c2]),
+        genai_types.Content(role="user", parts=[fr_idless, fr_c1]),
+        genai_types.Content(role="user", parts=[genai_types.Part.from_text(text="Summarize")]),
+    ]
+    normalized, invalid_count, _ = tool_history.normalize_tool_results(mixed_contents)
+    assert invalid_count == 0
+    resp_parts = [p.function_response for p in normalized[2].parts if p.function_response]
+    assert [(r.id, r.response["result"]) for r in resp_parts] == [
+        ("c2", "from_c2"),
+        ("c1", "from_c1"),
+    ]

@@ -664,7 +664,9 @@ def _build_synthetic_function_response_parts(missing_calls: list[Any]) -> list[A
     return synthetic_parts
 
 
-_SYNTHETIC_INTERRUPTED_STATUSES = frozenset({"interrupted_read", "interrupted_unknown_outcome"})
+_SYNTHETIC_INTERRUPTED_STATUSES = frozenset(
+    {"aborted_in_prior_turn", "interrupted_read", "interrupted_unknown_outcome"}
+)
 
 
 def is_healed_synthetic_function_response_turn(content: Any) -> bool:
@@ -863,7 +865,14 @@ def inject_dynamic_turn_context_before_model(callback_context: Any, llm_request:
             return None
     if contents and is_healed_synthetic_function_response_turn(contents[-1]):
         contents.append(interrupted_model_boundary())
-    elif contents and getattr(contents[-1], "role", None) == "user":
+    elif (
+        contents
+        and getattr(contents[-1], "role", None) == "user"
+        and not any(
+            getattr(existing, "function_response", None)
+            for existing in (getattr(contents[-1], "parts", None) or [])
+        )
+    ):
         tail_parts = list(getattr(contents[-1], "parts", None) or [])
         tail_parts.append(part)
         contents[-1] = (
