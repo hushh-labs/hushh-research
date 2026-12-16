@@ -101,7 +101,7 @@ def test_focused_selection_runs_only_known_affected_regression_groups() -> None:
 
 def test_explicit_ci_control_scripts_are_controller_owned() -> None:
     for path in (
-        "consent-protocol/tests/test_stranded_recovery.py",
+        "scripts/ci/test_stranded_recovery.py",
         "scripts/ci/verify_stranded_recovery.py",
         "scripts/ci/reconcile_stranded_recovery.py",
         "consent-protocol/scripts/verify_azure_pwm_runtime.py",
@@ -149,6 +149,12 @@ def test_explicit_ci_control_scripts_are_controller_owned() -> None:
         assert selection.error is None
         assert selection.groups == ("controller",)
         assert "ci-path-ownership" in selection.check_ids
+        if path.endswith("stranded_recovery.py"):
+            owners = [
+                row.check_id for row in CHECKS if row.check_id in selection.check_ids
+                and "scripts/ci/test_stranded_recovery.py" in row.argv
+            ]
+            assert owners == ["account-deletion-release-workflow"]
         if path.endswith("watch_ci_window.py"):
             assert "local-ci-window" in selection.check_ids
         assert {

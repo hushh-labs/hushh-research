@@ -9,7 +9,7 @@ from zipfile import ZipFile
 
 import pytest
 
-CI = Path(__file__).resolve().parents[2] / "scripts" / "ci"
+CI = Path(__file__).resolve().parent
 sys.path.insert(0, str(CI))
 try:
     import reconcile_stranded_recovery as recovery
