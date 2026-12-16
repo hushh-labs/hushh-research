@@ -237,6 +237,7 @@ interface DebateStreamViewProps {
   showHeader?: boolean;
   detailsExpanded?: boolean;
   onDetailsExpandedChange?: (open: boolean) => void;
+  onStreamStateChange?: (state: "running" | "error" | "completed") => void;
 }
 
 type HeaderMarketQuote = {
@@ -402,6 +403,7 @@ export function DebateStreamView({
   showHeader = true,
   detailsExpanded,
   onDetailsExpandedChange,
+  onStreamStateChange,
 }: DebateStreamViewProps) {
   const setBusyOperation = useKaiSession((s) => s.setBusyOperation);
   const normalizedTicker = useMemo(
@@ -1255,6 +1257,19 @@ export function DebateStreamView({
       setBusyOperation("stock_analysis_stream", false);
     };
   }, [managerTask?.status, setBusyOperation]);
+
+  useEffect(() => {
+    if (!onStreamStateChange) return;
+    if (error || managerTask?.status === "failed" || managerTask?.status === "canceled") {
+      onStreamStateChange("error");
+      return;
+    }
+    if (managerTask?.status === "completed") {
+      onStreamStateChange("completed");
+      return;
+    }
+    onStreamStateChange("running");
+  }, [error, managerTask?.status, onStreamStateChange]);
 
   // -------------- RENDER ----------------
 

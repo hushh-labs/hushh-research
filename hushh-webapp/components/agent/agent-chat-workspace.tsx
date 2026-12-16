@@ -2953,6 +2953,7 @@ export function AgentChatWorkspace({
     () => null,
   );
   const [composerImportDismissed, setComposerImportDismissed] = useState(false);
+  const [composerImportRequested, setComposerImportRequested] = useState(false);
   const handleImportAttachedPortfolio = useCallback(
     (localId: string, file: File) => {
       if (!applicationOwnerId || !isVaultUnlocked || !vaultKey || !vaultOwnerToken) {
@@ -2960,6 +2961,7 @@ export function AgentChatWorkspace({
         return;
       }
       setComposerImportDismissed(false);
+      setComposerImportRequested(false);
       const outcome = tryStartAttachedPortfolioImport({
         offerId: COMPOSER_PORTFOLIO_IMPORT_OFFER_ID,
         userId: applicationOwnerId,
@@ -2977,8 +2979,9 @@ export function AgentChatWorkspace({
   const showComposerImportCard = Boolean(
     !composerImportDismissed &&
       applicationOwnerId &&
-      directStatementImport?.userId === applicationOwnerId &&
-      directStatementImport.offerId === COMPOSER_PORTFOLIO_IMPORT_OFFER_ID,
+      (composerImportRequested ||
+        (directStatementImport?.userId === applicationOwnerId &&
+          directStatementImport.offerId === COMPOSER_PORTFOLIO_IMPORT_OFFER_ID)),
   );
   const canSend =
     !recoveryInspectionPending &&
@@ -8471,6 +8474,121 @@ export function AgentChatWorkspace({
             error instanceof Error && error.message
               ? error.message
               : "Could not save that request pricing update right now.";
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: reason,
+          };
+        }
+      }
+
+      if (toolEvent.actionId === "finance.review_portfolio_import") {
+        if (!reviewIsCurrent()) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "This statement review request has expired.",
+          };
+        }
+        if (userId) {
+          const { requestOpenChatStatementReview } = await import(
+            "@/lib/kai/import/chat-statement-import"
+          );
+          if (requestOpenChatStatementReview(userId)) {
+            setComposerImportDismissed(false);
+            return {
+              status: "succeeded",
+              actionId: toolEvent.actionId,
+              label: toolEvent.label,
+              routeBefore: pathname,
+              resultSummary:
+                "Opened your holdings review card so you can inspect positions and confirm saving to your encrypted vault.",
+            };
+          }
+        }
+        // Stay inside Chat instead of silently navigating away to /kai/import.
+        // Surface the inline statement upload card so the owner can upload or link Plaid in place.
+        setComposerImportDismissed(false);
+        setComposerImportRequested(true);
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary:
+            "Opened the statement upload card in chat. Upload a brokerage statement or link via Plaid to review holdings before saving to your encrypted vault.",
+        };
+      }
+
+      if (toolEvent.actionId === "finance.commit_portfolio_artifact") {
+        if (!reviewIsCurrent()) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "This review has expired. Nothing was saved to your vault.",
+          };
+        }
+        const artifactId = String(
+          toolEvent.slots?.artifact_id ?? toolEvent.slots?.artifactId ?? "",
+        ).trim();
+        const contentSha256 = String(
+          toolEvent.slots?.content_sha256 ?? toolEvent.slots?.contentSha256 ?? "",
+        ).trim();
+        const fileName = String(
+          toolEvent.slots?.file_name ?? toolEvent.slots?.fileName ?? "",
+        ).trim();
+        if (!userId || !vaultKey || !token) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Unlock your vault before saving this imported portfolio.",
+          };
+        }
+        try {
+          const { commitStagedChatStatementImport } = await import(
+            "@/lib/kai/import/chat-statement-import"
+          );
+          const committed = await commitStagedChatStatementImport({
+            userId,
+            vaultKey,
+            vaultOwnerToken: token,
+            artifactId: artifactId || null,
+            contentSha256: contentSha256 || null,
+            fileName: fileName || null,
+            reviewIsCurrent,
+          });
+          if (!reviewIsCurrent()) {
+            return {
+              status: "failed",
+              actionId: toolEvent.actionId,
+              label: toolEvent.label,
+              routeBefore: pathname,
+              resultSummary: "This review expired before the save could be confirmed.",
+            };
+          }
+          toast.success(
+            `Saved ${committed.holdingsCount} holding${committed.holdingsCount === 1 ? "" : "s"} to your encrypted vault.`,
+          );
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: `Saved ${committed.holdingsCount} verified holdings to your encrypted vault.`,
+          };
+        } catch (error) {
+          const reason =
+            error instanceof Error && error.message
+              ? error.message
+              : "Could not save this portfolio to your encrypted vault right now.";
           return {
             status: "failed",
             actionId: toolEvent.actionId,
@@ -17001,16 +17119,22 @@ export function AgentChatWorkspace({
                         hasChatAccess && !suggestionsDisabled
                           ? (prompt) => {
                               setComposerImportDismissed(true);
+                              setComposerImportRequested(false);
                               dispatchSuggestedPrompt(prompt);
                             }
                           : undefined
                       }
                     />
-                    {directStatementImport?.phase === "saved" || directStatementImport?.phase === "failed" ? (
+                    {composerImportRequested ||
+                    directStatementImport?.phase === "saved" ||
+                    directStatementImport?.phase === "failed" ? (
                       <div className="flex justify-end px-1">
                         <button
                           type="button"
-                          onClick={() => setComposerImportDismissed(true)}
+                          onClick={() => {
+                            setComposerImportDismissed(true);
+                            setComposerImportRequested(false);
+                          }}
                           className="text-xs text-muted-foreground hover:text-foreground"
                         >
                           Dismiss
