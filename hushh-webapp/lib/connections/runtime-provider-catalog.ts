@@ -29,7 +29,7 @@ export const RUNTIME_PROVIDER_CATALOG: readonly RuntimeProviderCatalogEntry[] = 
     id: "anthropic",
     name: "Claude",
     availability: "coming_soon",
-    description: "Claude access is coming soon.",
+    description: "Bring your own access is coming soon.",
   },
   {
     id: "grok",

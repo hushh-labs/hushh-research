@@ -1,5 +1,7 @@
 """Goals saves must share verified history across request-local logs."""
 
+import asyncio
+import logging
 from dataclasses import replace
 from unittest.mock import AsyncMock
 
@@ -7,6 +9,7 @@ import pytest
 
 from api.routes.one import pod_goals_plan as route
 from hushh_mcp.services import pod_goals_projection as goals
+from hushh_mcp.services import sandbox_timing
 from hushh_mcp.services.pod_commit_log import (
     LocalObjectStore,
     PodCommitLog,
@@ -53,6 +56,51 @@ async def test_route_folds_once_then_only_verifies_new_records(fresh, monkeypatc
     assert get.await_count <= 3
     assert await goals.read_pod_goals_projection(fresh(), **OWNER, background=True) == (None, 0)
     assert get.await_count <= 3
+
+
+@pytest.mark.parametrize("outcome", ["success", "cancel_fold", "fold_fenced", "final_fenced"])
+async def test_snapshot_timing_only_reports_verified_phases(fresh, monkeypatch, caplog, outcome):
+    await goals.write_pod_goals_projection(fresh(), **OWNER, payload=plan(1))
+    log = fresh()
+    caplog.set_level(logging.INFO, logger=sandbox_timing.__name__)
+    await goals.read_goals_snapshot(fresh(), **OWNER)
+    assert not [record for record in caplog.records if record.name == sandbox_timing.__name__]
+
+    for _ in range(5):
+        await log.append("other", {})
+    if outcome == "cancel_fold":
+        monkeypatch.setattr(log, "fold_since", AsyncMock(side_effect=asyncio.CancelledError()))
+    elif outcome == "fold_fenced":
+        monkeypatch.setattr(log, "fold_since", AsyncMock(side_effect=PodLogFenced()))
+    elif outcome == "final_fenced":
+        # Verify the tail first so the fold itself needs no remote erasure recheck.
+        await goals.read_goals_snapshot(fresh(), **OWNER)
+        monkeypatch.setattr(log, "require_open", AsyncMock(side_effect=[None, PodLogFenced()]))
+
+    request_id = "edge_" + "a" * 32
+    token = sandbox_timing.bind_pod_request(request_id)
+    try:
+        if outcome == "success":
+            saved = await goals.read_goals_snapshot(log, **OWNER)
+            assert saved.plan is not None and saved.plan.goals[0].title == "Train"
+        else:
+            error = asyncio.CancelledError if outcome == "cancel_fold" else PodLogFenced
+            with pytest.raises(error):
+                await goals.read_goals_snapshot(log, **OWNER)
+    finally:
+        sandbox_timing.reset_pod_request(token)
+
+    events = [r for r in caplog.records if r.name == sandbox_timing.__name__]
+    expected = ["goals_lock_wait"]
+    if outcome in ("success", "final_fenced"):
+        expected.append("goals_fold")
+    if outcome == "success":
+        expected.append("goals_access_complete")
+    assert [r.args[1] for r in events] == expected
+    for event in events:
+        message = event.getMessage()
+        assert request_id in message and "elapsed_ms=" in message and "records=-" in message
+        assert all(value not in message for value in (*OWNER.values(), "Train"))
 
 
 async def test_fresh_log_refuses_stale_writes_and_preserves_clear(fresh):

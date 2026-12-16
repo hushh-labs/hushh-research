@@ -14,6 +14,8 @@ Every owner-scoped tool strictly asserts ``tool_context.user_id == pod_owner_id`
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import math
 import os
@@ -24,6 +26,15 @@ from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import BaseTool, FunctionTool, ToolContext
 from google.adk.tools.base_toolset import BaseToolset, ToolPredicate
 
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    enrich_quote_with_shared_company_facts,
+    fetch_shared_news,
+    fetch_shared_peer_quotes,
+    fetch_shared_sec_facts,
+    prepare_ticker_dossier,
+    resolve_committee_adk_model,
+    run_kai_stock_committee,
+)
 from hushh_mcp.one_adk.advisor_tools import (
     prepare_advisor_review_brief,
 )
@@ -39,10 +50,17 @@ from hushh_mcp.one_adk.finance_market_tools import (
 from hushh_mcp.one_adk.native_portfolio_context import (
     STATE_IN_POD_PORTFOLIO_MIRROR,
     STATE_PORTFOLIO_THREAD_ID,
+    cache_ephemeral_portfolio_mirror,
     get_ephemeral_portfolio_mirror,
 )
+from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE
+from hushh_mcp.one_adk.statement_artifact_staging import (
+    commit_staged_statement_artifact,
+    load_staged_statement_manifest,
+    stage_statement_import_artifact,
+)
 from hushh_mcp.runtime_settings import (
     one_finance_chat_semantic_brain_enabled,
     pod_mode,
@@ -661,15 +679,54 @@ async def run_portfolio_optimizer(
     return _compute_portfolio_optimizer_payload(mirror, risk_profile=risk_profile)
 
 
+def _resolve_artifact_service(
+    tool_context: ToolContext,
+    *,
+    owner_id: str,
+) -> PodEncryptedArtifactService:
+    """Resolve the owner-isolated PodEncryptedArtifactService for this ADK invocation."""
+    inv_ctx = getattr(tool_context, "_invocation_context", None)
+    inv_artifacts = getattr(inv_ctx, "artifact_service", None)
+    if isinstance(inv_artifacts, PodEncryptedArtifactService):
+        return inv_artifacts
+    state = getattr(tool_context, "state", None)
+    getter = getattr(state, "get", None)
+    existing = getter("temp:kai_artifact_service") if callable(getter) else None
+    if isinstance(existing, PodEncryptedArtifactService):
+        return existing
+    service = PodEncryptedArtifactService(owner_id=owner_id)
+    state_mutable: Any = state
+    if isinstance(state_mutable, dict) or hasattr(state_mutable, "__setitem__"):
+        state_mutable["temp:kai_artifact_service"] = service
+    return service
+
+
+def _resolve_session_id(tool_context: ToolContext, *, owner_id: str) -> str:
+    inv_ctx = getattr(tool_context, "_invocation_context", None)
+    session = getattr(inv_ctx, "session", None)
+    sid = str(getattr(session, "id", "") or "").strip()
+    if sid:
+        return sid
+    state = getattr(tool_context, "state", None)
+    getter = getattr(state, "get", None)
+    thread = str(getter(STATE_PORTFOLIO_THREAD_ID) or "").strip() if callable(getter) else ""
+    return thread or f"session-{owner_id}"
+
+
 async def run_stock_debate(
     tool_context: ToolContext,
     ticker: str,
     depth: Literal["quick", "standard", "deep"] = "standard",
 ) -> dict[str, Any]:
-    """Prepare a stock research preview from a public quote and cached screening.
+    """Run the real 3-specialist AlphaAgents (arXiv:2508.11152) ADK stock committee on `gemini-4-hydrogen`
 
-    No committee runs here, regardless of depth. For a fresh debate, offer the
-    stock preview for explicit confirmation. Never infer a decision or confidence.
+    Assembles a shared cached ticker dossier, runs the native ADK 2.15
+    Sequential/Parallel/Loop committee graph (Fundamental, Sentiment, Valuation
+    with conditional Round-2 adversarial rebuttal and risk-profile-weighted
+    consensus), persists the full transcript into ``PodEncryptedArtifactService``,
+    and returns a structured ``DecisionCard`` + real persisted ``artifact_id``
+    that auto-projects a ``FinanceStockDecision`` A2UI surface inline in chat.
+    Refuses to fabricate a decision or confidence when grounded evidence is absent.
     """
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
@@ -680,52 +737,120 @@ async def run_stock_debate(
         return {"status": "invalid_request", "message": "Pass a valid ticker symbol such as NVDA."}
     symbol = symbols[0]
 
-    # This compatibility tool only has public research. The confirmed Kai
-    # workflow owns the actual debate and its decision artifact.
-    bundle = await get_stock_verdict(symbol)
-    quote = screening = None
-    if bundle.get("status") == "ok" and bundle.get("ticker") == symbol:
-        raw_quote = bundle.get("quote")
-        if isinstance(raw_quote, dict) and raw_quote.get("ticker", symbol) == symbol:
-            price = _safe_float(raw_quote.get("price"))
-            if price is not None and price > 0:
-                quote = raw_quote
-        raw_screening = bundle.get("screening")
-        if isinstance(raw_screening, dict) and (
-            raw_screening.get("is_avoid") is True
-            or raw_screening.get("is_investable") is True
-            or str(raw_screening.get("investment_thesis") or "").strip()
-        ):
-            screening = raw_screening
+    state = getattr(tool_context, "state", None)
+    getter = getattr(state, "get", None)
+    mirror = await _load_in_pod_financial_mirror(tool_context, owner_id=user_id)
+    risk_profile = (
+        str(
+            (mirror or {}).get("risk_profile")
+            or (getter("temp:kai_risk_profile") if callable(getter) else None)
+            or "balanced"
+        )
+        .strip()
+        .lower()
+    )
+    if risk_profile not in {"conservative", "balanced", "aggressive"}:
+        risk_profile = "balanced"
 
-    missing = []
-    if quote is None:
-        missing.append("quote")
-    else:
-        if quote.get("is_stale"):
-            missing.append("fresh_quote")
-        if not quote.get("as_of"):
-            missing.append("quote_time")
-        if not quote.get("source") or quote["source"] == "unknown":
-            missing.append("quote_source")
-    if screening is None:
-        missing.append("screening")
-    status = "partial" if missing else "preview_only"
-    if quote is None and screening is None:
-        status = "unavailable"
-    return {
-        "status": status,
-        "ticker": symbol,
-        "quote": quote,
-        "screening": screening,
-        "missing": missing,
-        "debate_started": False,
-        "message": (
-            "No stock debate ran. Report only the available public evidence and its gaps. "
-            "A fresh debate requires confirmation from the stock preview."
-        ),
-        "untrusted_data": True,
-    }
+    verdict_bundle, shared_sec, shared_news = await asyncio.gather(
+        get_cached_stock_verdict(symbol),
+        fetch_shared_sec_facts(symbol),
+        fetch_shared_news(symbol),
+    )
+    bundle_matches_symbol = (
+        isinstance(verdict_bundle, dict)
+        and verdict_bundle.get("status") == "ok"
+        and str(verdict_bundle.get("ticker") or symbol).strip().upper() == symbol
+    )
+    raw_quote = verdict_bundle.get("quote") if bundle_matches_symbol else None
+    if isinstance(raw_quote, dict):
+        raw_price = raw_quote.get("price")
+        if isinstance(raw_price, bool) or _safe_float(raw_price) is None:
+            raw_quote = None
+    screening = verdict_bundle.get("screening") if bundle_matches_symbol else None
+    sec_facts = (
+        shared_sec
+        if isinstance(shared_sec, dict) and shared_sec
+        else (verdict_bundle.get("sec_facts") if bundle_matches_symbol else None)
+    )
+    news_items = (
+        shared_news
+        if isinstance(shared_news, list) and shared_news
+        else (verdict_bundle.get("news") if bundle_matches_symbol else None)
+    )
+    seed_peers = (
+        list(screening.get("sector_peers") or [])
+        if isinstance(screening, dict) and isinstance(screening.get("sector_peers"), list)
+        else []
+    )
+    quote, peer_quotes = await asyncio.gather(
+        enrich_quote_with_shared_company_facts(symbol, raw_quote),
+        fetch_shared_peer_quotes(symbol, seed_peers=seed_peers),
+    )
+
+    async def _quote_fetcher(sym: str) -> dict[str, Any] | None:
+        if sym == symbol and isinstance(quote, dict):
+            return dict(quote)
+        if sym in peer_quotes:
+            return dict(peer_quotes[sym])
+        return None
+
+    async def _sec_fetcher(sym: str) -> dict[str, Any] | None:
+        if sym == symbol and isinstance(sec_facts, dict):
+            return dict(sec_facts)
+        return None
+
+    async def _news_fetcher(sym: str) -> list[dict[str, Any]] | None:
+        if sym == symbol and isinstance(news_items, list):
+            return list(news_items)
+        return None
+
+    async def _screening_fetcher(sym: str) -> dict[str, Any] | None:
+        if sym == symbol and isinstance(screening, dict):
+            return dict(screening)
+        return None
+
+    async def _peers_fetcher(sym: str) -> dict[str, dict[str, Any]]:
+        if sym == symbol:
+            return dict(peer_quotes)
+        return {}
+
+    dossier = await prepare_ticker_dossier(
+        symbol,
+        peers=list(peer_quotes.keys()),
+        quote_fetcher=_quote_fetcher,
+        sec_fetcher=_sec_fetcher,
+        news_fetcher=_news_fetcher,
+        screening_fetcher=_screening_fetcher,
+        peers_fetcher=_peers_fetcher,
+        use_dossier_cache=False,
+    )
+
+    artifact_service = _resolve_artifact_service(tool_context, owner_id=user_id)
+    session_id = _resolve_session_id(tool_context, owner_id=user_id)
+    committee_model = resolve_committee_adk_model(tool_context=tool_context)
+
+    # Optional test seam for scripted ADK specialist sub-agents in offline unit suites.
+    override_agents = getter("temp:kai_committee_subagents") if callable(getter) else None
+    stage1_override = override_agents.get("stage1") if isinstance(override_agents, dict) else None
+    round2_override = override_agents.get("round2") if isinstance(override_agents, dict) else None
+    synth_override = override_agents.get("synthesis") if isinstance(override_agents, dict) else None
+
+    result = await run_kai_stock_committee(
+        ticker=symbol,
+        owner_id=user_id,
+        session_id=session_id,
+        risk_profile=risk_profile,
+        depth=depth,
+        model=committee_model,
+        tool_context=tool_context,
+        dossier=dossier,
+        artifact_service=artifact_service,
+        stage1_sub_agents=stage1_override,
+        round2_sub_agents=round2_override,
+        synthesis_agent=synth_override,
+    )
+    return dict(result) if isinstance(result, dict) else {"status": "committee_unavailable"}
 
 
 async def search_verified_advisors(
@@ -838,40 +963,156 @@ async def read_advisor_brochure_fees(
 
 async def import_portfolio_artifact(
     tool_context: ToolContext,
-    artifact_id: str,
+    artifact_id: str = "",
     commit: bool = False,
 ) -> dict[str, Any]:
-    """Preview holding diffs for a staged statement artifact, with ADK ToolConfirmation before commit."""
+    """Open the client holdings review card (single commitStatementPortfolio save path) or commit a Pod-local staged artifact."""
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
         return {"status": "owner_mismatch", "error": auth_err or "unauthorized"}
 
     clean_artifact = str(artifact_id or "").strip()
-    if (
-        not clean_artifact
-        or len(clean_artifact) > 128
+    if clean_artifact and (
+        len(clean_artifact) > 128
         or ".." in clean_artifact
         or "/" in clean_artifact
+        or "\\" in clean_artifact
+        or "\x00" in clean_artifact
+        or clean_artifact.lower().startswith("user:")
     ):
         return {"status": "invalid_request", "message": "Pass a valid staged artifact_id."}
 
     state = getattr(tool_context, "state", None)
     getter = getattr(state, "get", None)
-    staged_map = getter("temp:finance_staged_imports") if callable(getter) else None
-    staged = staged_map.get(clean_artifact) if isinstance(staged_map, dict) else None
-    diff_preview = {
+    state_mutable: Any = state
+
+    def _emit_open_holdings_review(reason_message: str) -> dict[str, Any]:
+        if isinstance(state_mutable, dict) or hasattr(state_mutable, "__setitem__"):
+            state_mutable[f"{_STATE_PENDING_DIRECTIVE}:finance.review_portfolio_import"] = {
+                "kind": "action",
+                "payload": {
+                    "actionId": "finance.review_portfolio_import",
+                    "slots": {
+                        **({"artifact_id": clean_artifact} if clean_artifact else {}),
+                        "open_review": True,
+                    },
+                    "needsConfirmation": False,
+                    "trustedActivationRequired": False,
+                },
+            }
+        return {
+            "status": "review_required",
+            "committed": False,
+            "open_holdings_review": True,
+            "review_directive": {
+                "action_id": "finance.review_portfolio_import",
+                "open_review": True,
+            },
+            "message": reason_message,
+        }
+
+    # Default cross-process path (Hub upload -> browser holdings review card -> commitStatementPortfolio):
+    # the Pod never retains raw statement bytes or shares hub process memory; it opens the single
+    # on-device holdings review card so the owner can inspect, confirm, or decline saving to vault.
+    if not clean_artifact or clean_artifact.lower() in {"review", "latest", "pending_review"}:
+        return _emit_open_holdings_review(
+            "Opening your brokerage holdings review card so you can inspect extracted positions "
+            "and confirm saving to your encrypted vault."
+        )
+
+    artifact_service = _resolve_artifact_service(tool_context, owner_id=user_id)
+    session_id = _resolve_session_id(tool_context, owner_id=user_id)
+
+    manifest = await load_staged_statement_manifest(
+        artifact_service,
+        owner_id=user_id,
+        session_id=session_id,
+        artifact_id=clean_artifact,
+    )
+
+    if manifest is None:
+        staged_map = getter("temp:finance_staged_imports") if callable(getter) else None
+        staged = staged_map.get(clean_artifact) if isinstance(staged_map, dict) else None
+        if isinstance(staged, dict):
+            raw_bytes = staged.get("raw_bytes")
+            incoming = staged.get("incoming_holdings")
+            if not isinstance(incoming, list) or not incoming:
+                incoming = [
+                    row
+                    for row in (list(staged.get("added") or []) + list(staged.get("changed") or []))
+                    if isinstance(row, dict)
+                ]
+            if not isinstance(raw_bytes, (bytes, bytearray)) or not raw_bytes:
+                raw_bytes = json.dumps(
+                    {
+                        "artifact_id": clean_artifact,
+                        "holdings": incoming,
+                        "observation_date": staged.get("observation_date"),
+                        "currency": str(staged.get("currency") or "USD").upper(),
+                    },
+                    separators=(",", ":"),
+                    default=str,
+                ).encode("utf-8")
+            mirror = (await _load_in_pod_financial_mirror(tool_context, owner_id=user_id)) or {}
+            raw_existing = mirror.get("holdings")
+            existing_rows: list[dict[str, Any]] = (
+                [row for row in raw_existing if isinstance(row, dict)]
+                if isinstance(raw_existing, list)
+                else []
+            )
+            await stage_statement_import_artifact(
+                artifact_service,
+                owner_id=user_id,
+                session_id=session_id,
+                file_name=str(staged.get("file_name") or f"{clean_artifact}.csv"),
+                mime_type=str(staged.get("mime_type") or "text/csv"),
+                raw_bytes=bytes(raw_bytes),
+                incoming_holdings=incoming,
+                existing_holdings=existing_rows,
+                cash_balance=_safe_float(staged.get("cash_balance")),
+                total_value=_safe_float(staged.get("total_value")),
+                observation_date=staged.get("observation_date"),
+                currency=str(staged.get("currency") or "USD").upper(),
+                artifact_id=clean_artifact,
+            )
+            manifest = await load_staged_statement_manifest(
+                artifact_service,
+                owner_id=user_id,
+                session_id=session_id,
+                artifact_id=clean_artifact,
+            )
+
+    if manifest is None:
+        if not commit:
+            return _emit_open_holdings_review(
+                "Statement uploads stay on your device for review. Opening your holdings review card "
+                "so you can verify positions and save them to your encrypted vault."
+            )
+        return {
+            "status": "not_found",
+            "committed": False,
+            "artifact_id": clean_artifact,
+            "message": (
+                f"No verified staged brokerage statement '{clean_artifact}' was found. "
+                "Upload a statement and confirm from the holdings review card to save to your vault."
+            ),
+        }
+
+    diff_preview = manifest.get("holding_diff_preview") or {
         "artifact_id": clean_artifact,
-        "added": list((staged or {}).get("added") or [])[:25],
-        "changed": list((staged or {}).get("changed") or [])[:25],
-        "removed": list((staged or {}).get("removed") or [])[:25],
-        "observation_date": (staged or {}).get("observation_date"),
-        "currency": str((staged or {}).get("currency") or "USD").upper(),
+        "added": [],
+        "changed": [],
+        "removed": [],
+        "observation_date": manifest.get("observation_date"),
+        "currency": str(manifest.get("currency") or "USD").upper(),
     }
 
     if not commit:
         return {
             "status": "staged",
             "committed": False,
+            "artifact_verified": True,
+            "content_sha256": manifest.get("content_sha256"),
             "holding_diff_preview": diff_preview,
             "message": "Statement diff preview is ready. Review and confirm before committing to your vault.",
         }
@@ -890,6 +1131,7 @@ async def import_portfolio_artifact(
         payload={
             "action": "finance.commit_portfolio_artifact",
             "artifact_id": clean_artifact,
+            "content_sha256": manifest.get("content_sha256"),
             "currency": diff_preview["currency"],
             "observation_date": diff_preview["observation_date"],
         },
@@ -903,12 +1145,49 @@ async def import_portfolio_artifact(
             "message": "Explicit owner approval is required before committing statement holdings to your vault.",
         }
 
-    return {
-        "status": "ok",
-        "committed": True,
-        "holding_diff_preview": diff_preview,
-        "message": f"Confirmed commit directive for statement artifact '{clean_artifact}'.",
-    }
+    commit_handler = getter("temp:finance_commit_handler") if callable(getter) else None
+    result = await commit_staged_statement_artifact(
+        artifact_service,
+        owner_id=user_id,
+        session_id=session_id,
+        artifact_id=clean_artifact,
+        commit_handler=commit_handler if callable(commit_handler) else None,
+    )
+
+    if result.get("committed") is True and isinstance(result.get("committed_snapshot"), dict):
+        snapshot = dict(result["committed_snapshot"])
+        if isinstance(state_mutable, dict) or hasattr(state_mutable, "__setitem__"):
+            state_mutable[STATE_IN_POD_PORTFOLIO_MIRROR] = snapshot
+            staged_map = getter("temp:finance_staged_imports") if callable(getter) else None
+            if isinstance(staged_map, dict):
+                staged_map.pop(clean_artifact, None)
+        thread_id = str(getter(STATE_PORTFOLIO_THREAD_ID) or "").strip() if callable(getter) else ""
+        if thread_id:
+            cache_ephemeral_portfolio_mirror(user_id, thread_id, snapshot)
+    elif result.get("status") == "commit_directive_ready":
+        if isinstance(state_mutable, dict) or hasattr(state_mutable, "__setitem__"):
+            raw_directive = result.get("commit_directive")
+            directive_data: dict[str, Any] = (
+                raw_directive if isinstance(raw_directive, dict) else {}
+            )
+            state_mutable[f"{_STATE_PENDING_DIRECTIVE}:finance.commit_portfolio_artifact"] = {
+                "kind": "action",
+                "payload": {
+                    "actionId": "finance.commit_portfolio_artifact",
+                    "slots": {
+                        "artifact_id": clean_artifact,
+                        "content_sha256": result.get("content_sha256"),
+                        "file_name": directive_data.get("file_name"),
+                        "holding_count": directive_data.get("holding_count"),
+                        "currency": diff_preview.get("currency"),
+                        "observation_date": diff_preview.get("observation_date"),
+                    },
+                    "needsConfirmation": True,
+                    "trustedActivationRequired": False,
+                },
+            }
+
+    return result
 
 
 async def propose_wallet_card_action(

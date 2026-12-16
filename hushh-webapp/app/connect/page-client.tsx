@@ -302,6 +302,12 @@ function connectionAvatarTone(userId: string): string {
   return CONNECTION_AVATAR_TONES[hash % CONNECTION_AVATAR_TONES.length] ?? CONNECTION_AVATAR_TONES[0];
 }
 
+function countDirectorySearchAlnum(value: string): number {
+  return Array.from(value.normalize("NFKC")).filter((char) =>
+    /[\p{L}\p{N}]/u.test(char),
+  ).length;
+}
+
 const CONNECT_TAB_LABEL: Record<ConnectTab, string> = {
   people: "People",
   advisors: "RIAs",
@@ -1355,6 +1361,8 @@ export default function ConnectPageClient() {
   // Both browsing and search load the directory in bounded server batches.
   // Scrolling appends the next batch without replacing people already visible.
   const hasQuery = trimmedQuery.length > 0;
+  const isShortDirectoryQuery =
+    hasQuery && countDirectorySearchAlnum(trimmedQuery) < 2;
 
   // A new query, or a new page size, is a new result set: go back to page one
   // rather than asking for page 4 of something the reader has just redefined.
@@ -3727,7 +3735,15 @@ export default function ConnectPageClient() {
                                   </Button>
                                 ) : null
                               }
-                              description={isSelectionMode ? <span id="connect-selection-limit">Pick up to {MAX_BULK_CONNECTION_REQUESTS}, across pages.</span> : undefined}
+                              description={
+                                isSelectionMode ? (
+                                  <span id="connect-selection-limit">
+                                    Pick up to {MAX_BULK_CONNECTION_REQUESTS}, across pages.
+                                  </span>
+                                ) : !hasQuery && people.length > 0 ? (
+                                  "Suggested for you"
+                                ) : undefined
+                              }
                               shellClassName="!overflow-visible !rounded-none !border-0 !bg-transparent !shadow-none"
                               contentClassName={CONNECT_DIRECTORY_CONTENT_CLASSNAME}
                               separatorInset
@@ -3780,36 +3796,44 @@ export default function ConnectPageClient() {
                                 // section rendered as blank space under its own heading.
                                 // An empty result has to say so.
                                 hasQuery ? (
-                                  <>
+                                  isShortDirectoryQuery ? (
                                     <SettingsRow
-                                      title={`No one matches "${trimmedQuery}"`}
-                                      description={
-                                        isAdvisorTab
-                                          ? "Try People, or their full name."
-                                          : "Try their full name."
-                                      }
+                                      title="Type at least 2 characters to search people."
                                       density="compact"
                                       disabled
                                     />
-                                    {/* The row above states a fact, so it stays inert; an
+                                  ) : (
+                                    <>
+                                      <SettingsRow
+                                        title={`No one matches "${trimmedQuery}"`}
+                                        description={
+                                          isAdvisorTab
+                                            ? "Try People, or their full name."
+                                            : "Try their full name."
+                                        }
+                                        density="compact"
+                                        disabled
+                                      />
+                                      {/* The row above states a fact, so it stays inert; an
                           invite is a separate offer and gets its own row
                           rather than making "No one matches Bob" tappable.
                           Read together they are the two things left to try:
                           spell it out, or bring them here. */}
-                                    {canInviteToOne ? (
-                                      <SettingsRow
-                                        icon={InviteFriendsProfileIcon}
-                                        iconTone="capability"
-                                        title="Invite them to One"
-                                        description="Share an invite link with them."
-                                        density="compact"
-                                        onClick={() => {
-                                          void handleInviteToOne();
-                                        }}
-                                        testId="connect-invite-to-one"
-                                      />
-                                    ) : null}
-                                  </>
+                                      {canInviteToOne ? (
+                                        <SettingsRow
+                                          icon={InviteFriendsProfileIcon}
+                                          iconTone="capability"
+                                          title="Invite them to One"
+                                          description="Share an invite link with them."
+                                          density="compact"
+                                          onClick={() => {
+                                            void handleInviteToOne();
+                                          }}
+                                          testId="connect-invite-to-one"
+                                        />
+                                      ) : null}
+                                    </>
+                                  )
                                 ) : (
                                   <SettingsRow
                                     title={
@@ -4492,12 +4516,12 @@ export default function ConnectPageClient() {
     heading: roster ? connectionsHeadingLabel : CONNECT_TAB_LABEL[tab], people: nativePeople,
     loading: roster ? (!connectionsLoaded || connectionSearch.loading) : directoryLoading,
     error: roster ? (connectionSearch.error || connectionsRefreshError ? "Could not refresh connections. Your list may be out of date." : null) : error,
-    empty: roster ? connectionSearch.active ? "No matches found" : isAdvisorTab ? "No RIAs yet" : "No connections yet" : hasQuery ? `No one matches "${trimmedQuery}"` : isAdvisorTab ? "No RIAs found" : "No people found",
+    empty: roster ? connectionSearch.active ? "No matches found" : isAdvisorTab ? "No RIAs yet" : "No connections yet" : hasQuery ? isShortDirectoryQuery ? "Type at least 2 characters to search people." : `No one matches "${trimmedQuery}"` : isAdvisorTab ? "No RIAs found" : "No people found",
     actions: roster ? [{ key: "refresh", label: connectionsRefreshingFirstPage ? "Refreshing…" : "Refresh", enabled: !connectionsRefreshingFirstPage, run: connectionSearch.active ? connectionSearch.retry : handleRefreshConnections }] : [
       { key: "explore-network", label: "Explore your network", web: true, run: () => openPersonProfilePreview({ networkList: "discovery" }) },
       ...(!isAdvisorTab && contactSync.available ? [{ key: "sync", label: contactSync.syncing ? "Syncing…" : "Sync contacts", enabled: !contactSync.syncing, web: true, run: contactSync.sync }] : []),
       ...(error && !errorRateLimited ? [{ key: "retry", label: "Try again", enabled: !loading, run: loadNextDirectoryBatch }] : []),
-      ...(hasQuery && !people.length && canInviteToOne ? [{ key: "invite", label: "Invite to One", run: handleInviteToOne }] : []),
+      ...(hasQuery && !isShortDirectoryQuery && !people.length && canInviteToOne ? [{ key: "invite", label: "Invite to One", run: handleInviteToOne }] : []),
     ],
     footer: [
       ...((roster ? connectionSearch.active ? connectionSearch.hasMore : connectionsHasMore : hasMore) ? [{ key: "load-more", label: roster ? "Load more connections" : "Load more people", enabled: roster ? !connectionsLoadingMore && !connectionSearch.loading && !connectionsRefreshingFirstPage : !loading,

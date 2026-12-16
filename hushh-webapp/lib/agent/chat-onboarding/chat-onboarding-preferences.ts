@@ -1,33 +1,52 @@
 "use client";
 
 /**
- * Saves the confirmed onboarding reply style in encrypted memory.
+ * Saves the selected onboarding reply style immediately to encrypted memory.
  *
- * This is a typed structured write through `PkmWriteCoordinator` (client-side
- * encryption, optimistic version guard with conflict retry), the same path the
- * identity onboarding uses. It deliberately does not use
- * `prepareNaturalLanguagePkm`: structured writers must not send decrypted
- * domain data back through a model.
- *
- * The values land in `identity.communication_preferences`, in the closed shape
- * Settings edits (`lib/agent/owner-style-settings.ts`). Chat turns send that
- * branch as One's standing style settings, never inside the memory packet.
+ * Uses a typed structured write through `PkmWriteCoordinator` into
+ * `identity.communication_preferences` (the closed OwnerStyleSettings contract
+ * backing both live turn instructions and `style.md`), then invalidates the
+ * in-memory Core markdown and PKM context caches so `style.md` reflects the
+ * chosen style at 0ms.
  */
-import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
+import { clearAgentPkmContext } from "@/lib/agent/agent-pkm-memory";
 import {
   CHAT_ONBOARDING_TONE_LABEL,
   type ChatOnboardingTone,
 } from "@/lib/agent/chat-onboarding/chat-onboarding-script";
 import type { OwnerStyleSettings } from "@/lib/agent/owner-style-settings";
+import { clearCoreAgentMarkdownCache } from "@/lib/pkm/agent-core-markdown-files";
+import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 
 export const CHAT_ONBOARDING_PKM_DOMAIN = "identity" as const;
 export const COMMUNICATION_PREFERENCES_BRANCH = "communication_preferences" as const;
 
-/** Each onboarding choice as the Settings enums it means. */
-export const ONBOARDING_TONE_STYLE: Record<ChatOnboardingTone, Pick<OwnerStyleSettings, "tone" | "length">> = {
-  short_direct: { tone: "direct", length: "short" },
-  detailed: { length: "detailed" },
-  casual: { tone: "casual" },
+/** Compiled standing style settings backing both chat turns and `style.md`. */
+export const ONBOARDING_TONE_STYLE: Record<
+  ChatOnboardingTone,
+  Pick<OwnerStyleSettings, "tone" | "length" | "avoid_em_dashes" | "owner_style_note">
+> = {
+  short_direct: {
+    tone: "direct",
+    length: "short",
+    avoid_em_dashes: true,
+    owner_style_note:
+      "Bottom line first, crisp bullets, zero fluff. Skip filler openings and lead with actions.",
+  },
+  casual: {
+    tone: "warm",
+    length: "balanced",
+    avoid_em_dashes: true,
+    owner_style_note:
+      "Natural, conversational, and easy to scan with clear conclusions and helpful next steps.",
+  },
+  detailed: {
+    tone: "executive",
+    length: "detailed",
+    avoid_em_dashes: true,
+    owner_style_note:
+      "Clear headings, scannable tables, and thorough step-by-step reasoning with labeled links.",
+  },
 };
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -37,8 +56,8 @@ function asRecord(value: unknown): Record<string, unknown> {
 }
 
 /**
- * Merge confirmed answers into the existing branch. Only supplied answers are
- * written; an absent answer never clears a value saved earlier.
+ * Merge selected answers into `identity.communication_preferences`.
+ * Only supplied fields are written; existing preferred_name or language stays intact.
  */
 export function mergeCommunicationPreferences(
   currentDomainData: Record<string, unknown> | null | undefined,
@@ -85,9 +104,12 @@ export async function saveChatOnboardingPreferences(params: {
         { name: null, tone: params.tone },
         savedAt,
       ),
-      // Keep the values out of the readable projection, as identity writes do.
       summary: { communication_preferences_updated: true },
     }),
   });
+  if (result.success) {
+    clearCoreAgentMarkdownCache(params.userId);
+    clearAgentPkmContext(params.userId, { preserveMarkdown: true });
+  }
   return result.success;
 }
