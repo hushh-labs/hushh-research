@@ -92,7 +92,10 @@ def test_both_entry_points_refuse_unavailable_or_changed_fixture(monkeypatch, fa
             rows.pop()
         elif fault == "duplicate":
             rows[1]["id"] = rows[0]["id"]
-            monkeypatch.setattr(replay, "_inputs_digest", lambda cases: replay._INPUTS_SHA256)
+            monkeypatch.setattr(
+                "scripts.eval_one_first_tool_context.case_inputs_sha256",
+                lambda cases: replay._INPUTS_SHA256,
+            )
         elif fault == "order":
             rows.reverse()
         elif fault == "screen":

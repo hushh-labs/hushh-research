@@ -257,6 +257,12 @@ def test_production_instruction_preserves_identity_and_disables_reads_under_empt
     text = harness.production_instruction()
     assert text == (
         agent_tree.ONE_IDENTITY_INSTRUCTION
+        + "\n\nFINANCE OUTSIDE CHAT: Inline stock cards are unavailable. For stock analysis "
+        "or debate use start_app_goal (analysis.start) for a preview if offered. "
+        "Clarify ambiguous symbols. Wait for confirmation before any debate. "
+        "For remembered portfolio information use read_my_pkm_domain_summary "
+        "only with owner authorization. It provides redacted metadata, not live balances. "
+        "Use market quotes for prices and finance for broader market analysis."
         + MAIL_READ_DISABLED
         + "\n\nDRIVE READ ADMISSION: disabled. Do not call ask_documents_agent or inspect_selected_drive_files. Do not claim Drive is disconnected or a file is absent without a current status check."
     )

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -18,19 +17,14 @@ _COUNT = 76
 _UNAVAILABLE = "Reviewed replay cases unavailable"
 
 
-def _inputs_digest(cases: list[Case]) -> str:
-    # Match the evaluator's ordered probe inputs without importing its runner.
-    inputs = []
-    for case in cases:
-        prefix = f"[App route context] Current screen: {case.screen}\n\n" if case.screen else ""
-        inputs.append({**asdict(case), "probe_prompt": prefix + case.prompt})
-    canonical = json.dumps(inputs, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
 def _reviewed_cases() -> dict[str, Case]:
     try:
-        from scripts.eval_one_first_tool_context import parse_case
+        from scripts.eval_one_first_tool_context import (
+            case_inputs_sha256 as _inputs_digest,
+        )
+        from scripts.eval_one_first_tool_context import (
+            parse_case,
+        )
 
         if _FIXTURE.resolve(strict=True) != _FIXTURE or not _FIXTURE.is_file():
             raise ValueError(_UNAVAILABLE)
@@ -66,3 +60,12 @@ def case_inputs_sha256() -> str:
     """Attest the complete, ordered collection, including screen context."""
     _reviewed_cases()
     return _INPUTS_SHA256
+
+
+def receipt_label(first: str | None) -> str | None:
+    """Preserve a miss without emitting arbitrary names. Only null is a no-call."""
+    if first is None:
+        return None
+    if first != "no_tool" and any(first in case.expected for case in _reviewed_cases().values()):
+        return first
+    return "unknown_tool"

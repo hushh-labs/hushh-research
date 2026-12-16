@@ -20,8 +20,9 @@ from google.adk.sessions import InMemorySessionService
 from google.genai import types
 
 from hushh_mcp.hushh_adk.telemetry import private_telemetry
+from hushh_mcp.one_adk.uat_replay_cases import get_case
 from hushh_mcp.runtime_providers.adk_model import ProviderAdkModel
-from scripts.eval_one_first_tool import Case, load_cases
+from scripts.eval_one_first_tool_context import Case
 
 _INSTANT = datetime(2026, 1, 2, 3, tzinfo=UTC)
 _ZONE = "America/Los_Angeles"
@@ -49,9 +50,8 @@ async def assemble_request(case: Case, *, model_name: str) -> LlmRequest:
     """Only accept the installed fixture. Never forward a caller's prompt or context."""
     if type(case) is not Case or model_name != "gemini-4-hydrogen":
         raise ValueError("Unsupported replay input")
-    fixtures = load_cases()
-    selected = next((item for item in fixtures if item.id == case.id), None)
-    if len(fixtures) != 76 or selected is None or selected != case:
+    selected = get_case(case.id)
+    if selected != case:
         raise ValueError("Unsupported replay case")
     # Drop ambient owner, connector, chat-key and live input queue bindings.
     return await asyncio.create_task(_assemble(selected, model_name), context=Context())

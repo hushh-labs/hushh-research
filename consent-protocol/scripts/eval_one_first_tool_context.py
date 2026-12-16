@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 
@@ -62,6 +62,19 @@ def parse_case(raw: Any, position: int) -> Case:
         screen=screen or None,
         runtime_context=runtime_context,
     )
+
+
+def prompt_with_screen(case: Case) -> str:
+    if not case.screen:
+        return case.prompt
+    return f"[App route context] Current screen: {case.screen}\n\n{case.prompt}"
+
+
+def case_inputs_sha256(cases: Sequence[Case]) -> str:
+    """Hash selected, parsed cases in probe order, including the screen-prefixed prompt."""
+    inputs = [{**asdict(case), "probe_prompt": prompt_with_screen(case)} for case in cases]
+    canonical = json.dumps(inputs, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def compose_instruction(tree: Any, runtime_context: str = "empty") -> str:

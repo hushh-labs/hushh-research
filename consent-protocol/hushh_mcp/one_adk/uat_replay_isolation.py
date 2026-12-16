@@ -49,7 +49,7 @@ def _environment(home: str) -> dict[str, str]:
         "HUSSH_SANDBOX_PROFILE": "virgin_pool_v1",
         "HUSSH_ID": "synthetic",
         "HUSSH_LEASE_ID": "synthetic",
-        "HUSHH_DEPLOY_ENV": "dev",
+        "HUSHH_DEPLOY_ENV": "uat",
         "OTEL_SDK_DISABLED": "true",
         "HF_HUB_OFFLINE": "1",
     }
@@ -186,7 +186,7 @@ async def isolated_request(case_id: str, *, model_name: str) -> LlmRequest:
     try:
         with tempfile.TemporaryDirectory(prefix="one-replay-") as home:
             async with asyncio.timeout(_TIMEOUT):
-                data = await _run(case_id, home)
+                data = await _run(case_id, str(Path(home).resolve(strict=True)))
             return _decode(data)
     except Exception:
         # No child diagnostics or Pydantic input excerpts in the serving process.
