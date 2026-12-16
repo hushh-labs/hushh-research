@@ -10,7 +10,7 @@ export function BackgroundDocumentRevokeDialog({ open, onOpenChange, busy, onCon
   const pathname = usePathname();
   useBackLayer(pathname, open ? 4 : 0, () => { onOpenChange(false); return true; });
   return <AlertDialog open={open} onOpenChange={onOpenChange}>
-    <AlertDialogContent>
+    <AlertDialogContent data-one-type-scale="16-14-12">
       <AlertDialogHeader>
         <AlertDialogTitle>Stop One access?</AlertDialogTitle>
         <AlertDialogDescription>Drive access is separate. Saved files can’t be recalled.</AlertDialogDescription>

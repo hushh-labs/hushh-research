@@ -122,7 +122,7 @@ export function MarketOverviewGrid({
                 </div>
               </div>
               <div className="space-y-1.5">
-                <p className="text-xl font-semibold leading-none tracking-tight text-foreground sm:text-2xl">
+                <p className="text-one-title font-semibold leading-[22px] tracking-tight text-foreground">
                   {metric.value}
                 </p>
                 <p
@@ -139,13 +139,13 @@ export function MarketOverviewGrid({
                 {Array.isArray(metric.detailLines) && metric.detailLines.length ? (
                   <div className="space-y-1 pt-0.5">
                     {metric.detailLines.slice(0, 2).map((line) => (
-                      <p key={line} className="line-clamp-2 text-[11px] leading-4 text-muted-foreground">
+                      <p key={line} className="line-clamp-2 text-one-caption text-muted-foreground">
                         {line}
                       </p>
                     ))}
                   </div>
                 ) : metric.detail ? (
-                  <p className="line-clamp-2 text-[11px] leading-4 text-muted-foreground">
+                  <p className="line-clamp-2 text-one-caption text-muted-foreground">
                     {metric.detail}
                   </p>
                 ) : null}

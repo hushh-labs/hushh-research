@@ -141,7 +141,7 @@ function DisclosureItem({ text, index: _index }: DisclosureItemProps) {
                 {priority <= 3 && (
                   <Badge
                     variant="outline"
-                    className="text-[10px] px-1.5 py-0 bg-primary/5"
+                    className="text-one-caption px-1.5 py-0 bg-primary/5"
                   >
                     Important
                   </Badge>
@@ -212,7 +212,7 @@ export function LegalDisclosuresCard({
           <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Icon icon={Scale} size="lg" className="text-muted-foreground" />
-            <CardTitle className="text-base">Legal Disclosures</CardTitle>
+            <CardTitle data-one-type-role="heading" className="text-one-heading">Legal Disclosures</CardTitle>
           </div>
           <Badge variant="secondary" className="text-xs">
             {disclosures.length} disclosure{disclosures.length !== 1 ? "s" : ""}

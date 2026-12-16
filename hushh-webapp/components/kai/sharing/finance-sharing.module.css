@@ -93,11 +93,11 @@
 .reviewSummary > div { min-width: 0; padding: 9px 12px; }
 .reviewSummary > div:nth-child(even) { border-inline-start: 1px solid var(--border); }
 .reviewSummary > div:nth-child(n + 3) { border-block-start: 1px solid var(--border); }
-.reviewSummary dt { font-size: 11px; line-height: 16px; color: var(--muted-foreground); }
-.reviewSummary dd { margin: 1px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 20px; font-weight: 550; }
+.reviewSummary dt { font-size: var(--one-type-caption-size); line-height: 18px; color: var(--muted-foreground); }
+.reviewSummary dd { margin: 1px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--one-type-heading-size); line-height: 21px; font-weight: 550; }
 .compactSections { display: grid; gap: 10px; min-width: 0; }
 .compactSections .group { padding: 11px 13px; border-radius: 14px; }
-.compactSections .row { min-height: 36px; padding-block: 7px; font-size: 13px; line-height: 20px; }
+.compactSections .row { min-height: 36px; padding-block: 7px; font-size: var(--one-type-heading-size); line-height: 21px; }
 .compactSections .compactDetails { margin-top: 6px; }
 @media (min-width: 640px) {
   .reviewSummary { grid-template-columns: repeat(4, minmax(0, 1fr)); }

@@ -179,6 +179,7 @@ export function KaiMarketHubPage() {
       headerContentSpacing="compact"
       className={`relative ${financeStyles.workspace}`}
       data-finance-workspace="true"
+      data-one-type-scale="16-14-12"
       nativeTest={{
         routeId: KAI_MARKET_PATH,
         marker: "native-route-kai-home",

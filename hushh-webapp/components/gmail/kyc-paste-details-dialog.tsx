@@ -43,6 +43,7 @@ export function KycPasteDetailsDialog({
   return (
     <Dialog modal open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        data-one-type-scale="16-14-12"
         srDescription="Paste your profile details so One can prepare future KYC replies."
         onCloseAutoFocus={(event) => {
           if (returnFocusRef?.current) {
@@ -104,7 +105,7 @@ export function KycPasteDetailsDialog({
             Skip for now
           </button>
         </div>
-        <p className="mt-3 flex items-center justify-center gap-1.5 text-[11px] text-muted-foreground">
+        <p className="mt-3 flex items-center justify-center gap-1.5 text-one-caption text-muted-foreground">
           <Lock aria-hidden="true" className="size-3.5 shrink-0" />
           Encrypted with 256-bit AES · Stored in your private vault
         </p>

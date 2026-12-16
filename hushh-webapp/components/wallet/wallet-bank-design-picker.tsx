@@ -72,7 +72,7 @@ export function WalletBankDesignPicker({ context, network, country, active, draf
       operation.current?.abort(); manual.current = false; chosen.current = null; setDesigns([]); setSelected("");
       setBankKey(value === "none" ? "" : value); onModeChange(value !== "none"); handlers.current.onChange({ source: "neutral", version: 1 });
     }}><SelectTrigger id={id} className="h-10 min-h-10 rounded-full"><SelectValue placeholder="Choose your bank" /></SelectTrigger>
-      <SelectContent><SelectItem value="none">Choose your bank</SelectItem>{banks.map(bank => <SelectItem key={bank.bankKey} value={bank.bankKey}>{bank.name} · {bank.country}</SelectItem>)}</SelectContent>
+      <SelectContent data-one-type-scale="16-14-12"><SelectItem value="none">Choose your bank</SelectItem>{banks.map(bank => <SelectItem key={bank.bankKey} value={bank.bankKey}>{bank.name} · {bank.country}</SelectItem>)}</SelectContent>
     </Select>
     {bankKey ? <><p className={TYPOGRAPHY_CLASSNAMES.helperText}>Adapted bank artwork. It may differ from your physical card.</p>
       <div className="flex snap-x gap-3 overflow-x-auto p-1" aria-label="Bank designs">{context ? designs.map(variant => <WalletCardArtworkTile key={variant.assetId} context={context} variant={variant} catalogVersion={version} selected={selected === variant.assetId} onSelect={() => void choose(variant)} />) : null}</div>

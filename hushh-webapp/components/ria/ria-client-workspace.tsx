@@ -880,7 +880,7 @@ export function RiaClientWorkspace({
                           className="rounded-[var(--radius-md)] bg-[color:var(--app-card-surface-compact)] p-4 shadow-[var(--app-card-shadow-standard)]"
                         >
                           <p className="text-xs uppercase tracking-[0.16em] text-muted-foreground">{label}</p>
-                          <p className="mt-2 text-lg font-semibold text-foreground">{String(value)}</p>
+                          <p className="mt-2 text-one-title font-semibold text-foreground">{String(value)}</p>
                         </div>
                       ))}
                     </div>

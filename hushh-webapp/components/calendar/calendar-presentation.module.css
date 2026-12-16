@@ -107,9 +107,9 @@
 }
 
 .status {
-  font-size: var(--app-side-pane-row-title-size, 13px);
-  line-height: var(--app-side-pane-row-title-line, 18px);
-  font-weight: var(--app-side-pane-row-title-weight, 600);
+  font-size: var(--app-side-pane-row-title-size, 14px);
+  line-height: var(--app-side-pane-row-title-line, 21px);
+  font-weight: var(--app-side-pane-row-title-weight, 550);
 }
 
 .support {
@@ -119,11 +119,11 @@
 }
 
 .portal {
-  --foundation-title2-size: var(--profile-type-dialog-title-size, 20px);
-  --foundation-title2-line: var(--profile-type-dialog-title-line, 28px);
+  --foundation-title2-size: var(--profile-type-dialog-title-size, 16px);
+  --foundation-title2-line: var(--profile-type-dialog-title-line, 22px);
   --foundation-title2-weight: var(--profile-type-dialog-title-weight, 600);
-  --foundation-title3-size: var(--profile-type-dialog-title-size, 20px);
-  --foundation-title3-line: var(--profile-type-dialog-title-line, 28px);
+  --foundation-title3-size: var(--profile-type-dialog-title-size, 16px);
+  --foundation-title3-line: var(--profile-type-dialog-title-line, 22px);
   --foundation-title3-weight: var(--profile-type-dialog-title-weight, 600);
   font-family: var(--font-app-body);
 }
@@ -159,9 +159,9 @@
 
 .chatStatus {
   font-family: var(--font-app-body);
-  font-size: var(--app-side-pane-row-title-size, 13px);
-  line-height: var(--app-side-pane-row-title-line, 18px);
-  font-weight: var(--app-side-pane-row-title-weight, 600);
+  font-size: var(--app-side-pane-row-title-size, 14px);
+  line-height: var(--app-side-pane-row-title-line, 21px);
+  font-weight: var(--app-side-pane-row-title-weight, 550);
   letter-spacing: normal;
   text-transform: none;
 }
@@ -196,6 +196,12 @@
 /* Calendar surfaces use Connect's roles while keeping their own layout. */
 .scope {
   composes: scale from "../../lib/morphy-ux/ui/connect-type-scale.module.css";
+  --connect-display-size: var(--one-type-title-size);
+  --connect-display-line: 22px;
+  --connect-display-weight: 600;
+  --type-form-label-size: var(--one-type-label-size);
+  --type-form-label-line: 21px;
+  --type-form-label-weight: 550;
   --app-side-pane-row-title-size: var(--type-row-label-size);
   --app-side-pane-row-title-line: var(--type-row-label-line);
   --app-side-pane-row-title-weight: var(--type-row-label-weight);
@@ -211,8 +217,8 @@
   --profile-type-action-size: var(--type-compact-button-label-size);
   --profile-type-action-line: var(--type-compact-button-label-line);
   --profile-type-action-weight: var(--type-compact-button-label-weight);
-  --profile-type-dialog-title-size: 20px;
-  --profile-type-dialog-title-line: 28px;
+  --profile-type-dialog-title-size: var(--one-type-title-size);
+  --profile-type-dialog-title-line: 22px;
   --profile-type-dialog-title-weight: 600;
   --profile-type-dialog-description-size: var(--type-row-description-size);
   --profile-type-dialog-description-line: var(--type-row-description-line);
@@ -223,6 +229,18 @@
   --type-button-label-weight: var(--type-compact-button-label-weight);
   font-size: var(--type-row-label-size);
   line-height: var(--type-row-label-line);
+}
+
+.scope[data-one-type-scale="16-14-12"] {
+  --connect-display-size: var(--one-type-title-size) !important;
+  --connect-display-line: 22px !important;
+  --connect-display-weight: 600 !important;
+  --type-form-label-size: var(--one-type-label-size) !important;
+  --type-form-label-line: 21px !important;
+  --type-form-label-weight: 550 !important;
+  --profile-type-dialog-title-size: var(--one-type-title-size) !important;
+  --profile-type-dialog-title-line: 22px !important;
+  --profile-type-dialog-title-weight: 600 !important;
 }
 
 .scope :is(:global([data-slot="dialog-title"]), :global([data-slot="alert-dialog-title"])) {

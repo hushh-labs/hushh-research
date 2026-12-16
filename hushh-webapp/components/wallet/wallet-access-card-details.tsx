@@ -55,9 +55,9 @@ export function WalletAccessCardDetails({ grantId, data }: { grantId: string; da
       last4: data.card.last4, expiryMonth: data.card.expiryMonth, expiryYear: data.card.expiryYear, issuingRegion: data.card.issuingRegion, createdAt: "" }}
       revealed={shown ? { pan: shown.pan, cardholderName: shown.cardholderName } : null} />
     {data.encryptedCard && !vaultKey ? <Button variant="secondary" size="standard" onClick={() => setUnlock(true)}>Unlock to view card number</Button> : null}
-    {data.encryptedCard && vaultKey && !shown && !failed ? <p role="status" className="text-[13px] leading-[18px]">Opening encrypted card…</p> : null}
-    {failed ? <p role="alert" className="text-[13px] leading-[18px] text-destructive">Could not open the card number. Ask the sender to share again.</p> : null}
-    {!data.encryptedCard ? <p className="mt-2 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">This share includes only the last four digits. Ask the sender to share again for the full number.</p> : null}
+    {data.encryptedCard && vaultKey && !shown && !failed ? <p role="status" className="text-one-caption">Opening encrypted card…</p> : null}
+    {failed ? <p role="alert" className="text-one-caption text-destructive">Could not open the card number. Ask the sender to share again.</p> : null}
+    {!data.encryptedCard ? <p className="mt-2 text-one-caption text-[color:var(--app-secondary-label)]">This share includes only the last four digits. Ask the sender to share again for the full number.</p> : null}
     {user ? <VaultUnlockDialog user={user} open={unlock} onOpenChange={setUnlock} onSuccess={() => setUnlock(false)} title="Unlock to view card number" description="Card details open only on your device." /> : null}
   </div>;
 }

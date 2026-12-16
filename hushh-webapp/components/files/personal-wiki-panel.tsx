@@ -686,6 +686,7 @@ export function PersonalWikiPanel({
                 />
                 <button
                   type="button"
+                  data-one-type-role="label"
                   className="min-w-0 flex-1 truncate text-left text-sm font-medium hover:underline"
                   onClick={() =>
                     setFocusedFolder((prev) =>
@@ -733,7 +734,7 @@ export function PersonalWikiPanel({
                           </span>
                         </div>
                         {page.tldr ? (
-                          <p className="truncate text-[11.5px] text-muted-foreground/85">
+                          <p className="truncate text-one-caption text-muted-foreground/85">
                             {stripMarkdownPreviewSyntax(page.tldr)}
                           </p>
                         ) : null}
@@ -921,7 +922,7 @@ export function PersonalWikiPanel({
                 <p className="truncate text-xs font-medium">
                   {item.statement || `Pending update in ${item.domain}`}
                 </p>
-                <p className="truncate text-[11px] text-muted-foreground">
+                <p className="truncate text-one-caption text-muted-foreground">
                   {item.state === "private_candidate"
                     ? (item.activeRecipientCount ?? 0) > 0
                       ? `${item.domain}/ · shared with ${item.activeRecipientCount} active ${item.activeRecipientCount === 1 ? "recipient" : "recipients"}`
@@ -1245,7 +1246,7 @@ export function PersonalWikiPanel({
           if (!open && !busy) setConfirmRollback(false);
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent data-one-type-scale="16-14-12">
           <AlertDialogHeader>
             <AlertDialogTitle>Switch back to classic notes?</AlertDialogTitle>
             <AlertDialogDescription>

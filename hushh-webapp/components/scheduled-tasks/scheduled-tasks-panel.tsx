@@ -32,6 +32,7 @@ import { useBackLayer } from "@/lib/navigation/back-layers";
 import { localScheduleInput } from "@/lib/agent/file-schedule-proposal";
 import { ROUTES } from "@/lib/navigation/routes";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { oneTypeClass } from "@/lib/morphy-ux/tokens/one-typography";
 import { ApiService } from "@/lib/services/api-service";
 import { snapshotValidatedAuthSessionOwner, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
@@ -516,11 +517,18 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
           variant="pill"
           aria-label={title}
           title={title}
-          className="h-11 w-11 shrink-0 p-0 min-[520px]:w-auto min-[520px]:px-3.5"
+          className="h-11 min-w-11 shrink-0 !border-transparent !bg-transparent !p-0 !shadow-none hover:!bg-transparent"
+          contentClassName="h-8 min-w-8 gap-1.5 rounded-full border border-black/[0.06] bg-black/[0.04] px-0 text-foreground/85 backdrop-blur-md shadow-[inset_0_1px_2px_rgba(0,0,0,0.02)] transition-colors duration-[120ms] ease-[var(--ease-out)] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-black/[0.07] [@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:text-foreground dark:border-white/[0.08] dark:bg-white/[0.06] dark:[@media(hover:hover)_and_(pointer:fine)]:group-hover/shell-action:bg-white/[0.11] min-[520px]:px-3"
+          rippleClassName="inset-[6px] rounded-full min-[520px]:inset-x-0"
           data-voice-control-id={inTasks ? undefined : "one_scheduled_tasks"}
         >
-          <CalendarClock className="h-5 w-5 shrink-0" aria-hidden="true" />
-          <span className="hidden min-[520px]:inline">{title}</span>
+          <CalendarClock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span
+            data-profile-role="action"
+            className={`hidden min-[520px]:inline leading-4 ${oneTypeClass("action")}`}
+          >
+            {title}
+          </span>
         </ShellActionSurface>
       </DialogTrigger>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-xl">

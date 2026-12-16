@@ -99,7 +99,7 @@ function pendingToAnswers(
  */
 function SetupKaiStageRegion({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-[100dvh] w-full max-w-full flex-col items-center justify-center px-4 sm:px-6 pt-[var(--top-content-pad)] pb-[var(--app-scroll-bottom-pad,var(--onboarding-agent-bar-clearance,4rem))]">
+    <div data-one-type-scale="16-14-12" className="flex min-h-[100dvh] w-full max-w-full flex-col items-center justify-center px-4 sm:px-6 pt-[var(--top-content-pad)] pb-[var(--app-scroll-bottom-pad,var(--onboarding-agent-bar-clearance,4rem))]">
       {children}
     </div>
   );
@@ -498,7 +498,7 @@ function KaiOnboardingPageContent({
               <AlertTriangle className="h-7 w-7 text-red-500 dark:text-red-400" />
             </div>
             <div className="space-y-1.5">
-              <h2 className="text-lg font-semibold tracking-tight">
+              <h2 data-one-type-role="title" className="text-one-title font-semibold tracking-tight">
                 Couldn&apos;t load onboarding
               </h2>
               <p className="text-sm leading-relaxed text-muted-foreground">
@@ -578,7 +578,7 @@ function KaiOnboardingPageContent({
   }
 
   return (
-    <>
+    <div className="contents" data-one-type-scale="16-14-12">
       <NativeTestBeacon
         routeId={ROUTES.ONE_SETUP_KAI}
         marker="native-route-one-setup-kai"
@@ -602,7 +602,7 @@ function KaiOnboardingPageContent({
           }
 
         />
-    </>
+    </div>
   );
 }
 

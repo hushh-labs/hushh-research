@@ -67,6 +67,7 @@ export function CalendarInvitationChat({ owner, ownerId: applicationOwnerId, pay
     className: `${calendarPresentation.scope} space-y-3`,
     "data-calendar-invitation-chat": true,
     "data-calendar-presentation": true,
+    "data-one-type-scale": "16-14-12",
     "data-connect-type-scale": "page",
   };
   const notice = (message: string, role: "alert" | "status" = "alert", reconnect = false) => (

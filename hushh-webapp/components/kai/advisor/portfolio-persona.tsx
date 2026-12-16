@@ -78,6 +78,7 @@ export function PortfolioPersona({
         }}
       >
         {open ? (
+          <div className="contents" data-one-type-scale="16-14-12">
           <QuickPersonaForm
             initial={preferences}
             model={model}
@@ -96,6 +97,7 @@ export function PortfolioPersona({
               return profile.preferences;
             }}
           />
+          </div>
         ) : null}
       </AdaptiveDetailSurface>
     </div>

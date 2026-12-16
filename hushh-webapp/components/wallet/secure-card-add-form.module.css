@@ -1,12 +1,12 @@
 .form {
-  --type-card-title-size: 20px;
-  --type-card-title-line: 28px;
-  --type-form-label-size: 15px;
-  --type-form-label-line: 22px;
+  --type-card-title-size: var(--one-type-title-size);
+  --type-card-title-line: 22px;
+  --type-form-label-size: var(--one-type-label-size);
+  --type-form-label-line: 21px;
   --type-form-label-weight: 550;
   --type-input-value-size: 16px;
-  --type-input-value-line: 22px;
-  --type-helper-text-size: 13px;
+  --type-input-value-line: 21px;
+  --type-helper-text-size: var(--one-type-caption-size);
   --type-helper-text-line: 18px;
   container-type: inline-size;
   container-name: wallet-form;
@@ -24,23 +24,23 @@
 }
 .compact { max-width: 28rem; }
 .heading { display: flex; flex-direction: column; gap: var(--app-form-field-gap); }
-.heading h2 { font-family: var(--font-app-display); font-size: 20px; line-height: 28px; font-weight: 600; }
-.heading p { font-size: 14px; line-height: 20px; color: var(--app-secondary-label); }
+.heading h2 { font-family: var(--font-app-body); font-size: var(--one-type-title-size); line-height: 22px; font-weight: 600; }
+.heading p { font-size: var(--one-type-caption-size); line-height: 18px; color: var(--app-secondary-label); }
 .fields { display: flex; flex-direction: column; gap: var(--app-form-section-gap); border: 0; padding: 0; margin: 0; min-width: 0; }
 .field { display: flex; flex-direction: column; min-width: 0; gap: var(--app-form-field-gap); }
-.field label { display: flex; align-items: center; gap: 8px; font-family: var(--font-app-body); font-size: 15px; font-weight: 550; line-height: 22px; }
+.field label { display: flex; align-items: center; gap: 8px; font-family: var(--font-app-body); font-size: var(--one-type-label-size); font-weight: 550; line-height: 21px; }
 .fieldIcon { width: 18px; height: 18px; flex-shrink: 0; }
 .field input { border-radius: var(--app-input-radius); min-height: 44px; font-family: var(--font-app-body); font-size: 16px; line-height: 22px; }
 .selectTrigger { width: 100%; min-width: 0; min-height: 44px; font-family: var(--font-app-body); font-size: 16px; line-height: 22px; }
 .selectMenu { max-height: min(280px, var(--radix-select-content-available-height)); max-width: calc(100vw - 32px); font-family: var(--font-app-body); }
 .selectMenu [data-slot="select-item"] { font-family: inherit; font-size: 14px; line-height: 21px; min-height: 44px; }
-.form > fieldset > p { font-size: 13px; line-height: 18px; }
+.form > fieldset > p { font-size: var(--one-type-caption-size); line-height: 18px; }
 .number input { font-variant-numeric: tabular-nums; letter-spacing: .06em; }
 .row { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--app-form-section-gap); }
 .pairedRow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .pairedRow label { flex: 1; align-items: flex-start; }
 .pairedRow .selectTrigger { gap: 4px; padding-inline: 8px; }
-.errors { display: flex; flex-direction: column; gap: var(--app-form-field-gap); font-size: 13px; line-height: 18px; color: var(--destructive); }
+.errors { display: flex; flex-direction: column; gap: var(--app-form-field-gap); font-size: var(--one-type-caption-size); line-height: 18px; color: var(--destructive); }
 @container wallet-form (min-width: 460px) { .row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 621px) { .form { --type-input-value-size: 14px; } .field input, .selectTrigger { font-size: 14px; } }
 @media (min-width: 640px) { .form { padding: 28px; } }
@@ -49,7 +49,7 @@
 .scanner { display: flex; flex-direction: column; gap: 10px; }
 .scanActions { display: flex; min-height: 44px; align-items: center; justify-content: flex-start; gap: 8px; }
 .scanActions .scanAction { background: transparent !important; box-shadow: none !important; border-color: transparent; font-size: 12px; line-height: 18px; font-weight: 550; }
-.scanHint,.scanProgress { font-size: 13px; line-height: 18px; color: var(--app-secondary-label); }
+.scanHint,.scanProgress { font-size: var(--one-type-caption-size); line-height: 18px; color: var(--app-secondary-label); }
 .scanProgress { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 
@@ -62,7 +62,7 @@
 .actions [data-action-priority="secondary"] { order: 1; }
 .actions [data-action-priority="primary"] { order: 2; }
 .actions button { min-width: 0; padding-inline: 12px; }
-.actions [data-action-priority="primary"] button { font-size: 17px; line-height: 22px; font-weight: 650; }
+.actions [data-action-priority="primary"] button { font-size: var(--one-type-action-size); line-height: 18px; font-weight: 550; }
 .actions [data-action-priority="secondary"] button { font-size: 12px; line-height: 18px; font-weight: 550; }
 @container wallet-form (min-width: 460px) {
   .actions { padding-inline: 24px; }
@@ -81,13 +81,13 @@
 .scanCardBody { fill:var(--app-card-surface-default-solid); stroke:var(--app-secondary-label); stroke-width:1.5; }
 .scanCardChip { fill:var(--app-card-border-standard); }
 .scanCardDetails { stroke:var(--app-secondary-label); opacity:.5; }
-.scanDescription { font-family:var(--font-app-body); font-size:13px; line-height:18px; font-weight:400; color:var(--app-secondary-label); text-align:center; }
+.scanDescription { font-family:var(--font-app-body); font-size: var(--one-type-caption-size); line-height:18px; font-weight:400; color:var(--app-secondary-label); text-align:center; }
 
 @layer base {
   .scanActions .scanAction { font-size: 12px !important; line-height: 18px !important; }
 }
 
-.required { color: var(--destructive); font-size: 10px; line-height: 1; align-self: flex-start; margin-left: -4px; }
+.required { color: var(--destructive); font-size: var(--one-type-caption-size); line-height: 1; align-self: flex-start; margin-left: -4px; }
 .required::after { content: "*"; }
 .scanAffordance { display:inline-flex; align-items:center; justify-content:center; gap:8px; min-height:44px; font-family:var(--font-app-body); font-size:12px; font-weight:550; line-height:18px; color:var(--app-accent); }
 .scanAffordance svg { width: 18px; height: 18px; }
@@ -105,14 +105,14 @@
 .sheetForm .fields { gap:18px; }
 .sheetForm .row:first-child { grid-template-columns:1fr; }
 .sheetForm .row:last-child { grid-template-columns:repeat(2,minmax(0,1fr)); }
-.sheetForm .field label { font-size:13px; line-height:20px; }
+.sheetForm .field label { font-size: var(--one-type-label-size); line-height:21px; }
 .sheetForm .fieldIcon { display:none; }
 .sheetForm .scanHint { font-size:12px; }
 .sheetActions { width:100%; max-width:none; padding:0; }
 .sheetActions>div:first-child { gap:12px; }
 .sheetActions [data-action-priority="primary"] { flex:2; max-width:none; }
 .sheetActions [data-action-priority="secondary"] { flex:1; max-width:100px; }
-.sheetActions [data-action-priority="primary"] button { font-size:14px; line-height:20px; }
+.sheetActions [data-action-priority="primary"] button { font-size: var(--one-type-action-size); line-height:18px; }
 @container wallet-form (min-width:460px) { .sheetActions { padding:0; } }
 
 .scanPanel { padding:12px; border:1px solid var(--app-card-border-standard); border-radius:var(--app-card-radius-feature); background:var(--app-card-surface-default-solid); }

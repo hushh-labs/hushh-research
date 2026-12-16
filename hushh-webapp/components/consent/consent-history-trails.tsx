@@ -276,7 +276,8 @@ export function ConsentHistoryTrails({
                 {item.eyebrow ? (
                   <div
                     data-consent-role="fact-label"
-                    className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground"
+                    data-one-type-role="caption"
+                    className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground"
                   >
                     {item.eyebrow}
                   </div>
@@ -291,7 +292,7 @@ export function ConsentHistoryTrails({
                   {item.title}
                 </div>
                 {item.subtitle ? (
-                  <p className="mt-1 text-sm text-muted-foreground">
+                  <p data-one-type-role="caption" className="mt-1 text-one-caption text-muted-foreground">
                     {item.subtitle}
                   </p>
                 ) : null}
@@ -307,6 +308,7 @@ export function ConsentHistoryTrails({
               <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
                 <Badge
                   data-consent-role="status"
+                  data-one-type-role="caption"
                   className={cn(
                     "capitalize",
                     consentHistoryBadgeClassName(item.statusTone ?? item.statusLabel),

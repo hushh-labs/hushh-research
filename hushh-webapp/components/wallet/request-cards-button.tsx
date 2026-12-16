@@ -217,6 +217,7 @@ export function RequestCardsButton({
         }}
       >
         <IllustratedRequestContent
+          data-one-type-scale="16-14-12"
           intent="card"
           className={presentationStyles.walletDialog}
           title="Request a card"

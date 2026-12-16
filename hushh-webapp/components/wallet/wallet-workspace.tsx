@@ -1115,6 +1115,7 @@ export function WalletWorkspace() {
       width="agent"
       headerContentSpacing="compact"
       fitContent
+      data-one-type-scale="16-14-12"
       className="relative isolate [--app-page-content-bottom-gap:0px]"
     >
       <AppPageContentRegion className="min-w-0 space-y-4 overflow-x-clip">
@@ -1318,7 +1319,7 @@ export function WalletWorkspace() {
           <SettingsDetailPanel open={nativeWallet && ready && walletAccessOpen} onOpenChange={setWalletAccessOpen} title="Wallet access" description="Manage Wallet-wide permissions and sharing history."
             surfaceClassName={`${presentationStyles.walletPortal} ${presentationStyles.walletDialog}`} desktopMaxWidth="680px" desktopMaxWidthClassName="sm:!max-w-[680px]"
             onCloseAutoFocus={event => { event.preventDefault(); walletAccessTrigger.current?.focus({ preventScroll: true }); }}>
-            {ready ? <WalletSharing key={renderedOwnerId} cards={cards} profile={walletIdentity} active={walletAccessOpen} getHistoryContext={getHistoryContext} receivedHistory={false} /> : null}
+            {ready ? <div data-one-type-scale="16-14-12" className="contents"><WalletSharing key={renderedOwnerId} cards={cards} profile={walletIdentity} active={walletAccessOpen} getHistoryContext={getHistoryContext} receivedHistory={false} /></div> : null}
           </SettingsDetailPanel>
           </>}
         </div>
@@ -1329,7 +1330,7 @@ export function WalletWorkspace() {
             if (!open) setRemoveTarget(null);
           }}
         >
-          <AlertDialogContent className={cn(profileStyles.accountDialog, profileStyles.dangerDialog, presentationStyles.walletDialog)} data-testid="one-wallet-remove-confirm">
+          <AlertDialogContent data-one-type-scale="16-14-12" className={cn(profileStyles.accountDialog, profileStyles.dangerDialog, presentationStyles.walletDialog)} data-testid="one-wallet-remove-confirm">
             <AlertDialogHeader>
               <AlertDialogTitle>Remove {removeTitle}?</AlertDialogTitle>
               <AlertDialogDescription>

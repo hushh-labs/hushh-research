@@ -108,7 +108,7 @@ export function DirectCallControl(props: Props) {
       else if (view.call) void session.current?.end(false, view.call.id);
       else setView(previous => ({ ...previous, error: null }));
     }}>
-      <DialogContent aria-modal="true" onOpenAutoFocus={() => {
+      <DialogContent aria-modal="true" data-one-type-scale="16-14-12" onOpenAutoFocus={() => {
         const element = document.activeElement;
         priorFocus.current = element instanceof HTMLElement && element !== document.body
           ? { element, route: backOwner } : null;
@@ -145,7 +145,7 @@ export function DirectCallControl(props: Props) {
           <DialogHeader><DialogTitle>{view.call?.peerDisplayName || (view.call?.conversationId === props.conversationId ? props.peerName : "Voice call")}</DialogTitle>
             <DialogDescription>{view.mediaConnected ? "Connected" : view.call?.state === "ringing" ? view.call.isCaller ? "Calling..." : "Incoming voice call" : "Connecting..."}</DialogDescription>
           </DialogHeader>
-          <p className="text-sm text-muted-foreground">Encrypted audio / Private relay</p>
+          <p className="text-xs text-muted-foreground" data-one-type-role="caption">Encrypted audio / Private relay</p>
           {!view.call?.isCaller && view.call?.state === "ringing" ? <Button disabled={busy} onClick={() => {
             setBusy(true);
             const started = epoch.current;

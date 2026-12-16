@@ -1346,18 +1346,18 @@ export function DebateStreamView({
           <div className="mt-3 flex items-center justify-between gap-3">
             <div>
               {decision ? (
-                <Badge className="text-[10px] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 font-semibold">
+                <Badge className="text-one-action bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 font-semibold">
                   <Icon icon={CheckCircle2} size={12} className="mr-1" /> {decision.analysis_degraded ? "Limited analysis" : "Complete"}
                 </Badge>
               ) : loading && kaiThinking ? (
                 <Badge
                   variant="outline"
-                  className="max-w-[180px] xs:max-w-[260px] truncate text-[10px] bg-primary/10 text-primary border-primary/30 font-medium"
+                  className="max-w-[180px] xs:max-w-[260px] truncate text-one-action bg-primary/10 text-primary border-primary/30 font-medium"
                 >
                   <Icon icon={Loader2} size={12} className="mr-1 animate-spin" /> {kaiThinking}
                 </Badge>
               ) : retryCountdown !== null ? (
-                <Badge variant="outline" className="text-[10px] bg-amber-500/10 text-amber-600 border-amber-500/30">
+                <Badge variant="outline" className="text-one-caption bg-amber-500/10 text-amber-600 border-amber-500/30">
                   Try again in {retryCountdown}s
                 </Badge>
               ) : null}
@@ -1383,7 +1383,7 @@ export function DebateStreamView({
                     <span
                       key={round}
                       className={cn(
-                        "inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors",
+                        "inline-flex items-center rounded-full px-2 py-0.5 text-one-action font-medium transition-colors",
                         activeRound > round
                           ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
                           : activeRound === round
@@ -1398,12 +1398,12 @@ export function DebateStreamView({
                     </span>
                   ))}
                 </div>
-                <span className="text-[10px] tabular-nums text-muted-foreground">
+                <span className="text-one-caption tabular-nums text-muted-foreground">
                   {Math.round(overallProgress)}%
                 </span>
               </div>
               <Progress value={overallProgress} className="h-1.5 rounded-full" />
-              <p className="mt-1 text-center text-[10px] text-muted-foreground">{progressLabel}</p>
+              <p className="mt-1 text-center text-one-caption text-muted-foreground">{progressLabel}</p>
             </div>
           ) : null}
         </div>

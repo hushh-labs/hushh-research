@@ -295,7 +295,7 @@ export function ChatGoalPlanCard({
   }
   const visible = !hidden || (conversational && Boolean(submitted));
   return (
-    <div hidden={!visible && !outcome}>
+    <div data-one-type-scale="16-14-12" hidden={!visible && !outcome}>
       {outcome ? <ChatPlanningReceipt outcome={outcome} /> : conversational && visible ? (
         <ChatGoalDraft plan={submitted ?? { ...inlinePlan, approaches, clarification }} controls={{
           selection,
@@ -328,7 +328,7 @@ export function ChatGoalPlanCard({
           onReview={openReview} onDismiss={() => settle({ kind: "goal", state: "dismissed" })} />
       ) : null}
       <Dialog modal open={open} onOpenChange={value => { if (!value) close(); }}>
-        <DialogContent className="max-h-[85dvh] overflow-y-auto p-0 sm:max-w-xl" showCloseButton={!saving && !checking}
+        <DialogContent data-one-type-scale="16-14-12" className="max-h-[85dvh] overflow-y-auto p-0 sm:max-w-xl" showCloseButton={!saving && !checking}
           onEscapeKeyDown={event => { event.preventDefault(); back(); }}>
           <DialogHeader className="px-4 pt-4 sm:px-5 sm:pt-5">
             <DialogTitle>{draft ? "Review goal plan" : "Choose an approach"}</DialogTitle>
@@ -340,7 +340,7 @@ export function ChatGoalPlanCard({
             <>
               {approaches && chosenApproach ? (
                 <div className="flex items-center justify-between gap-3 px-4 pt-3 sm:px-5">
-                  <span className="min-w-0 break-words text-sm font-medium">{chosenApproach.label}</span>
+                  <span data-one-type-role="label" className="min-w-0 break-words text-sm font-medium">{chosenApproach.label}</span>
                   {submitted ? null : <Button type="button" variant="none" size="compact"
                     className="min-h-11 shrink-0" onClick={backToApproaches}>Change approach</Button>}
                 </div>
@@ -363,15 +363,15 @@ export function ChatGoalPlanCard({
                       <RadioGroupItem id={id} value={value}
                         aria-labelledby={id + "-title"} aria-describedby={id + "-tradeoff"} className="mt-0.5" />
                       <span className="min-w-0 space-y-1.5 break-words text-sm">
-                        <span id={id + "-title"} className="block font-medium">{approach.label}</span>
-                        <span id={id + "-tradeoff"} className="block text-muted-foreground">{approach.tradeoff}</span>
-                        <span className="block text-muted-foreground">First step · {approach.steps[0]}</span>
+                        <span id={id + "-title"} data-one-type-role="label" className="block font-medium">{approach.label}</span>
+                        <span id={id + "-tradeoff"} data-one-type-role="caption" className="block text-muted-foreground">{approach.tradeoff}</span>
+                        <span data-one-type-role="caption" className="block text-muted-foreground">First step · {approach.steps[0]}</span>
                       </span>
                     </label>
                   );
                 })}
               </RadioGroup>
-              {matchAvailable ? <p className="text-sm text-muted-foreground">{GOAL_MATCH_DESCRIPTION}</p> : null}
+              {matchAvailable ? <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">{GOAL_MATCH_DESCRIPTION}</p> : null}
               <div className="flex flex-wrap justify-end gap-2">
                 <Button type="button" variant="none" onClick={close}>Cancel</Button>
                 <Button type="button" disabled={!chosenApproach} onClick={reviewApproach}>

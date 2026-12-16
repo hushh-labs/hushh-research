@@ -62,7 +62,7 @@ export function ConsentBundleChoice({
   const summary = bundleChoiceSummary(items, chosen);
   return (
     <fieldset className="min-w-0 space-y-1 sm:col-span-2" data-testid="consent-bundle-choice" disabled={disabled}>
-      <legend data-consent-role="fact-label" className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">
+      <legend data-consent-role="fact-label" data-one-type-role="caption" className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">
         {count === items.length ? `Access · ${items.length} items` : `Access · ${count} of ${items.length} items`}
       </legend>
       <ul className="divide-y divide-border/50">
@@ -82,9 +82,9 @@ export function ConsentBundleChoice({
         })}
       </ul>
       {summary ? (
-        <p role="status" aria-live="polite" data-testid="consent-bundle-choice-summary" data-consent-role="status"
-          className="pt-1 text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">
-          {summary}
+        <p role="status" aria-live="polite" data-testid="consent-bundle-choice-summary" data-consent-role="status" data-one-type-role="caption"
+          className="pt-1 text-one-caption text-muted-foreground [overflow-wrap:anywhere]">
+          <span data-one-type-role="caption">{summary}</span>
         </p>
       ) : null}
     </fieldset>

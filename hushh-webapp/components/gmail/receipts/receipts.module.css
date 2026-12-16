@@ -1,26 +1,26 @@
 /* The page shell locks h2 to the title3 tokens and h3 to the headline tokens, so each role overrides the token, not the size. */
 .pageTitle {
-  --foundation-title3-size: 24px;
-  --foundation-title3-line: 30px;
-  --foundation-title3-weight: 700;
-  --foundation-title3-tracking: -0.01em;
+  --foundation-title3-size: var(--one-type-title-size);
+  --foundation-title3-line: 22px;
+  --foundation-title3-weight: 600;
+  --foundation-title3-tracking: -0.02em;
 }
 .cardTitle {
-  --foundation-headline-size: 18px;
-  --foundation-headline-line: 24px;
-  --foundation-headline-weight: 700;
-  --foundation-headline-tracking: -0.005em;
+  --foundation-headline-size: var(--one-type-heading-size);
+  --foundation-headline-line: 22px;
+  --foundation-headline-weight: 600;
+  --foundation-headline-tracking: normal;
 }
 .monthTitle {
-  --foundation-headline-size: 17px;
+  --foundation-headline-size: var(--one-type-heading-size);
   --foundation-headline-line: 22px;
   --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;
 }
 .sectionTitle {
-  --foundation-headline-size: 15px;
+  --foundation-headline-size: var(--one-type-heading-size);
   --foundation-headline-line: 22px;
-  --foundation-headline-weight: 700;
+  --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;
 }
 .primaryPill {
@@ -35,9 +35,9 @@
   background: var(--app-accent);
   color: #fff;
   font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
+  font-size: var(--one-type-caption-size);
+  font-weight: 550;
+  line-height: 18px;
   cursor: pointer;
 }
 .primaryPill:hover { background: var(--app-accent-deep); }
@@ -55,9 +55,9 @@
   background: var(--app-card-surface-default-solid);
   color: var(--app-accent);
   font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
+  font-size: var(--one-type-caption-size);
+  font-weight: 550;
+  line-height: 18px;
   cursor: pointer;
 }
 .secondaryPill:focus-visible { outline: 2px solid var(--app-accent-ring); outline-offset: 2px; }
@@ -68,10 +68,10 @@
 
 /* The Recurring bill chooser: a checkbox, the bill, its rhythm and next date, its amount, a menu. */
 .chooserTitle {
-  --foundation-headline-size: 24px;
-  --foundation-headline-line: 30px;
-  --foundation-headline-weight: 700;
-  --foundation-headline-tracking: -0.01em;
+  --foundation-headline-size: var(--one-type-title-size);
+  --foundation-headline-line: 22px;
+  --foundation-headline-weight: 600;
+  --foundation-headline-tracking: -0.02em;
 }
 .billRow {
   display: grid;
@@ -88,13 +88,13 @@
 .checkbox:focus-visible { outline: 2px solid var(--app-accent-ring); outline-offset: 2px; }
 .billName { grid-area: name; min-width: 0; padding: 0; border: 0; background: transparent; text-align: left; cursor: pointer; font: inherit; }
 .billName:focus-visible { outline: 2px solid var(--app-accent-ring); outline-offset: 2px; border-radius: 8px; }
-.billWhen { grid-area: when; margin: 0; font-size: 13px; line-height: 19px; color: var(--app-secondary-label); }
-.billAmount { grid-area: amount; margin: 0; text-align: right; font-size: 16px; line-height: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.billWhen { grid-area: when; margin: 0; font-size: var(--one-type-caption-size); line-height: 18px; color: var(--app-secondary-label); }
+.billAmount { grid-area: amount; margin: 0; text-align: right; font-size: var(--one-type-heading-size); line-height: 21px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .billMenu { grid-area: menu; display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; border: 0; border-radius: 999px; background: transparent; color: var(--app-accent); cursor: pointer; }
 .billMenu:focus-visible { outline: 2px solid var(--app-accent-ring); outline-offset: 2px; }
 @media (min-width: 640px) {
   .billRow { grid-template-columns: 44px minmax(0, 1fr) 168px 112px 44px; grid-template-areas: "check name when amount menu"; column-gap: 12px; padding-block: 8px; }
-  .billWhen { font-size: 14px; line-height: 20px; }
+  .billWhen { font-size: var(--one-type-caption-size); line-height: 18px; }
 }
 .selectionBar {
   position: sticky;

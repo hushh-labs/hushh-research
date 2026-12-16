@@ -187,7 +187,7 @@ export function KaiPreferencesWizard(props: {
       </div>
 
       <AlertDialog open={horizonDialogOpen} onOpenChange={setHorizonDialogOpen}>
-        <AlertDialogContent className="rounded-2xl">
+        <AlertDialogContent data-one-type-scale="16-14-12" className="rounded-2xl">
           <AlertDialogHeader>
             <AlertDialogTitle>Update horizon anchor?</AlertDialogTitle>
             <AlertDialogDescription>

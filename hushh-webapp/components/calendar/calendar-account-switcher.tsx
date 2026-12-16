@@ -63,7 +63,7 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
           <ChevronDown aria-hidden="true" className={`size-4 shrink-0 ${styles.chevron}`} />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={10} collisionPadding={16} className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu}`}>
+      <DropdownMenuContent align="end" sideOffset={10} collisionPadding={16} className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu}`} data-one-type-scale="16-14-12">
         <DropdownMenuLabel className={own.menuLabel}>{includeAll ? "Show schedule for" : "Calendar account"}</DropdownMenuLabel>
         <DropdownMenuRadioGroup aria-label="Calendars" value={all ? ALL : chosen?.account_id ?? ""} onValueChange={onSelect}>
           {includeAll && usable.length > 1 ? <DropdownMenuRadioItem value={ALL} disabled={busy} className={RADIO}>
@@ -88,7 +88,7 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
       </DropdownMenuContent>
     </DropdownMenu>)}
     <Dialog modal open={managing} onOpenChange={setManaging}>
-      <DialogContent className={`${own.dialog} ${mailStyles.typography} ${mailStyles.portal}`} data-connect-type-scale="page">
+      <DialogContent className={`${own.dialog} ${mailStyles.typography} ${mailStyles.portal}`} data-one-type-scale="16-14-12" data-connect-type-scale="page">
         <DialogHeader className={own.dialogHead}>
           <DialogTitle>Your calendars</DialogTitle>
           <DialogDescription className="sr-only">Calendars connected to your account. Disconnect one to stop using it.</DialogDescription>

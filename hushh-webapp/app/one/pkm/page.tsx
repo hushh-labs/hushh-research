@@ -4,9 +4,11 @@ import { PkmSharingPriceReview } from "@/components/profile/pkm-sharing-price-re
 
 export default function PkmPage() {
   return (
-    <PkmSettingsShell title="Memory" titleRole="agent" titleVisuallyHidden shellWidth="agent">
-      <PkmSharingPriceReview />
-      <PkmNaturalPanel />
-    </PkmSettingsShell>
+    <div className="contents" data-one-type-scale="16-14-12">
+      <PkmSettingsShell title="Memory" titleRole="agent" titleVisuallyHidden shellWidth="agent">
+        <PkmSharingPriceReview />
+        <PkmNaturalPanel />
+      </PkmSettingsShell>
+    </div>
   );
 }
