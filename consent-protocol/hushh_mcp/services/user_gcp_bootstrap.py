@@ -1020,7 +1020,7 @@ class UserGcpBootstrap:
                 "body": {
                     "accountId": pod_sa_id,
                     "serviceAccount": {
-                        "displayName": "hussh Agent One pod",
+                        "displayName": "hussh One pod",
                         "description": "Least-privilege runtime identity for this person's pod.",
                     },
                 },
@@ -2177,7 +2177,7 @@ echo "  hussh caller      : $HUSHH_CALLER"
 if ! gcloud iam service-accounts describe "$BOOTSTRAP_SA" --project="$PROJECT_ID" >/dev/null 2>&1; then
   gcloud iam service-accounts create "{bootstrap_sa_id}" \\
     --project="$PROJECT_ID" \\
-    --display-name="hussh Agent One bootstrap" \\
+    --display-name="hussh One bootstrap" \\
     --description="Creates this project's private agent pod. Held by you; hussh only borrows it, 900 seconds at a time."
 fi
 

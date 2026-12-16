@@ -10,7 +10,7 @@ Canonical visual owner: [consent-protocol reference index](./README.md).
 
 ## Why
 
-The founder directive is that 🤫 Agent One service agents be **deployable on external
+The founder directive is that 🤫 One service agents be **deployable on external
 agent marketplaces** (Google Agentspace / Vertex Agent Builder) and discoverable
 agent-to-agent. The single prerequisite every A2A-based marketplace needs is a
 **conformant Agent Card served at the standard discovery path**

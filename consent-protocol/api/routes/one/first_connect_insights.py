@@ -17,7 +17,7 @@ from hushh_mcp.services.first_connect_insights_service import offer_first_connec
 from hushh_mcp.services.owner_placement_guard import hub_content_chat_owner
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/api/one", tags=["Agent One"])
+router = APIRouter(prefix="/api/one", tags=["One"])
 
 _NO_STORE = {"Cache-Control": "private, no-store"}
 

@@ -782,7 +782,7 @@ def pod_sentinel_model_enabled() -> bool:
 
 
 def pod_turn_enabled() -> bool:
-    """Let a POD serve an Agent One turn from its own process.
+    """Let a POD serve a One turn from its own process.
 
     Default **OFF**, and this is the switch that first makes a pod run the agent at
     all -- until it, no module mounted in a pod imported ``hushh_mcp.one_adk``, so a
@@ -978,7 +978,7 @@ def a2a_agent_card_enabled() -> bool:
     ``/.well-known/agent-card.json``.
 
     Default **OFF** -> the standard well-known path returns 404 (today's contract).
-    When **ON**, Agent One publishes a conformant A2A v1 AgentCard for external
+    When **ON**, One publishes a conformant A2A v1 AgentCard for external
     discovery / marketplace listing. Honest: the card declares the current HTTP+JSON
     invocation-preview transport via a capability extension, not full A2A v1 Tasks.
     See docs/reference/a2a-agent-card.md."""
@@ -1120,7 +1120,7 @@ def pod_agent_memory_enabled() -> bool:
     Default **OFF**: every ADK ``Runner`` is built with ``memory_service=None``, exactly as
     today, and the agent remembers nothing between turns beyond session state.
 
-    When **ON** *and* the process is a pod (``HUSSH_POD_MODE``), Private Agent One gets its
+    When **ON** *and* the process is a pod (``HUSSH_POD_MODE``), One gets its
     own ``PodMemoryService`` — conversation, learned preference, and working context sealed
     under the pod's own key and scoped to the single owner that pod serves. It is never
     enabled in the shared multi-tenant hub: memory there would be cross-tenant leakage,

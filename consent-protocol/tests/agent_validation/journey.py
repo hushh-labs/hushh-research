@@ -5,7 +5,7 @@ on the day they wrote it. It ages silently: a tool gets added and coverage
 quietly stops being coverage, with every case still green.
 
 So journeys are *generated* here, from the tool declarations the tree actually
-offers at runtime. Add a tool to Agent One and this harness starts exercising it
+offers at runtime. Add a tool to One and this harness starts exercising it
 on the next run with no edit. Remove one and the generator stops pretending to
 cover it. The generator is seeded, so a failing run is reproducible from its seed
 alone -- generative and debuggable are not in tension if the seed travels with
@@ -82,7 +82,7 @@ EDGE_KINDS = (
     "deep_delegation",  # specialist chain, not a single hop
 )
 
-#: Where a request enters the platform. Agent One is the entry point for all of
+#: Where a request enters the platform. One is the entry point for all of
 #: them -- that is the property under test, not an assumption baked into the
 #: generator.
 ENTRY_SURFACES = ("user_chat", "voice_action", "external_a2a", "scheduled_nudge")

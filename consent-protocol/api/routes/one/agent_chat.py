@@ -273,7 +273,7 @@ def admit_client_tools(tools: list[Any]) -> list[Any]:
     return admitted
 
 
-router = APIRouter(tags=["Agent One"])
+router = APIRouter(tags=["One"])
 
 
 _pending_identity_refreshes: set[str] = set()
@@ -319,7 +319,7 @@ def _user_id(input_data: RunAgentInput) -> str:
     state = input_data.state if isinstance(input_data.state, dict) else {}
     value = str(state.get(STATE_USER_ID) or "").strip()
     if not value:
-        raise ValueError("Authenticated Agent One user is missing.")
+        raise ValueError("Authenticated One user is missing.")
     return value
 
 

@@ -5,7 +5,7 @@ version: 0.2.0
 description: >
   Memory assistant under One. Lets the owner review what One remembers, what they
   have made available, and who has asked to see it, with consent. Delegatable by
-  Agent One over A2A.
+  One over A2A.
 one_exposure:
   service_id: personal_information
   discovery_status: discoverable

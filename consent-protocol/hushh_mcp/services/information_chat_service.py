@@ -46,7 +46,7 @@ def _information_instruction() -> str:
 
 # Deterministic publish-card trigger: the model is unreliable at calling
 # propose_publish, so when the user's message is clearly a publish/monetize intent
-# we attach the publish card ourselves (in the marketplace chat AND Agent One).
+# we attach the publish card ourselves (in the marketplace chat AND One).
 _PUBLISH_INTENT_RE = re.compile(
     r"\b(?:publish|sell|monet|earn|make money|offers?|put .* (?:on|up)|list my)\b",
     re.IGNORECASE,

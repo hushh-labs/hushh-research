@@ -797,7 +797,7 @@ if [[ "${_DEPLOY_ENV}" == "dev" && -z "${commerce_preview_prefix:-}" ]]; then
   if [[ -n "${_RUNTIME_SERVICE_ACCOUNT}" ]]; then
     pod_invoker_member="serviceAccount:${_RUNTIME_SERVICE_ACCOUNT}"
   fi
-  # The pod actually runs Agent One. Off => POST /api/one/pod/turn 404s.
+  # The pod actually runs One. Off => POST /api/one/pod/turn 404s.
   pod_turn_enabled="true"
   # Action frames from pod turns. Off, `pod_relay` strips `frames` from every
   # pod answer unconditionally and never re-adds them -- the in-pod agent can

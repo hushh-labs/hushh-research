@@ -34,7 +34,7 @@ Canonical visual owner: [docs index](../../README.md).
 Legend: ☐ todo · ◐ in progress · ☑ shipped (on branch, flag-safe, verified). Repo: **W**=hushh-webapp, **S**=search-console, **B**=consent-protocol.
 
 1. ☑ **Living home greeting (W).** Name + warm, time-aware greeting on `/one`.
-2. ◐ **The "your Agent One is alive" presence + reveal (W+B).** ☑ Honest flag-safe status endpoint + a "Your Agent One" card (reserved → live) on the home. ☐ The dedicated post-phone-verify reveal screen (touches the live onboarding path — held for a considered pass).
+2. ◐ **The "your One is alive" presence + reveal (W+B).** ☑ Honest flag-safe status endpoint + a "Your One" card (reserved → live) on the home. ☐ The dedicated post-phone-verify reveal screen (touches the live onboarding path; held for a considered pass).
 3. ☐ **One proactive "here's your next best action" card on `/one` (W).** Grounded in real setup/consent state (needs a small information plumb beyond `capabilityStatusById`).
 4. ☐ **Calm the trust surface (W).** "Who can see your information" summary atop the consent center; warmer naming; IDs behind a disclosure; designed empty states; restore a real PCHP receipts view. *(Substantial; 2,581-line surface.)*
 5. ☑ **Fix the auth-outage contract drift (B+W).** Typed `AUTH_PROVIDER_UNAVAILABLE`; client keys off the code, not prose. *Real bug — fixed.*
@@ -57,7 +57,7 @@ Legend: ☐ todo · ◐ in progress · ☑ shipped (on branch, flag-safe, verifi
 4. **Emoji policy — search-console (S)** `da45614` — 8 violations removed; `EMOJI_STRICT=1`; guard green.
 5. **Emoji policy — webapp (W)** `feb320d` — customer-copy violations removed + dead `consent-dialog` deleted; typecheck 0.
 6. **Personal-agent status endpoint (B)** `bb34d79` — honest, flag-safe, never-404 status; 4 tests.
-7. **"Your Agent One" presence (W)** `bfe1b23` — reserved → live card on the home; fail-safe; 9 render tests; guards pass.
+7. **"Your One" presence (W)** `bfe1b23`: reserved → live card on the home; fail-safe; 9 render tests; guards pass.
 8. **Retired gradient → Summer26 sweep (S)** `a1508f1` — `/home` design-bar A+ 6/6; emoji clean.
 
 Verification method for W/S: whole-app `tsc --noEmit` 0 errors, `eslint --max-warnings=0`, `verify:design-system`/`verify:accent-tokens`/`verify:design-bar`/`verify:emoji`, and real `@testing-library/react` render tests (deps installed in-sandbox so "verified" means *ran it*). For B: ruff + mypy + bandit + the CI-manifest pytest.

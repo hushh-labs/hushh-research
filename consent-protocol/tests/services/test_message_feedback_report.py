@@ -1,4 +1,4 @@
-"""The in-app "Report response" control on an Agent One answer.
+"""The in-app "Report response" control on a One answer.
 
 A report must reach somewhere the team can review (a durable "down" row plus a
 structured log record), must carry no message content, and must reject any

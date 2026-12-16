@@ -1,6 +1,6 @@
 """Durable persistence for Information Marketplace opportunity signals.
 
-An "opportunity signal" is a proactive, monetizable nudge surfaced on Agent One:
+An "opportunity signal" is a proactive, monetizable nudge surfaced on One:
 "your insurance expires soon — publish this so buyers can reach you", or an
 offer-worthy unpublished slice worth listing. Unlike every other nudge in the app
 (Gmail, Location), which is derived fresh on load and forgotten on reload, a signal

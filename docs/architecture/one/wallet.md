@@ -16,7 +16,7 @@ encrypted payment cards; it does not copy profile fields into the payment-card d
 
 ```mermaid
 flowchart TD
-  one["Agent One (chat)"]
+  one["One (chat)"]
   wallet["agent_wallet (specialist, zero server tools)"]
   actions["wallet.list / wallet.add / wallet.reveal (browser-executed)"]
   route["/one/wallet (WalletWorkspace)"]
@@ -145,7 +145,7 @@ vertical scrolling unfolds it into a spaced column. Reduced-motion users receive
 a static list. Card taps and the compact View details control open the same
 existing detail flow; the card switcher remains available to assistive technology.
 
-Agent One cards use the owner's identity and existing sharing services. Profile
+One cards use the owner's identity and existing sharing services. Profile
 details compose `WalletCardWorkspace`, including the real QR, aggregate scans,
 last scan, edits, pause/resume, rotation, removal and Apple Wallet handoff. Referral
 uses the existing referral link, qualification counts and referral event stream.
@@ -240,7 +240,7 @@ delayed copies. CVV has a separate owner-only Show action; PIN remains hidden.
 Saved-card recipient rows show the
 recipient name and shared date; revocation remains available for active grants.
 
-The Add scanner illustration centers the portrait Agent One card over the
+The Add scanner illustration centers the portrait One card over the
 phone screen and raises it above the phone, using the supplied placement
 reference. The transparent black-and-gold asset is
 `hushh-webapp/public/wallet/card-scan-agent-one-emerging.webp` (built-in image
@@ -625,7 +625,7 @@ and unit verification.
 
 Manual entry inserts spaces after every four number digits and an expiry slash after the month. Generic Other cards support checksum-valid 12 to 19 digit numbers; known networks retain their own length rules, including 15-digit American Express. Formatting never adds separators to encrypted number storage or sends a full number to network lookup.
 
-Wallet swipe controls use a 3px header-to-details gap (75% less than the inherited 12px Profile margin), with a compact heading and 48px read-only summary rows; the close target remains 44px. The versioned Agent One artwork reduces the shushing mark by 20% in both dimensions; Apple Wallet actions use a transparent icon. Timed profile recipients see the canonical card face using only their permitted name; membership dates, wallet identifiers and public QR links are excluded from this projection. Existing contact actions and grant expiry/revocation still apply.
+Wallet swipe controls use a 3px header-to-details gap (75% less than the inherited 12px Profile margin), with a compact heading and 48px read-only summary rows; the close target remains 44px. The versioned One artwork reduces the shushing mark by 20% in both dimensions; Apple Wallet actions use a transparent icon. Timed profile recipients see the canonical card face using only their permitted name; membership dates, wallet identifiers and public QR links are excluded from this projection. Existing contact actions and grant expiry/revocation still apply.
 
 The Scan to add card illustration is one complete lossless WebP with the supplied
 shushing emoji embedded on a slim black card, above a phone with gold sides.

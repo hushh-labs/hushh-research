@@ -69,7 +69,7 @@ def require_pod_process(token: dict = Depends(require_vault_owner_token)) -> dic
     return token
 
 
-router = APIRouter(tags=["Agent One"])
+router = APIRouter(tags=["One"])
 logger = logging.getLogger(__name__)
 _checkpoints = CommandCheckpointStore()
 _ledger = ActionDirectiveStore()

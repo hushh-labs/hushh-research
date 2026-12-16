@@ -17,7 +17,7 @@ flowchart LR
 
 Share portfolio handles connections and verified RIAs in the same sheet. The
 recipient rows reuse Connect's verified-advisor badge. Both kinds of recipients
-use the same section, stock, amount and Agent One review controls. Contacts with
+use the same section, stock, amount and One review controls. Contacts with
 active access appear in Manage sharing, where the owner chooses Update access.
 Updates load the current owner-encrypted settings and saved source, then require
 a fresh preview and confirmation. Received access has no owner update action.

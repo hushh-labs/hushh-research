@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the immutable Agent One CapabilityGraphV1 artifact.
+"""Build the immutable One CapabilityGraphV1 artifact.
 
 The production command and chat paths read the checked-in artifact only. Source
 discovery (including the intentionally non-executable endpoint catalog) happens

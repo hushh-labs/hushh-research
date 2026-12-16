@@ -183,7 +183,7 @@ def test_a_handle_and_the_billing_id_are_never_the_same_string():
     hid = mint_hushh_id(_PHONES[0])
     billing = mint_billing_space_id(hid)
     # A plausible handle a person might pick.
-    for handle in ("Kushal's Agent", "my space", "home-pod", "Agent One"):
+    for handle in ("Kushal's Agent", "my space", "home-pod", "One"):
         ok, _ = is_valid_space_handle(handle)
         assert ok, handle
         assert handle != billing

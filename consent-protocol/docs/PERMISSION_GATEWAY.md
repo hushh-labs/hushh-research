@@ -725,7 +725,7 @@ effect immediately.
 today and can be driven end to end with the calls above. Our platform speaks the
 open agent and interoperability rails — **MCP, A2A, ADK, AP2, and UCP** — and the
 direction of travel is to expose the Gateway's discover → handshake → grant →
-read → verify loop natively over them, so a consenting person's 🤫 Agent One and
+read → verify loop natively over them, so a consenting person's 🤫 One and
 a subscriber's 🤫 Agent can complete the whole exchange agent-to-agent, with a
 signed receipt for every access and control always in the person's hands.
 

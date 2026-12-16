@@ -237,7 +237,7 @@ export/upload, or version/build validation):
     `public/manifest.webmanifest`. It also requires microphone, speech-recognition, Face ID, and
     location usage declarations, and fails if model weights are embedded in the base bundle.
     Native audio capture permission is an operating-system permission; it is not action consent.
-    Action authority remains inside Agent One's generated gateway, consent policy, directive ledger,
+    Action authority remains inside One's generated gateway, consent policy, directive ledger,
     and verified backend settlement.
 13. **Export, verify, then upload to App Store Connect.** The shared
     `scripts/ci/export-ios-distribution.py` first exports with the canonical

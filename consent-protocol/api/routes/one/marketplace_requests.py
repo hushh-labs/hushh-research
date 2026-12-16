@@ -2,7 +2,7 @@
 
 Turns marketplace access requests into real records (migration 076) so the owner
 has a durable inbox and approve/deny is server-side — usable from the direct
-marketplace chat, the marketplace page, and Agent One over A2A.
+marketplace chat, the marketplace page, and One over A2A.
 """
 
 from __future__ import annotations

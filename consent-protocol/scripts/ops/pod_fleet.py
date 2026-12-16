@@ -1,4 +1,4 @@
-"""Inspect the per-user Agent One pod fleet in a GCP project.
+"""Inspect the per-user One pod fleet in a GCP project.
 
 Read-only. Lists every Cloud Run service labelled ``app=hussh-one-pod`` with the
 signals you actually need to manage a fleet: whether it is genuinely serving, which
@@ -58,7 +58,7 @@ def _probe_kind(svc: dict[str, Any]) -> str:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="List the Agent One pod fleet.")
+    ap = argparse.ArgumentParser(description="List the One pod fleet.")
     ap.add_argument("--project", default="hushh-pda-dev")
     ap.add_argument("--region", default="us-central1")
     ap.add_argument("--json", action="store_true", help="emit JSON instead of a table")

@@ -27,7 +27,7 @@ class ParityFailureClass(str, Enum):
     """A pod-vs-hub divergence, classified by CAUSE, not by symptom."""
 
     #: The hub emitted a directive (nav / action card / analysis.start) and the
-    #: pod dropped its payload (returns only a count). Agent One in the pod
+    #: pod dropped its payload (returns only a count). One in the pod
     #: cannot drive the app. Owner: directive-transport phase.
     DIRECTIVE_DROP = "directive_drop"
 

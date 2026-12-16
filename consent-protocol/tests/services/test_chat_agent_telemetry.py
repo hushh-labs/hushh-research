@@ -1,4 +1,4 @@
-"""Phase 2 telemetry tests: Agent One tool attribution, bridge spans, and specialist chats."""
+"""Phase 2 telemetry tests: One tool attribution, bridge spans, and specialist chats."""
 
 from __future__ import annotations
 
@@ -129,7 +129,7 @@ def test_runtime_aliases_and_static_tools_resolve_across_all_environments(enviro
     assert runtime_descriptor("one") == {
         "id": "agent:agent_one",
         "agentId": "agent_one",
-        "label": "Agent One",
+        "label": "One",
         "kind": "agent",
         "proof": "execution_observed",
     }
@@ -162,14 +162,14 @@ def test_runtime_aliases_and_static_tools_resolve_across_all_environments(enviro
         assert resolved["agentId"] == "agent_connections"
         assert resolved["proof"] == "execution_observed"
 
-    # Manifest-declared tool on Agent One.
+    # Manifest-declared tool on One.
     propose_loc = runtime_descriptor("one", "propose_location_action")
     assert propose_loc is not None
     assert propose_loc["id"] == "tool:agent_one:propose_location_action"
     assert propose_loc["agentId"] == "agent_one"
     assert propose_loc["proof"] == "execution_observed"
 
-    # Static allowlisted delegation & workspace tools on root Agent One.
+    # Static allowlisted delegation & workspace tools on root One.
     for tool_name in STATIC_MEASURED_RUNTIME_TOOLS["agent_one"]:
         resolved = runtime_descriptor("one", tool_name)
         assert resolved is not None, tool_name

@@ -2319,9 +2319,9 @@ not the product owner for live location.
 | POST | `/api/account/deletion-cleanup/drain?limit=10` | Google OIDC pinned to `ACCOUNT_DELETION_CLEANUP_AUDIENCE` and a dedicated `ACCOUNT_DELETION_CLEANUP_SERVICE_ACCOUNT_EMAIL` | Claim a bounded batch of durable post-erasure Firebase cleanup intents with `SKIP LOCKED`, delete or quarantine each exact UID, and settle claims; the external scheduler is required because the in-process loop is only a latency optimization. When the drain ran, the response stays 2xx and returns `{success, settled, limit, paused, paused_reason}`; `paused_reason` is null or one of `release_fence_installed`, `release_lock_unavailable`, `lifecycle_roots_missing`, `admission_check_failed`, so a release pause is never read as an idle drain |
 | GET | `/api/account/deletion-cleanup` | Firebase ID token with a revocation check; cleanup purpose only, no account or vault admission | Read the caller's own deletion cleanup: `{operation: {id, state, credential_count, local_erasure_confirmation_required, external_validity_unconfirmed_count, inventory_sha256, retry_after_seconds, delayed}}`, with `Retry-After: 3` while `cleaning_up` or `waiting_for_provider`. The web shows these states as steps and follows `retry_after_seconds` while erasure runs. A committed full-account admission wakes the in-process drain; after the erased commit the worker sends the at-most-once `account_deleted` notice from `one@hushh.ai` (test inbox only outside production) |
 
-### Agent One invocation preview (not official A2A v1)
+### One invocation preview (not official A2A v1)
 
-Agent One currently exposes a contained Hussh invocation-preview contract at
+One currently exposes a contained Hussh invocation-preview contract at
 `/api/one/a2a/card` and `/api/one/a2a/message`. It intentionally does not publish
 `/.well-known/agent-card.json`, `supportedInterfaces`, a protocol version, or
 official Task semantics. Official A2A v1 remains release-blocked because the
@@ -2332,10 +2332,10 @@ must not expose internal routing targets. It has two paths:
    app with `Authorization: Bearer <developer-token>`; the consent token is
    DB-validated for `cap.one.invoke`, must belong to that same app, and
    the route derives `userId` from the signed token. Any mismatched body
-   `userId`, `email`, or `phoneNumber` is rejected before Agent One runs.
+   `userId`, `email`, or `phoneNumber` is rejected before One runs.
 2. Without `X-Consent-Token`, an authenticated developer caller can create or
    check a pending `cap.one.invoke` consent request for a resolved
-   `userId`, `email`, or `phoneNumber`. This path does not execute Agent One
+   `userId`, `email`, or `phoneNumber`. This path does not execute One
    and does not return a consent token.
 
 `cap.one.invoke` can only create or resume the relationship. Downstream private
@@ -2345,7 +2345,7 @@ auth-required response.
 | Method | Path                   | Auth                                                                  | Description                                                                                            |
 | ------ | ---------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | GET    | `/api/one/a2a/card`    | Public metadata                                                       | Return the contained Hussh invocation-preview metadata and its release blocker                         |
-| POST   | `/api/one/a2a/message` | Developer bearer token plus `X-Consent-Token` scoped `cap.one.invoke` | Frame or resume an Agent One request; exact downstream authority remains mandatory                     |
+| POST   | `/api/one/a2a/message` | Developer bearer token plus `X-Consent-Token` scoped `cap.one.invoke` | Frame or resume a One request; exact downstream authority remains mandatory                     |
 | POST   | `/api/one/a2a/message` | Developer `Authorization: Bearer <token>`                             | Create or report pending invocation consent for a resolved user; returns consent request metadata only |
 
 ### VAULT_OWNER (Consent-Gated)
@@ -2546,7 +2546,7 @@ activated only after its declared MCP tools and operation response contracts
 pass; CRUD descriptors additionally pass an isolated create/read/update/read/
 delete/absent lifecycle with cleanup.
 
-#### Kai Chat and Agent One AG-UI
+#### Kai Chat and One AG-UI
 
 | Method | Path                                                  | Description                                                                                                                                                   |
 | ------ | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |

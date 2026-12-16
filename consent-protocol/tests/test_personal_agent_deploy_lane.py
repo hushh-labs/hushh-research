@@ -242,7 +242,7 @@ def prod(tmp_path):
         ("HUSSH_GCP_BACKEND_LIVE", "true"),
         # A pod-ONLY key. Never the hub's -- with HMAC, verify implies forge.
         ("HUSSH_POD_SIGNING_KEY_SECRET", "HUSSH_POD_DEV_SIGNING_KEY"),
-        # The pod actually runs Agent One.
+        # The pod actually runs One.
         ("HUSSH_POD_TURN_ENABLED", "true"),
         # Dev owner-pilot enrollment; this does not enable Puppy inference by
         # itself, which still requires an owner-scoped grant at request time.

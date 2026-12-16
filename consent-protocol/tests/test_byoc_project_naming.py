@@ -95,6 +95,14 @@ def test_a_display_hint_names_the_person_without_touching_the_id() -> None:
     assert "Manish" in hinted.display_name
 
 
+def test_the_suggested_display_name_is_a_name_google_accepts() -> None:
+    """Google requires 4 to 30 characters, so the product name alone ("One") is too short."""
+    for hint in ("", "A", "Manish", "A" * 60):
+        name = suggest_project_id(OWNER, display_hint=hint).display_name
+        assert 4 <= len(name) <= 30, name
+        assert "One" in name
+
+
 # -- validation ----------------------------------------------------------------------
 
 

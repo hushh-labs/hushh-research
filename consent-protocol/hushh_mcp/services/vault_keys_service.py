@@ -850,7 +850,7 @@ class VaultKeysService:
             logger.exception("[vault_keys] referral_qualification_sync_failed user=%s", user_id)
 
     _ENV_SIBLING_PASSKEY_RP_IDS: tuple[frozenset[str], ...] = (
-        # Dev: Agent One + hussh/hushh website sibling domains
+        # Dev: One + hussh/hushh website sibling domains
         frozenset(
             {
                 "dev.one.hushh.ai",
@@ -863,7 +863,7 @@ class VaultKeysService:
                 "dev.hushh.si",
             }
         ),
-        # UAT: Agent One + hussh/hushh website sibling domains
+        # UAT: One + hussh/hushh website sibling domains
         frozenset(
             {
                 "uat.one.hushh.ai",
@@ -880,7 +880,7 @@ class VaultKeysService:
                 "hushh-ai-website-2hph5fpttq-uc.a.run.app",
             }
         ),
-        # Production: Agent One + hussh/hushh website sibling domains
+        # Production: One + hussh/hushh website sibling domains
         frozenset(
             {
                 "one.hushh.ai",

@@ -136,14 +136,16 @@ def suggest_project_id(hushh_id: str, *, display_hint: str = "") -> ProjectNameS
     """
     project_id = f"{_PREFIX}{_suffix_for(hushh_id)}"
     friendly = str(display_hint or "").strip()
-    # Plain "Agent One", deliberately: Google rejects the 🤫 emoji in a project
+    # Plain text, deliberately: Google rejects the 🤫 emoji in a project
     # display name ("display name contains invalid characters"), which broke BOTH
     # guided routes at once — the console silently discarded the prefill params
     # and the copy-paste gcloud command failed verbatim for every person.
-    display_name = f"{friendly}'s Agent One" if friendly else "Agent One"
+    # A project name needs 4 to 30 characters, so a bare "One" is too short.
+    # Shorten the name, not the suffix, so a long name still reads "...'s One".
+    display_name = f"{friendly[:24].rstrip()}'s One" if friendly else "Hussh One"
     return ProjectNameSuggestion(
         project_id=project_id,
-        display_name=display_name[:30],
+        display_name=display_name,
         rationale=(
             "A name you will recognise in your own Google Cloud console. Change it to "
             "anything you like — it is your project, and this is only a suggestion."

@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 class OrchestratorAgent:
     """
-    Compatibility wrapper for Agent One.
+    Compatibility wrapper for One.
     """
 
     def handle_message(

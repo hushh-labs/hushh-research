@@ -1,4 +1,4 @@
-"""Browser-frame trust boundary for Agent One command and chat context.
+"""Browser-frame trust boundary for One command and chat context.
 
 Every browser context payload crosses this module
 before it can influence session state, the system instruction, or tool

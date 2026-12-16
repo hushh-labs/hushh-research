@@ -41,7 +41,7 @@ flowchart TB
 - [One on Meta Glasses: DAT Integration Execution Plan](one-meta-glasses-dat-execution-plan.md)
 - [One/Kai/Nav/KYC Runtime Plan](one-nav-runtime-plan.md)
 - [One Product Surface Evolution Plan](one-product-surface-evolution-plan.md)
-- [Agent One Voice: Siri Handshake and Voice Handoff PRD](one-voice-siri-handshake-prd.md)
+- [One Voice: Siri Handshake and Voice Handoff PRD](one-voice-siri-handshake-prd.md)
 - [Personal Wiki Memory, Consent-Safe PKM Projections, and ADK Recall Plan](personal-wiki-memory-plan.md)
 - [Proposals](proposals/README.md)
 - [Repository organization and unified development agents](repository-organization-plan.md)

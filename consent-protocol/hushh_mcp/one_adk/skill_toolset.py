@@ -1,4 +1,4 @@
-"""ADK 2.15 progressive domain skills toolset for Agent One."""
+"""ADK 2.15 progressive domain skills toolset for One."""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ def _sanitize_punctuation(text: str) -> str:
 
 @lru_cache(maxsize=1)
 def load_one_domain_skills() -> tuple[Skill, ...]:
-    """Load and validate authored Agent One skills in deterministic sorted order."""
+    """Load and validate authored One skills in deterministic sorted order."""
     if not ONE_SKILLS_DIR.is_dir():
         return ()
     loaded: list[Skill] = []

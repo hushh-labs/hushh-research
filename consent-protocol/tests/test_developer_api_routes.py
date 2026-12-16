@@ -996,7 +996,7 @@ def test_request_consent_creates_pending_one_invocation_request(monkeypatch):
             "scope": "cap.one.invoke",
             "expiry_hours": 24,
             "approval_timeout_minutes": 60,
-            "reason": "Coordinate this request through Agent One",
+            "reason": "Coordinate this request through One",
         },
         headers={"Authorization": "Bearer hdk_demo"},
     )
@@ -1012,7 +1012,7 @@ def test_request_consent_creates_pending_one_invocation_request(monkeypatch):
     assert inserted["action"] == "REQUESTED"
     assert inserted["agent_id"] == "developer:app_demo_123"
     assert inserted["scope"] == "cap.one.invoke"
-    assert inserted["metadata"]["reason"] == "Coordinate this request through Agent One"
+    assert inserted["metadata"]["reason"] == "Coordinate this request through One"
     assert "connector_wrapping_alg" not in inserted["metadata"]
 
 

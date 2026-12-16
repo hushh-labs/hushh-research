@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-# Private Agent One documentation
+# One documentation
 
 New to **`hussh`**? Start from zero here. **`hussh`** gives every person an encrypted personal vault and explicit consent controls; **One** is the private AI agent that works strictly for you across Web, iOS, and Android.
 

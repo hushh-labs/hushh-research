@@ -1,6 +1,6 @@
 {
-  "E6-i": {
-    "why": "The engineering docs, and the agent actions whose wording is part of the capability graph. Changing an action's wording needs a versioned retirement that rejects paused runs, so it ships with the consent-protocol slice. The setup tile's visible label must equal its action's label, so it moves with that action. The generated contract copies follow their sources.",
+  "action-retirement": {
+    "why": "Agent actions whose wording is part of the capability graph (consent.request, consent.deny, consent.revoke, consent.cancel_request, setup.open_cloud), and the setup tile whose label must equal its action. Changing an action's wording is a versioned retirement that rejects paused runs: a runtime decision held for the founder and backend review (epic #11095).",
     "files": [
       "__tests__/components/one-setup-hub-saved-choice.test.tsx",
       "__tests__/voice/setup-catalog-action-parity.test.ts",
@@ -8,11 +8,7 @@
       "components/onboarding/setup/one-setup-hub.tsx",
       "components/onboarding/setup/one-setup-hub.voice-action-contract.json",
       "contracts/kai/kai-action-gateway.vnext.json",
-      "contracts/kai/one-capability-graph.v1.json",
-      "docs/ui-contracts/consent-source-inventory.md",
-      "docs/ui-contracts/drive.md",
-      "docs/ui-contracts/location.md",
-      "docs/ui-contracts/profile-connectors.md"
+      "contracts/kai/one-capability-graph.v1.json"
     ]
   },
   "native-identity": {

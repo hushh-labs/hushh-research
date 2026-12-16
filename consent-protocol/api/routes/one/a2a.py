@@ -1,4 +1,4 @@
-"""Contained Agent One invocation-preview endpoint.
+"""Contained One invocation-preview endpoint.
 
 This is not an official A2A v1 Tasks surface. It remains temporarily available
 for bounded UAT caller migration and exposes invocation only. Official v1 is a
@@ -32,8 +32,8 @@ from hushh_mcp.services.user_identifier_service import resolve_lookup_identifier
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/one/a2a", tags=["Agent One Invocation Preview"])
-well_known_router = APIRouter(tags=["Agent One Invocation Preview"])
+router = APIRouter(prefix="/api/one/a2a", tags=["One Invocation Preview"])
+well_known_router = APIRouter(tags=["One Invocation Preview"])
 ONE_MANIFEST_PATH = (
     Path(__file__).resolve().parents[3] / "hushh_mcp" / "agents" / "one" / "agent.yaml"
 )
@@ -334,7 +334,7 @@ def _require_one_app_capability(principal: Any) -> None:
 
 
 def _consent_reason(body: AgentOneA2AMessageRequest) -> str:
-    return str(body.reason or "").strip() or "Coordinate this request through Agent One."
+    return str(body.reason or "").strip() or "Coordinate this request through One."
 
 
 def _has_user_target(body: AgentOneA2AMessageRequest) -> bool:
@@ -480,7 +480,7 @@ async def _create_or_report_consent_request(
         return _consent_response(
             user_id=user_id,
             conversation_id=body.conversation_id,
-            message="Consent already exists. Present the consent token to execute Agent One.",
+            message="Consent already exists. Present the consent token to execute One.",
             consent={
                 "status": "granted",
                 "requiredScope": scope,
@@ -547,7 +547,7 @@ async def _create_or_report_consent_request(
     return _consent_response(
         user_id=user_id,
         conversation_id=body.conversation_id,
-        message="Consent request submitted. User approval is required before Agent One can execute.",
+        message="Consent request submitted. User approval is required before One can execute.",
         consent={
             "status": "pending",
             "requiredScope": scope,
@@ -568,7 +568,7 @@ async def _create_or_report_consent_request(
 
 @router.get("/card")
 async def agent_one_a2a_card(request: Request) -> dict[str, Any]:
-    """Return Agent One capability metadata from the checked-in manifest."""
+    """Return One capability metadata from the checked-in manifest."""
     return _agent_card(request)
 
 
@@ -625,7 +625,7 @@ async def agent_one_a2a_message(
         )
     except Exception:
         logger.exception("agent_one_a2a.orchestrator_failed")
-        raise HTTPException(status_code=500, detail="Agent One could not process the request")
+        raise HTTPException(status_code=500, detail="One could not process the request")
 
     public_delegation = _public_delegation(result.get("delegation"))
     return AgentOneA2AMessageResponse(

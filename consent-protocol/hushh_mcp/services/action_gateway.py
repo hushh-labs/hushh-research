@@ -132,7 +132,7 @@ def list_action_gateway_actions() -> list[dict[str, Any]]:
     actions = list(load_action_gateway().get("actions") or [])
     if not one_career_enabled():
         # ONE_CAREER_ENABLED is the kill switch for careers in chat: off, and
-        # Agent One cannot see or run careers.list_roles / careers.apply.
+        # One cannot see or run careers.list_roles / careers.apply.
         actions = [entry for entry in actions if not _is_careers_action(entry)]
     if crm_product_available():
         return actions

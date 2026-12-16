@@ -1,4 +1,4 @@
-"""Byte-stable 3-layer model-agnostic prompt kernel for Agent One.
+"""Byte-stable 3-layer model-agnostic prompt kernel for One.
 
 Separates One's system prompt into three deterministic layers so Vertex,
 Gemini, OpenAI, Claude, and local runtimes preserve prefix-cache hits across

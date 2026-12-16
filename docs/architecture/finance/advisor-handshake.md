@@ -6,7 +6,7 @@
 
 ```mermaid
 flowchart LR
-  Analysis[Portfolio Analysis] --> Agent[Owner-requested Agent One review]
+  Analysis[Portfolio Analysis] --> Agent[Owner-requested One review]
   Analysis --> Choose[Choose a verified advisor]
   Choose --> Approve[Approve connection and sealed Finance snapshot]
   Approve --> Pending[RIA Clients request inbox]
@@ -21,7 +21,7 @@ flowchart LR
 
 ## Product boundaries
 
-Portfolio Analysis retains the factual analysis and adds an explicit Agent One
+Portfolio Analysis retains the factual analysis and adds an explicit One
 review. The existing owner chat runtime receives up to six sequential batches of
 forty positions, largest first, followed by a cross-batch synthesis request. The
 UI reports supplied input coverage and missing positions; this is not an accuracy

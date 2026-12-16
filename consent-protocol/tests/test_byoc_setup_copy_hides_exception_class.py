@@ -43,7 +43,7 @@ async def test_an_unexpected_stop_names_no_exception_class(caplog):
             job_id="job-1",
             project="hussh-one-abc",
             token="tok",  # noqa: S106 - a placeholder, not a credential
-            display_name="Agent One",
+            display_name="Hussh One",
             caller_sa="consent-protocol-runtime@hushh.iam.gserviceaccount.com",
             bootstrap_account_id="one-bootstrap",
             ensure_project=broken_project,

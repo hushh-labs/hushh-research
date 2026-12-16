@@ -28,7 +28,7 @@ _REVIEW_BUDGET_SECONDS = 45
 
 @lru_cache(maxsize=1)
 def _load_portfolio_review_gene() -> Any:
-    """Load and validate Agent One's portfolio review gene once per process."""
+    """Load and validate One's portfolio review gene once per process."""
     from hushh_mcp.hushh_adk.manifest import ManifestLoader
 
     manifest = ManifestLoader.load(

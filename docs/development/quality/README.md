@@ -66,4 +66,4 @@ their connection admission, drafts, transcripts and send authority stay separate
 - [ADK consent and connector checkpoint — 2026-09-24](adk-consent-connectors-checkpoint-2026-09-24.md)
 - [Contact sync investigation — 29 October 2026](contact-sync-rca-2026-10-29.md)
 - [Live Memory release UAT stories](live-memory-uat-stories.md)
-- [Agent One typography audit — 2026-10-14](one-typography-audit-2026-10-14.md)
+- [One typography audit, 2026-10-14](one-typography-audit-2026-10-14.md)

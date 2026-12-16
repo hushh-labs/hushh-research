@@ -39,7 +39,7 @@ class PrivateProfileRoute(PrivateNoStoreRoute):
         return private_handler
 
 
-router = APIRouter(prefix="/api/one", tags=["Agent One"], route_class=PrivateProfileRoute)
+router = APIRouter(prefix="/api/one", tags=["One"], route_class=PrivateProfileRoute)
 
 
 class MagicReviewCommit(BaseModel):

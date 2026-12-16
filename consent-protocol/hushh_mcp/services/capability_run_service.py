@@ -1,4 +1,4 @@
-"""Durable, server-owned CapabilityRunV1 state for Agent One.
+"""Durable, server-owned CapabilityRunV1 state for One.
 
 This is deliberately a small authority boundary. It persists only opaque
 identifiers, encrypted bounded slots, and settlement hashes; raw speech,

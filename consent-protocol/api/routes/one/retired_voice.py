@@ -3,7 +3,7 @@
 from fastapi import APIRouter, WebSocket
 from fastapi.responses import JSONResponse
 
-router = APIRouter(tags=["Agent One"])
+router = APIRouter(tags=["One"])
 
 
 @router.post("/api/one/adk/relay-session")

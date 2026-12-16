@@ -140,7 +140,7 @@ class ScriptedLlm(BaseLlm):
         return object.__getattribute__(self, "_sub_agent_calls")
 
     def _is_root(self, llm_request: Any) -> bool:
-        """Is this call from Agent One, or from a specialist underneath it?
+        """Is this call from One, or from a specialist underneath it?
 
         The root is identified by the tool set of the FIRST call, which is
         always One -- every journey enters there by construction. Comparing tool

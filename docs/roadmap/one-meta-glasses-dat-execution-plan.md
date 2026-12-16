@@ -2,7 +2,7 @@
 
 [Roadmap](README.md)
 
-Status: **founder-approved — promoting to execution.** This is the concrete, research-grounded execution plan the founder asked for: get a working ambient 🤫 Private Agent One onto Meta glasses as fast as honestly possible, and set the path to reaching every Meta glasses user. It is the execution companion to the concept + trust rationale in [One on Meta Glasses — Ambient Private Agent Plan](./one-meta-glasses-ambient-agent-plan.md); read that first for the durable "why" and the full edge analysis. This doc adds the verified platform reality and a critical-path plan with named owners and gates.
+Status: **founder-approved, promoting to execution.** This is the concrete, research-grounded execution plan the founder asked for: get a working ambient 🤫 One onto Meta glasses as fast as honestly possible, and set the path to reaching every Meta glasses user. It is the execution companion to the concept + trust rationale in [One on Meta Glasses: Ambient Private Agent Plan](./one-meta-glasses-ambient-agent-plan.md); read that first for the durable "why" and the full edge analysis. This doc adds the verified platform reality and a critical-path plan with named owners and gates.
 
 ## Visual Map
 

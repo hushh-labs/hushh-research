@@ -1,4 +1,4 @@
-"""Server-owned capability runtime for Agent One.
+"""Server-owned capability runtime for One.
 
 The generated action gateway remains the source of truth for product actions.
 This module compiles it with the generated route index into a small, versioned

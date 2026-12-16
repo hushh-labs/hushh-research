@@ -1,4 +1,4 @@
-"""Durable Location onboarding workflow for Agent One.
+"""Durable Location onboarding workflow for One.
 
 ``workflow.setup.location`` is deliberately server-owned and versioned.  The
 browser/iPhone may report bounded interaction outcomes, but it cannot choose a
