@@ -1046,9 +1046,8 @@ async def _execute_backend_direct_mutation(
         eligible = circle_service.list_eligible_direct_connections(
             actor_user_id=user_id, circle_id=circle_id
         )
-        resolution = resolve_spoken_names(
-            eligible, raw_people, lambda c: str(c.get("displayName") or "")
-        )
+        name_of = lambda c: str(c.get("displayName") or "")  # noqa: E731
+        resolution = resolve_spoken_names(eligible, raw_people, name_of)
         if not resolution.resolved:
             ambiguous = next((u for u in resolution.unresolved if u.kind == "ambiguous"), None)
             if ambiguous is not None:
@@ -1073,14 +1072,15 @@ async def _execute_backend_direct_mutation(
         for person in resolution.resolved:
             bucket = added_names if str(person.get("userId") or "") in added_ids else skipped_names
             bucket.append(str(person.get("displayName") or ""))
+        note = _unresolved_people_note(resolution.unresolved, name_of, "connection to add")
         if not added_names:
             spoken = join_names_for_speech(skipped_names)
-            return f"Couldn't add {spoken} to {circle_name} right now.", {"name": spoken}
+            return f"Couldn't add {spoken} to {circle_name} right now.{note}", {"name": spoken}
         spoken = join_names_for_speech(added_names)
         message = f"Added {spoken} to {circle_name}."
         if skipped_names:
             message += f" Couldn't add {join_names_for_speech(skipped_names)} right now."
-        return message, {"name": spoken}
+        return message + note, {"name": spoken}
 
     if action_id in ("location.stop_share", "location.approve_request", "location.decline_request"):
         agent_service = OneLocationAgentService()
