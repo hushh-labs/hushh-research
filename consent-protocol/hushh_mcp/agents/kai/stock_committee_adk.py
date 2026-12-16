@@ -456,6 +456,11 @@ def assess_committee_evidence(dossier: Mapping[str, Any]) -> dict[str, dict[str,
     }
 
 
+def _format_exc_reason(exc: BaseException) -> str:
+    detail = str(exc).strip()
+    return f"{type(exc).__name__}: {detail}" if detail else type(exc).__name__
+
+
 async def fetch_shared_sec_facts(
     ticker: str,
     *,
@@ -483,7 +488,9 @@ async def fetch_shared_sec_facts(
             return dict(data) if isinstance(data, Mapping) and data else None
         except Exception as exc:  # noqa: BLE001 - degrades softly so evidence gate handles absence
             logger.info(
-                "[KaiStockCommittee] Shared SEC filings unavailable for %s: %s", symbol, exc
+                "[KaiStockCommittee] Shared SEC filings unavailable for %s: %s",
+                symbol,
+                _format_exc_reason(exc),
             )
             return None
 
@@ -667,7 +674,11 @@ async def fetch_shared_news(
             return []
         return [dict(item) for item in raw_articles if isinstance(item, Mapping)]
     except Exception as exc:  # noqa: BLE001 - degrades softly so evidence gate handles absence
-        logger.info("[KaiStockCommittee] Shared news unavailable for %s: %s", symbol, exc)
+        logger.info(
+            "[KaiStockCommittee] Shared news unavailable for %s: %s",
+            symbol,
+            _format_exc_reason(exc),
+        )
         return []
 
 
@@ -714,7 +725,9 @@ async def fetch_shared_peer_quotes(
                     _add_peer(peer)
         except Exception as exc:  # noqa: BLE001 - optional peer discovery degrades softly
             logger.info(
-                "[KaiStockCommittee] Shared peer discovery unavailable for %s: %s", symbol, exc
+                "[KaiStockCommittee] Shared peer discovery unavailable for %s: %s",
+                symbol,
+                _format_exc_reason(exc),
             )
 
     if not discovered:
@@ -753,7 +766,11 @@ async def fetch_shared_peer_quotes(
                     if sym and _positive_finite_float(row.get("price")):
                         quotes_by_symbol[sym] = dict(row)
     except Exception as exc:  # noqa: BLE001 - peer quote fetch degrades softly
-        logger.info("[KaiStockCommittee] Shared peer quotes unavailable for %s: %s", symbol, exc)
+        logger.info(
+            "[KaiStockCommittee] Shared peer quotes unavailable for %s: %s",
+            symbol,
+            _format_exc_reason(exc),
+        )
     return quotes_by_symbol
 
 
