@@ -542,6 +542,9 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
         and (
             isinstance(in_pod_financial_mirror.get("financial.derived_v1"), dict)
             or isinstance(in_pod_financial_mirror.get("nws_report"), dict)
+            or isinstance(in_pod_financial_mirror.get("financial.accounts"), dict)
+            or isinstance(in_pod_financial_mirror.get("accounts"), dict)
+            or isinstance(in_pod_financial_mirror.get("cashflow"), dict)
         )
         else None
     )
