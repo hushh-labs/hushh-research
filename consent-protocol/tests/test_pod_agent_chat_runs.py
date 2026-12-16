@@ -259,6 +259,26 @@ def test_withdraw_status_and_stop_keep_the_hub_contract(registry):
     assert bad.status_code in {400, 422}
 
 
+def test_stop_after_run_settled_confirms_stopped_for_owner_only(registry):
+    registry.open_run("owner-a", "conv-settled", "run-settled", accepting=True)
+    registry.close_run("owner-a", "conv-settled", "run-settled")
+    owner_client = _client("owner-a")
+    stranger_client = _client("owner-b")
+
+    assert owner_client.post("/api/one/pod/agent-chat/runs/conv-settled/stop").json() == {
+        "stopped": True,
+        "returned": [],
+    }
+    assert stranger_client.post("/api/one/pod/agent-chat/runs/conv-settled/stop").json() == {
+        "stopped": False,
+        "returned": [],
+    }
+    assert owner_client.post("/api/one/pod/agent-chat/runs/never-ran/stop").json() == {
+        "stopped": False,
+        "returned": [],
+    }
+
+
 def _turn(**forwarded):
     from ag_ui.core import RunAgentInput
 
