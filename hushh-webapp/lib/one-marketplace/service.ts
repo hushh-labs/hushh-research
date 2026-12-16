@@ -136,7 +136,7 @@ export type PacketWrite = Partial<
 /**
  * Client for the Information Marketplace: the conversational agent plus the
  * durable access-request inbox. Requests are real server-side records — approve/
- * deny happen server-side (from here, or via Agent One over A2A), and the chat's
+ * deny happen server-side (from here, or via One over A2A), and the chat's
  * `stateChanged` tells the page to refetch the inbox.
  */
 export class OneMarketplaceService {

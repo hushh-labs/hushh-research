@@ -7,7 +7,7 @@ type WriteParams = { userId: string; vaultKey: string; vaultOwnerToken: string }
 /**
  * Apply to one hussh role with the resume saved in the owner's PKM.
  *
- * Shared by the Career screen and Agent One's careers.apply chat action, so
+ * Shared by the Career screen and One's careers.apply chat action, so
  * both send exactly the same fields and both leave a receipt in PKM. The
  * receipt id is issued by hussh when the owner confirms, never made up here. The
  * receipt write is best effort: a failed write never turns a sent application

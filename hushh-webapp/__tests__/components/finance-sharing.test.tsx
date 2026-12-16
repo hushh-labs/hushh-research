@@ -83,8 +83,8 @@ it("allows a recipient without a portfolio to manage received access but not cre
   expect(screen.getByText("Add a portfolio to share.")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Manage sharing" }));
   expect(await screen.findByText("Owner")).toBeVisible();
-  // The manager is terse: no subtitle, no share-count chip, no Agent One review line.
-  expect(screen.queryByText(/person by person|Agent One review|^\d+ shares?$/)).toBeNull();
+  // The manager is terse: no subtitle, no share-count chip, no One review line.
+  expect(screen.queryByText(/person by person|One review|^\d+ shares?$/)).toBeNull();
   expect(screen.getByText(/Real time|Snapshot/)).toBeVisible();
   expect(screen.queryByRole("tab", { name: "Shared by you" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "View", exact: true }));
@@ -122,7 +122,7 @@ it("opens the existing advisor, sharing and access-management flows from Portfol
   await waitFor(() => expect(mocks.history).toHaveBeenCalled());
 });
 
-it("uses the same controls for an advisor, with Always available and no Agent One review option", async () => {
+it("uses the same controls for an advisor, with Always available and no One review option", async () => {
   mocks.recipients.mockResolvedValue({ items: [
     { userId: "recipient", publicPersonRef: "person", keyId: "key", publicKeyJwk: {}, displayName: "Advisor", isFinanceAdvisor: true },
     { userId: "other", publicPersonRef: "other", keyId: "other-key", publicKeyJwk: {}, displayName: "Other person", isFinanceAdvisor: false },
@@ -135,7 +135,7 @@ it("uses the same controls for an advisor, with Always available and no Agent On
   expect(screen.getByRole("checkbox", { name: /^Other person/ })).toBeTruthy();
   goToAccess();
   fireEvent.change(screen.getByLabelText("Access ends"), { target: { value: "until_stopped" } });
-  expect(screen.queryByRole("checkbox", { name: /Agent One/ })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: /One/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Preview", exact: true }));
   fireEvent.click(await screen.findByRole("button", { name: "Share with 1 person" }));
   await waitFor(() => expect(mocks.publish).toHaveBeenCalled());
@@ -251,7 +251,7 @@ it("opens an advisor snapshot in the recipient account without offering AI proce
   mocks.decrypt.mockResolvedValue({ schema: "finance-share-v2", source: "statement", sourcePeriod: null, allocation: [], performance: { balanceChangePct: null, unit: "USD", history: [] }, holdings: [], cashBalance: { value: 100, currency: "USD" } });
   render(<FinanceSharedDetail grantId="grant" onClose={vi.fn()} />);
   expect(await screen.findByRole("tab", { name: "Portfolio" })).toBeTruthy();
-  expect(screen.queryByRole("button", { name: "Review with Agent One" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Review with One" })).toBeNull();
 });
 
 it("requires the exact preview and explicit confirmation, with synchronous duplicate-send protection", async () => {
@@ -262,7 +262,7 @@ it("requires the exact preview and explicit confirmation, with synchronous dupli
   fireEvent.click(await screen.findByRole("checkbox", { name: /^Synthetic connection/ }));
   goToAccess();
   expect(screen.getByRole("checkbox", { name: /^Show dollar amounts/ })).not.toBeChecked();
-  expect(screen.queryByRole("checkbox", { name: /Agent One/ })).toBeNull();
+  expect(screen.queryByRole("checkbox", { name: /One/ })).toBeNull();
   expect(mocks.publish).not.toHaveBeenCalled();
   openPreview();
   const send = await screen.findByRole("button", { name: "Share with 1 person" });

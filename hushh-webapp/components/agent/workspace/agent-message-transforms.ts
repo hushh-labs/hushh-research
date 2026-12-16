@@ -515,7 +515,7 @@ export type AgentChatWorkspaceProps = {
 };
 
 export const AGENT_GREETING =
-  "Hi, I'm Agent One. Ask me about your markets, portfolio, memories, or consent workflows.";
+  "Hi, I'm One. Ask me about your markets, portfolio, memories, or consent workflows.";
 export const AGENT_GREETING_TIMESTAMP = "Just now";
 export const EMPTY_PKM_CONTEXT: AgentPkmContext = {
   text: "",

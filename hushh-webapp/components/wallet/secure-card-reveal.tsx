@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Secure on-device card reveal, shared by /one/wallet and the Agent One chat
+ * Secure on-device card reveal, shared by /one/wallet and the One chat
  * widget. The browser decrypts the card under the vault key and renders it
  * here; the values never enter chat messages, model context, telemetry or
  * browser storage. They are held in component state only, and they leave the

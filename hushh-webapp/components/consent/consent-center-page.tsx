@@ -1771,7 +1771,7 @@ function ConsentEntryDetail({
             <label data-consent-role="disclosure" className="flex w-full items-start gap-3 pb-2 text-sm text-muted-foreground">
               <Checkbox checked={modelProcessingApproved()} disabled={requestBusy}
                 onCheckedChange={(checked) => setModelApproval(checked === true ? { review: modelReviewBinding, epoch: snapshotVaultSessionEpoch() } : null)} />
-              <span>Let this recipient&rsquo;s Agent One and selected model read these approved details to help with their request. Leave unchecked if only the person should view sensitive details. Never allows further sharing.</span>
+              <span>Let this recipient&rsquo;s One and selected model read these approved details to help with their request. Leave unchecked if only the person should view sensitive details. Never allows further sharing.</span>
             </label>
           ) : null}
           {showDurationChoice ? (
@@ -2380,7 +2380,7 @@ export function ConsentCenterPage() {
     searchParams,
   ]);
 
-  // Fulfil agent-driven marketplace approvals. Agent One (A2A) and the
+  // Fulfil agent-driven marketplace approvals. One (A2A) and the
   // marketplace chat agent can only flip a request to `approved` server-side —
   // they have no browser/vault key to seal the encrypted slice, so the seller's
   // device must complete delivery. The unlock-warm sweep runs at most once per

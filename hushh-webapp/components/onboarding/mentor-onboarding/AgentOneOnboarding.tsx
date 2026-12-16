@@ -149,7 +149,7 @@ export function AgentOneOnboarding({
       data-intro-v2="true"
       role="region"
       aria-roledescription="carousel"
-      aria-label="Meet Agent One"
+      aria-label="Meet One"
       tabIndex={-1}
       data-layout="auto"
       data-motion={motion ? "on" : "off"}

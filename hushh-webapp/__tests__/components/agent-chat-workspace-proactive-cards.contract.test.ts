@@ -37,7 +37,7 @@ const source = [
  * scan, and nothing rendered when nothing qualifies (behavior is covered by
  * mail-attention-stack.test.tsx).
  */
-describe("Agent One chat workspace wiring contract", () => {
+describe("One chat workspace wiring contract", () => {
   it("stages owner-confirmed KYC facts in Soul without a second identity writer", () => {
     const capture = source.slice(source.indexOf("const captureEligiblePkmFactsInBackground ="), source.indexOf("const runAgentTurn = async ("));
     expect(capture).toContain("prepareNaturalLanguagePkm({");
@@ -163,7 +163,7 @@ describe("Agent One chat workspace wiring contract", () => {
   });
 });
 
-describe("Agent One proactive Calendar cards wiring contract", () => {
+describe("One proactive Calendar cards wiring contract", () => {
   it("never starts first-connect memory offers from the general chat workspace", () => {
     // This global mount could read a newly connected Calendar and append Keep /
     // Forget boxes during an unrelated conversation or an in-flight response.
@@ -202,7 +202,7 @@ describe("Agent One proactive Calendar cards wiring contract", () => {
 // The in-chat, agent-initiated Calendar directive stays explicit and governed,
 // and mounts a calendar-specific confirmation card only for the persisted
 // proposal. Connection authorization remains on the shared surface.
-describe("Agent One in-chat Calendar directive cards wiring contract", () => {
+describe("One in-chat Calendar directive cards wiring contract", () => {
   // Parser behavior and complete review facts are covered by the production-
   // code tests in agent-chat-calendar-directive.test.ts and calendar-directive-runtime.test.ts.
 

@@ -45,7 +45,7 @@ function jsonAuthHeaders(vaultOwnerToken: string): Record<string, string> {
 
 /**
  * Client for durable opportunity signals — the proactive Information Marketplace
- * flashcards surfaced on Agent One. Owner-scoped: every call is gated on the
+ * flashcards surfaced on One. Owner-scoped: every call is gated on the
  * vault-owner token (no Firebase id-token). The lifecycle mutations mirror the
  * server routes at /api/one/marketplace/opportunities.
  */

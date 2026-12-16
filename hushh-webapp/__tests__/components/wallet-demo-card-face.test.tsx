@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe("Agent One cohesive card faces", () => {
+describe("One cohesive card faces", () => {
   it("shows no live field or QR overlay before the complete card image is ready", async () => {
     const { container } = render(<WalletDemoCardFace summary={card("profile")} profile={profile} />);
     expect(container.querySelector("iframe")).toBeNull();

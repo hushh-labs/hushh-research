@@ -207,7 +207,7 @@ export function useNativeConnectors(model: ConnectorsPanelPresentation | undefin
         category ? ownerPeriodTitle(packet) : ownerPacketTitle(packet),
         () => catalog.open(packet), { detail: category ? ownerPeriodStatusLine(packet) : ownerStatusLine(packet), chevron: true })]),
       ...(catalog.loaded && !catalog.error && (category ? !packets.length : !catalog.periodPackets && !catalog.packets.length) ?
-        [read("packets-empty", category ? "No packets yet" : catalog.preparationPaused ? "Preparation paused" : "Agent One is preparing your packets.")] : []),
+        [read("packets-empty", category ? "No packets yet" : catalog.preparationPaused ? "Preparation paused" : "One is preparing your packets.")] : []),
       ...(catalog.error ? [read("packets-error", "Couldn’t load packets."), bind("packets-retry", "Retry", () => catalog.load(), { enabled: !catalog.busy })] : []),
       ...(catalog.busy && !catalog.loaded ? [read("packets-loading", "Loading packets…")] : []),
       ...(catalog.cursor ? [bind("packets-more", "Load more", () => catalog.load(catalog.cursor), { enabled: !catalog.busy })] : []),

@@ -1,0 +1,70 @@
+{
+  "E6-h2": {
+    "why": "Wallet cards. The card face artwork draws the former name, so the card names, the new versioned artwork (v4), its loader and the native wallet UI tests change together in their own slice.",
+    "files": [
+      "__tests__/components/wallet-add-collection.test.tsx",
+      "__tests__/components/wallet-browser-workspace.test.tsx",
+      "__tests__/components/wallet-card-access-message.test.tsx",
+      "__tests__/components/wallet-card-browser.test.tsx",
+      "__tests__/components/wallet-card-image-share-button.test.tsx",
+      "__tests__/components/wallet-card-request.test.tsx",
+      "__tests__/components/wallet-entry-flow.test.tsx",
+      "__tests__/components/wallet-sharing.test.tsx",
+      "__tests__/components/wallet-workspace.test.tsx",
+      "components/wallet/wallet-card-image-share-button.tsx",
+      "components/wallet/wallet-card-request-review.tsx",
+      "components/wallet/wallet-demo-cards.tsx",
+      "docs/ui-contracts/wallet.md",
+      "e2e/wallet-scroll-reveal.layout.spec.ts",
+      "e2e/wallet-workspace.layout.spec.ts",
+      "ios/App/AppUITests/AppUITests.swift",
+      "ios/App/AppUITests/NativeWalletJourney.swift",
+      "public/wallet/agent-one-card-nws.html",
+      "public/wallet/agent-one-card-profile.html",
+      "public/wallet/agent-one-card-referral.html",
+      "public/wallet/artwork/README.md",
+      "public/wallet/artwork/nws-v1.svg",
+      "public/wallet/artwork/nws-v2.svg",
+      "public/wallet/artwork/nws-v3.svg",
+      "public/wallet/artwork/profile-v1.svg",
+      "public/wallet/artwork/profile-v2.svg",
+      "public/wallet/artwork/profile-v3.svg",
+      "public/wallet/artwork/referral-v1.svg",
+      "public/wallet/artwork/referral-v2.svg",
+      "public/wallet/artwork/referral-v3.svg"
+    ]
+  },
+  "E6-i": {
+    "why": "The engineering docs, and the agent actions whose wording is part of the capability graph. Changing an action's wording needs a versioned retirement that rejects paused runs, so it ships with the consent-protocol slice. The setup tile's visible label must equal its action's label, so it moves with that action. The generated contract copies follow their sources.",
+    "files": [
+      "__tests__/components/one-setup-hub-saved-choice.test.tsx",
+      "__tests__/voice/setup-catalog-action-parity.test.ts",
+      "components/consent/consent-center-page.voice-action-contract.json",
+      "components/onboarding/setup/one-setup-hub.tsx",
+      "components/onboarding/setup/one-setup-hub.voice-action-contract.json",
+      "contracts/kai/kai-action-gateway.vnext.json",
+      "contracts/kai/one-capability-graph.v1.json",
+      "docs/ui-contracts/consent-source-inventory.md",
+      "docs/ui-contracts/drive.md",
+      "docs/ui-contracts/location.md",
+      "docs/ui-contracts/person-profile.md",
+      "docs/ui-contracts/profile-connectors.md"
+    ]
+  },
+  "native-identity": {
+    "why": "The installed app name, the name Siri listens for, and the Siri and Shortcuts text that names the installed app. Renaming them is a store listing and native release decision, held for the founder.",
+    "files": [
+      "__tests__/agent/siri-one-action-handoff-component.test.tsx",
+      "android/app/src/main/res/values/strings.xml",
+      "android/app/src/test/java/com/hussh/app/LauncherLabelContractTest.kt",
+      "components/agent/siri-one-action-handoff.tsx",
+      "ios/App/App/Info.plist",
+      "ios/App/App/OneSystemActionInvocationCoordinator.swift",
+      "ios/App/App/OneVoiceAppIntent.swift",
+      "ios/App/AppTests/OneSystemActionInvocationCoordinatorTests.swift",
+      "ios/App/AppTests/OneVoiceInvocationCoordinatorTests.swift",
+      "scripts/native/verify-native-static-parity.mjs",
+      "scripts/native/verify-siri-action-contract.mjs"
+    ]
+  }
+}

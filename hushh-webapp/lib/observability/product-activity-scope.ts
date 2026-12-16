@@ -19,7 +19,7 @@ export function normalizeObservationSurface(value: unknown): ObservationSurface 
 
 /**
  * Derive surface synchronously from a browser pathname.
- * Canonical Agent One Chat lives at `/` (`ROUTES.HOME`, or `/index.html` on Capacitor
+ * Canonical One Chat lives at `/` (`ROUTES.HOME`, or `/index.html` on Capacitor
  * static export before normalization) with `/agent` retained as a compatibility redirect.
  */
 export function inferObservationSurfaceFromPathname(pathname: string | null | undefined): ObservationSurface {

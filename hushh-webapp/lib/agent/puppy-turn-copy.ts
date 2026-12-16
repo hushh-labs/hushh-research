@@ -96,22 +96,22 @@ function machineRefusals(machine: string): Record<string, string> {
   };
 }
 
-const AGENT_DID_NOT_TAKE = "Agent One couldn't take this message. Try again in a moment.";
-const AGENT_REFUSED = "Agent One didn't accept this request. Unlock it again, then try again.";
-const AGENT_UNREADABLE = "Agent One sent back something the app couldn't read. Try again.";
+const AGENT_DID_NOT_TAKE = "One couldn't take this message. Try again in a moment.";
+const AGENT_REFUSED = "One didn't accept this request. Unlock it again, then try again.";
+const AGENT_UNREADABLE = "One sent back something the app couldn't read. Try again.";
 
 /** Refusals from your private agent, or the link between this app and it. */
 const AGENT_REFUSALS: Readonly<Record<string, string>> = {
-  PRIVATE_AGENT_UNLOCK_REQUIRED: "Unlock Agent One to chat with Puppy.",
-  PRIVATE_AGENT_UNAVAILABLE: "Agent One isn't running right now. Open Hosting in Settings to check it.",
-  PUPPY_REQUIRES_BYOC_POD: "Puppy needs your own Agent One and a linked computer. Shared agents don't run Puppy.",
-  PUPPY_DIRECT_BYOC_REQUIRED: "Puppy needs your own Agent One and a linked computer. Shared agents don't run Puppy.",
-  AGENT_UNREACHABLE: "Agent One didn't respond. Try again in a moment.",
+  PRIVATE_AGENT_UNLOCK_REQUIRED: "Unlock One to chat with Puppy.",
+  PRIVATE_AGENT_UNAVAILABLE: "One isn't running right now. Open Hosting in Settings to check it.",
+  PUPPY_REQUIRES_BYOC_POD: "Puppy needs your own One and a linked computer. Shared agents don't run Puppy.",
+  PUPPY_DIRECT_BYOC_REQUIRED: "Puppy needs your own One and a linked computer. Shared agents don't run Puppy.",
+  AGENT_UNREACHABLE: "One didn't respond. Try again in a moment.",
   AGENT_NOT_YOURS: AGENT_REFUSED,
   PUPPY_ACCESS_REFUSED: AGENT_REFUSED,
   POD_DIRECT_UNAVAILABLE: AGENT_DID_NOT_TAKE,
   POD_OWNER_CHANGED: "You switched accounts while Puppy was answering. Open the chat again to continue.",
-  PUPPY_STREAM_INTERRUPTED: "The connection to Agent One dropped before the answer finished. Try again.",
+  PUPPY_STREAM_INTERRUPTED: "The connection to One dropped before the answer finished. Try again.",
   PUPPY_THREAD_CHANGED: "This chat changed on another device. Reopen it before sending again.",
   PUPPY_SAVE_FAILED: "Couldn’t confirm this reply was saved. Reopen the chat to check.",
   PUPPY_STREAM_INVALID: AGENT_UNREADABLE,
@@ -128,7 +128,7 @@ function hubRefusals(machine: string): Record<string, string> {
   return {
     PUPPY_ACTIVATION_UNAVAILABLE: `Hussh couldn't ask ${machine} to wake up. Try again in a moment.`,
     PUPPY_OWNER_APPROVAL_REQUIRED: approvalMessage(machine),
-    PUPPY_ACTIVATION_REQUIRES_UNLOCK: "Unlock Agent One to chat with Puppy.",
+    PUPPY_ACTIVATION_REQUIRES_UNLOCK: "Unlock One to chat with Puppy.",
   };
 }
 
@@ -136,12 +136,12 @@ const NEUTRAL = "Puppy couldn't finish this answer. Nothing was sent anywhere el
 
 /** The browser's own text for a request that never got a response (Chrome, Safari, Firefox). */
 const BROWSER_NETWORK_FAILURES = new Set(["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."]);
-const NETWORK_FAILURE = "Couldn't reach Agent One. Check your internet connection, then try again.";
+const NETWORK_FAILURE = "Couldn't reach One. Check your internet connection, then try again.";
 
 function timeoutMessage(phase: PuppyTurnPhase, machine: string): string {
   if (phase === "dispatched") return `${capitalized(machine)} took too long to answer. Check that it's awake, then try again.`;
-  if (phase === "waking") return `Agent One and ${machine} took too long to wake up. Try again in a minute.`;
-  return "Hussh took too long to check Agent One. Try again in a moment.";
+  if (phase === "waking") return `One and ${machine} took too long to wake up. Try again in a minute.`;
+  return "Hussh took too long to check One. Try again in a moment.";
 }
 
 /** Plain words for a failed turn, naming the side that failed. Never claims a fallback: none happens. */
@@ -197,7 +197,7 @@ export function puppyCatalogMessage(problem: PuppyCatalogProblem, machine: strin
     "not-shared": remembered ? `${Machine} hasn't shared a fresh list yet.` : `${Machine} hasn't shared its models yet. Send a message to wake it.`,
     machine: `${Machine} isn't answering right now.`,
     hub: `Hussh couldn't ask ${machine} for its list.`,
-    agent: "Couldn't reach Agent One for the list.",
+    agent: "Couldn't reach One for the list.",
   };
   if (problem === "approval") return lead.approval;
   if (remembered) return `${lead[problem]} These are the models ${machine} had last time.`;

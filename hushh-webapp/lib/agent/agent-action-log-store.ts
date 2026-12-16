@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Owner-encrypted Agent One Action Log store with expandable run trees and true
+ * Owner-encrypted One Action Log store with expandable run trees and true
  * chunked lazy loading.
  *
  * Security & privacy invariants (matching live-activity-journal.ts):
@@ -553,7 +553,7 @@ export function subscribeAgentActionLog(listener: () => void): () => void {
   };
 }
 
-/** Records or updates a structured Agent One run + substeps into RAM and encrypted device storage. */
+/** Records or updates a structured One run + substeps into RAM and encrypted device storage. */
 export function recordAgentActionRun(
   input: AgentActionRunInput,
   origin?: ProductActivityScope | null,

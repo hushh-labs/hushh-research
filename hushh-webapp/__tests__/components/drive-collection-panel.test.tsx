@@ -43,12 +43,12 @@ const status = {
 };
 
 const ON = {
-  indexing: "Agent One is preparing your packets.",
+  indexing: "One is preparing your packets.",
   ready: "Your packets are up to date.",
   incomplete: "Some files need another attempt.",
   unable_to_verify: "Can’t check Drive right now.",
 } as const;
-const OFF = "Agent One won’t prepare new packets.";
+const OFF = "One won’t prepare new packets.";
 
 /** The caption under "Prepare packets", read from the row itself. */
 const caption = () =>

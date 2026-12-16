@@ -98,7 +98,7 @@ export default function KaiPlaidOauthReturnPage() {
     const session = loadPlaidOAuthResumeSession();
     if (!session) {
       setStage("error");
-      setError("This bank login has expired or was already used. Start again from Profile or AgentOne.");
+      setError("This bank login has expired or was already used. Start again from Profile or One.");
       return;
     }
     setReturnPath(session.returnPath || ROUTES.KAI_DASHBOARD);

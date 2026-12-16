@@ -95,15 +95,15 @@ export function NativePrivateGoogleConnectorHandoff() {
       const confirmed = await response.json() as { connectorId?: string; status?: string };
       if (!current()) return;
       setMessage(response.ok && confirmed.connectorId === connector && confirmed.status === 'connected'
-        ? outcome.legacyCleanup === 'unconfirmed' ? 'Google connected. The previous connection still needs verification.' : 'Google is connected to Agent One.'
+        ? outcome.legacyCleanup === 'unconfirmed' ? 'Google connected. The previous connection still needs verification.' : 'Google is connected to One.'
         : 'Your agent could not confirm the connection. Try again.');
-    } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
+    } catch { if (current()) setMessage('One could not be reached. Try again.'); }
     finally { if (current()) setBusy(false); }
   };
   return <><Dialog modal open={connector !== null && !paused && !transitionPending} onOpenChange={(open) => { if (!open && !busy) { intentEpoch.current += 1; setConnector(null); setMessage(''); } }}>
     <DialogContent className={calendar ? calendarPresentation.portal : undefined} data-connect-type-scale={calendar ? "page" : undefined}>
       <DialogTitle>Connect {connector === 'gmail' ? 'Gmail' : `Google ${connector ?? ''}`}</DialogTitle>
-      <DialogDescription>{includeOtherContacts ? 'Allow Agent One to look up people Google saved in Other Contacts for scheduling.' : includeCalendarList ? 'Allow Agent One to list your subscribed Google calendars.' : 'This phone connects Google to the private agent of the account signed in here.'}</DialogDescription>
+      <DialogDescription>{includeOtherContacts ? 'Allow One to look up people Google saved in Other Contacts for scheduling.' : includeCalendarList ? 'Allow One to list your subscribed Google calendars.' : 'This phone connects Google to the private agent of the account signed in here.'}</DialogDescription>
       {!Capacitor.isNativePlatform() && connector ? <GoogleConnectorPhoneHandoff handoff={phoneHandoff(connector, includeOtherContacts, includeCalendarList, addMailbox)} calendar={calendar} /> : !loading && !user ? <Button onClick={() => { setPaused(true); router.push(ROUTES.LOGIN); }}>Sign in on this phone</Button> :
         !vaultKey || !vaultOwnerToken ? <Button disabled={loading} onClick={() => { setPaused(true); router.push(ROUTES.PROFILE_CONNECTORS); }}>Unlock your vault</Button> :
           <Button disabled={busy} onClick={() => void connect()}>{busy ? 'Connecting…' : 'Continue with Google'}</Button>}

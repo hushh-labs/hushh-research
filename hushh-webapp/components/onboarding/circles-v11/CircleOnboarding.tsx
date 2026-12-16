@@ -94,7 +94,7 @@ export function CircleOnboarding(props:CircleOnboardingProps){
  ];
  return <div className={`oc-root oc-${theme} oc-${layout} ${className}`} data-theme={theme} data-layout={layout} data-screen="welcome" data-testid="circle-onboarding">
    <div className="oc-stage">
-     <section className="oc-art" aria-label="Agent One illustration"><CircleScene src={mascot}/></section>
+     <section className="oc-art" aria-label="One illustration"><CircleScene src={mascot}/></section>
      <section className="oc-content" aria-label="Set up your people">
        <header className="oc-head"><h1>Welcome to One{greeting?`, ${greeting}`:''}<span className="oc-dot">.</span></h1><p>{summary}</p></header>
        {members.length>0?<div className="oc-connected"><div className="oc-connected-avatars">{members.slice(0,3).map(person=><PersonAvatar key={person.userId} person={person}/>)}</div><div><strong>People you know</strong><span>{matchCount??members.length} already on One</span></div><button onClick={()=>open('contacts')} type="button">See all <Icon name="arrow" size={16}/></button></div>:null}

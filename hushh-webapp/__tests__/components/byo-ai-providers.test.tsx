@@ -137,11 +137,11 @@ describe("OpenAiKeyCard", () => {
     });
     renderCard();
     expect(
-      await screen.findByText(/Your own key runs on Agent One/),
+      await screen.findByText(/Your own key runs on One/),
     ).toBeInTheDocument();
     expect(screen.queryByLabelText("OpenAI API key")).toBeNull();
     fireEvent.click(
-      screen.getByRole("button", { name: "Set up Agent One" }),
+      screen.getByRole("button", { name: "Set up One" }),
     );
     expect(mocks.push).toHaveBeenCalledWith(ROUTES.ONE_SETUP_CLOUD);
   });

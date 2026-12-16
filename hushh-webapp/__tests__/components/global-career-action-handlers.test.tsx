@@ -34,7 +34,7 @@ const ROLE = {
   family: "vacancy",
   title: "Agent Engineer",
   group: "Engineering",
-  summary: "Build Agent One.",
+  summary: "Build One.",
   url: "https://careers.hushh.ai/roles/agent-engineer",
   cities: ["Kirkland"],
   remoteEligible: true,
@@ -61,7 +61,7 @@ beforeEach(() => {
   recordApplication.mockReset().mockResolvedValue({ success: true, saveState: "saved", fullBlob: {} });
 });
 
-describe("careers from Agent One chat", () => {
+describe("careers from One chat", () => {
   it("lists open roles with the exact slug and family apply needs", async () => {
     render(<GlobalCareerActionHandlers />);
     const result = await run("careers.list_roles", { query: "agent" });

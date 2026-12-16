@@ -144,7 +144,7 @@ export function useScheduledTasksModel(
       .then(async (hosting) => {
         if (!current()) return null;
         if (hosting.hostingMode !== "byoc" && hosting.hostingMode !== "hussh_pods") {
-          setPlacementMessage("Finish setting up Agent One to schedule work.");
+          setPlacementMessage("Finish setting up One to schedule work.");
           return null;
         }
         return client.status(request.signal);

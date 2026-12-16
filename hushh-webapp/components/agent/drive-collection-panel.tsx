@@ -11,7 +11,7 @@ import { DrivePacketService, type DriveCollectionStatus } from "@/lib/services/d
 // On caption never sits beside an Off switch.
 const working: Record<Exclude<DriveCollectionStatus["state"], "not_enabled">, string> = {
   paused: "Paused while Background Drive access is off.", unable_to_verify: "Can’t check Drive right now.",
-  indexing: "Agent One is preparing your packets.", incomplete: "Some files need another attempt.", ready: "Your packets are up to date.",
+  indexing: "One is preparing your packets.", incomplete: "Some files need another attempt.", ready: "Your packets are up to date.",
 };
 /** A read that failed, or the direction of a change that failed. */
 type Failure = "read" | "on" | "off";
@@ -21,7 +21,7 @@ function caption(status: DriveCollectionStatus | null, backgroundEnabled: boolea
   if (failure) return `Couldn’t turn ${failure}. Try again.`;
   if (!status) return "Checking preparation…";
   if (!status.enabled || status.state === "not_enabled") {
-    return backgroundEnabled === false ? "Turn on Background Drive access first." : "Agent One won’t prepare new packets.";
+    return backgroundEnabled === false ? "Turn on Background Drive access first." : "One won’t prepare new packets.";
   }
   return backgroundEnabled === false ? working.paused : working[status.state];
 }

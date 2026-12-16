@@ -67,7 +67,7 @@ describe("OneAgentPresence", () => {
   it("keeps recovery reachable in compact shell and chat status", async () => {
     mockStatus.mockResolvedValue({ state: "failed" });
     render(<OneAgentPresence compact />);
-    expect(await screen.findByRole("button", { name: "Reconnect Agent One" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "Reconnect One" })).toBeEnabled();
     expect(screen.queryByText("Online")).toBeNull();
   });
   // Silence, not "Reserved". This test previously called rendering "Reserved" before
@@ -77,7 +77,7 @@ describe("OneAgentPresence", () => {
   it("claims nothing while the first read is still in flight", () => {
     mockStatus.mockReturnValue(new Promise(() => {})); // pending, never resolves
     render(<OneAgentPresence />);
-    expect(screen.queryByLabelText("Your Agent One")).toBeNull();
+    expect(screen.queryByLabelText("Your One")).toBeNull();
   });
 
   it("shows 'Online' once the agent is provisioned", async () => {
@@ -104,7 +104,7 @@ describe("OneAgentPresence", () => {
     mockStatus.mockRejectedValue(new Error("network down"));
     render(<OneAgentPresence />);
     await waitFor(() => expect(mockStatus).toHaveBeenCalled());
-    expect(screen.queryByLabelText("Your Agent One")).toBeNull();
+    expect(screen.queryByLabelText("Your One")).toBeNull();
   });
 
   // The endpoint now reports the real intermediate states. Rendering "Reserved"
@@ -174,7 +174,7 @@ describe("OneAgentPresence", () => {
     mockStatus.mockResolvedValue(payload);
     render(<OneAgentPresence />);
     await waitFor(() => expect(mockStatus).toHaveBeenCalled());
-    expect(screen.queryByLabelText("Your Agent One")).toBeNull();
+    expect(screen.queryByLabelText("Your One")).toBeNull();
     expect(screen.queryByText("Reserved")).toBeNull();
   });
   it("does not show Online when the wake endpoint reports gone", async () => {

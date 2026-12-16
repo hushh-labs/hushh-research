@@ -233,7 +233,7 @@ export function azureConnected(location: string | null | undefined) {
   return {
     projectId: "Microsoft Azure",
     rationale: location
-      ? `Agent One runs in ${location}, in your own Azure subscription.`
-      : "Agent One runs in your own Azure subscription.",
+      ? `One runs in ${location}, in your own Azure subscription.`
+      : "One runs in your own Azure subscription.",
   };
 }

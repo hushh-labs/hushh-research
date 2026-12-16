@@ -76,7 +76,7 @@ function readToolProtocolCandidate(
  * Forward-compatible additive version negotiation with per-tool-family fault
  * isolation: valid higher integer versions clamp to the client's max supported
  * version, while malformed optional values disable only that tool family so
- * core Agent One chat (Location, Mail, Calendar) stays online.
+ * core One chat (Location, Mail, Calendar) stays online.
  */
 function negotiateAdditiveToolVersion(
   capabilities: Item,

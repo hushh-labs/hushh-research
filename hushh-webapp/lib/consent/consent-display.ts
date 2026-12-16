@@ -163,13 +163,13 @@ export function resolveConsentRequesterLabel(
     .trim()
     .toLowerCase();
   if (rawAgent === "personal_agent") {
-    return "Agent One";
+    return "One";
   }
 
   const friendlyLabel = resolveRequesterDisplayName(input);
   if (friendlyLabel) {
     if (friendlyLabel.trim().toLowerCase() === "personal_agent") {
-      return "Agent One";
+      return "One";
     }
     return friendlyLabel;
   }

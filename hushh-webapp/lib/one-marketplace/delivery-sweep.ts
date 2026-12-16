@@ -3,7 +3,7 @@
 /**
  * Seller-side marketplace delivery sweep.
  *
- * Agent-driven approvals (Agent One over A2A, or the marketplace chat agent) run
+ * Agent-driven approvals (One over A2A, or the marketplace chat agent) run
  * server-side with no browser, so they can only flip a request to `approved` —
  * they cannot seal the encrypted slice (that needs the seller's unlocked vault +
  * WebCrypto). This sweep is the fulfilment half: the next time the seller's

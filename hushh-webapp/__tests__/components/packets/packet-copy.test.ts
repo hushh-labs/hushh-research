@@ -159,13 +159,13 @@ describe("@feature_drive_packets @trace_loop owner packet words", () => {
     expect(ownerPacketStatus({ ...notCurrent, state: "unable_to_verify" })).toMatchObject({ word: "Couldn’t check", tone: "attention" });
     // The server's stand-in while it checks a packet again, and a ready packet whose files changed.
     expect(ownerPacketStatus({ ...notCurrent, title: "Packet being checked", state: "incomplete" }))
-      .toMatchObject({ word: "Checking", tone: "waiting", detail: "Agent One is checking its files." });
-    expect(ownerPacketStatus(notCurrent)).toMatchObject({ word: "Checking", detail: "Agent One is checking its files." });
+      .toMatchObject({ word: "Checking", tone: "waiting", detail: "One is checking its files." });
+    expect(ownerPacketStatus(notCurrent)).toMatchObject({ word: "Checking", detail: "One is checking its files." });
     // Nothing to say why: the server says it is checking.
     expect(ownerPacketStatus({ ...notCurrent, state: "incomplete" }).word).toBe("Checking");
     // A listed packet being checked can't be bought until it is done.
     expect(ownerPacketStatus({ ...notCurrent, listingEnabled: true, listingRevision: 1 }).detail)
-      .toBe("Agent One is checking its files. Buyers can’t buy it until then.");
+      .toBe("One is checking its files. Buyers can’t buy it until then.");
     // Paused by either switch (Prepare packets, or Background Drive access), so it names neither.
     expect(ownerPacketStatus({ ...notCurrent, freshness: "paused" })).toMatchObject({ word: "Paused", detail: "Preparation is paused." });
     expect(ownerPacketStatus({ ...notCurrent, freshness: "paused", listingEnabled: true, listingRevision: 1 }).detail)

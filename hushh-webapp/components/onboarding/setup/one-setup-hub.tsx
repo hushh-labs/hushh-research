@@ -660,7 +660,7 @@ export function OneSetupHub() {
     })
       .catch((error) => {
         console.warn(
-          "[OneSetupHub] Could not finish moving buffered details into Agent One:",
+          "[OneSetupHub] Could not finish moving buffered details into One:",
           error instanceof Error ? error.name : "UnknownError",
         );
       })
@@ -823,7 +823,7 @@ export function OneSetupHub() {
           setLocalFirstStage("guided_connection");
           return {
             status: "succeeded" as const,
-            summary: "Continue to connect Agent One.",
+            summary: "Continue to connect One.",
           };
         }
         // No screen in between. Finish setup opens the lock step itself; the

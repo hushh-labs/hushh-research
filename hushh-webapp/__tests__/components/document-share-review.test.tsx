@@ -355,7 +355,7 @@ describe("exact-file document review", () => {
     expect(screen.getByText("12345")).toBeVisible();
     expect(screen.getByText("Review the Schwab statements")).toBeVisible();
     expect(screen.getByText("Agent match 93/100 · Value 9/10")).toBeVisible();
-    expect(screen.getByText("Scores are Agent One assessments, not measured accuracy.")).toBeVisible();
+    expect(screen.getByText("Scores are One's assessments, not measured accuracy.")).toBeVisible();
     expect(screen.getByText("3 of 5 candidates checked · 2 remaining")).toBeVisible();
     expect(state.startRequestSearch).not.toHaveBeenCalled();
     await waitFor(() => expect(searchStream.status).toHaveBeenCalledWith(
@@ -1310,7 +1310,7 @@ describe("exact-file document review", () => {
       // Allow is never held behind a search, and the owner never picks files.
       expect(allow).toBeEnabled();
       // Only files the owner's account can share are ever sent.
-      expect(screen.getByText("Allow and Agent One sends every matching file you can share once they pay.")).toBeVisible();
+      expect(screen.getByText("Allow and One sends every matching file you can share once they pay.")).toBeVisible();
       expect(screen.getByText("The note says 3 months. We used the picked dates: 2 Sep – 2 Oct.")).toBeVisible();
       expect(screen.getByRole("button", { name: "Edit price" })).toBeEnabled();
       expect(screen.queryByRole("checkbox")).toBeNull();
@@ -1675,7 +1675,7 @@ describe("exact-file document review", () => {
 
       render(<DocumentShareReview requestId={requestId} onChanged={vi.fn()} />);
       expect(await screen.findByText("2 files checked against the request. Select the exact files to share.")).toBeVisible();
-      expect(screen.getByText("Only Agent One's verified matches can be selected.")).toBeVisible();
+      expect(screen.getByText("Only One's verified matches can be selected.")).toBeVisible();
       expect(screen.getByRole("heading", { name: "Verified files" })).toBeVisible();
       expect(screen.queryByRole("button", { name: "Allow" })).toBeNull();
       expect(screen.queryByText("Dates inside files haven't been checked. Select the exact files before sharing.")).toBeNull();
@@ -1703,7 +1703,7 @@ describe("exact-file document review", () => {
       render(<DocumentShareReview requestId={requestId} onChanged={vi.fn()} />);
       const enable = await screen.findByRole("button", { name: "Enable background Drive access" });
       expect(screen.getByRole("status")).toHaveTextContent("Background Drive access needed");
-      expect(screen.getByText("Turn on background access so Agent One can resume this request.")).toBeVisible();
+      expect(screen.getByText("Turn on background access so One can resume this request.")).toBeVisible();
       expect(state.startRequestSearch).not.toHaveBeenCalled();
       expect(screen.queryByRole("button", { name: /Review \d+ files/ })).toBeNull();
       expect(screen.queryByRole("button", { name: /Share \d+ files/ })).toBeNull();
@@ -1798,7 +1798,7 @@ describe("exact-file document review", () => {
         // The held batch waits on the requester; the owner has nothing to review.
         expect(screen.getByRole("status")).toHaveTextContent("Waiting for payment");
         expect(screen.getByText(
-          "After payment, Agent One sends every matching file you can share, in batches. You can close this.",
+          "After payment, One sends every matching file you can share, in batches. You can close this.",
         )).toBeVisible();
         const earnings = screen.getByLabelText("Document earnings");
         expect(earnings).toHaveTextContent("Waiting for payment");
@@ -1838,7 +1838,7 @@ describe("exact-file document review", () => {
         expect(await screen.findByText(/35 file candidates so far/)).toBeVisible();
         expect(screen.getByRole("status")).toHaveTextContent("Ready for review");
         expect(screen.getByLabelText("Document earnings")).toHaveTextContent("Payout pending · Waiting for delivery");
-        expect(screen.getByText(/Agent One searches Drive and shares selected files/)).toBeVisible();
+        expect(screen.getByText(/One searches Drive and shares selected files/)).toBeVisible();
         expect(screen.queryByRole("button", { name: /Decline/ })).toBeNull();
       });
     });
@@ -2592,10 +2592,10 @@ describe("exact-file document review", () => {
     expect(trust).toHaveAccessibleDescription(/including future files, without asking/);
     expect(trust).toHaveAccessibleDescription(/while you’re away/);
     expect(trust).toHaveAccessibleDescription(/stop future sharing anytime/);
-    expect(trust).toHaveAccessibleDescription(/Agent One shares any Drive file they request/);
+    expect(trust).toHaveAccessibleDescription(/One shares any Drive file they request/);
   });
 
-  it("names existing access outside Agent One", async () => {
+  it("names existing access outside One", async () => {
     state.status.mockResolvedValue({ ...initial(), status: "completed" });
     state.delivery.mockResolvedValue({
       ...delivery(),
@@ -2603,7 +2603,7 @@ describe("exact-file document review", () => {
     });
     render(<DocumentShareReview requestId={requestId} onChanged={vi.fn()} />);
     expect(
-      await screen.findByText("Access exists outside Agent One"),
+      await screen.findByText("Access exists outside One"),
     ).toBeVisible();
     expect(
       screen.getByText(

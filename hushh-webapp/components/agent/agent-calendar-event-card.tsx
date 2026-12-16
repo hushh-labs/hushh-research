@@ -40,7 +40,7 @@ function EventRow({ event }: { event: RedactedCalendarEvent }) {
 }
 
 /**
- * A one-time, inline proactive-event card for a fresh Agent One chat when
+ * A one-time, inline proactive-event card for a fresh One chat when
  * Calendar is connected and has real upcoming events (see
  * lib/calendar/use-calendar-upcoming-events.ts). Unlike
  * AgentGmailNudgeCard's "upcoming_meeting" nudges (parsed from .ics

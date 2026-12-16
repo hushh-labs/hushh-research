@@ -1200,7 +1200,7 @@ test("background processing needs explicit consent and can be paused without rem
     await page.getByRole("button", { name: "Pick synthetic file" }).click();
   };
   await selectFile();
-  const consent = page.getByRole("checkbox", { name: "Agent One prepares these files while you’re away." });
+  const consent = page.getByRole("checkbox", { name: "One prepares these files while you’re away." });
   await expect(consent).toBeVisible();
   await expect(consent).not.toBeChecked();
   await consent.check();
@@ -1213,7 +1213,7 @@ test("background processing needs explicit consent and can be paused without rem
   await page.getByRole("button", { name: "Add selected files" }).click();
   const processing = page.getByRole("checkbox", { name: /^Background processing for / });
   await expect(processing).toBeChecked();
-  await expect(page.getByText("Agent One prepares this file while you’re away.", { exact: true })).toBeVisible();
+  await expect(page.getByText("One prepares this file while you’re away.", { exact: true })).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 440 });
   const dialog = page.getByRole("dialog", { name: "Connectors", exact: true });
   const remove = dialog.getByRole("button", { name: /^Remove .+$/ });

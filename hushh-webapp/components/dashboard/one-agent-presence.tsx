@@ -19,7 +19,7 @@ import { useProactiveAgentWake } from "@/lib/feed/use-proactive-agent-wake";
 import { hasRecentAgentAnswer } from "@/lib/services/pod-chat-turn-transport";
 
 /**
- * "Your Agent One" — the first place a human SEES their own sovereign agent.
+ * "Your One" — the first place a human SEES their own sovereign agent.
  *
  * Honest by construction. It reads the flag-safe status endpoint
  * (GET /api/one/personal-agent/status), which never 404s and never claims more
@@ -272,7 +272,7 @@ function OwnerAgentPresence({
 
   return (
     <section
-      aria-label="Your Agent One"
+      aria-label="Your One"
       title={
         updateNote
           ? [whereItLives, updateNote].filter(Boolean).join(" · ")
@@ -288,14 +288,14 @@ function OwnerAgentPresence({
         aria-hidden
       />
       <span className={compact ? "sr-only" : "text-[12px] font-medium text-muted-foreground"}>
-        Agent One
+        One
       </span>
       {canRebuild && compact ? <button
         type="button"
         onClick={() => void handleRebuild()}
         disabled={rebuilding}
-        aria-label="Reconnect Agent One"
-        title="Reconnect Agent One"
+        aria-label="Reconnect One"
+        title="Reconnect One"
         className="min-w-0 truncate text-[12px] text-foreground underline underline-offset-2 disabled:opacity-60"
         data-testid="one-agent-rebuild"
       >

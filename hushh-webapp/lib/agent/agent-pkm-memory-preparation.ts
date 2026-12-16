@@ -271,7 +271,7 @@ async function refusePreparationResponse(
   }
   throw new Error(
     response.status === 404
-      ? "Agent One needs an update before preparing Memory. Nothing was saved."
+      ? "One needs an update before preparing Memory. Nothing was saved."
       : `Memory preparation failed (${errorCode}). Please try again.`,
   );
 }

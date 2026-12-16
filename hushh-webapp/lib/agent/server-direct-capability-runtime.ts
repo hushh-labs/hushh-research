@@ -131,7 +131,7 @@ async function dispatchServerDirectCapabilityImpl(input: ServerDirectInput): Pro
   if (!hasWiredServerDirectTarget(input.actionId)) {
     return failedResult(
       input.actionId,
-      "That action is not available through the secure Agent One runtime.",
+      "That action is not available through the secure One runtime.",
     );
   }
   const token = String(input.vaultOwnerToken || "").trim();
@@ -139,7 +139,7 @@ async function dispatchServerDirectCapabilityImpl(input: ServerDirectInput): Pro
     return {
       status: "blocked",
       actionId: input.actionId,
-      message: "Unlock Agent One before running that action.",
+      message: "Unlock One before running that action.",
       runId: null,
       missingSlot: null,
     };
@@ -170,12 +170,12 @@ async function dispatchServerDirectCapabilityImpl(input: ServerDirectInput): Pro
     if (!response.ok) {
       return failedResult(
         input.actionId,
-        "Agent One could not safely run that action. Try again in a moment.",
+        "One could not safely run that action. Try again in a moment.",
       );
     }
     const payload: unknown = await response.json();
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-      return failedResult(input.actionId, "Agent One returned an invalid action result.");
+      return failedResult(input.actionId, "One returned an invalid action result.");
     }
     const result = payload as Record<string, unknown>;
     const status = result.status;
@@ -187,7 +187,7 @@ async function dispatchServerDirectCapabilityImpl(input: ServerDirectInput): Pro
       typeof message !== "string" ||
       !message.trim()
     ) {
-      return failedResult(input.actionId, "Agent One returned an invalid action result.");
+      return failedResult(input.actionId, "One returned an invalid action result.");
     }
     const runId = typeof result.runId === "string" && result.runId ? result.runId : null;
     const missingSlot = result.missingSlot === "name" ? "name" : null;
@@ -201,7 +201,7 @@ async function dispatchServerDirectCapabilityImpl(input: ServerDirectInput): Pro
   } catch {
     return failedResult(
       input.actionId,
-      "Agent One could not safely run that action. Try again in a moment.",
+      "One could not safely run that action. Try again in a moment.",
     );
   }
 }

@@ -27,7 +27,7 @@ function EmptyCardPreview() {
   return (
     <figure className="space-y-3" data-testid="wallet-add-preview">
       <WalletAddCollection cards={WALLET_DEMO_CARDS} selectedCardId={selected} onSelect={setSelected}
-        onAdd={() => {}} onRemove={() => {}} busyCardId={null} preview cardControlSummary={card => ({ title: card.nickname || "Agent One" })} />
+        onAdd={() => {}} onRemove={() => {}} busyCardId={null} preview cardControlSummary={card => ({ title: card.nickname || "One" })} />
       {selected ? <WalletDemoCardDetails cardId={selected} /> : null}
       <figcaption className="text-center text-xs text-muted-foreground">Example cards</figcaption>
     </figure>

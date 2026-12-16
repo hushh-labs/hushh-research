@@ -212,7 +212,7 @@ export const ONE_NAME_QUESTION = "What would you like to call me? You can always
 export function welcomeText(displayName: string): string {
   const greeting = displayName && displayName !== "there" ? `Welcome, ${displayName}.` : "Welcome.";
   return [
-    `${greeting} I'm Agent One on Hussh. I only work with what you choose to share, and you decide who else sees it.`,
+    `${greeting} I'm One on Hussh. I only work with what you choose to share, and you decide who else sees it.`,
     "Three optional questions so I can help the right way. Skipping a question moves to the next one.",
     ONE_NAME_QUESTION,
   ].join("\n\n");

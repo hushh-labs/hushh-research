@@ -3208,7 +3208,7 @@ export function DocumentRequestA2uiBridgeCard({
 }
 
 /**
- * Inline Agent One Chat confirmation card for ADK-proposed open-ended request
+ * Inline One Chat confirmation card for ADK-proposed open-ended request
  * mutations (`counter_offer` and `revoke_and_dispose`). Nothing mutates until
  * the owner taps the primary confirmation action on this card.
  */

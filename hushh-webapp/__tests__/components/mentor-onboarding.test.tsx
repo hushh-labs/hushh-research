@@ -46,7 +46,7 @@ describe("mentor onboarding interaction contract", () => {
     expect(skip).toBeDisabled();
     expect(screen.getByRole("button", { name: "Continuing…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Screen 2 of 4: Find your answers" })).toBeDisabled();
-    fireEvent.keyDown(screen.getByRole("region", { name: "Meet Agent One" }), { key: "ArrowRight" });
+    fireEvent.keyDown(screen.getByRole("region", { name: "Meet One" }), { key: "ArrowRight" });
     expect(screen.getByRole("heading", { name: /Big plans\.\s*Less busywork\./ })).toBeInTheDocument();
     await act(async () => settle());
   });

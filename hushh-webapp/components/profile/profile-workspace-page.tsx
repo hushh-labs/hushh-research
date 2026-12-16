@@ -2351,7 +2351,7 @@ function ProfilePageContent({
       {
         id: "profile_preferences",
         label: PROFILE_LABELS.preferences,
-        purpose: "opens appearance and Agent One preferences.",
+        purpose: "opens appearance and One preferences.",
         actionId: "route.profile_preferences_panel",
         role: "card",
         voiceAliases: ["preferences", "appearance", "settings"],
@@ -2392,7 +2392,7 @@ function ProfilePageContent({
         id: "profile_trusted_devices",
         label: "Trusted devices",
         purpose:
-          "opens devices connected as an extension of Agent One.",
+          "opens devices connected as an extension of One.",
         actionId: "route.profile_trusted_devices",
         role: "card",
         voiceAliases: ["trusted devices", "connected devices", "devices"],
@@ -4321,7 +4321,7 @@ function ProfilePageContent({
       title: activePanel === "hosting" ? "Hosting" : "Agent updates",
       description:
         activePanel === "hosting"
-          ? "Where Agent One runs."
+          ? "Where One runs."
           : "Your version and available updates.",
       content: (
         <AgentSettingsPanel
@@ -4355,7 +4355,7 @@ function ProfilePageContent({
       profileStackEntries.push({
         key: "detail:hosting-own-cloud",
         title: "Bring your own cloud",
-        description: "Run Agent One in your own Google Cloud or Microsoft Azure project.",
+        description: "Run One in your own Google Cloud or Microsoft Azure project.",
         content: (
           <Suspense fallback={null}>
             <ByocCloudSetupPage embedded initialIntent="own" owningRoute={pathname}

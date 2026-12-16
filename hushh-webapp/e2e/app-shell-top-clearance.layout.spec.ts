@@ -533,7 +533,7 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
   }
 
   for (const profile of PROFILES) {
-    test(`Agent One Chat header matches compact top-bar dissolve length without character-height overshoot (${profile.name})`, async ({
+    test(`One Chat header matches compact top-bar dissolve length without character-height overshoot (${profile.name})`, async ({
       page,
     }) => {
       const css = await buildStylesheet(CANDIDATES);

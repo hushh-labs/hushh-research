@@ -86,10 +86,10 @@ export function PrivateAgentCard({
       ? "Being built in the background. Nothing for you to do."
       : state === "failed"
         ? "Setup did not finish. You can ask for it again."
-        : "Agent One that runs on compute you own, holding your records where only you can reach them.";
+        : "One that runs on compute you own, holding your records where only you can reach them.";
 
   return (
-    <SettingsGroup title="Agent One">
+    <SettingsGroup title="One">
       <SettingsRow
         title={live ? "Live" : inFlight ? "Being built" : "Not yet built"}
         description={description}

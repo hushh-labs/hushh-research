@@ -62,7 +62,7 @@ export function ComputerUseReview({ review, pending, open, onClose, onConfirm }:
               <DialogDescription className="text-xs leading-5 text-muted-foreground">
                 {description}
                 {review.resultStorage === "owner_encrypted_log"
-                  ? " Save this task’s result encrypted in Agent One."
+                  ? " Save this task’s result encrypted in One."
                   : ""}
               </DialogDescription>
             </div>

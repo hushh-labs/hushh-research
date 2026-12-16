@@ -28,7 +28,7 @@ export type UseGmailNudgesResult = {
 /**
  * Fetches the connected Gmail account's nudges (needs_reply +
  * upcoming_meeting) once per session. Extracted from gmail-nudges-section.tsx
- * so the settings-page surface and Agent One's chat can share one fetch
+ * so the settings-page surface and One's chat can share one fetch
  * implementation instead of drifting apart. Same gmail.readonly connection
  * as receipts -- no new scope. Returns everything list_nudges derives;
  * callers decide which type(s) to render.

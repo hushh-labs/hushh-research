@@ -508,7 +508,7 @@ export function useGeminiRuntimeSettingsModel({
         const cleared = await deactivateAgentAiSelection(selectionIsCurrent);
         if (!selectionIsCurrent()) return false;
         if (cleared === "failed" && !(requiresExplicitSelection && !privateCloud && !vaultReady)) {
-          toast.error("Agent One could not be reached. Try again.");
+          toast.error("One could not be reached. Try again.");
           return false;
         }
       }
@@ -607,7 +607,7 @@ export function useGeminiRuntimeSettingsModel({
       setOtherProvider(null);
       setHasExplicitSelection(true);
       notifyGeminiRuntimeConfigurationChanged();
-      setAgentOutcome("Agent One is already set up.");
+      setAgentOutcome("One is already set up.");
       toast.success("Using your cloud’s AI.");
       return true;
     } catch (error) {
@@ -636,7 +636,7 @@ export function useGeminiRuntimeSettingsModel({
           : cloudRefusal
           ? cloudRefusal
           : error instanceof Error && error.message === "AGENT_UNREACHABLE"
-          ? "Agent One could not be reached. Try again."
+          ? "One could not be reached. Try again."
           : error instanceof Error && error.message === "PKM_CONFLICT"
             ? "This setting changed on another device. Refresh and try again."
             : requiresExplicitSelection
@@ -729,7 +729,7 @@ export function useGeminiRuntimeSettingsModel({
         if (!outcome.ok) {
           toast.error(
             aiSelectionRefusalMessage(outcome.code, providerName) ??
-              `Agent One could not activate ${target.label}.`,
+              `One could not activate ${target.label}.`,
           );
           return false;
         }
@@ -753,7 +753,7 @@ export function useGeminiRuntimeSettingsModel({
             if (outcome.code !== "AGENT_UNREACHABLE" && outcome.code !== "PROVIDER_UNSUPPORTED") {
               toast.error(
                 aiSelectionRefusalMessage(outcome.code, providerName) ??
-                  `Agent One could not activate ${target.label}.`,
+                  `One could not activate ${target.label}.`,
               );
               return false;
             }
@@ -825,7 +825,7 @@ export function useGeminiRuntimeSettingsModel({
           const legacyCleared = await clearAgentAiSelectionFor(target.provider, false, mutationIsCurrent);
           if (!mutationIsCurrent()) return false;
           if (legacyCleared === "failed" && !(requiresExplicitSelection && !privateCloud && !vaultReady)) {
-            toast.error("Agent One could not be reached. Try again.");
+            toast.error("One could not be reached. Try again.");
             return false;
           }
         }
@@ -1011,7 +1011,7 @@ export function useGeminiRuntimeSettingsModel({
         });
         if (!ownerIsCurrent()) return false;
         if (!outcome.ok) {
-          setCredentialValidation({ status: "error", message: aiSelectionRefusalMessage(outcome.code, "Gemini") ?? "Agent One could not check this connection." });
+          setCredentialValidation({ status: "error", message: aiSelectionRefusalMessage(outcome.code, "Gemini") ?? "One could not check this connection." });
           return false;
         }
         agentAccepted = true;
@@ -1664,7 +1664,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
                 {openaiNotice.text}
               </span>
             ) : (
-              "Agent One verifies this key with OpenAI before saving it."
+              "One verifies this key with OpenAI before saving it."
             )}
           </HelperText>
           <div className="flex flex-wrap gap-2">

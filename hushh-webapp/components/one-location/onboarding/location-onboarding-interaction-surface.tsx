@@ -448,7 +448,7 @@ export function OneLocationInteractionSurfaceProvider({
             return { accepted: false, preservedActions: false };
           }
           if (!remembered) {
-            throw new Error("Agent One returned an invalid Location task.");
+            throw new Error("One returned an invalid Location task.");
           }
           if (!projectionsMatchExactly(remembered, result.run)) {
             return { accepted: false, preservedActions: false };

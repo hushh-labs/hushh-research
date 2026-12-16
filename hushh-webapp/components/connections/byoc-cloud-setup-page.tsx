@@ -1063,7 +1063,7 @@ function OwnerCloudSetupPage({
                 Connected: {existing.projectId}
               </p>
               <p className="text-sm text-[var(--app-text-secondary)]">
-                {existing.rationale || "Agent One remains assigned to this project."}
+                {existing.rationale || "One remains assigned to this project."}
               </p>
               <AzureFreeTrialNote stages={job?.stages} />
             </div>
@@ -1115,7 +1115,7 @@ function OwnerCloudSetupPage({
           >
             <p className="text-sm font-semibold">Your cloud project is saved</p>
             <p className="text-sm text-[var(--app-text-secondary)]">
-              Finish setup in {reservedProjectId} to start Agent One.
+              Finish setup in {reservedProjectId} to start One.
             </p>
             <button
               type="button"
@@ -1166,7 +1166,7 @@ function OwnerCloudSetupPage({
             <div className="space-y-2 rounded-2xl border border-[var(--app-border)] p-4">
               <p className="text-sm font-semibold">Bring your own cloud is coming soon</p>
               <p className="text-sm text-[var(--app-text-secondary)]">
-                Run Agent One inside your own Google Cloud or Microsoft Azure project with owner-controlled keys and updates.
+                Run One inside your own Google Cloud or Microsoft Azure project with owner-controlled keys and updates.
               </p>
             </div>
             {openHomeFallback}
@@ -1416,7 +1416,7 @@ function OwnerCloudSetupPage({
       <AppPageHeaderRegion>
         <PageHeader
           title="Where your agent lives"
-          description="Choose where Agent One runs. Your existing setup stays in place."
+          description="Choose where One runs. Your existing setup stays in place."
           accent="neutral"
         />
         {checkTimedOut && !authorized ? (

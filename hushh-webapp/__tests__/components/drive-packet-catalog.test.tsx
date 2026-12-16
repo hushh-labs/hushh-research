@@ -336,12 +336,12 @@ describe("@feature_drive_packets @trace_loop agent prepared packets", () => {
     const view = render(<DriveCollectionPanel backgroundEnabled />);
     expect(await screen.findByText("Example Bank statements")).toBeInTheDocument();
     expect(screen.getByRole("switch", { name: "Prepare packets" })).toHaveAttribute("aria-checked", "false");
-    expect(screen.queryByText("Agent One is preparing your packets.")).toBeNull();
+    expect(screen.queryByText("One is preparing your packets.")).toBeNull();
     view.unmount();
     state.packets.mockResolvedValue({ packets: [], nextCursor: null });
     render(<DriveCollectionPanel backgroundEnabled={false} />);
     expect(await screen.findByText("Preparation paused")).toBeInTheDocument();
-    expect(screen.queryByText("Agent One is preparing your packets.")).toBeNull();
+    expect(screen.queryByText("One is preparing your packets.")).toBeNull();
     expect(state.setProcessing).not.toHaveBeenCalled();
   });
   it("finishes a preparation decision when background access changes during the request", async () => {
