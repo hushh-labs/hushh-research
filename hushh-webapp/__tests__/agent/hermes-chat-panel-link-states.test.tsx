@@ -66,7 +66,7 @@ const NOT_CONFIGURED: PuppyStatus = {
     "Set HERMES_API_SERVER_KEY to talk to the Hermes agent on this machine.",
 };
 
-const GITHUB = "https://github.com/hushh-labs/hussh-one-hermes";
+const GITHUB = "https://github.com/hushh-labs/hussh-one-hermes#hussh-one-fork";
 const DEVICES =
   "/?profile_pane=1&profile_panel=security&profile_detail=trusted-devices";
 
