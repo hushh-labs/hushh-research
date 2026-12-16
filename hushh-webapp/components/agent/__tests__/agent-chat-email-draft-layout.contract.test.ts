@@ -67,16 +67,18 @@ const historyProgram = (() => {
   const workspace = file.statements.filter(ts.isFunctionDeclaration)
     .find((fn) => fn.name?.text === "AgentChatWorkspace");
   const names = new Set([
+    "CHAT_RENAME_NOTICE", "draftTitleRef",
     "historyListRequest", "historyActionRequest", "loadConversationList",
     "offerRenameUndo", "handleRenameConversation", "handleDeleteConversation",
   ]);
-  const statements = workspace?.body?.statements.filter(ts.isVariableStatement)
+  const statements = [...file.statements, ...(workspace?.body?.statements ?? [])]
+    .filter(ts.isVariableStatement)
     .filter((statement) => statement.declarationList.declarations.some(
       (decl) => ts.isIdentifier(decl.name) && names.has(decl.name.text),
     ));
-  if (statements?.length !== names.size) throw new Error("Workspace history declarations changed");
+  if (statements.length !== names.size) throw new Error("Workspace history declarations changed");
   const program = statements.map((statement) => statement.getText(file)).join("\n");
-  return ts.transpileModule(program + "\nreturn { loadConversationList, handleRenameConversation, handleDeleteConversation };",
+  return ts.transpileModule(program + "\nreturn { draftTitleRef, loadConversationList, handleRenameConversation, handleDeleteConversation };",
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
 })();
 
@@ -110,6 +112,7 @@ function historyCallbacks() {
     handleHistoryDrawerOpenChange: vi.fn(), handleCreateNewChat: vi.fn(),
   };
   const callbacks = new Function(...Object.keys(deps), historyProgram)(...Object.values(deps)) as {
+    draftTitleRef: { current: { conversationId: string; title: string } | null };
     loadConversationList: () => Promise<unknown>;
     handleRenameConversation: (id: string, title: string) => Promise<void>;
     handleDeleteConversation: (id: string) => Promise<void>;
@@ -128,7 +131,9 @@ describe("History caller authority", () => {
     deps.renameAgentChatConversation.mockReturnValueOnce(new Promise(resolve => { settleRename = resolve; }));
     deps.warmAgentChatHistoryCache.mockResolvedValue({ conversations: [] });
     const list = callbacks.loadConversationList();
+    callbacks.draftTitleRef.current = { conversationId: "selected-chat", title: "Unsent title" };
     const rename = callbacks.handleRenameConversation("selected-chat", "Synthetic title");
+    expect(callbacks.draftTitleRef.current).toBeNull();
     deps.setIsLoadingHistory.mockClear(); deps.setHistoryActionPendingId.mockClear();
     if (transition === "owner ABA") {
       publishValidatedAuthSessionPrincipal({ firebaseUid: "another-owner", ownerId: "another-owner", accountGeneration: 0 }); publishValidatedAuthSessionPrincipal({ firebaseUid: "history-owner", ownerId: "history-owner", accountGeneration: 0 });

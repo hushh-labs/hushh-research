@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { sendTaskCommand, type ChatTask } from "@/lib/services/pod-chat-tasks";
 import ChatTasksDialog from "../chat-tasks-dialog";
 
-vi.mock("@/lib/services/pod-chat-tasks", () => ({
+vi.mock("@/lib/services/pod-chat-tasks", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/services/pod-chat-tasks")>(),
   ChatTaskBusy: class extends Error {},
   ChatTasksUnavailable: class extends Error {},
   sendTaskCommand: vi.fn(),
