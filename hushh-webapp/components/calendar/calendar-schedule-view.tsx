@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Image from "next/image";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Layers, Play, Plus, RefreshCw } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { MorphyCombobox, type MorphyComboboxOption } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
 import { isCountedBoardEvent, boardOccasionKind } from "@/lib/calendar/calendar-board-event";
 import {
@@ -23,6 +24,12 @@ export type SchedulePeriod = "day" | "week" | "month" | "free";
 export type { ScheduleFileKinds } from "./use-schedule-files";
 import type { ScheduleFileKinds } from "./use-schedule-files";
 const DURATIONS = [15, 30, 60] as const;
+const SCHEDULE_VIEW_OPTIONS: readonly MorphyComboboxOption[] = [
+  { value: "day", label: "Day" },
+  { value: "week", label: "Week" },
+  { value: "month", label: "Month" },
+  { value: "free", label: "Free time" },
+];
 
 function dateText(date: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...options }).format(new Date(`${date}T12:00:00Z`));
@@ -99,16 +106,12 @@ function factRows(state: BriefState): BriefItem[] {
     action: { kind: "overlap" as const, events: fact.events, segment: fact.segment } }));
 }
 
+/** One reads the day in the background. Nothing is drawn until there is something real to show, so the page never flashes or jumps. */
 function BriefPanel({ state, selectedKey, onSelect, onAction, busy }: { state: BriefState; selectedKey: string; onSelect: (key: string) => void; onAction: (item: BriefItem, trigger: HTMLButtonElement) => void; busy: boolean }) {
-  if (state.status === "idle") return null;
-  if (state.status === "loading") return <section className={styles.brief} aria-label="From One" aria-busy="true">
-    <header className={styles.briefHead}><p className={styles.briefSign} aria-hidden="true"><span>From</span> <span>🤫</span> <span>One</span></p></header>
-    <p className={styles.briefQuiet} role="status">Reading your day…</p>
-  </section>;
+  if (state.status === "idle" || state.status === "loading") return null;
   const own = state.status === "ready";
   const items = own ? state.items : factRows(state);
-  if (own && !items.length) return null;
-  if (!own && !items.length) return <section className={styles.brief} aria-label="From One"><p className={styles.briefQuiet} role="status">One’s suggestions aren’t available right now.</p></section>;
+  if (!items.length) return null;
   const selected = items.find(item => item.key === selectedKey) ?? items[0]!;
   return <section className={styles.brief} aria-labelledby="schedule-brief-sign" data-source={own ? "one" : "calendar"}>
     <header className={styles.briefHead}>
@@ -241,8 +244,17 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
           <h2 id="schedule-heading" className={styles.heroTitle}>{period === "week" ? periodHeading(period, date, today) : <time dateTime={period === "month" ? date.slice(0, 7) : date}>{periodHeading(period, date, today)}</time>}</h2>
           <p className={styles.heroSummary}>{loading && !board ? "Checking calendars…" : heroSummary}</p>
           <div className={styles.controls}>
-            <label className={styles.view}><TodayGlyph today={today} /><select aria-label="Calendar view" value={select} disabled={props.disabled} onChange={event => props.onPeriod(event.target.value as SchedulePeriod)}>
-              <option value="day">Day</option><option value="week">Week</option><option value="month">Month</option><option value="free">Free time</option></select><ChevronRight aria-hidden /></label>
+            <MorphyCombobox
+              aria-label="Calendar view"
+              leadingIcon={<TodayGlyph today={today} />}
+              size="sm"
+              variant="pill"
+              value={select}
+              disabled={props.disabled}
+              onValueChange={val => props.onPeriod(val as SchedulePeriod)}
+              options={SCHEDULE_VIEW_OPTIONS}
+              className="h-9 min-h-9 rounded-[9px] border-white/50 bg-white/12 px-3 py-1.5 text-[14px] leading-[1.33] text-white shadow-none hover:bg-white/18 dark:border-white/50 dark:bg-white/12 dark:hover:bg-white/18 sm:text-[14px] [&>svg]:text-white/90 [&>svg]:opacity-90"
+            />
             <div className={styles.stepper}>
               <button type="button" className={styles.step} disabled={props.disabled} aria-label={`Previous ${stepUnit}`} onClick={() => step(-1)}><ChevronLeft aria-hidden className="size-4" /></button>
               <button type="button" className={styles.step} disabled={props.disabled} aria-label={`Next ${stepUnit}`} onClick={() => step(1)}><ChevronRight aria-hidden className="size-4" /></button>

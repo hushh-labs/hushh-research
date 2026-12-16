@@ -1,7 +1,16 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
+import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
+import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
+import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
+import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { morphyToast } from "@/lib/morphy-ux/morphy";
+import * as chatClient from "@/lib/services/agent-chat-client";
+import { ApiService } from "@/lib/services/api-service";
 
 /**
  * One confirmation means one tap.
@@ -90,7 +99,6 @@ describe("the confirm card itself", () => {
     // the other half: that ONE press reaches onConfirm. Together they are the
     // whole claim -- one press, one execution -- which is what the removed
     // Authorize step broke by consuming the first press and doing nothing.
-    const { render, screen, fireEvent } = await import("@testing-library/react");
     const { SpecialistDirectiveCard } = await import(
       "@/components/agent/specialist-directive-card"
     );
@@ -114,4 +122,82 @@ describe("the confirm card itself", () => {
     fireEvent.click(button);
     expect(onConfirm).toHaveBeenCalledTimes(1);
   }, 30_000);
+});
+
+describe("task directives in chat", { timeout: 15_000 }, () => {
+  beforeEach(resetCalendarChatFixture);
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    publishValidatedAuthSessionPrincipal(null);
+  });
+
+  async function sendTask(payload: Record<string, unknown>) {
+    const events = [
+      { type: "RUN_STARTED", threadId: "tasks", runId: "run" },
+      { type: "STATE_DELTA", delta: [{
+        op: "add", path: "/hussh:pending_directive:tasks",
+        value: { kind: "action", payload },
+      }] },
+      { type: "RUN_FINISHED", threadId: "tasks", runId: "run" },
+    ];
+    vi.spyOn(ApiService, "apiFetchStream").mockResolvedValue(new Response(
+      events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(""),
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    render(
+      <AgentDockProvider>
+        <AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary>
+        <AgentChatWorkspace />
+      </AgentDockProvider>,
+    );
+    const composer = await screen.findByRole("textbox", { name: "Message One" });
+    fireEvent.change(composer, { target: { value: "Update my task" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  }
+
+  it("never reports a confirmed removal proposal as a completed deletion", async () => {
+    const success = vi.spyOn(morphyToast, "success");
+    const failure = vi.spyOn(morphyToast, "error");
+    // Observe the result sent back through AG-UI's otherwise empty state callback.
+    const resume = vi.fn().mockResolvedValue(undefined);
+    const stream = chatClient.streamAgentChat;
+    vi.spyOn(chatClient, "streamAgentChat").mockImplementation(input => stream({
+      ...input,
+      handlers: {
+        ...input.handlers,
+        onToolWaiting: event => input.handlers?.onToolWaiting?.({
+          ...event, raw: { ...event.raw, resume },
+        }),
+      },
+    }));
+    await sendTask({
+      actionId: "tasks.remove", type: "tasks.remove_confirm",
+      proposalId: "task_rm_1", taskId: "task_1", title: "Prepare notes",
+    });
+    const confirm = await screen.findByRole("button", { name: "Remove task" });
+    expect(success).not.toHaveBeenCalled();
+    expect(failure).not.toHaveBeenCalled();
+    expect(resume).not.toHaveBeenCalled();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(confirm).not.toBeInTheDocument());
+    expect(success).not.toHaveBeenCalled();
+    expect(failure).toHaveBeenCalledWith("I couldn’t remove this task from Chat.");
+    expect(resume).toHaveBeenCalledExactlyOnceWith("resolved", {
+      actionId: "tasks.remove",
+      status: "failed",
+      summary: "I couldn’t remove this task from Chat.",
+    });
+  });
+
+  it.each([
+    [{ actionId: "tasks.create", type: "tasks.created", task: { title: "Prepare notes" } }, "Task saved."],
+    [{ actionId: "tasks.complete", type: "tasks.completed", taskId: "task_1", completed: true }, "Task updated."],
+    [{ actionId: "tasks.complete", type: "tasks.completed", taskId: "task_1", completed: false }, "Task updated."],
+    [{ actionId: "tasks.complete", taskId: "task_1", title: "Prepare notes", completed: false }, "Reopened task: Prepare notes."],
+  ] as const)("keeps the successful receipt for %j", async (payload, message) => {
+    const success = vi.spyOn(morphyToast, "success");
+    await sendTask(payload);
+    await waitFor(() => expect(success).toHaveBeenCalledWith(message));
+  });
 });

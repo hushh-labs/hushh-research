@@ -137,13 +137,20 @@ export function normalizeTitle(title: string | null | undefined): string {
 }
 
 export function isPinnedOneStreamConversation(
-  conversation: Pick<AgentChatConversation, "title">,
+  conversation: Pick<AgentChatConversation, "title" | "is_main_chat">,
 ): boolean {
-  return normalizeTitle(conversation.title).toLowerCase() === "one";
+  return conversation?.is_main_chat === true;
+}
+
+/** A stale pin must not hide a readable thread or route a tap to a different Main. */
+export function historyPinConflict(conversations: readonly AgentChatConversation[], pinnedId: string | null) {
+  return conversations.some(row => row.id === pinnedId
+    ? row.is_main_chat !== true
+    : row.is_main_chat === true);
 }
 
 export function focusedHistory(conversations: readonly AgentChatConversation[], pinnedId: string | null, showsOne: boolean) {
-  return showsOne ? conversations.filter(item => item.id !== pinnedId && !isPinnedOneStreamConversation(item)) : conversations;
+  return showsOne ? conversations.filter(item => item.id !== pinnedId) : conversations;
 }
 
 export function historyCategories(conversations: readonly AgentChatConversation[]) {
@@ -265,7 +272,7 @@ export function AgentHistorySidebar({
   getAppOpen = false,
   driveActivity,
   pinnedOneConversationId = null,
-  oneStreamActive = false,
+  oneStreamActive: requestedOneStreamActive = false,
   pendingOneActionCount = 0,
   onSelectOneStream,
   onCreateNew,
@@ -276,6 +283,8 @@ export function AgentHistorySidebar({
   const shortcutInteraction = useShortcutIconMotion();
   const isMobileMode = mode === "mobile";
   const showPinnedOneStream = surface === "one" && Boolean(onSelectOneStream);
+  const pinConflict = showPinnedOneStream && historyPinConflict(conversations, pinnedOneConversationId);
+  const oneStreamActive = requestedOneStreamActive && !pinConflict;
   // Neutral on the default path, owned when the other agent is on screen.
   const listTitle = surface === "puppy" ? "Puppy chats" : "Chats";
   const puppyFootnote =
@@ -301,17 +310,9 @@ export function AgentHistorySidebar({
 
   const trimmedQuery = searchQuery.trim().toLowerCase();
 
-  const pinnedOneConversation = useMemo(
-    () =>
-      pinnedOneConversationId
-        ? conversations.find((c) => c.id === pinnedOneConversationId) ?? null
-        : null,
-    [conversations, pinnedOneConversationId],
-  );
-
   const chatConversations = useMemo(
-    () => focusedHistory(conversations, pinnedOneConversationId, showPinnedOneStream),
-    [conversations, pinnedOneConversationId, showPinnedOneStream],
+    () => focusedHistory(conversations, pinnedOneConversationId, showPinnedOneStream && !pinConflict),
+    [conversations, pinnedOneConversationId, showPinnedOneStream, pinConflict],
   );
 
   const filteredConversations = useMemo(() => {
@@ -343,6 +344,21 @@ export function AgentHistorySidebar({
     }));
   }, [filteredConversations]);
 
+  const canEdit = (row: AgentChatConversation) => surface === "puppy" ||
+    (row.is_main_chat === false && row.id !== pinnedOneConversationId);
+  const stillEditable = (id: string) => !disabled && chatConversations.some(row => row.id === id && canEdit(row));
+  const deleteAllowed = !!deleteTarget && stillEditable(deleteTarget.id);
+  const renameAllowed = !!renamingId && stillEditable(renamingId);
+
+  // Retained drawers must not revive a stale edit when access returns.
+  useEffect(() => {
+    if (deleteTarget && !deleteAllowed) setDeleteTarget(null);
+    if (renamingId && !renameAllowed) {
+      setRenamingId(null);
+      setRenameValue("");
+    }
+  }, [deleteTarget, deleteAllowed, renamingId, renameAllowed]);
+
   const startRename = (conversation: AgentChatConversation) => {
     setRenamingId(conversation.id);
     setRenameValue(displayConversationLabel(conversation));
@@ -355,7 +371,7 @@ export function AgentHistorySidebar({
 
   const submitRename = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!renamingId) return;
+    if (!renamingId || !renameAllowed) return;
     const nextTitle = normalizeTitle(renameValue);
     if (!nextTitle) return;
     try {
@@ -368,7 +384,7 @@ export function AgentHistorySidebar({
   };
 
   const confirmDelete = () => {
-    if (!deleteTarget) return;
+    if (!deleteTarget || !deleteAllowed) return;
     const targetId = deleteTarget.id;
     setDeleteTarget(null);
     void Promise.resolve(onDeleteConversation(targetId)).catch(() => undefined);
@@ -378,7 +394,7 @@ export function AgentHistorySidebar({
     const title = displayConversationLabel(conversation);
     const active = conversation.id === activeConversationId;
     const pending = actionPendingId === conversation.id;
-    const isRenaming = renamingId === conversation.id;
+    const isRenaming = renameAllowed && renamingId === conversation.id;
     const timeLabel = formatRelativeTime(conversationTimestamp(conversation));
 
     if (collapsed && !isMobileMode) {
@@ -445,7 +461,7 @@ export function AgentHistorySidebar({
               type="submit"
               variant="ghost"
               size="icon-xs"
-              className={isMobileMode ? "h-11 w-11 text-[color:var(--app-accent)] hover:bg-[color:var(--one-chat-field)]" : "h-6 w-6 text-emerald-600 hover:bg-emerald-500/10 hover:text-emerald-500 dark:text-emerald-400"}
+              className={isMobileMode ? "h-11 w-11 rounded-[8px] text-[color:var(--app-accent)] hover:bg-[color:var(--one-chat-field)]" : "h-7 w-7 rounded-[8px] text-emerald-600 hover:bg-emerald-500/10 hover:text-emerald-500 dark:text-emerald-400"}
               disabled={pending || !normalizeTitle(renameValue)}
               aria-label="Save chat name"
             >
@@ -455,7 +471,7 @@ export function AgentHistorySidebar({
               type="button"
               variant="ghost"
               size="icon-xs"
-              className={cn("h-6 w-6 text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground", isMobileMode && "h-11 w-11")}
+              className={cn("h-7 w-7 rounded-[8px] text-muted-foreground hover:bg-foreground/[0.08] hover:text-foreground", isMobileMode && "h-11 w-11")}
               onClick={cancelRename}
               disabled={pending}
               aria-label="Cancel rename"
@@ -466,7 +482,7 @@ export function AgentHistorySidebar({
         ) : (
           // Age follows the title in its text flow, not a second trailing
           // column. Only the action target reserves space at the row edge.
-          <div className={cn("relative flex min-w-0 items-center", !isMobileMode && "pr-1")}>
+          <div className="relative flex min-w-0 items-center">
             <button
               type="button"
               className={cn(
@@ -481,9 +497,11 @@ export function AgentHistorySidebar({
               aria-current={active ? "page" : undefined}
               title={title}
             >
-              <span className="flex min-w-0 items-center gap-2.5">
-              <span data-agent-history-row-title
-                className={cn("min-w-0 flex-1 truncate leading-[1.35]", isMobileMode ? "text-[13.5px]" : "text-[13.5px]")}>
+              <span className="flex min-w-0 items-center gap-2">
+              <span data-agent-history-row-title className={cn(
+                "min-w-0 text-[13.5px] leading-[1.35]",
+                isMobileMode ? "whitespace-normal [overflow-wrap:anywhere]" : "truncate",
+              )}>
                 {title}
               </span>
 
@@ -514,7 +532,7 @@ export function AgentHistorySidebar({
             <div
               className={cn(
                 isMobileMode
-                  ? "w-9 shrink-0 transition-opacity duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:opacity-35 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-has-[[data-state=open]]:opacity-100"
+                  ? "w-11 shrink-0 transition-opacity duration-150 motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:opacity-35 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-has-[[data-state=open]]:opacity-100"
                   : "w-8 shrink-0",
                 // Touch keeps it visible; desktop reveals it with the time,
                 // on hover or keyboard focus (focusing the row shows it before
@@ -523,8 +541,8 @@ export function AgentHistorySidebar({
                   "opacity-0 transition-opacity motion-reduce:transition-none group-hover:opacity-100 group-focus-within:opacity-100 group-has-[[data-state=open]]:opacity-100",
               )}
             >
-              {pending ? (
-                <span role="status" aria-label={`Deleting ${title}`} className="grid h-8 w-8 place-items-center text-muted-foreground">
+              {!canEdit(conversation) ? null : pending ? (
+                <span role="status" aria-label={`Deleting ${title}`} className={cn("grid place-items-center text-muted-foreground", isMobileMode ? "h-11 w-11 pr-1.5 justify-items-end" : "h-8 w-8 pr-1 justify-items-end")}>
                   <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 </span>
               ) : <DropdownMenu
@@ -540,8 +558,8 @@ export function AgentHistorySidebar({
                     size="icon-xs"
                     showRipple={false}
                     className={cn(
-                      "group/row-actions rounded-[8px] bg-transparent p-0 text-foreground/65 shadow-none hover:opacity-100 focus-visible:border-transparent focus-visible:opacity-100 focus-visible:ring-0 data-[state=open]:bg-transparent",
-                      isMobileMode ? "flex h-11 w-11 items-center justify-end pr-1" : "grid h-8 w-8 place-items-center",
+                      "group/row-actions relative rounded-[8px] bg-transparent p-0 text-foreground/65 shadow-none hover:opacity-100 focus-visible:border-transparent focus-visible:opacity-100 focus-visible:ring-0 data-[state=open]:bg-transparent",
+                      isMobileMode ? "flex h-11 w-11 items-center justify-end pr-1.5" : "flex h-9 w-8 items-center justify-end pr-1 after:absolute after:-inset-1 after:content-['']",
                     )}
                     disabled={disabled || pending}
                     onClick={(event) => event.stopPropagation()}
@@ -681,92 +699,49 @@ export function AgentHistorySidebar({
         {isMobileMode ? (
           <>
             {showPinnedOneStream ? (
-              <div data-agent-history-controls className="relative z-10 flex shrink-0 items-center gap-1.5 border-b border-[color:var(--profile-pane-hair)] bg-[color:var(--background)] px-[var(--page-inline-gutter-standard)] pb-3 pt-1">
-                <button
-                  type="button"
-                  data-testid="agent-history-pinned-one"
+              <div data-agent-history-controls className="relative z-10 shrink-0 border-b border-[color:var(--profile-pane-hair)] bg-transparent px-[var(--page-inline-gutter-standard)] pb-3 pt-1">
+                <div
+                  data-agent-history-pinned-row
                   data-state={oneStreamActive ? "active" : undefined}
                   className={cn(
-                    "group/one relative isolate flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 overflow-hidden rounded-[14px] border px-3.5 py-2 text-left outline-none transition-[background-color,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60",
+                    "group/one relative flex min-h-11 w-full min-w-0 items-center rounded-[14px] border transition-[background-color,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
                     oneStreamActive
                       ? "border-black/[0.08] bg-white shadow-[0_2px_8px_-2px_rgba(0,0,0,0.07),0_0_0_0.5px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-white/[0.12] dark:bg-white/[0.10] dark:shadow-[0_2px_10px_-2px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.16)]"
                       : "border-black/[0.05] bg-black/[0.025] hover:border-black/[0.09] hover:bg-black/[0.045] dark:border-white/[0.07] dark:bg-white/[0.04] dark:hover:border-white/[0.12] dark:hover:bg-white/[0.07]",
                   )}
-                  onClick={() => onSelectOneStream?.()}
-                  disabled={disabled}
-                  aria-current={oneStreamActive ? "page" : undefined}
-                  aria-label={pendingOneActionCount > 0 ? `One (${pendingOneActionCount} waiting)` : "One"}
                 >
-                  <HusshOneLockup variant="drawer" active={oneStreamActive} className="relative z-10" />
-                  <span className="relative z-10 flex shrink-0 items-center gap-2">
-                    <span className="text-[12px] font-normal leading-4 text-[color:var(--one-chat-meta)]">
-                      Main chat
-                    </span>
-                    {pendingOneActionCount > 0 ? (
-                      <span
-                        data-testid="agent-history-pinned-one-badge"
-                        className="shrink-0 rounded-full bg-[color:var(--app-accent)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white"
-                      >
-                        {pendingOneActionCount}
-                      </span>
-                    ) : oneStreamActive ? (
-                      <span
-                        aria-hidden="true"
-                        className="size-1.5 rounded-full bg-[color:var(--app-accent)]"
-                      />
-                    ) : null}
-                  </span>
-                  <MaterialRipple variant="none" effect="glass" disableHover />
-                </button>
-                {pinnedOneConversation ? (
-                  <DropdownMenu
-                    open={openMenuId === "main-chat"}
-                    onOpenChange={(nextOpen) =>
-                      setOpenMenuId(nextOpen ? "main-chat" : (current) => (current === "main-chat" ? null : current))
-                    }
+                  <button
+                    type="button"
+                    data-testid="agent-history-pinned-one"
+                    data-state={oneStreamActive ? "active" : undefined}
+                    className="relative isolate flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 overflow-hidden rounded-[13px] py-2 pl-3.5 pr-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60"
+                    onClick={() => onSelectOneStream?.()}
+                    disabled={disabled || pinConflict}
+                    aria-current={oneStreamActive ? "page" : undefined}
+                    aria-label={pendingOneActionCount > 0 ? `One (${pendingOneActionCount} waiting)` : "One"}
                   >
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="bare"
-                        size="icon-xs"
-                        showRipple={false}
-                        disabled={disabled || actionPendingId === pinnedOneConversation.id}
-                        aria-label="Open actions for Main chat"
-                        className="group/row-actions flex h-11 w-11 shrink-0 items-center justify-center rounded-[8px] bg-transparent p-0 text-foreground/65 shadow-none hover:opacity-100 focus-visible:border-transparent focus-visible:opacity-100 focus-visible:ring-0 data-[state=open]:bg-transparent"
-                        onClick={(event) => event.stopPropagation()}
-                      >
+                    <HusshOneLockup variant="drawer" active={oneStreamActive} className="relative z-10" />
+                    <span className="relative z-10 flex shrink-0 items-center gap-2">
+                      <span className="text-[12px] font-normal leading-4 text-[color:var(--one-chat-meta)]">
+                        Main chat
+                      </span>
+                      {pendingOneActionCount > 0 ? (
                         <span
-                          data-agent-history-row-action-pill
-                          className="grid size-8 place-items-center rounded-[8px] transition-colors duration-[120ms] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:bg-foreground/[0.08] [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:text-foreground group-focus-visible/row-actions:ring-2 group-focus-visible/row-actions:ring-[color:var(--app-accent)]/50 group-data-[state=open]/row-actions:bg-foreground/[0.10] group-data-[state=open]/row-actions:text-foreground"
+                          data-testid="agent-history-pinned-one-badge"
+                          className="shrink-0 rounded-full bg-[color:var(--app-accent)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white"
                         >
-                          <MoreHorizontal className="size-4" weight="bold" aria-hidden="true" />
+                          {pendingOneActionCount}
                         </span>
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      data-one-chat-surface
-                      data-app-pane-material="profile"
-                      side="bottom"
-                      align="end"
-                      sideOffset={6}
-                      collisionPadding={12}
-                      className="flex w-max min-w-[9.5rem] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-[17px] border border-[color:var(--app-glass-border)] bg-[color:var(--one-chat-menu,var(--popover))] p-1.5 text-foreground shadow-[0_12px_32px_-10px_rgba(0,0,0,0.22),0_2px_8px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.4)]"
-                    >
-                      <DropdownMenuItem
-                        variant="destructive"
-                        className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-[15px] leading-none data-[variant=destructive]:*:[svg]:!text-inherit focus:!bg-[color:var(--one-chat-row-active)] [&_svg]:!size-[18px] [&_svg]:shrink-0"
-                        onSelect={() => {
-                          setOpenMenuId(null);
-                          setDeleteTarget(pinnedOneConversation);
-                        }}
-                      >
-                        <Trash2 inheritColor aria-hidden="true" />
-                        <span>Clear chat</span>
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                ) : null}
+                      ) : oneStreamActive ? (
+                        <span
+                          aria-hidden="true"
+                          className="size-1.5 rounded-full bg-[color:var(--app-accent)]"
+                        />
+                      ) : null}
+                    </span>
+                    <MaterialRipple variant="none" effect="glass" disableHover />
+                  </button>
+                </div>
               </div>
             ) : null}
             {puppyFootnote}
@@ -797,7 +772,7 @@ export function AgentHistorySidebar({
                     : "border-black/[0.05] bg-black/[0.03] text-foreground/80 hover:bg-black/[0.06] hover:text-foreground dark:border-white/[0.08] dark:bg-white/[0.05]",
                 )}
                 onClick={() => onSelectOneStream?.()}
-                disabled={disabled}
+                disabled={disabled || pinConflict}
                 aria-current={oneStreamActive ? "page" : undefined}
                 aria-label="Open One"
                 title="One"
@@ -826,20 +801,24 @@ export function AgentHistorySidebar({
         ) : (
           <>
             {showPinnedOneStream ? (
-              <div className="shrink-0 px-3 pb-2 pt-[calc(var(--agent-chat-header-safe-top,0px)+0.75rem)]">
-                <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  data-testid="agent-history-pinned-one"
+              <div className="shrink-0 px-2.5 pb-2 pt-[calc(var(--agent-chat-header-safe-top,0px)+0.75rem)]">
+                <div
+                  data-agent-history-pinned-row
                   data-state={oneStreamActive ? "active" : undefined}
                   className={cn(
-                    "group/one relative isolate flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 overflow-hidden rounded-[14px] border px-3.5 py-2 text-left outline-none transition-[background-color,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60",
+                    "group/one relative flex min-h-9 w-full min-w-0 items-center rounded-[12px] border transition-[background-color,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none",
                     oneStreamActive
                       ? "border-black/[0.08] bg-white shadow-[0_2px_8px_-2px_rgba(0,0,0,0.07),0_0_0_0.5px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] dark:border-white/[0.12] dark:bg-white/[0.10] dark:shadow-[0_2px_10px_-2px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.16)]"
                       : "border-black/[0.05] bg-black/[0.025] hover:border-black/[0.09] hover:bg-black/[0.045] dark:border-white/[0.07] dark:bg-white/[0.04] dark:hover:border-white/[0.12] dark:hover:bg-white/[0.07]",
                   )}
+                >
+                <button
+                  type="button"
+                  data-testid="agent-history-pinned-one"
+                  data-state={oneStreamActive ? "active" : undefined}
+                  className="relative isolate flex min-h-9 min-w-0 flex-1 items-center justify-between gap-2.5 overflow-hidden rounded-[11px] py-2 pl-3 pr-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60"
                   onClick={() => onSelectOneStream?.()}
-                  disabled={disabled}
+                  disabled={disabled || pinConflict}
                   aria-current={oneStreamActive ? "page" : undefined}
                   aria-label={pendingOneActionCount > 0 ? `One (${pendingOneActionCount} waiting)` : "One"}
                 >
@@ -864,59 +843,10 @@ export function AgentHistorySidebar({
                   </span>
                   <MaterialRipple variant="none" effect="glass" disableHover />
                 </button>
-                {pinnedOneConversation ? (
-                  <DropdownMenu
-                    open={openMenuId === "main-chat-desktop"}
-                    onOpenChange={(nextOpen) =>
-                      setOpenMenuId(nextOpen ? "main-chat-desktop" : (current) => (current === "main-chat-desktop" ? null : current))
-                    }
-                  >
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        type="button"
-                        variant="bare"
-                        size="icon-xs"
-                        showRipple={false}
-                        disabled={disabled || actionPendingId === pinnedOneConversation.id}
-                        aria-label="Open actions for Main chat"
-                        className="group/row-actions grid h-8 w-8 shrink-0 place-items-center rounded-[8px] bg-transparent p-0 text-foreground/65 shadow-none hover:opacity-100 focus-visible:border-transparent focus-visible:opacity-100 focus-visible:ring-0 data-[state=open]:bg-transparent"
-                        onClick={(event) => event.stopPropagation()}
-                      >
-                        <span
-                          data-agent-history-row-action-pill
-                          className="grid size-7 place-items-center rounded-[8px] transition-colors duration-[120ms] motion-reduce:transition-none [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:bg-foreground/[0.08] [@media(hover:hover)_and_(pointer:fine)]:group-hover/row-actions:text-foreground group-focus-visible/row-actions:ring-2 group-focus-visible/row-actions:ring-[color:var(--app-accent)]/50 group-data-[state=open]/row-actions:bg-foreground/[0.10] group-data-[state=open]/row-actions:text-foreground"
-                        >
-                          <MoreHorizontal className="size-4" weight="bold" aria-hidden="true" />
-                        </span>
-                      </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                      data-one-chat-surface
-                      side="right"
-                      align="start"
-                      sideOffset={10}
-                      alignOffset={-6}
-                      collisionPadding={12}
-                      className="flex w-max min-w-[9.5rem] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-[17px] border border-[color:var(--app-glass-border)] bg-[color:var(--one-chat-menu,var(--popover))] p-1.5 text-foreground shadow-[0_12px_32px_-10px_rgba(0,0,0,0.22),0_2px_8px_rgba(0,0,0,0.06)] dark:shadow-[0_12px_32px_-8px_rgba(0,0,0,0.7),0_2px_8px_rgba(0,0,0,0.4)]"
-                    >
-                      <DropdownMenuItem
-                        variant="destructive"
-                        className="flex h-11 w-full cursor-pointer items-center gap-3 rounded-[11px] px-3 py-0 text-[15px] leading-none data-[variant=destructive]:*:[svg]:!text-inherit focus:!bg-[color:var(--one-chat-row-active)] [&_svg]:!size-[18px] [&_svg]:shrink-0"
-                        onSelect={() => {
-                          setOpenMenuId(null);
-                          setDeleteTarget(pinnedOneConversation);
-                        }}
-                      >
-                        <Trash2 inheritColor aria-hidden="true" />
-                        <span>Clear chat</span>
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                ) : null}
                 </div>
                 <div
                   data-agent-history-chats-label
-                  className="mt-2.5 border-t border-[color:var(--one-chat-divider)] px-1 pb-0 pt-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[color:var(--one-chat-meta)]"
+                  className="mt-2.5 border-t border-[color:var(--one-chat-divider)] px-1 pb-0 pt-2.5 text-[11px] font-semibold tracking-[0.02em] text-[color:var(--one-chat-meta)]"
                 >
                   Chats
                 </div>
@@ -1085,6 +1015,7 @@ export function AgentHistorySidebar({
                 className={footerButtonClassName}
                 contentClassName={isMobileMode ? "gap-[var(--app-side-pane-row-gap)] sm:gap-[var(--app-side-pane-row-gap)]" : undefined}
                 onClick={(event) => onOpenConnectors(event.currentTarget)}
+                data-chat-connectors-button
                 aria-label="Open Connectors"
                 title={railMode ? "Connectors" : undefined}
               >
@@ -1116,22 +1047,16 @@ export function AgentHistorySidebar({
       </aside>
 
       <AlertDialog
-        open={Boolean(deleteTarget)}
+        open={deleteAllowed}
         onOpenChange={(open) => {
           if (!open) setDeleteTarget(null);
         }}
       >
         <AlertDialogContent size="sm">
           <AlertDialogHeader>
-            <AlertDialogTitle>
-              {deleteTarget && (deleteTarget.id === pinnedOneConversationId || isPinnedOneStreamConversation(deleteTarget))
-                ? "Clear main chat?"
-                : "Delete chat?"}
-            </AlertDialogTitle>
+            <AlertDialogTitle>Delete chat?</AlertDialogTitle>
             <AlertDialogDescription>
-              {deleteTarget && (deleteTarget.id === pinnedOneConversationId || isPinnedOneStreamConversation(deleteTarget))
-                ? "This clears the messages in your main One conversation while keeping it ready for new messages."
-                : "This removes the selected Agent conversation and its messages."}
+              This removes the selected Agent conversation and its messages.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1146,9 +1071,7 @@ export function AgentHistorySidebar({
                 void confirmDelete();
               }}
             >
-              {deleteTarget && (deleteTarget.id === pinnedOneConversationId || isPinnedOneStreamConversation(deleteTarget))
-                ? "Clear chat"
-                : "Delete"}
+              Delete
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

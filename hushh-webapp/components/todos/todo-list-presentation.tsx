@@ -102,6 +102,22 @@ export function groupByDate(tasks: TodoItem[]): DateGroup[] {
   });
 }
 
+/** Undated and overdue items stay actionable Today; future items are Upcoming. */
+export function groupTasksForWorkspace(tasks: TodoItem[]): DateGroup[] {
+  const today = localDateKey(new Date());
+  const groups: [DateGroup, DateGroup, DateGroup] = [
+    { id: "today", label: "Today", overdue: false, tasks: [] },
+    { id: "upcoming", label: "Upcoming", overdue: false, tasks: [] },
+    { id: "done", label: "Done", overdue: false, tasks: [] },
+  ];
+  for (const task of [...tasks].sort(taskSort)) {
+    const date = normalizeTodoDate(task.date);
+    const group = task.status === "done" ? groups[2] : date && date > today ? groups[1] : groups[0];
+    group.tasks.push(task);
+  }
+  return groups.filter(group => group.tasks.length);
+}
+
 function hapticTick(): void {
   if (typeof navigator !== "undefined" && "vibrate" in navigator) {
     navigator.vibrate(8);
@@ -133,10 +149,17 @@ function CircularCheckbox({
         "h-11 w-11 disabled:cursor-wait",
         checked
           ? "!bg-[color:var(--app-accent)] !text-[color:var(--app-accent-fg)]"
-          : "!text-[color:var(--app-accent)]",
+          : "!text-muted-foreground",
       )}
     >
-      <Check className="size-4" aria-hidden="true" />
+      {checked ? (
+        <Check className="size-4" aria-hidden="true" />
+      ) : (
+        <span
+          aria-hidden="true"
+          className="size-[18px] rounded-full border-[1.75px] border-foreground/30 transition-colors group-hover:border-foreground/55 dark:border-white/35"
+        />
+      )}
     </ShellActionSurface>
   );
 }
@@ -506,11 +529,13 @@ export function TodoRows({
   savingTaskIds,
   dueReceipts = [],
   readOnly = false,
+  workspaceGroups = false,
   onToggle,
   onDelete,
   onOpen,
 }: {
   tasks: TodoItem[];
+  workspaceGroups?: boolean;
   savingTaskIds: ReadonlySet<string>;
   dueReceipts?: DueReceiptItem[];
   readOnly?: boolean;
@@ -518,7 +543,7 @@ export function TodoRows({
   onDelete: (task: TodoItem, trigger?: HTMLButtonElement) => void;
   onOpen?: (task: TodoItem) => void;
 }) {
-  const groups = groupByDate(tasks);
+  const groups = workspaceGroups ? groupTasksForWorkspace(tasks) : groupByDate(tasks);
   const anytimeGroup = groups.find((g) => g.id === "anytime");
   const datedGroups = groups.filter((g) => g.id !== "anytime");
 

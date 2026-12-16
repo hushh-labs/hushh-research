@@ -3,7 +3,7 @@ version: 2
 # Automated bulk version-bump PRs are intentionally disabled (open-pull-requests-limit: 0)
 # because unsigned bot PRs stall on repository DCO and UI/contract governance gates.
 # Instead, coding agents route live advisories through `.agents/skills/dependency-security-hygiene`
-# during `./bin/hushh agents pre-pr`, opening deduplicated non-breaking companion PRs
+# on push and during `./bin/hushh agents pre-pr`, opening compatible companion PRs
 # and tracking breaking major upgrades on Project 79 (Hussh Action Items).
 updates:
   - package-ecosystem: "npm"

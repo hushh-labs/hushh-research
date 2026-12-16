@@ -39,6 +39,7 @@ from hushh_mcp.one_adk.adk_session_repository import (
     PostgresAdkSessionRepository,
     SessionRecordResult,
 )
+from hushh_mcp.one_adk.conversation_identity import MAIN_CHAT, main_chat_role
 from hushh_mcp.one_adk.drive_result_privacy import redact_drive_session_json
 from hushh_mcp.one_adk.encrypted_checkpoint_store import (
     EncryptedSessionCheckpointStore as EncryptedSessionCheckpointStore,
@@ -146,6 +147,70 @@ def _prepare_deferred_model_serializers(value: Any) -> None:
             pending.extend(item)
 
 
+_TITLE = "hussh:thread_title"
+_RENAME = "hussh:rename_receipt"
+
+
+class ConversationTitleConflict(RuntimeError):
+    """The current title or secondary chat identity could not be verified."""
+
+
+def title_revision(session: Session) -> str | None:
+    receipt = session.state.get(_RENAME)
+    if (
+        not isinstance(receipt, dict)
+        or main_chat_role(session) is not False
+        or not isinstance(receipt.get("title"), str)
+        or receipt.get("title") != session.state.get(_TITLE)
+        or "previous" not in receipt
+        or (receipt["previous"] is not None and not isinstance(receipt["previous"], str))
+    ):
+        return None
+    revision = receipt.get("revision")
+    if not isinstance(revision, str):
+        return None
+    try:
+        return str(uuid.UUID(revision))
+    except ValueError:
+        return None
+
+
+def prior_title_state(session: Session) -> dict:
+    """Resolve previous title from the verified write, never an earlier read."""
+    if title_revision(session) is None:
+        raise ConversationTitleConflict()
+    state = dict(session.state)
+    previous = state.pop(_RENAME)["previous"]
+    if previous is None:
+        state.pop(_TITLE, None)
+    else:
+        state[_TITLE] = previous
+    return state
+
+
+def _change_title(session: Session, title: str | None, undo_revision: str | None) -> None:
+    """Store a single reversible manual change. Restoring absence preserves automatic titles."""
+    if main_chat_role(session) is not False:
+        raise ConversationTitleConflict()
+    if undo_revision is not None:
+        if title is not None or title_revision(session) != undo_revision:
+            raise ConversationTitleConflict()
+        session.state = prior_title_state(session)
+    else:
+        clean = (title or "").strip()
+        if not clean or len(clean) > 160 or not clean.isprintable():
+            raise ConversationTitleConflict()
+        previous = session.state.get(_TITLE)
+        if previous != clean:
+            session.state[_RENAME] = {
+                "revision": str(uuid.uuid4()),
+                "previous": previous,
+                "title": clean,
+            }
+            session.state[_TITLE] = clean
+    session.last_update_time = time.time()
+
+
 class EncryptedAdkSessionUnavailableError(RuntimeError):
     """Stable value-free failure for the public AG-UI boundary."""
 
@@ -167,6 +232,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         if repository is None and pod_mode():
             raise RuntimeError("Private sessions require the injected owner repository.")
         self._cipher = cipher or ChatCipher()
+        self._main_chat_request: tuple[str, str] | None = None
         # An explicit runtime may supply its repository. Shared defaults retain the
         # existing SQL adapter and value-free database error boundary.
         self._shared_reply_replace: Callable[..., Awaitable[SessionRecordResult]] | None = None
@@ -571,6 +637,103 @@ class EncryptedAdkSessionService(BaseSessionService):
         self._set_revision(session, int(result.data[0]["revision"]))
         return True
 
+    def request_main_chat(self, *, user_id: str, session_id: str) -> None:
+        """Bind a creation hint to this request's owner and exact thread only."""
+        self._main_chat_request = (user_id, session_id)
+
+    def _resolve_chat_roles(
+        self,
+        result: SessionRecordResult,
+        sessions: list[Session],
+        app: str,
+        owner: str,
+        *,
+        include_main: bool = False,
+    ) -> None:
+        """Infer missing roles only from a unique Main in this exact pod snapshot."""
+        from hushh_mcp.one_adk.pod_adk_session_repository import (
+            PodAdkSessionRepository,
+            SessionRows,
+        )
+        from hushh_mcp.services.chat_history_rollout import CHAT_HISTORY_WRITES_ENABLED
+
+        if (
+            app != "hussh_one"
+            or not isinstance(self._repository, PodAdkSessionRepository)
+            or not isinstance(result, SessionRows)
+            or not result.chat_snapshot
+        ):
+            return
+        legacy = [item for item in sessions if MAIN_CHAT not in item.state]
+        if not include_main and not legacy:
+            return
+
+        # Cache only negative evidence, bound to owner key, app, ID and revision.
+        # Always open Main with the current key. Never store the inferred role in
+        # session.state: a conflicting import must invalidate it on the next read.
+        projection = self._repository._projection
+        aad = f"chat-role-cache:v1:{projection.hushh_id}:{owner}:{app}"
+        previous = {}
+        if projection.chat_role_cache:
+            try:
+                previous = json.loads(
+                    self._cipher.open(projection.chat_role_cache, "proof", owner_id=owner, aad=aad)
+                )
+            except ChatKeyMismatchError:
+                pass
+
+        decoded = {item.id: item for item in sessions}
+        negatives = {}
+        mains = []
+        complete = True
+        # Only the history list may build a cold index across the entire snapshot.
+        # Single reads and paginated searches spend at most one extra search page.
+        remaining = 5
+        for (namespace, key), row in result.chat_snapshot.items():
+            if namespace != app or row.get("deleted"):
+                continue
+            if previous.get(key) == row["revision"] and key not in decoded:
+                negatives[key] = row["revision"]
+                continue
+            if not include_main and key not in decoded:
+                if remaining == 0:
+                    return
+                remaining -= 1
+            try:
+                candidate = decoded.get(key) or self._decode_timed(
+                    row, app_name=app, user_id=owner, session_id=key
+                )
+            except ChatKeyMismatchError:
+                complete = False
+                continue
+            if main_chat_role(candidate) is True:
+                mains.append(candidate)
+                if include_main and key not in decoded:
+                    self._set_revision(candidate, row["revision"])
+                    sessions.append(candidate)
+            elif MAIN_CHAT in candidate.state and main_chat_role(candidate) is None:
+                complete = False
+            else:
+                negatives[key] = row["revision"]
+
+        if negatives != previous and CHAT_HISTORY_WRITES_ENABLED:
+            sealed = self._cipher.seal(json.dumps(negatives), owner_id=owner, aad=aad)
+            projection.chat_role_cache = {
+                "proof_ciphertext": sealed.ciphertext,
+                "proof_iv": sealed.iv,
+                "proof_tag": sealed.tag,
+            }
+        if complete and len(mains) == 1 and mains[0].id.strip():
+            for target in legacy:
+                if target.id != mains[0].id and target.id in negatives:
+                    object.__setattr__(
+                        target, "_verified_chat_main", (app, owner, target.id, mains[0].id)
+                    )
+
+    def _main_row(self, row: dict, app: str, owner: str) -> bool:
+        session = self._decode_timed(row, app_name=app, user_id=owner, session_id=row["session_id"])
+        return main_chat_role(session) is True
+
     async def create_session(
         self,
         *,
@@ -587,12 +750,30 @@ class EncryptedAdkSessionService(BaseSessionService):
             events=[],
             last_update_time=time.time(),
         )
+        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
+
+        repository = self._repository
+        pod_chat = (
+            repository
+            if app_name == "hussh_one" and isinstance(repository, PodAdkSessionRepository)
+            else None
+        )
+        if pod_chat is not None:
+            if self._main_chat_request == (user_id, session.id):
+                session.state.update({MAIN_CHAT: True, "hussh:thread_title": "One"})
+            else:
+                session.state.setdefault(MAIN_CHAT, False)
         persistence_started_at = time.perf_counter()
         try:
             encoded = self._encode(session)
-            result = await self._repository.create(
-                **{"app": app_name, "user": user_id, "session": session.id, **encoded}
-            )
+            params = {"app": app_name, "user": user_id, "session": session.id, **encoded}
+            result: SessionRecordResult
+            if pod_chat is not None and main_chat_role(session) is True:
+                result = await pod_chat.create(
+                    **params, main_exists=lambda row: self._main_row(row, app_name, user_id)
+                )
+            else:
+                result = await self._repository.create(**params)
         finally:
             self._record_phase("persistence", persistence_started_at)
         if not result.data:
@@ -654,6 +835,7 @@ class EncryptedAdkSessionService(BaseSessionService):
             session, "_hushh_partial_history", len(session.events) < full_event_count
         )
         self._set_revision(session, int(row["revision"]))
+        self._resolve_chat_roles(result, [session], app_name, user_id)
         return session
 
     async def scan_sessions_page(
@@ -687,6 +869,7 @@ class EncryptedAdkSessionService(BaseSessionService):
             self._set_revision(session, int(row["revision"]))
             sessions.append(session)
         after = str(records[limit - 1]["session_id"]) if len(records) > limit else None
+        self._resolve_chat_roles(result, sessions, app_name, user_id)
         return sessions, after, unreadable
 
     async def list_sessions(
@@ -697,7 +880,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         read_started_at = time.perf_counter()
         try:
             result = await self._repository.list(
-                **{"app": app_name, "user": user_id, "chat_marker": CHAT_CIPHERTEXT_LIKE}
+                app=app_name, user=user_id, chat_marker=CHAT_CIPHERTEXT_LIKE
             )
         finally:
             self._record_phase("read", read_started_at)
@@ -723,6 +906,7 @@ class EncryptedAdkSessionService(BaseSessionService):
             raise ChatKeyMismatchError("Chat history did not open with this vault.")
         if unreadable:
             logger.warning("one_adk_session.unreadable_records count=%s", unreadable)
+        self._resolve_chat_roles(result, sessions, app_name, user_id, include_main=True)
         return ListSessionsResponse(sessions=sessions)
 
     async def delete_session(self, *, app_name: str, user_id: str, session_id: str) -> None:
@@ -761,6 +945,16 @@ class EncryptedAdkSessionService(BaseSessionService):
         title: str,
         generated: bool = False,
     ) -> Session | None:
+        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
+
+        if (
+            not generated
+            and app_name == "hussh_one"
+            and isinstance(self._repository, PodAdkSessionRepository)
+        ):
+            return await self.update_conversation_metadata(
+                app_name=app_name, user_id=user_id, session_id=session_id, title=title
+            )
         session = await self.get_session(app_name=app_name, user_id=user_id, session_id=session_id)
         if session is None:
             return None
@@ -807,13 +1001,19 @@ class EncryptedAdkSessionService(BaseSessionService):
         title: str | None = None,
         category: str | None = None,
         update_category: bool = False,
+        undo_title_revision: str | None = None,
     ) -> Session | None:
         """Atomically update encrypted conversation title and/or category inside session.state."""
         from hushh_mcp.one_adk.history_descriptors import (
             STATE_THREAD_CATEGORY,
             normalize_thread_category,
         )
+        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionRepository
 
+        pod = app_name == "hussh_one" and isinstance(self._repository, PodAdkSessionRepository)
+        if undo_title_revision is not None and (not pod or update_category):
+            raise ConversationTitleConflict()
+        change = title is not None or undo_title_revision is not None
         for _attempt in range(3):
             session = await self.get_session(
                 app_name=app_name, user_id=user_id, session_id=session_id
@@ -821,7 +1021,9 @@ class EncryptedAdkSessionService(BaseSessionService):
             if session is None:
                 return None
             revision = self._revision(session)
-            if title is not None:
+            if pod and change:
+                _change_title(session, title, undo_title_revision)
+            elif title is not None:
                 session.state["hussh:thread_title"] = title.strip()[:160]
                 session.last_update_time = time.time()
             if update_category:
@@ -839,13 +1041,27 @@ class EncryptedAdkSessionService(BaseSessionService):
                         "user": user_id,
                         "session": session_id,
                         "revision": revision,
-                        "generated": title is None,
+                        "generated": not change,
                         "chat_marker": CHAT_CIPHERTEXT_LIKE,
                         **encoded,
                     }
                 )
             finally:
                 self._record_phase("persistence", persistence_started_at)
+            if pod and change:
+                if not result.data:
+                    raise ConversationTitleConflict()
+                verified = await self.get_session(
+                    app_name=app_name, user_id=user_id, session_id=session_id
+                )
+                if (
+                    verified is None
+                    or main_chat_role(verified) is not False
+                    or verified.state.get(_TITLE) != session.state.get(_TITLE)
+                    or verified.state.get(_RENAME) != session.state.get(_RENAME)
+                ):
+                    raise ConversationTitleConflict()
+                return verified
             if result.data:
                 self._set_revision(session, int(result.data[0]["revision"]))
                 return session
@@ -856,6 +1072,11 @@ class EncryptedAdkSessionService(BaseSessionService):
             self._revision(session)
         if event.partial:
             return event
+        # Only creation sets a role. Manual titles and their receipts belong
+        # to the encrypted metadata writer, including on event CAS retries.
+        if session.app_name == "hussh_one":
+            for protected in (MAIN_CHAT, _TITLE, _RENAME):
+                event.actions.state_delta.pop(protected, None)
         if getattr(session, "_hushh_partial_history", False):
             latest = await self.get_session(
                 app_name=session.app_name,
@@ -975,8 +1196,15 @@ class EncryptedAdkSessionService(BaseSessionService):
         return False
 
     async def append_event_once(
-        self, *, app_name: str, user_id: str, session_id: str, event: Event
-    ) -> Event:
+        self,
+        *,
+        app_name: str,
+        user_id: str,
+        session_id: str,
+        event: Event,
+        skip_missing: bool = False,
+        expected_chat_task_id: str | None = None,
+    ) -> Event | None:
         """CAS-append a deterministic presentation event once across concurrent requests."""
         if not event.id or event.content is not None:
             raise ValueError("Presentation receipt requires an id and no model content.")
@@ -985,7 +1213,14 @@ class EncryptedAdkSessionService(BaseSessionService):
                 app_name=app_name, user_id=user_id, session_id=session_id
             )
             if session is None:
+                if skip_missing:
+                    return None
                 raise RuntimeError("Encrypted ADK session disappeared.")
+            if (
+                expected_chat_task_id is not None
+                and session.state.get("hussh:chat_task_id") != expected_chat_task_id
+            ):
+                raise RuntimeError("Chat task session mismatch.")
             existing = next((item for item in session.events if item.id == event.id), None)
             if existing is not None:
                 return existing

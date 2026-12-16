@@ -99,7 +99,7 @@ describe("a hub 409 on chat grants says which 409 it is", () => {
   it("tells a starting agent's owner to wait, not to reconnect", async () => {
     const { error, copy } = await shown(json409({ code: "AGENT_NOT_READY", status: "provisioning" }));
     expect(error.code).toBe("POD_CHAT_AUTHORITY_UNAVAILABLE:409:AGENT_NOT_READY");
-    expect(copy).toBe("Agent One isn't ready to chat yet. Try again in a moment. If this keeps happening, open Hosting in Settings.");
+    expect(copy).toBe("Agent One isn't ready to chat yet. Try again in a moment. If this keeps happening, open Hosting in Profile.");
     expect(copy).not.toMatch(/moved|reconnect/i);
   });
 

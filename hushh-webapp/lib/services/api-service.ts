@@ -4231,6 +4231,7 @@ export class ApiService {
   }
 
   static async renameAgentChatConversation(data: {
+    undoTitleRevision?: string;
     conversationId: string;
     title?: string;
     category?: string | null;
@@ -4239,6 +4240,10 @@ export class ApiService {
     vaultKey: string;
   }): Promise<Response> {
     const body: Record<string, unknown> = {};
+    if (data.undoTitleRevision !== undefined) {
+      if ("title" in data || "category" in data || !data.undoTitleRevision) throw new Error("CHAT_UNDO_INVALID");
+      body.undo_title_revision = data.undoTitleRevision;
+    }
     if (data.title !== undefined) body.title = data.title;
     if ("category" in data) body.category = data.category ?? null;
     return ApiService.agentChatRequest(
@@ -4257,12 +4262,14 @@ export class ApiService {
   static async deleteAgentChatConversation(data: {
     conversationId: string;
     vaultOwnerToken: string;
+    vaultKey: string;
   }): Promise<Response> {
     return ApiService.agentChatRequest(
       `/api/one/agent-chat/conversations/${encodeURIComponent(data.conversationId)}`,
       {
         method: "DELETE",
         headers: {
+          ...(await oneChatKeyHeaders(data.vaultKey)),
           Authorization: `Bearer ${data.vaultOwnerToken}`,
         },
       },

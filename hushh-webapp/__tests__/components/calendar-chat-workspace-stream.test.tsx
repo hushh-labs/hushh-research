@@ -11,6 +11,7 @@ import { CalendarInvitationChat } from "@/components/calendar/calendar-invitatio
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
+import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { ApiService } from "@/lib/services/api-service";
 import { GoogleCalendarService, GoogleCalendarError } from "@/lib/services/google-calendar-service";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
@@ -82,6 +83,204 @@ it.each(["Create new chat", "Start new chat"])("allows %s to reset a locked-vaul
     Object.assign(fixture.vault, { vaultKey: "12".repeat(32), vaultOwnerToken: "test-owner-token" });
   }
 }, 15_000);
+
+it.each(["done", "error"])("ends Stop only on native settlement and waits for %s", async terminal => {
+  vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+  let turns = 0;
+  let channel!: ReadableStreamDefaultController<Uint8Array>;
+  const encoder = new TextEncoder();
+  const push = (event: string, payload: unknown) => act(() => {
+    channel.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
+  });
+  vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+    if (path === "agent-chat/capabilities") return Response.json({
+      nativeAdkChatVersion: 1, nativeLocationChatReview: true, nativeLocationChatConversation: true,
+    });
+    if (path !== "agent-chat") return Response.json({});
+    const { threadId } = JSON.parse(String(init?.body));
+    turns++;
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        channel = controller;
+        controller.enqueue(encoder.encode(`event: start\ndata: ${JSON.stringify({ sessionId: threadId })}\n\n`));
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+  });
+  try {
+    workspace();
+    const composer = await screen.findByRole("textbox", { name: "Message One" });
+    fireEvent.change(composer, { target: { value: "Read my schedule" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(channel).toBeDefined());
+    const stop = () => screen.queryByRole("button", { name: "Stop One" });
+    push("message", { id: "first", author: "one", content: { parts: [{ text: "Checking. " }] } });
+    await screen.findByText("Checking.", { exact: false });
+    expect(stop()).toBeVisible();
+    const activity = { label: "calendar_free_slots", callId: "read", tool: "calendar_free_slots" };
+    push("activity", { ...activity, phase: "start" });
+    await act(async () => {});
+    expect(stop()).toBeVisible();
+    push("activity", { ...activity, phase: "result" });
+    push("message", { id: "answer", author: "one", content: { parts: [{ text: "No events today." }] } });
+    push("settling", { messageId: "first" });
+    await screen.findByText("No events today.", { exact: false });
+    expect(stop()).toBeVisible();
+    push("settling", { messageId: "answer" });
+    await waitFor(() => expect(stop()).toBeNull());
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    if (terminal === "done") {
+      fireEvent.change(composer, { target: { value: "And tomorrow?" } });
+      expect(screen.queryByRole("button", { name: "Send immediately" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      await waitFor(() => expect(composer).toHaveValue(""));
+      expect(turns).toBe(1);
+    }
+    push(terminal, terminal === "error" ? { code: "AGENT_ERROR" } : {});
+    act(() => channel.close());
+    if (terminal === "error") await screen.findByRole("button", { name: "Try again" });
+    else {
+      await waitFor(() => expect(turns).toBe(2));
+      await screen.findByRole("button", { name: "Stop One" });
+      push("message", { id: "next", author: "one", content: { parts: [{ text: "Tomorrow is clear." }] } });
+      push("done", {});
+      act(() => channel.close());
+      await screen.findByText("Tomorrow is clear.");
+      await waitFor(() => expect(stop()).toBeNull());
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 15000);
+
+it.each(["first answer", "retry", "new chat", "new owner", "manual rename", "rename receipt", "stale receipt", "cross-chat rename", "token renewal"] as const)(
+  "saves a reviewed draft title only on its first successful answer (%s)",
+  async scenario => {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    const threads: string[] = [];
+    const title = "Trip budget";
+    const revision = "290706c1-eaec-48d5-909a-ec99a211851a";
+    const sameChatReceipt = scenario === "rename receipt" || scenario === "stale receipt";
+    const hasReceipt = sameChatReceipt || scenario === "cross-chat rename";
+    const receiptId = () => scenario === "cross-chat rename" ? "other-chat" : threads[1];
+    const success = vi.spyOn(morphyToast, "success");
+    const error = vi.spyOn(morphyToast, "error");
+    const undo = () => success.mock.calls.find(([, options]) => options?.action?.label === "Undo")?.[1]?.action;
+    const frame = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+    const answer = (text: string) => frame("message", { author: "one", content: { parts: [{ text }] } });
+    vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+      if (path === "agent-chat/capabilities") return Response.json({
+        nativeAdkChatVersion: 1, nativeLocationChatReview: true, nativeLocationChatConversation: true,
+      });
+      if (path !== "agent-chat") return Response.json({});
+      const { threadId } = JSON.parse(String(init?.body));
+      threads.push(threadId);
+      const start = frame("start", { sessionId: threadId });
+      const done = frame("done", {});
+      let body = answer("Finished turn " + threads.length) + done;
+      if (threads.length === 1) {
+        body = answer("Ready to review") + frame("client_directive", {
+          id: "draft", kind: "action", payload: { actionId: "chat.start_new", type: "chat.new", title },
+        }) + done;
+      } else if (threads.length === 2 && scenario !== "first answer") {
+        body = frame("error", { code: "MODEL_FAILED" });
+      } else if (threads.length === 3 && hasReceipt) {
+        body = answer("Finished turn 3") + frame("client_directive", {
+          id: "renamed", kind: "action", payload: {
+            actionId: "chat.rename_conversation", type: "chat.renamed", conversationId: receiptId(), title: "My title",
+            titleRevision: revision, undoable: true,
+          },
+        }) + done;
+      }
+      return new Response(start + body, { headers: { "Content-Type": "text/event-stream" } });
+    });
+    vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({
+      conversations: threads[1] && (scenario === "manual rename" || hasReceipt)
+        ? [{ id: receiptId(), title: hasReceipt ? "My title" : "Untitled trip", is_main_chat: false,
+             title_revision: scenario === "stale receipt" ? null : revision, status: "active" }]
+        : [],
+    }));
+    const rename = vi.spyOn(ApiService, "renameAgentChatConversation").mockImplementation(
+      async input => Response.json({ id: input.conversationId, title: input.title ?? "Original title",
+        is_main_chat: false, title_revision: null, undoable: false }),
+    );
+    const send = async (text: string) => {
+      fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    };
+    try {
+      const view = workspace();
+      await send("Start a new chat called Trip budget");
+      fireEvent.click(await screen.findByTestId("specialist-directive-confirm"));
+      await waitFor(() => expect(screen.queryByTestId("specialist-directive-confirm")).toBeNull());
+      expect(rename).not.toHaveBeenCalled();
+      await send("Plan a trip");
+      if (scenario !== "first answer") {
+        const retry = await screen.findByRole("button", { name: "Try again" });
+        expect(rename).not.toHaveBeenCalled();
+        if (scenario === "token renewal") {
+          advanceVaultSessionEpoch();
+          view.rerender(<AgentDockProvider><AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary><AgentChatWorkspace /></AgentDockProvider>);
+        }
+        if (scenario === "manual rename") {
+          fireEvent.click(screen.getByRole("button", { name: "Open chat history" }));
+          fireEvent.keyDown(await screen.findByRole("button", { name: "Open actions for Untitled trip" }), { key: "Enter" });
+          fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+          fireEvent.change(await screen.findByRole("textbox", { name: "Rename chat" }), { target: { value: "My title" } });
+          fireEvent.click(screen.getByRole("button", { name: "Save chat name" }));
+          await waitFor(() => expect(rename).toHaveBeenCalledOnce());
+          fireEvent.click(screen.getByRole("button", { name: "Close chat history" }));
+        }
+        if (scenario !== "new chat" && scenario !== "new owner") fireEvent.click(retry);
+        else {
+          if (scenario === "new chat") {
+            fireEvent.click(screen.getByRole("button", { name: "Open chat history" }));
+            fireEvent.click(await screen.findByRole("button", { name: "Create new chat" }));
+          } else {
+            fixture.auth.user.uid = "replacement";
+            publishValidatedAuthSessionPrincipal({ firebaseUid: "replacement", ownerId: "replacement", accountGeneration: 0 });
+            view.rerender(<AgentDockProvider><AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary><AgentChatWorkspace /></AgentDockProvider>);
+          }
+          await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+          await send("A different conversation");
+        }
+      }
+      const completed = scenario === "first answer" ? 2 : 3;
+      await screen.findByText("Finished turn " + completed);
+      expect(threads[1]).not.toBe(threads[0]);
+      if (scenario === "new chat" || scenario === "new owner") {
+        expect(threads[2]).not.toBe(threads[1]);
+        expect(rename).not.toHaveBeenCalled();
+      } else {
+        if (scenario !== "first answer") expect(threads[2]).toBe(threads[1]);
+        if (!sameChatReceipt) {
+          await waitFor(() => expect(rename).toHaveBeenCalledOnce());
+          expect(rename.mock.calls[0][0]).toMatchObject({
+            title: scenario === "manual rename" ? "My title" : title, conversationId: threads[1],
+          });
+        }
+        await send("Continue planning");
+        await screen.findByText("Finished turn " + (completed + 1));
+        const titleWrites = sameChatReceipt ? 0 : 1;
+        expect(rename).toHaveBeenCalledTimes(titleWrites);
+        if (scenario === "stale receipt") {
+          await waitFor(() => expect(error).toHaveBeenCalledWith("Could not verify the new title in Chat History."));
+          expect(undo()).toBeUndefined();
+        } else if (hasReceipt) {
+          await waitFor(() => expect(undo()).toBeDefined());
+          const action = undo()!;
+          await act(async () => { await action.onClick(); await action.onClick(); });
+          expect(rename).toHaveBeenCalledTimes(titleWrites + 1);
+          expect(rename.mock.calls[titleWrites][0]).toMatchObject({
+            conversationId: receiptId(), undoTitleRevision: revision,
+          });
+        }
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+  15_000,
+);
 
 describe("full Calendar workspace with real AG-UI stream handling", { timeout: 30000 }, () => {
   it.each(["completed", "failed", "stale", "meeting"] as const)("commits an ordinary chosen name only from an eligible %s stream", async outcome => {
@@ -1152,7 +1351,7 @@ it.each(["untouched", "edited-and-cleared", "edited-inflight", "owner-replaced",
   rememberInAppChat("owner", "same-conversation");
   clearAgentChatHistoryCache("owner");
   vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({ conversations: [{ id: "same-conversation", title: "Existing chat", status: "active", message_count: 1 }] }));
-  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () => Response.json({ messages: [{ id: "history-user", conversation_id: "same-conversation", role: "user", status: "complete", content: "Earlier conversation" }] }));
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () => Response.json({ conversation_id: "same-conversation", messages: [{ id: "history-user", conversation_id: "same-conversation", role: "user", status: "complete", content: "Earlier conversation" }] }));
   const read = vi.spyOn(CalendarInsightsService, "read").mockResolvedValue({ title: "Review", sources: [{ title: "Notes", url: "https://docs.google.com/document/d/f", text: "Private recovery source" }] });
   const refusal = new Response(`data: ${JSON.stringify({ type: "RUN_ERROR", code: "CHAT_KEY_REQUIRED", message: "Unlock" })}\n\n`, { headers: { "Content-Type": "text/event-stream" } });
   let releaseRefusal!: (response: Response) => void;
@@ -1243,7 +1442,7 @@ it("does not retry a restored Calendar day search in the device time zone", asyn
   vi.mocked(ApiService.listAgentChatConversations).mockResolvedValue(Response.json({ conversations: [
     { id: "same-conversation", title: "Calendar chat", status: "active", message_count: 2 },
   ] }));
-  vi.mocked(ApiService.getAgentChatHistory).mockResolvedValue(Response.json({ messages: [
+  vi.mocked(ApiService.getAgentChatHistory).mockResolvedValue(Response.json({ conversation_id: "same-conversation", messages: [
     { id: "calendar-day-user", conversation_id: "same-conversation", role: "user", status: "complete", content: request },
     { id: "calendar-day-answer", conversation_id: "same-conversation", role: "assistant", status: "complete", content: "I found an opening." },
   ] }));

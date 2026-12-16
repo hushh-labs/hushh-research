@@ -1067,17 +1067,20 @@ async def _execute_backend_direct_mutation(
             circle_id=circle_id,
             invitee_user_ids=[str(c.get("userId") or "") for c in resolution.resolved],
         )
-        added_names = [
-            str(c.get("displayName") or "")
-            for c in resolution.resolved
-            if str(c.get("userId") or "") in set(added.get("addedUserIds") or [])
-        ]
+        added_ids = {str(item) for item in added.get("addedUserIds") or []}
+        added_names: list[str] = []
+        skipped_names: list[str] = []
+        for person in resolution.resolved:
+            bucket = added_names if str(person.get("userId") or "") in added_ids else skipped_names
+            bucket.append(str(person.get("displayName") or ""))
         if not added_names:
-            added_names = [str(c.get("displayName") or "") for c in resolution.resolved]
-        return (
-            f"Added {join_names_for_speech(added_names)} to {circle_name}.",
-            {"name": join_names_for_speech(added_names)},
-        )
+            spoken = join_names_for_speech(skipped_names)
+            return f"Couldn't add {spoken} to {circle_name} right now.", {"name": spoken}
+        spoken = join_names_for_speech(added_names)
+        message = f"Added {spoken} to {circle_name}."
+        if skipped_names:
+            message += f" Couldn't add {join_names_for_speech(skipped_names)} right now."
+        return message, {"name": spoken}
 
     if action_id in ("location.stop_share", "location.approve_request", "location.decline_request"):
         agent_service = OneLocationAgentService()
@@ -2201,10 +2204,10 @@ async def list_my_public_location_links(tool_context: ToolContext) -> dict[str, 
 
 
 async def get_location_setup_status(tool_context: ToolContext) -> dict[str, Any]:
-    """Read the owner's Location setup, device permission, and availability posture (LOC-076 / LOC-077).
+    """Report current Location setup, precision, sharing, pause and OS permission status.
 
-    Read-only diagnostic: reports sharing state, precision, OS permission state,
-    pause status, and exact unavailableReason without mutating any setting.
+    Read-only. For help enabling device permission or creating a public link, use
+    propose_location_action in inline review or ask_location_agent when offered.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
@@ -2437,7 +2440,11 @@ def _connections_trace_people(connections: list[dict[str, Any]]) -> list[dict[st
 
 
 async def list_my_connections(tool_context: ToolContext) -> dict[str, Any]:
-    """List the person's Connect connections."""
+    """Look up existing connections and their contact details.
+
+    For trusted-person or relationship changes, use ask_consent_agent with
+    target="connections" first when offered. Listing people cannot change a relationship.
+    """
     user_id, blocked = await _information_read_user_id(tool_context)
     if blocked is not None:
         return blocked
@@ -3574,8 +3581,6 @@ async def _list_outgoing_information_requests_only(
                 "sentAt": record.get("sentAt"),
             }
         )
-    # Keep the service's newest-first order for the unnamed "one I just sent"
-    # fallback, while each named handle remains keyed to its bundle identity.
     tool_context.state[_STATE_SENT_REQUEST_HANDLES] = handles
     return {
         "status": "ok",
@@ -3589,7 +3594,10 @@ async def _list_outgoing_information_requests_only(
 async def list_my_outgoing_information_requests(tool_context: ToolContext) -> dict[str, Any]:
     """List sent information bundles, Drive file requests and Drive questions.
 
-    Only the information-bundle ``requests`` have opaque cancel handles. Drive
+    List first when identifying a sent request by recipient, topic or date,
+    including for cancellation. Listing needs no clock lookup. Compare sentAt
+    and identity before selecting a unique requestId. A date alone never
+    authorizes cancellation. Only information bundles have cancel handles. Drive
     rows are read from their own requester-scoped projection and remain status
     only; they cannot become targets of ``consent.cancel_request``.
     """
@@ -5004,8 +5012,8 @@ def _resolved_directive_slots(
     is the whole property that makes doing this from chat safe, and the reason
     the handles exist rather than the real identifiers.
 
-    An unknown handle expands to nothing and the directive goes out as it came
-    in; the handler refuses it rather than guessing.
+    Cancellation returns no slots for an unresolved target so no directive
+    is parked. Other unresolved handles are refused by their browser handlers.
     """
     if action_id == "consent.request":
         proposal_id = str(slots.get("proposal_id") or slots.get("proposalId") or "").strip()
@@ -5049,20 +5057,21 @@ def _resolved_directive_slots(
         }
 
     if action_id == "consent.cancel_request":
-        handle = str(slots.get("request_id") or slots.get("requestId") or "").strip()
-        sent = tool_context.state.get(_STATE_SENT_REQUEST_HANDLES) or {}
-        if not isinstance(sent, dict) or not sent:
-            return slots
-        # "withdraw the one I just sent" is the usual case and names nothing.
-        # The listing parks its rows newest-first, so the first record is that
-        # request; named handles are keyed to the bundle and cannot retarget
-        # when a later listing changes order.
-        record = sent.get(handle) if handle else next(iter(sent.values()), None)
-        if not isinstance(record, dict):
-            return slots
+        # Only a single explicit handle can bind a cancellation. List position
+        # conveys no identity, even when just one request is visible.
+        request_handle = slots.get("request_id", slots.get("requestId"))
+        if (
+            not isinstance(request_handle, str)
+            or slots.get("requestId", request_handle) != request_handle
+        ):
+            return {}
+        sent = tool_context.state.get(_STATE_SENT_REQUEST_HANDLES)
+        record = sent.get(request_handle.strip()) if isinstance(sent, dict) else None
+        if not isinstance(record, dict) or not record.get("bundleId"):
+            return {}
         return {
-            **slots,
-            "bundleId": record.get("bundleId"),
+            "request_id": request_handle.strip(),
+            "bundleId": record["bundleId"],
             "displayName": record.get("displayName"),
         }
 
@@ -5084,13 +5093,12 @@ async def run_app_action(
 ) -> dict[str, Any]:
     """Run a governed app action by its exact action id.
 
-    For the exact follow-up phrases "cancel that request I just sent", "cancel
-    the request I just sent", or "withdraw that", One calls
-    ``consent.cancel_request`` with an empty slot object; this tool resolves the
-    newest open request and parks one confirmation directive.
-    Call list_app_actions first unless the person's own words are already a
-    close match to a visible label -- do not decide this by how confident it
-    feels. Pass required inputs in slots (e.g. {"symbol": "NVDA"}). The app
+    For consent.cancel_request, empty slots retrieve candidates. Pass only a
+    uniquely matched outgoing requestId as request_id. Clarify ambiguous targets.
+    For navigation use the exact known route action, such as route.one_location
+    to open Location. Opening a screen never shares location. For private sharing
+    use inline review when offered, otherwise ask for any missing recipient detail.
+    For unknown UI controls discover the action with list_app_actions first. Pass required inputs in slots (e.g. {"symbol": "NVDA"}). The app
     validates guards and confirms sensitive actions; never claim an outcome
     beyond this tool's status.
     """
@@ -5259,29 +5267,6 @@ async def run_app_action(
                 "screen state."
             ),
         }
-
-    if clean_id == "consent.cancel_request" and not any(
-        clean_slots.get(key) for key in ("request_id", "requestId")
-    ):
-        # The generated action intentionally has no required input for the
-        # common phrase "cancel that request I just sent". Refresh the
-        # requester-owned projection here so the model does not need a
-        # separate listing turn before the app can stage its confirmation.
-        # The service still returns only safe handles to the model and the
-        # directive expands the newest handle server-side.
-        user_id, blocked = await _read_tool_user_id(tool_context)
-        if blocked is not None:
-            return blocked
-        if user_id is None:
-            raise AssertionError("_read_tool_user_id returned no user_id with blocked=None")
-        outgoing = await _list_outgoing_information_requests_only(tool_context, user_id=user_id)
-        if outgoing.get("status") != "ok":
-            return outgoing
-        if not outgoing.get("requests"):
-            return {
-                "status": "no_request_to_cancel",
-                "message": "There is no open information request from you to cancel.",
-            }
 
     onboarding = context.get("onboarding") if isinstance(context, dict) else {}
     onboarding = onboarding if isinstance(onboarding, dict) else {}
@@ -5514,10 +5499,42 @@ async def run_app_action(
         label = str(entry.get("label") or clean_id)
         return await _run_backend_direct_action(clean_id, clean_slots, tool_context, label=label)
 
+    outgoing = None
+    if clean_id == "consent.cancel_request":
+        # Recheck even a previously listed handle against this owner's open
+        # requests. A stale handle must never select a replacement.
+        user_id, blocked = await _information_read_user_id(tool_context)
+        if blocked is not None:
+            return blocked
+        if user_id is None:
+            raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+        outgoing = await _list_outgoing_information_requests_only(tool_context, user_id=user_id)
+        if outgoing["status"] != "ok":
+            return outgoing
+        if not outgoing["requests"] and not outgoing["hasMore"]:
+            return {
+                "status": "no_request_to_cancel",
+                "message": "There is no open information request from you to cancel.",
+            }
+
+    resolved_slots = _resolved_directive_slots(clean_id, clean_slots, tool_context)
+    if outgoing is not None and not resolved_slots:
+        return {
+            **outgoing,
+            "status": "input_needed",
+            "missing_slot": "request_id",
+            "message": "Which sent information request do you want to cancel?",
+            "next_step": (
+                "Use the matching requestId as request_id only if the person's request "
+                "identifies it. Otherwise ask which request they mean. Do not substitute "
+                "another request for a missing one."
+            ),
+        }
+
     # Resolve a parked proposal SERVER-SIDE before the directive leaves.
     directive_payload: dict[str, Any] = {
         "actionId": clean_id,
-        "slots": _resolved_directive_slots(clean_id, clean_slots, tool_context),
+        "slots": resolved_slots,
         "needsConfirmation": needs_confirmation,
         "trustedActivationRequired": trusted_activation,
     }
@@ -5938,6 +5955,12 @@ async def start_app_goal(
     action_id: str, slots: dict[str, Any], tool_context: ToolContext
 ) -> dict[str, Any]:
     """Start a generated cross-surface app goal.
+
+    For stock analysis or a debate outside typed Chat, or an explicit request
+    for the Analysis workspace, start here with action_id="analysis.start" and
+    slots={"symbol": ticker}. Ask if the ticker is unclear. After navigation
+    settles, call continue_app_goal. This opens a preview only. The user must
+    confirm the debate there. Keep ordinary typed Chat analysis inline.
 
     Direct actions remain bound to mounted controls.  Explicit generated
     journeys add exactly one safe continuation: execute a current-screen
@@ -6425,10 +6448,9 @@ def journey_for_specialist_request(agent_id: str, request: str) -> dict[str, Any
 async def list_app_actions(query: str, tool_context: ToolContext) -> dict[str, Any]:
     """List generated actions One can reach from the active app context.
 
-    Uses semantic retrieval (embedding + RRF fusion) for natural-language
-    queries so that meaning-based matches surface even when the query shares
-    no words with an action's label or aliases.  An empty query still returns
-    the screen-available actions as a bounded context window.
+    Use for unfamiliar UI controls. Skip discovery for an already known route
+    or a dedicated tool such as an editable email draft, calendar lookup or
+    sent request lookup. An empty query lists available controls.
 
     Execution authority is unchanged. Everything here is still filtered by the
     generated manifest, and ``run_app_action`` still refuses any action the
@@ -6878,11 +6900,12 @@ def _resolve_timezone(tool_context: ToolContext) -> str:
 
 
 async def get_current_time(tool_context: ToolContext, time_zone: str = "") -> dict[str, Any]:
-    """Get the current date and time in the owner's declared timezone.
+    """Get the current date and time for a clock question or a required time anchor.
 
-    Use this whenever the person asks what day, date, or time it is -- the
-    model has no other grounding for "now" and must not guess from training data.
-    time_zone_source identifies owner, explicit request, or UTC fallback. For a
+    For relative Calendar dates use the current turn date when available.
+    Exact dated reads and listing sent requests need no clock lookup.
+    time_zone_source identifies owner, explicit request, or utc_fallback.
+    UTC fallback cannot establish the owner's zone. Ask if local time matters. For a
     timezone clarification reply, pass the exact user-written IANA time_zone,
     such as Asia/Kolkata. It affects this read only, never saved preferences.
     Relative document periods need owner/request timezone, never UTC fallback.

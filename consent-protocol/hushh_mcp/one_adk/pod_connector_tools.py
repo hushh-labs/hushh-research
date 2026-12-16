@@ -107,20 +107,50 @@ async def calendar_turn_refusal(tool_context: Any) -> Optional[dict[str, Any]]:
     return None
 
 
+async def _can_report_booking_grant_gap(owner: str) -> bool:
+    """Suppress permission advice on conflicting or unknown local evidence. Never authorize."""
+    from hushh_mcp.services import pod_connector_credentials as credentials
+
+    if not owner or owner != pod_owner_user_id():
+        return False
+    try:
+        if not await credentials.ensure_loaded():
+            return False
+        accounts = credentials.connector_account_credentials("calendar", include_hub_bridge=False)
+    except credentials.ConnectorCredentialsUnavailable:
+        return False
+    return not any(
+        credentials.connector_permissions(item)["capabilities"]["manage"] for item in accounts
+    )
+
+
 async def calendar_booking_request(owner, query):
     """The signed serving pod may inspect or stage. Firebase owns confirmation."""
     import asyncio
 
     from hushh_mcp.services.calendar_booking_links import BookingLinks
     from hushh_mcp.services.calendar_booking_store import refusal
+    from hushh_mcp.services.calendar_link_provider import (
+        no_eligible_account,
+        scheduling_permission_required,
+    )
     from hushh_mcp.services.pod_google_connections import PodGoogleConnections
     from hushh_mcp.services.pod_hub_client import PodHubClient
 
     if not private_pod_runtime() and not _workspace_connector_pod_runtime():
         return await BookingLinks().owner(owner, query)
-    message = "Booking links require hosted access to Google Calendar."
+
+    unavailable = refusal(
+        "calendar_booking_unavailable",
+        "One couldn’t verify Calendar access for booking links. Try again later.",
+        503,
+    )
     if not PodGoogleConnections._hosted_ace_brokered():
-        raise refusal(message=message)
+        raise refusal(
+            "calendar_booking_unavailable",
+            "Booking links are unavailable in this Calendar setup.",
+            503,
+        )
     try:
         response = await asyncio.to_thread(
             PodHubClient().post,
@@ -131,13 +161,20 @@ async def calendar_booking_request(owner, query):
                 "calendar_review": query.model_dump(mode="json", exclude_unset=True),
             },
         )
-        if response.status_code == 200:
-            return response.json()["data"]
-        if response.json().get("detail", {}).get("code") == "calendar_permission_required":
-            message = "Connect a writable Google Calendar account."
+        body = response.json()
+        if response.status_code == 200 and isinstance(body.get("data"), dict):
+            return body["data"]
+        code = body.get("detail", {}).get("code")
     except Exception:
-        raise refusal(message=message) from None
-    raise refusal(message=message)
+        raise unavailable from None
+    # A Hub denial says nothing about a separate login held by this Pod.
+    if response.status_code == 403 and code == "calendar_permission_required":
+        if await _can_report_booking_grant_gap(owner):
+            raise scheduling_permission_required()
+    elif response.status_code == 409 and code == "calendar_no_eligible_account":
+        if await _can_report_booking_grant_gap(owner):
+            raise no_eligible_account()
+    raise unavailable
 
 
 def pod_connector_roster() -> list[Any]:
@@ -175,7 +212,7 @@ def pod_connector_roster() -> list[Any]:
         propose_gmail_todo,
     ]
     if owner_cloud_agent():
-        from hushh_mcp.pod_connectors.contacts_tool import search_my_contacts
+        from hushh_mcp.one_adk.contacts_tool import search_my_contacts
 
         tools.append(search_my_contacts)
     return tools

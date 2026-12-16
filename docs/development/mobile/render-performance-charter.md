@@ -166,7 +166,7 @@ sharing an interval shares one wake; the wake runs after an animation frame
 and a macrotask, never while the document is hidden, and catches up on
 return. The feed's three 45 s pollers, the consent reconciles, the Puppy
 link poll, the location map's marker and share-count refreshes, the visible
-grant refresh and the 30 s and 15 s clocks ride it. The
+grant refresh and the 1 s, 5 s, 10 s, 15 s, and 30 s clocks ride it. The
 `interval-state-tick` rule flags a private `setInterval` that only does
 `setX(Date.now())`.
 
