@@ -11,6 +11,8 @@ const vault = { vaultKey: '12'.repeat(32), vaultOwnerToken: 'synthetic-owner-tok
 export const VaultContext = createContext(vault);
 export const useVault = () => vault;
 export const useEffectiveAvatarUrl = () => null;
+const verifiedAddressPeople = new Map();
+export const useVerifiedAddressPeople = () => verifiedAddressPeople;
 export const usePersonaState = () => ({ activePersona: 'investor', riaCapability: 'disabled', riaEntryRoute: '/ria', switchPersona() {} });
 export const useNativePresentationRegions = () => {};
 export const subscribeNativeShellInset = () => () => {};

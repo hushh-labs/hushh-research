@@ -5,6 +5,7 @@ import { useState } from "react";
 import type { BriefStage, MailBrief, ScanWindowDays } from "@/lib/mail/mail-brief-client";
 import { briefStageLine, mailBriefFailureCopy } from "@/lib/mail/mail-overview-copy";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
+import type { VerifiedAddressPeople } from "@/lib/profile/verified-address-people";
 import { AttentionCard, scanLine, type DraftRequest } from "./mail-brief";
 import { MailScanWindowChoice } from "./mail-scan-window";
 import type { WhyTarget } from "./mail-brief-why";
@@ -18,7 +19,8 @@ import styles from "./mail-brief.module.css";
 export function MailFollowups({
   brief,
   ownerInitial,
-  ownerAvatarUrl,
+  mailboxAddress,
+  people,
   draftBusy,
   draftFailure,
   onWhy,
@@ -33,7 +35,8 @@ export function MailFollowups({
 }: {
   brief: BriefPart<MailBrief>;
   ownerInitial: string;
-  ownerAvatarUrl?: string | null;
+  mailboxAddress?: string | null;
+  people?: VerifiedAddressPeople;
   draftBusy: string | null;
   draftFailure: { key: string; message: string } | null;
   onWhy: (target: WhyTarget) => void;
@@ -109,7 +112,8 @@ export function MailFollowups({
                 key={item.id}
                 item={item}
                 ownerInitial={ownerInitial}
-                ownerAvatarUrl={ownerAvatarUrl}
+                mailboxAddress={mailboxAddress}
+                people={people}
                 busy={draftBusy === item.id}
                 failure={draftFailure?.key === item.id ? draftFailure.message : null}
                 onWhy={onWhy}

@@ -297,7 +297,7 @@ for (const width of [1600, 1440, 1280, 1024, 820, 768, 430, 393, 375, 360]) {
         const box = card.getBoundingClientRect();
         return card.contains(document.elementFromPoint(x, box.top + 40));
       }, width - 2)).toBe(true);
-      await expect(rail).toHaveCSS("scroll-snap-type", "none");
+      await expect(rail).toHaveCSS("scroll-snap-type", "x mandatory");
       await expect(rail).toHaveCSS("scrollbar-width", "none");
     }
     if (referenceSubjects) {
@@ -367,25 +367,40 @@ for (const width of [1600, 1440, 1280, 1024, 820, 768, 430, 393, 375, 360]) {
 
 test.describe("Mail Overview touch scrolling", () => {
   test.use({ hasTouch: true });
-  test("a short 375px touch swipe keeps its position, and the last row clears the bottom bar", async ({ page, browserName }, testInfo) => {
+  test("a short 375px touch swipe advances one card, and the last row clears the bottom bar", async ({ page, browserName }, testInfo) => {
     test.skip(browserName !== "chromium", "Native touch input is driven by the Chromium DevTools Protocol.");
     const overview = await openBrief(page, { width: 375 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     const rail = overview.getByTestId("attention-list");
     const screen = (await rail.boundingBox())!;
     const touch = await page.context().newCDPSession(page);
     const y = Math.round(screen.y + 60);
     const start = Math.round(screen.x + 170);
-    await rail.evaluate(el => el.addEventListener("scrollend", () => {
-      el.setAttribute("data-test-scroll-ended", "true");
-    }, { once: true }));
-    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: start, y }] });
-    for (let step = 1; step <= 5; step++) {
-      await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: start - 16 * step, y }] });
+    const cards = rail.getByTestId("attention-card");
+    const inset = (await cards.first().boundingBox())!.x;
+    async function swipe(distance: number) {
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: start, y }] });
+      for (let step = 1; step <= 5; step++) {
+        await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: start - distance * step / 5, y }] });
+      }
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     }
-    await expect.poll(() => rail.evaluate(el => el.scrollLeft)).toBeGreaterThan(40);
-    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await expect(rail).toHaveAttribute("data-test-scroll-ended", "true");
-    expect(await rail.evaluate(el => el.scrollLeft)).toBeGreaterThan(40);
+    async function expectAligned(index: number) {
+      await expect.poll(async () => Math.abs((await cards.nth(index).boundingBox())!.x - inset)).toBeLessThan(2);
+    }
+    await swipe(60);
+    await expectAligned(1);
+    await page.screenshot({ path: testInfo.outputPath("mail-mobile-next-card-375.png") });
+    await swipe(-60);
+    await expectAligned(0);
+    await swipe(24);
+    await expectAligned(0);
+    await swipe(156);
+    await expectAligned(1);
+    await swipe(60);
+    await expectAligned(2);
+    await swipe(60);
+    await expectAligned(3);
     await expect(page.getByTestId("attention-detail")).toHaveCount(0);
     await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "false");
@@ -404,14 +419,16 @@ test.describe("Mail Overview touch scrolling", () => {
   });
 });
 
-test("Mail Overview at 375px keeps a short trackpad scroll between cards", async ({ page }, testInfo) => {
+test("Mail Overview at 375px advances to the next card on a short trackpad scroll", async ({ page }, testInfo) => {
   const overview = await openBrief(page, { width: 375 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
   const rail = overview.getByTestId("attention-list");
   const box = (await rail.boundingBox())!;
+  const cards = rail.getByTestId("attention-card");
+  const inset = (await cards.first().boundingBox())!.x;
   await page.mouse.move(box.x + 30, box.y + box.height / 2);
   await page.mouse.wheel(80, 0);
-  await expect.poll(() => rail.evaluate(el => el.scrollLeft)).toBe(80);
-  await expect(rail).toHaveCSS("scroll-snap-type", "none");
+  await expect.poll(async () => Math.abs((await cards.nth(1).boundingBox())!.x - inset)).toBeLessThan(2);
   await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
   await page.screenshot({ path: testInfo.outputPath("mail-overview-scroll-375.png") });
 });
