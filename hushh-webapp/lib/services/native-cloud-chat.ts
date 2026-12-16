@@ -21,6 +21,20 @@ export const DEV_FINANCE_VISUAL_MODE = "finance-dev" as const;
 // Stop acknowledges the request before the preceding producer has released its lane.
 const BUSY_DELAYS_MS = [500, 1_500, 4_000] as const;
 
+type NativeCapabilitiesPayload = {
+  nativeAdkChatVersion?: unknown;
+  nativeFinanceVisualVersion?: unknown;
+  nativeLocationChatReview?: unknown;
+  nativeLocationChatConversation?: unknown;
+};
+
+const NATIVE_CAPABILITIES_TTL_MS = 60_000;
+let cachedNativeCapabilities: { payload: NativeCapabilitiesPayload; fetchedAt: number } | null = null;
+
+export function clearNativeCloudChatCapabilitiesCache(): void {
+  cachedNativeCapabilities = null;
+}
+
 /** Contact the owner's pod directly. A caller decides compatibility before sending a turn. */
 export async function admitsNativeCloudChat(
   headers: HeadersInit, isCurrent: () => boolean, signal?: AbortSignal,
@@ -30,25 +44,33 @@ export async function admitsNativeCloudChat(
   onWaking?: () => void,
 ): Promise<boolean> {
   const active = () => !signal?.aborted && isCurrent();
-  const response = await sendWhileAgentWakes(
-    () => {
-      signal?.throwIfAborted();
-      if (!active()) throw new DOMException("Agent turn cancelled", "AbortError");
-      return ApiService.ownerPodRequest("agent-chat/capabilities", {
-        headers, signal, cache: "no-store",
-      }, false, undefined, undefined, active);
-    },
-    { signal, isOwnerAgent: async () => active(), onWaking: () => onWaking?.() },
-  );
-  if (!response.ok) {
-    void response.body?.cancel().catch(() => undefined);
-    if (response.status >= 500) throw new PodNotReachedError();
-    return false;
+  let payload: NativeCapabilitiesPayload | null = null;
+  if (
+    cachedNativeCapabilities &&
+    Date.now() - cachedNativeCapabilities.fetchedAt < NATIVE_CAPABILITIES_TTL_MS
+  ) {
+    payload = cachedNativeCapabilities.payload;
+  } else {
+    const response = await sendWhileAgentWakes(
+      () => {
+        signal?.throwIfAborted();
+        if (!active()) throw new DOMException("Agent turn cancelled", "AbortError");
+        return ApiService.ownerPodRequest("agent-chat/capabilities", {
+          headers, signal, cache: "no-store",
+        }, false, undefined, undefined, active);
+      },
+      { signal, isOwnerAgent: async () => active(), onWaking: () => onWaking?.() },
+    );
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => undefined);
+      if (response.status >= 500) throw new PodNotReachedError();
+      return false;
+    }
+    payload = await response.json().catch(() => null) as NativeCapabilitiesPayload | null;
+    if (payload && active()) {
+      cachedNativeCapabilities = { payload, fetchedAt: Date.now() };
+    }
   }
-  const payload = await response.json().catch(() => null) as {
-    nativeAdkChatVersion?: unknown; nativeFinanceVisualVersion?: unknown;
-    nativeLocationChatReview?: unknown; nativeLocationChatConversation?: unknown;
-  } | null;
   const version = visualMode === DEV_FINANCE_VISUAL_MODE
     ? payload?.nativeFinanceVisualVersion : payload?.nativeAdkChatVersion;
   return isCurrent() && version === (visualMode === DEV_FINANCE_VISUAL_MODE ? 2 : 1) &&
