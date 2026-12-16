@@ -383,11 +383,16 @@ def _append_lane(
     if any(lane.get("agent") == agent_name for lane in lanes):
         return
     agent = agents.get(agent_name, {})
-    effort = agent.get("default_reasoning_effort", "high")
+    raw_effort = agent.get("default_reasoning_effort", "high")
     recommended_model_tier = (
         "carbon"
         if agent_name in {"governor", "security_consent_auditor", "chief_systems_architect"}
         else "neon"
+    )
+    effort = (
+        "high"
+        if recommended_model_tier == "carbon" and raw_effort == "xhigh"
+        else raw_effort
     )
     lanes.append(
         OrderedDict(
@@ -469,7 +474,9 @@ def route_delegation(
             OrderedDict(
                 agent="governor",
                 recommended_model_tier="carbon",
-                reasoning_effort=agents["governor"].get("default_reasoning_effort", "xhigh"),
+                reasoning_effort="high"
+                if agents["governor"].get("default_reasoning_effort", "high") == "xhigh"
+                else agents["governor"].get("default_reasoning_effort", "high"),
                 sandbox_mode=agents["governor"].get("sandbox_mode", "read-only"),
                 evidence_target="cross-lane synthesis after specialist evidence returns",
                 prompt_signals=["multi-lane"],
@@ -513,8 +520,8 @@ def route_delegation(
         should_delegate=should_delegate,
         parent_authority="branch operations, approval, merge, deploy, secrets and final decision remain parent-only. "
                          "Routed specialists are read-only. Only explicitly authorized isolated workers may edit disjoint files.",
-        lattice_policy="Carbon (xhigh/high/medium) -> Neon (high/medium/low, default fast worker fleet) -> "
-                       "Hydrogen (low/minimal, straightforward read-only terminal leaves); monotonic decay required on every hop.",
+        lattice_policy="Carbon (medium/high) -> Neon (medium/high/xhigh, default fast worker fleet) -> "
+                       "Hydrogen (low/medium/high, straightforward read-only terminal leaves); lexicographic monotonic decay required on every hop.",
         reasons=reasons,
         lanes=lanes,
     )
