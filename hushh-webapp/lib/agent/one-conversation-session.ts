@@ -3,7 +3,8 @@
 import type { CalendarInvitationHandoff, CalendarAttendanceHandoff } from "@/lib/calendar/calendar-invitation-handoff";
 import type { CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
 import { create } from "zustand";
-import { useCallback, useLayoutEffect, useState, type SetStateAction } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type SetStateAction } from "react";
+import { isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 import { clearActiveAgentTurnSession } from "@/lib/agent/active-agent-turn-session";
 import * as inAppChatSelection from "@/lib/agent/in-app-chat-selection";
 import type { PendingTextAttachment } from "@/lib/agent/large-text-attachment";
@@ -110,9 +111,13 @@ type OneConversationSessionState = {
   events: OneConversationMirrorEvent[];
   pendingHandoff: AgentChatHandoff | null;
   pendingEntryWelcome: OneEntryWelcomeMarker | null;
-  /** One authoritative, process-only Chat draft; never a native or disk copy. */
+  /** Active and parked drafts stay in this unlocked process only. */
   composerDraft: OneComposerDraft | null;
-  ensureComposerDraft: (ownerId: string) => void;
+  parkedDrafts: readonly OneComposerDraft[];
+  ensureComposerDraft: (ownerId: string, conversationId?: string | null) => void;
+  startNewComposerDraft: (ownerId: string, main?: boolean) => void;
+  assignComposerConversation: (ownerId: string, context: string, conversationId: string) => void;
+  forgetComposerDraft: (ownerId: string, conversationId: string) => void;
   updateComposerDraft: (ownerId: string, context: string, update: (draft: OneComposerDraft) => OneComposerDraft) => void;
   clearComposerDraft: () => void;
   appendMirrorEvent: (event: Omit<OneConversationMirrorEvent, "id" | "createdAtMs"> & {
@@ -142,14 +147,43 @@ function createSessionId(): string {
 }
 
 type OneComposerDraft = {
+  /** An explicit New chat must not fall back to pinned Main when Chat remounts. */
+  explicitNew?: boolean;
+  conversationId: string | null;
   ownerId: string;
   context: string;
   input: string;
   attachment: PendingTextAttachment | null;
   expanded: boolean;
 };
-function emptyComposerDraft(ownerId: string): OneComposerDraft {
-  return { ownerId, context: createId("composer"), input: "", attachment: null, expanded: false };
+function emptyComposerDraft(ownerId: string, conversationId: string | null = null): OneComposerDraft {
+  return { ownerId, conversationId, context: createId("composer"), input: "", attachment: null, expanded: false };
+}
+
+// Only inactive, saved conversations are parked. Bound both count and text
+// (including pasted documents), without copying or serializing draft contents.
+const MAX_PARKED_DRAFTS = 12;
+const MAX_PARKED_CHARS = 1_000_000;
+
+function selectComposer(state: OneConversationSessionState, ownerId: string, conversationId: string | null) {
+  const active = state.composerDraft;
+  const previous = active?.ownerId === ownerId ? state.parkedDrafts : [];
+  const restored = previous.find(draft => draft.conversationId === conversationId);
+  const parkedDrafts = previous.filter(draft => draft !== restored);
+  if (active?.ownerId === ownerId && active.conversationId && (active.input || active.attachment)) {
+    parkedDrafts.unshift(active);
+  }
+  let remaining = MAX_PARKED_CHARS;
+  const retained = parkedDrafts.filter(draft => {
+    const size = draft.input.length + (draft.attachment?.text.length ?? 0);
+    if (size > remaining) return false;
+    remaining -= size;
+    return true;
+  }).slice(0, MAX_PARKED_DRAFTS);
+  // The old editor must stay retired even on A -> B -> A.
+  const composerDraft = restored ? { ...restored, context: createId("composer") }
+    : emptyComposerDraft(ownerId, conversationId);
+  return { composerDraft, parkedDrafts: retained };
 }
 
 export const useOneConversationSession = create<OneConversationSessionState>((set, get) => ({
@@ -158,16 +192,43 @@ export const useOneConversationSession = create<OneConversationSessionState>((se
   pendingHandoff: null,
   pendingEntryWelcome: null,
   composerDraft: null,
-  ensureComposerDraft: ownerId => {
-    if (!ownerId || get().composerDraft?.ownerId === ownerId) return;
-    set({ composerDraft: emptyComposerDraft(ownerId) });
+  parkedDrafts: [],
+  ensureComposerDraft: (ownerId, conversationId = null) => {
+    const state = get();
+    if (!ownerId || (state.composerDraft?.ownerId === ownerId &&
+      state.composerDraft.conversationId === conversationId)) return;
+    set(selectComposer(state, ownerId, conversationId));
+  },
+  startNewComposerDraft: (ownerId, main = false) => {
+    const state = get();
+    if (state.composerDraft?.ownerId !== ownerId) return;
+    const next = selectComposer(state, ownerId, null);
+    next.composerDraft.explicitNew = !main;
+    set(next);
+  },
+  assignComposerConversation: (ownerId, context, conversationId) => {
+    const { composerDraft, parkedDrafts } = get();
+    if (!conversationId || composerDraft?.ownerId !== ownerId ||
+        composerDraft.context !== context || composerDraft.conversationId !== null) return;
+    // First send assigns an ID to this same editor. Keep any edits made during admission.
+    if (parkedDrafts.some(draft => draft.conversationId === conversationId)) return;
+    set({ composerDraft: { ...composerDraft, conversationId, explicitNew: false } });
+  },
+  forgetComposerDraft: (ownerId, conversationId) => {
+    const { composerDraft, parkedDrafts } = get();
+    if (composerDraft?.ownerId !== ownerId) return;
+    set({
+      composerDraft: composerDraft.conversationId === conversationId
+        ? emptyComposerDraft(ownerId, conversationId) : composerDraft,
+      parkedDrafts: parkedDrafts.filter(draft => draft.conversationId !== conversationId),
+    });
   },
   updateComposerDraft: (ownerId, context, update) => {
     const draft = get().composerDraft;
     if (!draft || draft.ownerId !== ownerId || draft.context !== context) return;
-    set({ composerDraft: { ...update(draft), ownerId, context } });
+    set({ composerDraft: { ...update(draft), ownerId, context, conversationId: draft.conversationId } });
   },
-  clearComposerDraft: () => set({ composerDraft: null }),
+  clearComposerDraft: () => set({ composerDraft: null, parkedDrafts: [] }),
   appendMirrorEvent: (event) => {
     const text = event.text.trim();
     if (!text) return;
@@ -218,27 +279,48 @@ export const useOneConversationSession = create<OneConversationSessionState>((se
       pendingHandoff: null,
       pendingEntryWelcome: null,
       composerDraft: null,
-        });
+      parkedDrafts: [],
+    });
   },
 }));
+
+export function hasRetainedNewChat(ownerId: string): boolean {
+  const draft = useOneConversationSession.getState().composerDraft;
+  return draft?.ownerId === ownerId && draft.conversationId === null && draft.explicitNew === true;
+}
 
 /** Route remounts use the existing session authority, not a mirrored draft.
  * Embedded and pre-vault intro chats remain local. A withdrawn owner reads no
  * retained contents; local intro editing never admits a native private editor. */
-export function useOneComposerDraft(canonical: boolean, unlockedOwnerId: string | null) {
+export function useOneComposerDraft(
+  canonical: boolean, unlockedOwnerId: string | null, conversationId: string | null = null,
+) {
   const retained = useOneConversationSession(state => state.composerDraft);
   const [local, setLocal] = useState(() => emptyComposerDraft("embedded"));
-  const owned = canonical && retained?.ownerId === unlockedOwnerId ? retained : null;
+  const owned = canonical && retained?.ownerId === unlockedOwnerId && retained.conversationId === conversationId ? retained : null;
   useLayoutEffect(() => {
     if (!canonical) return;
     setLocal(emptyComposerDraft("embedded"));
     const session = useOneConversationSession.getState();
-    if (unlockedOwnerId) session.ensureComposerDraft(unlockedOwnerId);
+    if (unlockedOwnerId) session.ensureComposerDraft(unlockedOwnerId, conversationId);
     else session.clearComposerDraft();
     // Route unmount does not retire the authenticated vault session.
-  }, [canonical, unlockedOwnerId]);
+  }, [canonical, unlockedOwnerId, conversationId]);
   const retainsOwnerDraft = canonical && !!unlockedOwnerId;
   const context = retainsOwnerDraft ? owned?.context : local.context;
+  // Pickers and previews can finish after their original editor has retired.
+  // A remount can reuse its text context, but never a pending media callback.
+  const mountedContext = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    mountedContext.current = context;
+    return () => { mountedContext.current = undefined; };
+  }, [context]);
+  const isCurrentEditor = useCallback((epoch: number) => {
+    if (!context || mountedContext.current !== context || !isVaultSessionEpochCurrent(epoch)) return false;
+    if (!canonical) return true;
+    const active = useOneConversationSession.getState().composerDraft;
+    return !!unlockedOwnerId && active?.ownerId === unlockedOwnerId && active.context === context;
+  }, [canonical, context, unlockedOwnerId]);
   const change = useCallback(<K extends "input" | "attachment" | "expanded">(key: K, value: SetStateAction<OneComposerDraft[K]>) => {
     const update = (draft: OneComposerDraft): OneComposerDraft => ({ ...draft,
       [key]: typeof value === "function" ? (value as (previous: OneComposerDraft[K]) => OneComposerDraft[K])(draft[key]) : value });
@@ -252,6 +334,6 @@ export function useOneComposerDraft(canonical: boolean, unlockedOwnerId: string 
   const setAttachment = useCallback((value: SetStateAction<PendingTextAttachment | null>) => change("attachment", value), [change]);
   const setExpanded = useCallback((value: SetStateAction<boolean>) => change("expanded", value), [change]);
   const draft = retainsOwnerDraft ? owned : local;
-  return { ready: !canonical || !!owned, context, input: draft?.input ?? "", setInput,
+  return { ready: !canonical || !!owned, context, isCurrentEditor, input: draft?.input ?? "", setInput,
     attachment: draft?.attachment ?? null, setAttachment, expanded: draft?.expanded ?? false, setExpanded };
 }
