@@ -537,11 +537,12 @@ async def propose_send_message(
             "message": "Messages are temporarily unavailable. Please try again.",
         }
 
-    if not resolved_person_ref and clean_recipient and not clean_thread:
+    if clean_recipient and not clean_thread:
         try:
             circle_state = await _load_circle_chat_state(owner)
             needle = clean_recipient.lower()
             matches: dict[str, str] = {}
+            conflicting_refs: set[str] = set()
             for circle in circle_state.get("circles") or []:
                 if not isinstance(circle, dict):
                     continue
@@ -552,14 +553,21 @@ async def propose_send_message(
                     person_ref = str(member.get("personRef") or "").strip()
                     if mname.lower() == needle and person_ref:
                         matches[person_ref] = mname
-            if len(matches) > 1:
+                    if person_ref and (
+                        mname.lower() == needle
+                        or (resolved_name.lower() != needle and needle in mname.lower())
+                    ):
+                        conflicting_refs.add(person_ref)
+            if resolved_person_ref:
+                conflicting_refs.add(str(resolved_person_ref))
+            if len(matches) > 1 or (resolved_person_ref and len(conflicting_refs) > 1):
                 return {
                     "status": "ambiguous",
                     "code": "MESSAGE_RECIPIENT_AMBIGUOUS",
                     "sent": False,
                     "message": "More than one person matches. Please specify the recipient.",
                 }
-            if matches:
+            if not resolved_person_ref and matches:
                 resolved_person_ref, resolved_name = next(iter(matches.items()))
         except Exception:  # noqa: BLE001
             pass
