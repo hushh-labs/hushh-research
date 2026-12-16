@@ -1086,7 +1086,12 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   expect(parsedDep?.geofenceTrigger).toBe("check_in_on_departure");
   expect(parsedDep?.checkInMessage).toBe("Left office");
 
-  // LOC-056: Safe stop SOS (explicit confirmation required)
+  // LOC-056: Safe stop SOS (explicit confirmation required when an active SOS grant exists)
+  vi.mocked(OneLocationService.getState).mockResolvedValueOnce({
+    recipients: [],
+    ownerGrants: [{ id: "sos-g1", ownerUserId: "owner", recipientUserId: "u-contact", status: "active", shareKind: "sos", expiresAt: "2090-01-01T12:00:00Z" }],
+    receivedGrants: [], requests: [], referrals: [], publicInvites: [], publicInviteSubmissions: [], capabilityScopes: [],
+  } as unknown as Awaited<ReturnType<typeof OneLocationService.getState>>);
   render(<LocationChatActionPanel proposal={{ id: "sos-stop-1", action: "sos_stop" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   expect(OneLocationService.stopEmergencySos).not.toHaveBeenCalled();
   fireEvent.click(await screen.findByRole("button", { name: "Stop Save My Soul" }));

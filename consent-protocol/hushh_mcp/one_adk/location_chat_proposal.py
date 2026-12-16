@@ -36,6 +36,7 @@ OfferedLocationChatAction = Literal[
     "ask_extension",
     "approve",
     "decline",
+    "withdraw_request",
     "setup_location",
     "enable_location",
     "enable_device_location",
@@ -116,7 +117,8 @@ GeofenceTrigger = Literal[
     "check_in_on_departure",
 ]
 GeofencePlaceKind = Literal["public_place", "saved_home"]
-CircleMemberOp = Literal["add", "remove", "create", "rename"]
+CircleMemberOp = Literal["add", "remove", "create", "rename", "delete"]
+SmsContactOp = Literal["add", "remove", "priority"]
 _LIST_ACTIONS = frozenset({"list_shares", "list_requests"})
 _UNTARGETED_ACTIONS = frozenset(
     {
@@ -228,7 +230,8 @@ _LOCATION_ACTIONS = (
     "list_shares and list_requests with incoming or outgoing when specified. stop ends "
     "a share, set_duration replaces its duration, extend adds time to your share, "
     "ask_extension asks the owner for more time, approve and decline answer incoming "
-    "requests. Pass names as hints. The app resolves them against the owner's account. "
+    "requests, and withdraw_request(people=[name]) cancels an outgoing pending request you sent. "
+    "Pass names as hints. The app resolves them against the owner's account. "
     "Use setup_location to start or finish Location setup, enable_location to turn on "
     "Location sharing in Hussh, enable_device_location to enable or check device "
     "Location permission, and resume_updates to resume paused updates. For an "
@@ -236,8 +239,11 @@ _LOCATION_ACTIONS = (
     "Use sos_review when asked to open, send, or check a Save My Soul alert "
     "(also called SMS in Location). Use sos_stop to stop an active alert. "
     "Use sos_test for a dry-run Save My Soul test (no location or alert sent). "
-    "Use sms_contacts when asked to see, add, remove, or prioritize emergency contacts "
-    "(pass people/circles only when setting Save My Soul priority order). The saved emergency "
+    "Use sms_contacts when asked to see, add, remove, or prioritize emergency contacts: "
+    "pass sms_contact_op='add' with people/circles to add emergency contacts, "
+    "sms_contact_op='remove' with people to remove emergency contacts, "
+    "sms_contact_op='priority' with people/circles to set Save My Soul alert priority order, "
+    "or omit people/circles to view the current list. The saved emergency "
     "contact list determines who receives the alert. SMS here means Save My Soul. "
     "After any required onboarding, handle the alert, contacts and permission "
     "recovery in Chat. Explaining how SMS works or "
@@ -245,15 +251,22 @@ _LOCATION_ACTIONS = (
     "Use manage_circles to open or change Circles, including creating "
     "(circle_member_op='create', circles, people), joining, adding or removing members "
     "(circle_member_op='add'|'remove'), renaming (circle_member_op='rename', circles, "
-    "new_circle_name), leaving, deleting, or answering a Circle invitation. Pass the "
-    "named Circle and person as hints. Use manage_places to review, save or delete "
-    "places, manage_ratings to review or change the owner's place ratings, "
+    "new_circle_name), deleting (circle_member_op='delete', circles), leaving, or answering "
+    "a Circle invitation. Pass the named Circle and person as hints. "
+    "Use manage_places to review, save, or delete places (pass place_label, and pass "
+    "place_latitude/place_longitude ONLY when the user explicitly typed coordinates in their "
+    "message; never invent or read coordinates from memory or GPS), "
+    "manage_ratings to review or change the owner's place ratings, "
     "manage_contacts to find contacts or review contact invitations, "
     "manage_links to review or stop public links (pass stop_all=True to revoke all "
-    "links or task_label for one), and manage_settings for settings, ghost mode, "
+    "links or task_label for one), and manage_settings for settings, turning off account-level "
+    "Location sharing (sharing_state='off'), ghost mode, "
     "default precision (precision='approximate'|'precise'), or blocking history "
     "sharing (never_share_history=True). "
-    "For stopping all shares ('stop with everyone'), use stop(stop_all=True). "
+    "For turning off account-level Location sharing ('turn off location sharing', 'disable "
+    "location sharing'), use manage_settings(sharing_state='off'). "
+    "For stopping active shares while keeping Location enabled ('stop with everyone', 'stop all "
+    "location sharing'), use stop(stop_all=True). "
     "For timed pause without ending shares, use pause_updates(duration_hours=...). "
     "For emergency sharing to trusted contacts, use emergency_share (no people/circles; "
     "pass duration_hours if specified). "
@@ -315,8 +328,10 @@ _LOCATION_TYPED_FOLLOWUP = (
     "or list_my_connections for reads, and propose_location_action for active shares "
     "(list_shares), pending requests (list_requests), and all Location mutations; "
     "never call stripped legacy share/request list tools or delegate to ask_location_agent. "
-    "Never claim a card or button is visible above unless propose_location_action actually "
-    "returned status='proposal_ready' in this turn; if a tool failed or returned unavailable, "
+    "Never claim a review card, modal, or button was prepared or is visible unless "
+    "propose_location_action actually returned status='proposal_ready' in THIS turn; "
+    "for any Location action request, always call propose_location_action first instead of "
+    "describing a card in prose. If a tool failed or returned unavailable, "
     "state that plainly instead. Always call the emergency feature SMS (Save My Soul) in "
     "user-facing replies, never SOS. "
     "Match an existing action before offering navigation. Safety questions never send alerts. "
@@ -516,6 +531,11 @@ class LocationChatIntent(BaseModel):
     history_days: int | None = Field(default=None, alias="historyDays", ge=1, le=30)
     circle_member_op: CircleMemberOp | None = Field(default=None, alias="circleMemberOp")
     new_circle_name: str | None = Field(default=None, alias="newCircleName", max_length=120)
+    sms_contact_op: SmsContactOp | None = Field(default=None, alias="smsContactOp")
+    sharing_state: Literal["off"] | None = Field(default=None, alias="sharingState")
+    place_label: str | None = Field(default=None, alias="placeLabel", max_length=120)
+    place_latitude: float | None = Field(default=None, alias="placeLatitude", ge=-90.0, le=90.0)
+    place_longitude: float | None = Field(default=None, alias="placeLongitude", ge=-180.0, le=180.0)
     never_share_history: bool | None = Field(default=None, alias="neverShareHistory")
     check_in_place: str | None = Field(default=None, alias="checkInPlace", max_length=140)
     check_in_message: str | None = Field(default=None, alias="checkInMessage", max_length=160)
@@ -548,6 +568,13 @@ class LocationChatIntent(BaseModel):
         if hours is not None and not math.isfinite(hours):
             raise ValueError("Location duration must be finite.")
         return hours
+
+    @field_validator("place_latitude", "place_longitude")
+    @classmethod
+    def finite_place_coordinate(cls, coord: float | None) -> float | None:
+        if coord is not None and not math.isfinite(coord):
+            raise ValueError("Place coordinates must be finite.")
+        return coord
 
     @model_validator(mode="after")
     def check_action_fields(self) -> LocationChatIntent:
@@ -634,6 +661,18 @@ class LocationChatIntent(BaseModel):
             self.circle_member_op is not None or self.new_circle_name is not None
         ) and self.action != "manage_circles":
             raise ValueError("Circle operation fields apply only to manage_circles.")
+        if self.sms_contact_op is not None and self.action != "sms_contacts":
+            raise ValueError("sms_contact_op applies only to sms_contacts.")
+        if self.sharing_state is not None and self.action != "manage_settings":
+            raise ValueError("sharing_state applies only to manage_settings.")
+        if (
+            self.place_label is not None
+            or self.place_latitude is not None
+            or self.place_longitude is not None
+        ) and self.action != "manage_places":
+            raise ValueError("Saved place fields apply only to manage_places.")
+        if (self.place_latitude is None) != (self.place_longitude is None):
+            raise ValueError("Supply both place_latitude and place_longitude together.")
         if self.never_share_history is not None and self.action != "manage_settings":
             raise ValueError("never_share_history applies only to manage_settings.")
         if (
@@ -710,6 +749,11 @@ def propose_location_action(
     history_days: int | None = None,
     circle_member_op: CircleMemberOp | None = None,
     new_circle_name: str | None = None,
+    sms_contact_op: SmsContactOp | None = None,
+    sharing_state: Literal["off"] | None = None,
+    place_label: str | None = None,
+    place_latitude: float | None = None,
+    place_longitude: float | None = None,
     never_share_history: bool | None = None,
     check_in_place: str | None = None,
     check_in_message: str | None = None,
@@ -722,7 +766,7 @@ def propose_location_action(
     """Prepare an inline Location review only when LOCATION IN CHAT is active.
 
     Actions are share_options, share_private, share_public, share_live, ask, view, list_shares, list_requests,
-    stop, set_duration, extend, ask_extension, approve, decline, setup_location,
+    stop, set_duration, extend, ask_extension, approve, decline, withdraw_request, setup_location,
     enable_location, enable_device_location, resume_updates, pause_updates, sos_review, sos_stop,
     sos_test, emergency_share, sms_contacts, manage_circles, manage_places, manage_ratings, manage_contacts,
     manage_settings, enable_auto_approve, disable_auto_approve, manage_links,
@@ -735,10 +779,14 @@ def propose_location_action(
     precision or default settings. Use ends_at/starts_at ISO timestamps for fixed end times or Circle
     trips. Use include_eta=True and destination for live ETA shares. Use stop_all=True on stop to
     revoke all active shares or on manage_links to revoke all public links. Use circle_member_op=
-    'add'|'remove'|'create'|'rename' (with new_circle_name for rename) on manage_circles. Use
-    check_in_place/check_in_message on check_in or set_geofence (with check_in_on_arrival /
-    check_in_on_departure). Use source_owner on refer_location_share. Use never_share_history=True on
-    manage_settings to block location history sharing.
+    'add'|'remove'|'create'|'rename'|'delete' (with new_circle_name for rename) on manage_circles.
+    Use sms_contact_op='add'|'remove'|'priority' on sms_contacts when adding, removing, or prioritizing
+    Save My Soul emergency contacts. Use sharing_state='off' on manage_settings to turn off account-level
+    Location sharing. Use place_label (and place_latitude/place_longitude only if explicitly typed by the
+    user) on manage_places to prefill saving a place. Use withdraw_request(people=[name]) to cancel an
+    outgoing pending location request. Use check_in_place/check_in_message on check_in or set_geofence
+    (with check_in_on_arrival / check_in_on_departure). Use source_owner on refer_location_share.
+    Use never_share_history=True on manage_settings to block location history sharing.
     terms_check classifies all requested limits, including those from earlier turns.
     as_requested means every term is expressible. explicit_replacement requires explicitly revised terms.
     complete_turn is true only if the device review fully handles this turn's request.
@@ -865,6 +913,11 @@ def propose_location_action(
                 "history_days": history_days,
                 "circle_member_op": circle_member_op,
                 "new_circle_name": new_circle_name,
+                "sms_contact_op": sms_contact_op,
+                "sharing_state": sharing_state,
+                "place_label": place_label,
+                "place_latitude": place_latitude,
+                "place_longitude": place_longitude,
                 "never_share_history": never_share_history,
                 "check_in_place": check_in_place,
                 "check_in_message": check_in_message,
