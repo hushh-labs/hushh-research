@@ -622,6 +622,17 @@ def build_one_instruction_blocks(
     user_id = str(_get(STATE_USER_ID) or "")
     typed_finance_chat = bool(is_typed_chat and user_id)
     finance_cue = _build_finance_cue(state_getter, typed_finance_chat=typed_finance_chat)
+    # Inline finance cards require authenticated typed Chat. Keep generic text
+    # aligned with the action gateway and the read-only discovery contract.
+    if not is_typed_chat and not voice_surface and surface in {"", "text"}:
+        finance_cue = (
+            "\n\nFINANCE OUTSIDE CHAT: Inline stock cards are unavailable. For stock analysis "
+            "or debate use start_app_goal (analysis.start) for a preview if offered. "
+            "Clarify ambiguous symbols. Wait for confirmation before any debate. "
+            "For remembered portfolio information use read_my_pkm_domain_summary "
+            "only with owner authorization. It provides redacted metadata, not live balances. "
+            "Use market quotes for prices and finance for broader market analysis."
+        )
 
     providers = workspace_provider_override(state)
     mail_admitted = bool(is_typed_chat and connector_feature_enabled("gmail_chat_reads", user_id))
