@@ -262,7 +262,7 @@ after migrations 322–325. Its current selected public-field projection is inte
 with the fields permitted at creation; removing a field immediately removes it from
 the next read, and adding a field cannot widen an existing grant. Pause makes reads
 unavailable; revocation, source replacement and deletion terminate existing grants.
-System Agent One Profile, Referral, NWS and received-card resharing gain no permissions.
+System One Profile, Referral, NWS and received-card resharing gain no permissions.
 Public QR links retain their separate, anonymous aggregate-visit behavior.
 History contains masked card descriptors, public participant references and names,
 creation/expiry/duration, immutable creation trust, verification posture/time,

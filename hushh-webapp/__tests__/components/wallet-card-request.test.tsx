@@ -239,7 +239,7 @@ it("offers recovery for a failed Profile lookup without claiming the owner has n
   fireEvent.click(
     await screen.findByRole("button", { name: "Retry Profile Card" }),
   );
-  await screen.findByRole("radio", { name: "Agent One Profile" });
+  await screen.findByRole("radio", { name: "One Profile" });
   expect(screen.queryByText(/Add a card to Wallet/)).toBeNull();
   expect(mocks.share).not.toHaveBeenCalled();
 });

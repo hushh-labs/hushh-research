@@ -8,7 +8,7 @@ export function loadWalletCardArtwork(kind: WalletCardArtworkKind): Promise<stri
   if (existing) return existing;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12000);
-  const request = fetch(`/wallet/artwork/${kind}-v3.svg`, {
+  const request = fetch(`/wallet/artwork/${kind}-v4.svg`, {
     credentials: "omit",
     cache: "force-cache",
     signal: controller.signal,

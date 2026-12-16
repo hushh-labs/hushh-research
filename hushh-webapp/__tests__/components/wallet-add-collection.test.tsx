@@ -24,7 +24,7 @@ describe("Wallet Add collection", () => {
     render(<WalletAddCollection {...props} cards={[]} onSelect={onSelect} onRemove={onRemove} />);
     fireEvent.click(screen.getByRole("button", { name: "View all 3 cards" }));
     expect(screen.getByTestId("wallet-preview-stack")).toHaveAttribute("data-expanded", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Agent One Referral" }));
+    fireEvent.click(screen.getByRole("button", { name: "One Referral" }));
     expect(screen.getByTestId("wallet-preview-layer-agent-one-referral")).toHaveAttribute("data-selected", "true");
     expect(screen.queryByRole("button", { name: "Remove card" })).toBeNull();
     expect(onSelect).not.toHaveBeenCalled();
@@ -181,14 +181,14 @@ describe("Wallet card controls", () => {
   it("reveals supplied basic information, keeps details on the card, and restores keyboard focus", () => {
     const onOpen = vi.fn();
     const dismissHint = vi.fn();
-    render(<WalletCardSwipe card={cards[0]} summary={{ title: "Agent One Profile", fields: [
+    render(<WalletCardSwipe card={cards[0]} summary={{ title: "One Profile", fields: [
       { label: "Username", value: "ankit.kumar.singh" },
       { label: "Member since", value: "2026" },
       { label: "Wallet ID", value: "profile-123" },
     ] }} disabled={false} onOpen={onOpen} hint dismissHint={dismissHint}>
-      <button type="button" onClick={onOpen}>Agent One Profile card</button>
+      <button type="button" onClick={onOpen}>One Profile card</button>
     </WalletCardSwipe>);
-    const face = screen.getByRole("button", { name: "Agent One Profile card" });
+    const face = screen.getByRole("button", { name: "One Profile card" });
     expect(screen.queryByRole("button", { name: "View details" })).toBeNull();
     fireEvent.keyDown(face, { key: "ArrowLeft" });
     const close = screen.getByRole("button", { name: "Back to card" });

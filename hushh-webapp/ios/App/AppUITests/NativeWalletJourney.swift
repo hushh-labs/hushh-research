@@ -183,7 +183,7 @@ enum NativeWalletJourney {
         }
         if includeCardDetails {
             for cycle in 0..<3 {
-                let title = ["Agent One Profile", "Agent One Referral", "Agent One NWS"][cycle % 3]
+                let title = ["One Profile", "One Referral", "One NWS"][cycle % 3]
                 let card = app.buttons[title].firstMatch
                 for _ in 0..<7 { if card.isHittable { break }; collection.swipeUp() }
                 for _ in 0..<7 { if card.isHittable { break }; collection.swipeDown() }

@@ -1073,7 +1073,7 @@ def test_nws_pass_keeps_profile_qr_without_a_fabricated_score(service, db):
     material = service.resolve_pass_material(share_token=token, variant="nws")["material"]
     assert material["publicCardUrl"].endswith(f"/c/{token}")
     assert material["passSerial"] == f"{PASS_SERIAL}-nws"
-    assert material["headline"] == "Agent One NWS"
+    assert material["headline"] == "One NWS"
     assert "score" not in json.dumps(material).lower()
 
 

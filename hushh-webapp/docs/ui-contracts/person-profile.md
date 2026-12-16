@@ -507,7 +507,7 @@ and [wallet service](../../lib/services/wallet-card-access-service.ts).
 
 Later Wallet receipt `/one/wallet?card_request=<uuid>` is a downstream handoff.
 In [owner receipt review](../../components/wallet/wallet-card-request-review.tsx),
-no card is initially selected; eligible Agent One Profile and saved wallet
+no card is initially selected; eligible One Profile and saved wallet
 cards use radio selection. Default duration 15 minutes, options 15 minutes /
 1 hour / 2 hours; explicit **Share card**. Pending requester can **Withdraw
 request**; owner can **Decline**. These are not controls inside profile Send.

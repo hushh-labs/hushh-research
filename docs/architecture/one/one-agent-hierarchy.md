@@ -527,7 +527,7 @@ independent Feed notification and a Messages entry. Later messages do not fold
 away the request.
 
 Opening the request authenticates its participants. The owner chooses a saved
-payment card or Agent One Profile, selects a duration, and confirms **Share card**.
+payment card or One Profile, selects a duration, and confirms **Share card**.
 The existing grant transaction binds the sole recipient to the requester, sends
 the encrypted response, and records fulfillment atomically. Existing verification,
 Trusted Circle, expiry, card removal and revoke rules continue to govern access.

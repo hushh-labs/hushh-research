@@ -141,9 +141,9 @@ describe("Wallet visit introduction", () => {
     expect(screen.queryByRole("tab", { name: "Cards", hidden: true })).toBeNull();
     await enter();
     expect(screen.getByTestId("wallet-card-browser")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Open Agent One Profile", hidden: true })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Open Agent One NWS", hidden: true })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Open Agent One Referral", hidden: true }));
+    expect(screen.getByRole("button", { name: "Open One Profile", hidden: true })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open One NWS", hidden: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open One Referral", hidden: true }));
     expect(screen.getByText("Live referral controls")).toBeVisible();
     expect(screen.queryByTestId("wallet-demo-activity")).toBeNull();
     expect(serviceMock.addCard).not.toHaveBeenCalled();
@@ -224,7 +224,7 @@ describe("Wallet visit introduction", () => {
     fireEvent.click(await screen.findByRole("button", { name: "New card", exact: true }));
     await screen.findByTestId("wallet-selected-card");
     expect(screen.getByRole("button", { name: "Open New card, ending 4242", hidden: true })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "Open Agent One Profile", hidden: true })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Open One Profile", hidden: true })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: "All (4)", hidden: true })).toBeEnabled();
     expect(screen.queryByTestId("wallet-preview-collection")).toBeNull();
     expect(await within(screen.getByRole("region", { name: "Saved card details" })).findByText("4242 4242 4242 4242")).toBeVisible();

@@ -1477,9 +1477,7 @@ class OneWalletCardService:
             material["passSerial"] = f"{record.pass_serial}-{variant}"
             material["variant"] = variant
             material["cardPayload"] = {"full_name": material.get("displayName") or ""}
-            material["headline"] = (
-                "Agent One Referral" if variant == "referral" else "Agent One NWS"
-            )
+            material["headline"] = "One Referral" if variant == "referral" else "One NWS"
         if variant == "referral":
             from hushh_mcp.services.one_referral_service import (
                 get_active_policy,

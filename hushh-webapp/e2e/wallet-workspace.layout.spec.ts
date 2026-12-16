@@ -264,10 +264,10 @@ for (const [width, count] of [[320, 10], [375, 10], [390, 10], [430, 10], [1440,
     }
     if (!count) {
       await expect(collection.getByRole("button", { name: "Add a payment card", exact: true })).toBeVisible();
-      await collection.getByRole("button", { name: "Agent One Profile", exact: true }).click();
+      await collection.getByRole("button", { name: "One Profile", exact: true }).click();
       await expect(page.getByTestId("wallet-selected-card")).toBeVisible();
       await page.getByRole("button", { name: "Back", exact: true }).click();
-      await expect(collection.getByRole("button", { name: "Agent One Profile", exact: true })).toBeFocused();
+      await expect(collection.getByRole("button", { name: "One Profile", exact: true })).toBeFocused();
     }
     if (count) {
       await cards.first().click();
@@ -285,7 +285,7 @@ for (const [width, count] of [[320, 10], [375, 10], [390, 10], [430, 10], [1440,
         expect(await page.evaluate(() => (window.__walletEvents ?? []).filter(event => event.startsWith("deleted:")))).toEqual([]);
         await page.screenshot({ path: testInfo.outputPath(`wallet-remove-pending-${width}.png`) });
         await page.evaluate(() => { window.__walletScenario!.deletePending = false; window.dispatchEvent(new Event("wallet-fixture:delete-ready")); });
-        await expect(collection.getByRole("button", { name: "Agent One Profile", exact: true })).toBeEnabled();
+        await expect(collection.getByRole("button", { name: "One Profile", exact: true })).toBeEnabled();
         await expect(cards).toHaveCount(0);
       } else {
         await selected.getByRole("button", { name: "Back", exact: true }).click();
@@ -448,12 +448,12 @@ for (const width of [320, 393, 1440]) {
 
 test("Profile controls stay reachable from the card deck", async ({ page }) => {
   const errors = await open(page, 393, "light", {}, { shell: true }); await mount(page);
-  await page.getByRole("button", { name: "Agent One Profile", exact: true }).click();
+  await page.getByRole("button", { name: "One Profile", exact: true }).click();
   const selected = page.getByTestId("wallet-selected-card");
   await expect(selected).toBeVisible();
   await expect(selected.getByRole("button", { name: "Back", exact: true })).toHaveCSS("min-height", "44px");
   await selected.getByRole("button", { name: "Back", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Agent One Profile", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "One Profile", exact: true })).toBeFocused();
   expect(errors).toEqual([]);
 });
 
@@ -785,7 +785,7 @@ test("Wallet introduction opens the card collection and keeps existing One cards
   await expect(intro.getByRole("button", { name: "Continue" })).toBeInViewport();
   await intro.getByRole("button", { name: "Continue" }).click();
   await expect(page.getByTestId("wallet-card-browser").locator("[data-wallet-card-id]")).toHaveCount(6);
-  await page.getByRole("button", { name: "Agent One Profile", exact: true }).click();
+  await page.getByRole("button", { name: "One Profile", exact: true }).click();
   await expect(page.getByTestId("wallet-selected-card")).toBeVisible();
   await page.getByRole("button", { name: "Back", exact: true }).click();
   await page.getByRole("button", { name: "Everyday", exact: true }).click();
@@ -803,7 +803,7 @@ for (const width of [320, 1024]) {
     await mount(page, false);
     const face = page.getByTestId("shared-profile-card-face");
     await expect(face.locator('[data-agent-card="profile"]')).toHaveAttribute("data-artwork-ready", "true");
-    await expect(face.getByRole("img", { name: "Agent One Profile", exact: true })).toBeVisible();
+    await expect(face.getByRole("img", { name: "One Profile", exact: true })).toBeVisible();
     const rendered = await face.locator("img").evaluate(async (img: HTMLImageElement) => ({ width: img.getBoundingClientRect().width, height: img.getBoundingClientRect().height, svg: await (await fetch(img.src)).text() }));
     expect(rendered.width / rendered.height).toBeCloseTo(ISO_RATIO, 2);
     expect(rendered.svg).toContain("Alex Morgan");
@@ -846,7 +846,7 @@ for (const width of [320, 393, 1024]) {
   });
   // Bound individual steps while allowing the complete preview/editor journey
   // on loaded WebKit runners. Every assertion retains its existing deadline.
-  for (const [kind, title] of [["profile", "Agent One Profile"], ["nws", "Agent One NWS"]] as const) {
+  for (const [kind, title] of [["profile", "One Profile"], ["nws", "One NWS"]] as const) {
     test(`owner ${kind} visitor preview and editor return at ${width}px`, async ({ page }, testInfo) => {
       test.slow(); page.setDefaultTimeout(5_000);
       const errors = await open(page, width, "light", { cards: 0 }, { shell: true, secure: true });
@@ -890,7 +890,7 @@ for (const width of [320, 1440]) {
       test.slow(); page.setDefaultTimeout(5_000);
       const errors = await open(page, width, "light", { cards: 0 }, { height: 900, shell: true, secure: true });
       await mount(page);
-      await page.getByRole("button", { name: "Agent One Profile", exact: true }).click();
+      await page.getByRole("button", { name: "One Profile", exact: true }).click();
       if (kind !== "Profile") await page.getByRole("button", { name: "Next card", exact: true }).click();
       if (kind === "NWS") await page.getByRole("button", { name: "Next card", exact: true }).click();
       const counter = page.getByTestId(kind === "Referral" ? "wallet-referral-opens" : "wallet-profile-scans");
@@ -971,7 +971,7 @@ for (const width of [320, 1440]) {
       if (kind !== "Referral") {
         if (kind === "NWS") {
           await page.getByRole("button", { name: "Back", exact: true }).click();
-          await page.getByRole("button", { name: "Agent One Profile", exact: true }).click();
+          await page.getByRole("button", { name: "One Profile", exact: true }).click();
         } else {
           await page.getByRole("button", { name: "Next card", exact: true }).click();
           await page.getByRole("button", { name: "Next card", exact: true }).click();
@@ -986,7 +986,7 @@ for (const width of [320, 1440]) {
 test("a failed default QR revoke retains the existing link and scans", async ({ page }) => {
   await open(page, 393, "light", { cards: 0, revokeFailure: true }, { shell: true, secure: true });
   await mount(page);
-  await page.getByRole("button", { name: "Agent One Profile", exact: true }).click();
+  await page.getByRole("button", { name: "One Profile", exact: true }).click();
   await expect(page.getByTestId("wallet-profile-scans")).toHaveText("3");
   const qr = page.getByRole("img", { name: "Your Wallet Profile QR code", exact: true });
   const originalQr = await qr.evaluate(el => el.innerHTML);

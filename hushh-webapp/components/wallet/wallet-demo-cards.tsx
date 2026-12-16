@@ -22,9 +22,9 @@ export type WalletDemoProfile = {
 
 /** System cards have stable identities separate from encrypted payment records. */
 const AGENT_CARDS = [
-  { id: "agent-one-profile", name: "Agent One Profile", kind: "Profile", finish: "profile" },
-  { id: "agent-one-referral", name: "Agent One Referral", kind: "Referral", finish: "referral" },
-  { id: "agent-one-nws", name: "Agent One NWS", kind: "NWS", finish: "nws" },
+  { id: "agent-one-profile", name: "One Profile", kind: "Profile", finish: "profile" },
+  { id: "agent-one-referral", name: "One Referral", kind: "Referral", finish: "referral" },
+  { id: "agent-one-nws", name: "One NWS", kind: "NWS", finish: "nws" },
 ] as const;
 
 // Compatibility export: these are now live identity surfaces, not sample bank cards.
@@ -80,7 +80,7 @@ function WalletAgentCardImage({ kind, name, profile, onArtworkLoad }: {
   const ready = currentImage?.loaded === true;
   return <div className={`@container ${styles.face}`}>
     <div data-testid="wallet-card-face" data-agent-card={kind} data-revealed="false" data-artwork-ready={ready} className={`${styles.artworkFrame} ${styles[kind]}`}>
-      {!ready ? <div className={styles.placeholder} aria-hidden="true"><strong>AGENT ONE</strong><span>{kind.toUpperCase()}</span></div> : null}
+      {!ready ? <div className={styles.placeholder} aria-hidden="true"><strong>ONE</strong><span>{kind.toUpperCase()}</span></div> : null}
       {currentImage ? <Image unoptimized loading="eager" key={currentImage.url} src={currentImage.url} alt={`${name}${kind === "nws" ? ". " + NWS_SAMPLE_DESCRIPTION : ""}`} width="1080" height="681" decoding="sync" draggable={false} className={styles.artwork} style={{ visibility: ready ? "visible" : "hidden" }} onLoad={() => {
         setImage((value) => value?.url === currentImage.url ? { ...value, loaded: true } : value);
         onArtworkLoad?.();

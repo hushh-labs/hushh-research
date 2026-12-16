@@ -175,7 +175,7 @@ describe("WalletWorkspace at scale", () => {
     // Exercise the real cohesive SVG renderer; only public asset I/O and the
     // browser object-URL boundary are replaced in JSDOM.
     vi.spyOn(walletCardArtwork, "loadWalletCardArtwork").mockImplementation(async (kind) =>
-      readFileSync(join(process.cwd(), `public/wallet/artwork/${kind}-v3.svg`), "utf8"));
+      readFileSync(join(process.cwd(), `public/wallet/artwork/${kind}-v4.svg`), "utf8"));
     const images = new Map<string, Blob>();
     vi.stubGlobal("URL", class extends URL {
       static createObjectURL = vi.fn((blob: Blob) => {
@@ -213,7 +213,7 @@ describe("WalletWorkspace at scale", () => {
     const originalImage = profileImage()!;
     const originalSource = originalImage.getAttribute("src");
     await act(async () => { fireEvent.load(originalImage); });
-    expect(screen.getByRole("img", { name: "Agent One Profile", exact: true, hidden: true })).toBeVisible();
+    expect(screen.getByRole("img", { name: "One Profile", exact: true, hidden: true })).toBeVisible();
 
     await act(async () => { changed?.(); });
     await waitFor(() => expect(ensure).toHaveBeenCalledOnce());
@@ -224,7 +224,7 @@ describe("WalletWorkspace at scale", () => {
     await waitFor(async () => expect(await renderedQr()).toBe("https://one.hushh.ai/c/rotated"), { timeout: 5000 });
     expect(profileImage()).not.toHaveAttribute("src", originalSource);
     await act(async () => { fireEvent.load(profileImage()!); });
-    expect(screen.getByRole("img", { name: "Agent One Profile", exact: true, hidden: true })).toBeVisible();
+    expect(screen.getByRole("img", { name: "One Profile", exact: true, hidden: true })).toBeVisible();
     expect(ensure).toHaveBeenCalledOnce();
     expect(getCard).toHaveBeenCalledTimes(2);
   });
@@ -378,7 +378,7 @@ describe("WalletWorkspace at scale", () => {
     expect(serviceMock.listCardSummaries).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["Card 0", "Agent One Profile"])("Back cancels Add to the selected %s and then returns to the collection", async (name) => {
+  it.each(["Card 0", "One Profile"])("Back cancels Add to the selected %s and then returns to the collection", async (name) => {
     serviceMock.listCardSummaries.mockResolvedValue(makeCards(1));
     render(<WalletWorkspace />);
     fireEvent.click(await screen.findByRole("button", { name: "Continue" }));

@@ -347,7 +347,7 @@ test(`Wallet scroll reveals lower cards and a left swipe opens the touched card 
   await expect(card.locator('[data-card-controls]').getByText("Name", { exact:true })).toBeVisible();
   await expect(card.locator('[data-card-controls]').getByRole("button", { name:"View details", exact:true })).toHaveCount(0);
   await card.getByRole("button", { name:"Back to card", exact:true }).click();
-  await card.getByRole("button", { name:"Agent One Referral", exact:true }).click();
+  await card.getByRole("button", { name:"One Referral", exact:true }).click();
   await expect(page.getByRole("region", { name: "Referral card details" })).toBeVisible();
   expect(await page.evaluate(() => window.__walletEvents ?? [])).toEqual([]);
   await page.getByRole("button", { name:"Back", exact:true }).click();

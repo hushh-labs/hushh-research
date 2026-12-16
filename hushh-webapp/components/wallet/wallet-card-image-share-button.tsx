@@ -54,7 +54,7 @@ export function useWalletCardImageShare({ cardId, profile, disabled = false, nat
     setSharing(true);
     const isEffectCurrent = () => lease.active && currentLease.current === lease && !disabled;
     try {
-      const outcome = await shareFile({ file: ready, isEffectCurrent, ...(workspaceChoice ? { workspaceChoice } : {}), title: `Agent One ${kind === "nws" ? "NWS" : kind === "referral" ? "Referral" : "Profile"}` });
+      const outcome = await shareFile({ file: ready, isEffectCurrent, ...(workspaceChoice ? { workspaceChoice } : {}), title: `One ${kind === "nws" ? "NWS" : kind === "referral" ? "Referral" : "Profile"}` });
       if (isEffectCurrent() && outcome === "download") notify(() => morphyToast.success("Card image downloaded"));
     } catch (error) {
       if (isEffectCurrent() && !isShareCancellationError(error)) notify(() => morphyToast.error("Could not share the card. Try again."));
