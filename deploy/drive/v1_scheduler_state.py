@@ -158,12 +158,12 @@ def _state(job: dict | None, origin: str) -> dict | None:
 
 
 def _set_job(origin: str) -> None:
-    exists = _describe() is not None
-    action = "update" if exists else "create"
+    if _describe() is None:
+        raise V1SchedulerError("V1 scheduler is absent; refusing implicit provisioning")
     args = [
         "scheduler",
         "jobs",
-        action,
+        "update",
         "http",
         JOB,
         f"--project={PROJECT}",
@@ -181,11 +181,7 @@ def _set_job(origin: str) -> None:
         "--max-backoff=120s",
         "--max-doublings=3",
     ]
-    args += (
-        ["--update-headers=Content-Type=application/json"]
-        if exists
-        else ["--headers=Content-Type=application/json"]
-    )
+    args.append("--update-headers=Content-Type=application/json")
     _run(*args)
 
 

@@ -104,9 +104,8 @@ fi
 
 if ! gcloud iam service-accounts describe "${SCHEDULER_SERVICE_ACCOUNT_EMAIL}" \
   --project="${PROJECT_ID}" >/dev/null 2>&1; then
-  gcloud iam service-accounts create "${SCHEDULER_SERVICE_ACCOUNT_NAME}" \
-    --project="${PROJECT_ID}" \
-    --display-name="Drive work drain scheduler" >/dev/null
+  echo "Existing UAT scheduler identity is missing or unreadable" >&2
+  exit 1
 fi
 
 # Cloud Scheduler's Google-managed service agent receives the project-scoped
@@ -133,15 +132,9 @@ COMMON_ARGS=(
   --max-doublings=3
 )
 
-if gcloud scheduler jobs describe "${JOB_NAME}" \
-  --project="${PROJECT_ID}" \
-  --location="${SCHEDULER_LOCATION}" >/dev/null 2>&1; then
-  gcloud scheduler jobs update http "${JOB_NAME}" "${COMMON_ARGS[@]}" \
-    --update-headers="Content-Type=application/json" >/dev/null
-else
-  gcloud scheduler jobs create http "${JOB_NAME}" "${COMMON_ARGS[@]}" \
-    --headers="Content-Type=application/json" >/dev/null
-fi
+# Missing or unreadable schedulers must never be provisioned by a release.
+gcloud scheduler jobs update http "${JOB_NAME}" "${COMMON_ARGS[@]}" \
+  --update-headers="Content-Type=application/json" >/dev/null
 
 # Editing a paused Cloud Scheduler job keeps it paused. A full UAT worker
 # rollout requires the ordinary document, suggestion and sharing drains to run.
