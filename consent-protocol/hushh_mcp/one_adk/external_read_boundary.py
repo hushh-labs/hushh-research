@@ -14,8 +14,8 @@ from typing import Any
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
+from hushh_mcp.one_adk.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.one_adk.pod_connector_tools import workspace_unavailable_message
-from hushh_mcp.pod_connectors.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
 
 logger = logging.getLogger(__name__)
@@ -562,7 +562,7 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
         operation = str((args or {}).get("operation") or "status").strip().lower()
         return tool.func is manage_connector and operation == "status"
     if name == "search_my_contacts":
-        from hushh_mcp.pod_connectors.contacts_tool import search_my_contacts
+        from hushh_mcp.one_adk.contacts_tool import search_my_contacts
 
         return tool.func is search_my_contacts
     return False
