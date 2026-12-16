@@ -397,6 +397,7 @@ import {
   DEFAULT_AGENT_PKM_AUTO_SAVE_POLICY,
   AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT,
 } from "@/lib/agent/agent-pkm-auto-save-policy";
+import { ChatEnrollmentRefusal } from "@/lib/agent/owner-pod-turn-errors";
 import { isChatKeyRefusal } from "@/lib/vault/one-chat-key";
 import { recoverMcpReviews } from "@/lib/agent/mcp-review-recovery";
 import {
@@ -10003,13 +10004,9 @@ export function AgentChatWorkspace({
           } : null;
           setVaultDialogOpen(true);
         }
-      } else {
-        // Ongoing turns in the canonical Main chat already updated local state and
-      // cache; skip hammering the single-worker pod with a forced conversation
-      // list reload on every turn.
-      if (!isMainChatTurn || turnStartedInOneStreamDraft) {
+      } else if (!(error instanceof ChatEnrollmentRefusal) && (!isMainChatTurn || turnStartedInOneStreamDraft)) {
+        // Refreshing history would repeat the same refused device enrollment.
         void loadConversationList(true).catch(() => undefined);
-      }
       }
       patchTurnSessionState({
         isChatLoading: false,
@@ -10418,8 +10415,12 @@ export function AgentChatWorkspace({
           error instanceof Error && error.message
             ? error.message
             : "Agent chat request failed.";
-        if (consentBundleId) {
-          consentFailure ??= { reason: message, error };
+        // A refused enrollment precedes dispatch. Neither consent history nor the
+        // conversation list can reconcile it without repeating the refused POST.
+        if (consentBundleId && !(error instanceof ChatEnrollmentRefusal)) {
+          // The stream callback carries only copy. Retain the rejection status for 409.
+          consentFailure ??= { reason: message };
+          consentFailure.error = error;
           result = await settleConsentFailure();
           if (!chatSessionRef.current.isCurrent(chatEpoch)) return "failed";
         } else {
@@ -10428,7 +10429,9 @@ export function AgentChatWorkspace({
           );
         }
       }
-      void loadConversationList(true).catch(() => undefined);
+      if (!(error instanceof ChatEnrollmentRefusal)) {
+        void loadConversationList(true).catch(() => undefined);
+      }
       setIsChatLoading(false);
       setIsStreaming(false);
       return result;

@@ -107,7 +107,8 @@ import { LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
 import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
-import { ownerPodTurnErrorMessage, refusalCode } from "@/lib/agent/owner-pod-turn-errors";
+import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
+import { ChatEnrollmentRefusal, ownerPodTurnErrorMessage, refusalCode } from "@/lib/agent/owner-pod-turn-errors";
 import { wakingChatTransport } from "@/lib/agent/one-chat-transport";
 import {
   stripAttachmentPreviewUrls,
@@ -2438,6 +2439,8 @@ async function streamAgentChatAttempt(input: {
     } catch (error) {
       assertTurnSessionCurrent();
       const failure = deadline.signal.aborted ? new AgentWakeTimeoutError() : error;
+      // Both transports require the same enrollment. Falling back would repeat the refused POST.
+      if (failure instanceof OwnerPodEnrollmentError) throw new ChatEnrollmentRefusal(failure);
       if (failure instanceof AgentWakeTimeoutError || failure instanceof PodNotReachedError) {
         throw new Error(formatAgentChatErrorMessage(failure.message, failure.code), { cause: failure });
       }
@@ -2595,6 +2598,7 @@ async function streamAgentChatAttempt(input: {
         if (error instanceof PodSendUnconfirmedError) {
           throw new AgentChatStreamLostError(threadId, begun, formatAgentChatErrorMessage(error.message, error.code));
         }
+        if (error instanceof OwnerPodEnrollmentError) throw new ChatEnrollmentRefusal(error);
         const explanation = error instanceof Error ? ownerPodTurnErrorMessage(error.message) : null;
         if (explanation) throw new Error(explanation, { cause: error });
         throw error;
@@ -4117,6 +4121,8 @@ async function streamAgentChatAttempt(input: {
           mcpVaultEpoch,
           !runStarted && (error as Error & { status?: number }).status === 403,
         );
+      } else if (error instanceof OwnerPodEnrollmentError) {
+        failure = new ChatEnrollmentRefusal(error);
       } else {
         const nextFailure = new Error(
           formatAgentChatErrorMessage(
@@ -4376,7 +4382,10 @@ async function streamAgentChatAttempt(input: {
     // raw "HTTP 403: {...}" error. The typed, owner-safe failure wins (thrown
     // below). Aborting our own read of a detached turn may also reject the run;
     // the turn itself is still running server-side and is reported as detached.
-    if (!failure && !detached) throw error;
+    if (!failure && !detached) {
+      if (error instanceof OwnerPodEnrollmentError) throw new ChatEnrollmentRefusal(error);
+      throw error;
+    }
   } finally {
     unsubscribeReceiptReset();
     if (receiptPrivate) agent.setMessages([]);
