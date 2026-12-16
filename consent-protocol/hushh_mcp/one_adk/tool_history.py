@@ -74,6 +74,9 @@ def normalize_tool_results(contents: list[Any]) -> tuple[list[Any], int, int]:
                     pending[call.id] = None
             elif call.name:
                 pending_idless[call.name] += 1
+        explicit_resp_ids = {
+            p.function_response.id for p in responses if getattr(p.function_response, "id", None)
+        }
         kept = []
         for part in parts:
             response = getattr(part, "function_response", None)
@@ -112,7 +115,9 @@ def normalize_tool_results(contents: list[Any]) -> tuple[list[Any], int, int]:
                 (
                     cid
                     for cid in pending_order
-                    if cid not in responded and pending.get(cid) == resp_name
+                    if cid not in responded
+                    and cid not in explicit_resp_ids
+                    and pending.get(cid) == resp_name
                 ),
                 None,
             )
