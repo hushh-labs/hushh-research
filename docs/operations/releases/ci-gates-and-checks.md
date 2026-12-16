@@ -227,9 +227,10 @@ by default. Explicit `REQUIRE_GITHUB_ALERTS_CLEAN=1`,
 `REQUIRE_GITHUB_DEPENDABOT_ALERTS_CLEAN=1` retains the fail-closed diagnostic:
 a missing reader, denied access or incomplete inventory fails the requested audit.
 Routine contributors need no repository-wide alert token on their laptops.
-Draft PRs
-run safety, governance and UI contract checks; selected expensive lanes run when
-the PR is ready. The non-required Merge Fidelity advisory also starts only when
+Draft PRs run safety, governance and UI contract checks. The named **PR Base Policy (draft)**
+step shares the Path filters checkout. Preflight and Draft Safety Gate both require
+its successful outcome. Reviewable PRs retain the standalone **PR Base Policy**
+job for queue evidence and run the selected expensive lanes. The non-required Merge Fidelity advisory also starts only when
 the PR is ready; `CI Status Gate` does not depend on it. `Draft Safety Gate` cannot
 satisfy merge or deployment admission.
 Manual `PR Validation` with scope `auto` or `all` provides full branch diagnostics.

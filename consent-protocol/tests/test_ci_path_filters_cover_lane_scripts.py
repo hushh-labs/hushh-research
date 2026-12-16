@@ -195,6 +195,26 @@ def test_plg_observations_check_all_build_contexts_without_expanding_lanes(tmp_p
     )
 
 
+def test_draft_policy_shares_the_paths_checkout_and_the_reviewable_pr_command():
+    jobs = _workflow()["jobs"]
+    policy = jobs["pr-base-policy"]
+    assert policy["if"] == (
+        "(github.event_name == 'pull_request' && github.event.pull_request.draft != true) || "
+        "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.uat_candidate_sha != '')"
+    )
+    paths = jobs["paths"]
+    assert paths["outputs"]["draft_policy"] == "${{ steps.draft-policy.outcome }}"
+    (draft,) = [step for step in paths["steps"] if step.get("id") == "draft-policy"]
+    assert draft["if"] == (
+        "!cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == true"
+    )
+    assert not draft.get("continue-on-error")
+    assert draft["env"] == policy["steps"][-1]["env"]
+    assert draft["run"] == policy["steps"][-1]["run"]
+    assert "verify-pr-base-policy.py" in draft["run"]
+    assert sum(step.get("uses") == "actions/checkout@v6" for step in paths["steps"]) == 1
+
+
 def test_dependency_review_filter_is_scoped_and_wired_to_preflight():
     jobs = _workflow()["jobs"]
     assert jobs["paths"]["outputs"]["dependencies"] == "${{ steps.filter.outputs.dependencies }}"

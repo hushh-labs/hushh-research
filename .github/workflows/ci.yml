@@ -237,7 +237,7 @@ jobs:
   pr-base-policy:
     name: "PR Base Policy"
     if: >-
-      github.event_name == 'pull_request' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.draft != true) ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.uat_candidate_sha != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -252,12 +252,12 @@ jobs:
       # and an inline expression is pasted into the script before bash parses it.
       - name: Verify PR target branch policy
         if: github.event_name == 'pull_request'
-        env:
+        env: &pr_policy_env
           GH_TOKEN: ${{ github.token }}
           PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: |
+        run: &pr_policy_command |
           python3 scripts/ci/verify-pr-base-policy.py \
             --base-ref "$PR_BASE_REF" \
             --head-ref "$PR_HEAD_REF" \
@@ -354,6 +354,7 @@ jobs:
       auth_health: ${{ steps.filter.outputs.auth_health }}
       dependencies: ${{ steps.filter.outputs.dependencies }}
       queue_selection_files: ${{ steps.filter.outputs.queue_selection_files }}
+      draft_policy: ${{ steps.draft-policy.outcome }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -862,6 +863,14 @@ jobs:
           (github.event_name == 'pull_request' && (github.event.pull_request.changed_files || 3000) >= 3000)
         run: python3 -I consent-protocol/scripts/generate_plg_observation_contract.py --check
 
+      # Drafts never produce queue receipts. Keep the named standalone job
+      # for reviewable PRs and the existing isolated dispatch preparation.
+      - name: PR Base Policy (draft)
+        id: draft-policy
+        if: "!cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == true"
+        env: *pr_policy_env
+        run: *pr_policy_command
+
   ui-contracts:
     name: "UI Contracts"
     runs-on: ubuntu-24.04
@@ -940,6 +949,13 @@ jobs:
           SECRET_SCAN="${{ needs['secret-scan'].result }}"
           DCO="${{ needs['dco-check'].result }}"
           PR_BASE_POLICY="${{ needs['pr-base-policy'].result }}"
+          if [ "${{ github.event_name }}" = pull_request ] && [ "${{ github.event.pull_request.draft }}" = true ]; then
+            if [ "$PR_BASE_POLICY" != skipped ]; then
+              echo "Unexpected standalone PR Base Policy result for draft: $PR_BASE_POLICY"
+              exit 1
+            fi
+            PR_BASE_POLICY="${{ needs.paths.outputs.draft_policy }}"
+          fi
           PATHS="${{ needs.paths.result }}"
 
           printf 'secret-scan=%s\n' "$SECRET_SCAN"
@@ -2006,6 +2022,13 @@ jobs:
           SECRET_SCAN="${{ needs['secret-scan'].result }}"
           DCO="${{ needs['dco-check'].result }}"
           PR_BASE_POLICY="${{ needs['pr-base-policy'].result }}"
+          if [ "${{ github.event_name }}" = pull_request ] && [ "${{ github.event.pull_request.draft }}" = true ]; then
+            if [ "$PR_BASE_POLICY" != skipped ]; then
+              echo "Unexpected standalone PR Base Policy result for draft: $PR_BASE_POLICY"
+              exit 1
+            fi
+            PR_BASE_POLICY="${{ needs.paths.outputs.draft_policy }}"
+          fi
           REPO_GOVERNANCE="${{ needs['repo-governance'].result }}"
           PATHS="${{ needs.paths.result }}"
           PREFLIGHT="${{ needs['preflight-gate'].result }}"

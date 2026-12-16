@@ -144,6 +144,7 @@ PATHS_OUTPUT_RE = re.compile(r"needs(?:\.paths|\['preflight-gate'\])\.outputs\.(
 class Run:
     event: str
     attempt: int = 1
+    draft: bool = False
     base_ref: str = ""
     ref: str = ""
     scope: str = ""
@@ -203,6 +204,7 @@ def _resolve(text: str, run: Run) -> str:
             return run.outputs.get(output.group(1), "")
         contexts = {
             "github.event_name": run.event,
+            "github.event.pull_request.draft": str(run.draft).lower(),
             "github.run_attempt": str(run.attempt),
             "github.base_ref": run.base_ref,
             "github.repository": "hushh-labs/hushh-research",
@@ -352,6 +354,31 @@ def test_abandoned_prerequisite_stops_expensive_work_and_reports_infrastructure(
     assert "GitHub infrastructure interruption" in result.stdout
     passed, output = _verdict(run, tmp_path)
     assert not passed and "GitHub infrastructure interruption" in output
+
+
+@pytest.mark.parametrize(
+    "draft,standalone,shared,allowed",
+    [
+        (True, "skipped", "success", True),
+        (True, "skipped", "", False),
+        (True, "skipped", "skipped", False),
+        (True, "skipped", "failure", False),
+        (True, "skipped", "cancelled", False),
+        (True, "skipped", "abandoned", False),
+        (True, "skipped", "unknown", False),
+        (True, "failure", "success", False),
+        (False, "skipped", "success", False),
+        (False, "success", "skipped", True),
+    ],
+)
+def test_pr_policy_requires_the_correct_evidence_in_both_gates(
+    tmp_path, draft, standalone, shared, allowed
+):
+    run = _selected().with_result("pr-base-policy", standalone)
+    run = replace(run, draft=draft, outputs={**run.outputs, "draft_policy": shared})
+    preflight = yaml.safe_load(WORKFLOW_PATH.read_text())["jobs"]["preflight-gate"]["steps"][0]
+    assert (_run_step(preflight, run, tmp_path).returncode == 0) is allowed
+    assert _verdict(run, tmp_path)[0] is allowed
 
 
 def test_changed_dependency_review_compares_all_pages_without_blocking_existing_debt(tmp_path):
