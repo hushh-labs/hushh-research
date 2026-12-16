@@ -131,6 +131,8 @@ def test_explicit_ci_control_scripts_are_controller_owned() -> None:
         "scripts/ci/runtime-contract-check.sh",
         "scripts/ci/secret-scan.sh",
         "scripts/ci/test_secret_scan_ranges.py",
+        "scripts/ci/watch_ci_window.py",
+        "scripts/ci/test_watch_ci_window.py",
         "scripts/ci/tag-last-known-good.sh",
         "scripts/ci/verify-predecessor-acceptance.py",
         "scripts/ops/audit_env_toggles.py",
@@ -144,6 +146,8 @@ def test_explicit_ci_control_scripts_are_controller_owned() -> None:
         assert selection.error is None
         assert selection.groups == ("controller",)
         assert "ci-path-ownership" in selection.check_ids
+        if path.endswith("watch_ci_window.py"):
+            assert "local-ci-window" in selection.check_ids
         assert {
             "runtime-config-contract", "deploy-secret-coverage", "protected-pipeline-edits"
         } <= set(selection.check_ids)
