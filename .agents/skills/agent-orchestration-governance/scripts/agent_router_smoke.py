@@ -226,6 +226,7 @@ def _native_budget_checks(command, host) -> list[str]:
         ([], 2, False),
         (host, 2, False),
         (empty, 2, True),
+        (empty + ["--monitored"], 0, False),
         (host + ["--open-agents", "1"], 1, False),
         (host + ["--open-agents", "2"], 0, False),
         (host + ["--child-state", "stalled", "--child-state", "running"], 0, False),
@@ -366,6 +367,19 @@ def _budget_checks(root: Path) -> list[str]:
         ):
             check(children, errors=False, sidebar_owner_states={}, overdue_owners=overdue,
                   idle_candidates=reusable, effective_available_slots=0)
+        monitored = ("--monitored",)
+        snapshot = {"owners": [retained[0]], "observed_at": current["checkpoint"]}
+        check(snapshot, monitored, requested=2, roster_observation="current", sidebar_owner_states={"idle": "idle"})
+        check(snapshot, (*monitored, "--write-path", "idle"), code=1, errors=True, roster_observation="current")
+        check(snapshot["owners"], roster_observation="static")
+        stale = dict(snapshot, observed_at=late["checkpoint"])
+        for value, status in ((snapshot["owners"], "missing"), ({"owners": []}, "missing"),
+                              (stale, "expired"), (dict(stale, owners=[]), "expired"),
+                              (dict(snapshot, observed_at=worker("future", -60, [])["checkpoint"]), "future"),
+                              (dict(snapshot, observed_at="bad"), "invalid")):
+            check(value, monitored, code=1, errors=True, roster_observation=status, sidebar_owner_states=None,
+                  effective_available_slots=0, idle_candidates=0, safe_to_spawn_requested_lanes=False)
+        check(stale, code=1, roster_observation="expired")
         _sidebar_checks(check, sidebar, current, idle, side_late, cleanup, retained)
         _path_checks(check, root, side_late, sidebar)
         _invalid_roster_checks(check, current, idle, late, cleanup, sidebar, retained, worker("future", -60, []))

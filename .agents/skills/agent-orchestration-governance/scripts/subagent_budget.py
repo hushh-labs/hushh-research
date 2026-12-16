@@ -22,6 +22,7 @@ DEFAULT_RECOVERY_SLOT = 1
 DEFAULT_MAX_NEW_LANES = 2
 EXPECTED_MAX_THREADS = 6
 EXPECTED_MAX_DEPTH = 1
+OBSERVATION_TTL = timedelta(minutes=10)
 CHILD_STATES = ("running", "idle", "stalled", "cleanup-failed", "unclosed")
 
 
@@ -45,6 +46,7 @@ class SubagentBudget:
     errors: list[str]
     observed_sidebar_sessions: int | None = None
     sidebar_owner_states: dict[str, str] | None = None
+    roster_observation: str = "static"
 
 
 def _load_agent_config(root: Path) -> tuple[int | None, int | None, list[str]]:
@@ -64,9 +66,13 @@ def _load_agent_config(root: Path) -> tuple[int | None, int | None, list[str]]:
     if not isinstance(max_threads, int):
         errors.append(f"{config_path}: agents.max_threads must be an integer")
         max_threads = None
+    elif max_threads != EXPECTED_MAX_THREADS:
+        errors.append(f"agents.max_threads must stay {EXPECTED_MAX_THREADS}; found {max_threads}")
     if not isinstance(max_depth, int):
         errors.append(f"{config_path}: agents.max_depth must be an integer")
         max_depth = None
+    elif max_depth != EXPECTED_MAX_DEPTH:
+        errors.append(f"agents.max_depth must stay {EXPECTED_MAX_DEPTH}; found {max_depth}")
     return max_threads, max_depth, errors
 
 
@@ -77,11 +83,34 @@ def _unique_fields(pairs):
     return fields
 
 
-def _read_roster(path: Path) -> tuple[int, int, dict[str, str], list[str], list[tuple[str, str]]]:
+def _utc(stamp, label: str) -> datetime:
+    error = f"expected UTC {label} YYYY-MM-DDTHH:MM:SSZ"
+    try:
+        parsed = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        raise ValueError(error) from None
+    if parsed.isoformat().replace("+00:00", "Z") != stamp:
+        raise ValueError(error)
+    return parsed
+
+
+def _read_roster(path: Path, monitored: bool):
     children = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_fields)
+    now = datetime.now(timezone.utc)
+    observation = "missing" if monitored else "static"
+    if isinstance(children, dict):
+        if children.keys() - {"observed_at", "owners"}:
+            raise ValueError("unexpected snapshot fields")
+        observation = "missing"
+        if "observed_at" in children:
+            age = now - _utc(children["observed_at"], "observed_at")
+            if age < timedelta(0):
+                observation = "future"
+            else:
+                observation = "expired" if age >= OBSERVATION_TTL else "current"
+        children = children.get("owners")
     if not isinstance(children, list):
         raise ValueError("expected a JSON array of child sessions")
-    now = datetime.now(timezone.utc)
     owners, overdue, claims = set(), [], []
     idle = 0
     sidebar: dict[str, str] = {}
@@ -107,18 +136,12 @@ def _read_roster(path: Path) -> tuple[int, int, dict[str, str], list[str], list[
         elif state == "idle":
             idle += 1
         if state == "running" or "checkpoint" in item:
-            stamp = item.get("checkpoint")
-            try:
-                checkpoint = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
-            except (TypeError, ValueError):
-                raise ValueError(f"expected UTC checkpoint YYYY-MM-DDTHH:MM:SSZ for {owner}") from None
-            if checkpoint.isoformat().replace("+00:00", "Z") != stamp:
-                raise ValueError(f"expected UTC checkpoint YYYY-MM-DDTHH:MM:SSZ for {owner}")
+            checkpoint = _utc(item.get("checkpoint"), f"checkpoint for {owner}")
             if checkpoint > now:
                 raise ValueError(f"future checkpoint for {owner}")
             if state == "running" and now - checkpoint >= timedelta(minutes=10):
                 overdue.append(owner)
-    return len(children) - len(sidebar), idle, sidebar, overdue, claims
+    return len(children) - len(sidebar), idle, sidebar, overdue, claims, observation
 
 
 ClaimKey = tuple[int, int, tuple[str, ...]]
@@ -219,17 +242,24 @@ def compute_budget(
     write_paths: tuple[str, ...] = (),
     idle_agents: int | None = None,
     roster: Path | None = None,
+    monitored: bool = False,
 ) -> SubagentBudget:
     max_threads, max_depth, errors = _load_agent_config(root)
     if host_slots is not None and host_slots < 1:
         errors.append("host_slots must include at least the parent")
     overdue, claims = [], []
     sidebar = None
+    observation = "missing" if monitored else "static"
     if roster is not None:
         try:
-            open_agents, idle_agents, sidebar, overdue, claims = _read_roster(roster)
+            open_agents, idle_agents, sidebar, overdue, claims, observation = _read_roster(roster, monitored)
         except (OSError, ValueError) as exc:
+            observation = "invalid"
             errors.append(f"invalid roster: {exc}")
+    if observation not in ("current", "static"):
+        errors.append(f"{observation} roster observation. Retain prior claims and refresh observed_at from the host.")
+        # Still check supplied paths, but never publish stale state as a transition or release.
+        sidebar = open_agents = idle_agents = None
     claims.extend(("parent/proposed", name) for name in write_paths)
     errors.extend(_validate_path_claims(root, claims))
     if open_agents is not None and open_agents < 0:
@@ -242,12 +272,6 @@ def compute_budget(
         errors.append("recovery_slot must be >= 1")
     if max_new_lanes < 1:
         errors.append("max_new_lanes must be >= 1")
-    if max_threads is not None and max_threads != EXPECTED_MAX_THREADS:
-        errors.append(
-            f"agents.max_threads must stay {EXPECTED_MAX_THREADS}; found {max_threads}"
-        )
-    if max_depth is not None and max_depth != EXPECTED_MAX_DEPTH:
-        errors.append(f"agents.max_depth must stay {EXPECTED_MAX_DEPTH}; found {max_depth}")
 
     configured_threads = max_threads if isinstance(max_threads, int) else 0
     limit = min(configured_threads, host_slots) if host_slots is not None else configured_threads
@@ -270,6 +294,7 @@ def compute_budget(
         open_agents=open_agents,
         observed_sidebar_sessions=len(sidebar) if sidebar is not None else None,
         sidebar_owner_states=sidebar,
+        roster_observation=observation,
         recovery_slot=recovery_slot,
         requested_lanes=max(requested_lanes, 0),
         default_max_new_lanes=max_new_lanes,
@@ -289,6 +314,7 @@ def _text(payload: SubagentBudget) -> str:
         f"Configured cap: max_threads={payload.max_threads}, max_depth={payload.max_depth}",
         f"Host slots including parent: {payload.host_slots if payload.host_slots is not None else 'unknown'}",
         f"Open native agents supplied: {payload.open_agents}",
+        f"Roster observation: {payload.roster_observation}",
         f"Observed sidebar sessions: {payload.observed_sidebar_sessions if payload.observed_sidebar_sessions is not None else 'unknown'}",
         f"Idle candidates for reuse: {payload.idle_candidates if payload.idle_candidates is not None else 'unknown'}",
         f"Overdue checkpoints: {', '.join(payload.overdue_owners) or 'none reported'}",
@@ -315,6 +341,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Compute safe subagent fan-out budget.")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--host-slots", type=int, help="Verified native host slots including parent.")
+    parser.add_argument("--monitored", action="store_true",
+                        help="Require --roster with owners and UTC observed_at (YYYY-MM-DDTHH:MM:SSZ) less than 10 minutes old.")
     children = parser.add_mutually_exclusive_group()
     children.add_argument("--open-agents", type=int, help="Retained native children.")
     children.add_argument("--roster", type=Path, help="All retained owners with owner_type native (default) or sidebar, state, UTC checkpoint and paths.")
@@ -339,6 +367,7 @@ def main() -> int:
         args.root.resolve(),
         host_slots=args.host_slots,
         roster=args.roster,
+        monitored=args.monitored,
         open_agents=len(args.child_state) if args.child_state else args.open_agents,
         write_paths=tuple(args.write_path),
         idle_agents=args.child_state.count("idle") if args.child_state else None,
