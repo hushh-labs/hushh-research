@@ -507,9 +507,24 @@ for (const width of [390, 1280]) {
     const fixture = await openFixture(page, width, false, "standard", false, true);
     await page.route("**/api/one/calendar/meetings", route => {
       const body = route.request().postDataJSON() as { date: string; time_zone: string; query: string; mode?: string; account_id: string };
-      if (body.mode === "activity" || body.mode === "archive") return route.fulfill({
-        json: { account_id: body.account_id, complete: true, memory_complete: true, next_offset: null, events: [] },
-      });
+      if (body.mode === "activity" || body.mode === "archive") {
+        const fixtures = [
+          { id: "design-review", title: "Design review", account: "default", start: "2026-10-14T05:00:00Z", end: "2026-10-14T05:30:00Z", attendee_count: 2, has_agenda: false },
+          { id: "product-sync", title: "Product sync", account: "work", start: "2026-10-14T05:30:00Z", end: "2026-10-14T06:00:00Z" },
+          { id: "release-check", title: "Release check", account: "work", start: "2026-10-02T09:00:00Z", end: "2026-10-02T09:30:00Z", status: "cancelled", cancel_reason: "Moved to async" },
+          { id: "planning", title: "Planning", account: "default", start: "2026-10-12T09:00:00Z", end: "2026-10-12T09:30:00Z", outcome: "Approve the workspace" },
+        ];
+        const events = (body.mode === "activity" ? fixtures.slice(0, 2) : fixtures.slice(2))
+          .filter(event => event.account === body.account_id)
+          .map(({ start, end, ...event }) => ({
+            status: "confirmed", can_edit: true, revision: "b".repeat(64), calendar_id: "primary", ...event,
+            start: { dateTime: start }, end: { dateTime: end },
+            attendees: [{ email: "maya@example.test", display_name: "Maya" }],
+          }));
+        return route.fulfill({
+          json: { account_id: body.account_id, complete: true, memory_complete: true, next_offset: null, events },
+        });
+      }
       const rows = [
         { id: "notes", calendar_id: "primary", account_id: "default", occurrence_id: "a".repeat(64), grant_id: "b".repeat(64), sources: [{ calendar_id: "primary", event_id: "notes" }], title: "QA Design review", start: { dateTime: "2026-10-14T09:00:00Z" }, artifact_kinds: ["notes"], availability: { notes: "available" }, discovery: "checked", file_state: "available" },
         { id: "video", calendar_id: "primary", account_id: "default", occurrence_id: "c".repeat(64), grant_id: "b".repeat(64), sources: [{ calendar_id: "primary", event_id: "video" }], title: "QA Product demo", start: { dateTime: "2026-10-14T08:00:00Z" }, artifact_kinds: ["recording"], availability: { recording: "available" }, discovery: "checked", file_state: "available" },
@@ -528,6 +543,10 @@ for (const width of [390, 1280]) {
     const chart = page.getByRole("button", { name: /^Monday,/ });
     await chart.click();
     await expect(chart).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Shorten to 25m" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add agenda" })).toBeVisible();
+    await expect(page.getByText("Reason · Moved to async")).toBeVisible();
+    await expect(page.getByText("Outcome · Approve the workspace")).toBeVisible();
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-overview-${width}.png`), fullPage: true });
     const libraryEntry = page.getByRole("button", { name: "Meeting files" });
     await libraryEntry.scrollIntoViewIfNeeded();
