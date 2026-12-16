@@ -111,6 +111,16 @@ def oauth_project_id(client_id: str) -> Optional[str]:
     return match.group(1) if match else None
 
 
+def client_matches_active_configuration(profile: str, client_id: str) -> bool:
+    """False when an active OAuth client is configured for ``profile`` and mismatches ``client_id``."""
+    if profile in {"owner_client", "hub_google_bridge"}:
+        return True
+    configured = native_client_id(profile)
+    if not configured:
+        return True
+    return configured == client_id
+
+
 def validate_native_client(
     profile: str, client_id: str, redirect_uri: Optional[str] = None
 ) -> None:
