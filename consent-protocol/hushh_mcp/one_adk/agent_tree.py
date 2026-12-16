@@ -664,15 +664,36 @@ def _build_synthetic_function_response_parts(missing_calls: list[Any]) -> list[A
     return synthetic_parts
 
 
-def _interrupted_model_boundary() -> Any:
+_SYNTHETIC_INTERRUPTED_STATUSES = frozenset({"interrupted_read", "interrupted_unknown_outcome"})
+
+
+def is_healed_synthetic_function_response_turn(content: Any) -> bool:
+    """Return True when ``content`` is a user function_response turn containing healed interruptions."""
+    if getattr(content, "role", None) != "user":
+        return False
+    parts = getattr(content, "parts", None) or []
+    responses = [
+        resp for part in parts if (resp := getattr(part, "function_response", None)) is not None
+    ]
+    if not responses:
+        return False
+    return any(
+        isinstance(getattr(resp, "response", None), dict)
+        and resp.response.get("status") in _SYNTHETIC_INTERRUPTED_STATUSES
+        for resp in responses
+    )
+
+
+def interrupted_model_boundary() -> Any:
     return genai_types.Content(
         role="model",
         parts=[
-            genai_types.Part.from_text(
-                text="The previous step was interrupted before completion."
-            )
+            genai_types.Part.from_text(text="The previous step was interrupted before completion.")
         ],
     )
+
+
+_interrupted_model_boundary = interrupted_model_boundary
 
 
 def heal_unanswered_function_calls(contents: list[Any]) -> int:
@@ -696,9 +717,7 @@ def heal_unanswered_function_calls(contents: list[Any]) -> int:
         current = contents[idx]
         parts = getattr(current, "parts", None) or []
         calls = [
-            call
-            for part in parts
-            if (call := getattr(part, "function_call", None)) is not None
+            call for part in parts if (call := getattr(part, "function_call", None)) is not None
         ]
         if calls:
             if idx + 1 < total:
@@ -728,20 +747,25 @@ def heal_unanswered_function_calls(contents: list[Any]) -> int:
                             remaining_responses.pop(match_idx)
                             continue
                     unmatched_by_id.append(call)
-                answered_name_counts: Counter[str] = Counter(
+                idless_resp_name_counts: Counter[str] = Counter(
                     str(getattr(resp, "name", "") or "")
                     for resp in remaining_responses
-                    if getattr(resp, "name", None)
+                    if not str(getattr(resp, "id", "") or "") and getattr(resp, "name", None)
+                )
+                ided_resp_name_counts: Counter[str] = Counter(
+                    str(getattr(resp, "name", "") or "")
+                    for resp in remaining_responses
+                    if str(getattr(resp, "id", "") or "") and getattr(resp, "name", None)
                 )
                 missing_calls: list[Any] = []
                 for call in unmatched_by_id:
                     cid = str(getattr(call, "id", "") or "")
-                    if cid:
-                        missing_calls.append(call)
-                        continue
                     cname = str(getattr(call, "name", "") or "")
-                    if cname and answered_name_counts[cname] > 0:
-                        answered_name_counts[cname] -= 1
+                    if cname and idless_resp_name_counts[cname] > 0:
+                        idless_resp_name_counts[cname] -= 1
+                        continue
+                    if not cid and cname and ided_resp_name_counts[cname] > 0:
+                        ided_resp_name_counts[cname] -= 1
                         continue
                     missing_calls.append(call)
                 if missing_calls:
@@ -837,6 +861,17 @@ def inject_dynamic_turn_context_before_model(callback_context: Any, llm_request:
         ):
             parts.append(part)
             return None
+    if contents and is_healed_synthetic_function_response_turn(contents[-1]):
+        contents.append(interrupted_model_boundary())
+    elif contents and getattr(contents[-1], "role", None) == "user":
+        tail_parts = list(getattr(contents[-1], "parts", None) or [])
+        tail_parts.append(part)
+        contents[-1] = (
+            contents[-1].model_copy(update={"parts": tail_parts})
+            if hasattr(contents[-1], "model_copy")
+            else genai_types.Content(role="user", parts=tail_parts)
+        )
+        return None
     contents.append(genai_types.Content(role="user", parts=[part]))
     return None
 

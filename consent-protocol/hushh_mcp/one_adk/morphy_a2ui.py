@@ -2266,6 +2266,10 @@ def build_verified_advisors_surface(
     )
 
 
+_DEFAULT_ADVISOR_ACCESS_TERMS = "Access for one review session only; revocable anytime."
+_DEFAULT_ADVISOR_FEE_TERMS = "Advisor fee confirmed in writing before any payment."
+
+
 def build_advisor_review_brief_surface(
     *,
     advisor_name: str = "Verified RIA (to be selected)",
@@ -2274,8 +2278,8 @@ def build_advisor_review_brief_surface(
     portfolio_snapshot: Mapping[str, Any] | None = None,
     consent_will_share: Sequence[str] = (),
     consent_will_not_share: Sequence[str] = (),
-    access_terms: str = "Access for one review session only; revocable anytime.",
-    fee_terms: str = "Advisor fee confirmed in writing before any payment.",
+    access_terms: str = _DEFAULT_ADVISOR_ACCESS_TERMS,
+    fee_terms: str = _DEFAULT_ADVISOR_FEE_TERMS,
     questions: Sequence[str] = (),
     call_script: str | None = None,
     surface_id: str | None = None,
@@ -2340,7 +2344,9 @@ def build_advisor_review_brief_surface(
                 "value": "; ".join(will_not_items)[:280],
             }
         )
-    kv_rows.append({"label": "Access & fees", "value": f"{access_terms} {fee_terms}".strip()[:280]})
+    clean_access = str(access_terms or "").strip() or _DEFAULT_ADVISOR_ACCESS_TERMS
+    clean_fee = str(fee_terms or "").strip() or _DEFAULT_ADVISOR_FEE_TERMS
+    kv_rows.append({"label": "Access & fees", "value": f"{clean_access} {clean_fee}".strip()[:280]})
 
     body_ids = ["brief_overview"]
     components: list[dict[str, Any]] = [

@@ -74,7 +74,9 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
             "movers, call get_market_movers and cite ONLY tickers returned by the tool (never call "
             "google_search for movers). Report live spot price, today's percent change, valuation "
             "multiples when present, quote source, and timestamp; keep live spot prices strictly "
-            "distinct from saved statement prices. End with suggest_follow_ups (2 concrete next steps)."
+            "distinct from saved statement prices. In typed_chat when suggest_follow_ups is "
+            "available and not waiting for confirmation or setup, end with suggest_follow_ups "
+            "(2 concrete next steps)."
         ),
         prefetch_targets=("yahoo_quote_fast",),
         exemplars=(
@@ -108,8 +110,9 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
             "position is at a loss. Call get_cached_stock_verdict for instant screening, "
             "moat thesis, avoid-list status, and valuation multiples. For full stock analysis "
             "or debate in typed Chat, offer FinanceStockPreview for confirmation. A quote or "
-            "cached screen does not establish a committee result. In typed_chat when not "
-            "waiting for confirmation, end with suggest_follow_ups (2 concrete next steps)."
+            "cached screen does not establish a committee result. In typed_chat when "
+            "suggest_follow_ups is available and not waiting for confirmation or setup, end with "
+            "suggest_follow_ups (2 concrete next steps)."
         ),
         prefetch_targets=("renaissance_verdict", "yahoo_quote_fast", "sec_cache_check"),
         exemplars=(
@@ -143,8 +146,10 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
             "the user has no portfolio unless read_portfolio_context returns unavailable. Preserve "
             "exact native currency, observation date, and totals; surface look-through ETF tech "
             "overlap, separate dollar vs percent losers with breakeven percent, flag synthetic QA "
-            "test files honestly, never repeat prior turns in a multi-turn rollup, and end with "
-            "suggest_follow_ups (2 concrete next steps). Inline cards render below your text."
+            "test files honestly, never repeat prior turns in a multi-turn rollup, and in "
+            "typed_chat (when suggest_follow_ups is available and not waiting for upload or "
+            "confirmation) end with suggest_follow_ups (2 concrete next steps). Inline cards "
+            "render below your text."
         ),
         prefetch_targets=("pod_pkm_portfolio",),
         exemplars=(
@@ -178,7 +183,8 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
             "FinancePortfolioUpload unless read_portfolio_context returns unavailable. Highlight "
             "look-through tech concentration and tax-aware rebalancing, separate biggest dollar "
             "losses vs worst percent losses, proactively offer prepare_advisor_review_brief right "
-            "in chat (nothing shared without approval), and end with suggest_follow_ups (2 steps)."
+            "in chat (nothing shared without approval), and in typed_chat (when suggest_follow_ups "
+            "is available and not waiting for approval or upload) end with suggest_follow_ups (2 steps)."
         ),
         prefetch_targets=("pod_pkm_portfolio", "advisors_feed"),
         exemplars=(
@@ -209,8 +215,10 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
             "Call read_plaid_financial_posture / read_plaid_mirror for linked bank balances, "
             "financial.derived_v1 monthly cash flow, recurring bills, and verbatim nws_report "
             "(never recompute Net Worth Score). If Plaid returns connect_required or not_connected, "
-            "state plainly that no bank is linked yet, note saved brokerage cash if available, offer "
-            "manage_connector(provider='plaid') inline, and end with suggest_follow_ups (2 steps)."
+            "state plainly that no bank is linked yet, note saved brokerage cash if available, and "
+            "offer manage_connector(provider='plaid') inline (skip suggest_follow_ups during "
+            "connector onboarding/setup). When reporting connected cash flow or NWS in typed_chat "
+            "with suggest_follow_ups available, end with suggest_follow_ups (2 steps)."
         ),
         prefetch_targets=("pod_pkm_plaid_nws",),
         exemplars=(
@@ -275,7 +283,9 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
             "persona, holdings, and locality), read_advisor_brochure_fees, or "
             "propose_advisor_enquiry_or_booking directly in Chat. Explicitly list each matched "
             "advisor's full name, CRD number, and honest Form ADV fee disclosure with FINRA "
-            "BrokerCheck and SEC IAPD links (never invent $0 minimums). End with suggest_follow_ups."
+            "BrokerCheck and SEC IAPD links (never invent $0 minimums). In typed_chat when "
+            "suggest_follow_ups is available and not waiting for confirmation, approval, or review "
+            "action, end with suggest_follow_ups (2 steps)."
         ),
         prefetch_targets=("advisors_feed", "brochure_index"),
         exemplars=(

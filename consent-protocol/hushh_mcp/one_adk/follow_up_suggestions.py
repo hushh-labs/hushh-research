@@ -137,9 +137,7 @@ def ends_turn_after_answer_and_only_call(tool_context: ToolContext, tool_name: s
             if isinstance(a2ui_id, str) and a2ui_id in outcomes:
                 if outcomes[a2ui_id] != "card_offered":
                     return False
-            elif not can_admit_a2ui_sidecar_call(
-                getattr(a2ui_call, "args", None), tool_context
-            ):
+            elif not can_admit_a2ui_sidecar_call(getattr(a2ui_call, "args", None), tool_context):
                 return False
     return _has_answer_text(step)
 
@@ -149,10 +147,10 @@ async def suggest_follow_ups(suggestions: list[str], tool_context: ToolContext) 
 
     Call this only in typed chat, only after a substantive answer where a natural
     next step exists, and only at the end of the same response that holds your
-    answer (alone or paired with react_to_message, never alongside any other tool
-    call). Each suggestion is something the person could send you next, in their
-    own voice, at most about 60 characters, and something your own tools can
-    actually do.
+    answer (alone or paired with react_to_message or send_a2ui_json_to_client,
+    never alongside any other tool call). Each suggestion is something the person
+    could send you next, in their own voice, at most about 60 characters, and
+    something your own tools can actually do.
     """
     if tool_context.state.get(STATE_EXECUTION_SURFACE) != "typed_chat":
         return {"status": "unavailable"}
