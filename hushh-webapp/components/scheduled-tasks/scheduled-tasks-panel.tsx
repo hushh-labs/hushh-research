@@ -194,7 +194,7 @@ export function useScheduledTasksModel(
       : runAt === undefined
       ? client.control(task, operation, signal)
       : client.control(task, operation, signal, runAt);
-    let refusal = "Could not confirm the change. Refresh scheduled runs to check.";
+    let refusal = "Could not confirm the change. Refresh scheduled work to check.";
     const request = action.then((updated) => {
       settledState = updated.state;
       return updated;
@@ -481,7 +481,7 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
         </p>
       )}
       {selectedId && status && !status.tasks.some(task => task.id === selectedId) ? (
-        <p role="status" className="text-sm text-muted-foreground">This schedule wasn’t found on your current Pod.</p>
+        <p role="status" className="text-sm text-muted-foreground">This scheduled task wasn’t found.</p>
       ) : null}
       {inline && rows ? <SurfaceInset className="p-0">{rows}</SurfaceInset> : rows}
     </>
