@@ -6697,7 +6697,8 @@
       ],
       "authorization": {
         "guard_ids": [
-          "auth_signed_in"
+          "auth_signed_in",
+          "manual_user_execution"
         ],
         "ownership": "server_resolved_for_target_entity",
         "predicates": [
@@ -6705,6 +6706,11 @@
             "authority": "server",
             "effect": "required",
             "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "manual_user_execution"
           }
         ],
         "server_revalidation": "identity_consent_and_domain_service"
@@ -6722,17 +6728,17 @@
       },
       "description": "Opens chat from identity verification when Stripe is unavailable or repeated failures need help.",
       "execution": {
-        "binding_ref": "route:/",
+        "binding_ref": "render:identity_verification.chat_help",
         "executor": {
-          "kind": "existing_route",
+          "kind": "typed_render",
           "settlement": "directive_ledger_settlement"
         },
         "mode": "client_directive",
-        "outcome": "NAVIGATE",
+        "outcome": "RENDER",
         "target": {
-          "path": "route",
-          "status": "wired",
-          "target": "/"
+          "path": "",
+          "status": "unwired",
+          "target": ""
         }
       },
       "goal_id": "goal.identity_verification.chat_help",
@@ -6755,7 +6761,7 @@
       "kind": "action",
       "label": "Get help in chat",
       "navigation": {
-        "fallback": "/",
+        "fallback": null,
         "routes": [
           "/one/identity-verification"
         ],
@@ -6801,18 +6807,19 @@
       },
       "preconditions": {
         "guard_ids": [
-          "auth_signed_in"
+          "auth_signed_in",
+          "manual_user_execution"
         ],
-        "mounted_surface_required": false,
+        "mounted_surface_required": true,
         "requires_signed_in": true,
         "requires_vault": false
       },
-      "render_surface": null,
+      "render_surface": "render.data_card",
       "required_entities": [],
       "search_keywords": [],
-      "settlement_proof": "validated_route_settlement",
+      "settlement_proof": "approved_render_acknowledgement",
       "side_effect": {
-        "classification": "navigation"
+        "classification": "render_or_guidance"
       },
       "supported_entrypoints": [
         "voice",
@@ -59130,7 +59137,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "89282ad5d068fefecae213e2e4cf40562c7dc781e81c80a5658c487d49b75edc",
+      "projection_digest": "3e635367ac8e938fd65eceae62d02f3982f0f28336a1d50373bb4622f05eebb9",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59149,7 +59156,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "6b01aac7a47bf3c1",
+      "source_revision": "76c13cf0cf9fe3b7",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -60667,7 +60674,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "6b01aac7a47bf3c1",
+    "source_revision": "76c13cf0cf9fe3b7",
     "web": {
       "actions": [
         {
@@ -60710,7 +60717,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "28bbbc257e19054ad2e0a51c7ae81f993f5db96f55f1da59e55f61807604ec2d",
+      "projection_digest": "9f2aedfe1f8c7b0ad2a03137d990663edcb471b2f3d03716eab5367361083983",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60729,7 +60736,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "6b01aac7a47bf3c1",
+      "source_revision": "76c13cf0cf9fe3b7",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -62286,7 +62293,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "6b01aac7a47bf3c1",
+  "revision": "76c13cf0cf9fe3b7",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -62812,7 +62819,6 @@
     },
     {
       "action_ids": [
-        "identity_verification.chat_help",
         "identity_verification.leave"
       ],
       "capability_id": "screen:/one/identity-verification",
@@ -64415,9 +64421,7 @@
       "actions:identity_verification.chat_help"
     ],
     "breaking": [],
-    "changed": [
-      "screens:screen:/one/identity-verification"
-    ],
+    "changed": [],
     "compatible": [],
     "deprecated": [],
     "from_revision": "bbce8b4a925516bc",
@@ -66794,18 +66798,18 @@
     "capability_graph_evolution": "e703707a075af934b64eba75bba0cd77a4e2bc7744a36441a11ecdd87ee249b4",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "dd7056e41487a17c9c7a84e723333d556b9617abe14d2d114887f3cedba6be81",
+    "kai_action_gateway": "9ebd21fa6f6ceb9c6b6f611802a4635064cd4679cd0f04c14b2bf4bbeec5f6c1",
     "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
     "product_agent_registry": "66145129e3e01bbd96f6c51dcfc6cd16d1d3493107fc6a54114aa75faa0de688",
-    "route_orchestration_index": "d355a89e9f515e5951e83c9886210479426b4d258989044a508a60eae18b8622",
+    "route_orchestration_index": "0cae9f61a6df7c78c5ff6763e5b9ebe510c114723efcfabf8db66741d8fbebe9",
     "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
   },
-  "source_revision": "6b01aac7a47bf3c1",
+  "source_revision": "76c13cf0cf9fe3b7",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "6b01aac7a47bf3c1",
+    "current_graph_revision": "76c13cf0cf9fe3b7",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {

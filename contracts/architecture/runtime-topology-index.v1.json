@@ -4190,7 +4190,6 @@
       "semantic_routes": [],
       "voice": {
         "action_ids": [
-          "identity_verification.chat_help",
           "identity_verification.leave"
         ],
         "delegate_agent_ids": [],
@@ -7754,13 +7753,13 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "dd7056e41487a17c9c7a84e723333d556b9617abe14d2d114887f3cedba6be81",
+    "action_gateway": "9ebd21fa6f6ceb9c6b6f611802a4635064cd4679cd0f04c14b2bf4bbeec5f6c1",
     "agent_registry": "66145129e3e01bbd96f6c51dcfc6cd16d1d3493107fc6a54114aa75faa0de688",
     "cache_manifest": "f6cc2466da90063ded91d828cf9e4d0be5ec14998e0b249378e6aa5061e338ec",
     "data_plane": "03c5e1633be1522f877798c6679d82426e6c1c811ece26b4680e9153f7d42443",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "32811d01052b9b481b12d15072dab63ab76a5eaceef593bd13ba2f371ef86e1e",
-    "route_index": "d355a89e9f515e5951e83c9886210479426b4d258989044a508a60eae18b8622",
+    "route_index": "0cae9f61a6df7c78c5ff6763e5b9ebe510c114723efcfabf8db66741d8fbebe9",
     "route_layout": "801c8b1d06a5c9af8ab996db8b1ded3d02818734760df71a35b031802fc258f3",
     "surface_map": "5622ea5175e561f05a426204514d097c2c16223826591c31a75e7162c1fdb3dc",
     "topology_contract": "f7648e6890e00ada03ed0a52648c819e937d33aa956a0cfb146629a1908e2779",

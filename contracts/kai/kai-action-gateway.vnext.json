@@ -6941,18 +6941,19 @@
         "requires_persona_switch_confirmation": false
       },
       "guard_ids": [
-        "auth_signed_in"
+        "auth_signed_in",
+        "manual_user_execution"
       ],
       "risk_level": "low",
-      "execution_policy": "allow_direct",
+      "execution_policy": "manual_only",
       "activation_policy": "none",
       "siri_mode": "unsupported",
       "siri_requires_vault": false,
       "siri_vault_locked_fallback_action_id": null,
       "execution_target": {
-        "status": "wired",
-        "path": "route",
-        "target": "/"
+        "status": "unwired",
+        "reason": "The owner can open Chat using the visible help link during an outage or after repeated failures.",
+        "intended_handler": "ChatHelp"
       },
       "control_ids": [
         "identity_verification_chat_help"
@@ -6965,7 +6966,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /"
+          "current route becomes /one/identity-verification"
         ],
         "backend_effects": []
       },
@@ -6988,11 +6989,7 @@
             "type": "action",
             "action_id": "identity_verification.chat_help",
             "label": "Get help in chat",
-            "failure_behavior": "stop",
-            "settlement_target": {
-              "route": "/",
-              "screen": "identity_verification"
-            }
+            "failure_behavior": "stop"
           }
         ],
         "progress_contract": {

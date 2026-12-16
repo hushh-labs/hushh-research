@@ -100,13 +100,13 @@
         "hidden_navigable": false,
         "navigation_prerequisites": ["The Get help in chat link is visible."]
       },
-      "guard_ids": ["auth_signed_in"],
+      "guard_ids": ["auth_signed_in", "manual_user_execution"],
       "risk_level": "low",
-      "execution_policy": "allow_direct",
+      "execution_policy": "manual_only",
       "execution_target": {
-        "status": "wired",
-        "path": "route",
-        "target": "/"
+        "status": "unwired",
+        "reason": "The owner can open Chat using the visible help link during an outage or after repeated failures.",
+        "intended_handler": "ChatHelp"
       },
       "control_ids": ["identity_verification_chat_help"],
       "state_exposure": [],
