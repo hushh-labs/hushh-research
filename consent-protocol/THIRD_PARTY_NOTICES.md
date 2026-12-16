@@ -123,7 +123,7 @@ SOFTWARE.
 - `fastapi` `0.136.0` — MIT
 - `fastavro` `1.13.1` — MIT
 - `fastembed` `0.9.1` — Apache-2.0
-- `filelock` `4.2.4` — MIT
+- `filelock` `4.3.0` — MIT
 - `filetype` `1.2.0` — MIT License
 - `firebase_admin` `7.1.0` — Apache Software License
 - `Flask` `3.1.3` — BSD-3-Clause
