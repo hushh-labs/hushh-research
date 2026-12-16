@@ -8,6 +8,8 @@ import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
 const mock = vi.hoisted(() => ({
   replay: vi.fn(),
+  renew: vi.fn(),
+  expiry: null as number | null,
   getVaultKey: vi.fn(() => "synthetic"),
   unlocked: true,
   native: false,
@@ -28,7 +30,10 @@ vi.mock("@/lib/services/api-service", () => ({
 }));
 vi.mock("@/lib/vault/one-chat-key", () => ({ oneChatKeyHeaders: async () => ({}) }));
 vi.mock("@/lib/vault/vault-context", () => ({
-  useVault: () => ({ isVaultUnlocked: mock.unlocked, getVaultKey: mock.getVaultKey }),
+  useVault: () => ({
+    isVaultUnlocked: mock.unlocked, getVaultKey: mock.getVaultKey,
+    tokenExpiresAt: mock.expiry, retryOwnerTokenRenewal: mock.renew,
+  }),
 }));
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => mock.native } }));
 vi.mock("@/lib/morphy-ux/morphy", () => ({
@@ -62,6 +67,8 @@ beforeEach(() => {
   vi.stubEnv("NEXT_PUBLIC_OBSERVABILITY_ENV", "uat");
   vi.stubEnv("NEXT_PUBLIC_ENVIRONMENT_MODE", "uat");
   mock.unlocked = true;
+  mock.expiry = Date.now() + 24 * 60 * 60_000;
+  mock.renew.mockReset().mockResolvedValue(undefined);
   mock.native = false;
   mock.getVaultKey.mockClear();
   mock.replay.mockReset().mockImplementation(async (id, attempt) => receipt(id, attempt));
@@ -219,4 +226,115 @@ it.each(["failure", "duplicate", "wrong case", "wrong attempt", "wrong image", "
   expect(screen.getByRole("status")).toHaveTextContent("Replay failed after 1 of 152");
   expect(screen.queryByText(/private detail/)).toBeNull();
   expect(download()).toBeNull();
+});
+
+const batchWindow = 5 * 60_000 + 152 * 100_000;
+
+it.each([null, NaN, -1, batchWindow])("refuses an insufficient renewal window (%s) before dispatch", offset => {
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  mock.expiry = offset === null ? null : now + offset;
+  render(view());
+  enter(tag);
+  click("Run");
+  expect(mock.replay).not.toHaveBeenCalled();
+  expect(mock.renew).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Renew session" })).toBeEnabled();
+  expect(download()).toBeNull();
+});
+
+it("requires explicit renewal and another Run even when the owner stays the same", async () => {
+  mock.expiry = Date.now() + 60_000;
+  render(view());
+  enter(tag);
+  click("Run");
+  await act(async () => { click("Renew session"); });
+  expect(mock.renew).toHaveBeenCalledTimes(1);
+  // The renewal service can reuse the same token. Never infer fresh lifetime.
+  expect(screen.getByRole("status")).toHaveTextContent("still expires too soon");
+  expect(screen.getByRole("button", { name: "Renew session" })).toBeEnabled();
+  expect(mock.replay).not.toHaveBeenCalled();
+  mock.renew.mockImplementationOnce(async () => {
+    mock.expiry = Date.now() + 24 * 60 * 60_000;
+    advanceVaultSessionEpoch();
+  });
+  await act(async () => { click("Renew session"); });
+  expect(mock.replay).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Qualified UAT image tag")).toHaveValue("");
+  enter(tag);
+  await act(async () => { click("Run"); });
+  expect(mock.replay).toHaveBeenCalledTimes(152);
+});
+
+it("rechecks the remaining request budget after a delay without replaying a selection", async () => {
+  let now = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => now);
+  mock.expiry = now + batchWindow + 1;
+  mock.replay.mockImplementationOnce(async () => {
+    now += 100_000;
+    return receipt(firstId, 1);
+  }).mockImplementationOnce(async () => {
+    now += 100_001;
+    return receipt(firstId, 2);
+  });
+  render(view());
+  enter(tag);
+  await act(async () => { click("Run"); });
+  expect(mock.replay).toHaveBeenCalledTimes(2);
+  expect(mock.renew).not.toHaveBeenCalled();
+  expect(screen.getByRole("status")).toHaveTextContent("Partial results discarded");
+  expect(screen.getByRole("button", { name: "Renew session" })).toBeEnabled();
+  expect(download()).toBeNull();
+});
+
+it("blocks Run while renewal is pending and never retries a failed renewal", async () => {
+  const renewal = Promise.withResolvers<void>();
+  mock.renew.mockReturnValueOnce(renewal.promise);
+  mock.expiry = Date.now();
+  render(view());
+  enter(tag);
+  click("Run");
+  click("Renew session");
+  expect(screen.getByRole("button", { name: "Run" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Renew session" })).toBeDisabled();
+  await act(async () => { renewal.reject(new Error("private detail")); });
+  expect(mock.renew).toHaveBeenCalledTimes(1);
+  expect(mock.replay).not.toHaveBeenCalled();
+  expect(screen.getByRole("status")).toHaveTextContent("still expires too soon");
+  expect(screen.queryByText(/private detail/)).toBeNull();
+});
+
+it("announces the local start of the final hour without automatically renewing or running", async () => {
+  const now = Date.UTC(2026, 11, 16, 22, 30, 12, 123);
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  mock.expiry = now + 2 * 60 * 60_000;
+  render(view());
+  enter(tag);
+  click("Run");
+  await act(async () => { click("Renew session"); });
+  const status = screen.getByRole("status");
+  const retry = new Date("2026-12-16T23:30:13.000Z");
+  expect(status).toHaveTextContent("until its final hour");
+  expect(status).toHaveTextContent("Select Renew session at or after");
+  expect(status).toHaveTextContent("local time, then select Run again");
+  const time = status.querySelector("time");
+  expect(time).toHaveAttribute("datetime", retry.toISOString());
+  expect(time?.textContent).toBe(retry.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" }));
+  expect(mock.renew).toHaveBeenCalledTimes(1);
+  expect(mock.replay).not.toHaveBeenCalled();
+});
+
+it.each([null, 60 * 60_000])("avoids a misleading retry time for an unknown or open window (%s)", async offset => {
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  mock.expiry = offset === null ? null : now + offset;
+  render(view());
+  enter(tag);
+  click("Run");
+  await act(async () => { click("Renew session"); });
+  const status = screen.getByRole("status");
+  expect(status.querySelector("time")).toBeNull();
+  expect(status).toHaveTextContent("Try renewing later");
+  expect(mock.renew).toHaveBeenCalledTimes(1);
+  expect(mock.replay).not.toHaveBeenCalled();
 });

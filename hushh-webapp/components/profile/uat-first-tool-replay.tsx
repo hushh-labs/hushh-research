@@ -27,12 +27,24 @@ import {
 
 const imagePattern = /^uat-[0-9a-f]{40}-[1-9][0-9]{0,19}-[1-9][0-9]{0,9}$/;
 const total = 152;
+// Match vault-context's scheduled renewal lead and the replay transport deadline.
+// Admission time can add overhead, so check again before each serial request.
+const renewalLeadMs = 5 * 60_000;
+const requestBudgetMs = 100_000;
+// ConsentDBService.renew_vault_owner_token may reuse a session outside its final hour.
+const renewalWindowMs = 60 * 60_000;
+
+function hasReplayWindow(expiresAt: number | null, remaining: number) {
+  return expiresAt !== null && Number.isFinite(expiresAt) &&
+    expiresAt - Date.now() > renewalLeadMs + remaining * requestBudgetMs;
+}
+
 // Keep the export narrow even if the client later adds diagnostic metadata.
 const receiptFields = [
   "schema", "case_id", "attempt", "model", "image_tag", "revision",
   "case_inputs_sha256", "roster_sha256", "first_tool", "tools_executed", "synthetic", "request_id",
 ];
-type Phase = "idle" | "running" | "stopped" | "failed" | "drift" | "complete";
+type Phase = "idle" | "running" | "stopped" | "failed" | "drift" | "complete" | "renew" | "renewing" | "still-short";
 
 function uatWeb() {
   return process.env.NEXT_PUBLIC_APP_ENV === "uat" &&
@@ -56,14 +68,19 @@ export default function UatFirstToolReplay({ ownerId }: { ownerId: string }) {
 
 function ReplaySession({ owner, epoch }: { owner: AuthSessionOwnerSnapshot; epoch: number }) {
   useFirstToolReplayVault();
+  const { tokenExpiresAt, retryOwnerTokenRenewal } = useVault();
+  const expiry = useRef(tokenExpiresAt);
+  useLayoutEffect(() => { expiry.current = tokenExpiresAt; }, [tokenExpiresAt]);
   const [tag, setTag] = useState("");
   const [phase, setPhase] = useState<Phase>("idle");
   const [count, setCount] = useState(0);
+  const [retryAt, setRetryAt] = useState<Date | null>(null);
   const active = useRef<AbortController | null>(null);
   const lines = useRef<string[]>([]);
   const current = () => uatWeb() && isValidatedAuthSessionOwnerCurrent(owner) && isVaultSessionEpochCurrent(epoch);
   const valid = imagePattern.test(tag);
   const running = phase === "running";
+  const needsRenewal = phase === "renew" || phase === "still-short";
 
   function discard() {
     active.current?.abort();
@@ -72,8 +89,25 @@ function ReplaySession({ owner, epoch }: { owner: AuthSessionOwnerSnapshot; epoc
   }
   useLayoutEffect(() => discard, []);
 
+  async function renew() {
+    if (!needsRenewal || active.current || !current()) return;
+    setPhase("renewing");
+    try {
+      await retryOwnerTokenRenewal();
+    } catch {
+      // The vault owns renewal failures. Never retry a model request here.
+    }
+    if (!current()) return;
+    const expiresAt = expiry.current;
+    const windowStart = expiresAt === null ? NaN : expiresAt - renewalWindowMs;
+    // Round up so the displayed time never suggests retrying before eligibility.
+    const retry = new Date(Math.ceil(windowStart / 1000) * 1000);
+    setRetryAt(windowStart > Date.now() && Number.isFinite(retry.getTime()) ? retry : null);
+    setPhase(hasReplayWindow(expiresAt, total) ? "idle" : "still-short");
+  }
+
   async function run() {
-    if (!valid || active.current || !current()) return;
+    if (!valid || active.current || !current() || phase === "renewing") return;
     const controller = new AbortController();
     active.current = controller;
     lines.current = [];
@@ -87,6 +121,11 @@ function ReplaySession({ owner, epoch }: { owner: AuthSessionOwnerSnapshot; epoc
         let roster: string | undefined;
         for (const attempt of [1, 2] as const) {
           if (controller.signal.aborted || !current()) return;
+          if (!hasReplayWindow(expiry.current, total - seen.size)) {
+            discard();
+            setPhase("renew");
+            return;
+          }
           const row = await replayFirstTool(caseId, attempt, tag, controller.signal);
           if (controller.signal.aborted || !current()) return;
           // The client validates the strict receipt schema and the requested image.
@@ -135,7 +174,7 @@ function ReplaySession({ owner, epoch }: { owner: AuthSessionOwnerSnapshot; epoc
       <div className="min-w-0 space-y-3 p-4">
         <label className="block space-y-2 text-sm font-medium">
           <span>Qualified UAT image tag</span>
-          <Input value={tag} disabled={running} autoComplete="off" autoCapitalize="none"
+          <Input value={tag} disabled={running || phase === "renewing"} autoComplete="off" autoCapitalize="none"
             autoCorrect="off" spellCheck={false} placeholder="uat-<commit>-<run>-<attempt>"
             aria-invalid={!!tag && !valid}
             onChange={event => {
@@ -153,6 +192,22 @@ function ReplaySession({ owner, epoch }: { owner: AuthSessionOwnerSnapshot; epoc
         <p role="status" className="text-sm tabular-nums text-muted-foreground">
           {phase === "idle" && (tag && !valid ? "Use the full UAT tag with a 40-character commit." : "Keep this view open until the download is ready.")}
           {running && `${count} of ${total} complete`}
+          {phase === "renew" && (
+            <>{count > 0 && "Partial results discarded. "}There isn’t enough session time for a full replay. Renew your session, then select Run again.</>
+          )}
+          {phase === "renewing" && "Renewing your session…"}
+          {phase === "still-short" && (
+            <>
+              The session still expires too soon. {retryAt ? (
+                <>
+                  Renewal may keep the same session until its final hour. Select Renew session at or after{" "}
+                  <time dateTime={retryAt.toISOString()}>
+                    {retryAt.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" })}
+                  </time>{" "}local time, then select Run again.
+                </>
+              ) : "Try renewing later, then select Run again."}
+            </>
+          )}
           {phase === "stopped" && `Stopped after ${count} of ${total}. Partial results discarded.`}
           {phase === "drift" && "The Pod revision or available tools changed. Replay stopped and partial results discarded."}
           {phase === "failed" && `Replay failed after ${count} of ${total}. Partial results discarded.`}
@@ -168,7 +223,10 @@ function ReplaySession({ owner, epoch }: { owner: AuthSessionOwnerSnapshot; epoc
               setPhase("stopped");
             }}>Stop</Button>
           )}
-          <Button type="button" variant="morphy" disabled={running || !valid} onClick={() => void run()}>Run</Button>
+          {(needsRenewal || phase === "renewing") && (
+            <Button type="button" variant="muted" disabled={phase === "renewing"} onClick={() => void renew()}>Renew session</Button>
+          )}
+          <Button type="button" variant="morphy" disabled={running || phase === "renewing" || !valid} onClick={() => void run()}>Run</Button>
         </div>
       </div>
     </SettingsGroup>
