@@ -14002,6 +14002,18 @@ export function AgentChatWorkspace({
     if (nativeEditor.current.purpose !== editorPurpose || nativeEditor.current.echo !== input) nativeEditor.current.revision++;
     nativeEditor.current.text = input; nativeEditor.current.purpose = editorPurpose; nativeEditor.current.echo = null;
   }
+  const taskChat = isCanonicalChatActive && !isPuppySurface && !sessionVerificationRequired && hasChatAccess &&
+    chatTasksAvailable() && conversationId && applicationOwnerId && vaultKey && vaultOwnerToken
+    ? {conversationId, ownerId: applicationOwnerId, vaultKey, vaultOwnerToken, epoch: vaultSessionEpoch} : null;
+  const openChatTasks = taskChat ? () => {
+    setTaskPanel({chat: taskChat.conversationId, owner: taskChat.ownerId, epoch: taskChat.epoch, open: true});
+    void loadConversationList(true);
+  } : undefined;
+  const taskOwner = openChatTasks ? snapshotValidatedAuthSessionOwner() : null;
+  const nativeTasksAvailable = Boolean(openChatTasks && taskOwner && taskOwner.userId === applicationOwnerId &&
+    !recoveryInspectionPending && !isVoiceConnecting && !voiceActive && !isHistoryDrawerOpen && !isLoadingHistory);
+  // Rotate native menu actions when authority changes without replacing the editor.
+  const taskScope = nativeTasksAvailable ? `${taskOwner?.generation}:${vaultSessionEpoch}:${conversationId}` : null;
   const nativeMediaDigest = pendingMediaAttachments
     .map((item) => `${item.localId}:${item.status}:${item.promoted ? 1 : 0}`)
     .join("|");
@@ -14009,17 +14021,20 @@ export function AgentChatWorkspace({
     paste: longPromptAttachment,
     drive: activeDriveSearchSelection,
     media: nativeMediaDigest,
+    taskScope,
     revision: 0,
   });
   if (
     nativeAttachments.current.paste !== longPromptAttachment ||
     nativeAttachments.current.drive !== activeDriveSearchSelection ||
+    nativeAttachments.current.taskScope !== taskScope ||
     nativeAttachments.current.media !== nativeMediaDigest
   ) {
     nativeAttachments.current = {
       paste: longPromptAttachment,
       drive: activeDriveSearchSelection,
       media: nativeMediaDigest,
+      taskScope,
       revision: nativeAttachments.current.revision + 1,
     };
   }
@@ -14032,6 +14047,7 @@ export function AgentChatWorkspace({
       expanded: composerExpanded,
       editable: !recoveryInspectionPending && !isVoiceConnecting && !isHistoryDrawerOpen,
       attachEnabled: !(recoveryInspectionPending || isVoiceConnecting || voiceActive),
+      chatTasksAvailable: nativeTasksAvailable,
       sendEnabled: canSend,
       sendNowEnabled: queueWhileReplying && canInterruptAndSend && canSend && !sendingImmediately,
       micEnabled: canToggleVoice && !voiceActive,
@@ -14061,7 +14077,15 @@ export function AgentChatWorkspace({
       nativeEditor.current.revision++;
       if (!captureComposerPaste(text, start, end)) setInput(mergePastedText({ currentText: input, pastedText: text, selectionStart: start, selectionEnd: end }));
     },
-    onAction: event => {
+    onAction: function handleDockAction(event) {
+      if (event.action === "open-chat-tasks") {
+        if (event.kind === "action" && nativeTasksAvailable && taskOwner && isValidatedAuthSessionOwnerCurrent(taskOwner) &&
+            nativeDockPorts?.get("text")?.onAction === handleDockAction && event.context === composerDraft.context &&
+            conversationIdRef.current === conversationId && mediaEditorCurrent() && chatTasksAvailable()) {
+          openChatTasks?.();
+        }
+        return;
+      }
       if (["attachment-edit", "attachment-remove", "collapse"].includes(event.action ?? "")) nativeEditor.current.revision++;
       if (
         (event.action === "attach" ||
@@ -14136,13 +14160,6 @@ export function AgentChatWorkspace({
       <AudioLines className="size-4" />
     </ShellActionSurface>
   ) : null;
-  const taskChat = isCanonicalChatActive && !isPuppySurface && !sessionVerificationRequired && hasChatAccess &&
-    chatTasksAvailable() && conversationId && applicationOwnerId && vaultKey && vaultOwnerToken
-    ? {conversationId, ownerId: applicationOwnerId, vaultKey, vaultOwnerToken, epoch: vaultSessionEpoch} : null;
-  const openChatTasks = taskChat ? () => {
-    setTaskPanel({chat: taskChat.conversationId, owner: taskChat.ownerId, epoch: taskChat.epoch, open: true});
-    void loadConversationList(true);
-  } : undefined;
   const composerActionRail = (
     <>
       {agentVoiceEnabled && !compactRootComposer ? (
