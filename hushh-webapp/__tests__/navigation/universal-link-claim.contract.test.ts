@@ -337,8 +337,8 @@ describe("Universal Link / App Link claim", () => {
     const financeWrapper = read("app/one/finance/plaid/oauth/return/page.tsx");
     const legacyWrapper = read("app/one/kai/plaid/oauth/return/page.tsx");
     const vaultSync = read("lib/kai/plaid-vault/vault-sync.ts");
-    expect(financeWrapper).toContain("PlaidOAuthReturnPage");
-    expect(legacyWrapper).toContain("PlaidOAuthReturnPage");
+    expect(financeWrapper).toContain("PlaidOauthReturnPage");
+    expect(legacyWrapper).toContain("PlaidOauthReturnPage");
     expect(page).toContain("completeVaultOAuthReturn");
     expect(vaultSync).toContain("mergePlaidCallbackQuery(session.redirectUri, params.currentUrl)");
     expect(page).not.toContain("receivedRedirectUri: window.location.href");

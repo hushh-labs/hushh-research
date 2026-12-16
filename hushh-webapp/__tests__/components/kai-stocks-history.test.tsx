@@ -161,7 +161,7 @@ it("previews a report before export and closes its local layer before route Back
   expect(onExport).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Export PDF" }));
   expect(onExport).toHaveBeenCalledOnce();
-  act(() => { expect(unwindBackLayer("/one/kai", state.params)).toBe(true); });
+  act(() => { expect(unwindBackLayer("/one/finance", state.params)).toBe(true); });
   expect(screen.queryByRole("dialog")).toBeNull();
   unmount();
   state.params = new URLSearchParams("tab=analysis");
