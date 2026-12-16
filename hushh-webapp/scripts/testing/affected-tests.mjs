@@ -759,6 +759,9 @@ function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
 
   const directTests = [...new Set([
     ...unitFiles.filter(isVitestFile),
+    // This contract reads and transpiles the workspace via fs, outside Vitest's import graph.
+    ...(unitFiles.includes("components/agent/agent-chat-workspace.tsx")
+      ? ["components/agent/__tests__/agent-chat-email-draft-layout.contract.test.ts"] : []),
     ...risk.directTests,
   ])].sort();
   const relatedFiles = unitFiles.filter(
