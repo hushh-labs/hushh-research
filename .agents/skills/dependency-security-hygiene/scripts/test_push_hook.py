@@ -87,9 +87,11 @@ sys.exit(7)
             self.assertEqual((self.repo / "delegate.args").read_text(), f"origin\n{remote}\n")
             self.assertEqual((self.repo / "delegate.refs").read_text(), refs)
 
+        return result.stderr
+
     def test_multi_ref_push_launches_once_without_waiting_for_worker_success(self):
         extra = f"refs/heads/second {self.sha} refs/heads/second {ZERO}\n"
-        self.invoke(self.branch + extra, launches=1)
+        self.assertIn("security/latest.json", self.invoke(self.branch + extra, launches=1))
         self.assertIn("topic/fixture", (self.repo / "gh.args").read_text().splitlines())
 
     def test_existing_failures_remain_blocking(self):
@@ -106,7 +108,13 @@ sys.exit(7)
             self.invoke(f"refs/heads/topic {self.sha} refs/heads/{name} {ZERO}\n")
         with (self.repo / WORKER).open("a") as file:
             file.write("# unreviewed\n")
-        self.invoke(self.branch)
+        self.assertIn("Fetch origin/dev", self.invoke(self.branch))
+
+    def test_unavailable_python_does_not_hide_skip_or_block_push(self):
+        executable = self.repo / "python3"
+        executable.write_text("#!/bin/sh\nexit 1\n")
+        executable.chmod(0o755)
+        self.assertIn("Python 3.11+", self.invoke(self.branch))
 
     def test_detached_head_launches_only_for_noncompanion_branch(self):
         self.git("checkout", "--quiet", "--detach")

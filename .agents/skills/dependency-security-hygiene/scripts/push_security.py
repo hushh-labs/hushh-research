@@ -36,13 +36,23 @@ def command(*args, root=REPO_ROOT, timeout=60):
     return result.stdout.strip()
 
 
+class StaleDev(ValueError):
+    reason = "Dev changed. Run git fetch origin dev and retry against the updated origin/dev."
+
+
+def safe_reason(error):
+    return {"reason": StaleDev.reason} if isinstance(error, StaleDev) else {}
+
+
 def live_dev():
     for option in ((), ("--push",)):
         if command("git", "remote", "get-url", *option, "--all", "origin") not in ORIGINS:
             raise ValueError("unexpected origin")
     sha = command("gh", "api", f"repos/{DEFAULT_REPO}/git/ref/heads/dev", "--jq", ".object.sha")
-    if not re.fullmatch("[0-9a-f]{40}", sha) or sha != command("git", "rev-parse", "origin/dev"):
-        raise ValueError("stale Dev checkout, fetch origin/dev before retrying")
+    if not re.fullmatch("[0-9a-f]{40}", sha):
+        raise ValueError("invalid Dev identity")
+    if sha != command("git", "rev-parse", "origin/dev"):
+        raise StaleDev
     return sha
 
 
@@ -53,6 +63,16 @@ def groups(report, sha):
         rows = [r for r in report["non_breaking_companion_pr"] if r["ecosystem"] == ecosystem]
         if rows:
             yield ecosystem, rows
+
+
+def pending_pr(url, packages):
+    # A title match or failed merge request cannot establish protected queue admission.
+    if type(url) is int:
+        url = f"https://github.com/{DEFAULT_REPO}/pull/{url}"
+    if not isinstance(url, str) or not re.fullmatch(rf"https://github\.com/{re.escape(DEFAULT_REPO)}/pull/[1-9][0-9]*", url):
+        raise ValueError("invalid companion PR reference")
+    return {"status": "review_required", "url": url, "packages": sorted(set(packages)),
+            "reason": "Verify the companion PR, protected queue admission and landed Dev version."}
 
 
 def publish(root, sha, ecosystem, rows):
@@ -100,20 +120,28 @@ def publish(root, sha, ecosystem, rows):
             or url != f"https://github.com/{DEFAULT_REPO}/pull/{pr['number']}"
             or (pr.get("headRefOid"), pr.get("baseRefName"), pr.get("baseRefOid"), pr.get("state")) != (head, "dev", sha, "OPEN")):
         raise ValueError("review identity changed")
-    command("gh", "pr", "merge", str(pr["number"]), "--repo", DEFAULT_REPO, "--auto", "--match-head-commit", head)
+    try:
+        command("gh", "pr", "merge", str(pr["number"]), "--repo", DEFAULT_REPO, "--auto", "--match-head-commit", head)
+    except (OSError, subprocess.SubprocessError) as error:
+        return {**pending_pr(url, (row["package"] for row in rows)), "head": head,
+                "ecosystem": ecosystem, "error": type(error).__name__}
     return {"status": "auto_merge_requested", "url": url, "head": head}
 
 
 def reconcile(sha, report, dispatch):
     batches = list(groups(report, sha))
-    results = []
+    claims = {}
+    for row in report["claimed_by_open_pr"]:
+        claims.setdefault(row.get("claimed_by_pr"), []).append(row["package"])
+    results = [pending_pr(url, packages) for url, packages in claims.items()]
     for ecosystem, rows in batches:
         try:
             results.append(dispatch(sha, ecosystem, rows))
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             # Never write subprocess output, environment or transport credentials to the receipt.
             results.append({"status": "review_required", "ecosystem": ecosystem,
-                            "error": type(error).__name__, "packages": sorted({r["package"] for r in rows})})
+                            "error": type(error).__name__, **safe_reason(error),
+                            "packages": sorted({r["package"] for r in rows})})
     manual = sorted({r["package"] for r in report["breaking_project_79_issue"] + [
         r for r in report["non_breaking_companion_pr"] if r["ecosystem"] not in ALLOWED]})
     return {"target": sha, "at": int(time.time()), "manual_review": manual, "results": results}
@@ -141,8 +169,8 @@ def main():
     if not args.on_push:
         try:
             report = run_check(repo=DEFAULT_REPO, base_ref="dev", base_sha=live_dev())
-        except (OSError, ValueError, subprocess.SubprocessError):
-            report = {"status": "unavailable", "base_ref": "dev"}
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            report = {"status": "unavailable", "base_ref": "dev", **safe_reason(error)}
         print(json.dumps(report))
         return int(report["status"] == "unavailable")
     directory = Path(command("git", "rev-parse", "--path-format=absolute", "--git-common-dir")) / "security"
@@ -162,7 +190,8 @@ def main():
             report = run_check(repo=DEFAULT_REPO, base_ref="dev", base_sha=sha)
             outcome = reconcile(sha, report, isolated)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
-            outcome = {"status": "unavailable", "at": int(time.time()), "error": type(error).__name__}
+            outcome = {"status": "unavailable", "at": int(time.time()),
+                       "error": type(error).__name__, **safe_reason(error)}
         tmp = receipt.with_suffix(".tmp")
         tmp.write_text(json.dumps(outcome) + "\n")
         tmp.replace(receipt)

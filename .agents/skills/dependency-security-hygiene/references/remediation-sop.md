@@ -2,11 +2,16 @@
 
 ## Push-time remediation
 
-An ordinary push to the canonical origin starts a background check after the
+Verify `git config --get core.hooksPath` reports `.githooks` after repository
+setup. Existing clones need the reviewed hook on their current branch and a
+fresh `origin/dev`. An ordinary push to the canonical origin starts a
+background check after the
 local validation gates pass. It uses the developer's authenticated GitHub CLI,
 requires Python 3.11+ and leaves the original worktree and its index alone.
 The reviewed hook and scripts must match `origin/dev`. A file lock coalesces
-overlapping pushes. No hosted polling workflow is installed.
+overlapping pushes. The hook prints a start message or the reason it skipped
+an eligible push. Check the receipt timestamp before relying on a result.
+No hosted polling workflow is installed.
 
 1. Check the current Dev SHA, all open alert pages and package-specific PR
    claims. Read each affected manifest once per check. Compare every resolved

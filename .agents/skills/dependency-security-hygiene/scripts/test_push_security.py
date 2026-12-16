@@ -39,7 +39,7 @@ def snapshot(**changes):
         "non_breaking_companion_pr": [NPM, PIP, {"ecosystem": "go", "package": "crypto"}],
         "breaking_project_79_issue": [{"package": "tar"}],
         "already_patched_on_target": [{"package": "fixed"}],
-        "claimed_by_open_pr": [{"package": "claimed"}],
+        "claimed_by_open_pr": [],
         **changes,
     }
 
@@ -63,6 +63,20 @@ class DispatchTests(unittest.TestCase):
         for change in ({"base_sha": HEAD}, {"base_ref": "uat"}, {"status": "unavailable"}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 worker.reconcile(BASE, snapshot(**change), dispatch)
+        dispatch.assert_not_called()
+
+    def test_group_claims_without_republishing_or_accepting_untrusted_urls(self):
+        dispatch = Mock()
+        report = snapshot(
+            non_breaking_companion_pr=[],
+            claimed_by_open_pr=[dict(PIP, claimed_by_pr=19), dict(PIP, claimed_by_pr=19)],
+        )
+        (claim,) = worker.reconcile(BASE, report, dispatch)["results"]
+        self.assertEqual(claim["url"], f"https://github.com/{worker.DEFAULT_REPO}/pull/19")
+        self.assertEqual(claim["packages"], ["filelock"])
+        report["claimed_by_open_pr"][0]["claimed_by_pr"] = "https://example.org/pull/19"
+        with self.assertRaises(ValueError):
+            worker.reconcile(BASE, report, dispatch)
         dispatch.assert_not_called()
 
     def test_clean_snapshot_never_dispatches(self):
@@ -123,6 +137,22 @@ class LocalWorkerTests(unittest.TestCase):
             target.return_value = BASE
             self.assertEqual(run(), (0, {"status": "clean"}))
         check.assert_called_once_with(repo=worker.DEFAULT_REPO, base_ref="dev", base_sha=BASE)
+
+    def test_stale_dev_persists_fetch_guidance_without_dispatch(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        origin = f"https://github.com/{worker.DEFAULT_REPO}.git"
+        self.enterContext(
+            patch.object(worker, "command", side_effect=[str(home), origin, origin, HEAD, BASE])
+        )
+        check = self.enterContext(patch.object(worker, "run_check"))
+        self.enterContext(patch.object(sys, "argv", ["worker", "--on-push"]))
+        out = self.enterContext(patch.object(sys, "stdout", io.StringIO()))
+        self.assertEqual(worker.main(), 1)
+        receipt = json.loads((home / "security/latest.json").read_text())
+        self.assertEqual(receipt, json.loads(out.getvalue()))
+        self.assertEqual(receipt["status"], "unavailable")
+        self.assertIn("git fetch origin dev", receipt["reason"])
+        check.assert_not_called()
 
     def test_failed_worktree_removal_requires_review_after_publication(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -240,6 +270,32 @@ class PublishTests(unittest.TestCase):
                     self.publish()
                 self.assertFalse(self.calls("git", "push"))
                 self.assertFalse(self.calls("gh", "pr"))
+
+    def test_failed_auto_merge_and_repeat_push_keep_pr_visible_without_retrying(self):
+        def fail_merge(*args, **kwargs):
+            if args[:3] == ("gh", "pr", "merge"):
+                raise subprocess.CalledProcessError(1, "private command", stderr="private detail")
+            return self.respond(*args, **kwargs)
+
+        self.command.side_effect = fail_merge
+        dispatch = Mock(side_effect=lambda *args: worker.publish(self.root, *args))
+        first = snapshot(non_breaking_companion_pr=[NPM])
+        repeat = snapshot(
+            status="clean",
+            non_breaking_companion_pr=[],
+            breaking_project_79_issue=[],
+            claimed_by_open_pr=[dict(NPM, claimed_by_pr=self.url)],
+        )
+        for report in (first, repeat, repeat):
+            receipt = worker.reconcile(BASE, report, dispatch)
+            (claim,) = receipt["results"]
+            self.assertEqual(claim["status"], "review_required")
+            self.assertEqual(claim["url"], self.url)
+            self.assertEqual(claim["packages"], ["minimatch"])
+            self.assertIn("queue", claim["reason"])
+            self.assertNotIn("private", json.dumps(receipt))
+        dispatch.assert_called_once()
+        self.assertEqual(len(self.calls("gh", "pr", "merge")), 1)
 
     def test_failed_pr_creation_cannot_fall_through_to_merge(self):
         def fail_create(*args, **kwargs):
