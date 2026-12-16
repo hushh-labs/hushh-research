@@ -54,13 +54,14 @@ export function InvitationCard(props: InvitationCardProps) {
     : status === "conflict" && check ? "Find a time" : "Offer another time";
   const canRespond = event.can_respond;
   const started = interval ? interval.start <= Date.now() : false;
+  const unchecked = props.checkFailed || (reply === "checking" && Boolean(check));
   const day = interval ? compareDay({ interval, clashes: check?.clashes ?? [], opening: opening ?? check?.openings[0] ?? null, zone, pendingOffer: false }) : null;
   const showCompare = reply === "needs" && Boolean(day) && Boolean(check);
 
   const actions = reply === "needs" || reply === "checking" ? canRespond ? <div className={styles.actions} role="group" aria-label="Invitation response"><div className={styles.rsvp}>
     {canOffer ? <button type="button" className={styles.suggest} disabled={busy} aria-haspopup="dialog" onClick={props.onOffer}>{offerLabel}</button> : null}
     <button type="button" className={styles.decline} disabled={busy} aria-label={`Decline ${event.title}`} onClick={props.onDecline}>Decline</button>
-    {!started ? <button type="button" className={styles.accept} disabled={busy || (reply === "checking" && !props.checkFailed)} aria-haspopup="dialog" onClick={props.onAccept}>{status === "conflict" && interval ? `Accept ${clockLabel(interval.start, zone)}` : "Accept"}</button> : null}
+    {!started ? <button type="button" className={styles.accept} disabled={busy || (reply === "checking" && !unchecked)} aria-haspopup="dialog" onClick={props.onAccept}>{status === "conflict" && interval ? `Accept ${clockLabel(interval.start, zone)}` : "Accept"}</button> : null}
   </div></div> : <p className={styles.note}>This calendar only allows viewing. Respond from your own Calendar invitation.</p> : null;
 
   const body = status === "waiting" && hold
@@ -75,8 +76,8 @@ export function InvitationCard(props: InvitationCardProps) {
         {status === "accepted" && tile ? <div className={styles.actions}><div className={styles.rsvp}><button type="button" className={styles.accept} onClick={() => props.onSchedule(tile.civil)}>View in Schedule</button></div></div> : null}</div>
       : <div className={styles.guidance} data-favour={guidance?.favour ?? ""}>
         <h4 aria-label="From One">{fromOne()}</h4>
-        {reply === "checking" && !props.checkFailed ? <p role="status" className={styles.checking}>Checking every connected calendar for the full time…</p>
-          : props.checkFailed ? <><strong>This time couldn’t be checked</strong><p>One won’t call it free until it has read every connected calendar.</p><button type="button" className={styles.quiet} onClick={props.onRetry}>Try again</button></>
+        {reply === "checking" && !unchecked ? <p role="status" className={styles.checking}>Checking every connected calendar for the full time…</p>
+          : unchecked ? <><strong>This time couldn’t be checked</strong><p>One won’t call it free until it has read every connected calendar.</p><button type="button" className={styles.quiet} onClick={props.onRetry}>Try again</button></>
             : guidance ? <><strong>{guidance.title}</strong><p>{guidance.reason}</p></> : null}
         {actions}
       </div>;
@@ -89,6 +90,7 @@ export function InvitationCard(props: InvitationCardProps) {
         <div className={styles.meta}>
           <button type="button" className={styles.source} aria-haspopup="dialog" aria-label={`Original invitation from ${name}`} onClick={props.onOriginal}><InvitationGlyph name="invite" size={16} /><span>From {name}</span></button>
           <p className={styles.facts}>
+            {accountEmail ? <span className={styles.accountBadge}>{accountEmail}</span> : null}
             <span className={styles.when}><InvitationGlyph name="clock" size={16} /><span>{status === "accepted" ? "Confirmed time" : "Requested time"}</span> <strong>{interval ? `${dayLabel(interval.start, zone, { weekday: "short" })} · ${compactRange(interval, zone)}` : tile?.label ?? "All day"}</strong></span>
             {place || event.conference_url ? <span><InvitationGlyph name="video" size={16} />{place}{event.conference_url ? <> <CalendarJoinLink url={event.conference_url} accountEmail={accountEmail} label="Join" className={styles.link} /></> : null}</span> : null}
           </p>

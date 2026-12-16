@@ -1,5 +1,5 @@
 /* Schedule tab: the approved Calendar design on the app's own tokens.
-   Colours that belong to the design (hero blue, brief wash, ribbons, free-time mint)
+   Colours for brief, meeting states and free time
    are scoped here; text, surfaces and focus follow the app theme. */
 .schedule, .headRow {
   --s-canvas: #f5f7fa;
@@ -13,9 +13,6 @@
   --s-selected: #1e6ef4;
   --s-on-selected: #fff;
   --s-wash: #f2f2f5;
-  --s-hero: #074b91;
-  --s-hero-a: #0958a4;
-  --s-hero-b: #1464b2;
   --s-brief-surface: #eaf4ff;
   --s-brief-ink: #16314a;
   --s-brief-muted: #455968;
@@ -46,9 +43,6 @@
   --s-selected: #86c3ff;
   --s-on-selected: #102235;
   --s-wash: #2c2c30;
-  --s-hero: #123f69;
-  --s-hero-a: #17507f;
-  --s-hero-b: #1b5e96;
   --s-brief-surface: #19324a;
   --s-brief-ink: #f2f8ff;
   --s-brief-muted: #c9d7e1;
@@ -80,28 +74,13 @@
 .scopeOption strong { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .scopeOption small { display: block; color: var(--s-muted); }
 
-/* Hero: selected period, summary, view picker and stepper over the approved art */
-.hero { isolation: isolate; position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) minmax(10rem, 32%); align-items: center; gap: 8px 16px; min-height: 188px; padding: clamp(21px, 3.3vw, 39px) clamp(20px, 3.7vw, 46px); border-radius: 20px; background: var(--s-hero); color: #fff; }
-.hero::before, .hero::after { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; }
-.hero::before { background: var(--s-hero-a); clip-path: polygon(55% 0, 100% 0, 100% 100%, 40% 100%); }
-.hero::after { background: var(--s-hero-b); clip-path: polygon(100% 41%, 100% 100%, 62% 100%); }
-.heroCopy { position: relative; z-index: 1; min-width: 0; }
-.heroTitle { --foundation-title2-size: clamp(1.65rem, 3.25vw, 2.7rem); --foundation-title2-line: 1.09; --foundation-title2-weight: 600; --foundation-title2-tracking: -.035em; --foundation-title3-size: clamp(1.65rem, 3.25vw, 2.7rem); --foundation-title3-line: 1.09; --foundation-title3-weight: 600; --foundation-title3-tracking: -.035em; --foundation-headline-size: clamp(1.65rem, 3.25vw, 2.7rem); --foundation-headline-line: 1.09; --foundation-headline-weight: 600; --foundation-headline-tracking: -.035em; display: block; margin: 0; font-family: var(--font-app-body), Inter, sans-serif; text-wrap: balance; overflow-wrap: anywhere; color: #fff; }
-.heroSummary { margin: .55rem 0 .85rem; color: #f9fcff; font-size: 1rem; line-height: 1.4; font-weight: 450; }
-.heroArt { grid-column: 2; grid-row: 1; align-self: center; justify-self: center; display: block; width: min(100%, 248px); height: clamp(130px, 12vw, 166px); object-fit: contain; aspect-ratio: 7 / 5; transform: rotate(-4deg); pointer-events: none; }
-.controls { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
-.view { position: relative; display: flex; align-items: center; color: #fff; }
-.view select { appearance: none; min-height: 44px; padding: 0 25px 0 34px; border: 1px solid rgb(255 255 255 / .5); border-radius: 9px; background: rgb(255 255 255 / .12); color: #fff; font-size: .9375rem; line-height: 1.33; cursor: pointer; }
-.view select option { color: #1d1d1f; background: #fff; }
-.view > svg { position: absolute; left: 12px; width: 16px; height: 16px; pointer-events: none; }
-.view > svg.dateGlyph { left: 10px; width: 20px; height: 20px; }
-.view > svg:last-child { left: auto; right: 10px; width: 11px; height: 11px; transform: rotate(90deg); }
-.stepper { display: inline-flex; }
-.step, .today { display: grid; place-items: center; min-width: 36px; min-height: 36px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: #fff; }
-.today { padding-inline: .65rem; font-size: .875rem; }
-.step:hover, .today:hover { background: rgb(255 255 255 / .14); }
+.dateHeader { display: flex; justify-content: space-between; align-items: center; gap: .65rem; flex-wrap: wrap; padding-block: .3rem .55rem; }
+.dateHeader h2 { font-size: clamp(1.15rem, 2.5vw, 1.5rem); font-weight: 690; margin: 0; }
+.controls, .stepper { display: flex; align-items: center; flex-wrap: wrap; gap: .38rem; }
+.stepper { gap: 0; border: 1px solid var(--s-line); border-radius: 999px; background: var(--s-paper); box-shadow: var(--s-shadow); }
+.step, .today { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: .35rem .5rem; border: 0; border-radius: 999px; background: transparent; color: var(--s-ink); }
+.step:hover, .today:hover { background: var(--s-wash); }
 .step:disabled, .today:disabled { opacity: .45; }
-.hero :is(button, select):focus-visible { outline: 2px solid #fff; outline-offset: -3px; }
 
 /* Day strip and month grid */
 .calendar { margin-top: .68rem; overflow: hidden; border: 1px solid var(--s-line); border-radius: 16px; background: var(--s-paper); box-shadow: var(--s-panel-shadow); }
@@ -165,16 +144,13 @@
 
 /* Meetings */
 .agenda { container: day-agenda / inline-size; margin-top: 1.25rem; min-width: 0; }
-.agendaHead { padding: 0 0 .65rem; }
+.agendaHead { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.15rem 0 .65rem; }
+.agendaHead span { color: var(--s-muted); font-size: var(--one-type-label-size); }
 .agendaHead h2, .freeHead h2 { --foundation-title2-size: var(--one-type-title-size); --foundation-title2-line: 24px; --foundation-title2-weight: 600; --foundation-title2-tracking: -.02em; --foundation-title3-size: var(--one-type-title-size); --foundation-title3-line: 24px; --foundation-title3-weight: 600; --foundation-title3-tracking: -.02em; --foundation-headline-size: var(--one-type-title-size); --foundation-headline-line: 24px; --foundation-headline-weight: 600; --foundation-headline-tracking: -.02em; margin: 0; color: var(--s-ink); font-family: var(--font-app-body), Inter, sans-serif; }
 .allDay { display: flex; flex-wrap: wrap; gap: .4rem; margin: 0 0 .65rem; padding: 0; list-style: none; }
 .allDay li { border: 1px solid var(--s-line); border-radius: 999px; background: var(--s-paper); }
 .chipButton { min-height: 44px; padding: 0 .75rem; border: 0; background: transparent; color: var(--s-muted); font-size: var(--one-type-action-size); line-height: 18px; }
 .grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; margin: 0; padding: 0; list-style: none; }
-@container day-agenda (min-width: 34rem) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@container day-agenda (min-width: 54rem) { .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@container day-agenda (min-width: 63rem) { .grid:not(:has(> li:nth-child(5):last-child)) { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
-@container day-agenda (min-width: 66rem) { .grid:has(> li:nth-child(5):last-child) { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 .card { --ribbon: #346a9f; --ribbon-ink: #fff; --ribbon-fold: rgb(0 0 0 / .15); position: relative; display: flex; flex-direction: column; align-items: stretch; min-block-size: 9.5rem; min-inline-size: 0; padding: .45rem; border: 1px solid var(--s-line); border-radius: .95rem; background: var(--s-paper); color: var(--s-ink); box-shadow: var(--s-shadow); }
 .card[data-ribbon="weekdays"] { --ribbon: #ffc45d; --ribbon-ink: #442c08; --ribbon-fold: rgb(255 255 255 / .32); }
 .card[data-ribbon="recurring"] { --ribbon: #1165b0; }
@@ -251,12 +227,7 @@
 @keyframes shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .skeleton, .brief { animation: none; } }
 
-@media (max-width: 720px) { .hero { min-height: 160px; grid-template-columns: minmax(0, 1fr) 25%; } .heroArt { width: 100%; height: 100px; } }
 @media (max-width: 540px) {
-  .hero { align-items: start; padding: 20px 16px 14px; border-radius: 16px; }
-  .heroArt { height: clamp(64px, 20vw, 92px); }
-  .heroTitle { font-size: 1.65rem; }
-  .heroSummary { margin: .4rem 0 .55rem; font-size: .9rem; }
   .controls { gap: 0; width: calc(133% + 4px); }
   .week { padding: 3px; }
   .week .date { min-height: 47px; }
@@ -273,8 +244,22 @@
   .durations { flex-wrap: wrap; }
 }
 @media (forced-colors: active) {
-  .hero, .calendar, .card, .brief { border: 1px solid CanvasText; }
-  .hero::before, .hero::after { display: none; }
   .ribbon { border: 1px solid ButtonText; }
   .topics button[aria-pressed="true"] { text-decoration: underline; }
 }
+
+.addMeeting, .rowAction { display: inline-flex; align-items: center; justify-content: center; gap: .32rem; min-height: 44px; padding: .3rem .9rem; border-radius: 999px; white-space: nowrap; }
+.addMeeting { color: var(--s-on-selected); background: var(--s-selected); }
+.rowAction { color: var(--s-ink); background: var(--s-wash); border: 1px solid var(--s-line); }
+.clashNotice { display: flex; align-items: center; justify-content: space-between; gap: .85rem; margin: .35rem 0; padding: .75rem; background: var(--s-brief-surface); border: 1px solid var(--s-brief-line); border-radius: 16px; }
+.clashNotice strong { color: var(--s-link); }
+.clashNotice p { margin: .12rem 0 0; }
+.card .cardMain { display: grid; grid-template-columns: minmax(4.75rem, 6rem) minmax(0, 1fr); padding: .85rem .9rem .4rem; }
+.meetingTime { display: flex; flex-direction: column; gap: .2rem; border-inline-end: 3px solid var(--s-selected); }
+.meetingTime small, .guestCount { color: var(--s-muted); }
+.card .cardInfo { padding: 0 0 0 .85rem; }
+.accountBadge { align-self: flex-start; max-width: 100%; overflow-wrap: anywhere; padding: .12rem .5rem; border-radius: 999px; background: var(--s-brief-surface); color: var(--s-link); font-size: var(--one-type-caption-size); font-weight: 600; }
+.meetingActions { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .65rem; padding: 0 .85rem .55rem; }
+.guestCount, .writeActions { display: inline-flex; align-items: center; gap: .35rem; }
+.guestChip { display: inline-grid; place-items: center; width: 1.35rem; height: 1.35rem; border-radius: 50%; background: var(--s-wash); }
+.writeActions { margin-inline-start: auto; }
