@@ -322,6 +322,32 @@ it.each([
   await screen.findByText("Confirm");
   expect(screen.getByText(new RegExp(`Instant booking · ${label} ·`))).toBeTruthy();
 });
+it.each([
+  { max_uses: 1, daily_booking_limit: null, daily: null },
+  { max_uses: 3, daily_booking_limit: 2, daily: "2 per day" },
+  { max_uses: null, daily_booking_limit: null, daily: "Unlimited per day" },
+])("keeps the reviewed window and expiry separate from daily limits (max_uses=$max_uses)", async ({ max_uses, daily_booking_limit, daily }) => {
+  const expires_at = "2030-01-10T12:00:00Z";
+  fetchMock.mockResolvedValueOnce(response({
+    accounts, id: "review",
+    event: {
+      ...event, max_uses, daily_booking_limit, booking_window_days: 7, expires_at,
+      minimum_notice_minutes: 15, before_buffer_minutes: 0, after_buffer_minutes: 0,
+    },
+    schedule_preview: {
+      name: "Guest hours", time_zone: "Asia/Kolkata", weekly: {},
+      overrides: { "2030-01-07": [{ start: "10:00", end: "12:00" }] },
+    },
+  }));
+  render(<BookingWorkspace reviewId="review" getIdToken={async () => "firebase"} />);
+  await screen.findByText("Confirm");
+  const details = screen.getByText(/7 days ahead/);
+  if (daily) expect(details.textContent).toContain(daily);
+  else expect(details.textContent).not.toContain("per day");
+  expect(screen.getByText(/Instant booking/).textContent).toContain(new Date(expires_at).toLocaleString());
+  expect(screen.getByText("Guest hours · Asia/Kolkata")).toBeTruthy();
+  expect(screen.getByText("2030-01-07").parentElement?.textContent).toContain("10:00–12:00");
+});
 async function confirmReviewedOneUse(saved: object) {
   const accounts = [{ id: "default", label: "Owner", writable: true }];
   fetchMock
