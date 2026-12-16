@@ -524,7 +524,10 @@ def first_tool_from_response(response: Any) -> str | None:
         if call.name == RUN_APP_ACTION:
             action_id = (call.args or {}).get("action_id", "?")
             return f"{RUN_APP_ACTION}:{action_id}"
-        return call.name
+        name = call.name
+        if not isinstance(name, str) or not name.strip():
+            raise RuntimeError("model_response_missing_tool_name")
+        return name
     if has_answer_text:
         return None
     raise RuntimeError("model_response_missing_answer")
