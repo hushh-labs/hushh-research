@@ -710,7 +710,7 @@ class ExactUatAttemptTest(unittest.TestCase):
             for job in jobs
             if job["name"] in {"Exact UAT Candidate", f"Exact UAT Candidate ({base})"}
         )
-        database = next(job for job in jobs if job["name"] == "Protocol Database (1/2)")
+        database = next(job for job in jobs if job["name"] == "Protocol Database (1/4)")
         runs = [run]
         check = _attempt_check(candidate)
 
