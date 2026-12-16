@@ -10,7 +10,7 @@ import hashlib
 import json
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
-from typing import Any
+from typing import Any, cast
 
 
 @dataclass(frozen=True)
@@ -172,6 +172,7 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
     from hushh_mcp.one_adk.location_chat_proposal import legacy_location_chat_action
     from hushh_mcp.one_adk.mcp_turn_scope import mcp_turn_scope
     from hushh_mcp.one_adk.native_chat_output import STATE_NATIVE_VISUAL_CHAT
+    from hushh_mcp.one_adk.pod_agui_context import PodChatContext
     from hushh_mcp.one_adk.workspace_toolsets import STATE_CONNECTED_WORKSPACE_PROVIDERS
     from hushh_mcp.runtime_providers.adk_model import ProviderAdkModel
 
@@ -184,7 +185,7 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
     )
     rows = []
     rosters = {}
-    previous = {}
+    previous: dict[str, dict[str, Any]] = {}
     workspace = ("calendar", "gmail", "drive")
     profiles = [
         ("disconnected", "gemini", model_name, (), None),
@@ -254,7 +255,10 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
             plugins=[FinanceSemanticAcceleratorPlugin(prefetchers={})],
         )
         sessions = InMemorySessionService()
-        agent.before_model_callback = [*agent.before_model_callback, snapshot]
+        callbacks = agent.before_model_callback
+        if not isinstance(callbacks, list) or not callbacks:
+            raise RuntimeError("Missing native request callbacks")
+        agent.before_model_callback = [*callbacks, snapshot]
         async with Runner(app=app, session_service=sessions) as runner:
             for index, case in enumerate(cases):
                 thread = f"audit-{index}"
@@ -274,7 +278,7 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
                         calendarReviewContract=1,
                         emailReadReceiptContract=2,
                     ),
-                    owner,
+                    cast(PodChatContext, owner),
                 )
                 state.update(
                     {

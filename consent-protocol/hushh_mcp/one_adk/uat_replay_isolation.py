@@ -77,6 +77,7 @@ def _offline(event, args):
 
 def _decode(data: bytes) -> LlmRequest:
     from google.adk.models.llm_request import LlmRequest
+    from google.genai.types import GenerateContentConfig
 
     payload = json.loads(data)
     if not isinstance(payload, dict) or set(payload) != {"config", "contents"}:
@@ -102,7 +103,12 @@ def _decode(data: bytes) -> LlmRequest:
             set(part) != {"text"} or not isinstance(part["text"], str) for part in content["parts"]
         ):
             raise ValueError
-    return LlmRequest(model=_MODEL, config=config, contents=contents, tools_dict={})
+    return LlmRequest(
+        model=_MODEL,
+        config=GenerateContentConfig.model_validate(config),
+        contents=contents,
+        tools_dict={},
+    )
 
 
 async def _assemble(case_id: str) -> bytes:

@@ -470,6 +470,10 @@ def test_first_tool_from_response_scores_run_app_action_with_action_id():
         == "run_app_action:consent.revoke"
     )
     assert harness.first_tool_from_response(_response([grants, revoke])) == "list_active_grants"
+    for name in (None, "", "   ", 7):
+        malformed = SimpleNamespace(function_call=SimpleNamespace(name=name, args={}))
+        with pytest.raises(RuntimeError, match="missing_tool_name"):
+            harness.first_tool_from_response(_response([malformed]))
     with pytest.raises(RuntimeError, match="missing_candidates"):
         harness.first_tool_from_response(SimpleNamespace(candidates=[]))
 

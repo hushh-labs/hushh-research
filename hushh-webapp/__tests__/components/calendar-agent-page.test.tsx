@@ -599,7 +599,11 @@ describe("CalendarAgentPage", () => {
 
   it.each(["stale", "storage", "missing", "read-only", "no-list", "duplicate", "wrong-attempt"])(
     "checks the exact added account after a %s readback", async mode => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      // Keep Web Crypto on real time and shorten only the inventory retry delay.
+      const schedule = window.setTimeout.bind(window);
+      const retries = vi.spyOn(window, "setTimeout").mockImplementation(
+        (handler, delay, ...args) => schedule(handler, delay === 1500 ? 0 : delay, ...args),
+      );
       try {
         const primary = { ...verifiedPrimary, account_id: "default" };
         const added = { ...primary, account_id: "added" };
@@ -630,10 +634,7 @@ describe("CalendarAgentPage", () => {
           }
         });
         expect(mocks.attemptSettled).not.toHaveBeenCalledWith("returned");
-        // Allow Web Crypto to finish between the bounded retry timers.
-        for (let tick = 0; tick < 12 && !mocks.attemptSettled.mock.calls.length; tick++) {
-          await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
-        }
+        await waitFor(() => expect(mocks.attemptSettled).toHaveBeenCalled(), { timeout: 3000 });
         if (mode === "stale" || mode === "storage") {
           expect(mocks.attemptSettled).toHaveBeenCalledExactlyOnceWith("returned");
           expect(screen.getByText("Allow meeting files added")).toBeVisible();
@@ -643,7 +644,7 @@ describe("CalendarAgentPage", () => {
         }
         expect(mocks.startConnect).toHaveBeenCalledOnce();
         expect(mocks.status.mock.calls.length).toBeLessThanOrEqual(4);
-      } finally { vi.useRealTimers(); }
+      } finally { retries.mockRestore(); }
     }
   );
 
