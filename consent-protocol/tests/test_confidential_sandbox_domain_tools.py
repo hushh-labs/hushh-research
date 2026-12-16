@@ -695,6 +695,98 @@ async def test_dm_proposal_does_not_guess_between_conversation_and_circle_matche
 
 
 @pytest.mark.asyncio
+async def test_dm_proposal_rejects_incomplete_signed_roster(
+    pod_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    peer = {"conversationId": "thread", "peerDisplayName": "Alex Smith", "peerPersonRef": "alex"}
+    circle = {"circleId": "shared", "members": [{"displayName": "Alex Smith", "personRef": "alex"}]}
+    hub = _SignedFeedHub(
+        pod_env,
+        {
+            "messages": {"conversations": [peer]},
+            "circle_chat": {"circles": [circle], "rosterIncomplete": True},
+        },
+    )
+    client = PodOwnerFeedClient(hub=hub, keypair=pod_env)
+    monkeypatch.setattr(pod_owner_feed_client, "owner_feed_client", lambda: client)
+    assert (await messages_circle_tools._load_circle_chat_state(OWNER))["rosterIncomplete"] is True
+    ctx = _typed_ctx()
+    result = await messages_circle_tools.propose_send_message("Alex", "Hello", ctx)
+    assert result["code"] == "MESSAGES_UNAVAILABLE"
+    assert f"{STATE_PENDING_DIRECTIVE}:dm_send" not in ctx.state
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "roster",
+    [
+        None,
+        {},
+        {"circles": [], "rosterIncomplete": True},
+        {"circles": [{"memberCount": 2, "members": [{"isSelf": True}]}]},
+        {"circles": [{"members": [{"displayName": "Circle member", "personRef": "unknown"}]}]},
+        {"circles": [{"members": [{"displayName": "Alex", "personRef": None}]}]},
+        {"circles": [{"members": [{"displayName": "Alex Jones", "personRef": None}]}]},
+        {"circles": [{"members": [{"displayName": "Alex Smith", "personRef": "  "}]}]},
+    ],
+)
+async def test_dm_proposal_requires_verified_roster_for_name_but_not_thread(
+    monkeypatch: pytest.MonkeyPatch, roster: dict[str, Any] | None
+) -> None:
+    async def messages(_owner: str) -> dict[str, Any]:
+        return {
+            "conversations": [
+                {
+                    "conversationId": "thread-1",
+                    "peerDisplayName": "Alex Smith",
+                    "peerPersonRef": "person-1",
+                }
+            ]
+        }
+
+    async def circles(_owner: str) -> dict[str, Any]:
+        if roster is None:
+            raise RuntimeError("private-roster-detail")
+        return roster
+
+    monkeypatch.setattr(messages_circle_tools, "_load_messages_state", messages)
+    monkeypatch.setattr(messages_circle_tools, "_load_circle_chat_state", circles)
+    ctx = _typed_ctx()
+    for thread in ("", "Alex"):
+        result = await messages_circle_tools.propose_send_message(
+            "Alex", "private-body", ctx, thread
+        )
+        assert result["code"] == (
+            "MESSAGE_RECIPIENT_NOT_FOUND" if thread else "MESSAGES_UNAVAILABLE"
+        )
+        assert result["sent"] is False
+        assert f"{STATE_PENDING_DIRECTIVE}:dm_send" not in ctx.state
+        assert all(value not in repr(result) for value in ("private-", "Alex", "person-1"))
+
+    verified = await messages_circle_tools.propose_send_message("", "Hello", ctx, "thread-1")
+    assert verified["status"] == "confirmation_required"
+    assert verified["recipient_person_ref"] == "person-1"
+
+
+@pytest.mark.asyncio
+async def test_dm_proposal_accepts_complete_roster_with_same_person_across_circles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def messages(_owner: str) -> dict[str, Any]:
+        return {"conversations": [{"peerDisplayName": "Alex Smith", "peerPersonRef": "person-1"}]}
+
+    async def circles(_owner: str) -> dict[str, Any]:
+        member = {"displayName": "Alex Smith", "personRef": "person-1"}
+        return {"circles": [{"members": [member, {"isSelf": True}]}, {"members": [member]}]}
+
+    monkeypatch.setattr(messages_circle_tools, "_load_messages_state", messages)
+    monkeypatch.setattr(messages_circle_tools, "_load_circle_chat_state", circles)
+    result = await messages_circle_tools.propose_send_message("Alex", "Hello", _typed_ctx())
+    assert result["status"] == "confirmation_required"
+    assert result["recipient_person_ref"] == "person-1"
+
+
+@pytest.mark.asyncio
 async def test_dm_proposal_does_not_guess_when_messages_are_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

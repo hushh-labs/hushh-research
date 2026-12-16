@@ -478,6 +478,37 @@ async def list_circle_members(
     }
 
 
+def _circle_recipient_matches(
+    state: dict[str, Any], needle: str, *, partial: bool
+) -> dict[str, str]:
+    """Compare distinct people, never treating a missing identity as a non-match."""
+    circles = state.get("circles")
+    if state.get("rosterIncomplete", False) is not False or not isinstance(circles, list):
+        raise ValueError("roster unavailable")
+    matches: dict[str, str] = {}
+    for circle in circles:
+        members = circle.get("members")
+        if (
+            not isinstance(members, list)
+            or not members
+            or circle.get("memberCount", len(members)) != len(members)
+        ):
+            raise ValueError("roster incomplete")
+        for member in members:
+            if member.get("isSelf") is True:
+                continue
+            name = member.get("displayName")
+            if not isinstance(name, str) or not name.strip() or name.strip() == "Circle member":
+                raise ValueError("member unavailable")
+            normalized = name.strip().lower()
+            if normalized == needle or (partial and needle in normalized):
+                ref = member.get("personRef")
+                if not isinstance(ref, str) or not ref.strip():
+                    raise ValueError("member unavailable")
+                matches[ref.strip()] = name.strip()
+    return matches
+
+
 async def propose_send_message(
     recipient_name: str,
     body: str,
@@ -524,9 +555,19 @@ async def propose_send_message(
                 "sent": False,
                 "message": "More than one person matches. Please specify the recipient.",
             }
+        # _match_conversation also supports fuzzy read searches. Only an
+        # actual identifier may bypass name disambiguation for a write.
+        if (
+            clean_thread
+            and matched
+            and clean_thread not in (matched.get("conversationId"), matched.get("peerPersonRef"))
+        ):
+            matched = None
         if matched is not None:
             resolved_thread_id = str(matched.get("conversationId") or "") or resolved_thread_id
             resolved_person_ref = matched.get("peerPersonRef")
+            if not isinstance(resolved_person_ref, str) or not resolved_person_ref.strip():
+                raise ValueError("recipient unavailable")
             resolved_name = str(matched.get("peerDisplayName") or resolved_name)
             can_send = bool(matched.get("canSend", True))
     except Exception:  # noqa: BLE001 - don't guess when the owner feed is unavailable
@@ -541,26 +582,12 @@ async def propose_send_message(
         try:
             circle_state = await _load_circle_chat_state(owner)
             needle = clean_recipient.lower()
-            matches: dict[str, str] = {}
-            conflicting_refs: set[str] = set()
-            for circle in circle_state.get("circles") or []:
-                if not isinstance(circle, dict):
-                    continue
-                for member in circle.get("members") or []:
-                    if not isinstance(member, dict) or member.get("isSelf"):
-                        continue
-                    mname = str(member.get("displayName") or "").strip()
-                    person_ref = str(member.get("personRef") or "").strip()
-                    if mname.lower() == needle and person_ref:
-                        matches[person_ref] = mname
-                    if person_ref and (
-                        mname.lower() == needle
-                        or (resolved_name.lower() != needle and needle in mname.lower())
-                    ):
-                        conflicting_refs.add(person_ref)
+            matches = _circle_recipient_matches(
+                circle_state, needle, partial=resolved_name.lower() != needle
+            )
             if resolved_person_ref:
-                conflicting_refs.add(str(resolved_person_ref))
-            if len(matches) > 1 or (resolved_person_ref and len(conflicting_refs) > 1):
+                matches[resolved_person_ref] = resolved_name
+            if len(matches) > 1:
                 return {
                     "status": "ambiguous",
                     "code": "MESSAGE_RECIPIENT_AMBIGUOUS",
@@ -570,7 +597,12 @@ async def propose_send_message(
             if not resolved_person_ref and matches:
                 resolved_person_ref, resolved_name = next(iter(matches.items()))
         except Exception:  # noqa: BLE001
-            pass
+            return {
+                "status": "unavailable",
+                "code": "MESSAGES_UNAVAILABLE",
+                "sent": False,
+                "message": "I couldn't verify the recipient. Please choose a connected conversation.",
+            }
 
     if not resolved_person_ref:
         return {
