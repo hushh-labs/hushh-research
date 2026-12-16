@@ -259,11 +259,16 @@ describe("Phase 2 confirmed 2-point recurring lane & multi-decimal AddBillSheet"
     await waitFor(() => expect(addBtn).toBeEnabled());
     fireEvent.click(addBtn);
     const sheet = await screen.findByTestId("add-bill-sheet");
-    const currencySelect = within(sheet).getByLabelText("Currency") as HTMLSelectElement;
-    const options = Array.from(currencySelect.options).map((opt) => opt.value);
+    const currencySelect = within(sheet).getByLabelText("Currency") as HTMLButtonElement;
+    fireEvent.click(currencySelect);
+    const currencyListbox = await screen.findByRole("listbox");
+    const options = within(currencyListbox)
+      .getAllByRole("option")
+      .map((opt) => opt.textContent?.trim());
     expect(options).toContain("KWD");
     expect(options).toContain("JPY");
     expect(options).toContain("AED");
+    fireEvent.keyDown(currencyListbox, { key: "Escape" });
 
     fireEvent.change(within(sheet).getByLabelText("Bill name"), { target: { value: "Fiber Plan" } });
     fireEvent.change(currencySelect, { target: { value: "JPY" } });

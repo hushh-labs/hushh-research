@@ -376,7 +376,7 @@ def test_android_frontend_contract_isolates_uat_dark_stage_and_production(tmp_pa
     gcloud.parent.mkdir()
     gcloud.write_text(
         '#!/bin/sh\nfor a in "$@"; do case "$a" in --secret=*) n="${a#--secret=}";; esac; done\n'
-        'cat "$FAKE_SECRETS/$n" 2>/dev/null || exit 1\n',
+        'cat "$FAKE_SECRETS/$n" 2>/dev/null || { echo NOT_FOUND >&2; exit 1; }\n',
         encoding="utf-8",
     )
     gcloud.chmod(0o700)

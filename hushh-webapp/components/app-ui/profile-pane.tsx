@@ -618,7 +618,16 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
             !nativeShellOverlayBlocked("profile-pane")) target.target.focus({ preventScroll: true });
       }}
     >
-      <ProfilePaneDrag open={open} presentationKey={JSON.stringify([owner, pathname, profilePaneLocationKey(location), isVaultUnlocked])} panelRef={panelRef} semanticRef={semanticRef} scrimRef={scrimRef} onClose={() => onOpenChange(false)} />
+      <ProfilePaneDrag
+        open={open}
+        canGoBack={canGoBack}
+        onBack={() => backProfilePane(pathname, searchParams)}
+        presentationKey={JSON.stringify([owner, pathname, profilePaneLocationKey(location), isVaultUnlocked])}
+        panelRef={panelRef}
+        semanticRef={semanticRef}
+        scrimRef={scrimRef}
+        onClose={() => onOpenChange(false)}
+      />
       <div
         data-slot="sheet-header"
         className={`profile-pane-header ${canGoBack ? "profile-pane-header--inner " : ""}flex shrink-0 flex-col gap-1.5 border-b border-border/60 pb-4 pl-[max(var(--page-inline-gutter-standard),calc(1rem+env(safe-area-inset-left)))] pr-[max(5rem,calc(var(--page-inline-gutter-standard)+4rem))] pt-[calc(1rem+env(safe-area-inset-top))] text-left`}

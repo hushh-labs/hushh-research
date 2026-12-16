@@ -23,6 +23,7 @@ import financeStyles from "@/components/kai/shared/finance-workspace.module.css"
 import { cn } from "@/lib/utils";
 import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/kai/market-value-format";
 import { Button } from "@/components/ui/button";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import {
   getTickerUniverseSnapshot,
   preloadTickerUniverse,
@@ -43,6 +44,14 @@ import {
 // =============================================================================
 // TYPES
 // =============================================================================
+
+const HOLDING_ASSET_TYPE_OPTIONS = [
+  { value: "equity", label: "Equities" },
+  { value: "fixed_income", label: "Fixed Income" },
+  { value: "cash_equivalent", label: "Cash & Equivalents" },
+  { value: "real_asset", label: "Real Assets" },
+  { value: "other", label: "Other" },
+] as const;
 
 interface EditHoldingModalProps {
   isOpen: boolean;
@@ -596,11 +605,11 @@ export function EditHoldingModal({
             <label htmlFor="holding-asset-type" className="ui-text-form-label mb-1 block">
               Asset Class
             </label>
-            <select
+            <MorphyCombobox
               id="holding-asset-type"
+              searchPlaceholder="Search asset class..."
               value={normalizeEditableAssetType(formData, cashLike)}
-              onChange={(e) => {
-                const nextAssetType = e.target.value;
+              onValueChange={(nextAssetType) => {
                 setFormData((prev) => ({
                   ...prev,
                   asset_type: nextAssetType,
@@ -609,14 +618,9 @@ export function EditHoldingModal({
                   is_cash_equivalent: nextAssetType === "cash_equivalent",
                 }));
               }}
-              className="w-full h-12 px-4 rounded-xl border border-border bg-background outline-none focus:border-primary transition-colors text-sm"
-            >
-              <option value="equity">Equities</option>
-              <option value="fixed_income">Fixed Income</option>
-              <option value="cash_equivalent">Cash &amp; Equivalents</option>
-              <option value="real_asset">Real Assets</option>
-              <option value="other">Other</option>
-            </select>
+              options={HOLDING_ASSET_TYPE_OPTIONS}
+              className="h-12 rounded-xl border-border px-4"
+            />
           </div>
 
           {/* Cash retains its reported balance; stock value follows shares and price. */}
