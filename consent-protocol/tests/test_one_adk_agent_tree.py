@@ -6619,3 +6619,54 @@ def test_package_exports_keep_the_existing_agent_entrypoints():
 
     assert exported_root is build_one_root_agent
     assert exported_runner is get_one_runner
+
+
+@pytest.mark.asyncio
+async def test_location_add_to_circle_direct_helper_reports_skipped_and_zero_added():
+    from hushh_mcp.one_adk import action_tools as at
+
+    state = {STATE_USER_ID: "user_1", STATE_CONSENT_TOKEN: "token_1"}
+    with (
+        patch.object(at, "_GOVERNED_LEDGER_CONFIRMATION_ACTION_IDS", frozenset()),
+        patch.object(
+            OneLocationCircleService,
+            "list_circles",
+            autospec=True,
+            return_value=[{"id": "c1", "name": "Family"}],
+        ),
+        patch.object(
+            OneLocationCircleService,
+            "list_eligible_direct_connections",
+            autospec=True,
+            return_value=[
+                {"userId": "u1", "displayName": "Priya Singh"},
+                {"userId": "u2", "displayName": "Ben Rao"},
+            ],
+        ),
+        patch.object(
+            OneLocationCircleService,
+            "create_member_invites",
+            autospec=True,
+            side_effect=[
+                {"addedUserIds": ["u1"], "skippedUserIds": ["u2"]},
+                {"addedUserIds": [], "skippedUserIds": ["u1"]},
+            ],
+        ),
+    ):
+        partial_msg, partial_subj = await at._execute_backend_direct_mutation(
+            "location.add_to_circle",
+            {"circle": "family", "person": "priya and ben"},
+            "user_1",
+            _tool_context(state),
+        )
+        none_msg, none_subj = await at._execute_backend_direct_mutation(
+            "location.add_to_circle",
+            {"circle": "family", "person": "priya"},
+            "user_1",
+            _tool_context(state),
+        )
+
+    assert partial_msg == "Added Priya Singh to Family. Couldn't add Ben Rao right now."
+    assert partial_subj == {"name": "Priya Singh"}
+    assert none_msg == "Couldn't add Priya Singh to Family right now."
+    assert none_subj == {"name": "Priya Singh"}
