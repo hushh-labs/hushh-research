@@ -1005,13 +1005,10 @@ def test_context_audit_refuses_custom_instruction_before_model_or_file_access(tm
 def test_drive_playbook_tracks_each_advertised_read_contract():
     from hushh_mcp.one_adk.drive_tools import DRIVE_DISCOVERY_TOOL_NAME, DRIVE_READ_TOOL_NAME
     from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
-    from hushh_mcp.one_adk.workspace_mcp_tools import READ_WORKSPACE_TOOL, discover_workspace_tools
+    from hushh_mcp.one_adk.workspace_mcp_tools import POD_DRIVE_DISCOVERY_TOOL, READ_WORKSPACE_TOOL
 
     skill = next(item for item in load_one_domain_skills() if item.name == "drive-and-files")
-    for name in (
-        DRIVE_DISCOVERY_TOOL_NAME,
-        DRIVE_READ_TOOL_NAME,
-        discover_workspace_tools.__name__,
-        READ_WORKSPACE_TOOL.name,
-    ):
+    assert DRIVE_DISCOVERY_TOOL_NAME not in skill.instructions
+    assert f'`{POD_DRIVE_DISCOVERY_TOOL.name}(provider="drive")`' in skill.instructions
+    for name in (DRIVE_READ_TOOL_NAME, READ_WORKSPACE_TOOL.name):
         assert f"`{name}`" in skill.instructions
