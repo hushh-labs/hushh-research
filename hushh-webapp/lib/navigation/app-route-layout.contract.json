@@ -2221,10 +2221,10 @@
   {
     "route": "/one/pkm/logins",
     "mode": "redirect",
-    "exemptionReason": "Compatibility-only redirect to the canonical Memory Secrets area; no separate website-login screen.",
+    "exemptionReason": "Compatibility-only redirect to the canonical Vault & Secrets logins tab; no separate website-login screen.",
     "voicePlaybook": {
       "playbookId": "route.one.pkm.logins.compatibility",
-      "purpose": "Compatibility-only redirect to the canonical Memory Secrets area; no separate website-login screen.",
+      "purpose": "Compatibility-only redirect to the canonical Vault & Secrets logins tab; no separate website-login screen.",
       "screen": "pkm",
       "entryCue": "",
       "proactivity": "ambient",
@@ -2239,17 +2239,73 @@
         "callbackError": "Return to the verified root Chat route without claiming success.",
         "routeMismatch": "Use the verified current route and its generated actions only."
       },
-      "completionBoundary": "The redirect completes after Memory opens; secret use still requires the unlocked owner and explicit Allow.",
-      "nextRoute": "/one/pkm",
+      "completionBoundary": "The redirect completes after Vault & Secrets opens; secret use still requires the unlocked owner and explicit Allow.",
+      "nextRoute": "/one/vault?tab=logins",
       "returnPolicy": "stay",
-      "outOfScopeBehavior": "Use the canonical Memory Secrets controls."
+      "outOfScopeBehavior": "Use the canonical Vault & Secrets controls."
     },
     "backVerification": {
       "kind": "redirect",
-      "reason": "Compatibility-only redirect to the canonical Memory Secrets area; no separate website-login screen.",
+      "reason": "Compatibility-only redirect to the canonical Vault & Secrets logins tab; no separate website-login screen.",
       "cases": [
         {
           "href": "/one/pkm/logins",
+          "expected": {
+            "href": "/one/vault?tab=logins",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "route": "/one/vault",
+    "mode": "standard",
+    "shellVerification": {
+      "file": "app/one/vault/page.tsx",
+      "includes": [
+        "AppPageShell",
+        "AppPageHeaderRegion",
+        "AppPageContentRegion",
+        "PageHeader"
+      ]
+    },
+    "voicePlaybook": {
+      "playbookId": "route.one.vault",
+      "purpose": "Help the owner browse and manage vault-encrypted website logins, Wallet cards, API keys, and IDs without secret values entering chat.",
+      "screen": "one_vault",
+      "entryCue": "",
+      "proactivity": "ambient",
+      "primaryActionId": null,
+      "happyPathActionIds": [],
+      "requiredInputs": [],
+      "recoveries": {
+        "blocked": "Explain the current guard and retain the goal.",
+        "cancelled": "Respect the cancellation and retain a safe next step.",
+        "failed": "Acknowledge the failure without claiming completion.",
+        "timeout": "Retain the goal and offer one safe retry.",
+        "callbackError": "Return to the verified callback recovery path without claiming success.",
+        "routeMismatch": "Use the verified current route and its generated actions only."
+      },
+      "completionBoundary": "Secret values decrypt only inside the unlocked owner surface and require explicit owner interaction; navigation never reveals or shares a secret.",
+      "nextRoute": null,
+      "returnPolicy": "stay",
+      "outOfScopeBehavior": "Answer naturally without inventing a control."
+    },
+    "backVerification": {
+      "kind": "parent",
+      "cases": [
+        {
+          "href": "/one/vault",
+          "expected": {
+            "href": "/one/pkm",
+            "mode": "push",
+            "transitionMode": "full"
+          }
+        },
+        {
+          "href": "/one/vault?tab=logins",
           "expected": {
             "href": "/one/pkm",
             "mode": "push",

@@ -36,12 +36,41 @@ import { rememberRefreshedMcpCatalog } from "@/lib/connections/custom-mcp-catalo
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
 
+type ReturnStatus = "connected" | "verifying" | "failed" | "cancelled";
+
+function providerError(search: URLSearchParams): "cancelled" | "failed" | null {
+  if (!search.has("error")) return null;
+  return search.get("error")?.toLowerCase() === "access_denied" ? "cancelled" : "failed";
+}
+
+function returnStatus(
+  result: { connectorId: string; status: string } | null | undefined,
+  expectedId: string,
+): ReturnStatus {
+  if (result?.connectorId !== expectedId) return "failed";
+  return result.status === "connected" || result.status === "verifying" ? result.status : "failed";
+}
+
+// The opener rechecks access after a successful exchange. Until then, a
+// pending verification is not evidence that the connection is active.
+function popupOutcome(status: ReturnStatus) {
+  return status === "connected" || status === "verifying" ? "succeeded" : status;
+}
+
+function signInMessage(status: ReturnStatus, drive: boolean) {
+  const subject = drive ? "Google Drive sign-in" : "Sign-in";
+  if (status === "connected") return `${subject} complete.`;
+  if (status === "verifying") return `${subject} is still being verified.`;
+  if (status === "cancelled") return `${subject} was cancelled.`;
+  return `${subject} was not completed.`;
+}
+
 function DrivePopupReturn() {
   const { user, loading } = useAuth();
   const details = useRef<{
     code: string | null;
     state: string | null;
-    cancelled: boolean;
+    error: ReturnType<typeof providerError>;
   } | null>(null);
   const started = useRef(false);
   const ownerGeneration = useRef(0);
@@ -54,7 +83,7 @@ function DrivePopupReturn() {
       started.current = false;
     };
   }, [user?.uid]);
-  const [message, setMessage] = useState("Finishing Drive authorization…");
+  const [message, setMessage] = useState("Finishing Google Drive sign-in…");
   const [finished, setFinished] = useState(false);
   // Set when this authorization began from one meeting-file request, so the
   // organizer has a working way back to that exact request.
@@ -65,7 +94,7 @@ function DrivePopupReturn() {
       details.current = {
         code: search.get("code"),
         state: search.get("state"),
-        cancelled: search.has("error"),
+        error: providerError(search),
       };
       // Do not retain provider codes/state in navigation history or outgoing referrers.
       window.history.replaceState(null, "", window.location.pathname);
@@ -74,28 +103,24 @@ function DrivePopupReturn() {
     started.current = true;
     const generation = ownerGeneration.current;
     const attempt = readDrivePopupAttempt();
-    const { code, state, cancelled } = details.current;
-    const finish = (outcome: "succeeded" | "failed" | "cancelled") => {
+    const { code, state, error } = details.current;
+    const finish = (status: ReturnStatus) => {
       if (ownerGeneration.current !== generation) return;
-      if (attempt) notifyDrivePopup(attempt, outcome);
+      if (attempt) notifyDrivePopup(attempt, popupOutcome(status));
       details.current = null;
       const review = readMeetingReviewOAuthReturn(user?.uid);
       if (review) {
         clearMeetingReviewOAuthReturn();
         setReviewHref(meetingReviewReturnHref(review.requestId));
       }
-      setMessage(
-        outcome === "succeeded"
-          ? review ? "Authorization saved. Return to the meeting request." : "Authorization saved. Return to chat."
-          : review
-            ? "Authorization was not completed. Return to the meeting request and try again."
-            : "Authorization was not completed. Return to chat and try again.",
-      );
+      const destination = review ? "the meeting request" : "chat";
+      const retry = status === "failed" || status === "cancelled";
+      setMessage(`${signInMessage(status, true)} Return to ${destination}${retry ? " and try again" : ""}.`);
       setFinished(true);
       window.close();
     };
-    if (!attempt || !code || !state || cancelled || !user) {
-      finish(cancelled ? "cancelled" : "failed");
+    if (!attempt || !code || !state || error || !user) {
+      finish(error ?? "failed");
       return;
     }
     // Firebase identity is verified against the existing vault-authorized
@@ -112,13 +137,7 @@ function DrivePopupReturn() {
         });
       })
       .then((result) => {
-        if (result)
-          finish(
-            result.connectorId === "google_drive" &&
-              ["verifying", "connected"].includes(result.status)
-              ? "succeeded"
-              : "failed",
-          );
+        finish(returnStatus(result, "google_drive"));
       })
       .catch(() => finish("failed"));
   }, [loading, user]);
@@ -151,7 +170,7 @@ function CuratedPopupReturn() {
   const details = useRef<{
     code: string | null;
     state: string | null;
-    cancelled: boolean;
+    error: ReturnType<typeof providerError>;
   } | null>(null);
   const started = useRef(false);
   const ownerGeneration = useRef(0);
@@ -172,7 +191,7 @@ function CuratedPopupReturn() {
       details.current = {
         code: search.get("code"),
         state: search.get("state"),
-        cancelled: search.has("error"),
+        error: providerError(search),
       };
       // Do not retain provider codes/state in navigation history or outgoing referrers.
       window.history.replaceState(null, "", window.location.pathname);
@@ -181,21 +200,18 @@ function CuratedPopupReturn() {
     started.current = true;
     const generation = ownerGeneration.current;
     const attempt = readCuratedPopupAttempt();
-    const { code, state, cancelled } = details.current;
-    const finish = (outcome: "succeeded" | "failed" | "cancelled") => {
+    const { code, state, error } = details.current;
+    const finish = (status: ReturnStatus) => {
       if (ownerGeneration.current !== generation) return;
-      if (attempt) notifyCuratedPopup(attempt, outcome);
+      if (attempt) notifyCuratedPopup(attempt, popupOutcome(status));
       details.current = null;
-      setMessage(
-        outcome === "succeeded"
-          ? "Connection saved. Return to chat."
-          : "Connection was not completed. Return to chat and try again.",
-      );
+      const retry = status === "failed" || status === "cancelled";
+      setMessage(`${signInMessage(status, false)} Return to chat${retry ? " and try again" : ""}.`);
       setFinished(true);
       window.close();
     };
-    if (!attempt || !code || !state || cancelled || !user) {
-      finish(cancelled ? "cancelled" : "failed");
+    if (!attempt || !code || !state || error || !user) {
+      finish(error ?? "failed");
       return;
     }
     void user
@@ -210,13 +226,7 @@ function CuratedPopupReturn() {
         });
       })
       .then((result) => {
-        if (result)
-          finish(
-            result.connectorId === attempt.connectorId &&
-              ["verifying", "connected"].includes(result.status)
-              ? "succeeded"
-              : "failed",
-          );
+        finish(returnStatus(result, attempt.connectorId));
       })
       .catch(() => finish("failed"));
   }, [loading, user]);
@@ -242,7 +252,7 @@ function ConnectorOAuthReturnRouter() {
   const [fullPageDetails, setFullPageDetails] = useState<{
     code: string | null;
     state: string | null;
-    cancelled: boolean;
+    error: ReturnType<typeof providerError>;
     attemptId: string | null;
     ownerUserId: string | null;
     issuer: string | null;
@@ -271,7 +281,7 @@ function ConnectorOAuthReturnRouter() {
       setFullPageDetails({
         code: search.get("code"),
         state: search.get("state"),
-        cancelled: search.has("error"),
+        error: providerError(search),
         attemptId: handoff?.reason === "web_full_page" ? handoff.attemptId : null,
         ownerUserId: handoff?.reason === "web_full_page" ? handoff.ownerUserId ?? null : null,
         issuer: search.get("iss"),
@@ -299,7 +309,7 @@ function ConnectorOAuthReturnRouter() {
 type CustomOAuthPhase = "fresh" | "running" | "saved" | "failed" | "cancelled";
 function CustomConnectorOAuthReturnContent({ details, phase, onPhase }: { phase: CustomOAuthPhase;
   onPhase: (phase: CustomOAuthPhase) => void; details: {
-  code: string | null; state: string | null; cancelled: boolean;
+  code: string | null; state: string | null; error: ReturnType<typeof providerError>;
   attemptId: string | null; ownerUserId: string | null; issuer: string | null;
   customConnector?: { connectorId: string; revision: string };
   returnTo?: "connector_settings";
@@ -329,9 +339,9 @@ function CustomConnectorOAuthReturnContent({ details, phase, onPhase }: { phase:
     // This phase lives above VaultLockGuard. Re-unlock must not replay a
     // single-use callback whose exchange/save may already have succeeded.
     if (phase !== "fresh") {
-      setMessage(phase === "saved" ? `Sign-in saved in your vault. Refresh tools in ${returnLabel}.`
+      setMessage(phase === "saved" ? `Sign-in complete. Refresh tools in ${returnLabel}.`
         : phase === "running" ? `Sign-in was interrupted. Return to ${returnLabel} to check the connection.`
-        : phase === "cancelled" ? "Sign-in cancelled. Your saved connection is unchanged."
+        : phase === "cancelled" ? "Sign-in was cancelled."
         : `Connection was not completed. Return to ${returnLabel} and sign in again.`);
       setFinished(true);
       return;
@@ -347,12 +357,12 @@ function CustomConnectorOAuthReturnContent({ details, phase, onPhase }: { phase:
     const controller = new AbortController();
     const run = async () => {
       if (details.ownerUserId !== userId || !connector || !details.attemptId || !current()) throw new Error("Invalid return.");
-      if (details.cancelled) {
+      if (details.error) {
         await ExternalConnectorService.privateMcpOAuth({ vaultOwnerToken, connectorId: connector.connectorId,
           operation: "cancel", payload: { attemptId: details.attemptId, revision: connector.revision },
           signal: controller.signal, isEffectCurrent: current });
-        if (current()) setMessage("Sign-in cancelled. Your saved connection is unchanged.");
-        onPhase("cancelled");
+        if (current()) setMessage(signInMessage(details.error, false));
+        onPhase(details.error);
         return;
       }
       if (!details.code || !details.state) throw new Error("Invalid return.");
@@ -362,6 +372,9 @@ function CustomConnectorOAuthReturnContent({ details, phase, onPhase }: { phase:
       const saved = await saveCustomConnectorOAuthResult({ userId, vaultKey, vaultOwnerToken },
         connector.connectorId, connector.revision, result,
         { confirmedByUser: true, surface: Capacitor.getPlatform() === "ios" ? "ios" : Capacitor.getPlatform() === "android" ? "android" : "web", source: "connector_oauth_return" }, current);
+      if (saved?.connectorId !== connector.connectorId || !saved.revision || saved.revision === connector.revision) {
+        throw new Error("Unverified sign-in result.");
+      }
       savedSuccessfully = true;
       onPhase("saved");
       try {
@@ -370,10 +383,10 @@ function CustomConnectorOAuthReturnContent({ details, phase, onPhase }: { phase:
         if (current()) {
           rememberRefreshedMcpCatalog({ ownerUserId: userId, vaultEpoch: epoch,
             connectorId: saved.connectorId, configurationRevision: saved.revision, tools });
-          setMessage("Sign-in saved in your vault. Tools refreshed.");
+          setMessage("Sign-in complete. Tools refreshed.");
         }
       } catch {
-        if (current()) setMessage(`Sign-in saved in your vault, but tools could not be refreshed. Retry Refresh tools in ${returnLabel}.`);
+        if (current()) setMessage(`Sign-in complete. Tools couldn’t refresh. Try Refresh tools in ${returnLabel}.`);
       }
     };
     void run().catch(() => {
@@ -392,7 +405,7 @@ function ConnectorOAuthReturnContent({ details }: {
   details: {
     code: string | null;
     state: string | null;
-    cancelled: boolean;
+    error: ReturnType<typeof providerError>;
     attemptId: string | null;
     ownerUserId: string | null;
     curatedConnector?: { connectorId: string };
@@ -409,7 +422,10 @@ function ConnectorOAuthReturnContent({ details }: {
     if (ownerTokenStatus === "renewing" || started.current) return;
     started.current = true;
 
-    const { code, state, cancelled } = details;
+    const { code, state, error } = details;
+    const expectedId = details.curatedConnector?.connectorId ?? "google_drive";
+    const drive = !details.curatedConnector;
+    const failure = `${signInMessage("failed", drive)} Try signing in again when you return.`;
 
     // Connectors is a Profile section, not a page: the return opens it in the
     // Profile pane. The pane address is used directly so the native bundle,
@@ -428,8 +444,8 @@ function ConnectorOAuthReturnContent({ details }: {
       return meetingReviewReturnHref(review.requestId);
     };
 
-    if (cancelled) {
-      setMessage("That connection was not completed.");
+    if (error) {
+      setMessage(error === "cancelled" ? signInMessage(error, drive) : failure);
       globalThis.setTimeout(() => router.replace(resolveReturnHref()), 1500);
       return;
     }
@@ -437,7 +453,7 @@ function ConnectorOAuthReturnContent({ details }: {
       !vaultOwnerToken || !code || !state ||
       (details.attemptId && (!user || !userId || details.ownerUserId !== userId))
     ) {
-      setMessage("Missing authorization details. Please try again.");
+      setMessage(failure);
       globalThis.setTimeout(() => router.replace(resolveReturnHref()), 1500);
       return;
     }
@@ -457,19 +473,10 @@ function ConnectorOAuthReturnContent({ details }: {
           code,
         }))
       .then((result) => {
-        setMessage(
-          details.curatedConnector && result?.status !== "connected"
-            ? "Signed in, but the connection could not be verified yet. Check Connectors."
-            : "Connected. Taking you back…",
-        );
+        const status = returnStatus(result, expectedId);
+        setMessage(status === "failed" ? failure : `${signInMessage(status, drive)} Taking you back…`);
       })
-      .catch((err: unknown) => {
-        setMessage(
-          err instanceof Error
-            ? err.message
-            : "That connection could not be completed.",
-        );
-      })
+      .catch(() => setMessage(failure))
       .finally(() => {
         globalThis.setTimeout(() => router.replace(resolveReturnHref()), 1500);
       });

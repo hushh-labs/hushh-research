@@ -8,6 +8,7 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { ProfileConnectorsSection } from "@/components/profile/profile-connectors-section";
 import { OneAccessOverview } from "@/components/agent/one-access-overview";
 import { useBackLayer } from "@/lib/navigation/back-layers";
+import { connectorArtworkId } from "@/lib/profile/connector-artwork";
 import { connectorDetailTitle } from "@/lib/navigation/profile-routes";
 
 /** History's presentation stack, reusing Profile's connector/OAuth authority. */
@@ -20,9 +21,26 @@ export function HistoryConnectorsPage({ open, native, owner, context, onBack, on
   const [connector, setConnector] = useState<string | null>(null);
   const [external, setExternal] = useState(false);
   const backButton = useRef<HTMLButtonElement>(null);
+  const detailTitle = useRef<HTMLHeadingElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  const lastConnector = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (open && !native && !external) backButton.current?.focus({ preventScroll: true });
-  }, [open, native, external]);
+    const previous = lastConnector.current;
+    lastConnector.current = connector;
+    if (!open || native || external) return;
+    if (connector) {
+      if (scroll.current) scroll.current.scrollTop = 0;
+      detailTitle.current?.focus({ preventScroll: true });
+      return;
+    }
+    // History keeps its own header while connector rows unmount for detail.
+    const brand = previous && connectorArtworkId(previous);
+    const origin = brand && scroll.current
+      ?.querySelector(`[data-row-layout="settings"] [data-connector-brand="${brand}"]`)
+      ?.closest<HTMLButtonElement>("button:enabled");
+    if (origin) origin.focus();
+    else backButton.current?.focus({ preventScroll: true });
+  }, [open, native, external, connector]);
   const back = () => {
     if (external) return;
     if (connector) setConnector(null);
@@ -53,9 +71,12 @@ export function HistoryConnectorsPage({ open, native, owner, context, onBack, on
     }}>
     <header className="flex min-h-14 shrink-0 items-center gap-2 px-4 py-3">
       <ShellActionSurface ref={backButton} className="size-11 text-foreground" aria-label={connector ? "Back to connectors" : "Back to chats"} onClick={back}><ArrowLeftIcon className="size-[22px]" /></ShellActionSurface>
-      <h2 className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</h2>
+      <h2 ref={detailTitle} tabIndex={connector ? -1 : undefined} className="min-w-0 flex-1 truncate text-lg font-semibold">{title}</h2>
       <ShellActionSurface className="size-11 text-foreground" aria-label="Close connectors" onClick={onClose}><XIcon className="size-[22px]" /></ShellActionSurface>
     </header>
-    <div data-history-connectors-scroll className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{content}</div>
+    <div ref={scroll} data-history-connectors-scroll
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain [&_[data-connector-action-bar]_button]:min-h-11 [&_[data-connector-action-bar]_button]:min-w-11">
+      {content}
+    </div>
   </div>;
 }

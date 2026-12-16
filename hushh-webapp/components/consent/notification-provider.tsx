@@ -1009,6 +1009,17 @@ export function ConsentNotificationProvider({
           // Ending access never acknowledges a recipient's emergency alarm.
           dismissOneLocationShareNotification(grantId);
         }
+        const replacedGrant =
+          msgType === "location_share_revoked" &&
+          (String(data.reason || "").trim().toLowerCase() === "replaced" ||
+            Boolean(String(data.replaced_by_grant_id || "").trim()));
+        if (replacedGrant) {
+          // A same-lane replacement creates a fresh share notice for the new
+          // grant. Clean up only the superseded grant id silently so reversed
+          // delivery never leaves a false stop alert on top.
+          publishStateMutation();
+          return true;
+        }
       }
       if (msgType === "location_access_approved" && grantId) {
         toast.dismiss(`one-location-share:${grantId}`);

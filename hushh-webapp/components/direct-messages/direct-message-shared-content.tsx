@@ -99,7 +99,7 @@ export function DirectMessageSharedContent({
           data-testid={`dm-answer-request-card-${answerRequest}`}
           className="min-w-[240px] max-w-[360px]"
         >
-          <AnswerRequestCard requestId={answerRequest} embedded />
+          <AnswerRequestCard requestId={answerRequest} embedded messagesLane />
         </div>
       </SharedCardErrorBoundary>
     );

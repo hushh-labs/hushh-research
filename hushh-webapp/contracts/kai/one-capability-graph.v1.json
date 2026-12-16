@@ -24485,6 +24485,306 @@
     },
     {
       "aliases": [
+        "Open Preferences",
+        "open preferences",
+        "open appearance settings"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "route.profile_preferences_panel",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Opens appearance, accent, notifications, and writing preferences in Profile.",
+      "execution": {
+        "binding_ref": "route:/one/profile/preferences",
+        "executor": {
+          "kind": "existing_route",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "NAVIGATE",
+        "target": {
+          "path": "route",
+          "status": "wired",
+          "target": "/one/profile/preferences"
+        }
+      },
+      "goal_id": "goal.route.profile_preferences_panel",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Open Preferences",
+      "navigation": {
+        "fallback": "/one/profile/preferences",
+        "routes": [
+          "/one/profile/preferences"
+        ],
+        "screens": [
+          "profile_account",
+          "profile_preferences"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "mounted_surface_required": false,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "preferences",
+        "appearance",
+        "accent",
+        "notifications",
+        "theme"
+      ],
+      "settlement_proof": "validated_route_settlement",
+      "side_effect": {
+        "classification": "navigation"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Open Trusted Devices",
+        "open trusted devices",
+        "manage connected devices"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "route.profile_trusted_devices",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Opens connected trusted devices and pairing controls in Profile Security.",
+      "execution": {
+        "binding_ref": "route:/one/profile/security",
+        "executor": {
+          "kind": "existing_route",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "NAVIGATE",
+        "target": {
+          "path": "route",
+          "status": "wired",
+          "target": "/one/profile/security"
+        }
+      },
+      "goal_id": "goal.route.profile_trusted_devices",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Open Trusted Devices",
+      "navigation": {
+        "fallback": "/one/profile/security",
+        "routes": [
+          "/one/profile/security"
+        ],
+        "screens": [
+          "profile_account",
+          "profile_security",
+          "profile_security_panel"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "mounted_surface_required": false,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "trusted devices",
+        "connected devices",
+        "security",
+        "devices"
+      ],
+      "settlement_proof": "validated_route_settlement",
+      "side_effect": {
+        "classification": "navigation"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Open a detail"
       ],
       "authorization": {
@@ -30738,6 +31038,158 @@
       "settlement_proof": "approved_render_acknowledgement",
       "side_effect": {
         "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Open Vault & Secrets",
+        "open vault",
+        "open vault and secrets",
+        "go to secrets",
+        "show my saved keys and logins"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "route.one_vault",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Navigates to the owner's dedicated Vault & Secrets workspace. Navigation does not reveal, use, or share any encrypted secret.",
+      "execution": {
+        "binding_ref": "route:/one/vault",
+        "executor": {
+          "kind": "existing_route",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "NAVIGATE",
+        "target": {
+          "path": "route",
+          "status": "wired",
+          "target": "/one/vault"
+        }
+      },
+      "goal_id": "goal.route.one_vault",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Open Vault & Secrets",
+      "navigation": {
+        "fallback": "/one/vault",
+        "routes": [
+          "/one/vault"
+        ],
+        "screens": [
+          "one_vault"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in"
+        ],
+        "mounted_surface_required": false,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "vault",
+        "secrets",
+        "logins",
+        "passwords",
+        "api keys",
+        "ids"
+      ],
+      "settlement_proof": "validated_route_settlement",
+      "side_effect": {
+        "classification": "navigation"
       },
       "supported_entrypoints": [
         "voice",
@@ -54444,7 +54896,7 @@
       },
       "description": "Open the existing Memory Secrets area. Navigation does not reveal, use or share a saved sign-in.",
       "execution": {
-        "binding_ref": "route:/one/pkm",
+        "binding_ref": "route:/one/vault?tab=logins",
         "executor": {
           "kind": "existing_route",
           "settlement": "directive_ledger_settlement"
@@ -54454,7 +54906,7 @@
         "target": {
           "path": "route",
           "status": "wired",
-          "target": "/one/pkm"
+          "target": "/one/vault?tab=logins"
         }
       },
       "goal_id": "goal.route.one_pkm_logins",
@@ -54477,11 +54929,13 @@
       "kind": "action",
       "label": "Open saved website logins in Secrets",
       "navigation": {
-        "fallback": "/one/pkm",
+        "fallback": "/one/vault?tab=logins",
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ]
       },
@@ -54637,9 +55091,11 @@
       "navigation": {
         "fallback": null,
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ]
       },
@@ -54795,9 +55251,11 @@
       "navigation": {
         "fallback": null,
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ]
       },
@@ -54953,9 +55411,11 @@
       "navigation": {
         "fallback": null,
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ]
       },
@@ -55111,9 +55571,11 @@
       "navigation": {
         "fallback": null,
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ]
       },
@@ -55269,9 +55731,11 @@
       "navigation": {
         "fallback": null,
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ]
       },
@@ -55427,9 +55891,11 @@
       "navigation": {
         "fallback": null,
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ]
       },
@@ -55585,9 +56051,11 @@
       "navigation": {
         "fallback": null,
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ]
       },
@@ -55743,9 +56211,11 @@
       "navigation": {
         "fallback": null,
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ]
       },
@@ -55901,9 +56371,11 @@
       "navigation": {
         "fallback": null,
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ]
       },
@@ -56059,9 +56531,11 @@
       "navigation": {
         "fallback": null,
         "routes": [
+          "/one/vault",
           "/one/pkm"
         ],
         "screens": [
+          "one_vault",
           "pkm"
         ]
       },
@@ -59121,7 +59595,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "8d364c7fa5ed66d241d59ba78460d9701258a6dc59adfdef649f40bd60d31017",
+      "projection_digest": "93c6dcb6b0819996cc84d28f235783d454db1c1563d70d30ee25f39a2fc94661",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59131,7 +59605,7 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "1d87e718d6ba77a7455e36d9fae871a2b06cee21f543a5df0c2d0c768948e7e5",
+        "capability_graph_evolution": "e703707a075af934b64eba75bba0cd77a4e2bc7744a36441a11ecdd87ee249b4",
         "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
         "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
@@ -59140,7 +59614,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "9098cfac8b679d13",
+      "source_revision": "a4d8ad6adb8ca731",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -60658,7 +61132,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "9098cfac8b679d13",
+    "source_revision": "a4d8ad6adb8ca731",
     "web": {
       "actions": [
         {
@@ -60701,7 +61175,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "a8e9ff871a97ae08eda7ef3e6813a59f76ccaf880e52691f22288150029035d5",
+      "projection_digest": "2f8d262191fa6720e0d5822c5ace74332fbcb58fe5f01fb125ce1dc3f0855d4b",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60711,7 +61185,7 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "1d87e718d6ba77a7455e36d9fae871a2b06cee21f543a5df0c2d0c768948e7e5",
+        "capability_graph_evolution": "e703707a075af934b64eba75bba0cd77a4e2bc7744a36441a11ecdd87ee249b4",
         "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
         "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
@@ -60720,7 +61194,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "9098cfac8b679d13",
+      "source_revision": "a4d8ad6adb8ca731",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -62277,7 +62751,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "9098cfac8b679d13",
+  "revision": "a4d8ad6adb8ca731",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -63375,11 +63849,13 @@
         "route.profile_net_worth_score",
         "route.profile_payouts",
         "route.profile_pkm_agent_lab",
+        "route.profile_preferences_panel",
         "route.profile_privacy",
         "route.profile_referrals_panel",
         "route.profile_request_pricing",
         "route.profile_security_panel",
         "route.profile_support_panel",
+        "route.profile_trusted_devices",
         "route.profile_world_model",
         "route.ria_settings_compat"
       ],
@@ -63430,11 +63906,13 @@
         "route.profile_net_worth_score",
         "route.profile_payouts",
         "route.profile_pkm_agent_lab",
+        "route.profile_preferences_panel",
         "route.profile_privacy",
         "route.profile_referrals_panel",
         "route.profile_request_pricing",
         "route.profile_security_panel",
         "route.profile_support_panel",
+        "route.profile_trusted_devices",
         "route.profile_world_model",
         "route.ria_settings_compat"
       ],
@@ -63467,11 +63945,13 @@
         "route.profile_net_worth_score",
         "route.profile_payouts",
         "route.profile_pkm_agent_lab",
+        "route.profile_preferences_panel",
         "route.profile_privacy",
         "route.profile_referrals_panel",
         "route.profile_request_pricing",
         "route.profile_security_panel",
         "route.profile_support_panel",
+        "route.profile_trusted_devices",
         "route.profile_world_model",
         "route.ria_settings_compat"
       ],
@@ -63636,6 +64116,7 @@
     {
       "action_ids": [
         "help.open_examples",
+        "route.profile_preferences_panel",
         "route.voice_settings"
       ],
       "capability_id": "screen:/one/profile/preferences",
@@ -63648,6 +64129,7 @@
     {
       "action_ids": [
         "help.open_examples",
+        "route.profile_preferences_panel",
         "route.voice_settings"
       ],
       "capability_id": "screen:/one/profile/preferences/device",
@@ -63660,6 +64142,7 @@
     {
       "action_ids": [
         "help.open_examples",
+        "route.profile_preferences_panel",
         "route.voice_settings"
       ],
       "capability_id": "screen:/one/profile/preferences/gemini",
@@ -63672,6 +64155,7 @@
     {
       "action_ids": [
         "help.open_examples",
+        "route.profile_preferences_panel",
         "route.voice_settings"
       ],
       "capability_id": "screen:/one/profile/preferences/kai",
@@ -63684,6 +64168,7 @@
     {
       "action_ids": [
         "help.open_examples",
+        "route.profile_preferences_panel",
         "route.voice_settings"
       ],
       "capability_id": "screen:/one/profile/preferences/voice",
@@ -63696,6 +64181,7 @@
     {
       "action_ids": [
         "help.open_examples",
+        "route.profile_preferences_panel",
         "route.voice_settings"
       ],
       "capability_id": "screen:/one/profile/preferences/voice/changelog",
@@ -63708,6 +64194,7 @@
     {
       "action_ids": [
         "help.open_examples",
+        "route.profile_preferences_panel",
         "route.voice_settings"
       ],
       "capability_id": "screen:/one/profile/preferences/voice/examples",
@@ -63757,7 +64244,8 @@
     },
     {
       "action_ids": [
-        "route.profile_security_panel"
+        "route.profile_security_panel",
+        "route.profile_trusted_devices"
       ],
       "capability_id": "screen:/one/profile/security",
       "kind": "screen",
@@ -63777,7 +64265,8 @@
     },
     {
       "action_ids": [
-        "route.profile_security_panel"
+        "route.profile_security_panel",
+        "route.profile_trusted_devices"
       ],
       "capability_id": "screen:/one/profile/security/session",
       "kind": "screen",
@@ -63788,7 +64277,8 @@
     },
     {
       "action_ids": [
-        "route.profile_security_panel"
+        "route.profile_security_panel",
+        "route.profile_trusted_devices"
       ],
       "capability_id": "screen:/one/profile/security/vault",
       "kind": "screen",
@@ -64058,6 +64548,17 @@
       "kind": "screen",
       "label": "app",
       "route_pattern": "/one/todos",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "route.one_vault"
+      ],
+      "capability_id": "screen:/one/vault",
+      "kind": "screen",
+      "label": "one_vault",
+      "route_pattern": "/one/vault",
       "telemetry_event": "app_intelligence.navigation",
       "version": 1
     },
@@ -64378,12 +64879,53 @@
       "actions:referrals.handle.clear",
       "actions:referrals.handle.edit",
       "actions:referrals.handle.reload",
-      "actions:referrals.handle.save"
+      "actions:referrals.handle.save",
+      "actions:route.one_vault",
+      "actions:route.profile_preferences_panel",
+      "actions:route.profile_trusted_devices",
+      "screens:screen:/one/vault"
     ],
     "breaking": [],
-    "changed": [],
+    "changed": [
+      "actions:credentials.add",
+      "actions:credentials.cancel",
+      "actions:credentials.edit",
+      "actions:credentials.forget_browser",
+      "actions:credentials.refresh",
+      "actions:credentials.remove",
+      "actions:credentials.save",
+      "actions:credentials.share",
+      "actions:credentials.share_cancel",
+      "actions:credentials.share_confirm",
+      "actions:route.one_pkm_logins",
+      "screens:screen:/one/profile",
+      "screens:screen:/one/profile/account",
+      "screens:screen:/one/profile/account/phone",
+      "screens:screen:/one/profile/preferences",
+      "screens:screen:/one/profile/preferences/device",
+      "screens:screen:/one/profile/preferences/gemini",
+      "screens:screen:/one/profile/preferences/kai",
+      "screens:screen:/one/profile/preferences/voice",
+      "screens:screen:/one/profile/preferences/voice/changelog",
+      "screens:screen:/one/profile/preferences/voice/examples",
+      "screens:screen:/one/profile/security",
+      "screens:screen:/one/profile/security/session",
+      "screens:screen:/one/profile/security/vault"
+    ],
     "compatible": [],
-    "deprecated": [],
+    "deprecated": [
+      "actions:credentials.add",
+      "actions:credentials.cancel",
+      "actions:credentials.edit",
+      "actions:credentials.forget_browser",
+      "actions:credentials.refresh",
+      "actions:credentials.remove",
+      "actions:credentials.save",
+      "actions:credentials.share",
+      "actions:credentials.share_cancel",
+      "actions:credentials.share_confirm",
+      "actions:route.one_pkm_logins"
+    ],
     "from_revision": "9a4ee16f96510735",
     "migrated": [],
     "removed": []
@@ -66755,21 +67297,21 @@
     }
   ],
   "source_digests": {
-    "capability_graph_evolution": "1d87e718d6ba77a7455e36d9fae871a2b06cee21f543a5df0c2d0c768948e7e5",
+    "capability_graph_evolution": "e703707a075af934b64eba75bba0cd77a4e2bc7744a36441a11ecdd87ee249b4",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "edb19edda933870424e65b6903205b3566824054ee1473a96a1546607ff0bf28",
+    "kai_action_gateway": "6a7d9e2a9d50c2ce132fffb31694c1194091e20fe002a9a473e51625f9a205f2",
     "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
-    "product_agent_registry": "7eb1c5f42cd2cc815ff281ebb1609364718e7d73e38397a34c510ddcbf8645f3",
-    "route_orchestration_index": "7c484f292e0572f2254bd337909ceb0a5861acd2d2ce541c0cd1b680f4f2bf0a",
+    "product_agent_registry": "85302f04ffd1d0e73c72f1b8b9c2a91d906ddd05a554b5d639ba21c4aae25e18",
+    "route_orchestration_index": "ecb9ab3567959ad522fe0e2b4a9b8f0a1d5c7843f75d3cb0c2f4ffb1882df198",
     "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
   },
-  "source_revision": "9098cfac8b679d13",
+  "source_revision": "a4d8ad6adb8ca731",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "9098cfac8b679d13",
+    "current_graph_revision": "a4d8ad6adb8ca731",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -67146,6 +67688,7 @@
           "8ed4b64eb88ea5b3",
           "900ec7f1fc730bd8",
           "9031503093c4ce05",
+          "9098cfac8b679d13",
           "90de2a8d40819efe",
           "913c561f7bbffd9c",
           "9195b95c1e25685f",
@@ -67715,6 +68258,7 @@
           "8ec6ff7c494b94d1",
           "8ed4b64eb88ea5b3",
           "9031503093c4ce05",
+          "9098cfac8b679d13",
           "913c561f7bbffd9c",
           "925cfd003106ac37",
           "92b77194586ee568",
@@ -68069,6 +68613,7 @@
           "8ea25fac7bf3d89b",
           "8ec20520da73103b",
           "8ec6ff7c494b94d1",
+          "9098cfac8b679d13",
           "913c561f7bbffd9c",
           "925cfd003106ac37",
           "930e20276715d2c3",
@@ -68908,6 +69453,7 @@
           "8ed4b64eb88ea5b3",
           "900ec7f1fc730bd8",
           "9031503093c4ce05",
+          "9098cfac8b679d13",
           "90de2a8d40819efe",
           "913c561f7bbffd9c",
           "925cfd003106ac37",
@@ -69404,6 +69950,7 @@
           "8c90af003f371864",
           "8ea25fac7bf3d89b",
           "8ec20520da73103b",
+          "9098cfac8b679d13",
           "925cfd003106ac37",
           "930e20276715d2c3",
           "938694b149ace062",
@@ -70331,6 +70878,7 @@
           "8ed4b64eb88ea5b3",
           "900ec7f1fc730bd8",
           "9031503093c4ce05",
+          "9098cfac8b679d13",
           "90de2a8d40819efe",
           "913c561f7bbffd9c",
           "9195b95c1e25685f",
@@ -71028,6 +71576,7 @@
           "8ed4b64eb88ea5b3",
           "900ec7f1fc730bd8",
           "9031503093c4ce05",
+          "9098cfac8b679d13",
           "90de2a8d40819efe",
           "913c561f7bbffd9c",
           "9195b95c1e25685f",
@@ -71723,6 +72272,7 @@
           "8ed4b64eb88ea5b3",
           "900ec7f1fc730bd8",
           "9031503093c4ce05",
+          "9098cfac8b679d13",
           "90de2a8d40819efe",
           "913c561f7bbffd9c",
           "9195b95c1e25685f",

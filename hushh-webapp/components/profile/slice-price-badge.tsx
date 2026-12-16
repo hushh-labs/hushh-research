@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 
 import { Button } from "@/lib/morphy-ux/morphy";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import {
   categoryFromSensitivity,
   formatCents,
@@ -47,6 +48,8 @@ export function SlicePriceBadge({
   attributeCount,
   vaultOwnerToken,
 }: SlicePriceBadgeProps) {
+  const powerId = useId();
+  const moodId = useId();
   const [power, setPower] = useState<PricingPower>("affluent");
   const [mood, setMood] = useState<PricingMood>("affinity");
   const [result, setResult] = useState<SlicePriceBreakdown | null>(null);
@@ -113,34 +116,30 @@ export function SlicePriceBadge({
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <label className="flex items-center gap-1">
-          Buying power
-          <select
-            className="rounded-full border bg-background px-2 py-1 text-foreground"
+        <div className="flex items-center gap-1.5">
+          <label htmlFor={powerId}>Buying power</label>
+          <MorphyCombobox
+            id={powerId}
+            variant="pill"
+            size="sm"
             value={power}
-            onChange={(event) => setPower(event.target.value as PricingPower)}
-          >
-            {POWER_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="flex items-center gap-1">
-          Buying mood
-          <select
-            className="rounded-full border bg-background px-2 py-1 text-foreground"
+            options={POWER_OPTIONS}
+            onValueChange={(val) => setPower(val as PricingPower)}
+            className="text-foreground"
+          />
+        </div>
+        <div className="flex items-center gap-1.5">
+          <label htmlFor={moodId}>Buying mood</label>
+          <MorphyCombobox
+            id={moodId}
+            variant="pill"
+            size="sm"
             value={mood}
-            onChange={(event) => setMood(event.target.value as PricingMood)}
-          >
-            {MOOD_OPTIONS.map((option) => (
-              <option key={option.value} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
+            options={MOOD_OPTIONS}
+            onValueChange={(val) => setMood(val as PricingMood)}
+            className="text-foreground"
+          />
+        </div>
       </div>
 
       {error ? <p className="mt-2 text-xs text-destructive">{error}</p> : null}

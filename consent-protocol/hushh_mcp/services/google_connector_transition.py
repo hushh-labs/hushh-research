@@ -398,7 +398,10 @@ async def pod_transition(
     client: Any = None,
 ) -> dict:
     """Only metadata uses the signed control plane; no OAuth code or token goes there."""
-    from hushh_mcp.services.pod_hub_client import PodHubClient  # noqa: PLC0415
+    from hushh_mcp.services.pod_hub_client import (  # noqa: PLC0415
+        PodHubClient,
+        _resolve_request_signing_epoch,
+    )
 
     try:
         body = TransitionMutation(
@@ -409,7 +412,9 @@ async def pod_transition(
             clientProfile=opened.client_profile,
             podKeyId=pod_key_id,
             issuedAtMs=opened.issued_at_ms,
-            epoch=_pod_epoch(),
+            # Pooled pods can have an Edge lease epoch without a durable role.
+            # Use the same placement authority as the signed request headers.
+            epoch=await asyncio.to_thread(_resolve_request_signing_epoch, COMPLETE_PATH) or 0,
         )
         response = await asyncio.to_thread(
             (client or PodHubClient()).post, COMPLETE_PATH, json=body.model_dump()
@@ -444,12 +449,6 @@ async def pod_transition(
         raise TransitionRefused("GOOGLE_TRANSITION_UNAVAILABLE", 503) from None
 
 
-def _pod_epoch() -> int:
-    from hushh_mcp.services.pod_role import signing_epoch  # noqa: PLC0415
-
-    return signing_epoch() or 0
-
-
 async def invalidate_pod_grants(log: Any, *, hushh_id: str, admission: dict) -> None:
     """Verify affected grants against Google; only invalid_grant retires an exact generation."""
     from hushh_mcp.services import pod_connector_credentials as credentials  # noqa: PLC0415
@@ -460,6 +459,8 @@ async def invalidate_pod_grants(log: Any, *, hushh_id: str, admission: dict) -> 
     )
 
     accounts = admission["reauthAccounts"]
+    if accounts == []:
+        return
     held, _ = await credentials.read_connector_credentials(log, hushh_id=hushh_id)
     source = google_token_source()
     affected = []
@@ -468,7 +469,6 @@ async def invalidate_pod_grants(log: Any, *, hushh_id: str, admission: dict) -> 
         if (
             credential.connector_id not in credentials.GOOGLE_CONNECTORS
             or credential.status != credentials.STATUS_CONNECTED
-            or not accounts
             or (None not in accounts and account not in accounts)
         ):
             continue

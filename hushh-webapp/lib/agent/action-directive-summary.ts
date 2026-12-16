@@ -19,6 +19,8 @@
  * unit test asserts that against every branch.
  */
 
+import { chatNavigation } from "./chat-navigation";
+
 /**
  * How long a request's access lasts, worded one way on every surface: whole
  * days when the hours divide into days ("1 day", "7 days", "30 days"),
@@ -204,6 +206,21 @@ export function coreFileReplacement(slots: Record<string, unknown>) {
 
 /** A label alone cannot authorize a write from a completed native turn. */
 export function nativeActionReview(actionId: string, slots: Record<string, unknown>) {
+  const navigation = chatNavigation(actionId, slots);
+  if (navigation?.kind === "new") {
+    return {
+      summary: navigation.title
+        ? "Start a new chat? Its title will be saved after the first reply."
+        : "Start a new chat?",
+      details: navigation.title ? [{ label: "Title", value: navigation.title }] : [],
+    };
+  }
+  if (navigation?.kind === "switch") {
+    return {
+      summary: "Open this chat?",
+      details: [{ label: "Chat", value: navigation.title || "Untitled chat" }],
+    };
+  }
   if (actionId === "core_files.apply_edit") {
     const edit = coreFileReplacement(slots);
     if (edit) return {

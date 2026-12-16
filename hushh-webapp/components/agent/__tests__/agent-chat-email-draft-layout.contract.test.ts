@@ -98,6 +98,7 @@ function historyCallbacks() {
     clearAgentChatHistoryCache: vi.fn(),
     setConversations: vi.fn(), setIsLoadingHistory: vi.fn(), setHistoryActionPendingId: vi.fn(),
     toast: { success: vi.fn(), error: vi.fn(), promise: vi.fn() },
+    conversations: [{ id: "selected-chat", is_main_chat: false }],
     historyInteractionDisabled: false, conversationId: "selected-chat", conversationIdRef: { current: "selected-chat" },
     pinnedOneConversationIdRef: { current: null as string | null },
     pendingMainChatIdRef: { current: null as string | null },
@@ -143,6 +144,16 @@ describe("History caller authority", () => {
       expect(deps.setHistoryActionPendingId).not.toHaveBeenCalled();
       expect(deps.historyListOwner.current).toBeNull();
     }
+    publishValidatedAuthSessionPrincipal(null);
+  });
+
+  it("refuses unresolved and pinned targets before any local deletion effect", async () => {
+    const { callbacks, deps } = historyCallbacks();
+    await expect(callbacks.handleDeleteConversation("missing")).rejects.toThrow("CHAT_IDENTITY_PROTECTED");
+    deps.pinnedOneConversationIdRef.current = "selected-chat";
+    await expect(callbacks.handleDeleteConversation("selected-chat")).rejects.toThrow("CHAT_IDENTITY_PROTECTED");
+    expect(deps.deleteAgentChatConversation).not.toHaveBeenCalled();
+    expect(deps.chatMemory.withdrawConversation).not.toHaveBeenCalled();
     publishValidatedAuthSessionPrincipal(null);
   });
 
@@ -253,8 +264,7 @@ describe("Initial history warm return", () => {
         setConversations: vi.fn(), setMessages: vi.fn(), updateConversationId: vi.fn(),
         setHistoryReadyForSlot: vi.fn(), setIsLoadingHistory: vi.fn(), setSlotHistoryFailed: vi.fn(),
         restorePendingMcpReviews: vi.fn(async () => undefined),
-        isPinnedOneStreamConversation: (item: { title?: string }) =>
-          String(item.title ?? "").trim().toLowerCase() === "one",
+        isPinnedOneStreamConversation: (item: { is_main_chat?: boolean }) => item.is_main_chat === true,
         pendingMainChatIdRef: { current: null },
         setPendingMainChatId: vi.fn(),
         isOneStreamDraftRef: { current: true },

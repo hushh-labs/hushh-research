@@ -256,9 +256,10 @@ export function useCircleWarsModel({ userId, view, refreshKey, token }: Pick<Pro
     if (actionBusy.current) throw new Error("A Circle action is already running.");
     actionBusy.current = true; setBusy(true);
     try {
-      await OneLocationService.createNamedCircleMemberInvites({ vaultOwnerToken: token, circleId, inviteeUserIds: userIds });
+      const { added: addedIds } = await OneLocationService.addNamedCircleMembers({ vaultOwnerToken: token, circleId, inviteeUserIds: userIds });
       CacheSyncService.onOneLocationStateMutated(userId, ["workspace", "circles", "sms_roster"], { notificationType: "location_circle_member_added", circleId });
       await loadCircles();
+      return addedIds;
     } finally { actionBusy.current = false; if (alive.current) setBusy(false); }
   };
   return { data, board, error, offset, refreshing, open, creating, circles, circlesError, selected, busy, clock, secondsRemaining, movement,
