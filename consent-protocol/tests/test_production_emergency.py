@@ -469,9 +469,14 @@ def test_auth_domain_workflow_keeps_normal_security_and_rollback(monkeypatch, tm
         if step.get("name") == "Recheck manual incident source and serving baseline before mutation"
     )
     assert setup < proxy < recheck
+    held = next(i for i, step in enumerate(steps) if step.get("id") == "held-dark")
+    early = steps[held - 1]
+    assert setup < held - 1 < held < proxy
+    assert early["run"] == steps[proxy]["run"]
+    assert early["if"] == steps[held]["if"] and "stage_dark" in early["if"]
     assert (
         steps[proxy]["if"]
-        == "steps.scope.outputs.deploy_backend == 'true' || steps.document-mode.outputs.configured == 'true'"
+        == "steps.held-dark.outputs.reviewed != 'true' && (steps.scope.outputs.deploy_backend == 'true' || steps.document-mode.outputs.configured == 'true')"
     )
     # Execute the actual gate with command-only stand-ins: scope refusal must
     # precede invocation, and ordinary/cold operations retain their reservations.

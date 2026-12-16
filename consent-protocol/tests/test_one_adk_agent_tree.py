@@ -5972,6 +5972,74 @@ class TestNamedShareChain:
                 assert action_id not in nearby, action_id
 
 
+def test_specialist_declarations_distinguish_actions_from_lookups():
+    from google.adk.tools import FunctionTool
+
+    from hushh_mcp.one_adk.action_tools import get_location_setup_status
+    from hushh_mcp.one_adk.location_chat_proposal import propose_location_action
+
+    def description(tool):
+        return " ".join(FunctionTool(tool)._get_declaration().description.split())
+
+    location = description(_tree.ask_location_agent)
+    assert "Outside inline Location review" in location
+    assert "public links or help fixing device permissions" in location
+    assert "ask_location_agent when offered" in description(get_location_setup_status)
+    assert "only when LOCATION IN CHAT is active" in description(propose_location_action)
+    connections = description(ask_consent_agent)
+    assert 'call first with target="connections"' in connections
+    assert "Never replace it with a disconnect" in connections
+    assert 'target="connections" first when offered' in description(list_my_connections)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "wording",
+    [
+        "Change the label on my connection with Casey",
+        "Remove the family label from my connection with Casey",
+        "Keep my connection with Casey",
+        "Do not remove my connection with Casey",
+        "Remove my connection with Casey",
+    ],
+)
+async def test_lexical_disconnect_match_never_redirects_or_falls_back(wording):
+    # Even explicit removal needs an independently selected action. The same
+    # catalog entry wins for a label edit, a negation and a removal request.
+    winner = _tree.journey_for_specialist_request("agent_connections", wording)
+    assert winner and winner["action_id"] == "connect.remove_connection"
+    state = {STATE_USER_ID: "owner", _tree.STATE_EXECUTION_SURFACE: "typed_chat"}
+    with patch.object(_tree, "_specialist_turn", new=AsyncMock()) as specialist:
+        result = await ask_consent_agent(wording, _tool_context(state), target="connections")
+    specialist.assert_not_awaited()
+    assert set(result) == {"status", "reason", "message"}
+    assert result["status"] == "needs_clarification"
+    assert result["reason"] == "connection_change_ambiguous"
+    assert "Leave the connection intact" in result["message"]
+    assert "connect.remove_connection" not in result["message"]
+    assert not any(key.startswith(STATE_PENDING_DIRECTIVE) for key in state)
+
+
+@pytest.mark.asyncio
+async def test_explicit_disconnect_still_requires_the_published_control_and_owner_review():
+    action = "connect.remove_connection"
+    state = {STATE_USER_ID: "owner", _tree.STATE_EXECUTION_SURFACE: "typed_chat"}
+    context = _tool_context(state)
+    slots = {"person": "Casey", "connectionId": "c-1", "confirmed": True}
+    screen = {"screen": "connect", "available_action_ids": []}
+    state[STATE_VOICE_CONTEXT] = screen
+    with patch.object(ConnectionsService, "remove_connection", autospec=True) as disconnect:
+        unavailable = await run_app_action(action, slots, context)
+        assert unavailable["status"] == "use_start_app_goal"
+        assert "directive" not in unavailable
+        screen["available_action_ids"] = [action]
+        review = await run_app_action(action, slots, context)
+        assert review["status"] == "confirm_pending"
+        assert review["directive"]["needsConfirmation"] is True
+        assert review["directive"]["slots"] == {"person": "Casey", "connectionId": "c-1"}
+    disconnect.assert_not_called()
+
+
 def test_a_named_request_goes_to_its_journey_not_to_a_specialist():
     """The refusal that had no business happening.
 
@@ -6272,6 +6340,10 @@ async def test_connections_proposal_is_only_gateway_suggestion(action, slots, va
     assert not any(key.startswith(STATE_PENDING_DIRECTIVE) for key in context.state)
     if valid:
         assert response["proposed_action"] == {"action_id": action, "slots": slots}
+        if action == "connect.remove_connection":
+            assert "explicitly requested disconnection" in response["next_step"]
+        else:
+            assert "disconnect" not in response["next_step"]
     else:
         assert response["status"] == "invalid_proposal"
 
