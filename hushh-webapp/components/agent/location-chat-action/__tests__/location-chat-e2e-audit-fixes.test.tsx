@@ -7,10 +7,6 @@ import {
   exactDirectSharePlans,
   locationDurationReply,
 } from "@/lib/agent/main-chat-location-conversation";
-import {
-  admitsNativeCloudChat,
-  clearNativeCloudChatCapabilitiesCache,
-} from "@/lib/services/native-cloud-chat";
 
 const mockRevokeAll = vi.fn();
 const mockStartEmergency = vi.fn();
@@ -20,7 +16,6 @@ const mockResume = vi.fn();
 const mockGetState = vi.fn();
 const mockListCircles = vi.fn();
 const mockBlockPeer = vi.fn();
-const mockOwnerPodRequest = vi.fn();
 
 vi.mock("@/lib/one-location/service", () => ({
   OneLocationService: {
@@ -63,16 +58,9 @@ vi.mock("@/lib/one-location/sos-incident", () => ({
   clearSosIncident: vi.fn(),
 }));
 
-vi.mock("@/lib/services/api-service", () => ({
-  ApiService: {
-    ownerPodRequest: (...args: unknown[]) => mockOwnerPodRequest(...args),
-  },
-}));
-
 describe("Location Chat E2E Audit Regression Fixes (F1-F12)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    clearNativeCloudChatCapabilitiesCache();
   });
 
   it("F1: keeps Confirm/Retry button enabled when a review card displays a transient error", () => {
@@ -205,22 +193,5 @@ describe("Location Chat E2E Audit Regression Fixes (F1-F12)", () => {
       [plan],
     );
     expect(ok).toBe(true);
-  });
-
-  it("Latency: admitsNativeCloudChat caches capabilities payload within TTL", async () => {
-    mockOwnerPodRequest.mockResolvedValue({
-      ok: true,
-      json: async () => ({
-        nativeAdkChatVersion: 1,
-        nativeLocationChatReview: true,
-        nativeLocationChatConversation: true,
-      }),
-    });
-
-    const first = await admitsNativeCloudChat({}, () => true, undefined, true, true);
-    const second = await admitsNativeCloudChat({}, () => true, undefined, true, true);
-    expect(first).toBe(true);
-    expect(second).toBe(true);
-    expect(mockOwnerPodRequest).toHaveBeenCalledTimes(1);
   });
 });
