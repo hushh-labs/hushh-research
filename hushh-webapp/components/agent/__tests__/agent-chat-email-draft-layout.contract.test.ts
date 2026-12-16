@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import ts from "typescript";
 import { publishValidatedAuthSessionPrincipal, snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import { titleRevision } from "@/lib/agent/chat-navigation";
 import type { ComponentProps } from "react";
 import type { EmailDraftCard } from "@/components/agent/email-draft-card";
 import { createSourceBoundEmailReply } from "@/lib/chat/email-draft-review";
@@ -66,16 +67,18 @@ const historyProgram = (() => {
   const workspace = file.statements.filter(ts.isFunctionDeclaration)
     .find((fn) => fn.name?.text === "AgentChatWorkspace");
   const names = new Set([
+    "CHAT_RENAME_NOTICE", "draftTitleRef",
     "historyListRequest", "historyActionRequest", "loadConversationList",
-    "handleRenameConversation", "handleDeleteConversation",
+    "offerRenameUndo", "handleRenameConversation", "handleDeleteConversation",
   ]);
-  const statements = workspace?.body?.statements.filter(ts.isVariableStatement)
+  const statements = [...file.statements, ...(workspace?.body?.statements ?? [])]
+    .filter(ts.isVariableStatement)
     .filter((statement) => statement.declarationList.declarations.some(
       (decl) => ts.isIdentifier(decl.name) && names.has(decl.name.text),
     ));
-  if (statements?.length !== names.size) throw new Error("Workspace history declarations changed");
+  if (statements.length !== names.size) throw new Error("Workspace history declarations changed");
   const program = statements.map((statement) => statement.getText(file)).join("\n");
-  return ts.transpileModule(program + "\nreturn { loadConversationList, handleRenameConversation, handleDeleteConversation };",
+  return ts.transpileModule(program + "\nreturn { draftTitleRef, loadConversationList, handleRenameConversation, handleDeleteConversation };",
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
 })();
 
@@ -94,6 +97,7 @@ function historyCallbacks() {
     getVaultOwnerToken: () => "synthetic-capability",
     vaultKeyRef: { current: "synthetic-key" },
     pkmCaptureReadinessRef: { current: { authLoading: false, sessionVerificationRequired: false, isVaultUnlocked: true } },
+    titleRevision, updateAgentChatConversation: vi.fn(),
     warmAgentChatHistoryCache: vi.fn(), renameAgentChatConversation: vi.fn(), deleteAgentChatConversation: vi.fn(),
     clearAgentChatHistoryCache: vi.fn(),
     setConversations: vi.fn(), setIsLoadingHistory: vi.fn(), setHistoryActionPendingId: vi.fn(),
@@ -108,6 +112,7 @@ function historyCallbacks() {
     handleHistoryDrawerOpenChange: vi.fn(), handleCreateNewChat: vi.fn(),
   };
   const callbacks = new Function(...Object.keys(deps), historyProgram)(...Object.values(deps)) as {
+    draftTitleRef: { current: { conversationId: string; title: string } | null };
     loadConversationList: () => Promise<unknown>;
     handleRenameConversation: (id: string, title: string) => Promise<void>;
     handleDeleteConversation: (id: string) => Promise<void>;
@@ -126,7 +131,9 @@ describe("History caller authority", () => {
     deps.renameAgentChatConversation.mockReturnValueOnce(new Promise(resolve => { settleRename = resolve; }));
     deps.warmAgentChatHistoryCache.mockResolvedValue({ conversations: [] });
     const list = callbacks.loadConversationList();
+    callbacks.draftTitleRef.current = { conversationId: "selected-chat", title: "Unsent title" };
     const rename = callbacks.handleRenameConversation("selected-chat", "Synthetic title");
+    expect(callbacks.draftTitleRef.current).toBeNull();
     deps.setIsLoadingHistory.mockClear(); deps.setHistoryActionPendingId.mockClear();
     if (transition === "owner ABA") {
       publishValidatedAuthSessionPrincipal({ firebaseUid: "another-owner", ownerId: "another-owner", accountGeneration: 0 }); publishValidatedAuthSessionPrincipal({ firebaseUid: "history-owner", ownerId: "history-owner", accountGeneration: 0 });
@@ -144,6 +151,29 @@ describe("History caller authority", () => {
       expect(deps.setHistoryActionPendingId).not.toHaveBeenCalled();
       expect(deps.historyListOwner.current).toBeNull();
     }
+    publishValidatedAuthSessionPrincipal(null);
+  });
+
+  it.each(["current", "changed owner", "stale"])("undo submits the exact server revision once for %s", async mode => {
+    const {callbacks, deps} = historyCallbacks();
+    const revision = crypto.randomUUID();
+    const id = "selected-chat";
+    deps.warmAgentChatHistoryCache.mockResolvedValue({ conversations: [] });
+    deps.renameAgentChatConversation.mockResolvedValue({ id, title: "New", is_main_chat:false, undoable:true, title_revision:revision });
+    await callbacks.handleRenameConversation(id, "New");
+    const undo = deps.toast.success.mock.calls[0][1].action.onClick;
+    if (mode === "changed owner") publishValidatedAuthSessionPrincipal(null);
+    if (mode === "stale") deps.updateAgentChatConversation.mockRejectedValue(new Error("conflict"));
+    else deps.updateAgentChatConversation.mockResolvedValue({ id, title:"Old", undoable:false, title_revision:null });
+    await Promise.all([undo(),undo()]);
+    expect(deps.updateAgentChatConversation).toHaveBeenCalledTimes(mode === "changed owner" ? 0 : 1);
+    if (mode !== "changed owner") {
+      const body = deps.updateAgentChatConversation.mock.calls[0][0];
+      expect(body).toMatchObject({conversationId:id, undoTitleRevision:revision});
+      expect(body).not.toHaveProperty("title");
+    }
+    expect(deps.toast.success).toHaveBeenCalledTimes(mode === "current" ? 2 : 1);
+    expect(deps.toast.error).toHaveBeenCalledTimes(mode === "stale" ? 1 : 0);
     publishValidatedAuthSessionPrincipal(null);
   });
 

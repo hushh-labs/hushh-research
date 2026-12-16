@@ -18,13 +18,14 @@ import { answerProfilePhotoUrl, isAnswerProfilePhotoScope } from "@/lib/answers/
  * never sent anywhere; the server relayed ciphertext it cannot read.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useVault } from "@/lib/vault/vault-context";
 import { queuePendingChatLaunch } from "@/lib/agent/pending-chat-launch";
 import {
   isVaultSessionEpochCurrent,
   snapshotVaultSessionEpoch,
+  subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 
 import { AuthService } from "@/lib/services/auth-service";
@@ -52,7 +53,7 @@ import {
   dispatchConsentStateChanged,
 } from "@/lib/consent/consent-events";
 import { useAuth } from "@/hooks/use-auth";
-import { getAuthSessionGeneration } from "@/lib/auth/session-owner";
+import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { Avatar, AvatarImage, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
@@ -74,7 +75,10 @@ import {
 export interface AnswerRequestCardProps {
   requestId: string;
   embedded?: boolean;
+  messagesLane?: boolean;
 }
+
+type RefreshLease = { pending: boolean; current: () => boolean; before: string | null };
 
 function money(cents: number | null): string {
   return cents === null ? "" : `$${(cents / 100).toFixed(0)}`;
@@ -94,7 +98,7 @@ function latestNegotiationNote(
   return null;
 }
 
-export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequestCardProps) {
+export function AnswerRequestCard({ requestId, embedded = false, messagesLane = false }: AnswerRequestCardProps) {
   const router = useRouter();
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
@@ -139,6 +143,12 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const refreshLease = useRef<RefreshLease | null>(null);
+  const projection = useRef<string | null>(null);
+  const [manualRefresh, setManualRefresh] = useState<{ lease: RefreshLease; pending: boolean; notice: string } | null>(null);
+  const refreshScope = useMemo(() => ({ identity, vaultKey, vaultOwnerToken, isVaultUnlocked, messagesLane }),
+    [identity, vaultKey, vaultOwnerToken, isVaultUnlocked, messagesLane]);
+  const currentRefreshScope = useRef(refreshScope); currentRefreshScope.current = refreshScope;
   // Local, per-view confirmation of the owner's own last preparation attempt.
   // `requestStatus` legitimately stays "approved" after a successful prepare
   // (it only advances on payment), so this is the only signal the owner gets
@@ -160,6 +170,8 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
   }, []);
 
   const load = useCallback(async () => {
+    let refreshOutcome = "Couldn’t refresh. Try again.";
+    let inboxFailed = false;
     const projectionStarted = performance.now();
     const sequence = ++loadSequence.current;
     const owner = userId;
@@ -179,7 +191,7 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
       // is the requester's lane only -- the backend 404s it for the owner by
       // design, so the owner's device must never poll it at all.
       const [inbox, requestState, gates] = await Promise.all([
-        AnswerRequestService.inbox(token).catch(() => []),
+        AnswerRequestService.inbox(token).catch(() => { inboxFailed = true; return []; }),
         AnswerRequestService.state(token, requestId),
         // Swallowed on purpose: an unreadable gate must not take down the
         // owner's review of a question, which needs no payment lane at all.
@@ -198,15 +210,25 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
           ? await AnswerRequestService.quoteEscrow(token, requestId).catch(() => null)
           : null;
       if (!valid()) return;
+      const nextProjection = JSON.stringify([requestState, paid]);
+      const lease = refreshLease.current;
+      if (requestState.role === "owner" ? !inboxFailed : paid && gates !== null) {
+        refreshOutcome = lease?.before === nextProjection ? "Up to date." : "Question updated.";
+      }
+      projection.current = nextProjection;
       if (requestState.role === "owner") answerStageTiming(requestId, "owner_projection", projectionStarted);
       setState(requestState);
       setEscrowQuote(quote);
       setLoadedIdentity(`${owner ?? ""}:${requestId}`);
-      setPending(inbox.find((entry) => entry.requestId === requestId) ?? null);
+      if (!messagesLane || requestState.role !== "owner" || !inboxFailed) {
+        setPending(inbox.find((entry) => entry.requestId === requestId) ?? null);
+      }
       setPayment(paid);
       setPayments(gates === null ? "unknown" : gates.payments ? "on" : "off");
       if (requestState.role === "requester" && !paid)
         setError("Payment status could not be checked. Refresh this question to retry.");
+      if (messagesLane && requestState.role === "owner" && inboxFailed)
+        setError("Request review could not be checked. Refresh this question to retry.");
     } catch (cause) {
       if (valid()) {
         setLoadedIdentity(`${owner ?? ""}:${requestId}`);
@@ -217,11 +239,57 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
         );
       }
     } finally {
-      if (valid()) setLoading(false);
+      if (valid()) {
+        setLoading(false);
+        const lease = refreshLease.current;
+        if (messagesLane && lease?.pending && lease.current()) {
+          lease.pending = false;
+          setManualRefresh({ lease, pending: false, notice: refreshOutcome });
+        }
+      }
     }
-  }, [requestId, userId]);
+  }, [requestId, userId, messagesLane]);
+
+  const refreshQuestion = () => {
+    if (!messagesLane) { void load(); return; }
+    if (busy || (refreshLease.current?.pending && refreshLease.current.current())) return;
+    const scope = currentRefreshScope.current;
+    const epoch = snapshotVaultSessionEpoch();
+    const generation = getAuthSessionGeneration();
+    const lease: RefreshLease = {
+      pending: true,
+      before: projection.current,
+      current: () => mounted.current && currentRefreshScope.current === scope &&
+        getAuthSessionGeneration() === generation && isVaultSessionEpochCurrent(epoch),
+    };
+    refreshLease.current = lease;
+    setManualRefresh({ lease, pending: true, notice: "" });
+    setError(null);
+    void load();
+  };
+  const currentManualRefresh = manualRefresh?.lease.current() ? manualRefresh : null;
+  const refreshing = currentManualRefresh?.pending === true;
+  const refreshControl = <div className="min-w-0 space-y-1">
+    <Button data-consent-role="compact-action" type="button" size="standard" variant="none"
+      data-consent-quiet-action="true" className="w-full rounded-full border border-border/80"
+      disabled={busy || refreshing} aria-busy={refreshing} onClick={refreshQuestion}>
+      {refreshing ? "Refreshing…" : "Refresh question"}
+    </Button>
+    {currentManualRefresh?.notice ? <HelperText role="status">{currentManualRefresh.notice}</HelperText> : null}
+  </div>;
 
   useEffect(() => {
+    if (!messagesLane) return;
+    const retire = () => { refreshLease.current = null; setManualRefresh(null); };
+    const stopAuth = subscribeAuthSessionGeneration(retire);
+    const stopVault = subscribeVaultSessionEpoch(retire);
+    return () => { stopAuth(); stopVault(); };
+  }, [messagesLane]);
+
+  useEffect(() => {
+    refreshLease.current = null;
+    projection.current = null;
+    setManualRefresh(null);
     setLoading(true);
     setState(null);
     setPending(null);
@@ -546,6 +614,7 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
               Use memory matching instead
             </Button>
           ) : null}
+          {messagesLane ? refreshControl : null}
         </div>
       );
     }
@@ -571,6 +640,7 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
         >
           Share a file from Private Files instead
         </Button>
+        {messagesLane ? refreshControl : null}
       </div>
     );
   }
@@ -674,7 +744,7 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
         {error ? <HelperText role="alert">{error}</HelperText> : null}
         {ownerCanRevoke && !confirmRevokeOpen ? (
           <div className="grid w-full grid-cols-2 gap-2" data-symmetric-pair="true">
-            <Button
+            {messagesLane ? refreshControl : <Button
               data-consent-role="compact-action"
               type="button"
               size="standard"
@@ -684,7 +754,7 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
               onClick={() => void load()}
             >
               Refresh question
-            </Button>
+            </Button>}
             <Button
               type="button"
               size="standard"
@@ -698,7 +768,7 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
             </Button>
           </div>
         ) : (
-          <Button data-consent-role="compact-action" size="standard" variant="none" disabled={busy} onClick={() => void load()}>Refresh question</Button>
+          messagesLane ? refreshControl : <Button data-consent-role="compact-action" size="standard" variant="none" disabled={busy} onClick={() => void load()}>Refresh question</Button>
         )}
       </div>
     );
@@ -1232,7 +1302,7 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
             >
               Cancel request
             </Button>
-            <Button
+            {messagesLane ? refreshControl : <Button
               data-consent-role="compact-action"
               type="button"
               size="standard"
@@ -1243,10 +1313,10 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
               onClick={() => void load()}
             >
               Refresh question
-            </Button>
+            </Button>}
           </div>
         ) : (
-          <Button
+          messagesLane ? refreshControl : <Button
             data-consent-role="compact-action"
             type="button"
             size="standard"
@@ -1270,7 +1340,7 @@ export function AnswerRequestCard({ requestId, embedded = false }: AnswerRequest
 
   return (
     <div className="consent-presentation-surface"><SettingsRow title="Request unavailable" description={error || "Open this question from the list again."} />
-      <Button data-consent-role="compact-action" size="standard" variant="none" data-consent-quiet-action="true" onClick={() => void load()}>Refresh question</Button>
+      {messagesLane ? refreshControl : <Button data-consent-role="compact-action" size="standard" variant="none" data-consent-quiet-action="true" onClick={() => void load()}>Refresh question</Button>}
     </div>
   );
 }

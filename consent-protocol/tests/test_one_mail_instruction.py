@@ -18,6 +18,7 @@ from hushh_mcp.one_adk.external_read_boundary import (
     before_external_read_tool,
 )
 from hushh_mcp.one_adk.mail_instruction import (
+    MAIL_READ_DISABLED,
     STATE_EMAIL_DRAFT_ENVELOPE,
     draft_opened_message,
     owner_clock_line,
@@ -37,14 +38,59 @@ def test_mail_routing_has_one_owner_per_request_kind():
     # Regression: an earlier rule ("never the platform Email specialist") won
     # over MAIL READ ADMISSION because the instruction says earlier rules win.
     assert "never the platform Email specialist" not in composed
-    assert "Use `gmail_search_mail` directly in one unified tool loop" in composed
+    assert "call ask_email_agent alone first" in composed
+    assert "including relative dates and account" in composed
+    assert "gmail_search_mail" in composed and "gmail_read_thread" in composed
+    assert "gmail_scan_receipts for totals" in composed
+    assert "Times in message text require no clock or Calendar lookup" in composed
     assert "recipient_names" in composed
     assert "searching across all connected mailboxes by default" in composed
     assert "unless the person explicitly asks for saved receipts" in composed
+    assert "list_recent_receipts on device when offered" in composed
+    assert "receipt_spending for totals" in composed
+    assert "Never infer payment or widen to Mail" in composed
     assert "Bank spending uses Finance" not in composed
     # Regression: "bills due" briefs went to ask_email_agent while bills belonged to the
     # receipt functions, so the same question had two owners.
     assert "bills due" not in composed
+
+
+@pytest.mark.parametrize("split_clock", [True, False])
+def test_mail_admission_precedes_provider_and_clock_guidance(monkeypatch, split_clock):
+    from hushh_mcp.one_adk import prompt_kernel
+    from hushh_mcp.one_adk.workspace_toolsets import STATE_CONNECTED_WORKSPACE_PROVIDERS
+
+    state = {
+        agent_tree.STATE_EXECUTION_SURFACE: "typed_chat",
+        agent_tree.STATE_USER_ID: "owner",
+        STATE_CONNECTED_WORKSPACE_PROVIDERS: ["gmail"],
+    }
+    context = SimpleNamespace(state=state)
+
+    def mail_cues():
+        blocks = agent_tree.build_one_instruction_blocks(context, split_clock=split_clock)
+        return blocks.context + blocks.volatile
+
+    monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *_: True)
+    direct = mail_cues()
+    assert "call ask_email_agent alone first" in direct
+    assert "Only when a direct receipt tool needs a relative date range" in direct
+    assert "Never precompute dates for ask_email_agent" in direct
+    assert "gmail_search_mail" in direct
+
+    state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = []
+    specialist = mail_cues()
+    assert "For Mail reads use ask_email_agent if available" in specialist
+    assert "gmail_search_mail" not in specialist and "propose_gmail_todo" not in specialist
+    assert "direct receipt tool" not in specialist
+
+    state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = ["gmail"]
+    monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *_: False)
+    paused = mail_cues()
+    assert MAIL_READ_DISABLED in paused
+    assert "without calling any tool" in paused and "connector setup" in paused
+    assert "gmail_search_mail" not in paused and "direct receipt tool" not in paused
+    assert "list_recent_receipts" not in paused and "list_recent_receipts" not in specialist
 
 
 def test_owner_clock_grounds_receipt_periods_in_the_declared_zone():

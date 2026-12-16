@@ -19,6 +19,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/lib/morphy-ux/button";
 import type { NativeWorkspaceTaskDraft } from "@/lib/capacitor/native-workspace";
 import styles from "./todo-add-item-sheet.module.css";
+import { todoDueDateError } from "@/lib/todos/todo-due-date";
 
 export type EditableTodoFields = {
   title: string;
@@ -62,6 +63,7 @@ export function TodoAddItemSheet({
   onOpenChange: (open: boolean) => void;
   onSave: (input: EditableTodoFields) => Promise<unknown>;
 }) {
+  const [validationError, setValidationError] = useState<string | null>(null);
   const id = useId();
   const titleId = useId();
   const [localDraft, setLocalDraft] = useState<NativeWorkspaceTaskDraft>(emptyTaskDraft);
@@ -84,6 +86,7 @@ export function TodoAddItemSheet({
 
   useEffect(() => {
     if (!open) {
+      setValidationError(null);
       setNotesOpen(false);
       if (!isControlled) setLocalDraft(emptyTaskDraft());
       return;
@@ -97,6 +100,7 @@ export function TodoAddItemSheet({
   }, [open, isControlled, draft?.notes]);
 
   const updateDraft = (patch: Partial<NativeWorkspaceTaskDraft>) => {
+    setValidationError(null);
     const next = { ...activeDraft, ...patch };
     if (isControlled) {
       onDraftChange(next);
@@ -107,7 +111,9 @@ export function TodoAddItemSheet({
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || saving) return;
+    const invalid = todoDueDateError(date || null, time || null);
+    if (invalid) { setValidationError(invalid); return; }
     await onSave({
       title: title.trim(),
       date: date || null,
@@ -152,7 +158,7 @@ export function TodoAddItemSheet({
         </div>
         <div className={styles.schedule}>
           <div className="min-w-0 space-y-1.5">
-            <Label htmlFor={`${id}-date`} data-one-type-role="label">Date</Label>
+            <Label htmlFor={`${id}-date`} data-one-type-role="label">Due date</Label>
             <Input
               id={`${id}-date`}
               type="date"
@@ -163,7 +169,7 @@ export function TodoAddItemSheet({
             />
           </div>
           <div className="min-w-0 space-y-1.5">
-            <Label htmlFor={`${id}-time`} data-one-type-role="label">Time</Label>
+            <Label htmlFor={`${id}-time`} data-one-type-role="label">Due time</Label>
             <Input
               id={`${id}-time`}
               type="time"
@@ -174,6 +180,7 @@ export function TodoAddItemSheet({
             />
           </div>
         </div>
+        <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">A due date does not send a reminder or run work automatically.</p>
         {notesOpen ? (
           <div className="space-y-1.5">
             <Label htmlFor={`${id}-notes`} data-one-type-role="label">Notes</Label>
@@ -202,9 +209,9 @@ export function TodoAddItemSheet({
           </Button>
         )}
       </div>
-      {error ? (
+      {error || validationError ? (
         <p role="alert" data-one-type-role="caption" className="shrink-0 px-4 pt-3 text-one-caption text-destructive">
-          {error}
+          {error || validationError}
         </p>
       ) : null}
       <SheetFooter className="shrink-0 flex-row items-center justify-end gap-2 px-4 pt-4">
