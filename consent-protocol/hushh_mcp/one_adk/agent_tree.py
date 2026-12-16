@@ -2572,16 +2572,27 @@ def _scope_location_chat_review(callback_context: Any, llm_request: Any) -> None
         kept = [declaration for declaration in declarations if declaration.name not in excluded]
         if state is not None and state.get(STATE_LOCATION_CHAT_CONVERSATION) is True:
             for index, declaration in enumerate(kept):
+                if declaration.name != LOCATION_CHAT_TOOL_NAME:
+                    continue
+                updates: dict[str, Any] = {}
                 schema = declaration.parameters_json_schema
-                if declaration.name == LOCATION_CHAT_TOOL_NAME and isinstance(schema, dict):
+                if isinstance(schema, dict):
                     # Require the model's semantic judgment on the first call. Keep the
                     # cached legacy/voice tool declaration untouched.
                     required = list(
                         dict.fromkeys([*schema.get("required", []), "terms_check", "complete_turn"])
                     )
-                    kept[index] = declaration.model_copy(
-                        update={"parameters_json_schema": {**schema, "required": required}}
+                    updates["parameters_json_schema"] = {**schema, "required": required}
+                params = getattr(declaration, "parameters", None)
+                if params is not None and hasattr(params, "model_copy"):
+                    param_required = list(
+                        dict.fromkeys(
+                            [*(getattr(params, "required", None) or []), "terms_check", "complete_turn"]
+                        )
                     )
+                    updates["parameters"] = params.model_copy(update={"required": param_required})
+                if updates:
+                    kept[index] = declaration.model_copy(update=updates)
         if kept:
             tools.append(
                 tool
@@ -2589,6 +2600,10 @@ def _scope_location_chat_review(callback_context: Any, llm_request: Any) -> None
                 else tool.model_copy(update={"function_declarations": kept})
             )
     config.tools = tools
+    tools_dict = getattr(llm_request, "tools_dict", None)
+    if isinstance(tools_dict, dict) and excluded:
+        for excluded_name in excluded:
+            tools_dict.pop(excluded_name, None)
 
 
 def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:

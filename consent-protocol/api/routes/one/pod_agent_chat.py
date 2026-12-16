@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import uuid
 from typing import Annotated, Any, Literal
 
@@ -263,7 +264,7 @@ async def capabilities(owner: PodChatContext = Depends(context)):
             "nativeLocationChatReview": location_enabled,
             "nativeLocationChatConversation": location_enabled,
         }
-        if dev_finance_presentation_enabled():
+        if dev_finance_presentation_enabled() and "ONE_MAIN_CHAT_LOCATION_ENABLED" not in os.environ:
             native.update(
                 nativeLocationChatReview=True,
                 nativeLocationChatConversation=True,
