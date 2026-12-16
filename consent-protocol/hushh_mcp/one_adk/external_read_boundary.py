@@ -455,6 +455,20 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
         return True
 
     name = getattr(tool, "name", None)
+    if name == "discover_workspace_tools":
+        from hushh_mcp.runtime_settings import pod_mode
+
+        if pod_mode():
+            # Only the registered Drive declaration can chain in a Pod. Do not
+            # fall through to the Hub's generic FunctionTool admission.
+            from hushh_mcp.one_adk import workspace_mcp_tools
+
+            return (
+                tool is workspace_mcp_tools.POD_DRIVE_DISCOVERY_TOOL
+                and tool.func is workspace_mcp_tools.discover_workspace_tools
+                and args == {"provider": "drive"}
+            )
+
     if name in _SAFE_OWNER_CLIENT_PROXY_READ_TOOLS:
         from ag_ui_adk.client_proxy_tool import ClientProxyTool
 
