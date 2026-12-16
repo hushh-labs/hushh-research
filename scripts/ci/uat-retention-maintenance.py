@@ -1507,8 +1507,16 @@ def _is_read_only_production_verification(repository: str, run: dict) -> bool:
         "Deploy Production Scope · Phone activation",
         "Deploy Production Scope · Restoration activation",
     }
-    if set(by_name) != expected_names:
+    # Retain historical verify-only runs. On the new workflow the dedicated
+    # recovery job must also be present and proven skipped to exclude the run.
+    recovery = "Reconcile Production deletion fence 49081022416"
+    if set(by_name) not in (expected_names, expected_names | {recovery}):
         raise retention.UnsafeState("read-only production verification job inventory is unexpected")
+    if recovery in by_name and (
+        by_name[recovery].get("status") != "completed"
+        or by_name[recovery].get("conclusion") != "skipped"
+    ):
+        return False
     validator = by_name.get("Validate Production dispatch mode")
     verifier = by_name.get("Verify current Production release")
     if validator is None or verifier is None:
