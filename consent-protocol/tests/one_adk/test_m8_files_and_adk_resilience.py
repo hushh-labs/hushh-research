@@ -198,10 +198,13 @@ def test_tool_scoping_keeps_files_always_on_and_avoids_drive_pack_for_private_fi
     assert CAPABILITY_PACKS_BY_ID["drive_files"].issubset(drive_kept)
 
 
+@pytest.mark.parametrize("lookup_failed", [False, True], ids=["disconnected", "unreadable"])
 async def test_ask_documents_agent_handles_pod_adapter_unavailable_gracefully(
     monkeypatch: pytest.MonkeyPatch,
+    lookup_failed: bool,
 ) -> None:
     from hushh_mcp.adk_bridge import dispatch as dispatch_mod
+    from hushh_mcp.services import pod_connector_credentials as pod_creds
     from hushh_mcp.services.pod_specialist_runtime import PodSpecialistAdapterUnavailable
 
     monkeypatch.setenv("HUSSH_POD_MODE", "1")
@@ -227,6 +230,10 @@ async def test_ask_documents_agent_handles_pod_adapter_unavailable_gracefully(
     monkeypatch.setattr(dispatch_mod, "dispatch", boom)
     monkeypatch.setattr(agent_tree, "dispatch", boom)
 
+    monkeypatch.setattr(pod_creds, "_LOAD_FAILED", lookup_failed)
+    monkeypatch.setattr(pod_creds, "_ACTIVE", {})
+    monkeypatch.setattr(pod_creds, "_hub_bridged_credential", lambda *a, **kw: None)
+
     ctx = SimpleNamespace(
         user_id="owner-m8",
         state={
@@ -238,10 +245,18 @@ async def test_ask_documents_agent_handles_pod_adapter_unavailable_gracefully(
     )
     result = await agent_tree.ask_documents_agent("check hushh recovery key", ctx)
     assert result["status"] == "unavailable"
-    assert result["reason"] == "adapter_unavailable"
     assert result["structured"] == {"connector": "drive", "status": "unavailable"}
     assert result["is_complete"] is True
-    assert "/one/files" in result["message"]
+    assert result["text"] == result["message"]
+    if lookup_failed:
+        assert result["reason"] == "drive_status_unavailable"
+        assert "could not verify" in result["message"]
+        assert "connected" not in result["message"]
+        assert "connector logins" not in str(result)
+    else:
+        assert result["reason"] == "adapter_unavailable"
+        assert "isn't connected" in result["message"]
+        assert "/one/files" in result["message"]
 
 
 async def test_ask_documents_agent_redirects_to_drive_toolset_when_drive_connected(
