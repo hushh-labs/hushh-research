@@ -913,6 +913,10 @@ async def test_signed_first_tool_replay(pod, pod_environment, monkeypatch):
 
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     monkeypatch.setenv("HUSSH_SENTINEL_VERTEX_PROJECT", "hushh-pda-uat")
+    # The offline Protocol runner supplies a CI project, not this simulated Pod's project.
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
+    for alias in ("APP_ENV", "ENVIRONMENT", "DEPLOY_ENV", "_DEPLOY_ENV"):
+        monkeypatch.delenv(alias, raising=False)
     monkeypatch.setenv("HUSSH_POD_IMAGE_TAG", f"uat-{'a' * 40}-12345-1")
     monkeypatch.setenv("ACE_SANDBOX_ID", "sandbox-fixture")
     monkeypatch.setenv("ACE_SANDBOX_REVISION", "replay-fixture")
