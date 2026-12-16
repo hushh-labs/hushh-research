@@ -102,13 +102,11 @@ export function MailFollowups({
         ) : null}
         {items.length ? (
           <ul className={styles.cards} data-testid="followups-list">
-            {items.map((item, index) => (
+            {items.map((item) => (
               <AttentionCard
                 key={item.id}
-                scope="followups"
                 item={item}
                 ownerInitial={ownerInitial}
-                primary={index === 0}
                 busy={draftBusy === item.id}
                 failure={draftFailure?.key === item.id ? draftFailure.message : null}
                 onWhy={onWhy}

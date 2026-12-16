@@ -292,15 +292,40 @@
   padding: 0;
   list-style: none;
 }
-/* Two columns where there is room for two cards, one on a phone. Every card stands on its own. */
+/* The shared Follow-ups list keeps its existing container layout. */
 @container (min-width: 560px) {
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (width < 768px) {
+  .cards.attentionGrid {
+    display: flex;
+    inline-size: 100%;
+    padding: 2px 2px 10px;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    scroll-padding-inline: 2px;
+    scroll-snap-type: x mandatory;
+    scrollbar-width: none;
+  }
+  .attentionGrid::-webkit-scrollbar { display: none; }
+  .attentionGrid > .cardItem { flex: 0 0 calc(100% - 32px); scroll-snap-align: start; }
+  .attentionGrid > .cardItem:only-child { flex-basis: 100%; }
+}
+@media (width >= 768px) {
+  .cards.attentionGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (width >= 1024px) {
+  .cards.attentionGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (width >= 1600px) {
+  .cards.attentionGrid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .attentionGrid .card { padding-inline: 8px; }
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .card { transition: transform 180ms ease-out, box-shadow 180ms ease-out; }
   .card:hover, .card:focus-within { transform: translateY(-2px); box-shadow: 0 2px 4px rgb(16 24 40 / 0.06), 0 18px 34px -18px rgb(16 24 40 / 0.32); }
 }
-.cardItem { display: flex; min-width: 0; }
+.cardItem { display: flex; min-width: 0; flex-direction: column; }
 .card {
   position: relative;
   flex: 1;
@@ -315,9 +340,6 @@
   /* A card sits above the page: a hairline edge and a soft, wide shadow, not a flat outline. */
   box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -20px rgb(16 24 40 / 0.28);
 }
-/* The top row: who it is from, and in the opposite corner the one badge that says how much it matters. */
-.cardTop { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 10px; }
-.cardTop .cardLabel { flex: 1; min-width: 0; }
 .badge {
   flex: none;
   max-width: 55%;
@@ -340,8 +362,18 @@
 }
 .badge:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
 .badge:active { opacity: 0.7; }
-.cardLabel {
+.cardSender {
+  display: flex;
+  min-width: 0;
+  gap: 4px;
   margin: 0;
+  color: var(--app-secondary-label);
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
+}
+.cardMailbox { max-width: 56%; }
+.cardLabel {
+  min-width: 0;
   overflow: hidden;
   color: var(--app-secondary-label);
   font-size: var(--one-type-caption-size);
@@ -352,22 +384,27 @@
 }
 .cardTitle {
   margin: 0;
-  min-height: 0;
+  block-size: 2lh;
   --foundation-headline-size: var(--one-type-heading-size);
   --foundation-headline-line: 21px;
   --foundation-headline-weight: 600;
   --foundation-headline-tracking: normal;
   overflow-wrap: anywhere;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 .rule { height: 1px; margin: 0; border: 0; background: var(--app-separator); }
 /* One finished line under the title: who asked, what is owed, the stated amount and date. */
 .cardSummary { margin: 0; color: var(--app-secondary-label); font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
-/* Every card has the same two rows: what it is waiting on, then who and Why this? */
-.meta { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+/* The compact card keeps both footer lines aligned with the avatars. */
+.cardMeta { display: flex; min-width: 0; flex-direction: column; align-items: flex-start; }
+.cardMeta .fact > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cardMeta .link { white-space: nowrap; }
+.detail { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
+.detail > .badge { align-self: flex-start; max-width: 100%; }
+.detailSender { white-space: normal; overflow-wrap: anywhere; }
 .metaFoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
 .people { display: flex; flex: none; align-items: center; }
 .person {
@@ -429,11 +466,10 @@
   font-weight: 550;
   cursor: pointer;
 }
-.card .rule { margin-top: auto; }
-.card .pill { min-height: 44px; padding-inline: 15px; }
-
-.card .link, .card .pill, .card .moreButton, .card .badge { position: relative; z-index: 1; }
-/* The draft button and the card's "…" menu share one row, the menu at the far edge. */
+.card .actionRow { margin-top: auto; }
+.actionRow .pill { min-height: 44px; padding-inline: 15px; white-space: nowrap; }
+.cardOpen:focus-visible { outline-offset: -3px; border-radius: inherit; }
+.card .link, .card .pill { position: relative; z-index: 1; }
 .actionRow { display: flex; min-width: 0; align-items: center; justify-content: space-between; gap: 8px; }
 .moreButton {
   display: inline-grid;
@@ -454,7 +490,7 @@
 .pillPrimary { background: var(--app-accent); color: var(--app-accent-fg); }
 .note { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height: 18px; }
 .note .link { min-height: 32px; font-size: var(--one-type-action-size); line-height: 18px; }
-.fail { margin: 0; color: var(--app-destructive); font-size: var(--one-type-caption-size); line-height: 18px; }
+.fail { margin: 4px 0 0; overflow-wrap: anywhere; color: var(--app-destructive); font-size: var(--one-type-caption-size); line-height: 18px; }
 
 /* ── Recent updates and Recently completed ── */
 .lower { display: grid; grid-template-columns: minmax(0, 1fr); gap: 32px; align-items: start; }
@@ -894,9 +930,11 @@
   text-decoration-thickness: 1px;
 }
 .obligationNote {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 50%;
   color: var(--app-secondary-label);
   font-size: 13px;
   line-height: 22px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
