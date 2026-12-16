@@ -430,3 +430,49 @@ def test_consent_token_verifier_prewarm_warns_and_continues(
         asyncio.run(server.startup_consent_token_verifier_prewarm())
 
     assert "startup.consent_token_verifier_prewarm_failed" in caplog.text
+
+
+def test_production_hides_api_docs_and_attaches_owasp_security_headers(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.testclient import TestClient
+
+    assert "DIAGNOSTICS" not in server.app.title
+
+    cors_mw = next(m for m in server.app.user_middleware if m.cls is CORSMiddleware)
+    allowed_headers = {h.lower() for h in cors_mw.kwargs.get("allow_headers", ())}
+    assert "*" not in allowed_headers
+    assert {
+        "authorization",
+        "content-type",
+        "x-consent-token",
+        "x-hussh-chat-key",
+        "mcp-session-id",
+    } <= allowed_headers
+
+    client = TestClient(server.app, raise_server_exceptions=False)
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("ENABLE_PROD_API_DOCS", raising=False)
+    for doc_path in ("/docs", "/redoc", "/openapi.json"):
+        resp = client.get(doc_path, headers={"x-forwarded-proto": "https"})
+        assert resp.status_code == 404, doc_path
+        assert resp.headers.get("x-content-type-options") == "nosniff"
+        assert resp.headers.get("x-frame-options") == "DENY"
+        assert resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+        assert resp.headers.get("cache-control") == "no-store"
+        assert "camera=()" in (resp.headers.get("permissions-policy") or "")
+        assert (
+            resp.headers.get("content-security-policy")
+            == "default-src 'none'; frame-ancestors 'none'"
+        )
+        assert (
+            resp.headers.get("strict-transport-security") == "max-age=31536000; includeSubDomains"
+        )
+
+    # Negative control: non-production still serves interactive docs without default-src 'none'.
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    dev_docs = client.get("/docs")
+    assert dev_docs.status_code == 200
+    assert dev_docs.headers.get("content-security-policy") is None
