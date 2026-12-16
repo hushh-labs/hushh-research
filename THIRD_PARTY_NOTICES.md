@@ -1120,7 +1120,7 @@ Package count: 1241
 - `sax` `1.1.4` — ISC
 - `saxes` `6.0.0` — ISC
 - `scheduler` `0.27.0` — MIT
-- `semver` `7.8.5` — ISC
+- `semver` `7.8.6` — ISC
 - `set-function-length` `1.2.2` — MIT
 - `set-function-name` `2.0.2` — MIT
 - `set-proto` `1.0.0` — MIT
