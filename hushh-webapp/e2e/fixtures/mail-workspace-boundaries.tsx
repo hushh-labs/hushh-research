@@ -192,6 +192,13 @@ const overviewApi = async (path: string, options: { body?: string } = {}) => {
 };
 const apiServiceStub: Record<string, unknown> = {
  getAuthHeaders: (token?: string) => token ? { Authorization: `Bearer ${token}` } : {},
+ apiFetchStream: async (path: string) => {
+  if (path !== '/api/one/mail/overview/brief/stream') throw new Error('Unhandled fixture stream request');
+  const response = await briefApi('/brief');
+  if (!response.ok) return response;
+  const result = { event: 'result', brief: await response.json() };
+  return new Response(`event: result\ndata: ${JSON.stringify(result)}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } });
+ },
  // Only One's mailbox check, scripted receipt detail/resolve fixtures, and the email behind a finding may reach the page's own fetch.
  apiFetch: (path: string, options?: { body?: string }) => path.startsWith('/api/one/mail/overview/')
   ? overviewApi(path, options)

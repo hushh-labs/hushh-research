@@ -2829,7 +2829,7 @@ describe("ProfileReceiptsPage", () => {
     // 1. The card says who, what and when. (Follow-ups is a retained, inert pane; the Overview is the live one.)
     const overview = within(screen.getByRole("tabpanel", { name: "Overview" }));
     expect(overview.getByText("IIT KGP · Follow-up")).toBeVisible();
-    expect(overview.getByTestId("attention-due")).toHaveTextContent("Promised 20 November");
+    expect(overview.getByTestId("attention-meta")).toHaveTextContent("Promised 20 November");
 
     // 2. Why this? opens the exact message the card rests on, with the quoted words marked.
     fireEvent.click(overview.getByRole("button", { name: "Why this?" }));
@@ -2839,8 +2839,8 @@ describe("ProfileReceiptsPage", () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("brief-message")).toBeNull());
 
-    // 3. Draft follow-up prepares a reply on that very message and hands it to the reviewed card.
-    fireEvent.click(overview.getByRole("button", { name: "Draft follow-up" }));
+    // 3. Review follow-up prepares a reply on that very message and hands it to the reviewed card.
+    fireEvent.click(overview.getByRole("button", { name: "Review follow-up" }));
     await waitFor(() => expect(mocks.navigateToAgentChat).toHaveBeenCalledOnce());
     expect(mocks.prepareMailReply).toHaveBeenCalledWith(expect.objectContaining({ sourceId: SOURCE }));
     const compose = useOneConversationSession.getState().pendingHandoff?.mailCompose;

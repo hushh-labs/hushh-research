@@ -55,7 +55,18 @@ function cards(): AttentionItem[] {
       priority: { level: "important", why: "A signed document is overdue." },
       action: { kind: "draft_followup", sourceId: id("sen"), draft: null } }),
     // The order the product sends them: what is due soonest first, then what has no date.
-    card("sam", { title: "Confirm the venue booking and send the revised floor plan to the whole events team before Friday", person: "Sam Iyer", due: due(2, "needed_by") }),
+    card("sam", {
+      title: "Confirm the venue booking and send the revised floor plan to the whole events team before Friday",
+      person: "Sam Iyer, International Events and Conference Operations Team <events-coordination@example.com>",
+      due: due(-1, "needed_by"),
+      summary: "Sam asked you to confirm the booking and send the revised floor plan. The venue deposit was INR 7,500.",
+      priority: { level: "important", why: "The venue is awaiting confirmation." },
+      obligations: [
+        { id: "obl_venue", kind: "reply", title: "Confirm the venue booking", reason: "The venue is awaiting confirmation.", due: due(-1, "needed_by"), term: null, status: "open", evidence: [evidence("sam", "Sam Iyer", "Please confirm the venue booking")], resolution: null },
+        { id: "obl_plan", kind: "reply", title: "Send the revised floor plan", reason: "The events team needs the revised plan.", due: due(2, "needed_by"), term: null, status: "open", evidence: [evidence("sam", "Sam Iyer", "Please send the revised floor plan")], resolution: null },
+        { id: "obl_deposit", kind: "reply", title: "Confirm the venue deposit", reason: "Sam confirmed receipt of the deposit.", due: null, term: "within sixty business days after the signed contract arrives", status: "resolved", evidence: [evidence("sam", "Sam Iyer", "Please confirm the venue deposit")], resolution: evidence("deposit", "Sam Iyer", "The deposit is confirmed") },
+      ],
+    }),
     card("offer", { title: "Reply to the offer letter", person: "People Operations", due: due(4, "due"), signals: { important: true } }),
     card("morgan", { title: "Choose the payment term", person: "Morgan Lee", term: "30 to 45 days", signals: { reaction: { emoji: "👍", by: "Sam Iyer" } } }),
     card("e5", { title: "Reply to request 5", person: "Asha Nair" }),

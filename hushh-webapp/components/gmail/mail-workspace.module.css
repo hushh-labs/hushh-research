@@ -208,3 +208,11 @@
   line-height: 18px;
   font-weight: 600;
 }
+
+
+@media (width < 768px) {
+  /* The scroll root reserves the measured chrome. Leave a reading gap after the final Mail row. */
+  .workspaceClearance:global(.app-page-shell) {
+    padding-bottom: max(24px, var(--app-safe-area-bottom-effective, 0px));
+  }
+}
