@@ -59141,7 +59141,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "94e8f2877ca114d8869323491fdf5dd3ecbc86a6dae98f0821579f2ad9d84665",
+      "projection_digest": "49b873fc3aa217f2beb81fade1dbc2d2dc0a833b910f31346ac95d7d0b06e5df",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59151,7 +59151,7 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "248c46204da534842c771a63f21556c4431623b2a8fbe921cac71c69f32e7f28",
+        "capability_graph_evolution": "7245568003ca6b69c4200edaface7ea55c85d11dde793b679e788465577bf46f",
         "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
         "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
@@ -59160,7 +59160,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "576f4ca18ddc4bab",
+      "source_revision": "d4b43c5fd8fbf379",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -60678,7 +60678,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "576f4ca18ddc4bab",
+    "source_revision": "d4b43c5fd8fbf379",
     "web": {
       "actions": [
         {
@@ -60721,7 +60721,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "8b85afa68d5767017a4bac29f16f206b3a20407a3ac16d00b4ab1f20a37376df",
+      "projection_digest": "3f9ea894a02b77a13c1b01f9a5053c29688cfe0c06431218c2add2e5ac4726b3",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -60731,7 +60731,7 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "248c46204da534842c771a63f21556c4431623b2a8fbe921cac71c69f32e7f28",
+        "capability_graph_evolution": "7245568003ca6b69c4200edaface7ea55c85d11dde793b679e788465577bf46f",
         "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
         "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
@@ -60740,7 +60740,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "576f4ca18ddc4bab",
+      "source_revision": "d4b43c5fd8fbf379",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -62297,7 +62297,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "576f4ca18ddc4bab",
+  "revision": "d4b43c5fd8fbf379",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -66996,7 +66996,7 @@
     }
   ],
   "source_digests": {
-    "capability_graph_evolution": "248c46204da534842c771a63f21556c4431623b2a8fbe921cac71c69f32e7f28",
+    "capability_graph_evolution": "7245568003ca6b69c4200edaface7ea55c85d11dde793b679e788465577bf46f",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
     "kai_action_gateway": "2baeaeadb4d1d1ff2cb8136c785e88372cbcff9ee866247b2c3e037714ce5267",
@@ -67008,9 +67008,9 @@
     "route_orchestration_index": "554baea374b55c5cce8270b99c1d53c91a9011843f594276310afbff73c165f5",
     "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
   },
-  "source_revision": "576f4ca18ddc4bab",
+  "source_revision": "d4b43c5fd8fbf379",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "576f4ca18ddc4bab",
+    "current_graph_revision": "d4b43c5fd8fbf379",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
