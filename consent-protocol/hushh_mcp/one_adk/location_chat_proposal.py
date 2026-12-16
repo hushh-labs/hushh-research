@@ -874,7 +874,11 @@ def propose_location_action(
         raw_msg = str(errors[0].get("msg") or "").strip() if errors else ""
         if raw_msg.startswith("Value error, "):
             raw_msg = raw_msg[len("Value error, ") :]
-        hint = raw_msg if raw_msg and len(raw_msg) <= 180 else "Ask for the missing or unclear details."
+        hint = (
+            raw_msg
+            if raw_msg and len(raw_msg) <= 180
+            else "Ask for the missing or unclear details."
+        )
         return {"status": "invalid_proposal", "message": hint}
     proposal = make_location_chat_proposal(intent)
     if conversational:
@@ -886,10 +890,16 @@ def propose_location_action(
         ):
             tool_context.state[hold_key] = None
         elif action == "pause_updates":
-            if tool_context.state.get("location_chat:restricted_terms:manage_settings") == "timed_pause":
+            if (
+                tool_context.state.get("location_chat:restricted_terms:manage_settings")
+                == "timed_pause"
+            ):
                 tool_context.state["location_chat:restricted_terms:manage_settings"] = None
         elif action in {"sharing_history", "forget_location_history"}:
-            if tool_context.state.get("location_chat:restricted_terms:list_shares") == "history_window":
+            if (
+                tool_context.state.get("location_chat:restricted_terms:list_shares")
+                == "history_window"
+            ):
                 tool_context.state["location_chat:restricted_terms:list_shares"] = None
         elif action == "set_geofence":
             for fam in ("share", "stop"):

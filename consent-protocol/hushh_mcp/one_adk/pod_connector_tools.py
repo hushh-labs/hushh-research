@@ -1,8 +1,7 @@
 """Which connector tools One gets inside the owner's own agent, and who may call them.
 
-The hub's Workspace tools refuse inside any pod: their owner check reads hub state
-(``validate_first_party_owner_token``) and their credentials are hub rows. An agent in
-the owner's own cloud holds its own Google logins instead, so here:
+The shared Workspace discovery entry uses only Pod Drive authority here.
+Hub owner validation and credential lookups stay outside this roster:
 
 * :func:`pod_tool_owner` is the in-agent owner check every connector tool shares. The
   turn state is built by the agent's own chat route from a verified app session
@@ -187,7 +186,7 @@ def pod_connector_roster() -> list[Any]:
         propose_gmail_todo,
     )
     from hushh_mcp.agents.email.workspace_tools import GMAIL_WORKSPACE_TOOLS
-    from hushh_mcp.one_adk.drive_tools import discover_google_drive_tools, read_google_drive
+    from hushh_mcp.one_adk.drive_tools import read_google_drive
     from hushh_mcp.one_adk.drive_write_tools import (
         comment_on_drive_file,
         copy_drive_file,
@@ -196,9 +195,10 @@ def pod_connector_roster() -> list[Any]:
         propose_drive_file_share,
         propose_drive_file_trash,
     )
+    from hushh_mcp.one_adk.workspace_mcp_tools import discover_workspace_tools
 
     tools: list[Any] = [
-        discover_google_drive_tools,
+        discover_workspace_tools,
         read_google_drive,
         create_drive_file,
         copy_drive_file,

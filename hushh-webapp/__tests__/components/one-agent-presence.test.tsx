@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiService } from "@/lib/services/api-service";
@@ -55,7 +55,7 @@ it.each([undefined, false, true])("promises installation only for an offerable u
 beforeEach(() => {
   publishValidatedAuthSessionOwner("presence-owner");
   __resetProactiveWakeForTests();
-  vi.mocked(ApiService.wakePod).mockResolvedValue({ state: "awake", etaMs: 0 });
+  vi.mocked(ApiService.wakePod).mockReset().mockResolvedValue({ state: "awake", etaMs: 0 });
 });
 
 afterEach(() => {
@@ -150,14 +150,48 @@ describe("OneAgentPresence", () => {
     expect(screen.queryByText("Not responding")).toBeNull();
   });
 
-  it("keeps saying 'Online' when the backend sent no health verdict at all", async () => {
-    // Absent means absent. Treating a missing verdict as unhealthy would invent
-    // the same claim in the opposite direction.
+  it("reports an inconclusive probe without claiming readiness or failure", async () => {
     mockStatus.mockResolvedValue({ state: "active" });
-    vi.mocked(ApiService.wakePod).mockRejectedValue(new Error("offline"));
+    vi.mocked(ApiService.wakePod).mockRejectedValueOnce(new Error("offline"));
     render(<OneAgentPresence />);
-    expect(await screen.findByText("Ready")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Connection unverified"));
     expect(screen.queryByText("Not responding")).toBeNull();
+  });
+
+  it("keeps a failed foreground check neutral until a fresh answer", async () => {
+    const clock = vi.spyOn(Date, "now");
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const entry = async (state: DocumentVisibilityState) => {
+      visibility.mockReturnValue(state);
+      await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    };
+    try {
+      visibility.mockReturnValue("visible");
+      mockStatus.mockResolvedValue({ state: "active", health: "healthy" });
+      render(<OneAgentPresence compact />);
+      await waitFor(() => expect(ApiService.wakePod).toHaveBeenCalledTimes(1));
+      expect(screen.getByRole("status")).toHaveTextContent("Online");
+      await entry("hidden");
+      clock.mockReturnValue(Date.now() + 46_000);
+      vi.mocked(ApiService.wakePod).mockRejectedValueOnce(new Error("offline"));
+      await entry("visible");
+      expect(screen.getByRole("status")).toHaveTextContent("Connection unverified");
+      const dot = screen.getByTestId("one-agent-presence").querySelector("[aria-hidden]");
+      expect(dot).not.toHaveClass("bg-emerald-500");
+      await entry("hidden");
+      await entry("visible");
+      expect(ApiService.wakePod).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("status")).toHaveTextContent("Connection unverified");
+      await entry("hidden");
+      clock.mockReturnValue(Date.now() + 46_000);
+      await entry("visible");
+      expect(screen.getByRole("status")).toHaveTextContent("Online");
+      expect(dot).toHaveClass("bg-emerald-500");
+      expect(ApiService.wakePod).toHaveBeenCalledTimes(3);
+    } finally {
+      clock.mockRestore();
+      visibility.mockRestore();
+    }
   });
 
   // Every one of these is "we do not know", and none of them is evidence of a
