@@ -274,8 +274,9 @@ export function CalendarAgentPage({
     // Status normally settled custody for this session. Keep the shared popup
     // in the original gesture, but never reserve one for a locked private owner.
     const vaultEpoch = snapshotVaultSessionEpoch();
+    const custodyCurrent = () => isCurrent() && snapshotVaultSessionEpoch() === vaultEpoch;
     const offerUnlock = () => {
-      if (isCurrent() && snapshotVaultSessionEpoch() === vaultEpoch) setUnlockOwner(principal);
+      if (custodyCurrent()) setUnlockOwner(principal);
     };
     let checkedPrivate: boolean | undefined;
     if ((!vaultKey || !vaultOwnerToken) && !strictMeetingUpgrade) {
@@ -285,12 +286,12 @@ export function CalendarAgentPage({
         try {
           checkedPrivate = await ownerUsesPrivateConnectorCustody(operationOwnerId);
         } catch {
-          if (isCurrent()) toast.error("Calendar connection couldn’t load. Try again.", { className: presentationStyles.toast });
+          if (custodyCurrent()) toast.error("Calendar connection couldn’t load. Try again.", { className: presentationStyles.toast });
           return;
         } finally {
           if (identityRef.current === identity && activeOwnerIdRef.current === operationOwnerId) setBusy(false);
         }
-        if (!isCurrent() || snapshotVaultSessionEpoch() !== vaultEpoch) return;
+        if (!custodyCurrent()) return;
       }
       if (known || checkedPrivate) {
         offerUnlock();
@@ -403,7 +404,7 @@ export function CalendarAgentPage({
     };
     try {
       const privateAgent = checkedPrivate ?? (status?.private_agent_required === true || await ownerUsesPrivateConnectorCustody(operationOwnerId));
-      if (!isCurrent()) { popup?.close(); return; }
+      if (!custodyCurrent()) { popup?.close(); return; }
       if (privateAgent) {
         popup?.close();
         await connectPrivately();
@@ -613,9 +614,10 @@ export function CalendarAgentPage({
       if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
       // The hub refused because this owner's Google now lives with their private agent.
       if (error instanceof GoogleCalendarError && error.reasonCode === "google_private_agent_required") {
-        rememberPrivateConnectorCustody(operationOwnerId);
         popup?.close();
         setPopupWaiting(false);
+        if (!custodyCurrent()) return;
+        rememberPrivateConnectorCustody(operationOwnerId);
         try { await connectPrivately(); }
         catch (privateError) {
           toast.error(privateError instanceof Error ? privateError.message : "Unable to connect Calendar.", { className: presentationStyles.toast });
