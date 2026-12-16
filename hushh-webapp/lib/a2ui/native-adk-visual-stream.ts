@@ -59,7 +59,6 @@ export type NativeAdkTurnOutput = {
   fileScheduleProposal?: FileScheduleProposal;
   podScheduleProposal?: PodScheduleReview;
   followUps?: string[];
-  surfaceFollowUps?: string[];
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
   plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
 };
@@ -85,17 +84,6 @@ function browserTaskReceipt(value: unknown): NativeBrowserTaskReceipt | null {
     binding: { owner_id: binding.owner_id, task_id: binding.task_id } };
 }
 
-function extractSurfaceSuggestedFollowUps(surfaces: A2uiSurfaces): string[] | undefined {
-  let latest: string[] | undefined;
-  for (const surface of surfaces.values()) {
-    const candidate = surface.dataModel?.suggestedFollowUps;
-    if (!Array.isArray(candidate)) continue;
-    const parsed = parseFollowUpSuggestions({ status: "shown", suggestions: candidate });
-    if (parsed) latest = parsed;
-  }
-  return latest;
-}
-
 /** Consume one public projection from an admitted native ADK stream. */
 function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locationChatReview: boolean): NativeAdkTurnOutput {
   const event = object(value);
@@ -113,7 +101,6 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   let fileScheduleProposal = output.fileScheduleProposal;
   let podScheduleProposal = output.podScheduleProposal;
   let followUps = output.followUps;
-  let surfaceFollowUps = output.surfaceFollowUps;
   for (const part of projected) {
     const response = object(part?.functionResponse);
     if (response?.name === FOLLOW_UP_TOOL_NAME) {
@@ -149,13 +136,10 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     const messages = object(response.response)?.validated_a2ui_json;
     if (!Array.isArray(messages) || messages.length > 24) continue;
     for (const message of messages) surfaces = applyA2uiMessage(surfaces, message);
-    const derived = extractSurfaceSuggestedFollowUps(surfaces);
-    if (derived) surfaceFollowUps = derived;
   }
   if (!text && surfaces === output.surfaces && locationChatProposal === output.locationChatProposal &&
       goalPlanProposal === output.goalPlanProposal && fileScheduleProposal === output.fileScheduleProposal &&
-      podScheduleProposal === output.podScheduleProposal && followUps === output.followUps &&
-      surfaceFollowUps === output.surfaceFollowUps) return output;
+      podScheduleProposal === output.podScheduleProposal && followUps === output.followUps) return output;
   const next = {
     ...output,
     surfaces,
@@ -164,7 +148,6 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
     fileScheduleProposal,
     podScheduleProposal,
     followUps,
-    surfaceFollowUps,
   };
   if (!text) return next;
   // ADK's settled text is the aggregate from the model call. Replace its

@@ -213,7 +213,6 @@ export async function streamNativeCloudChat(input: {
         fileScheduleProposal,
         podScheduleProposal,
         followUps,
-        surfaceFollowUps,
         ...visible
       } = output;
       if (portfolioContext && input.portfolio && !sentPortfolioResult) {
@@ -292,13 +291,11 @@ export async function streamNativeCloudChat(input: {
         podScheduleDelivered = true;
         handlers.onPodScheduleProposal?.(podScheduleProposal);
       }
-      const resolvedFollowUps =
-        followUps ?? (output.status === "complete" ? surfaceFollowUps : undefined);
-      if (resolvedFollowUps?.length) {
-        const nextKey = JSON.stringify(resolvedFollowUps);
+      if (followUps?.length) {
+        const nextKey = JSON.stringify(followUps);
         if (nextKey !== lastFollowUpsKey) {
           lastFollowUpsKey = nextKey;
-          handlers.onFollowUpSuggestions?.(resolvedFollowUps);
+          handlers.onFollowUpSuggestions?.(followUps);
         }
       }
       handlers.onNativeOutput?.(visible);

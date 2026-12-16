@@ -42,6 +42,7 @@ TICKER_NEWS_TOOL_NAME = "get_ticker_news"
 STOCK_VERDICT_TOOL_NAME = "get_cached_stock_verdict"
 _COMPANY_FACTS_ENRICH_TIMEOUT_SECONDS = 1.5
 _MOVERS_TIMEOUT_SECONDS = 6.0
+_MOVERS_OUTER_TIMEOUT_SECONDS = 12.0
 _VALID_MOVER_VIEWS = frozenset({"movers", "gainers", "losers"})
 _MOVERS_FALLBACK_TICKERS: tuple[str, ...] = (
     "SPY",
@@ -83,11 +84,13 @@ def normalize_tickers(raw: Any, *, limit: int = MAX_QUOTE_TICKERS) -> list[str]:
 
 
 def _positive_float(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
         number = float(value)
     except (TypeError, ValueError):
         return None
-    return number if number > 0 else None
+    return number if math.isfinite(number) and number > 0 else None
 
 
 def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
@@ -314,18 +317,9 @@ def _mover_row(raw: Any) -> dict[str, Any] | None:
     }
 
 
-async def get_market_movers(
-    view: Literal["movers", "gainers", "losers"] = "movers",
+async def _load_market_movers_inner(
+    normalized_view: Literal["movers", "gainers", "losers"],
 ) -> dict[str, Any]:
-    """Get today's grounded U.S. stock market top gainers, losers, and most active tickers.
-
-    Read-only public market data (zero PII). Always cite ONLY tickers returned in
-    ``gainers``, ``losers``, or ``active`` and never invent or search external lists.
-    """
-    clean_view = str(view or "movers").strip().lower()
-    normalized_view: Literal["movers", "gainers", "losers"] = (
-        clean_view if clean_view in _VALID_MOVER_VIEWS else "movers"  # type: ignore[assignment]
-    )
     gainers_raw: list[Any] = []
     losers_raw: list[Any] = []
     active_raw: list[Any] = []
@@ -375,7 +369,10 @@ async def get_market_movers(
     active = [row for row in (_mover_row(item) for item in active_raw) if row is not None][:5]
 
     if not gainers and not losers:
-        quote_bundle = await get_market_quotes(list(_MOVERS_FALLBACK_TICKERS))
+        quote_bundle = await asyncio.wait_for(
+            get_market_quotes(list(_MOVERS_FALLBACK_TICKERS)),
+            timeout=_MOVERS_TIMEOUT_SECONDS,
+        )
         resolved_quotes = [
             row
             for row in (_mover_row(q) for q in (quote_bundle.get("quotes") or []))
@@ -429,6 +426,38 @@ async def get_market_movers(
             "Never invent tickers or fall back to google_search for market movers."
         ),
     }
+
+
+async def get_market_movers(
+    view: Literal["movers", "gainers", "losers"] = "movers",
+) -> dict[str, Any]:
+    """Get today's grounded U.S. stock market top gainers, losers, and most active tickers.
+
+    Read-only public market data (zero PII). Always cite ONLY tickers returned in
+    ``gainers``, ``losers``, or ``active`` and never invent or search external lists.
+    """
+    clean_view = str(view or "movers").strip().lower()
+    normalized_view: Literal["movers", "gainers", "losers"] = (
+        clean_view if clean_view in _VALID_MOVER_VIEWS else "movers"  # type: ignore[assignment]
+    )
+    try:
+        return await asyncio.wait_for(
+            _load_market_movers_inner(normalized_view),
+            timeout=_MOVERS_OUTER_TIMEOUT_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - bounded latency ceiling for live chat turns
+        logger.info("one.finance.movers_timeout_or_unavailable view=%s", normalized_view)
+        return {
+            "status": "unavailable",
+            "view": normalized_view,
+            "session_label": "U.S. equities snapshot",
+            "gainers": [],
+            "losers": [],
+            "active": [],
+            "as_of": None,
+            "source": "public_market_movers",
+            "grounding_rule": "Market movers are temporarily unavailable; do not invent tickers or use google_search.",
+        }
 
 
 def _article_row(article: Any) -> dict[str, Any] | None:

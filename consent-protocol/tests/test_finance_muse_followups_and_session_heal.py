@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
+import math
 from types import SimpleNamespace
 
 import pytest
 from google.adk.events import Event, EventActions
 from google.genai import types as genai_types
 
+from api.routes.one.agent_context import sanitize_agent_context
 from hushh_mcp.one_adk import (
     agent_tree,
+)
+from hushh_mcp.one_adk import (
+    external_read_boundary as erb,
+)
+from hushh_mcp.one_adk import (
+    external_read_projection as erp,
 )
 from hushh_mcp.one_adk import (
     finance_domain_toolset as fdt,
@@ -26,7 +35,13 @@ from hushh_mcp.one_adk import (
     morphy_a2ui as a2ui,
 )
 from hushh_mcp.one_adk import (
+    morphy_a2ui_toolset as a2ui_toolset,
+)
+from hushh_mcp.one_adk import (
     native_chat_output as nco,
+)
+from hushh_mcp.one_adk import (
+    native_plaid_context as npc_plaid,
 )
 from hushh_mcp.one_adk import (
     native_portfolio_context as npc,
@@ -37,6 +52,8 @@ from hushh_mcp.one_adk import (
 from hushh_mcp.one_adk import (
     turn_completion as tc,
 )
+from hushh_mcp.one_adk.request_secrets import store_request_secret
+from hushh_mcp.one_adk.state_keys import STATE_USER_ID
 
 
 def _decode_sse_frames(raw: bytes) -> list[dict]:
@@ -48,9 +65,19 @@ def _decode_sse_frames(raw: bytes) -> list[dict]:
 
 
 @pytest.mark.asyncio
-async def test_suggest_follow_ups_coexists_with_a2ui_sidecar_and_passes_turn_completion() -> None:
-    # Co-admitting send_a2ui_json_to_client alongside suggest_follow_ups in one model turn.
-    a2ui_call = genai_types.FunctionCall(id="c-a2ui", name="send_a2ui_json_to_client", args={})
+async def test_suggest_follow_ups_coexists_with_real_a2ui_card_offered_and_sealed_receipt() -> None:
+    """Real send_a2ui_json_to_client('card_offered') + sealed projection passes turn completion."""
+    state: dict = {
+        erb.STATE_EXECUTION_SURFACE: "typed_chat",
+        a2ui_toolset.STATE_NATIVE_VISUAL_CHAT: True,
+        STATE_USER_ID: "owner-1",
+        "hussh:consent_token": "tok-1",
+    }
+    a2ui_call = genai_types.FunctionCall(
+        id="c-a2ui",
+        name=a2ui_toolset.A2UI_TOOL_NAME,
+        args={"component": "SavedPortfolio", "section": "holdings"},
+    )
     follow_call = genai_types.FunctionCall(
         id="c-follow",
         name=fus.FOLLOW_UP_TOOL_NAME,
@@ -69,23 +96,36 @@ async def test_suggest_follow_ups_coexists_with_a2ui_sidecar_and_passes_turn_com
             ],
         ),
     )
-    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 
-    tool_ctx = SimpleNamespace(
+    a2ui_ctx = SimpleNamespace(
+        agent_name="one",
+        function_call_id="c-a2ui",
+        invocation_id="inv-1",
+        state=state,
+        actions=SimpleNamespace(skip_summarization=None),
+        session=SimpleNamespace(events=[model_event]),
+    )
+    a2ui_res = a2ui_toolset.send_a2ui_json_to_client(
+        a2ui_ctx, component="SavedPortfolio", section="holdings"
+    )
+    assert a2ui_res["status"] == "card_offered"
+    assert a2ui_res.get("validated_a2ui_json")
+
+    follow_ctx = SimpleNamespace(
+        agent_name="one",
         function_call_id="c-follow",
         invocation_id="inv-1",
-        state={STATE_EXECUTION_SURFACE: "typed_chat"},
+        state=state,
         actions=SimpleNamespace(skip_summarization=False),
         session=SimpleNamespace(events=[model_event]),
     )
-    res = await fus.suggest_follow_ups(
+    follow_res = await fus.suggest_follow_ups(
         ["Show my true exposure incl. VOO overlap", "Check losing holdings"],
-        tool_ctx,
+        follow_ctx,
     )
-    assert res["status"] == "shown"
-    assert len(res["suggestions"]) == 2
+    assert follow_res["status"] == "shown"
+    assert follow_ctx.actions.skip_summarization is True
 
-    # Turn completion recognizes A2UI + suggest_follow_ups pair as cleanly answered.
     user_event = Event(
         id="evt-user-1",
         invocation_id="inv-1",
@@ -103,12 +143,12 @@ async def test_suggest_follow_ups_coexists_with_a2ui_sidecar_and_passes_turn_com
             role="user",
             parts=[
                 genai_types.Part.from_function_response(
-                    name="send_a2ui_json_to_client",
-                    response={"status": "ok", "validated_a2ui_json": []},
+                    name=a2ui_toolset.A2UI_TOOL_NAME,
+                    response=a2ui_res,
                 ),
                 genai_types.Part.from_function_response(
                     name=fus.FOLLOW_UP_TOOL_NAME,
-                    response=res,
+                    response=follow_res,
                 ),
             ],
         ),
@@ -118,16 +158,135 @@ async def test_suggest_follow_ups_coexists_with_a2ui_sidecar_and_passes_turn_com
         tc.successful_answer_completion(resp_event, [user_event, model_event, resp_event]) is True
     )
 
+    # Sealed durable_external_read_projection strips status & validated_a2ui_json,
+    # keeping a2uiHistorySurfaces / financeHistoryReceipt — newest_turn_answered stays True.
+    from google.adk.sessions import Session
 
-def test_encode_native_chat_output_forwards_suggest_follow_ups_and_embeds_finance_fallback(
+    session = Session(
+        id="sess-seal",
+        app_name="one",
+        user_id="owner-1",
+        state={},
+        events=[user_event, model_event, resp_event],
+    )
+    sealed = erp.durable_external_read_projection(session)
+    sealed_resp = sealed.events[-1]
+    sealed_a2ui_payload = sealed_resp.content.parts[0].function_response.response
+    assert sealed_a2ui_payload.get("content_redacted") is True
+    assert "status" not in sealed_a2ui_payload
+    assert tc.newest_turn_answered(sealed.events) is True
+    assert tc.successful_answer_completion(sealed_resp, sealed.events) is True
+
+
+@pytest.mark.asyncio
+async def test_failed_or_blocked_a2ui_sidecar_negative_controls_never_skip_summarization() -> None:
+    """invalid_a2ui_surface or blocked A2UI never lets parallel suggest_follow_ups close the turn."""
+    # Case 1: suggest_follow_ups runs BEFORE invalid send_a2ui_json_to_client -> dry-run rejects!
+    state_invalid: dict = {
+        erb.STATE_EXECUTION_SURFACE: "typed_chat",
+        a2ui_toolset.STATE_NATIVE_VISUAL_CHAT: True,
+        STATE_USER_ID: "owner-1",
+        "hussh:consent_token": "tok-1",
+    }
+    bad_a2ui_call = genai_types.FunctionCall(
+        id="c-bad-a2ui",
+        name=a2ui_toolset.A2UI_TOOL_NAME,
+        args={"component": "NonExistentComponent"},
+    )
+    follow_call = genai_types.FunctionCall(
+        id="c-follow-bad",
+        name=fus.FOLLOW_UP_TOOL_NAME,
+        args={"suggestions": ["Check SPY", "Check QQQ"]},
+    )
+    model_event = Event(
+        id="evt-m-bad",
+        invocation_id="inv-bad",
+        author="one",
+        content=genai_types.Content(
+            role="model",
+            parts=[
+                genai_types.Part.from_text(text="Here is a card."),
+                genai_types.Part(function_call=follow_call),
+                genai_types.Part(function_call=bad_a2ui_call),
+            ],
+        ),
+    )
+    follow_ctx = SimpleNamespace(
+        agent_name="one",
+        function_call_id="c-follow-bad",
+        invocation_id="inv-bad",
+        state=state_invalid,
+        actions=SimpleNamespace(skip_summarization=False),
+        session=SimpleNamespace(events=[model_event]),
+    )
+    res_follow = await fus.suggest_follow_ups(["Check SPY", "Check QQQ"], follow_ctx)
+    assert res_follow["status"] == "ignored"
+    assert follow_ctx.actions.skip_summarization is False
+
+    # Case 2: send_a2ui_json_to_client returns blocked via before_tool_callback -> after_external_read_tool records & forces skip_summarization=False.
+    blocked_ctx = SimpleNamespace(
+        agent_name="one",
+        function_call_id="c-bad-a2ui",
+        invocation_id="inv-bad",
+        state=state_invalid,
+        actions=SimpleNamespace(skip_summarization=True),
+        session=SimpleNamespace(events=[model_event]),
+    )
+    erb.after_external_read_tool(
+        SimpleNamespace(name=a2ui_toolset.A2UI_TOOL_NAME),
+        {},
+        blocked_ctx,
+        {"status": "blocked", "reason": "connector_read_complete"},
+    )
+    assert blocked_ctx.actions.skip_summarization is False
+    assert (
+        state_invalid[a2ui_toolset.STATE_A2UI_SIDECAR_OUTCOMES]["c-bad-a2ui"] == "blocked"
+    )
+
+    # Turn completion rejects failed / blocked A2UI responses.
+    user_event = Event(
+        id="evt-u-bad",
+        invocation_id="inv-bad",
+        author="user",
+        content=genai_types.Content(role="user", parts=[genai_types.Part.from_text(text="Show")]),
+    )
+    for bad_payload in (
+        {"status": "invalid_a2ui_surface"},
+        {"status": "blocked"},
+        {"content_redacted": True},
+    ):
+        bad_resp = Event(
+            id="evt-r-bad",
+            invocation_id="inv-bad",
+            author="one",
+            actions=EventActions(skip_summarization=True),
+            content=genai_types.Content(
+                role="user",
+                parts=[
+                    genai_types.Part.from_function_response(
+                        name=a2ui_toolset.A2UI_TOOL_NAME,
+                        response=bad_payload,
+                    ),
+                    genai_types.Part.from_function_response(
+                        name=fus.FOLLOW_UP_TOOL_NAME,
+                        response={"status": "shown", "suggestions": ["Check SPY", "Check QQQ"]},
+                    ),
+                ],
+            ),
+        )
+        assert tc.newest_turn_answered([user_event, model_event, bad_resp]) is False
+        assert tc.successful_answer_completion(bad_resp, [user_event, model_event, bad_resp]) is False
+
+
+def test_encode_native_chat_output_preserves_three_follow_ups_normalizes_and_never_injects_on_surfaces(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
 
-    # 1. Explicit suggest_follow_ups frame is forwarded cleanly on native-adk-v1 SSE.
+    # 1. Explicit suggest_follow_ups preserves up to 3 valid suggestions and strips control chars.
     follow_event = Event(
-        id="evt-follow",
-        invocation_id="inv-f",
+        id="evt-follow-3",
+        invocation_id="inv-f3",
         author="one",
         content=genai_types.Content(
             role="user",
@@ -137,8 +296,10 @@ def test_encode_native_chat_output_forwards_suggest_follow_ups_and_embeds_financ
                     response={
                         "status": "shown",
                         "suggestions": [
-                            "Show my true exposure including ETF overlap",
-                            "Prepare my advisor review brief",
+                            "Check my\ncalendar tomorrow",
+                            "Summarize unread emails",
+                            "Review my weekly goals",
+                            "Extra fourth chip dropped",
                         ],
                     },
                 )
@@ -149,10 +310,36 @@ def test_encode_native_chat_output_forwards_suggest_follow_ups_and_embeds_financ
     assert len(frames) == 1
     [part] = frames[0]["content"]["parts"]
     assert part["functionResponse"]["name"] == fus.FOLLOW_UP_TOOL_NAME
-    assert part["functionResponse"]["response"]["status"] == "shown"
-    assert len(part["functionResponse"]["response"]["suggestions"]) == 2
+    assert part["functionResponse"]["response"]["suggestions"] == [
+        "Check my calendar tomorrow",
+        "Summarize unread emails",
+        "Review my weekly goals",
+    ]
 
-    # 2. Finance quote frame remains single-part (preserving existing contract) with 2 deterministic follow-ups in dataModel.
+    # 2. Malformed / over-length (>80 char) suggestions are rejected via normalize_follow_ups().
+    bad_follow_event = Event(
+        id="evt-follow-bad",
+        invocation_id="inv-fb",
+        author="one",
+        content=genai_types.Content(
+            role="user",
+            parts=[
+                genai_types.Part.from_function_response(
+                    name=fus.FOLLOW_UP_TOOL_NAME,
+                    response={
+                        "status": "shown",
+                        "suggestions": [
+                            "x" * 95,
+                            "Only one valid chip",
+                        ],
+                    },
+                )
+            ],
+        ),
+    )
+    assert _decode_sse_frames(nco.encode_native_chat_output(bad_follow_event)) == []
+
+    # 3. Finance surfaces do NOT unconditionally inject suggestedFollowUps onto dataModel.
     quote_event = Event(
         id="evt-quote",
         invocation_id="inv-q",
@@ -183,8 +370,7 @@ def test_encode_native_chat_output_forwards_suggest_follow_ups_and_embeds_financ
     [q_part] = q_frames[0]["content"]["parts"]
     assert q_part["functionResponse"]["name"] == "send_a2ui_json_to_client"
     surface = q_part["functionResponse"]["response"]["validated_a2ui_json"][0]["createSurface"]
-    assert len(surface["dataModel"]["suggestedFollowUps"]) == 2
-    assert "NVDA" in surface["dataModel"]["suggestedFollowUps"][0]
+    assert "suggestedFollowUps" not in surface["dataModel"]
 
     # Verify red semanticRole on negative stock preview change.
     metric_strip = next(c for c in surface["components"] if c["component"] == "MetricStrip")
@@ -192,63 +378,224 @@ def test_encode_native_chat_output_forwards_suggest_follow_ups_and_embeds_financ
     assert price_tile["semanticRole"] == "danger"
 
 
-def test_heal_unanswered_function_calls_repairs_aborted_turn_without_touching_valid_turns() -> None:
+def test_heal_unanswered_function_calls_covers_stripped_ids_partial_aborts_immutability_and_outcomes() -> None:
+    # 1. Stripped-ID duplicate same-name parallel calls + partial parallel abort + immutability.
     user_1 = genai_types.Content(
-        role="user", parts=[genai_types.Part.from_text(text="Check Plaid")]
+        role="user", parts=[genai_types.Part.from_text(text="Compare quotes")]
     )
-    aborted_model = genai_types.Content(
+    model_parallel = genai_types.Content(
         role="model",
         parts=[
             genai_types.Part(
                 function_call=genai_types.FunctionCall(
-                    id="call-aborted-1", name="read_plaid_mirror", args={}
+                    id=None, name="get_market_quotes", args={"tickers": ["NVDA"]}
                 )
+            ),
+            genai_types.Part(
+                function_call=genai_types.FunctionCall(
+                    id=None, name="get_market_quotes", args={"tickers": ["META"]}
+                )
+            ),
+        ],
+    )
+    partial_resp = genai_types.Content(
+        role="user",
+        parts=[
+            genai_types.Part.from_function_response(
+                name="get_market_quotes", response={"status": "ok", "quotes": []}
             )
         ],
     )
     user_2 = genai_types.Content(
-        role="user", parts=[genai_types.Part.from_text(text="Now check NVDA")]
+        role="user", parts=[genai_types.Part.from_text(text="Now check AAPL")]
     )
 
-    contents = [user_1, aborted_model, user_2]
+    contents = [user_1, model_parallel, partial_resp, user_2]
     count = agent_tree.heal_unanswered_function_calls(contents)
     assert count == 1
-    assert len(contents) == 5
-    # Synthetic function_response immediately follows aborted model function_call,
-    # followed by a model role-alternation boundary before user_2.
-    synth_resp = contents[2]
-    assert synth_resp.role == "user"
-    assert synth_resp.parts[0].function_response.name == "read_plaid_mirror"
-    assert synth_resp.parts[0].function_response.id == "call-aborted-1"
-    assert synth_resp.parts[0].function_response.response["status"] == "aborted_in_prior_turn"
-    assert contents[3].role == "model"
-    assert contents[4].parts[0].text == "Now check NVDA"
+    # Original partial_resp object is NEVER mutated in place.
+    assert len(partial_resp.parts) == 1
+    # Strict alternation: ['user', 'model', 'user', 'model', 'user']!
+    assert [c.role for c in contents] == ["user", "model", "user", "model", "user"]
+    assert len(contents[2].parts) == 2
+    assert contents[2].parts[1].function_response.response["status"] == "interrupted_read"
+    assert "answer fresh" not in str(contents[2].parts[1].function_response.response).lower()
+    # Idempotent on second pass.
+    assert agent_tree.heal_unanswered_function_calls(contents) == 0
 
-    # Already-answered calls are untouched.
-    second_count = agent_tree.heal_unanswered_function_calls(contents)
-    assert second_count == 0
-    assert len(contents) == 5
+    # 2. nxt.role == "model" does NOT insert duplicate consecutive model turns.
+    aborted_side_effect = genai_types.Content(
+        role="model",
+        parts=[
+            genai_types.Part(
+                function_call=genai_types.FunctionCall(
+                    id="call-mail-1", name="send_gmail_message", args={}
+                )
+            )
+        ],
+    )
+    next_model = genai_types.Content(
+        role="model", parts=[genai_types.Part.from_text(text="Earlier recovery text.")]
+    )
+    seq_model = [user_1, aborted_side_effect, next_model]
+    assert agent_tree.heal_unanswered_function_calls(seq_model) == 1
+    assert [c.role for c in seq_model] == ["user", "model", "user", "model"]
+    side_resp = seq_model[2].parts[0].function_response.response
+    assert side_resp["status"] == "interrupted_unknown_outcome"
+    assert "answer the current user request fresh" not in side_resp["note"].lower()
+
+    # 3. Aborted confirmation reports confirmed: False.
+    aborted_confirm = genai_types.Content(
+        role="model",
+        parts=[
+            genai_types.Part(
+                function_call=genai_types.FunctionCall(
+                    id="call-conf-1", name="adk_request_confirmation", args={}
+                )
+            )
+        ],
+    )
+    seq_confirm = [user_1, aborted_confirm, user_2]
+    assert agent_tree.heal_unanswered_function_calls(seq_confirm) == 1
+    conf_resp = seq_confirm[2].parts[0].function_response.response
+    assert conf_resp["confirmed"] is False
+    assert [c.role for c in seq_confirm] == ["user", "model", "user", "model", "user"]
+
+    # 4. Trailing orphan at end of contents is healed before dynamic context / queued input.
+    seq_trailing = [user_1, aborted_side_effect]
+    assert agent_tree.heal_unanswered_function_calls(seq_trailing) == 1
+    assert [c.role for c in seq_trailing] == ["user", "model", "user"]
+
+    # 5. Root callback order runs healer BEFORE timed_one_before_model and keeps club_queued_input[-2].
+    from hushh_mcp.one_adk.agui_turn_timing import timed_one_before_model
+    from hushh_mcp.one_adk.chat_memory import chat_memory_before_model
+    from hushh_mcp.one_adk.queued_input import club_queued_input
+
+    root = agent_tree.build_one_root_agent()
+    cbs = root.canonical_before_model_callbacks
+    assert cbs.index(agent_tree.heal_unanswered_function_calls_before_model) < cbs.index(
+        timed_one_before_model
+    )
+    assert cbs[-2:] == [club_queued_input, chat_memory_before_model]
 
 
-def test_unconnected_plaid_fails_fast_under_5ms_without_browser_wait() -> None:
+def test_plaid_fast_guard_uses_real_sanitize_agent_context_handles_strings_connected_users_and_cleanup() -> (
+    None
+):
     tool = SimpleNamespace(name="read_plaid_mirror")
-    tool_ctx = SimpleNamespace(
-        state={
-            "hussh:user_id": "owner-plaid",
-            "hussh:consent_token": "tok-valid",
-            pct.STATE_PLAID_CLIENT_READY: True,
-            "hussh:voice_context": {
+
+    # 1. Real sanitize_agent_context nested screen_state + authoritative unconnected -> <5ms fast-fail & pending cleanup.
+    sanitized_unconnected = sanitize_agent_context(
+        {
+            "screen": "agent_chat",
+            "screen_state": {
                 "plaid_connected": False,
                 "plaid_institution_count": 0,
             },
-            pct.STATE_PLAID_POSTURE: "",
         }
     )
-    result = pct.before_plaid_connector_tool(tool, {}, tool_ctx)
-    assert isinstance(result, dict)
-    assert result["status"] == "connect_required"
-    assert result["connected"] is False
-    assert result["code"] == "plaid_not_connected"
+    state_unconnected: dict = {
+        "hussh:user_id": "owner-plaid",
+        "hussh:consent_token": "tok-valid",
+        pct.STATE_PLAID_CLIENT_READY: True,
+        pct.STATE_PLAID_AUTHORITATIVE_CONNECTED: False,
+        "hussh:voice_context": sanitized_unconnected,
+        pct.STATE_PLAID_POSTURE: "",
+        pct.STATE_PLAID_PENDING: {"call-stale": {"operation": "read_plaid_mirror", "issued_at": 1e12}},
+    }
+
+    # plaid_after_model must skip registering STATE_PLAID_PENDING for fast-unconnected calls.
+    model_resp = SimpleNamespace(
+        partial=False,
+        content=genai_types.Content(
+            role="model",
+            parts=[
+                genai_types.Part(
+                    function_call=genai_types.FunctionCall(
+                        id="call-fast-1", name="read_plaid_mirror", args={"mirror": "all"}
+                    )
+                )
+            ],
+        ),
+    )
+    pct.plaid_after_model(SimpleNamespace(state=state_unconnected), model_resp)
+    assert "call-fast-1" not in state_unconnected[pct.STATE_PLAID_PENDING]
+
+    # NativePlaidContext.offer must NOT emit event: plaid_context when fast_unconnected=True.
+    plaid_ctx = npc_plaid.NativePlaidContext(
+        "owner-plaid",
+        "thread-1",
+        "run-1",
+        b"binding-bytes",
+        fast_unconnected=pct.is_plaid_fast_unconnected(state_unconnected),
+    )
+    offer_event = Event(
+        id="evt-plaid-offer",
+        invocation_id="inv-p",
+        author="one",
+        content=model_resp.content,
+    )
+    assert plaid_ctx.offer(offer_event) is None
+    assert not plaid_ctx._futures_by_call
+
+    # before_plaid_connector_tool returns connect_required and clears any pre-existing pending slot.
+    res = pct.before_plaid_connector_tool(
+        tool,
+        {"mirror": "all"},
+        SimpleNamespace(state=state_unconnected, function_call_id="call-stale"),
+    )
+    assert isinstance(res, dict)
+    assert res["status"] == "connect_required"
+    assert res["connected"] is False
+    assert res["code"] == "plaid_not_connected"
+    assert "call-stale" not in state_unconnected[pct.STATE_PLAID_PENDING]
+
+    # 2. String / bool plaid_institution_count never raises ValueError and never misfires.
+    for bad_count in ("none", "0", False, True):
+        sanitized_bad = sanitize_agent_context(
+            {
+                "screen": "agent_chat",
+                "screen_state": {
+                    "plaid_connected": False,
+                    "plaid_institution_count": bad_count,
+                },
+            }
+        )
+        state_bad = {
+            "hussh:user_id": "owner-plaid",
+            "hussh:consent_token": "tok-valid",
+            pct.STATE_PLAID_CLIENT_READY: True,
+            pct.STATE_PLAID_AUTHORITATIVE_CONNECTED: False,
+            "hussh:voice_context": sanitized_bad,
+            pct.STATE_PLAID_POSTURE: "",
+        }
+        assert pct.is_plaid_fast_unconnected(state_bad) is False
+        out = pct.before_plaid_connector_tool(
+            tool, {"mirror": "all"}, SimpleNamespace(state=state_bad, function_call_id="c-str")
+        )
+        assert out is None
+
+    # 3. Negative controls: connected user (posture present, authoritative True, or stale unverified cache) NEVER fast-fails.
+    state_stale_cache = {
+        "hussh:user_id": "owner-plaid",
+        "hussh:consent_token": "tok-valid",
+        pct.STATE_PLAID_CLIENT_READY: True,
+        "hussh:voice_context": sanitized_unconnected,
+        pct.STATE_PLAID_POSTURE: "",
+    }
+    assert pct.is_plaid_fast_unconnected(state_stale_cache) is False
+
+    state_connected_posture = {
+        **state_unconnected,
+        pct.STATE_PLAID_POSTURE: store_request_secret("Checking: $12,400 at Chase"),
+    }
+    assert pct.is_plaid_fast_unconnected(state_connected_posture) is False
+
+    state_connected_auth = {
+        **state_unconnected,
+        pct.STATE_PLAID_AUTHORITATIVE_CONNECTED: True,
+    }
+    assert pct.is_plaid_fast_unconnected(state_connected_auth) is False
 
 
 def test_ephemeral_optimizer_surface_preserves_single_use_security_boundary() -> None:
@@ -261,11 +608,17 @@ def test_ephemeral_optimizer_surface_preserves_single_use_security_boundary() ->
 
 
 @pytest.mark.asyncio
-async def test_get_market_movers_is_public_zero_pii_and_grounded(
+async def test_get_market_movers_is_public_zero_pii_grounded_bounded_and_rejects_bool_or_nonfinite(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     assert list(inspect.signature(fmt.get_market_movers).parameters) == ["view"]
     monkeypatch.setenv("HUSSH_POD_MODE", "1")
+
+    # _positive_float rejects bool, NaN, and Inf.
+    assert fmt._positive_float(True) is None
+    assert fmt._positive_float(False) is None
+    assert fmt._positive_float(math.nan) is None
+    assert fmt._positive_float(math.inf) is None
 
     async def fake_recovery(buckets: list[str]) -> dict[str, list[dict]]:
         assert "gainers" in buckets and "losers" in buckets
@@ -278,6 +631,12 @@ async def test_get_market_movers_is_public_zero_pii_and_grounded(
                     "change_pct": 14.22,
                     "volume": 4_200_000,
                     "as_of": "2026-12-15T15:30:00Z",
+                },
+                {
+                    "symbol": "BOOLBAD",
+                    "company_name": "Bad Bool Price",
+                    "price": True,
+                    "change_pct": True,
                 },
             ],
             "losers": [
@@ -298,12 +657,12 @@ async def test_get_market_movers_is_public_zero_pii_and_grounded(
     monkeypatch.setattr(mm, "fetch_mover_recovery", fake_recovery)
     res = await fmt.get_market_movers("movers")
     assert res["status"] == "ok"
-    assert res["gainers"][0]["ticker"] == "RLAY"
+    assert [row["ticker"] for row in res["gainers"]] == ["RLAY"]
     assert res["gainers"][0]["price"] == 12.46
     assert res["losers"][0]["ticker"] == "XYZ"
     assert "google_search" in res["grounding_rule"]
 
-    # Auto-projected A2UI card carries real rows immediately.
+    # Auto-projected A2UI card carries real rows immediately without injecting suggestedFollowUps.
     monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     surfaces = nco.project_post_tool_a2ui_surfaces("get_market_movers", res)
     assert len(surfaces) == 1
@@ -311,7 +670,25 @@ async def test_get_market_movers_is_public_zero_pii_and_grounded(
     assert dm["surfaceKind"] == "market_movers"
     assert dm["market"]["topGainer"] == "RLAY"
     assert dm["market"]["topLoser"] == "XYZ"
-    assert len(dm["suggestedFollowUps"]) == 2
+    assert "suggestedFollowUps" not in dm
+
+    # morphy_a2ui rejects bool and non-finite prices/deltas cleanly.
+    bad_surface = a2ui.build_market_movers_surface(
+        gainers=[{"ticker": "BAD", "name": "Bad", "price": True, "change_pct": math.nan}]
+    )
+    assert bad_surface["createSurface"]["dataModel"]["market"]["gainersRows"] == [
+        ["BAD", "Bad", "--", "--"]
+    ]
+
+    # Outer timeout bounds hung movers fetches cleanly.
+    async def slow_inner(_view: str) -> dict:
+        await asyncio.sleep(5)
+        return {"status": "ok"}
+
+    monkeypatch.setattr(fmt, "_MOVERS_OUTER_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(fmt, "_load_market_movers_inner", slow_inner)
+    timed_out = await fmt.get_market_movers("movers")
+    assert timed_out["status"] == "unavailable"
 
 
 def test_portfolio_analytics_lookthrough_tech_overlap_breakeven_and_realistic_optimizer_score() -> (

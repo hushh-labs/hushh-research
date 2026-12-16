@@ -350,7 +350,7 @@ function SurfaceTable({
         <Table
           id={tableId}
           aria-label={label}
-          className={cn("w-full min-w-0", columns.length <= 5 ? "table-fixed" : "table-auto")}
+          className="w-full min-w-0 table-auto"
         >
           <TableHeader>
             <TableRow className="bg-foreground/[0.025] dark:bg-white/[0.03]">

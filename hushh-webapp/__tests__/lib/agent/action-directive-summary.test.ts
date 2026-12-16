@@ -4,6 +4,7 @@ import {
   coreFileReplacement,
   describeDirectiveForOwner,
   nativeActionReview,
+  resolveAdvisorReviewCreateFields,
   formatStandardDurationHours,
   formatStandardDurationSeconds,
   names,
@@ -250,6 +251,17 @@ describe("describeDirectiveForOwner", () => {
       describeDirectiveForOwner("other.action", "Send a note", {}, {
         requiresConfirmation: true,
       }),
+      describeDirectiveForOwner(
+        "advisor_reviews.create",
+        "Send enquiry",
+        {
+          advisorCrd: "6543210",
+          advisorName: "Maya Patel, CFA",
+          actionKind: "consultation_booking",
+          message: "Review losing holdings.",
+        },
+        { requiresConfirmation: true },
+      ),
     ];
     for (const sentence of sentences) expectOwnerSafe(sentence);
   });
@@ -274,6 +286,30 @@ describe("native action review", () => {
     expect(coreFileReplacement(slots)).toEqual({ fileName: "style.md", markdown });
     expect(nativeActionReview("core_files.apply_edit", slots)?.details)
       .toEqual([{ label: "New text", value: markdown }]);
+  });
+
+  it("keeps advisor_reviews.create owner-safe and aligns preview and execution fields", () => {
+    const slots = {
+      advisor_crd: "6543210",
+      advisor_name: "Maya Patel, CFA",
+      advisor_person_ref: "person-ria-1",
+      action_kind: "consultation_booking",
+      preferred_slot: "Thu 2:00 PM PT",
+      message_text: "Review concentrated tech holdings.",
+    };
+    const resolved = resolveAdvisorReviewCreateFields(slots);
+    expect(resolved.advisorCrd).toBe("6543210");
+    expect(resolved.advisorPersonRef).toBe("person-ria-1");
+    expect(resolved.outboundMessage).toBe(
+      "Review concentrated tech holdings.\n\nPreferred time: Thu 2:00 PM PT",
+    );
+    const review = nativeActionReview("advisor_reviews.create", slots);
+    expect(review).not.toBeNull();
+    expectOwnerSafe(review!.summary);
+    for (const detail of review!.details) {
+      expectOwnerSafe(detail.label);
+      expectOwnerSafe(detail.value);
+    }
   });
 
   it("does not turn an unbound effect or malformed proposal into a confirmation button", () => {
