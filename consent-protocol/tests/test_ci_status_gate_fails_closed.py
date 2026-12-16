@@ -434,6 +434,17 @@ def test_changed_dependency_review_compares_all_pages_without_blocking_existing_
         review(missing)
 
 
+def test_destination_guidance_runs_only_for_reviewable_prs() -> None:
+    jobs = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]
+    guidance = jobs["main-freshness-gate"]
+    assert (
+        guidance["if"]
+        == "github.event_name == 'pull_request' && github.event.pull_request.draft != true"
+    )
+    assert guidance["continue-on-error"] is True
+    assert "main-freshness-gate" not in jobs["ci-status"]["needs"]
+
+
 def test_protocol_partitions_use_independent_database_jobs_without_omitting_a_phase() -> None:
     jobs = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))["jobs"]
     phases = {"protocol-check": "parallel", "protocol-database-check": "database"}

@@ -1848,7 +1848,7 @@ jobs:
 
   main-freshness-gate:
     name: "Destination sync guidance"
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
