@@ -234,6 +234,7 @@ def _run_step(step: dict, run: Run, tmp_path: Path) -> subprocess.CompletedProce
     env = {key: _resolve(str(value), run) for key, value in (step.get("env") or {}).items()}
     summary = tmp_path / f"step-summary-{len(list(tmp_path.glob('step-summary-*.md')))}.md"
     env["GITHUB_STEP_SUMMARY"] = str(summary)
+    env["GITHUB_OUTPUT"] = str(tmp_path / "step-output")
     # GitHub runs `shell: bash` as `bash --noprofile --norc -eo pipefail {0}`.
     completed = subprocess.run(  # noqa: S603 - executes the repository's own gate script
         ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],  # noqa: S607
@@ -458,12 +459,90 @@ def test_protocol_partitions_use_independent_database_jobs_without_omitting_a_ph
     assert database["env"]["PROTOCOL_DATABASE_SHARD_INDEX"] == "${{ env.CI_DATABASE_SHARD }}"
 
 
-def test_the_gate_always_runs_and_waits_for_every_lane() -> None:
+def test_only_explicit_queue_failure_can_skip_the_inner_verifier() -> None:
     gate = _gate()
-    # `!cancelled()` would leave the check skipped on a cancelled run, and
-    # GitHub reads a skipped required check as a pass.
-    assert gate["if"] == "always()"
     assert set(gate["needs"]) == set(ALL_JOBS)
+    assert gate["if"] == (
+        "always() && (github.event_name != 'merge_group' || cancelled() || "
+        "contains(needs.*.result, 'cancelled') || !contains(needs.*.result, 'failure'))"
+    )
+    workflow = yaml.safe_load(WORKFLOW_PATH.read_text())
+    # PyYAML reads the unquoted Actions key "on" as True.
+    outputs = workflow[True]["workflow_call"]["outputs"]
+    assert (
+        outputs["combined_verified"]["value"] == "${{ jobs.ci-status.outputs.combined_verified }}"
+    )
+    assert gate["outputs"]["combined_verified"] == "${{ steps.verdict.outputs.combined_verified }}"
+    assert gate["steps"][0]["id"] == "verdict"
+
+
+@pytest.mark.parametrize(
+    "event,result,proof",
+    [
+        ("merge_group", "success", "combined_verified=true"),
+        ("merge_group", "failure", ""),
+        ("merge_group", "cancelled", ""),
+        ("merge_group", "skipped", ""),
+        ("merge_group", "", ""),
+        ("pull_request", "success", ""),
+        ("workflow_dispatch", "success", ""),
+        ("unknown", "success", ""),
+    ],
+)
+def test_combined_proof_only_follows_a_verified_queue_verdict(tmp_path, event, result, proof):
+    run = EVERYTHING if event == "pull_request" else replace(DISPATCH, event=event)
+    passed, output = _verdict(run.with_result("protocol-check", result), tmp_path)
+    assert passed == (event != "unknown" and result == "success"), output
+    path = tmp_path / "step-output"
+    assert (path.read_text().strip() if path.exists() else "") == proof
+
+
+@pytest.mark.parametrize(
+    "admission,reuse,combined,verified,allowed",
+    [
+        ("success", "true", "skipped", "", True),
+        ("success", "false", "success", "true", True),
+        ("success", "false", "success", "", False),
+        ("success", "false", "success", "false", False),
+        ("success", "false", "success", "unknown", False),
+        ("success", "false", "failure", "true", False),
+        ("success", "false", "failure", "", False),
+        ("success", "false", "cancelled", "true", False),
+        ("success", "false", "skipped", "", False),
+        ("success", "true", "success", "true", False),
+        ("success", "true", "skipped", "true", False),
+        ("success", "", "success", "true", False),
+        ("", "false", "success", "true", False),
+        ("failure", "true", "skipped", "", False),
+        ("cancelled", "true", "skipped", "", False),
+        ("skipped", "false", "success", "true", False),
+    ],
+)
+def test_outer_queue_gate_requires_admission_and_exact_proof(
+    tmp_path, admission, reuse, combined, verified, allowed
+):
+    queue = yaml.safe_load(WORKFLOW_PATH.with_name("queue-validation.yml").read_text())
+    outer = queue["jobs"]["ci-status"]
+    assert outer["if"] == "always()"
+    assert outer["name"] == "CI Status Gate"
+    assert outer["needs"] == ["admission", "combined-checks"]
+    cancelled, guard = outer["steps"][:2]
+    assert cancelled["if"] == "cancelled()"
+    assert _run_step(cancelled, DISPATCH, tmp_path).returncode != 0
+    assert "if" not in guard and not guard.get("continue-on-error")
+    assert guard["env"] == {
+        "EVENT_NAME": "${{ github.event_name }}",
+        "VERIFIED": "${{ needs.combined-checks.outputs.combined_verified }}",
+        "ADMISSION": "${{ needs.admission.result }}",
+        "REUSE": "${{ needs.admission.outputs.reuse }}",
+        "COMBINED": "${{ needs.combined-checks.result }}",
+    }
+    for event in ("merge_group", "unknown"):
+        env = dict(
+            EVENT_NAME=event, ADMISSION=admission, REUSE=reuse, COMBINED=combined, VERIFIED=verified
+        )
+        result = _run_step({**guard, "env": env}, DISPATCH, tmp_path)
+        assert (result.returncode == 0) == (allowed and event == "merge_group")
 
 
 @pytest.mark.parametrize(

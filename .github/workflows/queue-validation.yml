@@ -73,15 +73,24 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Reject a cancelled queue run
+        if: cancelled()
+        run: exit 1
       - name: Require an unambiguous validation result
         env:
+          EVENT_NAME: ${{ github.event_name }}
+          VERIFIED: ${{ needs.combined-checks.outputs.combined_verified }}
           ADMISSION: ${{ needs.admission.result }}
           REUSE: ${{ needs.admission.outputs.reuse }}
           COMBINED: ${{ needs.combined-checks.result }}
         run: |
+          set -euo pipefail
+          test "$EVENT_NAME" = merge_group
           test "$ADMISSION" = success
-          case "$REUSE:$COMBINED" in
-            true:skipped|false:success) ;;
+          # A skipped inner verifier cannot attest to a combined build, even
+          # if the reusable workflow itself reports success.
+          case "$REUSE:$COMBINED:$VERIFIED" in
+            true:skipped:|false:success:true) ;;
             *) echo "Combined-result validation did not succeed." >&2; exit 1 ;;
           esac
       - uses: actions/checkout@v6

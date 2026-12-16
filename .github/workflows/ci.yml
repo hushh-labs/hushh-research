@@ -6,6 +6,10 @@ on:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
     branches: ["**"]
   workflow_call:
+    outputs:
+      combined_verified:
+        description: "The merge-group verdict checked every selected lane."
+        value: ${{ jobs.ci-status.outputs.combined_verified }}
     inputs:
       scope:
         type: string
@@ -1978,11 +1982,19 @@ jobs:
       - protocol-database-check-two
       - mcp-package-check
       - integration-check
-    if: always()
+    # Only the queue has a separate, always-running protected gate. An
+    # explicit failure already denies proof. Still inspect cancellations,
+    # skipped lanes and every PR or dispatch on the runner.
+    if: >-
+      always() && (github.event_name != 'merge_group' || cancelled() ||
+      contains(needs.*.result, 'cancelled') || !contains(needs.*.result, 'failure'))
+    outputs:
+      combined_verified: ${{ steps.verdict.outputs.combined_verified }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Validate job outcomes
+        id: verdict
         shell: bash
         env:
           PRODUCTION_RECOVERY_SHA: *recovery_sha
@@ -2216,6 +2228,9 @@ jobs:
             exit 1
           fi
           echo "All required CI jobs passed or were intentionally skipped."
+          if [ "$EVENT_NAME" = merge_group ]; then
+            echo "combined_verified=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Verify Akshat sandbox CI inputs
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/New_memory_architecutre'
