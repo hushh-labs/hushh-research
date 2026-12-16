@@ -623,6 +623,13 @@ stays until it has gone 7 days unread, so up to a week of them (about 3 GB) can
 sit in the budget. They are the least recently used entries, so they are
 evicted first.
 
+The iOS validation job gives each Swift cache segment two minutes to
+download. This limits a stalled transfer, not the whole restore step. A miss
+discards partial artifacts and runs the same pinned Swift resolver. Compare
+restore plus resolution time with a completed cold run on the same package
+graph and Xcode version. A cache lookup hit alone does not prove the archive
+was restored. If misses increase total time, revert the segment override.
+
 The Swift package job skips the native web export. `cap sync ios` only needs an
 `index.html` in the web directory, and it generates the same `Package.swift`
 with or without the export. A pull request that changes the package graph

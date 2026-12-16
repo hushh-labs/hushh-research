@@ -1382,6 +1382,9 @@ jobs:
         with:
           path: ${{ runner.temp }}/spm-cache/artifacts
           key: ios-spm-artifacts-v2-xcode${{ env.XCODE_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('hushh-webapp/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'hushh-webapp/ios/App/CapApp-SPM/Package.swift') }}
+        # Bound a stalled segment. A miss still runs the pinned resolver below.
+        env:
+          SEGMENT_DOWNLOAD_TIMEOUT_MINS: "2"
 
       - name: Resolve Swift package dependencies
         shell: bash
