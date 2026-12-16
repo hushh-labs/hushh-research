@@ -53,6 +53,21 @@ describe("One presence moments", () => {
     expect(view.result.current).toBe(false);
   });
 
+  it("clears Done when output disappears during the hold and never revives it on restore", () => {
+    const view = renderHook(({ streaming, output }) => useCompletionHold(streaming, output),
+      { initialProps: { streaming: true, output: true } });
+    view.rerender({ streaming: false, output: true });
+    act(() => vi.advanceTimersByTime(ONE_DONE_HOLD_MS / 2));
+    expect(view.result.current).toBe(true);
+
+    view.rerender({ streaming: false, output: false });
+    expect.soft(view.result.current).toBe(false);
+    act(() => vi.advanceTimersByTime(ONE_DONE_HOLD_MS));
+    expect.soft(view.result.current).toBe(false);
+    view.rerender({ streaming: false, output: true });
+    expect(view.result.current).toBe(false);
+  });
+
   it("does not read a stop, an error or a new turn as Done", () => {
     const view = renderHook(({ streaming, output }) => useCompletionHold(streaming, output),
       { initialProps: { streaming: true, output: false } });
