@@ -5794,6 +5794,26 @@ class OneLocationCircleService:
                    AND origin.origin_kind = 'named_circle'
                    AND origin.source_circle_id IS NOT NULL
                    AND origin.source_circle_id <> CAST(:circle_id AS UUID)
+                  -- An origin can outlive membership or come from an SMS
+                  -- co-member backfill. Require the same live Circle authority
+                  -- as a new share before selecting a replacement.
+                  JOIN one_location_circle_memberships first_member
+                    ON first_member.circle_id = origin.source_circle_id
+                   AND first_member.user_id = share_grant.owner_user_id
+                   AND first_member.status = 'active'
+                  JOIN one_location_circle_memberships second_member
+                    ON second_member.circle_id = origin.source_circle_id
+                   AND second_member.user_id = share_grant.recipient_user_id
+                   AND second_member.status = 'active'
+                  JOIN one_location_circles circle
+                    ON circle.id = origin.source_circle_id
+                   AND circle.status = 'active'
+                   AND circle.system_kind IS DISTINCT FROM 'trusted'
+                   AND (
+                     (circle.system_kind IS NULL AND NOT circle.is_system)
+                     OR circle.owner_user_id = first_member.user_id
+                     OR circle.owner_user_id = second_member.user_id
+                   )
                   WHERE share_grant.source_circle_id = CAST(:circle_id AS UUID)
                     AND share_grant.status = 'active'
                     AND (
