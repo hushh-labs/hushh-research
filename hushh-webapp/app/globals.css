@@ -38,6 +38,7 @@
  * status pill loses its fill entirely.
  */
 @source "../lib/morphy-ux/tokens/semantic-roles.ts";
+@source "../lib/morphy-ux/tokens/one-typography.ts";
 
 /* Portaled connector and shared overlay classes must be present in the first
  * stylesheet, including in ignored development worktrees where automatic
@@ -219,6 +220,28 @@ html.native-keyboard-inset.kb-open
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+
+  /* One Agent 3-tier semantic typography utilities (`text-one-*`).
+     Each utility resolves at runtime through `--one-type-*` in `:root`, so
+     retuning the One UX hierarchy updates every TSX call site from one place. */
+  --text-one-title: var(--one-type-title-size);
+  --text-one-title--line-height: var(--one-type-title-line);
+  --text-one-title--letter-spacing: var(--one-type-title-tracking);
+  --text-one-heading: var(--one-type-heading-size);
+  --text-one-heading--line-height: var(--one-type-heading-line);
+  --text-one-heading--letter-spacing: var(--one-type-heading-tracking);
+  --text-one-label: var(--one-type-label-size);
+  --text-one-label--line-height: var(--one-type-label-line);
+  --text-one-label--letter-spacing: var(--one-type-label-tracking);
+  --text-one-body: var(--one-type-body-size);
+  --text-one-body--line-height: var(--one-type-body-line);
+  --text-one-body--letter-spacing: var(--one-type-body-tracking);
+  --text-one-caption: var(--one-type-caption-size);
+  --text-one-caption--line-height: var(--one-type-caption-line);
+  --text-one-caption--letter-spacing: var(--one-type-caption-tracking);
+  --text-one-action: var(--one-type-action-size);
+  --text-one-action--line-height: var(--one-type-action-line);
+  --text-one-action--letter-spacing: var(--one-type-action-tracking);
 }
 
 /* Google Sans Flex Variable (SIL OFL 1.1, public/fonts/GoogleSansFlex/OFL.txt):
@@ -350,6 +373,47 @@ html.native-keyboard-inset.kb-open
   --font-app-text: var(--font-app-body);
   --font-app-heading: var(--font-app-display);
   --font-app-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* ==========================================================================
+   * ONE AGENT TYPOGRAPHY SCALE — SINGLE SOURCE OF TRUTH (Apple Design §15)
+   * --------------------------------------------------------------------------
+   * Retune the entire One agent hierarchy (/one, /one/location, and all 10
+   * One agents) from these semantic role tokens. Uses `rem` units (1rem = 16px,
+   * 0.875rem = 14px, 0.75rem = 12px at 1x root) so user Dynamic Type / browser
+   * text-size preferences scale proportionally while painting exact 16/14/12px.
+   * Paired with Google Sans Flex `font-optical-sizing: auto`, inverse leading,
+   * and size-specific tracking (tighter at 16px, neutral at 14px, open at 12px).
+   * ========================================================================== */
+  --one-type-title-size: 1rem;            /* 16px at 1x root */
+  --one-type-title-line: 1.375;           /* 22px */
+  --one-type-title-weight: 600;
+  --one-type-title-tracking: -0.018em;
+
+  --one-type-heading-size: 0.875rem;      /* 14px at 1x root */
+  --one-type-heading-line: 1.5;           /* 21px */
+  --one-type-heading-weight: 600;
+  --one-type-heading-tracking: -0.006em;
+
+  --one-type-label-size: 0.875rem;        /* 14px at 1x root */
+  --one-type-label-line: 1.5;             /* 21px */
+  --one-type-label-weight: 550;
+  --one-type-label-tracking: 0em;
+
+  --one-type-body-size: 0.875rem;         /* 14px at 1x root */
+  --one-type-body-line: 1.5;              /* 21px */
+  --one-type-body-weight: 400;
+  --one-type-body-tracking: 0em;
+  --one-type-input-mobile-floor: 1rem;    /* 16px iOS Safari auto-zoom floor */
+
+  --one-type-caption-size: 0.75rem;       /* 12px at 1x root */
+  --one-type-caption-line: 1.5;           /* 18px */
+  --one-type-caption-weight: 400;
+  --one-type-caption-tracking: 0.008em;
+
+  --one-type-action-size: 0.75rem;        /* 12px at 1x root */
+  --one-type-action-line: 1.5;            /* 18px */
+  --one-type-action-weight: 550;
+  --one-type-action-tracking: 0.004em;
 
   --foundation-display-size: clamp(2.125rem, 1.55rem + 2.3vw, 3.5rem);
   --foundation-display-line: 1.06;
@@ -11878,6 +11942,27 @@ html:has([data-profile-type-scale]),
   --profile-type-dialog-description-line: 1.25;
   --profile-type-dialog-action-size: 12px;
   --profile-type-dialog-action-weight: 600;
+}
+
+/* One Agents roster (/one) derives from the single-source --one-type-* tokens:
+   16px heading ("Agents (N)"), 14px agent labels (grid and list), 12px metric captions. */
+[data-profile-type-scale="one-agents"] {
+  --profile-type-header-size: var(--one-type-title-size);
+  --profile-type-header-line: var(--one-type-title-line);
+  --profile-type-header-weight: var(--one-type-title-weight);
+  --profile-type-header-tracking: var(--one-type-title-tracking);
+  --app-side-pane-row-title-size: var(--one-type-label-size);
+  --app-side-pane-row-title-line: var(--one-type-label-line);
+  --app-side-pane-row-title-weight: var(--one-type-label-weight);
+  --profile-type-label-size: var(--one-type-label-size);
+  --profile-type-label-line: var(--one-type-label-line);
+  --profile-type-label-weight: var(--one-type-label-weight);
+  --profile-type-description-size: var(--one-type-caption-size);
+  --profile-type-description-line: var(--one-type-caption-line);
+  --profile-type-action-size: var(--one-type-action-size);
+  --profile-type-action-line: var(--one-type-action-line);
+  --profile-type-action-weight: var(--one-type-action-weight);
+  font-optical-sizing: auto;
 }
 
 /* Same layer and `!important` as the Profile pane block above: an unlayered rule
