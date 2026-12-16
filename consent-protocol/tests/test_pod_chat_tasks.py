@@ -147,6 +147,76 @@ async def test_confirm_owner_task_and_recover_receipts(owner, monkeypatch, scope
         assert len(events) == 1 and events[0].content is None
 
 
+@pytest.mark.parametrize("interrupted_chat", ["A", "B"])
+@pytest.mark.parametrize("restart", [False, True])
+async def test_repair_interrupted_receipts_without_repeating_effect(
+    owner, monkeypatch, interrupted_chat, restart
+):
+    model = fixture_model(monkeypatch, [])
+    service = tasks.ChatTasks(owner, "A")
+    key = dict(task_id=uuid4(), conversation_id="A")
+    await service.execute(
+        Propose(
+            **key,
+            operation="propose",
+            request="Plan",
+            scope="create_task",
+            child_conversation_id="B",
+        )
+    )
+    [review] = await service.execute(Confirm(**key, operation="confirm", revision=1))
+    approve = Approve(
+        **key,
+        operation="approve",
+        revision=review.revision,
+        proposal_id=review.pending_review.proposal_id,
+    )
+    append = owner.sessions.append_event_once
+
+    async def interrupted(**kwargs):
+        if kwargs["session_id"] == interrupted_chat:
+            raise OSError("receipt interrupted")
+        return await append(**kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(owner.sessions, "append_event_once", interrupted)
+        with pytest.raises(OSError, match="receipt interrupted"):
+            await service.execute(approve)
+
+    if restart:
+        owner.projection = PodAdkSessionProjection(owner_id="owner", hushh_id="pod", log=owner.log)
+        owner.sessions = EncryptedAdkSessionService(
+            repository=PodAdkSessionRepository(
+                projection=owner.projection, require_access=owner.require_access
+            )
+        )
+        service = tasks.ChatTasks(owner, "A")
+
+    async def receipts(chat):
+        return [e for e in (await service.session(chat)).events if e.id.startswith("task-")]
+
+    [done] = await service.execute(Status(operation="status", conversation_id="A"))
+    assert done.state == "completed" and done.verified and done.effect_id
+    assert len(await receipts("A")) == (0 if interrupted_chat == "A" else 1)
+    assert not await receipts("B")
+    with pytest.raises(Refused):
+        await service.execute(Control(**key, operation="reconcile", revision=review.revision))
+    create = AsyncMock()
+    monkeypatch.setattr(service.personal, "create_task", create)
+    repair = Control(**key, operation="reconcile", revision=done.revision)
+    assert await service.execute(repair) == [done]
+    assert await service.execute(repair) == [done]
+    create.assert_not_awaited()
+    assert model._advertised == [{"finish_task"}]
+    assert len([r for r in await owner.log.replay() if r["kind"] == "pod_tasks_v1"]) == 1
+    for chat in ("A", "B"):
+        [event] = await receipts(chat)
+        assert (
+            event.content is None
+            and event.custom_metadata["chat_task"]["revision"] == done.revision
+        )
+
+
 async def test_owner_app_route_strict_control_no_secret_echo(owner):
     from fastapi import FastAPI
     from httpx import ASGITransport, AsyncClient
@@ -575,6 +645,9 @@ async def test_cancel_after_child_was_deleted(owner, monkeypatch):
     await owner.sessions.delete_session(app_name=APP, user_id="owner", session_id="B")
     [stopped] = await service.execute(Control(**key, operation="cancel", revision=review.revision))
     assert stopped.state == "cancelled"
+    assert await service.execute(
+        Control(**key, operation="reconcile", revision=stopped.revision)
+    ) == [stopped]
     assert await owner.sessions.get_session(app_name=APP, user_id="owner", session_id="B") is None
 
 
