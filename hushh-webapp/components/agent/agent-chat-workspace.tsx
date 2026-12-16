@@ -3671,6 +3671,15 @@ export function AgentChatWorkspace({
     setWelcomePromptSetIndex(getWelcomePromptSetIndex(null));
   }, []);
 
+  const restoreHistoryConversation = useCallback((targetId: string, mainId: string | null) => {
+    const context = currentComposerContext.current;
+    if (isCanonicalChatRoute && applicationOwnerId && context && isOneStreamDraftRef.current &&
+        conversationIdRef.current === null) {
+      useOneConversationSession.getState().bindPinnedMainComposer(applicationOwnerId, context, targetId, mainId);
+    }
+    updateConversationId(targetId, false);
+  }, [applicationOwnerId, isCanonicalChatRoute, updateConversationId]);
+
   const applyCachedHistorySnapshot = useCallback(
     (
       ownerId: string,
@@ -3746,7 +3755,7 @@ export function AgentChatWorkspace({
           ) {
             initialBottomPinPendingRef.current = true;
           }
-          updateConversationId(targetConversationId, false);
+          restoreHistoryConversation(targetConversationId, snapshotMainId);
           setMessages((current) =>
             mergePendingConsentMessages(
               restored.length > 0 ? restored : [createGreetingMessage()],
@@ -3759,7 +3768,7 @@ export function AgentChatWorkspace({
       setIsLoadingHistory(false);
       return true;
     },
-    [updateConversationId],
+    [restoreHistoryConversation],
   );
 
   const lastWorkspaceIdentityRef = useRef<{
@@ -5905,7 +5914,7 @@ export function AgentChatWorkspace({
       ) {
         initialBottomPinPendingRef.current = true;
       }
-      updateConversationId(targetConversationId, false);
+      restoreHistoryConversation(targetConversationId, snapshotMainId);
       setMessages((current) =>
         mergePendingConsentMessages(
           restored.length > 0
@@ -6011,7 +6020,7 @@ export function AgentChatWorkspace({
       cancelled = true;
       window.clearTimeout(timeoutId);
     };
-  }, [hasChatAccess, recoveryCheckedForUid, restorePendingMcpReviews, slotHistoryRetry, updateConversationId, applicationOwnerId, vaultOwnerToken]);
+  }, [hasChatAccess, recoveryCheckedForUid, restoreHistoryConversation, restorePendingMcpReviews, slotHistoryRetry, updateConversationId, applicationOwnerId, vaultOwnerToken]);
 
   // A restored connector step carries only its opaque id. Label it with the
   // owner's own connector name from the vault, as the live row did; the

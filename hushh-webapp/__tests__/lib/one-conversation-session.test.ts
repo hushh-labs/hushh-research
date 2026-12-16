@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { act, renderHook } from "@testing-library/react";
 
 import { hasRetainedNewChat, useOneConversationSession, useOneComposerDraft } from "@/lib/agent/one-conversation-session";
+import { rememberInAppChat } from "@/lib/agent/in-app-chat-selection";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { createPendingTextAttachment } from "@/lib/agent/large-text-attachment";
 import { canJoinAgentTurn, editQueuedAgentPrompt } from "@/lib/agent/agent-chat-prompt-queue";
@@ -110,6 +111,73 @@ describe("One conversation session entry welcome", () => {
     resumed.unmount();
     session.startNewComposerDraft("owner-a", true);
     expect(hasRetainedNewChat("owner-a")).toBe(false);
+  });
+
+  it("keeps edits and editor identity when delayed history identifies pinned Main", async () => {
+    const view = renderHook((id: string | null) => useOneComposerDraft(true, "owner-a", id), {
+      initialProps: null as string | null,
+    });
+    const { context, setInput, setAttachment } = view.result.current;
+    const history = Promise.withResolvers<string>();
+    const attachment = createPendingTextAttachment("Private pasted text");
+    act(() => {
+      setInput("Typed before history arrived");
+      setAttachment(attachment);
+    });
+    history.resolve("main");
+    const id = await history.promise;
+    act(() => useOneConversationSession.getState().bindPinnedMainComposer("owner-a", context!, id, "main"));
+    view.rerender(id);
+    expect(view.result.current).toMatchObject({ input: "Typed before history arrived", attachment, context });
+    view.rerender("other");
+    expect(view.result.current).toMatchObject({ input: "", attachment: null });
+    view.rerender(id);
+    expect(view.result.current.input).toBe("Typed before history arrived");
+    view.unmount();
+  });
+
+  it("never binds a provisional draft to an unrelated selection, owner, or explicit New", () => {
+    const session = useOneConversationSession.getState();
+    const view = renderHook(() => useOneComposerDraft(true, "owner-a"));
+    const { context, setInput } = view.result.current;
+    act(() => setInput("Keep private"));
+    act(() => {
+      session.bindPinnedMainComposer("owner-b", context!, "main", "main");
+      session.bindPinnedMainComposer("owner-a", context!, "other", "main");
+      rememberInAppChat("owner-a", "other");
+      session.bindPinnedMainComposer("owner-a", context!, "main", "main");
+      rememberInAppChat("owner-a", null);
+    });
+    expect(view.result.current).toMatchObject({ input: "Keep private", context });
+    act(() => session.startNewComposerDraft("owner-a"));
+    const next = view.result.current;
+    act(() => {
+      next.setInput("Only New");
+      session.bindPinnedMainComposer("owner-a", next.context!, "main", "main");
+    });
+    expect(view.result.current.input).toBe("Only New");
+    expect(hasRetainedNewChat("owner-a")).toBe(true);
+    view.unmount();
+  });
+
+  it("preserves an existing parked Main draft and never transfers provisional text on selection", () => {
+    const session = useOneConversationSession.getState();
+    const view = renderHook((id: string | null) => useOneComposerDraft(true, "owner-a", id), {
+      initialProps: "main" as string | null,
+    });
+    act(() => view.result.current.setInput("Saved editor"));
+    view.rerender(null);
+    const provisional = view.result.current;
+    act(() => {
+      provisional.setInput("Provisional text");
+      session.bindPinnedMainComposer("owner-a", provisional.context!, "main", "main");
+    });
+    expect(view.result.current.input).toBe("Provisional text");
+    view.rerender("other");
+    expect(view.result.current.input).toBe("");
+    view.rerender("main");
+    expect(view.result.current.input).toBe("Saved editor");
+    view.unmount();
   });
 
   it("assigns the accepted first turn while unmounted without losing subsequent edits", () => {

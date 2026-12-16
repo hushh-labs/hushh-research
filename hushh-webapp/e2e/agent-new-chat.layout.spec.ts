@@ -884,6 +884,42 @@ for (const scenario of ["cancel", "confirm", "expired", "unverified", "multiple"
   });
 }
 
+test("signed-in typing survives delayed initial Main history", async ({ page }) => {
+  await page.route("**/*", route => route.abort());
+  const { turns } = await openNativeChat(page, () => frame("done", {}), 390);
+  const main = {
+    id: "pinned-main", title: "One", status: "active", is_main_chat: true,
+    message_count: 1, updated_at: new Date().toISOString(),
+  };
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  let waiting = false;
+  await page.route("**/api/one/agent-chat/**", async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.includes("/conversations/")) {
+      waiting = true;
+      await gate;
+      return route.fulfill({ json: { conversations: [main] } });
+    }
+    if (!path.endsWith("/history/" + main.id)) return route.fallback();
+    return route.fulfill({ json: { conversation_id: main.id, messages: [
+      { id: "main-answer", role: "assistant", conversation_id: main.id, status: "complete", content: "Earlier Main reply" },
+    ] } });
+  });
+  const composer = page.getByRole("textbox", { name: "Message One" });
+  const draft = "Still composing while history opens";
+  try {
+    await page.reload();
+    await expect.poll(() => waiting).toBe(true);
+    await composer.fill(draft);
+  } finally {
+    release();
+  }
+  await expect(page.getByText("Earlier Main reply", { exact: true })).toBeVisible();
+  await expect(composer).toHaveValue(draft);
+  expect(turns).toEqual([]);
+});
+
 test("signed-in history restores only the selected chat's unsent draft after New and failed switches", async ({ page }) => {
   await page.route("**/*", route => route.abort());
   const { turns } = await openNativeChat(page, () => frame("done", {}), 390);

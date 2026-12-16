@@ -116,6 +116,7 @@ type OneConversationSessionState = {
   parkedDrafts: readonly OneComposerDraft[];
   ensureComposerDraft: (ownerId: string, conversationId?: string | null) => void;
   startNewComposerDraft: (ownerId: string, main?: boolean) => void;
+  bindPinnedMainComposer: (ownerId: string, context: string, targetId: string, mainId: string | null) => void;
   assignComposerConversation: (ownerId: string, context: string, conversationId: string) => void;
   forgetComposerDraft: (ownerId: string, conversationId: string) => void;
   updateComposerDraft: (ownerId: string, context: string, update: (draft: OneComposerDraft) => OneComposerDraft) => void;
@@ -206,11 +207,18 @@ export const useOneConversationSession = create<OneConversationSessionState>((se
     next.composerDraft.explicitNew = !main;
     set(next);
   },
+  bindPinnedMainComposer: (ownerId, context, targetId, mainId) => {
+    // Passive history can identify a provisional Main editor, never redirect New or a selection.
+    if (targetId !== mainId || get().composerDraft?.explicitNew) return;
+    const selected = inAppChatSelection.selectedInAppChat(ownerId);
+    if (selected && selected !== targetId) return;
+    get().assignComposerConversation(ownerId, context, targetId);
+  },
   assignComposerConversation: (ownerId, context, conversationId) => {
     const { composerDraft, parkedDrafts } = get();
     if (!conversationId || composerDraft?.ownerId !== ownerId ||
         composerDraft.context !== context || composerDraft.conversationId !== null) return;
-    // First send assigns an ID to this same editor. Keep any edits made during admission.
+    // Keep edits made while this editor was waiting for its stable ID.
     if (parkedDrafts.some(draft => draft.conversationId === conversationId)) return;
     set({ composerDraft: { ...composerDraft, conversationId, explicitNew: false } });
   },
