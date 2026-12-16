@@ -685,6 +685,13 @@ tests/test_chat_memory_manager.py
 tests/test_conversation_titles.py
 tests/scripts/test_eval_one_first_tool.py
 tests/scripts/test_eval_one_first_tool_context.py
+tests/test_pod_first_tool_replay.py
+tests/one_adk/test_uat_replay_cases.py
+tests/one_adk/test_uat_replay_isolation.py
+tests/one_adk/test_uat_replay_model.py
+tests/one_adk/test_uat_replay_request.py
+tests/scripts/test_score_one_uat_replay.py
+tests/test_one_drive_tools.py
 tests/scripts/test_eval_pkm_structure_agent.py
 tests/scripts/test_eval_pkm_latency.py
 tests/scripts/test_eval_kai_adk_synthetic.py
