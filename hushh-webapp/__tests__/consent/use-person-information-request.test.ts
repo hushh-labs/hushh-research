@@ -29,6 +29,13 @@ function deferred<T>() {
 }
 
 describe("shared explicit information request submission", () => {
+  it("preserves mirror and duplicate protection when both are enabled", async () => {
+    const { result } = renderHook(() => usePersonInformationRequest("person-b", {
+      mirrorToPeople: true, preventPendingDuplicate: true,
+    }));
+    await act(async () => { await result.current.submit(draft); });
+    expect(state.create.mock.calls[0][0]).toMatchObject({ mirrorToPeople: true, preventPendingDuplicate: true });
+  });
   it.each([false, true])("requests a People mirror only when the initiating surface opts in (%s)", async (mirror) => {
     const { result } = renderHook(() => usePersonInformationRequest("person-b", { mirrorToPeople: mirror }));
     await act(async () => { await result.current.submit(draft); });

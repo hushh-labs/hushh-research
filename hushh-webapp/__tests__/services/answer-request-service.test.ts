@@ -30,6 +30,14 @@ beforeEach(() => {
 // endpoint returning 200 and no Drive request existing at all, so the lane
 // boundary is pinned here at the transport the CTA actually calls.
 describe("Request scope submits to its own lane", () => {
+  it("preserves both mirror and duplicate protection in the same request", async () => {
+    await AnswerRequestService.create("id-token", "person-ref", { question: "Please share the signed agreement." }, {
+      clientRequestId: REQUEST, mirrorToPeople: true, preventPendingDuplicate: true,
+    });
+    expect(JSON.parse(mocks.apiFetch.mock.calls[0][1].body)).toMatchObject({
+      clientRequestId: REQUEST, mirrorToPeople: true, preventPendingDuplicate: true,
+    });
+  });
   it.each([false, true])("preserves explicit Main mirror preference (%s)", async (mirrorToPeople) => {
     await AnswerRequestService.create("id-token", "person-ref", { question: "What is your age?" }, { mirrorToPeople });
     const body = JSON.parse(mocks.apiFetch.mock.calls[0][1].body);

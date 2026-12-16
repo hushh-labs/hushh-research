@@ -5614,6 +5614,7 @@
       "voice_action_contract_ids": [
         "messages.copy_text",
         "messages.start_voice_call",
+        "messages.withdraw_location_request",
         "route.messages_connections"
       ],
       "api_dependencies": [],
@@ -11914,5 +11915,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "a51ba7c06a326bb8a89cbb784ac7590e3ccd8cbba47c457d9a29a818ac8a0870"
+  "content_sha256": "8f5a6cb55a7ccdae165764e5cb784e7935f3cbad2e3caa6325f394eb181754c2"
 }
