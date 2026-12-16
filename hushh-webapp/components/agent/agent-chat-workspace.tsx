@@ -10145,15 +10145,16 @@ export function AgentChatWorkspace({
     }
     clearReceiptAnswers();
     const consentBundleId = extra.consentContinuation?.bundleId.toLowerCase();
-    // A consent follow-up another device already continued is refused by the
-    // server (409). That is a settled answer, not an error: the reply from the
-    // other device replaces this bubble, with no error shown.
+    const consentThreadId = conversationIdRef.current;
     let consentFailure: { reason: string; error?: unknown } | null = null;
     const settleConsentFailure = async (): Promise<FollowUpTurnResult> => {
       const failure = consentFailure;
       if (!failure || !consentBundleId) return "failed";
-      const threadId = conversationIdRef.current;
+      const threadId = consentThreadId;
       const key = vaultKeyRef.current;
+      const stillCurrent = () => ownsStream() && !streamAbortController.signal.aborted &&
+        conversationIdRef.current === threadId && vaultKeyRef.current === key;
+      if (!stillCurrent()) return "failed";
       const errStatus =
         typeof (failure.error as { status?: unknown } | undefined)?.status === "number"
           ? (failure.error as { status: number }).status
@@ -10173,13 +10174,15 @@ export function AgentChatWorkspace({
             : current,
         );
       };
-      if (threadId && key && await continuedElsewhere({
+      const continued = threadId && key && extra.consentContinuation && await continuedElsewhere({
         conversationId: threadId,
         bundleId: consentBundleId,
+        expectedOutcome: extra.consentContinuation.outcome,
         vaultOwnerToken: token,
         vaultKey: key,
-      })) {
-        if (!chatSessionRef.current.isCurrent(chatEpoch)) return "failed";
+      });
+      if (!stillCurrent()) return "failed";
+      if (continued && threadId) {
         dropOptimisticContinuationBubbles();
         clearAgentChatHistoryCache(userId, { includeDevice: false });
         dispatchAgentChatHistoryInvalidated(userId);
@@ -10189,15 +10192,10 @@ export function AgentChatWorkspace({
         }
         return "continued_elsewhere";
       }
-      // If a continuation was already settled or collided on the same
-      // conversation (HTTP 409), coalesce cleanly without leaving a stray red
-      // error bubble or re-arming a retry loop.
-      if (isConflict409) {
-        dropOptimisticContinuationBubbles();
-        return "continued_elsewhere";
-      }
       updateMessage(assistantMessageId, (current) =>
-        settleAssistantMessageError(current, failure.reason, failure.error),
+        isConflict409
+          ? settleAssistantMessageError(current, "One couldn’t verify this reply. Check the original request in this chat.")
+          : settleAssistantMessageError(current, failure.reason, failure.error),
       );
       return "failed";
     };
@@ -12716,6 +12714,8 @@ export function AgentChatWorkspace({
   const latestTurnMessage = visibleMessages.findLast((message) => !message.ephemeral);
   const latestRetryableAssistantId =
     latestTurnMessage?.role === "assistant" && !latestTurnMessage.stopUnconfirmed &&
+    // A consent label cannot be replayed as a regular chat message.
+    !(latestTurnMessage.status === "error" && latestTurnMessage.consentBundleId) &&
     latestTurnMessage.status !== "streaming" && latestTurnMessage.text.trim()
       ? latestTurnMessage.id : null;
   const latestTranscriptMessageId = latestTurnMessage?.id;
