@@ -2975,6 +2975,13 @@ function LocationDetailFlow({
                     isSmsTriggered={Boolean(group.smsGrant)}
                     name={ownerName}
                     photoUrl={grant.ownerPhotoUrl}
+                    grantStatus={
+                      group.grants.some((row) => row.status === "active")
+                        ? "active"
+                        : grant.status === "expired"
+                          ? "expired"
+                          : "revoked"
+                    }
                     statusLine={
                       multiLane ? (
                         `${group.grants.length} ${group.grants.some((row) => row.shareKind === "pin") ? "shares" : "live shares"}`
