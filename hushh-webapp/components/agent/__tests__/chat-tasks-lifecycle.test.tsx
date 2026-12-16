@@ -260,6 +260,73 @@ describe("Chat task lifecycle", () => {
 });
 
 describe("Task reconciliation", () => {
+  it.each(["completed", "failed", "cancelled"] as const)(
+    "repairs a recovered %s receipt at its exact revision without replaying the task",
+    async (state) => {
+      const task: ChatTask = {
+        ...proposal(),
+        state,
+        attempt: 1,
+        revision: 5,
+        scope: "create_task",
+        verified: state === "completed",
+        result: state === "completed" ? "Call the office" : null,
+        effect_id: state === "completed" ? "personal-task" : null,
+      };
+      const repair = deferred();
+      send.mockResolvedValueOnce([task]).mockReturnValueOnce(repair.promise);
+      const refreshHistory = mount();
+      const button = await screen.findByRole("button", { name: "Restore chat receipts" });
+      refreshHistory.mockClear();
+      fireEvent.click(button);
+      expect(button).toBeDisabled();
+      expect(screen.queryByText("Receipts checked")).toBeNull();
+      await repair.reply(task);
+      expect(screen.getByText("Receipts checked")).toBeVisible();
+      expect(refreshHistory).toHaveBeenCalledOnce();
+      expect(commands()).toEqual([
+        { operation: "status" },
+        { operation: "reconcile", task_id: task.task_id, revision: 5 },
+      ]);
+    }
+  );
+
+  it("allows a lost receipt repair to be retried after checking status", async () => {
+    const task = { ...proposal(), state: "failed", attempt: 1, revision: 3 } as const;
+    const repair = deferred();
+    send
+      .mockResolvedValueOnce([task])
+      .mockReturnValueOnce(repair.promise)
+      .mockResolvedValue([task]);
+    mount();
+    fireEvent.click(await screen.findByText("Restore chat receipts"));
+    await repair.lose();
+    expect(screen.queryByText("Receipts checked")).toBeNull();
+    expect(screen.getByRole("button", { name: "Restore chat receipts" })).toBeDisabled();
+    await act(async () => click("Check again"));
+    click("Restore chat receipts");
+    expect(await screen.findByText("Receipts checked")).toBeVisible();
+    const reconcile = { operation: "reconcile", task_id: task.task_id, revision: 3 };
+    expect(commands()).toEqual([
+      { operation: "status" },
+      reconcile,
+      { operation: "status" },
+      reconcile,
+    ]);
+  });
+
+  it("reserves receipt repair for attempted terminal tasks and keeps unknown checks separate", async () => {
+    send.mockResolvedValue([
+      { ...proposal(), state: "cancelled", revision: 2 },
+      { ...proposal(), state: "expired", attempt: 1 },
+      { ...proposal(), state: "unknown", attempt: 1 },
+      { ...proposal(), attempt: 1 },
+    ]);
+    mount();
+    expect(await screen.findByText("Check result")).toBeVisible();
+    expect(screen.queryByText("Restore chat receipts")).toBeNull();
+  });
+
   it("drops the draft when the owner stops a task while editing it", async () => {
     const task = proposal();
     send
