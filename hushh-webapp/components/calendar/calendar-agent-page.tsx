@@ -3,8 +3,8 @@
 import { useVault } from '@/lib/vault/vault-context';
 import { snapshotVaultSessionEpoch } from '@/lib/vault/session-epoch';
 import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
-import { ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
-import { connectGoogleConnector, connectRefusalMessage } from '@/lib/one/google-native-connect';
+import { knownConnectorCustody, ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
+import { connectGoogleConnector, connectRefusalMessage, preloadHostedGoogleConnect } from '@/lib/one/google-native-connect';
 import { requestGoogleConnectorPhoneHandoff } from '@/lib/one/google-connector-intent';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -190,6 +190,7 @@ export function CalendarAgentPage({
       if (!isCurrent()) return null;
       const next = await GoogleCalendarService.status(idToken, operationOwnerId);
       if (!isCurrent()) return null;
+      if (next.private_agent_required || knownConnectorCustody(operationOwnerId) === true) preloadHostedGoogleConnect();
       setStatusSnapshot({ identity, value: next, error: null });
       return next;
     } catch (error) {
@@ -214,7 +215,6 @@ export function CalendarAgentPage({
       );
     });
   }, [refresh, identity]);
-
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -311,9 +311,9 @@ export function CalendarAgentPage({
     const operationOwnerId = userId;
     statusRequestRef.current += 1;
     const native = Capacitor.isNativePlatform();
-    // Open the consent window inside this click, before any await, so the
-    // browser keeps the gesture. A refused popup falls back to a new tab.
-    const attempt = native
+    const privateConnector = status?.private_agent_required === true || knownConnectorCustody(operationOwnerId) === true;
+    // Only Hub OAuth needs a placeholder window. Google's private flow opens its own.
+    const attempt = native || privateConnector
       ? null
       : createGoogleOAuthPopupAttempt("calendar", {
           ownerId: operationOwnerId,
@@ -359,7 +359,7 @@ export function CalendarAgentPage({
       return;
     };
     try {
-      const privateAgent = status?.private_agent_required === true || await ownerUsesPrivateConnectorCustody(operationOwnerId);
+      const privateAgent = privateConnector || await ownerUsesPrivateConnectorCustody(operationOwnerId);
       if (activeOwnerIdRef.current !== operationOwnerId) { popup?.close(); return; }
       if (privateAgent) {
         popup?.close();
