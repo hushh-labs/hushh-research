@@ -115,6 +115,7 @@ FEATURE_PATH_RULES: tuple[tuple[str, tuple[str, ...]], ...] = (
             "hushh-webapp/components/kai/",
             "hushh-webapp/lib/kai/",
             "hushh-webapp/app/kai",
+            "hushh-webapp/app/one/finance",
             "hushh-webapp/app/one/kai",
         ),
     ),

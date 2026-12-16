@@ -347,7 +347,7 @@ export default function MarketplacePage() {
       headline: investor.headline || "Open to advisor connections",
       summary:
         investor.strategy_summary ||
-        "Preloaded PKM-aligned explorer example for advisor-side Kai and data-view validation.",
+        "Preloaded PKM-aligned explorer example for advisor-side Finance and data-view validation.",
       metaLine: investor.location_hint || "Public discovery profile",
       canConnect: true,
       isTestProfile: true,

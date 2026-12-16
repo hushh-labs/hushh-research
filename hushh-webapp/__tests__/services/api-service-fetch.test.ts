@@ -1386,7 +1386,7 @@ describe("ApiService.apiFetch", () => {
       expect(details).toEqual([
         {
           code: "account_not_found",
-          path: "/api/kai/analyze/stream",
+          path: "/api/finance/analyze/stream",
           userId: "deleted-stream-owner",
         },
       ]);
@@ -1432,7 +1432,7 @@ describe("ApiService.apiFetch", () => {
         expect(lockDetails).toEqual([
           {
             reason: bridgeCode,
-            path: "/api/kai/analyze/stream",
+            path: "/api/finance/analyze/stream",
           },
         ]);
         expect(invalidationSpy).not.toHaveBeenCalled();
@@ -1565,7 +1565,7 @@ describe("ApiService.apiFetch", () => {
       status: 200,
       headers: { "content-type": "application/json" },
       data: { ok: true },
-      url: "https://api.hushh.ai/api/kai/plaid/vault/link-token",
+      url: "https://api.hushh.ai/api/finance/plaid/vault/link-token",
     });
     const previousBackendUrl = process.env.NEXT_PUBLIC_BACKEND_URL;
     const previousServerBackendUrl = process.env.BACKEND_URL;
@@ -1574,7 +1574,7 @@ describe("ApiService.apiFetch", () => {
 
     try {
       const response = await ApiService.apiFetch(
-        "/api/kai/plaid/vault/link-token",
+        "/api/finance/plaid/vault/link-token",
         {
           method: "POST",
           body: "{}",
@@ -1585,7 +1585,7 @@ describe("ApiService.apiFetch", () => {
       expect(response.status).toBe(200);
       expect(capacitorMocks.request).toHaveBeenCalledWith(
         expect.objectContaining({
-          url: "https://api.hushh.ai/api/kai/plaid/vault/link-token",
+          url: "https://api.hushh.ai/api/finance/plaid/vault/link-token",
         }),
       );
     } finally {
@@ -1624,7 +1624,7 @@ describe("ApiService.apiFetch", () => {
       RequestInit,
     ];
     expect(calledUrl).toBe(
-      "/api/kai/market/insights/baseline/user_123?days_back=7",
+      "/api/finance/market/insights/baseline/user_123?days_back=7",
     );
     expect((options.headers as Record<string, string>).Authorization).toBe(
       "Bearer firebase-id-token",
@@ -1643,8 +1643,8 @@ describe("ApiService.apiFetch", () => {
     await ApiService.getKaiMarketBaselineInsights({ userId: "user_123", daysBack: 7, market: "US" });
 
     const urls = mockFetch.mock.calls.map((call) => String(call[0]));
-    expect(urls[0]).toBe("/api/kai/market/insights/baseline/user_123?days_back=7&market=IN");
-    expect(urls[1]).toBe("/api/kai/market/insights/baseline/user_123?days_back=7");
+    expect(urls[0]).toBe("/api/finance/market/insights/baseline/user_123?days_back=7&market=IN");
+    expect(urls[1]).toBe("/api/finance/market/insights/baseline/user_123?days_back=7");
   });
 
   it("keeps US Market session status independent of the viewer timezone", async () => {

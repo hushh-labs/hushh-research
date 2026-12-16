@@ -72,7 +72,7 @@ export function RiskProfileView({
         <CardHeader className="text-center">
           <CardTitle className="text-2xl">Set Your Risk Profile</CardTitle>
           <CardDescription>
-            This helps Kai tailor recommendations to your investment style.
+            This helps Finance tailor recommendations to your investment style.
             You can change this anytime from your profile.
           </CardDescription>
         </CardHeader>

@@ -37,7 +37,7 @@ it("opens the exact institution's confirmed connection state", async () => {
   render(<FeedWithRecordDetail />);
   expect(await screen.findByRole("heading", { name: "QA bank" })).toBeVisible();
   expect(screen.getByText("Sign-in needed")).toBeVisible();
-  expect(screen.getByRole("link", { name: "View sources" })).toHaveAttribute("href", "/one/kai/portfolio/sources?from=%2Fone%2Ffeed");
+  expect(screen.getByRole("link", { name: "View sources" })).toHaveAttribute("href", "/one/finance/portfolio/sources?from=%2Fone%2Ffeed");
 });
 
 it("does not expose a late source response after the owner session changes", async () => {

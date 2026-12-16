@@ -120,7 +120,7 @@ function echoUrl(tab: string) {
 }
 
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/one/kai",
+  usePathname: () => "/one/finance",
   useRouter: () => ({ replace: url.replace, push: vi.fn() }),
   useSearchParams: () => {
     const tab = useSyncExternalStore(
@@ -161,7 +161,7 @@ vi.mock("@/components/kai/kai-flow", () => ({
 vi.mock("@/components/kai/views/kai-preview-router", () => ({
   KaiPreviewRouter: () => <div>Market panel</div>,
 }));
-vi.mock("@/app/one/kai/analysis/page", () => ({
+vi.mock("@/app/one/finance/analysis/page", () => ({
   KaiAnalysisPageContent: () => <div>Stocks panel</div>,
 }));
 vi.mock("@/components/kai/shared/kai-market-home-context", () => ({
@@ -252,7 +252,7 @@ describe("Finance tab switch — URL echo lags the pane", () => {
     // The strip answers the click at once, and the pane starts for Portfolio.
     expect(selectedTab()).toBe("Portfolio");
     expect(embla.scrollTo.mock.calls).toEqual([[1, undefined]]);
-    expect(replaced()).toEqual(["/one/kai?tab=portfolio"]);
+    expect(replaced()).toEqual(["/one/finance?tab=portfolio"]);
 
     // The pane settles BEFORE the URL has caught up.
     finishPaneMotion();
@@ -261,14 +261,14 @@ describe("Finance tab switch — URL echo lags the pane", () => {
     expect(selectedTab()).toBe("Portfolio");
     // Settling a tapped pane is not a second navigation, which would pre-empt
     // the first one and restart its round trip.
-    expect(replaced()).toEqual(["/one/kai?tab=portfolio"]);
+    expect(replaced()).toEqual(["/one/finance?tab=portfolio"]);
 
     // The echo arrives: URL and state agree, and nothing moves again.
     echoUrl("portfolio");
     expect(selectedTab()).toBe("Portfolio");
     expect(embla.target).toBe(-SLIDE_WIDTH);
     expect(embla.scrollTo.mock.calls).toEqual([[1, undefined]]);
-    expect(replaced()).toEqual(["/one/kai?tab=portfolio"]);
+    expect(replaced()).toEqual(["/one/finance?tab=portfolio"]);
   });
 
   it("supersedes a pending tab request when returning before its URL echo", () => {
@@ -277,7 +277,7 @@ describe("Finance tab switch — URL echo lags the pane", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Market" }));
     finishPaneMotion();
     expect(selectedTab()).toBe("Market");
-    expect(replaced()).toEqual(["/one/kai?tab=portfolio", "/one/kai?tab=market"]);
+    expect(replaced()).toEqual(["/one/finance?tab=portfolio", "/one/finance?tab=market"]);
   });
 
   it("still commits a finger swipe to the URL exactly once", () => {
@@ -294,7 +294,7 @@ describe("Finance tab switch — URL echo lags the pane", () => {
     expect(selectedTab()).toBe("Portfolio");
     finishPaneMotion();
 
-    expect(replaced()).toEqual(["/one/kai?tab=portfolio"]);
+    expect(replaced()).toEqual(["/one/finance?tab=portfolio"]);
   });
 
   it("follows an external URL change such as browser Back", () => {

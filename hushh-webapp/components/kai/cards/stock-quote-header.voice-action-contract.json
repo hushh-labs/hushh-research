@@ -7,7 +7,7 @@
     "speaker_persona": "kai",
     "reachability": {
       "active_personas": ["investor"],
-      "routes": ["/one/kai?tab=analysis"],
+      "routes": ["/one/finance?tab=analysis"],
       "screens": ["kai_analysis"],
       "hidden_navigable": false,
       "navigation_prerequisites": []

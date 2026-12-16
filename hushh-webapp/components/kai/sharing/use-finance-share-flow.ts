@@ -2,6 +2,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useBackLayer } from "@/lib/navigation/back-layers";
+import { KAI_MARKET_PATH } from "@/lib/navigation/routes";
 import {
   financeSections,
   FINANCE_SHARE_MAX_DURATION_SECONDS,
@@ -153,7 +154,7 @@ export function useFinanceShareFlow({
       else onOpenChange(false);
       return true;
     },
-    pathname === "/one/kai"
+    pathname === KAI_MARKET_PATH
       ? { tab: params.get("tab") || "portfolio" }
       : undefined,
   );

@@ -42,7 +42,7 @@ export async function startKaiAnalysis(params: {
   userContext?: string;
   vaultOwnerToken: string;
 }): Promise<{ analysisId: string }> {
-  const response = await ApiService.apiFetch("/api/kai/analyze/start", {
+  const response = await ApiService.apiFetch("/api/finance/analyze/start", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${params.vaultOwnerToken}`,
@@ -90,7 +90,7 @@ export async function pollKaiAnalysisStatus(
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
       const response = await ApiService.apiFetch(
-        `/api/kai/analysis/${analysisId}/status`,
+        `/api/finance/analysis/${analysisId}/status`,
         {
           headers: {
             Authorization: `Bearer ${vaultOwnerToken}`,

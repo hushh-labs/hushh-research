@@ -10,6 +10,7 @@ import { useKaiPlacement } from "@/lib/kai/kai-placement";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { Button } from "@/lib/morphy-ux/button";
 import { resolveAppRouteLayoutMode } from "@/lib/navigation/app-route-layout";
+import { KAI_MARKET_PATH } from "@/lib/navigation/routes";
 
 /**
  * Kai renders only for a Shared owner. Everyone else sees, plainly, that Kai is
@@ -33,16 +34,16 @@ export function KaiPrivateAgentGate({ children }: { children: ReactNode }) {
     >
       {placement === "private" ? (
         <>
-          <PageTitle>Kai is coming to your agent</PageTitle>
+          <PageTitle>Finance is coming to your agent</PageTitle>
           <BodyText>
-            Your agent runs privately, so Kai will run inside it too. Your finance questions
+            Your agent runs privately, so Finance will run inside it too. Your finance questions
             and holdings will stay with your agent and never pass through Hussh.
           </BodyText>
-          <SupportingText>Kai will be available on your agent soon.</SupportingText>
+          <SupportingText>Finance will be available on your agent soon.</SupportingText>
         </>
       ) : (
         <>
-          <PageTitle>Kai could not check where your agent runs</PageTitle>
+          <PageTitle>Finance could not check where your agent runs</PageTitle>
           <BodyText>Try again in a moment.</BodyText>
           <div>
             <Button onClick={() => setAttempt((value) => value + 1)}>Try again</Button>
@@ -51,7 +52,7 @@ export function KaiPrivateAgentGate({ children }: { children: ReactNode }) {
       )}
     </section>
   );
-  return resolveAppRouteLayoutMode(pathname ?? "/one/kai") === "flow"
+  return resolveAppRouteLayoutMode(pathname ?? KAI_MARKET_PATH) === "flow"
     ? <FullscreenFlowShell width="agent">{fallback}</FullscreenFlowShell>
     : fallback;
 }

@@ -86,6 +86,7 @@ function isPlaidOAuthReturn(path: string): boolean {
   const pathname = path.split(/[?#]/)[0] ?? "";
   return (
     pathname === ROUTES.KAI_PLAID_OAUTH_RETURN ||
+    pathname === ROUTES.LEGACY_ONE_KAI_PLAID_OAUTH_RETURN ||
     pathname === ROUTES.LEGACY_KAI_PLAID_OAUTH_RETURN
   );
 }

@@ -17,7 +17,7 @@ const state = vi.hoisted(() => ({
     loadInsights: vi.fn().mockResolvedValue(undefined),
   },
 }));
-vi.mock("next/navigation", () => ({ useSearchParams: () => state.params, usePathname: () => "/one/kai" }));
+vi.mock("next/navigation", () => ({ useSearchParams: () => state.params, usePathname: () => "/one/finance" }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: null }) }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: {} }));
 vi.mock("@/components/kai/shared/kai-market-home-context", () => ({
@@ -85,12 +85,12 @@ describe("Stocks history intent", () => {
     const props = { browseStocks: false, historyRequested: true, onHistoryClose: close, history: <p>Saved entries</p> };
     const { rerender } = render(<KaiStocksView {...props} />);
     expect(screen.getByRole("dialog")).toHaveTextContent("Saved entries");
-    expect(unwindBackLayer("/one/kai", state.params)).toBe(true);
+    expect(unwindBackLayer("/one/finance", state.params)).toBe(true);
     expect(close).toHaveBeenCalledOnce();
     state.params = new URLSearchParams("tab=market");
     rerender(<KaiStocksView {...props} />);
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(unwindBackLayer("/one/kai", state.params)).toBe(false);
+    expect(unwindBackLayer("/one/finance", state.params)).toBe(false);
     state.params = new URLSearchParams("tab=analysis");
   });
   it("keeps the saved entries behind History even while public stocks are unavailable", () => {

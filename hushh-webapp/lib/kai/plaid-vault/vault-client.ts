@@ -1,5 +1,5 @@
 /**
- * Typed client for the stateless Plaid passthrough at `/api/kai/plaid/vault`.
+ * Typed client for the stateless Plaid passthrough at `/api/finance/plaid/vault`.
  *
  * The server keeps nothing: the access token comes out of the person's vault
  * for each call and goes back into it. Rules this file keeps:
@@ -20,7 +20,7 @@ import type {
   PlaidVaultSnapshot,
 } from "@/lib/kai/plaid-vault/types";
 
-export const PLAID_VAULT_BASE_PATH = "/api/kai/plaid/vault";
+export const PLAID_VAULT_BASE_PATH = "/api/finance/plaid/vault";
 export const POD_PLAID_VAULT_SUBPATH = "plaid/vault";
 
 function isSovereignPodPlaidVaultEnabled(): boolean {

@@ -16,7 +16,7 @@
     {
       "action_id": "route.kai_analysis",
       "label": "Open Analysis Surface",
-      "meaning": "Navigates directly to the Kai analysis workspace and history route.",
+      "meaning": "Navigates directly to the Finance analysis workspace and history route.",
       "aliases": [
         "open analysis",
         "go to analysis",
@@ -30,7 +30,7 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -44,12 +44,12 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai?tab=analysis"
+        "target": "/one/finance?tab=analysis"
       },
       "control_ids": [],
       "state_exposure": [],
       "docs_references": [
-        "app/kai/analysis/page.tsx"
+        "app/one/finance/analysis/page.tsx"
       ],
       "speaker_persona": "kai"
     },
@@ -67,8 +67,8 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai?tab=analysis",
-          "/one/kai?tab=analysis&view=history"
+          "/one/finance?tab=analysis",
+          "/one/finance?tab=analysis&view=history"
         ],
         "screens": [
           "kai_analysis"
@@ -107,7 +107,7 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -163,7 +163,7 @@
             "label": "Open stock analysis preview",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/kai?tab=analysis",
+              "route": "/one/finance?tab=analysis",
               "screen": "kai_analysis"
             }
           }
@@ -214,8 +214,8 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai?tab=analysis",
-          "/one/kai?tab=analysis&focus=active"
+          "/one/finance?tab=analysis",
+          "/one/finance?tab=analysis&focus=active"
         ],
         "screens": [
           "kai_analysis"
@@ -259,7 +259,7 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"

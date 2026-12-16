@@ -37,7 +37,7 @@ describe("KaiPrivateAgentGate", () => {
       </KaiPrivateAgentGate>,
     );
 
-    expect(screen.getByText("Kai is coming to your agent")).toBeInTheDocument();
+    expect(screen.getByText("Finance is coming to your agent")).toBeInTheDocument();
     expect(screen.queryByTestId("kai-switch-to-shared")).toBeNull();
     expect(screen.queryByText(/Hussh Shared/i)).toBeNull();
     expect(screen.queryByTestId("kai-finance-workspace")).toBeNull();

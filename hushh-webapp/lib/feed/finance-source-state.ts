@@ -16,4 +16,4 @@ export function confirmedVaultReconnects(financial: Record<string, unknown> | nu
   return Object.entries(vaultConnections(financial)).filter(([, item]) => item.status === "needs_relink")
     .map(([itemId, item]) => ({ itemId, institute: item.institution_name, timestamp: null }));
 }
-export const existingImportReviewHref = () => "/one/kai/import?stage=reviewing&from=%2Fone%2Ffeed";
+export const existingImportReviewHref = () => "/one/finance/import?stage=reviewing&from=%2Fone%2Ffeed";

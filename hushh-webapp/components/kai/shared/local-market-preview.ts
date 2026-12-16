@@ -175,7 +175,7 @@ export function getLocalMarketPreviewPayload(): KaiHomeInsightsV2 {
     pick_sources: [
       {
         id: "default",
-        label: "Kai default list",
+        label: "Finance default list",
         kind: "default",
         state: "ready",
         is_default: true,
@@ -435,7 +435,7 @@ export function getLocalMarketPreviewPayload(): KaiHomeInsightsV2 {
         recommendation: "BUY",
         recommendation_detail:
           "AI infrastructure demand continues to lead the market.",
-        recommendation_source: "Kai preview",
+        recommendation_source: "Finance preview",
         story:
           "Strong semiconductor leadership keeps NVIDIA at the center of the current market read.",
         confidence: 0.84,
@@ -454,7 +454,7 @@ export function getLocalMarketPreviewPayload(): KaiHomeInsightsV2 {
         recommendation: "HOLD",
         recommendation_detail:
           "Quality remains strong while near-term valuation needs discipline.",
-        recommendation_source: "Kai preview",
+        recommendation_source: "Finance preview",
         story:
           "Apple remains a core quality name with a steadier setup than the high-beta leaders.",
         confidence: 0.76,
@@ -521,7 +521,7 @@ export function getLocalMarketPreviewPayload(): KaiHomeInsightsV2 {
         title: "Defensives lead as indices slip - what it means for your portfolio",
         url: buildKaiMarketRoute("analysis"),
         published_at: now,
-        source_name: "Kai Wrap",
+        source_name: "Finance Wrap",
         provider: "local-preview",
         sentiment_hint: "negative",
         degraded: false,

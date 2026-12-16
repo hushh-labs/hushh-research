@@ -2838,7 +2838,7 @@ export default function RiaPicksPage() {
                         Investor debate context
                       </h2>
                       <p className="text-sm leading-6 text-muted-foreground">
-                        Shared only via active Picks permission — Kai cites it
+                        Shared only via active Picks permission - Finance cites it
                         as advisor context when an investor debates this list.
                       </p>
                     </div>

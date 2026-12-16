@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { normalizeStaticExportPathname } from "@/lib/navigation/routes";
+import { KAI_MARKET_PATH, normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { usePathname, useSearchParams } from "next/navigation";
 import { SectionLabel } from "@/components/app-ui/typography";
 import { useVoiceSurfaceActive } from "@/lib/kai/actions/voice-surface-activity";
@@ -41,7 +41,7 @@ export function FinancePortfolioSharing({
   const pathname = normalizeStaticExportPathname(usePathname() ?? "/");
   const params = useSearchParams();
   const activeSurface = useVoiceSurfaceActive();
-  const active = activeSurface && (pathname !== "/one/kai" || params.get("tab") === "portfolio");
+  const active = activeSurface && (pathname !== KAI_MARKET_PATH || params.get("tab") === "portfolio");
   useEffect(() => {
     if (!active && open) setOpen(false);
   }, [active, open, setOpen]);

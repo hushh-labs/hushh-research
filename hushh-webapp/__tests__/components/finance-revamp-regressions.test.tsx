@@ -948,7 +948,7 @@ describe("Finance revamp regressions", () => {
     expect(screen.getByTestId("analysis-public-only-upsell")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Connect portfolio/i })).toHaveAttribute(
       "href",
-      "/one/kai/import",
+      "/one/finance/import",
     );
 
     rerender(

@@ -1,13 +1,13 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Children, useEffect, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { KaiAnalysisPageContent } from "@/app/one/kai/analysis/page";
+import { KaiAnalysisPageContent } from "@/app/one/finance/analysis/page";
 import { navigateTopShellBack } from "@/lib/navigation/top-shell-back";
 
 // Keep the real Finance page, query subscription and shared Back resolver.
 // Child views and provider/owner ports use synthetic observations only.
 const state = vi.hoisted(() => {
-  let href = "/one/kai?tab=analysis";
+  let href = "/one/finance?tab=analysis";
   const listeners = new Set<() => void>();
   const navigate = (next: string) => { href = next; listeners.forEach(fn => fn()); };
   return {
@@ -118,7 +118,7 @@ beforeEach(() => {
   state.loadPreview.mockReset().mockResolvedValue({ symbol: "TEST" });
   state.controllerMounts = 0;
   state.actions.clear();
-  state.navigate("/one/kai?tab=analysis");
+  state.navigate("/one/finance?tab=analysis");
 });
 
 describe("Finance shared Back with the mounted analysis page", () => {
@@ -138,7 +138,7 @@ describe("Finance shared Back with the mounted analysis page", () => {
 
   it("keeps the active analysis controller mounted while opening and closing the detailed record", async () => {
     state.tasks = [{ runId: "run-1", ticker: "TEST", userId: "synthetic-owner", status: "running", startedAt: "2026-10-20T14:00:00Z" }];
-    state.navigate("/one/kai?tab=analysis&focus=active&run_id=run-1");
+    state.navigate("/one/finance?tab=analysis&focus=active&run_id=run-1");
     render(<KaiAnalysisPageContent />);
     await screen.findByRole("button", { name: "Finish synthetic analysis" });
     const mounts = state.controllerMounts;
@@ -150,7 +150,7 @@ describe("Finance shared Back with the mounted analysis page", () => {
   });
   it("still commits a confirmed preview launch while its screen remains selected", async () => {
     state.context.mockResolvedValue({ user_risk_profile: "balanced" });
-    state.navigate("/one/kai?tab=analysis&ticker=TEST");
+    state.navigate("/one/finance?tab=analysis&ticker=TEST");
     render(<KaiAnalysisPageContent />);
     const start = await screen.findByRole("button", { name: "Start analysis debate" });
     await waitFor(() => expect(start).toBeEnabled());
@@ -160,12 +160,12 @@ describe("Finance shared Back with the mounted analysis page", () => {
   });
 
   it("closes the mobile stock preview and returns to the stock browser", async () => {
-    state.navigate("/one/kai?tab=analysis&ticker=TEST");
+    state.navigate("/one/finance?tab=analysis&ticker=TEST");
     render(<KaiAnalysisPageContent />);
 
     fireEvent.click(await screen.findByRole("button", { name: "Close", exact: true }));
 
-    expect(state.getHref()).toBe("/one/kai?tab=analysis");
+    expect(state.getHref()).toBe("/one/finance?tab=analysis");
     expect(screen.getByText("Stock browser")).toBeVisible();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(state.context).not.toHaveBeenCalled();
@@ -177,10 +177,10 @@ describe("Finance shared Back with the mounted analysis page", () => {
     state.loadPreview
       .mockReturnValueOnce(new Promise(resolve => { finishOld = resolve; }))
       .mockReturnValueOnce(new Promise(resolve => { finishCurrent = resolve; }));
-    state.navigate("/one/kai?tab=analysis&ticker=TEST");
+    state.navigate("/one/finance?tab=analysis&ticker=TEST");
     render(<KaiAnalysisPageContent />);
     const start = await screen.findByRole("button", { name: "Start analysis debate" });
-    act(() => state.navigate("/one/kai?tab=analysis&ticker=NEXT"));
+    act(() => state.navigate("/one/finance?tab=analysis&ticker=NEXT"));
     expect(state.loadPreview.mock.calls[0][0].signal.aborted).toBe(true);
     await act(async () => { finishOld({ symbol: "TEST" }); });
     expect(start).toBeDisabled();
@@ -193,14 +193,14 @@ describe("Finance shared Back with the mounted analysis page", () => {
   it.each(["back", "tab"])("ignores a pending preview launch after leaving by %s", async (leave) => {
     let finish!: (value: { user_risk_profile: string }) => void;
     state.context.mockReturnValue(new Promise(resolve => { finish = resolve; }));
-    state.navigate("/one/kai?tab=analysis&ticker=TEST");
+    state.navigate("/one/finance?tab=analysis&ticker=TEST");
     render(<KaiAnalysisPageContent />);
     const start = await screen.findByRole("button", { name: "Start analysis debate" });
     await waitFor(() => expect(start).toBeEnabled());
     fireEvent.click(start);
     expect(screen.getByRole("button", { name: "Preparing debate..." })).toBeDisabled();
     if (leave === "back") back();
-    else act(() => state.navigate("/one/kai?tab=portfolio"));
+    else act(() => state.navigate("/one/finance?tab=portfolio"));
     const destination = state.getHref();
     await act(async () => { finish({ user_risk_profile: "balanced" }); });
     expect(state.getHref()).toBe(destination);
@@ -210,11 +210,11 @@ describe("Finance shared Back with the mounted analysis page", () => {
 
   it("returns from a running analysis to Stocks without cancelling, and explicitly resumes it", async () => {
     state.tasks = [{ runId: "run-1", ticker: "TEST", userId: "synthetic-owner", status: "running", startedAt: "2026-10-20T14:00:00Z" }];
-    state.navigate("/one/kai?tab=analysis&focus=active&run_id=run-1");
+    state.navigate("/one/finance?tab=analysis&focus=active&run_id=run-1");
     render(<KaiAnalysisPageContent />);
     await screen.findByTestId("kai-analysis-active-run");
     back();
-    expect(state.getHref()).toBe("/one/kai?tab=analysis");
+    expect(state.getHref()).toBe("/one/finance?tab=analysis");
     expect(screen.queryByTestId("kai-analysis-active-run")).toBeNull();
     expect(screen.getByText("Stock browser")).toBeVisible();
     expect(state.cancel).not.toHaveBeenCalled();
@@ -230,7 +230,7 @@ describe("Finance shared Back with the mounted analysis page", () => {
 
   it("releases a newly completed result when Back returns to Stocks", async () => {
     state.tasks = [{ runId: "run-1", ticker: "TEST", userId: "synthetic-owner", status: "running", startedAt: "2026-10-20T14:00:00Z" }];
-    state.navigate("/one/kai?tab=analysis&focus=active&run_id=run-1");
+    state.navigate("/one/finance?tab=analysis&focus=active&run_id=run-1");
     render(<KaiAnalysisPageContent />);
     fireEvent.click(await screen.findByRole("button", { name: "Finish synthetic analysis" }));
     act(() => {
@@ -245,7 +245,7 @@ describe("Finance shared Back with the mounted analysis page", () => {
   });
 
   it("returns from a saved analysis to the browser on the same mounted page", async () => {
-    state.navigate("/one/kai?tab=analysis&analysis_id=run%3Arun-1");
+    state.navigate("/one/finance?tab=analysis&analysis_id=run%3Arun-1");
     render(<KaiAnalysisPageContent />);
     await screen.findByText("Saved summary");
     expect(screen.getByText("$186.50")).toBeVisible();
@@ -257,7 +257,7 @@ describe("Finance shared Back with the mounted analysis page", () => {
 
   it("keeps requested History open and lets the voice action explicitly reopen a running analysis", async () => {
     state.tasks = [{ runId: "run-1", ticker: "TEST", userId: "synthetic-owner", status: "running", startedAt: "2026-10-20T14:00:00Z" }];
-    state.navigate("/one/kai?tab=analysis&focus=active&run_id=run-1");
+    state.navigate("/one/finance?tab=analysis&focus=active&run_id=run-1");
     render(<KaiAnalysisPageContent />);
     await screen.findByTestId("kai-analysis-active-run");
     act(() => { state.actions.get("analysis.back_to_history")!(); });

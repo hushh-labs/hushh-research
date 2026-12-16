@@ -137,8 +137,8 @@ describe("market mover company details", () => {
     await readKaiCompanyFacts({ userId: user, symbols: ["M&M"], market: "IN" }, "fixture", request);
     await readKaiCompanyFacts({ userId: user, symbols: ["AAPL"] }, "fixture", request);
     expect(request.mock.calls.map(([url]) => url)).toEqual([
-      "/api/kai/market/company-facts/fixture-account?symbols=M%26M&market=IN",
-      "/api/kai/market/company-facts/fixture-account?symbols=AAPL",
+      "/api/finance/market/company-facts/fixture-account?symbols=M%26M&market=IN",
+      "/api/finance/market/company-facts/fixture-account?symbols=AAPL",
     ]);
   });
 });

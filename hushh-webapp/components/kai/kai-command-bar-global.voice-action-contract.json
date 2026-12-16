@@ -27,8 +27,8 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai?tab=market",
-          "/one/kai?tab=analysis",
+          "/one/finance?tab=market",
+          "/one/finance?tab=analysis",
           "/one/profile"
         ],
         "screens": [

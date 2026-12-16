@@ -29,7 +29,7 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai?tab=market"
+          "/one/finance?tab=market"
         ],
         "screens": [
           "kai_market"
@@ -43,7 +43,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai?tab=market"
+        "target": "/one/finance?tab=market"
       },
       "control_ids": [
         "top_agent_section_finance"
@@ -69,7 +69,7 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai?tab=market"
+          "/one/finance?tab=market"
         ],
         "screens": [
           "kai_market"
@@ -113,7 +113,7 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai?tab=market"
+          "/one/finance?tab=market"
         ],
         "screens": [
           "kai_market"
@@ -148,7 +148,7 @@
       "meaning": "Expands sector rotation to every available sector for the selected return period.",
       "aliases": ["all sectors", "expand sector rotation"],
       "search_keywords": ["all sectors", "sector rotation"],
-      "reachability": { "routes": ["/one/kai?tab=market"], "screens": ["kai_market"], "hidden_navigable": false, "navigation_prerequisites": [] },
+      "reachability": { "routes": ["/one/finance?tab=market"], "screens": ["kai_market"], "hidden_navigable": false, "navigation_prerequisites": [] },
       "guard_ids": ["auth_signed_in"],
       "risk_level": "low",
       "execution_policy": "allow_direct",
@@ -164,7 +164,7 @@
       "meaning": "Shows the three highest and three lowest available sector returns for the selected period, or every sector when six or fewer are available.",
       "aliases": ["sector highlights", "shorten sector rotation"],
       "search_keywords": ["sector highlights", "sector rotation"],
-      "reachability": { "routes": ["/one/kai?tab=market"], "screens": ["kai_market"], "hidden_navigable": false, "navigation_prerequisites": [] },
+      "reachability": { "routes": ["/one/finance?tab=market"], "screens": ["kai_market"], "hidden_navigable": false, "navigation_prerequisites": [] },
       "guard_ids": ["auth_signed_in"],
       "risk_level": "low",
       "execution_policy": "allow_direct",

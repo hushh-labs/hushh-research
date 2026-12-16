@@ -29,7 +29,9 @@ export default function KaiLayout({
   const { vaultKey, vaultOwnerToken } = useVault();
   const onOnboardingRoute = pathname.startsWith("/kai/onboarding");
   const onImportRoute = pathname.startsWith("/kai/import");
-  const onOauthReturnRoute = pathname === ROUTES.KAI_PLAID_OAUTH_RETURN;
+  const onOauthReturnRoute =
+    pathname === ROUTES.KAI_PLAID_OAUTH_RETURN ||
+    pathname === ROUTES.LEGACY_ONE_KAI_PLAID_OAUTH_RETURN;
   const localKaiPreview = isLocalKaiPreviewRequest({
     pathname,
     searchParams,

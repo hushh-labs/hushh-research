@@ -47,9 +47,9 @@ flowchart LR
   History --> SavedAnalysis
 ```
 
-The existing `/one/kai?tab=portfolio` and `?tab=analysis` query panels retain
-one Finance header, registered tab rail, mounted pager and shared Back owner.
-Portfolio details remain finite `/one/kai/portfolio/{holdings,allocation,performance,sources}`
+The canonical `/one/finance?tab=market`, `/one/finance?tab=portfolio`, and `/one/finance?tab=analysis` query panels retain
+one Finance header, registered tab rail, mounted pager and shared Back owner, alongside `/one/finance/import` and legacy `/one/kai` compatibility redirects.
+Portfolio details remain finite `/one/finance/portfolio/{holdings,allocation,performance,sources}`
 routes. The shared shell owns the outer gutter and the canonical 880px header/tab
 column, including the portfolio import flow. Finance uses the compact title beside
 Back, with an assistive-only page heading. Portfolio and Stocks fill that column

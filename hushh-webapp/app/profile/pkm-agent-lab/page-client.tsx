@@ -1285,12 +1285,12 @@ export default function PkmAgentLabPageClient() {
           <SettingsGroup
             embedded
             title="Capture preview"
-            description="Kai's latest AI capture preview before it's encrypted and saved."
+            description="Finance's latest AI capture preview before it's encrypted and saved."
           >
             {previewCards.length === 0 ? (
               <SettingsRow
                 title="No pending preview"
-                description="Describe one new preference or memory below. Kai will draft the PKM capture before anything is encrypted or saved."
+                description="Describe one new preference or memory below. One will draft the PKM capture before anything is encrypted or saved."
                 icon={PreviewRowIcon}
                 iconTone="capability"
               />
@@ -1327,7 +1327,7 @@ export default function PkmAgentLabPageClient() {
                       value={message}
                       onChange={(event) => setMessage(event.target.value)}
                       rows={5}
-                      placeholder="Tell Kai one new memory, preference, or intent."
+                      placeholder="Tell One one new memory, preference, or intent."
                     />
                     <div className="flex flex-wrap gap-2">
                       <Button
@@ -1364,7 +1364,7 @@ export default function PkmAgentLabPageClient() {
                     <SettingsGroup embedded title="Save protocol" description="PKM writes now use a version-aware save path that upgrades stale manifests first, retries bounded conflicts, and keeps encrypted history plus read-model projections in sync.">
                       <SettingsRow
                         title="Decision history retention"
-                        description="Kai keeps the newest 3 saved debate versions per ticker and emits a full replacement decision projection on every history mutation."
+                        description="Finance keeps the newest 3 saved debate versions per ticker and emits a full replacement decision projection on every history mutation."
                       />
                     </SettingsGroup>
                     {response ? (

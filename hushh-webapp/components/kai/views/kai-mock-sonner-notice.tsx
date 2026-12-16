@@ -9,7 +9,7 @@ export function KaiMockSonnerNotice() {
   const router = useRouter();
 
   useEffect(() => {
-    toast.info("Kai home is an exploratory mock surface.", {
+    toast.info("Finance home is an exploratory mock surface.", {
       id: "kai-mock-home-notice",
       
       action: {

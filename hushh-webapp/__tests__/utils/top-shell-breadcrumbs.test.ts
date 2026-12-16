@@ -9,7 +9,7 @@ import {
 
 describe("top shell breadcrumbs", () => {
   it.each(["market", "portfolio", "analysis"])("shows the compact Finance title on the %s tab", (tab) => {
-    const config = resolveTopShellBreadcrumb("/one/kai", new URLSearchParams({ tab }));
+    const config = resolveTopShellBreadcrumb("/one/finance", new URLSearchParams({ tab }));
     expect(config?.suppressFallbackTitle).toBe(true);
     expect(visibleTopShellBreadcrumbItems(config?.items ?? [])).toEqual([{ label: "Finance" }]);
   });
@@ -50,18 +50,18 @@ describe("top shell breadcrumbs", () => {
   it("returns a query-selected saved analysis to its Stocks workspace", () => {
     expect(
       resolveTopShellBreadcrumb(
-        "/one/kai",
+        "/one/finance",
         new URLSearchParams(
           "tab=analysis&analysis_id=run%3Adebate_123&ticker=NVDA",
         ),
       ),
     ).toEqual({
-      backHref: "/one/kai?tab=analysis",
+      backHref: "/one/finance?tab=analysis",
       width: "content",
       align: "center",
       items: [
-        { label: "Finance", href: "/one/kai?tab=market" },
-        { label: "Stocks", href: "/one/kai?tab=analysis" },
+        { label: "Finance", href: "/one/finance?tab=market" },
+        { label: "Stocks", href: "/one/finance?tab=analysis" },
         { label: "NVDA analysis" },
       ],
     });
@@ -182,10 +182,10 @@ describe("top shell breadcrumbs", () => {
 
   it("preserves a safe internal from param for consent back navigation", () => {
     const params = new URLSearchParams();
-    params.set("from", "/one/kai/analysis?tab=history");
+    params.set("from", "/one/finance/analysis?tab=history");
 
     expect(resolveTopShellBreadcrumb("/one/consent", params)).toEqual({
-      backHref: "/one/kai/analysis?tab=history",
+      backHref: "/one/finance/analysis?tab=history",
       width: "profile",
       align: "center",
       items: [{ label: "Dashboard", href: "/one" }, { label: "Consent Center" }],
@@ -244,7 +244,7 @@ describe("top shell breadcrumbs", () => {
     // onboarding the other capabilities instead of being dropped at One home.
     const fromSetup = new URLSearchParams();
     fromSetup.set("from", "/one/setup");
-    expect(resolveTopShellBreadcrumb("/one/kai", fromSetup)).toEqual({
+    expect(resolveTopShellBreadcrumb("/one/finance", fromSetup)).toEqual({
       backHref: "/one/setup",
       width: "content",
       align: "center",
@@ -253,7 +253,7 @@ describe("top shell breadcrumbs", () => {
     });
 
     // No origin → Kai home still falls back to One home (unchanged behavior).
-    expect(resolveTopShellBreadcrumb("/one/kai")).toEqual({
+    expect(resolveTopShellBreadcrumb("/one/finance")).toEqual({
       backHref: "/one",
       width: "content",
       align: "center",
@@ -264,7 +264,7 @@ describe("top shell breadcrumbs", () => {
     // Unsafe origins are rejected → One home fallback.
     const unsafe = new URLSearchParams();
     unsafe.set("from", "//evil.example/path");
-    expect(resolveTopShellBreadcrumb("/one/kai", unsafe)?.backHref).toBe(
+    expect(resolveTopShellBreadcrumb("/one/finance", unsafe)?.backHref).toBe(
       "/one",
     );
   });
@@ -274,7 +274,7 @@ describe("top shell breadcrumbs", () => {
     fromSetup.set("from", "/one/setup");
 
     // First onboarding (not dismissed): retrace into the hub is preserved.
-    expect(resolveTopShellBreadcrumb("/one/kai", fromSetup)?.backHref).toBe(
+    expect(resolveTopShellBreadcrumb("/one/finance", fromSetup)?.backHref).toBe(
       "/one/setup",
     );
 
@@ -282,7 +282,7 @@ describe("top shell breadcrumbs", () => {
     // ?from=/one/setup marker — this is the "back from every sub-agent → setup"
     // regression.
     expect(
-      resolveTopShellBreadcrumb("/one/kai", fromSetup, { setupDismissed: true })
+      resolveTopShellBreadcrumb("/one/finance", fromSetup, { setupDismissed: true })
         ?.backHref,
     ).toBe("/one");
 
@@ -298,7 +298,7 @@ describe("top shell breadcrumbs", () => {
     const fromGmail = new URLSearchParams();
     fromGmail.set("from", "/one/gmail");
     expect(
-      resolveTopShellBreadcrumb("/one/kai", fromGmail, { setupDismissed: true })
+      resolveTopShellBreadcrumb("/one/finance", fromGmail, { setupDismissed: true })
         ?.backHref,
     ).toBe("/one/gmail");
   });
@@ -307,7 +307,7 @@ describe("top shell breadcrumbs", () => {
     for (const tab of ["market", "portfolio", "analysis"]) {
       const params = new URLSearchParams();
       params.set("tab", tab);
-      expect(resolveTopShellBreadcrumb("/one/kai", params)?.backHref).toBe(
+      expect(resolveTopShellBreadcrumb("/one/finance", params)?.backHref).toBe(
         "/one",
       );
     }
@@ -453,7 +453,7 @@ describe("top shell breadcrumbs", () => {
     const params = new URLSearchParams();
     params.set("from", "/one/setup/kai?from=/one/setup");
 
-    expect(resolveTopShellBreadcrumb("/one/kai/import", params)).toEqual({
+    expect(resolveTopShellBreadcrumb("/one/finance/import", params)).toEqual({
       backHref: "/one/setup/kai?from=/one/setup",
       width: "content",
       align: "center",
@@ -465,7 +465,7 @@ describe("top shell breadcrumbs", () => {
       ],
     });
 
-    expect(resolveTopShellBreadcrumb("/one/kai/import")).toEqual({
+    expect(resolveTopShellBreadcrumb("/one/finance/import")).toEqual({
       backHref: "/one/setup",
       width: "content",
       align: "center",
@@ -481,7 +481,7 @@ describe("top shell breadcrumbs", () => {
     unsafeParams.set("from", "https://evil.example/path");
 
     expect(
-      resolveTopShellBreadcrumb("/one/kai/import", unsafeParams)?.backHref,
+      resolveTopShellBreadcrumb("/one/finance/import", unsafeParams)?.backHref,
     ).toBe("/one/setup");
   });
 
@@ -976,7 +976,7 @@ describe("top shell breadcrumbs", () => {
     // permission gate, kai command) tag the capability href with the CURRENT
     // route as origin so the top-bar back retraces there instead of falling to
     // Profile. The resolver honors any safe internal `from`.
-    const origins = ["/one", "/one/kai", "/one/kai/analysis?tab=history"];
+    const origins = ["/one", "/one/finance", "/one/finance/analysis?tab=history"];
 
     for (const origin of origins) {
       const params = new URLSearchParams();
@@ -1002,20 +1002,20 @@ describe("top shell breadcrumbs", () => {
 
   it("returns Portfolio details to the tab-level Portfolio index", () => {
     const expectedLabels = new Map([
-      ["/one/kai/portfolio/holdings", "Holdings"],
-      ["/one/kai/portfolio/allocation", "Allocation"],
-      ["/one/kai/portfolio/performance", "Performance"],
-      ["/one/kai/portfolio/sources", "Portfolio source"],
+      ["/one/finance/portfolio/holdings", "Holdings"],
+      ["/one/finance/portfolio/allocation", "Allocation"],
+      ["/one/finance/portfolio/performance", "Performance"],
+      ["/one/finance/portfolio/sources", "Portfolio source"],
     ]);
 
     for (const [route, label] of expectedLabels) {
       expect(resolveTopShellBreadcrumb(route)).toEqual({
-        backHref: "/one/kai?tab=portfolio",
+        backHref: "/one/finance?tab=portfolio",
         width: "content",
         align: "center",
         items: [
           { label: "Dashboard", href: "/one" },
-          { label: "Portfolio", href: "/one/kai?tab=portfolio" },
+          { label: "Portfolio", href: "/one/finance?tab=portfolio" },
           { label },
         ],
       });

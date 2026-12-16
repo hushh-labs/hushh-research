@@ -15,7 +15,7 @@ describe("One route voice playbooks", () => {
       .map((route: { id: string; canonical_url: string }) => [route.id, route.canonical_url]);
     const views = (surfaceMap as unknown as { semantic_views?: { id: string; route: string }[] }).semantic_views ?? [];
     expect(views.map(view => [view.id, view.route])).toEqual(expected);
-    expect(views.some(view => view.route === "/one/kai?tab=portfolio")).toBe(true);
+    expect(views.some(view => view.route === "/one/finance?tab=portfolio")).toBe(true);
     const paths = new Set(views.map(view => view.route));
     for (const definition of Object.values(TOP_SHELL_TAB_REGISTRY)) {
       if (!definition.queryParam) continue;

@@ -29,8 +29,8 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai/portfolio/holdings",
-          "/one/kai?tab=portfolio"
+          "/one/finance/portfolio/holdings",
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_holdings",
@@ -47,7 +47,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai/portfolio/holdings"
+        "target": "/one/finance/portfolio/holdings"
       },
       "control_ids": ["show_portfolio_holdings"],
       "state_exposure": [],
@@ -71,8 +71,8 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai/portfolio/allocation",
-          "/one/kai?tab=portfolio"
+          "/one/finance/portfolio/allocation",
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_allocation",
@@ -89,7 +89,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai/portfolio/allocation"
+        "target": "/one/finance/portfolio/allocation"
       },
       "control_ids": ["show_portfolio_allocation"],
       "state_exposure": [],
@@ -114,8 +114,8 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai/portfolio/performance",
-          "/one/kai?tab=portfolio"
+          "/one/finance/portfolio/performance",
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_performance",
@@ -132,7 +132,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai/portfolio/performance"
+        "target": "/one/finance/portfolio/performance"
       },
       "control_ids": ["show_portfolio_performance"],
       "state_exposure": [],
@@ -156,7 +156,7 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai/portfolio/analysis"
+          "/one/finance/portfolio/analysis"
         ],
         "screens": [
           "kai_portfolio_analysis"
@@ -172,7 +172,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai/portfolio/analysis"
+        "target": "/one/finance/portfolio/analysis"
       },
       "state_exposure": [],
       "docs_references": [
@@ -197,8 +197,8 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai/portfolio/sources",
-          "/one/kai?tab=portfolio"
+          "/one/finance/portfolio/sources",
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_sources",
@@ -215,7 +215,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai/portfolio/sources"
+        "target": "/one/finance/portfolio/sources"
       },
       "control_ids": ["manage_portfolio"],
       "state_exposure": [],
