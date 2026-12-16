@@ -8,6 +8,8 @@ Connect visibility contract; unavailable profiles retain the anonymous label.
 
 from __future__ import annotations
 
+import re
+
 from sqlalchemy import text
 
 from db.db_client import get_db_connection
@@ -22,6 +24,12 @@ class DisplayHandleError(RuntimeError):
 
 class DisplayHandleTaken(DisplayHandleError):
     """Another account already holds this handle."""
+
+
+def _safe_public_handle(value: str) -> bool:
+    # Validate exactly what is published. Slug normalization is deliberately
+    # lossy and must not turn an email or punctuation into an accepted alias.
+    return bool(re.fullmatch(r"[A-Za-z0-9-]{3,24}", value)) and is_valid_handle(value.lower())
 
 
 def get_display_handle(user_id: str) -> str | None:
@@ -41,9 +49,10 @@ def set_display_handle(user_id: str, raw_handle: str) -> str:
     appends a suffix to make it fit -- the chooser decides their own handle,
     or gets a clear rejection.
     """
-    normalized = normalize_handle(raw_handle)
-    if not is_valid_handle(normalized):
+    handle = raw_handle.strip()
+    if not _safe_public_handle(handle):
         raise DisplayHandleError("invalid display handle")
+    normalized = normalize_handle(handle)
 
     with get_db_connection() as connection:
         try:
@@ -58,14 +67,23 @@ def set_display_handle(user_id: str, raw_handle: str) -> str:
                           updated_at = NOW()
                     """
                 ),
-                {"uid": user_id, "handle": raw_handle.strip(), "normalized": normalized},
+                {"uid": user_id, "handle": handle, "normalized": normalized},
             )
         except Exception as exc:  # noqa: BLE001 -- unique violation on normalized_handle
             if "one_referral_display_handles_normalized_key" in str(exc):
                 raise DisplayHandleTaken("this handle is already taken") from None
             raise
 
-    return raw_handle.strip()
+    return handle
+
+
+def clear_display_handle(user_id: str) -> None:
+    """Remove only this owner's opt-in public alias; repeated clears are safe."""
+    with get_db_connection() as connection:
+        connection.execute(
+            text("DELETE FROM one_referral_display_handles WHERE user_id = :uid"),
+            {"uid": user_id},
+        )
 
 
 def get_display_handles(user_ids: list) -> dict:
@@ -79,4 +97,6 @@ def get_display_handles(user_ids: list) -> dict:
             ),
             {"uids": list(user_ids)},
         ).fetchall()
-    return {row.user_id: row.handle for row in rows}
+    # Older clients could store unsafe raw values. Keep them available to the
+    # owner for correction, but never republish them as a public alias.
+    return {row.user_id: row.handle for row in rows if _safe_public_handle(row.handle)}

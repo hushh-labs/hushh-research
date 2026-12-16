@@ -1,6 +1,7 @@
 import { apiJson } from "./api-client";
 
 export type CircleWarsPeriod = {
+  status?: string;
   week_start: string;
   starts_at: string;
   ends_at: string;
@@ -45,6 +46,13 @@ export type CircleWarsLeaderboard = {
 };
 
 const BASE = "/api/one/referrals/circle-wars";
+
+/** Reward rounds keep their scheduled status while the opt-in window is open. */
+export function circleWarsJoinAvailable(period: CircleWarsPeriod): boolean {
+  const now = Date.parse(period.server_now);
+  return period.status === "scheduled" && Number.isFinite(now) &&
+    Date.parse(period.starts_at) <= now && now < Date.parse(period.ends_at);
+}
 const headers = (vaultOwnerToken: string) => ({
   Authorization: `Bearer ${vaultOwnerToken}`,
   "Content-Type": "application/json",

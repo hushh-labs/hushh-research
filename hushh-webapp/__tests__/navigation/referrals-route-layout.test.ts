@@ -1,4 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+const redirect = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", async original => ({ ...await original<typeof import("next/navigation")>(), redirect }));
+import ProfileReferralsPage from "@/app/one/profile/referrals/page";
 
 import { resolveAppRouteLayout } from "@/lib/navigation/app-route-layout";
 import { resolveTopShellRouteProfile } from "@/components/app-ui/top-shell-metrics";
@@ -8,6 +11,10 @@ import { resolveTopShellTabSet } from "@/lib/navigation/top-shell-tabs";
 import { ROUTES } from "@/lib/navigation/routes";
 
 describe("Referrals dashboard route contract", () => {
+  it("resolves legacy bookmarks directly to the canonical dashboard", () => {
+    ProfileReferralsPage();
+    expect(redirect).toHaveBeenCalledExactlyOnceWith(ROUTES.ONE_REFERRALS);
+  });
   it("retains shared profile and bottom chrome with referral sections in the page", () => {
     expect(resolveAppRouteLayout(ROUTES.ONE_REFERRALS)).toMatchObject({
       mode: "standard",

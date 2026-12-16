@@ -37,6 +37,7 @@ from hushh_mcp.services.one_referral_challenge_service import get_challenge_stat
 from hushh_mcp.services.one_referral_display_handle_service import (
     DisplayHandleError,
     DisplayHandleTaken,
+    clear_display_handle,
     get_display_handle,
     set_display_handle,
 )
@@ -282,6 +283,13 @@ def set_referral_display_handle(
         logger.exception("[referrals] set_handle_failed")
         raise HTTPException(status_code=500, detail={"code": "REFERRAL_HANDLE_FAILED"})
     return {"handle": handle}
+
+
+@router.delete("/handle")
+def clear_referral_display_handle(firebase_uid: str = Depends(require_firebase_auth)):
+    """Withdraw this person's chosen public alias without changing their account."""
+    clear_display_handle(firebase_uid)
+    return {"handle": None}
 
 
 @router.get("/points")

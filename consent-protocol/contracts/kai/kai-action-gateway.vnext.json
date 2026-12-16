@@ -64,6 +64,7 @@
     "hushh-webapp/components/kai/views/kai-market-preview-view.voice-action-contract.json",
     "hushh-webapp/components/kai/views/kai-stocks-view.voice-action-contract.json",
     "hushh-webapp/components/onboarding/setup/one-setup-hub.voice-action-contract.json",
+    "hushh-webapp/components/referrals/referral-handle-editor.voice-action-contract.json",
     "hushh-webapp/components/ria/ria-client-account-detail.voice-action-contract.json",
     "hushh-webapp/components/ria/ria-client-request-detail.voice-action-contract.json",
     "hushh-webapp/components/ria/ria-client-workspace.voice-action-contract.json",
@@ -1851,6 +1852,39 @@
         "guard_ids": [
           "auth_signed_in"
         ]
+      },
+      "search": {},
+      "orchestration": {
+        "instruction_id": null,
+        "context_policy": null,
+        "trust_boundary": null,
+        "delegation_policy": null
+      }
+    },
+    {
+      "schema_version": "kai.local_action_contract.v1",
+      "surface_id": "one_referral_handle",
+      "surface_title": "Public leaderboard handle",
+      "docs_references": [],
+      "contract_file": "hushh-webapp/components/referrals/referral-handle-editor.voice-action-contract.json",
+      "defaults": {
+        "reachability": {
+          "active_personas": [
+            "investor",
+            "ria"
+          ],
+          "routes": [
+            "/one/referrals"
+          ],
+          "screens": [
+            "one_referrals"
+          ],
+          "hidden_navigable": false,
+          "navigation_prerequisites": [
+            "The signed-in owner's saved handle has loaded."
+          ]
+        },
+        "speaker_persona": "one"
       },
       "search": {},
       "orchestration": {
@@ -40429,6 +40463,412 @@
             "type": "action",
             "action_id": "setup.hub_continue",
             "label": "Continue",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "referrals.handle.edit",
+      "surface_id": "one_referral_handle",
+      "label": "Edit public leaderboard handle",
+      "aliases": [],
+      "search_keywords": [
+        "referrals",
+        "leaderboard",
+        "public handle"
+      ],
+      "meaning": "The person chooses an optional public alias in the visible editor. Editing the draft does not publish it. One may explain the editor but cannot choose an alias.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/referrals"
+        ],
+        "screens": [
+          "one_referrals"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "The signed-in owner's saved handle has loaded."
+        ],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The owner chooses the public alias directly on screen.",
+        "intended_handler": "useReferralHandleModel.change"
+      },
+      "control_ids": [
+        "referral_handle_edit"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/development/contracts/api-contracts.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/referrals"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.referrals.handle.edit",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "referrals.handle.edit",
+            "label": "Edit public leaderboard handle",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "referrals.handle.save",
+      "surface_id": "one_referral_handle",
+      "label": "Save public leaderboard handle",
+      "aliases": [],
+      "search_keywords": [
+        "referrals",
+        "save handle"
+      ],
+      "meaning": "The person explicitly publishes the alias reviewed in their editor. One cannot submit or change a person's public alias.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/referrals"
+        ],
+        "screens": [
+          "one_referrals"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "The signed-in owner's saved handle has loaded."
+        ],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "Publishing a public alias requires the owner's visible Save action.",
+        "intended_handler": "useReferralHandleModel.save"
+      },
+      "control_ids": [
+        "referral_handle_save"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/development/contracts/api-contracts.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/referrals"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.referrals.handle.save",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "referrals.handle.save",
+            "label": "Save public leaderboard handle",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "referrals.handle.clear",
+      "surface_id": "one_referral_handle",
+      "label": "Clear public leaderboard handle",
+      "aliases": [],
+      "search_keywords": [
+        "referrals",
+        "clear handle",
+        "remove public alias"
+      ],
+      "meaning": "The person withdraws their chosen public alias. This changes no account name, earned coins, or referral relationship. One cannot clear the alias for them.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/referrals"
+        ],
+        "screens": [
+          "one_referrals"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "The signed-in owner's saved handle has loaded."
+        ],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The owner must explicitly clear the alias using the visible control.",
+        "intended_handler": "useReferralHandleModel.clear"
+      },
+      "control_ids": [
+        "referral_handle_clear"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/development/contracts/api-contracts.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/referrals"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.referrals.handle.clear",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "referrals.handle.clear",
+            "label": "Clear public leaderboard handle",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "referrals.handle.reload",
+      "surface_id": "one_referral_handle",
+      "label": "Retry loading leaderboard handle",
+      "aliases": [],
+      "search_keywords": [
+        "referrals",
+        "retry handle"
+      ],
+      "meaning": "The person retries the unavailable owner-scoped handle read. This publishes no alias.",
+      "speaker_persona": "one",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/referrals"
+        ],
+        "screens": [
+          "one_referrals"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [
+          "The signed-in owner's saved handle has loaded."
+        ],
+        "active_personas": [
+          "investor",
+          "ria"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The visible editor owns retry and loading state.",
+        "intended_handler": "useReferralHandleModel.reload"
+      },
+      "control_ids": [
+        "referral_handle_reload"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/development/contracts/api-contracts.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/referrals"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.referrals.handle.reload",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "referrals.handle.reload",
+            "label": "Retry loading leaderboard handle",
             "failure_behavior": "stop"
           }
         ],

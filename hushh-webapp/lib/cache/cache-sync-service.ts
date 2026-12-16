@@ -1015,6 +1015,19 @@ export class CacheSyncService {
     ]);
   }
 
+  /** Public alias writes refresh standings and the owner's shared editor. */
+  static onReferralHandleMutated(userId: string, handle?: string | null): void {
+    const cache = CacheService.getInstance();
+    cache.set(`referral_handle_version_${userId}`, this.referralHandleVersion(userId) + 1, 24 * 60 * 60 * 1000);
+    cache.invalidate(`referral_handle_${userId}`);
+    cache.invalidate(`referral_dashboard_${userId}_leaderboard`);
+    if (handle !== undefined) cache.set(`referral_handle_${userId}`, { handle }, 60_000);
+  }
+
+  static referralHandleVersion(userId: string | null): number {
+    return userId ? CacheService.getInstance().peek<number>(`referral_handle_version_${userId}`)?.data ?? 0 : 0;
+  }
+
   static onAuthSignedOut(userId?: string | null): void {
     if (userId) void MessagesDraftService.clearForUser(userId).catch(() => undefined);
     else MessagesDraftService.clearAll();

@@ -243,6 +243,7 @@ def get_referral_summary(user_id: str, *, offset: int = 0, limit: int = 50) -> d
                   FROM one_referral_attributions
                  WHERE referrer_user_id = :uid
                    AND referral_code_id = CAST(:code_id AS UUID)
+                   AND status <> 'discarded'
                    AND (NOT EXISTS(SELECT 1 FROM one_referral_active_period)
                      OR first_seen_at >= (SELECT starts_at FROM one_referral_active_period))
                 """
@@ -497,6 +498,11 @@ def bind_attribution(attribution_id: str, user_id: str) -> dict:
         if attribution.referrer_user_id == user_id:
             # Opening your own link is not fraud, it is curiosity. Say nothing
             # accusatory and simply do not create anything.
+            connection.execute(
+                text("""UPDATE one_referral_attributions SET status = 'discarded'
+                        WHERE id = CAST(:aid AS UUID) AND status = 'pending'"""),
+                {"aid": attribution_id},
+            )
             return {"status": "self_referral"}
 
         existing = connection.execute(

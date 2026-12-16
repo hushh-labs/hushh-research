@@ -45,6 +45,28 @@ def test_referral_stream_refuses_unhealthy_listener_before_opening(app, monkeypa
     assert response.status_code == 503
 
 
+def test_handle_clear_requires_auth_and_only_clears_the_verified_owner(app, monkeypatch):
+    clear = Mock()
+    monkeypatch.setattr(routes, "clear_display_handle", clear)
+    client = TestClient(app)
+    assert client.delete("/api/one/referrals/handle").status_code == 401
+    clear.assert_not_called()
+    app.dependency_overrides[routes.require_firebase_auth] = lambda: "verified-owner"
+    assert client.delete("/api/one/referrals/handle").json() == {"handle": None}
+    clear.assert_called_once_with("verified-owner")
+
+
+def test_handle_clear_keeps_the_existing_referral_network_classification(app):
+    from api.hub_route_classes import ROUTE_CLASSES, RouteClass
+
+    for method in ("GET", "POST", "DELETE"):
+        assert ROUTE_CLASSES.get((method, "/api/one/referrals/handle")) == RouteClass.NETWORK
+    for route in app.routes:
+        if route.path.startswith("/api/one/referrals"):
+            for method in route.methods:
+                assert (method, route.path) in ROUTE_CLASSES
+
+
 @pytest.mark.asyncio
 async def test_referral_stream_resyncs_after_subscribe_and_closes_on_listener_loss(monkeypatch):
     import asyncio

@@ -1,4 +1,9 @@
 import { apiJson } from "./api-client";
+import { referralInviteUrl } from "@/lib/referral/invite-url";
+
+function presentInvite(summary: ReferralSummary): ReferralSummary {
+  return typeof summary.link === "string" ? { ...summary, link: referralInviteUrl(summary.link) ?? "" } : summary;
+}
 
 /**
  * What the Referrals tab renders.
@@ -200,12 +205,12 @@ export const ReferralService = {
     if (!Number.isSafeInteger(result.joined_count) || result.joined_count < 0) {
       throw new Error("Joined referral totals are unavailable");
     }
-    return result;
+    return presentInvite(result);
   },
 
   /** Revoke the presented referral QR; preserve earned referrals and progress. */
   async rotateShareLink(opts: { idToken: string; slug: string }): Promise<ReferralSummary> {
-    return apiJson<ReferralSummary>("/api/one/referrals/rotate", {
+    const summary = await apiJson<ReferralSummary>("/api/one/referrals/rotate", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -213,6 +218,7 @@ export const ReferralService = {
       },
       body: JSON.stringify({ slug: opts.slug }),
     });
+    return presentInvite(summary);
   },
 
   /**
@@ -355,6 +361,13 @@ export const ReferralService = {
         Authorization: `Bearer ${opts.idToken}`,
       },
       body: JSON.stringify({ handle: opts.handle }),
+    });
+  },
+
+  /** Withdraw only the caller's chosen public alias. */
+  async clearHandle(opts: { idToken: string }): Promise<{ handle: null }> {
+    return apiJson("/api/one/referrals/handle", {
+      method: "DELETE", headers: { Authorization: `Bearer ${opts.idToken}` },
     });
   },
 

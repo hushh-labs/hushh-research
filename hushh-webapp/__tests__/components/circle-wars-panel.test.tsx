@@ -11,7 +11,7 @@ import { ApiError } from "@/lib/services/api-client";
 vi.mock("@/lib/vault/vault-context", () => ({ VaultContext: createContext(null) }));
 vi.mock("@/lib/cache/cache-sync-service", () => ({ CacheSyncService: { onOneLocationStateMutated: vi.fn() } }));
 vi.mock("@/lib/one-location/service", () => ({ OneLocationService: { listCircles: vi.fn(), createNamedCircle: vi.fn() } }));
-vi.mock("@/lib/services/circle-wars-service", () => ({ CircleWarsService: { getState: vi.fn(), getLeaderboard: vi.fn(), optIn: vi.fn() } }));
+vi.mock("@/lib/services/circle-wars-service", async importOriginal => ({ ...await importOriginal<typeof import("@/lib/services/circle-wars-service")>(), CircleWarsService: { getState: vi.fn(), getLeaderboard: vi.fn(), optIn: vi.fn() } }));
 // The shared Circle form has its own existing behavioral suite. Here its submit
 // port exercises this host's real creation and separate enrollment lifecycle.
 vi.mock("@/components/one-location/redesign/circles/named-circle-flows", () => ({
@@ -25,7 +25,7 @@ const team: CircleWarsTeam = {
   next_rank: 3, referrals_to_next_rank: 2, relative_progress: 0.5,
 };
 const empty: CircleWarsState = {
-  period: { round_id: "round-one", week_start: "2026-10-12", starts_at: "2026-10-12T00:00:00Z", ends_at: "2026-10-19T00:00:00Z", timezone: "UTC", server_now: "2026-10-16T15:00:00Z", seconds_remaining: 205200 },
+  period: { status: "scheduled", round_id: "round-one", week_start: "2026-10-12", starts_at: "2026-10-12T00:00:00Z", ends_at: "2026-10-19T00:00:00Z", timezone: "UTC", server_now: "2026-10-16T15:00:00Z", seconds_remaining: 205200 },
   participation: null,
 };
 const active: CircleWarsState = { ...empty, participation: { status: "active", opted_in_at: "2026-10-16T15:00:00Z", team } };
@@ -49,7 +49,40 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("Circle Wars", () => {
-  it("requires explicit selection and enrollment of an existing Circle", async () => {
+  it("withdraws an open picker's Join action when its server-bounded round expires", async () => {
+    vi.useFakeTimers();
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const view = render(panel());
+    try {
+      await act(async () => {});
+      fireEvent.click(screen.getByRole("button", { name: "Join Circle Wars" }));
+      await act(async () => {});
+      fireEvent.click(screen.getByRole("radio", { name: /My Circle/ }));
+      const join = screen.getByRole("button", { name: "Join with this Circle" });
+      expect(join).toBeEnabled();
+      now.mockReturnValue(205_201_000);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(join).toBeDisabled();
+      fireEvent.click(join);
+      expect(CircleWarsService.optIn).not.toHaveBeenCalled();
+    } finally { now.mockRestore(); view.unmount(); vi.useRealTimers(); }
+  });
+  it.each([
+    { ...empty.period, status: "published" },
+    { ...empty.period, starts_at: "2026-10-18T00:00:00Z" },
+    { ...empty.period, server_now: empty.period.ends_at },
+  ])("disables unavailable joining rather than exposing a dead action: %j", async period => {
+    vi.mocked(CircleWarsService.getState).mockResolvedValue({ ...empty, period });
+    render(panel());
+    const join = await screen.findByRole("button", { name: "Join Circle Wars" });
+    expect(join).toBeDisabled();
+    fireEvent.click(join);
+    expect(screen.getByText("Joining is unavailable for this round.")).toBeInTheDocument();
+    expect(OneLocationService.listCircles).not.toHaveBeenCalled();
+    expect(CircleWarsService.optIn).not.toHaveBeenCalled();
+  });
+
+  it("allows a current scheduled round and requires explicit selection and enrollment", async () => {
     render(panel());
     fireEvent.click(await screen.findByRole("button", { name: "Join Circle Wars" }));
     const dialog = screen.getByRole("dialog");

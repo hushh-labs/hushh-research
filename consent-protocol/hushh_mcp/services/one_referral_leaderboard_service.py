@@ -126,8 +126,11 @@ def get_individual_leaderboard(
                  LIMIT :limit
                 """
             ),
-            {"sid": snapshot_id, "after_rank": after_rank, "limit": limit},
+            {"sid": snapshot_id, "after_rank": after_rank, "limit": limit + 1},
         ).fetchall()
+
+        has_more = len(rows) > limit
+        rows = rows[:limit]
 
         viewer_row = None
         if viewer_user_id and not any(row.user_id == viewer_user_id for row in rows):
@@ -201,7 +204,7 @@ def get_individual_leaderboard(
 
     return {
         "snapshot_id": snapshot_id,
-        "next_after_rank": entries[-1]["rank"] if len(entries) == limit else None,
+        "next_after_rank": entries[-1]["rank"] if has_more and entries else None,
         "snapshot_generated_at": generated_at.isoformat(),
         "entries": entries,
         "viewer": viewer,

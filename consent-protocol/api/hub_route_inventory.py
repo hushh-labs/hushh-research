@@ -224,7 +224,7 @@ POST /api/one/payouts/onboard
 GET,POST /api/one/packets
 PATCH,DELETE /api/one/packets/{packet_id}
 GET,POST /api/one/referrals/circle
-GET,POST /api/one/referrals/handle
+GET,POST,DELETE /api/one/referrals/handle
 GET /api/one/referrals/leaderboard
 GET /api/one/referrals/circles/leaderboard
 GET /api/one/referrals/circle-wars

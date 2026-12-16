@@ -5,6 +5,7 @@ import { ReferralsPanel, useReferralsPanelModel } from "@/components/profile/ref
 import { projectNativeReferrals } from "@/components/profile/use-native-referrals";
 import { ApiError } from "@/lib/services/api-client";
 import { ReferralService, type ReferralSummary } from "@/lib/services/referral-service";
+import { CacheService } from "@/lib/services/cache-service";
 import { Capacitor } from "@capacitor/core";
 import { Share } from "@capacitor/share";
 vi.mock("@capacitor/share", () => ({ Share: { share: vi.fn().mockResolvedValue({}) } }));
@@ -18,6 +19,7 @@ vi.mock("@capacitor/share", () => ({ Share: { share: vi.fn().mockResolvedValue({
 // effect on every render and quietly eats the queued mock responses.
 vi.mock("@/lib/firebase/auth-context", () => {
   const value = {
+    userId: "test_user",
     user: { uid: "test_user", getIdToken: () => Promise.resolve("test-id-token") },
   };
   return { useAuth: () => value };
@@ -97,6 +99,8 @@ function mockGamificationDefaults() {
 }
 
 beforeEach(() => {
+  CacheService.getInstance().clear();
+  vi.spyOn(ReferralService, "getPolicy").mockResolvedValue({} as never);
   Object.assign(navigator, {
     clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
   });
@@ -108,6 +112,30 @@ afterEach(() => {
 });
 
 describe("ReferralsPanel", () => {
+  it("keeps active-period qualification and saved reward labels aligned in web and native drawers", async () => {
+    mockSummary();
+    vi.mocked(ReferralService.getPolicy).mockResolvedValue({ scoring_period: {
+      required_active_seconds: 900, coverage_scope: "verified_sources",
+    } } as never);
+    vi.mocked(ReferralService.getMilestones).mockResolvedValue({ earned: [],
+      next_milestone: { milestone_key: "voucher_10", threshold: 10, reward: "$25 Amazon voucher", progress: 5 },
+    });
+    render(<ReferralsPanel />);
+    const qualification = "After setup, a referral qualifies after 15 active minutes or one verified completed action.";
+    expect(await screen.findByText(qualification)).toBeInTheDocument();
+    expect(screen.getByText("Amazon voucher")).toBeInTheDocument();
+    expect(screen.queryByText("$25 Amazon voucher")).toBeNull();
+    expect(screen.queryByText(/New users only/)).toBeNull();
+    const model = renderHook(() => useReferralsPanelModel(true));
+    await waitFor(() => expect(model.result.current.policy?.scoring_period).toBeTruthy());
+    await waitFor(() => expect(model.result.current.gamification.milestones?.next_milestone).toBeTruthy());
+    const labels = projectNativeReferrals(model.result.current, () => {}).pages.flatMap(page => page.sections.flatMap(section => section.rows.map(row => row.label)));
+    expect(labels).toContain(qualification);
+    expect(labels).toContain("Amazon voucher");
+    expect(labels.join(" ")).not.toMatch(/\$25|New users only/);
+    model.unmount();
+  });
+
   it("native progress and editor actions use the live visit and ignore retired callbacks", async () => {
     mockSummary();
     vi.spyOn(ReferralService, "getHandle").mockResolvedValue({ handle: null });
@@ -529,14 +557,19 @@ describe("ReferralsPanel gamification", () => {
     await waitFor(() => expect(screen.getByText("Appear on the leaderboard")).toBeTruthy());
   });
 
-  it("hides the handle prompt once a handle is already set", async () => {
+  it("keeps editing and clearing available once a handle is already set", async () => {
     mockSummary();
     vi.spyOn(ReferralService, "getHandle").mockResolvedValue({ handle: "my-handle" });
 
     render(<ReferralsPanel />);
 
     await waitFor(() => expect(screen.getByText(summary.link)).toBeTruthy());
-    expect(screen.queryByText("Appear on the leaderboard")).toBeNull();
+    expect(screen.getByLabelText("Leaderboard handle")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Clear handle" })).toBeEnabled();
+    const clear = vi.spyOn(ReferralService, "clearHandle").mockResolvedValue({ handle: null });
+    fireEvent.click(screen.getByRole("button", { name: "Clear handle" }));
+    await waitFor(() => expect(clear).toHaveBeenCalledWith({ idToken: "test-id-token" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Clear handle" })).toBeNull());
   });
 
   it("saves a chosen handle and clears the prompt", async () => {
