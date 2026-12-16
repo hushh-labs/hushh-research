@@ -63,7 +63,7 @@ export function Artifact({ item, onOpen, onDownload }: { item: MeetingArtifact; 
   </div>;
 }
 
-export function CalendarInsights({ userId, account, today, zone, connectionRevision, refreshRevision = 0, refreshControl = "inline", initialLibrary, getIdToken, getVaultOwnerToken = noVaultToken, onAllowMeetingFiles, onFollowupMailConnect, onReviewFollowupMeeting, followupRequestId, onFollowupIntentHandled }: {
+export function CalendarInsights({ userId, account, today, zone, connectionRevision, refreshRevision = 0, refreshControl = "inline", initialLibrary, getIdToken, getVaultOwnerToken = noVaultToken, onAllowMeetingFiles, onFollowupMailConnect, onReviewFollowupMeeting, followupRequestId, onFollowupIntentHandled, embedded, showFollowups, onClose }: {
   userId: string; account: GoogleCalendarAccount; today: string; zone: string;
   connectionRevision?: number; refreshRevision?: number; refreshControl?: "inline" | "external"; initialLibrary?: CalendarMeetingReturnContext | null;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null; recoverVaultOwnerToken?: () => Promise<string | null>;
@@ -72,10 +72,13 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
   onReviewFollowupMeeting?: (request: FollowupRequest, startAt: string, endAt: string, timeZone: string) => void;
   followupRequestId?: string | null;
   onFollowupIntentHandled?: () => void;
+  embedded?: boolean;
+  showFollowups?: boolean;
+  onClose?: () => void;
 }) {
   const nativeEnabled = useNativeCalendarEnabled();
   const [nativePage, setNativePage] = useState({ key: "", page: 0 });
-  const [view, setView] = useState<"overview" | "followups" | "library" | "meeting">(initialLibrary ? "library" : "overview");
+  const [view, setView] = useState<"overview" | "followups" | "library" | "meeting">(embedded && (followupRequestId || showFollowups) ? "followups" : initialLibrary || embedded ? "library" : "overview");
   const [day, setDay] = useState(initialLibrary?.day || today);
   const previousToday = useRef(today);
   useEffect(() => {
@@ -197,12 +200,14 @@ export function CalendarInsights({ userId, account, today, zone, connectionRevis
     if (view === "meeting") {
       setView("library"); setSelected(null);
       requestAnimationFrame(() => rowRefs.current.get(lastSelectedId.current || "")?.focus());
+    } else if (embedded) {
+      onClose?.();
     } else {
       setView("overview");
       if (view === "library") requestAnimationFrame(() => entryRef.current?.focus());
     }
     return true;
-  }, [view]);
+  }, [view, embedded, onClose]);
   useBackLayer("/one/calendar", view === "meeting" ? 2 : view === "library" || view === "followups" ? 1 : 0, back);
 
   useEffect(() => {

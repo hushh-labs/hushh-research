@@ -10,7 +10,7 @@ import { CacheService } from "@/lib/services/cache-service";
 import { invalidateScheduleSnapshots } from "@/lib/calendar/calendar-schedule-resource";
 
 const mocks = vi.hoisted(() => ({
-  readRange: vi.fn(), readLibrary: vi.fn(), readBrief: vi.fn(), readWorkspace: vi.fn(), fileStates: { notes: "unavailable", recording: "unavailable" } as { notes: string; recording: string },
+  readActivity: vi.fn(), readRange: vi.fn(), readLibrary: vi.fn(), readBrief: vi.fn(), readWorkspace: vi.fn(), fileStates: { notes: "unavailable", recording: "unavailable" } as { notes: string; recording: string },
   taskActions: { recordFocusBlock: vi.fn(), trackFollowup: vi.fn(), completeFollowup: vi.fn() },
   boardDay: vi.fn(), reviewBoardBooking: vi.fn(), executeProposal: vi.fn(), reviewWorkspaceConflict: vi.fn(), confirmWorkspaceConflict: vi.fn(),
   reviewWorkspaceAttendance: vi.fn(), confirmWorkspaceAttendance: vi.fn(),
@@ -46,6 +46,9 @@ vi.mock("@/lib/calendar/calendar-schedule-reads", async importOriginal => ({ ...
 vi.mock("@/components/calendar/calendar-meeting-files", async importOriginal => ({ ...await importOriginal<typeof import("@/components/calendar/calendar-meeting-files")>(), readLibrary: mocks.readLibrary, CalendarMeetingFiles: ({ onFiles }: { onFiles?: (files: { notes: string; recording: string; done: boolean }) => void }) => { useEffect(() => { onFiles?.({ ...mocks.fileStates, done: true }); }, [onFiles]); return <div data-testid="meeting-files" />; } }));
 vi.mock("@/lib/perf/use-periodic-task", () => ({ usePeriodicTask: vi.fn(), useCoarseClock: () => Date.now() }));
 vi.mock("@/components/calendar/calendar-invitations", () => ({ CalendarInvitations: () => <div /> }));
+vi.mock("@/lib/services/calendar-insights-activity-service", () => ({
+  readCalendarActivity: mocks.readActivity, changeCalendarActivity: vi.fn(), saveCalendarOutcome: vi.fn(),
+}));
 vi.mock("@/components/calendar/calendar-insights", () => ({
   CalendarInsights: ({ account, initialLibrary }: { account: { account_id: string }; initialLibrary?: { day: string } | null }) => {
     const [initial] = useState(initialLibrary);
@@ -119,6 +122,7 @@ describe("three-account Calendar board", () => {
     mocks.boardDay.mockImplementation(async ({ date, timeZone }: { date: string; timeZone: string }) => ({ ...board, date, time_zone: timeZone }));
     mocks.readRange.mockImplementation(async ({ startDate, endDate, timeZone }: { startDate: string; endDate: string; timeZone: string }) => ({ start_date: startDate, end_date: endDate, time_zone: timeZone, complete: true, checked_at: board.checked_at,
       accounts: board.accounts.map(account => ({ account_id: account.account_id, google_email: account.google_email, connection_status: "connected", status: "complete", events: account.events, unreadable_calendars: [] })) }));
+    mocks.readActivity.mockResolvedValue({ events: [], complete: true, next_offset: null });
     mocks.readLibrary.mockRejectedValue(new Error("Meeting files are checked in their own tests"));
     clearScheduleBriefAnswers();
     // Every test starts like a fresh page load: no remembered Schedule from an earlier test.
@@ -210,7 +214,7 @@ describe("three-account Calendar board", () => {
     await screen.findByRole("heading", { level: 2 });
     openMenu(/Show schedule for/);
     expect(await screen.findByText("Show schedule for", { selector: "[role=\"menu\"] *" })).toBeInTheDocument();
-    expect(screen.getByRole("menuitemradio", { name: /All connected calendars/ })).toHaveTextContent("3 accounts");
+    expect(screen.getByRole("menuitemradio", { name: /All calendars/ })).toHaveTextContent("3 accounts");
     expect(screen.getByRole("menuitemradio", { name: /second@example\.com/ })).toHaveTextContent("Example");
     fireEvent.click(screen.getByRole("menuitem", { name: "Manage calendars" }));
     const dialog = await screen.findByRole("dialog", { name: "Your calendars" });
@@ -242,7 +246,7 @@ describe("three-account Calendar board", () => {
     expect(within(dialog).getByText(/Calendar supports up to 3 accounts/)).toBeInTheDocument();
   });
 
-  describe("a private agent whose Invitations, Insights and booking doors serve the primary calendar only", () => {
+  describe("a private agent with several Calendar accounts", () => {
     beforeEach(() => { mocks.privateOwner = true; });
 
     it("reads every account the agent names, not only the first", async () => {
@@ -251,15 +255,15 @@ describe("three-account Calendar board", () => {
       expect(mocks.readRange).toHaveBeenLastCalledWith(expect.objectContaining({ accounts: status.accounts }));
     });
 
-    it("says so instead of showing the primary's data under another account's name", async () => {
+    it("reads Insights for the selected private account", async () => {
       render(page());
       await screen.findByRole("heading", { level: 2 });
       fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
-      expect(await screen.findByTestId("insights-account")).toHaveTextContent("default");
-      openMenu(/Manage accounts, default@example.com/);
+      await screen.findByRole("heading", { name: "This week at a glance" });
+      openMenu(/Show schedule for All calendars/);
       fireEvent.click(await screen.findByRole("menuitemradio", { name: /second@example\.com/ }));
-      expect(await screen.findByText(/Insights are available for your primary calendar, default@example\.com/)).toBeInTheDocument();
-      expect(screen.queryByTestId("insights-account")).toBeNull();
+      await waitFor(() => expect(mocks.readActivity).toHaveBeenCalledWith(expect.objectContaining({ accountId: "second" })));
+      expect(screen.getByRole("button", { name: "Show schedule for second@example.com" })).toBeVisible();
     });
 
     it("books only into the primary calendar, never a second account the agent's door would ignore", async () => {
@@ -273,14 +277,17 @@ describe("three-account Calendar board", () => {
     });
   });
 
-  it("keeps the same account menu beside the profile on Invitations and Insights, choosing that tab's account", async () => {
+  it("keeps one account selection when moving across Calendar tabs", async () => {
     render(page());
     await screen.findByRole("heading", { level: 2 });
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
-    openMenu(/Manage accounts, default@example.com/);
-    expect(screen.queryByRole("menuitemradio", { name: /All connected calendars/ })).toBeNull();
+    openMenu(/Show schedule for All calendars/);
+    expect(screen.getByRole("menuitemradio", { name: /All calendars/ })).toBeVisible();
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /second@example\.com/ }));
-    expect(await screen.findByTestId("insights-account")).toHaveTextContent("second");
+    fireEvent.click(screen.getByRole("tab", { name: "Invitations" }));
+    expect(screen.getByRole("button", { name: "Manage accounts, second@example.com" })).toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "Schedule" }));
+    expect(screen.getByRole("button", { name: "Show schedule for second@example.com" })).toBeVisible();
   });
 
   it("shows all three accounts, shared free time, and resolves a cross-account overlap inline", async () => {
@@ -368,47 +375,35 @@ describe("three-account Calendar board", () => {
     expect(note.getByText("No reason shared.")).toBeTruthy();
   });
 
-  it("selects each of the three accounts in Insights without the Schedule summary", async () => {
-    const husshPhoto = "data:image/png;base64,aGVsbG8=";
-    const verifiedStatus = { ...status, accounts: status.accounts.map(account => ({ ...account, google_email_verified: account.account_id !== "third" })) };
-    const people = new Map([
-      ["default@example.com", { userId: "owner", displayName: null, photoUrl: husshPhoto }],
-      ["second@example.com", { userId: "peer", displayName: null, photoUrl: husshPhoto }],
-    ]);
-    mocks.boardDay.mockResolvedValue({ ...board, people: { "second@example.com": { userId: "peer", photoUrl: husshPhoto } } });
-    render(page(verifiedStatus, people));
+  it("renders one curated Insights view while switching among three accounts", async () => {
+    render(page());
     await screen.findByRole("heading", { level: 2 });
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
     const insights = screen.getByRole("region", { name: "Calendar insights" });
-    const selector = () => within(insights).getByRole("button", { name: /^Calendar account:/ });
-    expect(within(insights).getByTestId("insights-account")).toHaveTextContent("default");
-    expect(selector().querySelector("[data-photo-source]")).toHaveAttribute("data-photo-source", "hussh");
-    fireEvent.keyDown(selector(), { key: "Enter" });
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /second@example.com/ }));
-    expect(within(insights).getByTestId("insights-account")).toHaveTextContent("second");
-    expect(selector().querySelector("[data-photo-source]")).toHaveAttribute("data-photo-source", "hussh");
-    fireEvent.keyDown(selector(), { key: "Enter" });
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /third@example.com/ }));
-    expect(within(insights).getByTestId("insights-account")).toHaveTextContent("third");
-    expect(selector().querySelector("[data-photo-url]")).toBeNull();
-    expect(selector().querySelector("[data-slot=avatar-fallback]")).toHaveTextContent("T");
-    expect(within(insights).queryByText("Across your connected accounts today")).toBeNull();
+    expect(within(insights).queryByRole("button", { name: /^Calendar account:/ })).toBeNull();
+    expect(within(insights).getAllByRole("heading", { level: 2 }).map(heading => heading.textContent)).toEqual([
+      "This week at a glance", "Schedule health & recent changes", "Past & cancelled meetings",
+    ]);
+    for (const account of status.accounts) {
+      openMenu(/Show schedule for/);
+      fireEvent.click(await screen.findByRole("menuitemradio", { name: new RegExp(account.google_email) }));
+      expect(await screen.findByRole("button", { name: `Show schedule for ${account.google_email}` })).toBeVisible();
+      expect(within(insights).getAllByRole("heading", { name: "This week at a glance" })).toHaveLength(1);
+      await waitFor(() => expect(screen.queryByRole("menuitemradio")).toBeNull());
+    }
   });
 
-  it("keeps pane selection on listed accounts and recovers when the selected account is removed", async () => {
+  it("recovers to All calendars when the selected account lapses", async () => {
     mocks.nativeEnabled = true;
     const view = render(page());
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
-    fireEvent.keyDown(screen.getByRole("button", { name: "Calendar account: default@example.com" }), { key: "Enter" });
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /third@example.com/ }));
-    expect(screen.getByTestId("insights-account")).toHaveTextContent("third");
-    const disconnected = { ...status, accounts: status.accounts.map(account => account.account_id === "third" ? { ...account, connected: false } : account) };
-    view.rerender(page(disconnected));
-    expect(screen.getByRole("button", { name: "Calendar account: third@example.com" })).toBeInTheDocument();
-    expect(screen.queryByTestId("insights-account")).toBeNull();
-    view.rerender(page({ ...status, accounts: status.accounts.filter(account => account.account_id !== "third") }));
-    await waitFor(() => expect(screen.getByTestId("insights-account")).toHaveTextContent("default"));
-    expect(screen.getByRole("button", { name: "Calendar account: default@example.com" })).toBeInTheDocument();
+    openMenu(/Show schedule for All calendars/);
+    fireEvent.click(await screen.findByRole("menuitemradio", { name: /third@example\.com/ }));
+    view.rerender(page({ ...status, accounts: status.accounts.map(account =>
+      account.account_id === "third" ? { ...account, connected: false } : account) }));
+    await screen.findByRole("button", { name: "Show schedule for All calendars" });
+    expect(await screen.findByText(/third@example\.com needs you to sign in again/)).toBeVisible();
+    expect(screen.getByRole("heading", { name: "This week at a glance" })).toBeVisible();
   });
 
   it("uses each account's current Hussh profile across pickers and booking, including empty accounts", async () => {
@@ -427,10 +422,9 @@ describe("three-account Calendar board", () => {
     ])));
     await screen.findByRole("heading", { level: 2 });
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
-    const insightsPicker = screen.getByRole("button", { name: "Calendar account: default@example.com" });
-    fireEvent.keyDown(insightsPicker, { key: "Enter" });
+    openMenu(/Show schedule for All calendars/);
     fireEvent.click(screen.getByRole("menuitemradio", { name: /third@example.com/ }));
-    expect(screen.getByRole("button", { name: "Calendar account: third@example.com" }).querySelector("[data-photo-url]")).toHaveAttribute("data-photo-url", thirdPhoto);
+    expect(screen.getByRole("button", { name: "Show schedule for third@example.com" })).toBeVisible();
     fireEvent.click(screen.getByRole("tab", { name: "Invitations" }));
     expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Schedule", "Invitations", "Insights"]);
     const links = screen.getByRole("heading", { name: "Booking Links" });
@@ -440,7 +434,7 @@ describe("three-account Calendar board", () => {
     const invitations = screen.getAllByRole("region", { name: "Invitations" })[0]!;
     expect(within(invitations).queryByText("Calendar account")).toBeNull();
     expect(within(invitations).queryByRole("button", { name: /^Calendar account:/ })).toBeNull();
-    openMenu(/Manage accounts, default@example.com/);
+    openMenu(/Manage accounts, third@example.com/);
     fireEvent.click(screen.getByRole("menuitemradio", { name: /second@example.com/ }));
     expect(screen.getByRole("button", { name: "Manage accounts, second@example.com" })).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("menuitemradio")).toBeNull());
@@ -458,10 +452,11 @@ describe("three-account Calendar board", () => {
     markCalendarMeetingOAuthReturn("owner", { accountId: "second", day: "2026-10-14", timeZone: "UTC", filter: "notes", query: "Growth" });
     render(page());
     const insights = screen.getByRole("region", { name: "Calendar insights" });
-    expect(within(insights).getByRole("button", { name: "Calendar account: second@example.com" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show schedule for second@example.com" })).toBeTruthy();
     expect(within(insights).getByTestId("insights-restored-day")).toHaveTextContent("2026-10-14");
     fireEvent.click(screen.getByRole("tab", { name: "Schedule" }));
     fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
+    fireEvent.click(screen.getByRole("button", { name: "Meeting files" }));
     expect(screen.getByTestId("insights-account")).toHaveTextContent("second");
     expect(screen.getByTestId("insights-restored-day")).toHaveTextContent("none");
   });
@@ -673,7 +668,7 @@ describe("three-account Calendar board", () => {
     fireEvent.click(await screen.findByRole("menuitemradio", { name: /third@example.com/ }));
     expect(screen.getByRole("button", { name: "Show schedule for third@example.com" })).toBeInTheDocument();
     view.rerender(page({ ...status, accounts: status.accounts.filter(account => account.account_id !== "third") }));
-    expect(await screen.findByRole("button", { name: "Show schedule for All 2 calendars" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Show schedule for All calendars" })).toBeInTheDocument();
   });
 
   it("keeps the Schedule focused on meetings and free time", async () => {

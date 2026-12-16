@@ -6,14 +6,13 @@ import { shiftCalendarDate } from "./calendar-schedule-presentation";
 import { Browser } from "@capacitor/browser";
 import presentationStyles from "./calendar-presentation.module.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown } from "@/components/icons";
+import { AlertTriangle } from "@/components/icons";
 import { Cake, Confetti } from "@/components/icons/ui/calendar-occasion-icons";
 import { AppPageContentRegion, AppPageHeaderRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -25,7 +24,7 @@ import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
 import { isCalendarEventEnded, isFinalInvitationResponse } from "@/lib/calendar/calendar-event-status";
 import { boardOccasionKind, isCountedBoardEvent } from "@/lib/calendar/calendar-board-event";
-import type { GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
+import type { GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import { declineLabel, declinedGuests, personName } from "@/lib/calendar/calendar-decline-label";
 import { calendarEventPeople, calendarHusshPerson, verifiedCalendarAccountPhoto, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import type { CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
@@ -36,6 +35,7 @@ import { CalendarCompactAction } from "./calendar-compact-action";
 import { CalendarInvitationsBoard } from "./calendar-invitations-board";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import { CalendarInsights } from "./calendar-insights";
+import { CalendarInsightsActivity } from "./calendar-insights-activity";
 import { CalendarAccountSwitcher } from "./calendar-account-switcher";
 import { CalendarScheduleView, scopeAccounts, scopedDayEvents, type SchedulePeriod } from "./calendar-schedule-view";
 import { readScheduleDay, readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
@@ -130,33 +130,6 @@ function accountEmailParts(email: string | null): [string, string] {
   return at > 0 ? [value.slice(0, at), value.slice(at)] : [value, ""];
 }
 
-function CalendarAccountPicker({ accounts, value, onChange, people }: {
-  accounts: GoogleCalendarAccount[]; value: string; onChange: (accountId: string) => void; people: CalendarHusshPeople;
-}) {
-  const selected = accounts.find(account => account.account_id === value);
-  const selectedEmail = accountLabel(selected?.google_email || null);
-  return <div className={styles.accountPicker}>
-    <span className={styles.accountPickerLabel}>Calendar account</span>
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild><button type="button" className={styles.accountPickerTrigger} aria-label={`Calendar account: ${selectedEmail}`} title={selectedEmail}>
-        {selected ? <CalendarPersonAvatar name={selectedEmail} photoUrl={verifiedCalendarAccountPhoto(selected, selectedEmail, people)} size="sm" source="hussh" /> : null}
-        <span className={styles.accountPickerEmail}>{selectedEmail}</span><ChevronDown aria-hidden="true" className={styles.accountPickerChevron} />
-      </button></DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className={`${styles.accountPickerMenu} ${presentationStyles.scope}`} data-one-type-scale="16-14-12" data-connect-type-scale="page">
-        <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
-          {accounts.map(account => {
-            const email = accountLabel(account.google_email);
-            return <DropdownMenuRadioItem key={account.account_id} value={account.account_id} title={email} className={styles.accountPickerItem}>
-              <CalendarPersonAvatar name={email} photoUrl={verifiedCalendarAccountPhoto(account, email, people)} size="sm" source="hussh" />
-              <span className={styles.accountPickerEmail}>{email}</span>
-            </DropdownMenuRadioItem>;
-          })}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  </div>;
-}
-
 export function CalendarAccountBoard({ userId, status, calendarPeople, busy, connectionRevision, connectionNotice, scheduleTasks = NO_TASKS, taskActions = null, token, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken, onAddAccount, onReconnectAccount, onDisconnectAccount, onAllowMeetingFiles, onConnect, onMailConnect, onFollowupMailConnect, onChat }: Props) {
   const nativeFrame = useNativeCalendarFrame();
   const nativeEnabled = useNativeCalendarEnabled();
@@ -171,15 +144,10 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const today = calendarDate(now, zone);
   const [date, setDate] = useState(today);
   const [tab, setTab] = useState<"board" | "invitations" | "insights">(restored ? "insights" : "board");
-  const [invitationAccount, setInvitationAccount] = useState(status.accounts?.[0]?.account_id || "default");
-  const [insightsAccount, setInsightsAccount] = useState(restored?.accountId || status.accounts?.[0]?.account_id || "default");
-  useEffect(() => {
-    const accounts = status.accounts;
-    if (!accounts?.length) return;
-    const remaining = accounts[0]!.account_id;
-    setInvitationAccount(current => accounts.some(account => account.account_id === current) ? current : remaining);
-    setInsightsAccount(current => accounts.some(account => account.account_id === current) ? current : remaining);
-  }, [status.accounts]);
+  const [scope, setScope] = useState(restored?.accountId || "all");
+  const invitationAccount = scope === "all" ? status.accounts?.find(account => account.connected)?.account_id || "default" : scope;
+  const insightsAccount = scope === "all" ? status.accounts?.find(account => account.connected)?.account_id || "default" : scope;
+  const selectedInsightsAccount = status.accounts?.find(account => account.account_id === insightsAccount);
   const [followupIntent, setFollowupIntent] = useState<{ accountId: string; requestId: string } | null>(null);
   const intentRead = useRef(false);
   useEffect(() => {
@@ -192,7 +160,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         !status.accounts?.some(account => account.account_id === accountId)) return;
     intentRead.current = true;
     setFollowupIntent({ accountId, requestId });
-    setInsightsAccount(accountId);
+    setScope(accountId);
     setTab("insights");
   }, [status.accounts]);
   useEffect(() => {
@@ -201,7 +169,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const [views, setViews] = useState<Record<string, "events" | "free">>({});
   const [revision, setRevision] = useState(0);
   const [period, setPeriod] = useState<SchedulePeriod>("day");
-  const [scope, setScope] = useState("all");
   // A calendar that is no longer connected cannot stay selected; show everything that is.
   useEffect(() => {
     if (scope !== "all" && !status.accounts?.some(account => account.account_id === scope && account.connected)) setScope("all");
@@ -217,7 +184,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   // A private agent reads every connected account on its own login; the accounts it names are read, never guessed.
   const readAccounts = useRef(status.accounts); readAccounts.current = status.accounts;
   const privateOwner = knownConnectorCustody(userId) === true;
-  // Booking, Invitations and Insights run on the private agent's primary login until its doors name an account.
+  // Existing booking and invitation actions still use the private agent's primary login.
   // A second account is never shown the primary's data or booked into by mistake.
   const primaryOnly = (accountId: string) => privateOwner && accountId !== "default";
   const primaryEmail = status.accounts?.find(account => account.account_id === "default")?.google_email;
@@ -434,9 +401,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       {/* The app's top bar names the screen; the account chip and menu sit beside the profile, as in Mail, on every tab. */}
       {coverageWarning && <p role="status">{coverageWarning}</p>}
       <PageHeader title="Calendar" titleRole="agent" titleVisuallyHidden className={styles.accountSummary} />
-      <CalendarAccountSwitcher accounts={status.accounts || []} includeAll={tab === "board"} disabled={busy || actionBusy} status={status}
-        value={tab === "board" ? scope : tab === "invitations" ? invitationAccount : insightsAccount}
-        onSelect={tab === "board" ? setScope : tab === "invitations" ? setInvitationAccount : setInsightsAccount}
+      <CalendarAccountSwitcher accounts={status.accounts || []} people={people} includeAll={tab !== "invitations"} disabled={busy || actionBusy} status={status}
+        value={tab === "invitations" ? invitationAccount : scope}
+        onSelect={setScope}
         manage={{ onAddAccount, onDisconnect: onDisconnectAccount, onReconnect: onReconnectAccount, busy: busy || actionBusy }} />
       <NativeCalendarReactOnly>
         <TopBarRouteExtension width="agent">
@@ -457,8 +424,24 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
         {/* The account is chosen in the top bar beside the profile, the one selector for this tab. */}
         {primaryOnly(invitationAccount) ? primaryOnlyNotice("Invitations") : status.accounts?.find(account => account.account_id === invitationAccount)?.connected ? <CalendarInvitationsBoard key={invitationAccount} userId={userId} accountId={invitationAccount} onReconnectAccount={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)} accountEmail={status.accounts.find(account => account.account_id === invitationAccount)?.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={invitationAccount === "default" ? onConnect : () => onReconnectAccount(invitationAccount)} onSchedule={value => { setDate(value); setTab("board"); }} onReviewFollowupMeeting={(request, startAt, endAt, timeZone) => setBooking({ start_at: startAt, end_at: endAt, accountId: invitationAccount, scope: "account", titleHint: request.title, timeZoneHint: timeZone, followupRequest: { id: request.id, revision: request.revision } })} /> : <p role="alert">Reconnect this account to see its invitations.</p>}
       </section> : <section className={styles.secondary} aria-label="Calendar insights">
-        <CalendarAccountPicker accounts={status.accounts || []} value={insightsAccount} onChange={setInsightsAccount} people={people} />
-        {primaryOnly(insightsAccount) ? primaryOnlyNotice("Insights") : status.accounts?.find(account => account.account_id === insightsAccount)?.connected ? <CalendarInsights key={`${userId}:${insightsAccount}:${zone}`} userId={userId} account={status.accounts.find(account => account.account_id === insightsAccount)!} today={today} zone={zone} connectionRevision={connectionRevision} refreshRevision={insightsRefreshRevision} refreshControl="external" initialLibrary={restored?.accountId === insightsAccount ? restored : null} getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAllowMeetingFiles={onAllowMeetingFiles} onFollowupMailConnect={onFollowupMailConnect} followupRequestId={followupIntent?.accountId === insightsAccount ? followupIntent.requestId : null} onFollowupIntentHandled={() => setFollowupIntent(null)} onReviewFollowupMeeting={(request, startAt, endAt, timeZone) => setBooking({ start_at: startAt, end_at: endAt, accountId: insightsAccount, scope: "account", titleHint: request.title, timeZoneHint: timeZone, followupRequest: { id: request.id, revision: request.revision } })} /> : <p role="alert">Reconnect this account to see its insights.</p>}
+        <CalendarInsightsActivity key={`${userId}:${scope}:${zone}`} userId={userId} accounts={status.accounts || []}
+          scope={scope} today={today} zone={zone} now={now} revision={insightsRefreshRevision + (connectionRevision || 0)}
+          getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken}
+          onReconnect={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)} onChanged={() => notifyCalendarChanged(userId)}
+          initialFiles={Boolean(restored?.accountId === insightsAccount || followupIntent?.accountId === insightsAccount)}
+          followupsAvailable={Boolean(onFollowupMailConnect)}
+          files={!privateOwner && selectedInsightsAccount?.connected ? (close, showFollowups) => <CalendarInsights embedded showFollowups={showFollowups} onClose={close}
+            key={`${userId}:${insightsAccount}:${zone}`} userId={userId} account={selectedInsightsAccount}
+            today={today} zone={zone} connectionRevision={connectionRevision} refreshRevision={insightsRefreshRevision}
+            refreshControl="external" initialLibrary={restored?.accountId === insightsAccount ? restored : null}
+            getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken}
+            onAllowMeetingFiles={onAllowMeetingFiles} onFollowupMailConnect={onFollowupMailConnect}
+            followupRequestId={followupIntent?.accountId === insightsAccount ? followupIntent.requestId : null}
+            onFollowupIntentHandled={() => setFollowupIntent(null)}
+            onReviewFollowupMeeting={(request, startAt, endAt, timeZone) => setBooking({
+              start_at: startAt, end_at: endAt, accountId: insightsAccount, scope: "account", titleHint: request.title,
+              timeZoneHint: timeZone, followupRequest: { id: request.id, revision: request.revision },
+            })} /> : undefined} />
       </section>}
       </div>
       <div className={styles.footer}><Button onClick={() => onChat()} disabled={busy}>Try Calendar Agent with One</Button></div>
@@ -557,7 +540,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   </AppPageShell>;
   if (!nativeEnabled) return content;
   const selectedPaneAccount = tab === "invitations" ? invitationAccount : insightsAccount;
-  const selectedPaneConnected = status.accounts?.find(account => account.account_id === selectedPaneAccount)?.connected;
+  const selectedPaneConnected = tab === "insights" || status.accounts?.find(account => account.account_id === selectedPaneAccount)?.connected;
   const base: CalendarNativeSection[] = [{ key: "calendar-controls", title: `${status.accounts?.length || accounts.length} of ${calendarAccountLimit(status)} Google accounts added`, layout: "toolbar", rows: [
     ...(coverageWarning ? [{ key: "coverage", label: coverageWarning }] : []),
     { key: "account-actions", label: "Calendar actions", inlineActions: [
@@ -568,9 +551,10 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   ] }];
   if (tab !== "board") {
     const chosen = status.accounts?.find(account => account.account_id === selectedPaneAccount);
-    const choices = (status.accounts || []).map(account => ({ key: account.account_id, label: accountLabel(account.google_email), selected: selectedPaneAccount === account.account_id,
-      run: () => tab === "invitations" ? setInvitationAccount(account.account_id) : setInsightsAccount(account.account_id) }));
-    if (chosen && choices.length) base.push({ key: "account-selection", rows: [{ key: "calendar-account", label: "Calendar account", detail: accountLabel(chosen.google_email),
+    const choices = (status.accounts || []).map(account => ({ key: account.account_id, label: accountLabel(account.google_email), selected: (tab !== "insights" || scope !== "all") && selectedPaneAccount === account.account_id,
+      run: () => setScope(account.account_id) }));
+    if (tab === "insights" && choices.length > 1) choices.unshift({ key: "all", label: "All calendars", selected: scope === "all", run: () => setScope("all") });
+    if (chosen && choices.length) base.push({ key: "account-selection", rows: [{ key: "calendar-account", label: "Calendar account", detail: tab === "insights" && scope === "all" ? "All calendars" : accountLabel(chosen.google_email),
       person: { name: accountLabel(chosen.google_email), photoUrl: verifiedCalendarAccountPhoto(chosen, chosen.google_email ?? "", people) },
       ...(choices.length > 1 ? { choices } : {}),
     }] });
@@ -651,7 +635,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     }
   } else if (!selectedPaneConnected) sections.push({ key: "reconnect", rows: [{ key: "reconnect-description", label: `Reconnect this account to see its ${tab}.` }, { key: "reconnect-account", label: "Reconnect account", web: true, enabled: !busy, run: () => onReconnectAccount(selectedPaneAccount) }] });
   return <NativeCalendarBoardScope tabs={{ label: "Calendar sections", options: (["board", "invitations", "insights"] as const).map(value => ({ key: value, label: value === "board" ? "Schedule" : value === "invitations" ? "Invitations" : "Insights", selected: tab === value, run: () => setTab(value) })) }} sections={base}
-    webChild={Boolean(selected && selectedEvent || booking || occasionAccount && occasionEvents.length || actionBusy)}>
+    webChild={Boolean(tab === "insights" || selected && selectedEvent || booking || occasionAccount && occasionEvents.length || actionBusy)}>
     {content}
     <NativeCalendarLayer active={tab === "board" || !selectedPaneConnected} title="Calendar" sections={sections} calendarDate={tab === "board" ? { key: "board", label: "Calendar board date", value: date, timeZone: zone, enabled: !busy && !actionBusy, change: setDate } : undefined}
       fallback={null} />

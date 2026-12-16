@@ -68,11 +68,13 @@ test("@presentation Calendar account pickers show verified portraits and readabl
   const { errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, true, "transparent");
   for (const section of ["Insights", "Invitations"]) {
     await page.getByRole("tab", { name: section, exact: true }).click();
-    const owner = page.getByRole("button", { name: "Calendar account: qa-owner@example.com" });
-    await expect.poll(() => owner.locator("[data-photo-source=hussh] img").evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
+    const picker = page.getByTestId("calendar-account-chip");
+    await expect(page.getByRole("button", { name: /^Calendar account:/ })).toHaveCount(0);
     if (section === "Invitations") await expect(page.getByRole("heading", { name: "Needs your reply" })).toBeVisible();
-    await owner.press("Enter");
-    await expect(owner).toHaveAttribute("aria-expanded", "true");
+    await picker.press("Enter");
+    await expect(picker).toHaveAttribute("aria-expanded", "true");
+    const owner = page.getByRole("menuitemradio", { name: /qa-owner@example.com/ });
+    await expect.poll(() => owner.locator("[data-photo-source=hussh] img").evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
     const work = page.getByRole("menuitemradio", { name: /qa-work@example.com/ });
     await expect.poll(() => work.locator("[data-photo-source=hussh] img").evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
     await expect(work.locator("[data-slot=avatar-fallback]")).toHaveText("Q");
@@ -501,35 +503,32 @@ test("invitation titles retain source spacing and wrap within the card", async (
 
 for (const width of [390, 1280]) {
   test(`Calendar Insights library and notes at ${width}px`, async ({ page }) => {
-    const fixture = await openFixture(page, width);
-    await page.route("**/api/one/calendar/insights", route => route.fulfill({ json: {
-      complete: true, meeting_count: 8, meeting_minutes: 480, overlaps: 1, back_to_back: 2, time_zone: "Asia/Kolkata",
-      days: [12, 13, 14, 15, 16, 17, 18].map((day, index) => ({ date: `2026-10-${day}`, minutes: [60, 120, 180, 60, 60, 0, 0][index], meetings: 1 })),
-      recurring: [{ title: "QA weekly review", minutes: 60 }], focus: [{ start_at: "2026-10-15T09:30:00Z", end_at: "2026-10-15T11:30:00Z" }],
-    } }));
+    const fixture = await openFixture(page, width, false, "standard", false, true);
     await page.route("**/api/one/calendar/meetings", route => {
-      const body = route.request().postDataJSON() as { date: string; time_zone: string; query: string };
+      const body = route.request().postDataJSON() as { date: string; time_zone: string; query: string; mode?: string; account_id: string };
+      if (body.mode === "activity" || body.mode === "history") return route.fulfill({
+        json: { account_id: body.account_id, complete: true, memory_complete: true, next_offset: null, events: [] },
+      });
       const rows = [
         { id: "notes", calendar_id: "primary", account_id: "default", occurrence_id: "a".repeat(64), grant_id: "b".repeat(64), sources: [{ calendar_id: "primary", event_id: "notes" }], title: "QA Design review", start: { dateTime: "2026-10-14T09:00:00Z" }, artifact_kinds: ["notes"], availability: { notes: "available" }, discovery: "checked", file_state: "available" },
         { id: "video", calendar_id: "primary", account_id: "default", occurrence_id: "c".repeat(64), grant_id: "b".repeat(64), sources: [{ calendar_id: "primary", event_id: "video" }], title: "QA Product demo", start: { dateTime: "2026-10-14T08:00:00Z" }, artifact_kinds: ["recording"], availability: { recording: "available" }, discovery: "checked", file_state: "available" },
       ];
-      return route.fulfill({ json: { complete: true, calendar_complete: true, next_cursor: null, limitations: [], checked_events: 2, meeting_file_access: "ready", account_id: "default", date: body.date, time_zone: body.time_zone, meetings: rows.filter(row => row.title.toLowerCase().includes((body.query || "").toLowerCase())) } });
+      return route.fulfill({ json: { complete: true, calendar_complete: true, next_cursor: null, limitations: [], checked_events: 2, meeting_file_access: "ready", account_id: body.account_id, date: body.date, time_zone: body.time_zone, meetings: rows.filter(row => row.title.toLowerCase().includes((body.query || "").toLowerCase())) } });
     });
     await page.route(/\/api\/one\/calendar\/meetings\/(?:approved-)?detail$/, route => route.fulfill({ json: { complete: true, discovery: "checked", calendar_id: "primary", event: { title: "QA Design review" }, artifacts: [
       { file_id: "qa-doc", kind: "notes", state: "available", title: "QA Meeting notes", url: "https://docs.google.com/document/d/qa-doc", text: "Synthetic browser fixture only.", text_format: "plain", can_download: true },
       { file_id: "qa-transcript", kind: "transcript", state: "permission_required" },
     ] } }));
     await page.getByRole("tab", { name: "Insights", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Executive snapshot" })).toBeVisible();
-    await expect(page.getByText("8", { exact: true })).toHaveCSS("line-height", "36px");
-    await expect(page.locator(".recharts-cartesian-axis-tick text").first()).toHaveCSS("line-height", "18px");
-    await page.locator(".recharts-bar-rectangle").nth(1).hover();
-    const chartValue = page.locator('[data-slot="chart-tooltip-value"]');
-    await expect(chartValue).toHaveCSS("font-family", /Google Sans Flex|Plus Jakarta Sans/);
-    await expect(chartValue).toHaveCSS("font-weight", "550");
-    await expect(page.getByRole("heading", { name: "Focus opportunities" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "This week at a glance" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Schedule health & recent changes" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Past & cancelled meetings" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Calendar account:/ })).toHaveCount(0);
+    const chart = page.getByRole("button", { name: /^Monday,/ });
+    await chart.click();
+    await expect(chart).toHaveAttribute("aria-pressed", "true");
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-overview-${width}.png`), fullPage: true });
-    const libraryEntry = page.getByRole("button", { name: /Recordings & Notes/ });
+    const libraryEntry = page.getByRole("button", { name: "Meeting files" });
     await libraryEntry.scrollIntoViewIfNeeded();
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-entry-${width}.png`) });
     await libraryEntry.click();
