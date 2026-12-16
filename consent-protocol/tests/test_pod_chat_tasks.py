@@ -576,3 +576,26 @@ async def test_cancel_after_child_was_deleted(owner, monkeypatch):
     [stopped] = await service.execute(Control(**key, operation="cancel", revision=review.revision))
     assert stopped.state == "cancelled"
     assert await owner.sessions.get_session(app_name=APP, user_id="owner", session_id="B") is None
+
+
+@pytest.mark.parametrize("scope", [None, {}, [], "unrecognized"])
+def test_history_omits_malformed_or_unknown_completion_scope(scope):
+    from hushh_mcp.one_adk.chat_task import receipt_text
+
+    event = SimpleNamespace(
+        content=None,
+        author="one",
+        id="task-sample-3",
+        invocation_id="task-sample-3",
+        custom_metadata={
+            "chat_task": {
+                "conversation_id": "parent",
+                "task_id": "sample",
+                "revision": 3,
+                "state": "completed",
+                "verified": True,
+                "scope": scope,
+            }
+        },
+    )
+    assert receipt_text(event, "parent") == ""

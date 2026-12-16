@@ -95,8 +95,11 @@ def receipt_text(event: Any, conversation_id: str) -> str:
         return "One couldn’t finish the chat task."
     if data.get("state") != "completed" or data.get("verified") is not True:
         return ""
+    scope = data.get("scope")
+    if not isinstance(scope, str):
+        return ""
     return {
         "read_chat": "Chat task finished. Open Chat tasks in the original chat to read the answer.",
         "save_note": "Private note saved. Open Chat tasks in the original chat to read it.",
         "create_task": "Personal task created. Open Chat tasks in the original chat for details.",
-    }.get(data.get("scope"), "")
+    }.get(scope, "")
