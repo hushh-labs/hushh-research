@@ -13889,9 +13889,7 @@ class OneLocationAgentService:
                 )
                 for row in membership_rows or []:
                     muid = str(row.get("user_id") or "").strip()
-                    matched_cname = circle_name_by_id.get(
-                        str(row.get("circle_id") or "").strip()
-                    )
+                    matched_cname = circle_name_by_id.get(str(row.get("circle_id") or "").strip())
                     if muid and matched_cname:
                         names = member_circles.setdefault(muid, [])
                         if matched_cname not in names:

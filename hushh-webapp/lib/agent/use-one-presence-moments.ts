@@ -53,7 +53,7 @@ export function useCompletionHold(
   useEffect(() => {
     const finished = wasStreaming.current && !streaming && hasOutput;
     wasStreaming.current = streaming;
-    if (streaming) {
+    if (streaming || !hasOutput) {
       setDone(false);
       return;
     }
