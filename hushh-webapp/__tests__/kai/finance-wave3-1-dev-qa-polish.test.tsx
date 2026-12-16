@@ -8,6 +8,7 @@ vi.mock("next/navigation", () => ({
 
 import { buildPlaidDataModel, buildPortfolioDataModel } from "@/lib/a2ui/vault-finance-hydration";
 import { toSecurityRecord } from "@/lib/kai/plaid-vault/snapshot-records";
+import { toPortfolioData } from "@/lib/kai/plaid-vault/projection";
 import { isCashEquivalentHolding } from "@/lib/kai/holding-validation";
 import { derivePortfolioRiskBucket } from "@/lib/kai/portfolio-risk";
 import { getStatementSnapshotOptions } from "@/lib/kai/brokerage/financial-sources";
@@ -234,5 +235,110 @@ describe("Wave 3.1 live Dev QA & Jhumma PDF fixes", () => {
     expect(trustText).toContain("CRD 1037916");
     expect(trustText).toContain("No reviews yet");
     expect(trustText).not.toContain("Verified · No reviews yet");
+  });
+
+  it("preserves spot crypto ETF investability and debate eligibility while keeping spot BTC out of Cash", () => {
+    const ibit = toSecurityRecord({
+      security_id: "sec_ibit",
+      ticker_symbol: "IBIT",
+      name: "iShares Bitcoin Trust",
+      type: "etf",
+      subtype: "etf",
+      is_cash_equivalent: false,
+      close_price: 55.2,
+    });
+    const curBtc = toSecurityRecord({
+      security_id: "sec_cur_btc",
+      ticker_symbol: "CUR:BTC",
+      name: "Bitcoin",
+      type: "cash",
+      is_cash_equivalent: true,
+      close_price: 94000,
+    });
+
+    expect(ibit.type).toBe("etf");
+    expect(ibit.is_cash_equivalent).toBe(false);
+    expect(curBtc.type).toBe("cryptocurrency");
+    expect(curBtc.is_cash_equivalent).toBe(false);
+
+    const projected = toPortfolioData({
+      connections_v1: {
+        item_1: {
+          item_id: "item_1",
+          institution_id: "ins_1",
+          institution_name: "Brokerage",
+          status: "connected",
+          last_refreshed_at: "2026-12-17T00:00:00.000Z",
+        },
+      },
+      accounts_v1: {
+        acct_1: {
+          account_id: "acct_1",
+          item_id: "item_1",
+          name: "Brokerage",
+          type: "investment",
+          subtype: "brokerage",
+          mask: "1234",
+          balances: { current: 15000, available: 0, iso_currency_code: "USD" },
+        },
+      },
+      securities_v1: {
+        sec_ibit: ibit,
+        sec_cur_btc: curBtc,
+      },
+      holdings_v1: {
+        "item_1:acct_1:sec_ibit": {
+          item_id: "item_1",
+          account_id: "acct_1",
+          security_id: "sec_ibit",
+          quantity: 100,
+          institution_price: 55.2,
+          institution_value: 5520,
+          cost_basis: 5000,
+          iso_currency_code: "USD",
+          institution_price_as_of: "2026-12-17",
+        },
+        "item_1:acct_1:sec_cur_btc": {
+          item_id: "item_1",
+          account_id: "acct_1",
+          security_id: "sec_cur_btc",
+          quantity: 0.1,
+          institution_price: 94000,
+          institution_value: 9400,
+          cost_basis: 9000,
+          iso_currency_code: "USD",
+          institution_price_as_of: "2026-12-17",
+        },
+      },
+    });
+
+    const ibitRow = projected?.holdings.find((h) => h.symbol === "IBIT");
+    const btcRow = projected?.holdings.find((h) => h.security_id === "sec_cur_btc");
+    expect(ibitRow?.asset_class).toBe("etf");
+    expect(ibitRow?.is_cash_equivalent).toBe(false);
+    expect(ibitRow?.is_investable).toBe(true);
+    expect(ibitRow?.debate_eligible).toBe(true);
+    expect(btcRow?.asset_class).toBe("cryptocurrency");
+    expect(btcRow?.is_cash_equivalent).toBe(false);
+    expect(btcRow?.is_investable).toBe(false);
+  });
+
+  it("preserves single explicit non-USD currency when view.currency is null alongside currency-less cash rows", () => {
+    const resource = {
+      userId: "owner-1",
+      activeSource: "statement",
+      statementSnapshots: [{ id: "snap-inr", imported_at: "2026-12-17T00:00:00Z" }],
+      activeStatementSnapshotId: "snap-inr",
+      availableSources: ["statement"],
+      activePortfolio: {
+        holdings: [
+          { symbol: "INFY", name: "Infosys", quantity: 10, price: 1500, market_value: 15000, currency: "INR" },
+          { symbol: "CASH", name: "Cash Sweep", quantity: 1, price: 5000, market_value: 5000, is_cash_equivalent: true },
+        ],
+      },
+    } as unknown as KaiFinancialResource;
+
+    const model = buildPortfolioDataModel(resource, true);
+    expect(String(model.totalValue)).toContain("₹");
   });
 });
