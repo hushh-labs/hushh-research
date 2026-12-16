@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   calendarAccountHash,
   clearGoogleOAuthAttempt,
+  createGoogleOAuthPopupAttempt,
   consumeStoredGoogleOAuthPopupSettlement,
   openGoogleOAuthPopup,
   persistGoogleOAuthSameWindowAttempt,
@@ -77,6 +78,64 @@ describe("openGoogleOAuthPopup", () => {
       ...attempt, targetAccountId: "default",
     }));
     expect(readGoogleOAuthPopupAttempt()).toBeNull();
+  });
+
+  it("preserves explicit popup mode for optional first-connection scopes", () => {
+    const attempt = { ...createGoogleOAuthPopupAttempt("calendar", {
+      ownerId: "synthetic-owner", meetingFiles: true,
+    }), returnMode: "popup" };
+    window.sessionStorage.setItem("one_google_oauth_popup_attempt_v1", JSON.stringify(attempt));
+    expect(readGoogleOAuthPopupAttempt()).toEqual(attempt);
+  });
+
+  const renewal = () => createGoogleOAuthPopupAttempt("calendar", {
+    ownerId: "synthetic-owner", accessLevel: "manage", calendarAdditional: true,
+    targetAccountId: "second", meetingFiles: true,
+  });
+  const meetingReturn = {
+    accountId: "second", day: "2026-12-16", timeZone: "America/Los_Angeles", filter: "notes" as const, query: "",
+  };
+
+  it("round-trips a targeted in-place meeting renewal through both popup stores", () => {
+    const attempt = renewal();
+    const popup = {
+      sessionStorage: window.sessionStorage, document: { title: "" }, focus: vi.fn(), close: vi.fn(),
+    } as unknown as Window;
+    vi.spyOn(window, "open").mockReturnValue(popup);
+    expect(openGoogleOAuthPopup(attempt)).toBe(popup);
+    expect(readGoogleOAuthPopupAttempt()).toEqual(attempt);
+    window.sessionStorage.clear();
+    expect(readGoogleOAuthPopupAttempt()).toEqual(attempt);
+  });
+
+  it.each([
+    { service: "gmail_read" }, { ownerId: " " }, { accessLevel: undefined },
+    { inPlaceMeetingRenewal: undefined }, { inPlaceMeetingRenewal: "true" }, { meetingFiles: undefined },
+    { meetingReturn },
+    { targetAccountId: undefined }, { targetAccountId: "default" }, { targetAccountId: 123 }, { targetAccountId: "bad/id" },
+    { calendarAdditional: undefined }, { returnMode: "same_window" },
+    { expectedSubjectSha256: "a".repeat(64) }, { priorGrantGeneration: "prior" },
+    { meetingReturn: { ...meetingReturn, accountId: "other" } }, { meetingReturn: {} },
+  ])("rejects invalid in-place meeting renewal metadata %j", invalid => {
+    window.sessionStorage.setItem("one_google_oauth_popup_attempt_v1", JSON.stringify({ ...renewal(), ...invalid }));
+    expect(readGoogleOAuthPopupAttempt()).toBeNull();
+  });
+
+  it("requires the original meeting return identity for a library upgrade", () => {
+    const attempt = createGoogleOAuthPopupAttempt("calendar", {
+      ownerId: "synthetic-owner", accessLevel: "manage", calendarAdditional: true,
+      targetAccountId: "second", meetingFiles: true, meetingReturn,
+    });
+    const key = "one_google_oauth_popup_attempt_v1";
+    window.sessionStorage.setItem(key, JSON.stringify(attempt));
+    expect(readGoogleOAuthPopupAttempt()).toEqual(attempt);
+    for (const invalid of [{ meetingReturn: undefined }, { targetAccountId: "other" },
+      { meetingFiles: undefined }, { targetAccountId: undefined }]) {
+      window.sessionStorage.setItem(key, JSON.stringify({ ...attempt, ...invalid }));
+      expect(readGoogleOAuthPopupAttempt()).toBeNull();
+    }
+    expect(persistGoogleOAuthSameWindowAttempt(attempt)).toBe(true);
+    expect(readGoogleOAuthPopupAttempt()).toEqual({ ...attempt, returnMode: "same_window" });
   });
 
   it("persists and identifies the same-window Calendar fallback", () => {
