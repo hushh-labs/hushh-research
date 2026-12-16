@@ -14,6 +14,8 @@ Every owner-scoped tool strictly asserts ``tool_context.user_id == pod_owner_id`
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
 import math
 import os
@@ -24,6 +26,15 @@ from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import BaseTool, FunctionTool, ToolContext
 from google.adk.tools.base_toolset import BaseToolset, ToolPredicate
 
+from hushh_mcp.agents.kai.stock_committee_adk import (
+    enrich_quote_with_shared_company_facts,
+    fetch_shared_news,
+    fetch_shared_peer_quotes,
+    fetch_shared_sec_facts,
+    prepare_ticker_dossier,
+    resolve_committee_adk_model,
+    run_kai_stock_committee,
+)
 from hushh_mcp.one_adk.advisor_tools import (
     prepare_advisor_review_brief,
 )
@@ -33,16 +44,24 @@ from hushh_mcp.one_adk.advisor_tools import (
 from hushh_mcp.one_adk.earnings_tools import get_my_earnings_summary
 from hushh_mcp.one_adk.finance_market_tools import (
     get_cached_stock_verdict,
+    get_market_movers,
     get_market_quotes,
     normalize_tickers,
 )
 from hushh_mcp.one_adk.native_portfolio_context import (
     STATE_IN_POD_PORTFOLIO_MIRROR,
     STATE_PORTFOLIO_THREAD_ID,
+    cache_ephemeral_portfolio_mirror,
     get_ephemeral_portfolio_mirror,
 )
+from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE
+from hushh_mcp.one_adk.statement_artifact_staging import (
+    commit_staged_statement_artifact,
+    load_staged_statement_manifest,
+    stage_statement_import_artifact,
+)
 from hushh_mcp.runtime_settings import (
     one_finance_chat_semantic_brain_enabled,
     pod_mode,
@@ -342,6 +361,228 @@ def _portfolio_device_bridge_available(tool_context: ToolContext) -> bool:
     return bool(getter(STATE_PORTFOLIO_CONTEXT_ENABLED)) if callable(getter) else False
 
 
+_CASH_EQUIVALENT_SYMBOLS: frozenset[str] = frozenset(
+    {"CASH", "USD", "SPAXX", "VMFXX", "SWVXX", "FDRXX", "MMF", "SGOV", "BIL"}
+)
+_KNOWN_EQUITY_ETFS: frozenset[str] = frozenset(
+    {
+        "SPY",
+        "VOO",
+        "IVV",
+        "VTI",
+        "QQQ",
+        "QQQM",
+        "VUG",
+        "SCHD",
+        "DIA",
+        "IWM",
+        "VYM",
+        "VIG",
+        "VNQ",
+        "VEA",
+        "VWO",
+        "VXUS",
+        "EFA",
+        "IEFA",
+        "GLD",
+        "SLV",
+        "VFIAX",
+        "FXAIX",
+        "SWPPX",
+        "VTSAX",
+        "VTIAX",
+        "NIFTYBEES",
+        "JUNIORBEES",
+    }
+)
+_BOND_ETFS: frozenset[str] = frozenset(
+    {"BND", "AGG", "TLT", "VBTLX", "VCIT", "IEF", "SHY", "LQD", "HYG", "MUB", "TIP", "VGIT"}
+)
+_INTERNATIONAL_ETFS: frozenset[str] = frozenset(
+    {"VXUS", "VEA", "VWO", "VTIAX", "EFA", "IEFA", "IXUS", "ACWX", "IEMG"}
+)
+_MEGA_CAP_TECH_SYMBOLS: frozenset[str] = frozenset(
+    {
+        "AAPL",
+        "MSFT",
+        "NVDA",
+        "AMZN",
+        "GOOGL",
+        "GOOG",
+        "META",
+        "TSLA",
+        "AVGO",
+        "ORCL",
+        "CRM",
+        "ADBE",
+        "AMD",
+        "INTC",
+        "QCOM",
+        "CSCO",
+        "NFLX",
+        "PLTR",
+        "NOW",
+        "SNOW",
+    }
+)
+# Conservative static constituent tech-weight estimates for broad US index ETFs so
+# look-through tech concentration reflects real overlap without extra network calls.
+_ETF_TECH_OVERLAP_WEIGHT: dict[str, float] = {
+    "VOO": 0.32,
+    "SPY": 0.32,
+    "IVV": 0.32,
+    "VFIAX": 0.32,
+    "FXAIX": 0.32,
+    "SWPPX": 0.32,
+    "VTI": 0.30,
+    "VTSAX": 0.30,
+    "QQQ": 0.51,
+    "QQQM": 0.51,
+    "VUG": 0.48,
+    "DIA": 0.20,
+    "SCHD": 0.10,
+}
+
+
+def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
+    """Compute pure <3ms look-through exposure, winners/losers, and concentration analytics."""
+    holdings_raw = mirror.get("holdings") or mirror.get("top_holdings") or []
+    holdings = [row for row in holdings_raw if isinstance(row, dict)]
+    total_value = _safe_float(mirror.get("total_value")) or 0.0
+    cash_value = _safe_float(mirror.get("cash_value")) or 0.0
+
+    single_stock_val = 0.0
+    etf_val = 0.0
+    bond_val = 0.0
+    intl_val = 0.0
+    direct_tech_val = 0.0
+    etf_lookthrough_tech_val = 0.0
+    cost_basis_total = 0.0
+    cost_basis_present = False
+    total_gain_loss = 0.0
+    gain_loss_present = False
+    winning_count = 0
+    losing_rows: list[dict[str, Any]] = []
+    weights: list[tuple[str, float]] = []
+
+    for row in holdings:
+        sym = str(row.get("symbol") or row.get("ticker") or "").strip().upper()
+        if not sym:
+            continue
+        mv = max(0.0, _safe_float(row.get("market_value")) or 0.0)
+        cb = _safe_float(row.get("cost_basis"))
+        gl = _safe_float(row.get("unrealized_gain_loss"))
+        gl_pct = _safe_float(row.get("unrealized_gain_loss_pct"))
+        if cb is not None and cb > 0:
+            cost_basis_total += cb
+            cost_basis_present = True
+        if gl is not None:
+            total_gain_loss += gl
+            gain_loss_present = True
+        if sym in _CASH_EQUIVALENT_SYMBOLS:
+            continue
+
+        weight = (mv / total_value * 100.0) if total_value > 0 else 0.0
+        weights.append((sym, weight))
+        if sym in _BOND_ETFS:
+            bond_val += mv
+            etf_val += mv
+        elif sym in _INTERNATIONAL_ETFS:
+            intl_val += mv
+            etf_val += mv
+        elif sym in _KNOWN_EQUITY_ETFS:
+            etf_val += mv
+            etf_lookthrough_tech_val += mv * _ETF_TECH_OVERLAP_WEIGHT.get(sym, 0.0)
+        else:
+            single_stock_val += mv
+            if sym in _MEGA_CAP_TECH_SYMBOLS:
+                direct_tech_val += mv
+
+        if (gl is not None and gl < 0) or (gl_pct is not None and gl_pct < 0):
+            breakeven_pct: float | None = None
+            if cb is not None and cb > mv and mv > 0:
+                breakeven_pct = round(((cb / mv) - 1.0) * 100.0, 2)
+            elif gl_pct is not None and -99.0 < gl_pct < 0:
+                breakeven_pct = round(((100.0 / (100.0 + gl_pct)) - 1.0) * 100.0, 2)
+            losing_rows.append(
+                {
+                    "symbol": sym,
+                    "name": str(row.get("name") or sym)[:80],
+                    "market_value": round(mv, 2) if mv > 0 else None,
+                    "cost_basis": round(cb, 2) if cb is not None else None,
+                    "weight_pct": round(weight, 2),
+                    "unrealized_gain_loss": round(gl, 2) if gl is not None else None,
+                    "unrealized_gain_loss_pct": round(gl_pct, 2) if gl_pct is not None else None,
+                    "breakeven_pct": breakeven_pct,
+                }
+            )
+        elif (gl is not None and gl > 0) or (gl_pct is not None and gl_pct > 0):
+            winning_count += 1
+
+    weights.sort(key=lambda pair: pair[1], reverse=True)
+    denom = total_value if total_value > 0 else (single_stock_val + etf_val + cash_value)
+    pct = lambda v: round((v / denom) * 100.0, 2) if denom > 0 else 0.0  # noqa: E731
+
+    top_losses_by_amount = sorted(
+        losing_rows,
+        key=lambda item: (
+            item["unrealized_gain_loss"] if item.get("unrealized_gain_loss") is not None else 0.0
+        ),
+    )
+    worst_losses_by_pct = sorted(
+        [row for row in losing_rows if row.get("unrealized_gain_loss_pct") is not None],
+        key=lambda item: float(item["unrealized_gain_loss_pct"]),
+    )
+    total_loss_amount = round(
+        sum(
+            abs(float(row["unrealized_gain_loss"]))
+            for row in losing_rows
+            if isinstance(row.get("unrealized_gain_loss"), (int, float))
+            and float(row["unrealized_gain_loss"]) < 0
+        ),
+        2,
+    )
+    losing_weight_pct = round(
+        sum(float(row.get("weight_pct") or 0.0) for row in losing_rows),
+        2,
+    )
+    direct_tech_pct = pct(direct_tech_val)
+    lookthrough_tech_pct = pct(direct_tech_val + etf_lookthrough_tech_val)
+    taxable_note = (
+        f"Unrealized gains total {total_gain_loss:+,.2f}; trimming appreciated winners in a taxable "
+        "account may trigger capital gains tax, while losing positions may offset gains if harvested."
+        if gain_loss_present and total_gain_loss > 0
+        else "Check account tax status (taxable vs IRA/401k) before selling or harvesting losses."
+    )
+
+    return {
+        "single_stock_pct": pct(single_stock_val),
+        "etf_pct": pct(etf_val),
+        "cash_pct": pct(cash_value),
+        "has_bonds": bond_val > 0,
+        "has_international": intl_val > 0,
+        "top_weight_pct": round(weights[0][1], 2) if weights else 0.0,
+        "top3_weight_pct": round(sum(w for _, w in weights[:3]), 2),
+        "top5_weight_pct": round(sum(w for _, w in weights[:5]), 2),
+        "direct_mega_cap_tech_pct": direct_tech_pct,
+        "lookthrough_tech_pct": lookthrough_tech_pct,
+        "cost_basis_total": round(cost_basis_total, 2) if cost_basis_present else None,
+        "total_unrealized_gain_loss": round(total_gain_loss, 2) if gain_loss_present else None,
+        "winning_count": winning_count,
+        "losing_count": len(losing_rows),
+        "total_positions": max(len(weights), int(mirror.get("holding_count") or 0)),
+        "losers_summary": {
+            "losing_count": len(losing_rows),
+            "total_positions": max(len(weights), int(mirror.get("holding_count") or 0)),
+            "total_loss_amount": total_loss_amount,
+            "losing_portfolio_weight_pct": losing_weight_pct,
+            "top_losses_by_amount": top_losses_by_amount[:8],
+            "worst_losses_by_pct": worst_losses_by_pct[:6],
+        },
+        "taxable_rebalancing_note": taxable_note,
+    }
+
+
 async def read_portfolio_snapshot(
     tool_context: ToolContext,
     section: str = "holdings",
@@ -370,6 +611,7 @@ async def read_portfolio_snapshot(
             "message": "No encrypted portfolio mirror is available yet.",
         }
     holdings = [row for row in (mirror.get("holdings") or []) if isinstance(row, dict)]
+    analytics = compute_portfolio_analytics(mirror)
     return {
         "status": "ok",
         "section": (
@@ -381,9 +623,12 @@ async def read_portfolio_snapshot(
         "observation_date": mirror.get("observation_date"),
         "is_stale_gt_30d": bool(mirror.get("is_stale_gt_30d", False)),
         "total_value": _safe_float(mirror.get("total_value")),
+        "cost_basis_total": analytics.get("cost_basis_total"),
+        "total_unrealized_gain_loss": analytics.get("total_unrealized_gain_loss"),
         "cash_value": _safe_float(mirror.get("cash_value")),
         "holding_count": max(len(holdings), int(mirror.get("holding_count") or 0)),
         "top_holdings": holdings[:12],
+        "analytics": analytics,
         "mirror_source": "pod_pkm_store",
     }
 
@@ -522,32 +767,84 @@ def _compute_portfolio_optimizer_payload(
     top3_weight = sum(w for _, w in weights[:3])
     cash_pct = (cash_value / total_value * 100.0) if (total_value and total_value > 0) else 0.0
     position_count = max(len(weights), int(mirror.get("holding_count") or 0))
+    analytics = compute_portfolio_analytics(
+        {
+            **mirror,
+            "total_value": total_value,
+            "cash_value": cash_value,
+            "holding_count": position_count,
+            "holdings": holdings,
+        }
+    )
+    breakeven_by_sym = {
+        str(row.get("symbol") or "").upper(): row.get("breakeven_pct")
+        for row in (analytics.get("losers_summary", {}).get("top_losses_by_amount") or [])
+        if isinstance(row, dict)
+    }
+    for loser in losers:
+        be = breakeven_by_sym.get(str(loser.get("symbol") or "").upper())
+        if be is not None:
+            loser["breakeven_pct"] = be
 
-    # Bounded 0-100 sub-scores based solely on observed holdings (no fabricated metrics).
-    diversification_score = min(100, max(20, int(round(position_count * 7.5))))
-    concentration_score = min(100, max(15, int(round(100.0 - max(0.0, top_weight - 15.0) * 2.2))))
+    top5_weight = float(analytics.get("top5_weight_pct") or 0.0)
+    lookthrough_tech_pct = float(analytics.get("lookthrough_tech_pct") or 0.0)
+    has_bonds = bool(analytics.get("has_bonds"))
+    has_international = bool(analytics.get("has_international"))
+
+    # Bounded 0-100 sub-scores based solely on observed holdings, accounting for
+    # ETF look-through tech overlap, top-5 clustering, and asset-class breadth.
+    base_div = min(92.0, max(20.0, position_count * 6.5))
+    if not has_bonds and not has_international:
+        base_div -= 12.0
+    elif not has_bonds or not has_international:
+        base_div -= 6.0
+    diversification_score = min(100, max(20, int(round(base_div))))
+
+    single_pen = max(0.0, top_weight - 12.0) * 2.0
+    top5_pen = max(0.0, top5_weight - 45.0) * 0.9
+    tech_pen = max(0.0, lookthrough_tech_pct - 35.0) * 1.35
+    concentration_score = min(100, max(15, int(round(100.0 - single_pen - top5_pen - tech_pen))))
+
     cash_target = 10.0 if risk_profile == "conservative" else 5.0
     cash_score = min(100, max(35, int(round(100.0 - abs(cash_pct - cash_target) * 2.5))))
-    drawdown_score = min(100, max(25, int(round(100.0 - len(losers) * 9.0))))
+    losing_weight_pct = float(
+        analytics.get("losers_summary", {}).get("losing_portfolio_weight_pct") or 0.0
+    )
+    drawdown_score = min(
+        100,
+        max(25, int(round(100.0 - len(losers) * 7.5 - max(0.0, losing_weight_pct - 15.0) * 0.6))),
+    )
     overall_score = int(
         round(
-            diversification_score * 0.30
-            + concentration_score * 0.30
+            diversification_score * 0.25
+            + concentration_score * 0.35
             + cash_score * 0.15
             + drawdown_score * 0.25
         )
     )
 
+    asset_note = (
+        f"{position_count} holdings · bonds & intl present"
+        if (has_bonds and has_international)
+        else f"{position_count} holdings · no bonds or intl"
+        if (not has_bonds and not has_international)
+        else f"{position_count} holdings · {'no bonds' if not has_bonds else 'no international'}"
+    )
+    conc_detail = (
+        f"Top {top_weight:.1f}% · Top 5 {top5_weight:.1f}% · ~{lookthrough_tech_pct:.0f}% look-through tech"
+        if lookthrough_tech_pct >= 20.0
+        else f"Top position {top_weight:.1f}% · Top 3 {top3_weight:.1f}%"
+    )
     health_radar = [
         {
             "dimension": "Diversification",
             "score": diversification_score,
-            "detail": f"{position_count} holdings",
+            "detail": asset_note,
         },
         {
             "dimension": "Concentration",
             "score": concentration_score,
-            "detail": f"Top position {top_weight:.1f}% · Top 3 {top3_weight:.1f}%",
+            "detail": conc_detail,
         },
         {"dimension": "Cash buffer", "score": cash_score, "detail": f"{cash_pct:.1f}% cash"},
         {
@@ -563,6 +860,18 @@ def _compute_portfolio_optimizer_payload(
             {
                 "title": f"Trim concentration in {weights[0][0]}",
                 "detail": f"{weights[0][0]} represents {top_weight:.1f}% of portfolio value; consider staging trims toward <=15%.",
+                "priority": "high",
+            }
+        )
+    if lookthrough_tech_pct >= 42.0:
+        plans.append(
+            {
+                "title": "Address look-through mega-cap tech overlap",
+                "detail": (
+                    f"Direct tech ({analytics['direct_mega_cap_tech_pct']:.1f}%) plus ETF overlap puts "
+                    f"estimated tech exposure near {lookthrough_tech_pct:.1f}%. "
+                    f"{analytics['taxable_rebalancing_note']}"
+                ),
                 "priority": "high",
             }
         )
@@ -623,6 +932,7 @@ def _compute_portfolio_optimizer_payload(
         "losers": losers[:6],
         "plans": plans[:4],
         "advisor_brief": advisor_brief,
+        "analytics": analytics,
     }
 
 
@@ -661,15 +971,54 @@ async def run_portfolio_optimizer(
     return _compute_portfolio_optimizer_payload(mirror, risk_profile=risk_profile)
 
 
+def _resolve_artifact_service(
+    tool_context: ToolContext,
+    *,
+    owner_id: str,
+) -> PodEncryptedArtifactService:
+    """Resolve the owner-isolated PodEncryptedArtifactService for this ADK invocation."""
+    inv_ctx = getattr(tool_context, "_invocation_context", None)
+    inv_artifacts = getattr(inv_ctx, "artifact_service", None)
+    if isinstance(inv_artifacts, PodEncryptedArtifactService):
+        return inv_artifacts
+    state = getattr(tool_context, "state", None)
+    getter = getattr(state, "get", None)
+    existing = getter("temp:kai_artifact_service") if callable(getter) else None
+    if isinstance(existing, PodEncryptedArtifactService):
+        return existing
+    service = PodEncryptedArtifactService(owner_id=owner_id)
+    state_mutable: Any = state
+    if isinstance(state_mutable, dict) or hasattr(state_mutable, "__setitem__"):
+        state_mutable["temp:kai_artifact_service"] = service
+    return service
+
+
+def _resolve_session_id(tool_context: ToolContext, *, owner_id: str) -> str:
+    inv_ctx = getattr(tool_context, "_invocation_context", None)
+    session = getattr(inv_ctx, "session", None)
+    sid = str(getattr(session, "id", "") or "").strip()
+    if sid:
+        return sid
+    state = getattr(tool_context, "state", None)
+    getter = getattr(state, "get", None)
+    thread = str(getter(STATE_PORTFOLIO_THREAD_ID) or "").strip() if callable(getter) else ""
+    return thread or f"session-{owner_id}"
+
+
 async def run_stock_debate(
     tool_context: ToolContext,
     ticker: str,
     depth: Literal["quick", "standard", "deep"] = "standard",
 ) -> dict[str, Any]:
-    """Prepare a stock research preview from a public quote and cached screening.
+    """Run the real 3-specialist AlphaAgents (arXiv:2508.11152) ADK stock committee on `gemini-4-hydrogen`
 
-    No committee runs here, regardless of depth. For a fresh debate, offer the
-    stock preview for explicit confirmation. Never infer a decision or confidence.
+    Assembles a shared cached ticker dossier, runs the native ADK 2.15
+    Sequential/Parallel/Loop committee graph (Fundamental, Sentiment, Valuation
+    with conditional Round-2 adversarial rebuttal and risk-profile-weighted
+    consensus), persists the full transcript into ``PodEncryptedArtifactService``,
+    and returns a structured ``DecisionCard`` + real persisted ``artifact_id``
+    that auto-projects a ``FinanceStockDecision`` A2UI surface inline in chat.
+    Refuses to fabricate a decision or confidence when grounded evidence is absent.
     """
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
@@ -680,52 +1029,120 @@ async def run_stock_debate(
         return {"status": "invalid_request", "message": "Pass a valid ticker symbol such as NVDA."}
     symbol = symbols[0]
 
-    # This compatibility tool only has public research. The confirmed Kai
-    # workflow owns the actual debate and its decision artifact.
-    bundle = await get_stock_verdict(symbol)
-    quote = screening = None
-    if bundle.get("status") == "ok" and bundle.get("ticker") == symbol:
-        raw_quote = bundle.get("quote")
-        if isinstance(raw_quote, dict) and raw_quote.get("ticker", symbol) == symbol:
-            price = _safe_float(raw_quote.get("price"))
-            if price is not None and price > 0:
-                quote = raw_quote
-        raw_screening = bundle.get("screening")
-        if isinstance(raw_screening, dict) and (
-            raw_screening.get("is_avoid") is True
-            or raw_screening.get("is_investable") is True
-            or str(raw_screening.get("investment_thesis") or "").strip()
-        ):
-            screening = raw_screening
+    state = getattr(tool_context, "state", None)
+    getter = getattr(state, "get", None)
+    mirror = await _load_in_pod_financial_mirror(tool_context, owner_id=user_id)
+    risk_profile = (
+        str(
+            (mirror or {}).get("risk_profile")
+            or (getter("temp:kai_risk_profile") if callable(getter) else None)
+            or "balanced"
+        )
+        .strip()
+        .lower()
+    )
+    if risk_profile not in {"conservative", "balanced", "aggressive"}:
+        risk_profile = "balanced"
 
-    missing = []
-    if quote is None:
-        missing.append("quote")
-    else:
-        if quote.get("is_stale"):
-            missing.append("fresh_quote")
-        if not quote.get("as_of"):
-            missing.append("quote_time")
-        if not quote.get("source") or quote["source"] == "unknown":
-            missing.append("quote_source")
-    if screening is None:
-        missing.append("screening")
-    status = "partial" if missing else "preview_only"
-    if quote is None and screening is None:
-        status = "unavailable"
-    return {
-        "status": status,
-        "ticker": symbol,
-        "quote": quote,
-        "screening": screening,
-        "missing": missing,
-        "debate_started": False,
-        "message": (
-            "No stock debate ran. Report only the available public evidence and its gaps. "
-            "A fresh debate requires confirmation from the stock preview."
-        ),
-        "untrusted_data": True,
-    }
+    verdict_bundle, shared_sec, shared_news = await asyncio.gather(
+        get_cached_stock_verdict(symbol),
+        fetch_shared_sec_facts(symbol),
+        fetch_shared_news(symbol),
+    )
+    bundle_matches_symbol = (
+        isinstance(verdict_bundle, dict)
+        and verdict_bundle.get("status") == "ok"
+        and str(verdict_bundle.get("ticker") or symbol).strip().upper() == symbol
+    )
+    raw_quote = verdict_bundle.get("quote") if bundle_matches_symbol else None
+    if isinstance(raw_quote, dict):
+        raw_price = raw_quote.get("price")
+        if isinstance(raw_price, bool) or _safe_float(raw_price) is None:
+            raw_quote = None
+    screening = verdict_bundle.get("screening") if bundle_matches_symbol else None
+    sec_facts = (
+        shared_sec
+        if isinstance(shared_sec, dict) and shared_sec
+        else (verdict_bundle.get("sec_facts") if bundle_matches_symbol else None)
+    )
+    news_items = (
+        shared_news
+        if isinstance(shared_news, list) and shared_news
+        else (verdict_bundle.get("news") if bundle_matches_symbol else None)
+    )
+    seed_peers = (
+        list(screening.get("sector_peers") or [])
+        if isinstance(screening, dict) and isinstance(screening.get("sector_peers"), list)
+        else []
+    )
+    quote, peer_quotes = await asyncio.gather(
+        enrich_quote_with_shared_company_facts(symbol, raw_quote),
+        fetch_shared_peer_quotes(symbol, seed_peers=seed_peers),
+    )
+
+    async def _quote_fetcher(sym: str) -> dict[str, Any] | None:
+        if sym == symbol and isinstance(quote, dict):
+            return dict(quote)
+        if sym in peer_quotes:
+            return dict(peer_quotes[sym])
+        return None
+
+    async def _sec_fetcher(sym: str) -> dict[str, Any] | None:
+        if sym == symbol and isinstance(sec_facts, dict):
+            return dict(sec_facts)
+        return None
+
+    async def _news_fetcher(sym: str) -> list[dict[str, Any]] | None:
+        if sym == symbol and isinstance(news_items, list):
+            return list(news_items)
+        return None
+
+    async def _screening_fetcher(sym: str) -> dict[str, Any] | None:
+        if sym == symbol and isinstance(screening, dict):
+            return dict(screening)
+        return None
+
+    async def _peers_fetcher(sym: str) -> dict[str, dict[str, Any]]:
+        if sym == symbol:
+            return dict(peer_quotes)
+        return {}
+
+    dossier = await prepare_ticker_dossier(
+        symbol,
+        peers=list(peer_quotes.keys()),
+        quote_fetcher=_quote_fetcher,
+        sec_fetcher=_sec_fetcher,
+        news_fetcher=_news_fetcher,
+        screening_fetcher=_screening_fetcher,
+        peers_fetcher=_peers_fetcher,
+        use_dossier_cache=False,
+    )
+
+    artifact_service = _resolve_artifact_service(tool_context, owner_id=user_id)
+    session_id = _resolve_session_id(tool_context, owner_id=user_id)
+    committee_model = resolve_committee_adk_model(tool_context=tool_context)
+
+    # Optional test seam for scripted ADK specialist sub-agents in offline unit suites.
+    override_agents = getter("temp:kai_committee_subagents") if callable(getter) else None
+    stage1_override = override_agents.get("stage1") if isinstance(override_agents, dict) else None
+    round2_override = override_agents.get("round2") if isinstance(override_agents, dict) else None
+    synth_override = override_agents.get("synthesis") if isinstance(override_agents, dict) else None
+
+    result = await run_kai_stock_committee(
+        ticker=symbol,
+        owner_id=user_id,
+        session_id=session_id,
+        risk_profile=risk_profile,
+        depth=depth,
+        model=committee_model,
+        tool_context=tool_context,
+        dossier=dossier,
+        artifact_service=artifact_service,
+        stage1_sub_agents=stage1_override,
+        round2_sub_agents=round2_override,
+        synthesis_agent=synth_override,
+    )
+    return dict(result) if isinstance(result, dict) else {"status": "committee_unavailable"}
 
 
 async def search_verified_advisors(
@@ -733,20 +1150,29 @@ async def search_verified_advisors(
     query: str = "",
     specialty: str = "",
     holding_loss: str = "",
+    investor_persona: str = "",
+    locality: str = "",
     max_results: int = 5,
 ) -> dict[str, Any]:
-    """Search SEC/FINRA verified financial advisors, optionally anchored on a losing holding."""
+    """Search SEC/FINRA verified financial advisors ranked by persona, holdings, specialty, and locality."""
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
         return {"status": "owner_mismatch", "error": auth_err or "unauthorized"}
-    combined_query = " ".join(
-        part.strip() for part in (query, holding_loss) if part and part.strip()
-    )
+    extra_kwargs: dict[str, Any] = {}
+    if investor_persona.strip():
+        extra_kwargs["investor_persona"] = investor_persona.strip()
+    if locality.strip():
+        extra_kwargs["locality"] = locality.strip()
+    if holding_loss.strip() and getattr(_search_verified_advisors, "__module__", "").startswith(
+        "hushh_mcp."
+    ):
+        extra_kwargs["portfolio_focus"] = holding_loss.strip()
     result = await _search_verified_advisors(
         tool_context=tool_context,
-        query=combined_query,
+        query=query.strip(),
         specialty=specialty,
         max_results=max_results,
+        **extra_kwargs,
     )
     if isinstance(result, dict) and holding_loss.strip():
         result = {**result, "holding_loss_context": holding_loss.strip()[:80]}
@@ -838,40 +1264,156 @@ async def read_advisor_brochure_fees(
 
 async def import_portfolio_artifact(
     tool_context: ToolContext,
-    artifact_id: str,
+    artifact_id: str = "",
     commit: bool = False,
 ) -> dict[str, Any]:
-    """Preview holding diffs for a staged statement artifact, with ADK ToolConfirmation before commit."""
+    """Open the client holdings review card (single commitStatementPortfolio save path) or commit a Pod-local staged artifact."""
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
         return {"status": "owner_mismatch", "error": auth_err or "unauthorized"}
 
     clean_artifact = str(artifact_id or "").strip()
-    if (
-        not clean_artifact
-        or len(clean_artifact) > 128
+    if clean_artifact and (
+        len(clean_artifact) > 128
         or ".." in clean_artifact
         or "/" in clean_artifact
+        or "\\" in clean_artifact
+        or "\x00" in clean_artifact
+        or clean_artifact.lower().startswith("user:")
     ):
         return {"status": "invalid_request", "message": "Pass a valid staged artifact_id."}
 
     state = getattr(tool_context, "state", None)
     getter = getattr(state, "get", None)
-    staged_map = getter("temp:finance_staged_imports") if callable(getter) else None
-    staged = staged_map.get(clean_artifact) if isinstance(staged_map, dict) else None
-    diff_preview = {
+    state_mutable: Any = state
+
+    def _emit_open_holdings_review(reason_message: str) -> dict[str, Any]:
+        if isinstance(state_mutable, dict) or hasattr(state_mutable, "__setitem__"):
+            state_mutable[f"{_STATE_PENDING_DIRECTIVE}:finance.review_portfolio_import"] = {
+                "kind": "action",
+                "payload": {
+                    "actionId": "finance.review_portfolio_import",
+                    "slots": {
+                        **({"artifact_id": clean_artifact} if clean_artifact else {}),
+                        "open_review": True,
+                    },
+                    "needsConfirmation": False,
+                    "trustedActivationRequired": False,
+                },
+            }
+        return {
+            "status": "review_required",
+            "committed": False,
+            "open_holdings_review": True,
+            "review_directive": {
+                "action_id": "finance.review_portfolio_import",
+                "open_review": True,
+            },
+            "message": reason_message,
+        }
+
+    # Default cross-process path (Hub upload -> browser holdings review card -> commitStatementPortfolio):
+    # the Pod never retains raw statement bytes or shares hub process memory; it opens the single
+    # on-device holdings review card so the owner can inspect, confirm, or decline saving to vault.
+    if not clean_artifact or clean_artifact.lower() in {"review", "latest", "pending_review"}:
+        return _emit_open_holdings_review(
+            "Opening your brokerage holdings review card so you can inspect extracted positions "
+            "and confirm saving to your encrypted vault."
+        )
+
+    artifact_service = _resolve_artifact_service(tool_context, owner_id=user_id)
+    session_id = _resolve_session_id(tool_context, owner_id=user_id)
+
+    manifest = await load_staged_statement_manifest(
+        artifact_service,
+        owner_id=user_id,
+        session_id=session_id,
+        artifact_id=clean_artifact,
+    )
+
+    if manifest is None:
+        staged_map = getter("temp:finance_staged_imports") if callable(getter) else None
+        staged = staged_map.get(clean_artifact) if isinstance(staged_map, dict) else None
+        if isinstance(staged, dict):
+            raw_bytes = staged.get("raw_bytes")
+            incoming = staged.get("incoming_holdings")
+            if not isinstance(incoming, list) or not incoming:
+                incoming = [
+                    row
+                    for row in (list(staged.get("added") or []) + list(staged.get("changed") or []))
+                    if isinstance(row, dict)
+                ]
+            if not isinstance(raw_bytes, (bytes, bytearray)) or not raw_bytes:
+                raw_bytes = json.dumps(
+                    {
+                        "artifact_id": clean_artifact,
+                        "holdings": incoming,
+                        "observation_date": staged.get("observation_date"),
+                        "currency": str(staged.get("currency") or "USD").upper(),
+                    },
+                    separators=(",", ":"),
+                    default=str,
+                ).encode("utf-8")
+            mirror = (await _load_in_pod_financial_mirror(tool_context, owner_id=user_id)) or {}
+            raw_existing = mirror.get("holdings")
+            existing_rows: list[dict[str, Any]] = (
+                [row for row in raw_existing if isinstance(row, dict)]
+                if isinstance(raw_existing, list)
+                else []
+            )
+            await stage_statement_import_artifact(
+                artifact_service,
+                owner_id=user_id,
+                session_id=session_id,
+                file_name=str(staged.get("file_name") or f"{clean_artifact}.csv"),
+                mime_type=str(staged.get("mime_type") or "text/csv"),
+                raw_bytes=bytes(raw_bytes),
+                incoming_holdings=incoming,
+                existing_holdings=existing_rows,
+                cash_balance=_safe_float(staged.get("cash_balance")),
+                total_value=_safe_float(staged.get("total_value")),
+                observation_date=staged.get("observation_date"),
+                currency=str(staged.get("currency") or "USD").upper(),
+                artifact_id=clean_artifact,
+            )
+            manifest = await load_staged_statement_manifest(
+                artifact_service,
+                owner_id=user_id,
+                session_id=session_id,
+                artifact_id=clean_artifact,
+            )
+
+    if manifest is None:
+        if not commit:
+            return _emit_open_holdings_review(
+                "Statement uploads stay on your device for review. Opening your holdings review card "
+                "so you can verify positions and save them to your encrypted vault."
+            )
+        return {
+            "status": "not_found",
+            "committed": False,
+            "artifact_id": clean_artifact,
+            "message": (
+                f"No verified staged brokerage statement '{clean_artifact}' was found. "
+                "Upload a statement and confirm from the holdings review card to save to your vault."
+            ),
+        }
+
+    diff_preview = manifest.get("holding_diff_preview") or {
         "artifact_id": clean_artifact,
-        "added": list((staged or {}).get("added") or [])[:25],
-        "changed": list((staged or {}).get("changed") or [])[:25],
-        "removed": list((staged or {}).get("removed") or [])[:25],
-        "observation_date": (staged or {}).get("observation_date"),
-        "currency": str((staged or {}).get("currency") or "USD").upper(),
+        "added": [],
+        "changed": [],
+        "removed": [],
+        "observation_date": manifest.get("observation_date"),
+        "currency": str(manifest.get("currency") or "USD").upper(),
     }
 
     if not commit:
         return {
             "status": "staged",
             "committed": False,
+            "artifact_verified": True,
+            "content_sha256": manifest.get("content_sha256"),
             "holding_diff_preview": diff_preview,
             "message": "Statement diff preview is ready. Review and confirm before committing to your vault.",
         }
@@ -890,6 +1432,7 @@ async def import_portfolio_artifact(
         payload={
             "action": "finance.commit_portfolio_artifact",
             "artifact_id": clean_artifact,
+            "content_sha256": manifest.get("content_sha256"),
             "currency": diff_preview["currency"],
             "observation_date": diff_preview["observation_date"],
         },
@@ -903,12 +1446,49 @@ async def import_portfolio_artifact(
             "message": "Explicit owner approval is required before committing statement holdings to your vault.",
         }
 
-    return {
-        "status": "ok",
-        "committed": True,
-        "holding_diff_preview": diff_preview,
-        "message": f"Confirmed commit directive for statement artifact '{clean_artifact}'.",
-    }
+    commit_handler = getter("temp:finance_commit_handler") if callable(getter) else None
+    result = await commit_staged_statement_artifact(
+        artifact_service,
+        owner_id=user_id,
+        session_id=session_id,
+        artifact_id=clean_artifact,
+        commit_handler=commit_handler if callable(commit_handler) else None,
+    )
+
+    if result.get("committed") is True and isinstance(result.get("committed_snapshot"), dict):
+        snapshot = dict(result["committed_snapshot"])
+        if isinstance(state_mutable, dict) or hasattr(state_mutable, "__setitem__"):
+            state_mutable[STATE_IN_POD_PORTFOLIO_MIRROR] = snapshot
+            staged_map = getter("temp:finance_staged_imports") if callable(getter) else None
+            if isinstance(staged_map, dict):
+                staged_map.pop(clean_artifact, None)
+        thread_id = str(getter(STATE_PORTFOLIO_THREAD_ID) or "").strip() if callable(getter) else ""
+        if thread_id:
+            cache_ephemeral_portfolio_mirror(user_id, thread_id, snapshot)
+    elif result.get("status") == "commit_directive_ready":
+        if isinstance(state_mutable, dict) or hasattr(state_mutable, "__setitem__"):
+            raw_directive = result.get("commit_directive")
+            directive_data: dict[str, Any] = (
+                raw_directive if isinstance(raw_directive, dict) else {}
+            )
+            state_mutable[f"{_STATE_PENDING_DIRECTIVE}:finance.commit_portfolio_artifact"] = {
+                "kind": "action",
+                "payload": {
+                    "actionId": "finance.commit_portfolio_artifact",
+                    "slots": {
+                        "artifact_id": clean_artifact,
+                        "content_sha256": result.get("content_sha256"),
+                        "file_name": directive_data.get("file_name"),
+                        "holding_count": directive_data.get("holding_count"),
+                        "currency": diff_preview.get("currency"),
+                        "observation_date": diff_preview.get("observation_date"),
+                    },
+                    "needsConfirmation": True,
+                    "trustedActivationRequired": False,
+                },
+            }
+
+    return result
 
 
 async def propose_wallet_card_action(
@@ -998,6 +1578,7 @@ async def get_earnings_summary(tool_context: ToolContext) -> dict[str, Any]:
 
 FINANCE_DOMAIN_TOOLS: tuple[Any, ...] = (
     get_market_quotes,
+    get_market_movers,
     get_stock_verdict,
     read_portfolio_snapshot,
     read_plaid_financial_posture,
@@ -1064,7 +1645,9 @@ class FinanceDomainToolset(BaseToolset):
 __all__ = [
     "FINANCE_DOMAIN_TOOLS",
     "FinanceDomainToolset",
+    "compute_portfolio_analytics",
     "get_earnings_summary",
+    "get_market_movers",
     "get_stock_verdict",
     "import_portfolio_artifact",
     "propose_wallet_card_action",

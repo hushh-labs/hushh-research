@@ -1,6 +1,6 @@
 /**
  * The Overview's new surfaces: the "…" menu on each card, the Reminders timeline, the signal lines
- * and the one-time "How far back should One look?" choice. Each action only calls what the screen's
+ * and a just-connected mailbox that goes straight to the board. Each action only calls what the screen's
  * owner hands in; nothing here sends, completes or changes an email.
  */
 
@@ -418,54 +418,13 @@ describe("Recent updates", () => {
   });
 });
 
-describe("How far back should One look?", () => {
-  const needing = briefOf({ attention: [], window: { days: null, needed: true } });
-
-  it("is asked once, with 7 days chosen and no label on it, and nothing else on the screen", () => {
-    const onChoose = vi.fn();
-    mount({ scanWindow: { onChoose, updating: false } }, needing);
-    expect(screen.getByText("How far back should One look?", { selector: "legend" })).toBeVisible();
-    const radios = screen.getAllByRole("radio");
-    expect(radios.map((radio) => (radio as HTMLInputElement).value)).toEqual(["1", "7", "30", "90"]);
-    expect(radios.map((radio) => (radio as HTMLInputElement).checked)).toEqual([false, true, false, false]);
-    expect(screen.queryByText("Recommended")).toBeNull();
-    expect(screen.getByLabelText("Last 24 hours")).toBeVisible();
-    expect(screen.queryByTestId("reminders-section")).toBeNull();
-    expect(screen.queryByText("Needs your attention")).toBeNull();
-    fireEvent.click(screen.getByTestId("scan-window-continue"));
-    expect(onChoose).toHaveBeenCalledWith(7);
-  });
-
-  it("takes the length the owner picks, and waits while it is being applied", () => {
-    const onChoose = vi.fn();
-    const { rerender } = mount({ scanWindow: { onChoose, updating: false } }, needing);
-    fireEvent.click(screen.getByLabelText("Last 30 days"));
-    fireEvent.click(screen.getByTestId("scan-window-continue"));
-    expect(onChoose).toHaveBeenCalledWith(30);
-    rerender(
-      <MailBriefSections
-        brief={part(needing)}
-        receiptUpdates={[]}
-        ownerInitial="N"
-        draftBusy={null}
-        draftFailure={null}
-        onWhy={vi.fn()}
-        onDraft={vi.fn()}
-        onOpenReceipt={vi.fn()}
-        onOpenFollowups={vi.fn()}
-        onRetry={vi.fn()}
-        onReconnect={vi.fn()}
-        onUnlock={vi.fn()}
-        scanWindow={{ onChoose, updating: true }}
-      />,
-    );
-    expect(screen.getByTestId("scan-window-continue")).toBeDisabled();
-    expect(onChoose).toHaveBeenCalledTimes(1);
-  });
-
-  it("is never asked of a mailbox that already has a window", () => {
-    mount({ scanWindow: { onChoose: vi.fn(), updating: false } }, briefOf({ window: { days: 21, needed: false } }));
+describe("a mailbox that was just connected", () => {
+  it("shows the board at once, with no question about how far back to look", () => {
+    mount({}, briefOf({ attention: [], scanInProgress: true }));
+    expect(screen.queryByText("How far back should One look?")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
     expect(screen.queryByTestId("scan-window")).toBeNull();
     expect(screen.getByText("Needs your attention")).toBeVisible();
+    expect(screen.getAllByText("Checking…").length).toBeGreaterThan(0);
   });
 });

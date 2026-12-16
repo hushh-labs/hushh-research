@@ -519,9 +519,10 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     !authLoading &&
     !sessionVerificationRequired &&
     !hidesPersistentChrome &&
-    (!shouldLockFullscreenRoot || isCanonicalChatRoute) &&
+    !isCanonicalChatRoute &&
+    !shouldLockFullscreenRoot &&
     !chromeState.useOnboardingChrome &&
-    (!isPublicRoute(normalizedShellPathname) || isCanonicalChatRoute) &&
+    !isPublicRoute(normalizedShellPathname) &&
     !isOneSetupSurfaceRoute(normalizedShellPathname) &&
     !isProfileSurfaceRoute &&
     !isImmersiveMapRoute &&

@@ -355,7 +355,7 @@ class PodGmailMailboxActions(GmailMailboxActions):
                 result["source"] = seal_source_id(
                     key=key,
                     owner_user_id=self._owner,
-                    account=held.credential_id,
+                    account=held.gmail_mailbox_id,
                     message_id=result["message_id"],
                 )
             except Exception as error:  # noqa: BLE001

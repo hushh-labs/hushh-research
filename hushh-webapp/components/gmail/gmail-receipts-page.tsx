@@ -2453,11 +2453,6 @@ function MailPageContent({
     onRetry: mailBrief.refresh,
     onReconnect: () => void handleConnectGmail(),
     onUnlock: () => setShowVaultUnlock(true),
-    // How far back to look is asked once per mailbox, here as on the private path.
-    scanWindow: {
-      onChoose: mailBrief.chooseScanWindow,
-      updating: mailBrief.brief.status === "loading" || mailBrief.brief.refreshing,
-    },
   };
   // The KYC screen: the existing request-and-review flow, unchanged. The panel
   // is keyed by owner and vault state so another person's drafts never carry over.
@@ -2705,7 +2700,6 @@ function MailPageContent({
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
-                        scanWindow={briefProps.scanWindow}
                       />} /> :
                         <MailFollowups
                         brief={mailBrief.brief}
@@ -2720,7 +2714,6 @@ function MailPageContent({
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
-                        scanWindow={briefProps.scanWindow}
                       />
                     ) : null}
                   </>
