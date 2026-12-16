@@ -186,6 +186,7 @@ RiskSnapshot.load(str(manifest))
     _check("uat-exact-ci", "python3", "scripts/ci/test_uat_exact_ci.py", groups=("controller", "release")),
     _check("uat-pr-scope", "uv", "run", "--frozen", "--project", "consent-protocol", "python", "scripts/ci/test_uat_pr_scope.py", groups=("controller", "release")),
     _check("release-cadence-maintenance", "python3", "scripts/ci/test_release_cadence_maintenance.py", groups=("controller",)),
+    _check("local-ci-window", "python3", "scripts/ci/test_watch_ci_window.py", groups=("controller",)),
     _check("release-cadence-monitor", "python3", "scripts/ci/test_release_cadence_monitor.py", groups=("controller",)),
     _check("release-cadence-checkpoint", "python3", "scripts/ci/test_release_cadence_checkpoint.py", groups=("controller",)),
     _check("protocol-ci-parity", "bash", "scripts/ci/verify-protocol-ci-parity.sh", "--self-test", groups=("operations",)),
@@ -464,6 +465,8 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ops/reconcile_oauth_and_mail_posture.py",
             "scripts/ops/hushh_az_cli.py",
             "scripts/ci/test_pr_inbox.py",
+            "scripts/ci/watch_ci_window.py",
+            "scripts/ci/test_watch_ci_window.py",
         }:
             return frozenset({"controller"}), None
         if path in {
