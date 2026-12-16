@@ -1849,7 +1849,11 @@ export function LocationChatE2eActions({
       );
     }
 
-    const personLabel = personLabels || targetPeer?.displayName || proposal.people?.[0] || "Contact";
+    const personLabel =
+      matchedPeers.map((p) => p.displayName).join(", ") ||
+      targetPeer?.displayName ||
+      proposal.people?.[0] ||
+      "Contact";
     return (
       <LocationChatActionCard
         model={{
