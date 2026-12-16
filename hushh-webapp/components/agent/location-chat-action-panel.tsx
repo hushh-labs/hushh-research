@@ -57,7 +57,7 @@ const titles: Record<MainLocationAction, string> = {
   share_live: "Share live location", share_pin: "Location sharing", ask: "Ask for location",
   view: "View location", list_shares: "Location shares", list_requests: "Location requests",
   stop: "Stop sharing", set_duration: "Change end time", extend: "Add time",
-  ask_extension: "Request extra time", approve: "Approve request", decline: "Decline request",
+  ask_extension: "Request extra time", approve: "Approve request", decline: "Decline request", withdraw_request: "Cancel location request",
   setup_location: "Set up Location", enable_location: "Turn on Location sharing", enable_device_location: "Enable device location",
   resume_updates: "Resume location updates", pause_updates: "Pause location updates",
   sos_review: "SMS (Save My Soul)", sos_stop: "Stop Save My Soul", sos_test: "Test SMS (Save My Soul)", emergency_share: "SMS (Save My Soul)", sms_contacts: "Emergency contacts",
@@ -239,6 +239,19 @@ export function LocationChatActionPanel(props: PanelProps) {
       onConversationText?.(proposal.id, "Set up Location before running this action.");
     }
   }, [dismissedSetupProposal, firstUse, onConversationText, proposal, setupError, setupRequiredProposal, token]);
+  useEffect(() => {
+    if (!props.allowReview || props.paused || !activated) return;
+    const el = node.current;
+    if (!el || typeof el.scrollIntoView !== "function") return;
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        el.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      } catch {
+        // Ignore non-browser environments.
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activated, props.allowReview, props.paused, proposal.id]);
   if (firstUse && props.token && setupRequiredProposal === proposal) {
     if (dismissedSetupProposal === proposal) return <div ref={node} hidden={props.paused} />;
     return (
@@ -283,7 +296,7 @@ export function LocationChatActionPanel(props: PanelProps) {
     return <div ref={node} hidden={props.paused}>{!onConversationText && setupError ? <p role="status">{setupError}</p> : null}</div>;
   const safety = action === "sos_review" || action === "sos_stop" || action === "sms_contacts";
   const e2e = isE2eLocationAction(proposal);
-  return <div ref={node} hidden={props.paused}>{activated ? e2e
+  return <div ref={node} hidden={props.paused} className="scroll-mb-48 pb-2">{activated ? e2e
     ? props.ownerId && props.token
       ? <LocationChatE2eActions proposal={proposal} ownerId={props.ownerId} token={props.token} vaultKey={props.vaultKey} allowReview={props.allowReview} onConversationText={onConversationText ? publish : undefined} onFinished={reportSafetyFinished} />
       : props.allowReview ? <UnlockLocationCard onUnlock={props.onUnlock} /> : null
@@ -1420,6 +1433,15 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     const workspaceMode = proposal.action === "manage_circles" ? "circles" : proposal.action === "manage_places" ? "saved_places"
       : proposal.action === "manage_ratings" ? "ratings" : proposal.action === "manage_contacts" ? "contacts" : "settings";
     const needsVaultKey = workspaceMode === "circles" || workspaceMode === "saved_places" || workspaceMode === "ratings";
+    const initialPlaceDraft =
+      workspaceMode === "saved_places" &&
+      (proposal.placeLabel || (proposal.placeLatitude != null && proposal.placeLongitude != null))
+        ? {
+            label: proposal.placeLabel,
+            latitude: proposal.placeLatitude,
+            longitude: proposal.placeLongitude,
+          }
+        : undefined;
     return !needsVaultKey || vaultKey ? <LocationChatWorkspace
       {...childConversation}
       mode={workspaceMode}
@@ -1428,7 +1450,8 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       autoApprovalIntent={proposal.action === "enable_auto_approve" ? "enable" : proposal.action === "disable_auto_approve" ? "disable" : undefined}
       autoApprovalHours={proposal.action === "enable_auto_approve" ? proposal.durationHours : undefined}
       suggestedAutoApprovalCircles={proposal.action === "enable_auto_approve" ? proposal.circles : undefined}
-      suggestedCircleName={proposal.circles?.[0]} suggestedPersonName={proposal.people?.[0]} /> :
+      suggestedCircleName={proposal.circles?.[0]} suggestedPersonName={proposal.people?.[0]}
+      initialPlaceDraft={initialPlaceDraft} /> :
       <UnlockLocationCard onUnlock={onUnlock} />;
   }
   if (stage === "links" && allowReview) return <LocationChatPublicLinks {...childConversation}
@@ -1471,12 +1494,14 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       : "Live";
     const actionButtons = request?.status === "pending" && request.ownerUserId === ownerId
       ? [{ id: "approve", label: "Approve" }, { id: "decline", label: "Decline" }]
-      : active && incoming
-        ? [{ id: "view", label: "View location" }, ...(grant.shareKind !== "pin" && grant.expiresAt ? [{ id: "ask_extension", label: "Ask for more time" }] : [])]
-        : active
-          ? [...(grant.shareKind !== "pin"
-            ? [{ id: "set_duration", label: "Change end time" }, ...(grant.expiresAt ? [{ id: "extend", label: "Add time" }] : [])] : [])]
-          : [];
+      : request?.status === "pending" && request.requesterUserId === ownerId
+        ? [{ id: "withdraw_request", label: "Cancel request" }]
+        : active && incoming
+          ? [{ id: "view", label: "View location" }, ...(grant.shareKind !== "pin" && grant.expiresAt ? [{ id: "ask_extension", label: "Ask for more time" }] : [])]
+          : active
+            ? [...(grant.shareKind !== "pin"
+              ? [{ id: "set_duration", label: "Change end time" }, ...(grant.expiresAt ? [{ id: "extend", label: "Add time" }] : [])] : [])]
+            : [];
     const requesting = plan.action === "ask" || plan.action === "ask_extension";
     const status = queued ? "Stopped on this device. Waiting to sync." : request
       ? request.status === "pending" && request.ownerUserId !== ownerId ? "Waiting for a response" : request.status
@@ -1508,10 +1533,20 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         queueLocationStop(ownerId, grant.id);
         void flushLocationStops(ownerId, token).catch(() => undefined);
       }}
-      onRecover={(action, event) => { if (event.nativeEvent.isTrusted) follow(action as MainLocationAction, {
-        label, grant, request, grantId: grant?.id ?? undefined, requestId: request?.id ?? undefined,
-        personUserId: incoming ? grant?.ownerUserId : grant?.recipientUserId,
-      }); }}
+      onRecover={(action, event) => {
+        if (!event.nativeEvent.isTrusted) return;
+        if (action === "withdraw_request" && request?.id && token) {
+          void withPending(async () => {
+            await OneLocationService.withdrawRequest({ vaultOwnerToken: token, requestId: request.id });
+            announce();
+          });
+          return;
+        }
+        follow(action as MainLocationAction, {
+          label, grant, request, grantId: grant?.id ?? undefined, requestId: request?.id ?? undefined,
+          personUserId: incoming ? grant?.ownerUserId : grant?.recipientUserId,
+        });
+      }}
       map={point ? <InlineLocationMap point={point} ownerId={ownerId!} token={token!} label={label} /> : undefined}
     />;
   }

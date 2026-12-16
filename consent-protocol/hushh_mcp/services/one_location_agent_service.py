@@ -14240,20 +14240,21 @@ class OneLocationAgentService:
         settings = OneLocationAccountSettingsService(self).get(user_id=owner_user_id)
         priority_ids = list(settings.sos_priority_user_ids or ())
         sms_ids = self.list_sms_contact_ids(owner_user_id=owner_user_id)
+        sms_id_set = set(sms_ids)
         recipients = self.list_verified_recipients(owner_user_id=owner_user_id)
         by_id = {str(item.get("userId") or ""): item for item in recipients if item.get("userId")}
         ordered_names: list[str] = []
         seen: set[str] = set()
+        # Match real Save My Soul eligibility: only configured emergency contacts
+        # (ordered by priority first, then remaining emergency contacts) with a
+        # registered Location encryption key receive an SOS alert.
         for uid in (*priority_ids, *sms_ids):
+            if uid not in sms_id_set or uid in seen:
+                continue
             rec = by_id.get(uid)
-            if rec and uid not in seen:
+            if rec and rec.get("keyId") and rec.get("canReceiveLocation", True) is not False:
                 seen.add(uid)
                 ordered_names.append(str(rec.get("displayName") or "Emergency contact"))
-        for rec in recipients:
-            uid = str(rec.get("userId") or "")
-            if uid and uid not in seen and rec.get("keyId"):
-                seen.add(uid)
-                ordered_names.append(str(rec.get("displayName") or "Connection"))
             if len(ordered_names) >= 25:
                 break
         try:
@@ -14263,6 +14264,7 @@ class OneLocationAgentService:
                 event_type="location_sos_tested",
                 metadata={
                     "ready_contact_count": len(ordered_names),
+                    "configured_sms_contact_count": len(sms_ids),
                     "location_sent": False,
                     "contacts_alerted": False,
                 },
@@ -14270,16 +14272,28 @@ class OneLocationAgentService:
             )
         except Exception:  # noqa: BLE001
             logger.warning("one_location.sos.test_audit_failed")
-        summary = (
-            f"Save My Soul test done: no location sent, contacts not alerted. "
-            f"{len(ordered_names)} verified contact{'s' if len(ordered_names) != 1 else ''} ready."
-        )
+        if ordered_names:
+            summary = (
+                f"Save My Soul test done: no location sent, contacts not alerted. "
+                f"{len(ordered_names)} emergency contact{'s' if len(ordered_names) != 1 else ''} ready."
+            )
+        elif sms_ids:
+            summary = (
+                "Save My Soul test done: no location sent, contacts not alerted. "
+                "Your emergency contacts are not yet ready to receive encrypted Location alerts."
+            )
+        else:
+            summary = (
+                "Save My Soul test done: no location sent, contacts not alerted. "
+                "No emergency contacts configured yet — add at least one emergency contact before sending an alert."
+            )
         return {
             "status": "test_passed",
             "dryRun": True,
             "locationSent": False,
             "contactsAlerted": False,
             "recipientCount": len(ordered_names),
+            "emergencyContactCount": len(sms_ids),
             "orderedContacts": ordered_names[:10],
             "sharingEnabled": settings.sharing_state == "on",
             "osPermissionReported": settings.os_permission_reported,

@@ -156,6 +156,15 @@ export function sameDirectShareRecipients(left: MainLocationTarget[], right: Mai
   return a.length > 0 && a.length === b.length && new Set(a).size === a.length && a.every((key, index) => key === b[index]);
 }
 
+function directShareLabelMatches(targetLabel: string, planLabel: string) {
+  const target = canonicalName(targetLabel);
+  const plan = canonicalName(planLabel);
+  if (target === plan) return true;
+  // Server plans append a masked phone suffix ("Name - ********8011") from _identity_display_label.
+  const stripped = plan.replace(/\s+-\s+\*{2,}[\d*]+$/u, "");
+  return Boolean(stripped) && stripped === target;
+}
+
 export function exactDirectSharePlans(share: DirectLocationShare, targets: MainLocationTarget[], plans: MainLocationPlan[]) {
   const now = Date.now();
   const requestedEnd = now + share.durationHours * 3_600_000;
@@ -163,7 +172,7 @@ export function exactDirectSharePlans(share: DirectLocationShare, targets: MainL
   // review/clock-skew tolerance instead of rejecting after 60s of user review.
   const toleranceMs = 10 * 60_000;
   return plans.length > 0 && plans.every(plan => plan.action === "share_live" && plan.status === "pending" &&
-    plan.personDisplayLabel && targets.some(target => target.personUserId === plan.personUserId && canonicalName(target.label) === canonicalName(plan.personDisplayLabel!)) &&
+    plan.personDisplayLabel && targets.some(target => target.personUserId === plan.personUserId && directShareLabelMatches(target.label, plan.personDisplayLabel!)) &&
     plan.durationMode === "timed" && plan.durationHours === share.durationHours && plan.personUserId && plan.recipientKey?.keyId &&
     plan.recipientKey.publicKeyJwk && plan.planId && plan.expiresAt && Date.parse(plan.expiresAt) > now && plan.nextExpiresAt &&
     Math.abs(Date.parse(plan.nextExpiresAt) - requestedEnd) < toleranceMs) &&

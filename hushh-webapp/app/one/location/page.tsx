@@ -458,12 +458,14 @@ import {
   hasQueuedLocationStop, locationStopQueueRevision, subscribeLocationStopQueue,
 } from "@/lib/location/pending-stops";
 import {
+  getLocationAccountSettings,
   LocationAccountSettingsResource,
   pauseLocationUpdates,
   resumeLocationUpdates,
   updateLocationAccountSettings,
   type LocationPrecision,
 } from "@/lib/location/account-settings";
+import { LOCATION_SHARING_CONSENT_VERSION } from "@/lib/location/setup-progress";
 import { buildBackgroundShareSession } from "@/lib/one-location/background-share";
 import { syncBackgroundShare } from "@/lib/one-location/background-share-runtime";
 import { BackgroundShareToggle } from "@/app/one/location/background-share-toggle";
@@ -2286,6 +2288,7 @@ export function OneLocationAgentPageContent({
     session: NonNullable<typeof savedPlacesVaultSession>;
     revision: number;
     empty: boolean;
+    places: SavedLocation[];
   } | null>(null);
 
   useEffect(() => {
@@ -2300,6 +2303,7 @@ export function OneLocationAgentPageContent({
           session: savedPlacesVaultSession,
           revision: savedPlacesRevision,
           empty: places.length === 0,
+          places,
         });
       })
       .catch(() => { /* A failed read never establishes that there are no places. */ });
@@ -13749,15 +13753,40 @@ export function OneLocationAgentPageContent({
       clearLocationOnboardingProgress();
       return;
     }
+    // Sync canonical server sharing consent when the owner finishes first-run
+    // onboarding directly on /one/location so Chat recognizes Location as ready
+    // without forcing a duplicate setup handoff.
+    if (auth.userId && vaultOwnerToken && vaultKey) {
+      try {
+        await bootstrapCurrentUserLocationRecipientKey({
+          userId: auth.userId,
+          vaultOwnerToken,
+          vaultKey,
+        });
+        const existing = await getLocationAccountSettings(vaultOwnerToken);
+        if (existing.sharing_state === "unset" && !existing.sharing_consent_accepted_at) {
+          const { settings } = await updateLocationAccountSettings(vaultOwnerToken, {
+            sharingState: "on",
+            consentVersion: LOCATION_SHARING_CONSENT_VERSION,
+          });
+          LocationAccountSettingsResource.write(auth.userId, settings);
+        }
+      } catch {
+        // Non-blocking: the Location hub still opens and lets the owner toggle sharing.
+      }
+    }
     markLocationOnboardingSeen();
     clearLocationOnboardingProgress();
     setLocationOnboardingGate("hidden");
   }, [
+    auth.userId,
     clearContactInvitations,
     clearLocationOnboardingProgress,
     markLocationOnboardingSeen,
     mode,
     onSetupComplete,
+    vaultKey,
+    vaultOwnerToken,
   ]);
 
   const skipLocationOnboarding = useCallback(async () => {
@@ -13767,11 +13796,13 @@ export function OneLocationAgentPageContent({
       clearLocationOnboardingProgress();
       return;
     }
-    dismissLocationOnboarding();
+    markLocationOnboardingSeen();
+    clearLocationOnboardingProgress();
+    setLocationOnboardingGate("hidden");
   }, [
     clearContactInvitations,
     clearLocationOnboardingProgress,
-    dismissLocationOnboarding,
+    markLocationOnboardingSeen,
     mode,
     onSetupSkip,
   ]);
@@ -14058,6 +14089,16 @@ export function OneLocationAgentPageContent({
         ) {
           return false;
         }
+        if (mode === "setup" && error instanceof DuplicateSavedLocationError) {
+          // Owner re-entered Location setup with this place (e.g. Home) already saved in
+          // their vault: treat the place step as satisfied instead of blocking setup.
+          setOnboardingPlaceSavedForUser(savingUserId);
+          setOnboardingConfirmedPoint(selectedPoint);
+          setSaveLocationModalOpen(false);
+          dismissPlacesBanner(false);
+          toast.success(`${error.message} Continuing setup.`);
+          return true;
+        }
         toast.error(
           error instanceof DuplicateSavedLocationError
             ? error.message
@@ -14075,6 +14116,7 @@ export function OneLocationAgentPageContent({
     },
     [
       auth.userId,
+      mode,
       savedLocationSessionUserId,
       saveLocationAddress,
       saveLocationPoint,
@@ -14452,6 +14494,7 @@ export function OneLocationAgentPageContent({
             onOpenLocationSettings: !isWeb() ? handleOpenLocationSettings : undefined,
             saving: onboardingPlace?.saving ?? false,
             mapInitial: onboardingPlace?.point ?? null,
+            existingLocations: savedPlacesAvailability?.places ?? [],
             onSearchPlaces: vaultOwnerToken ? searchBannerSavedPlaces : undefined,
             onSelectPlace: vaultOwnerToken ? selectBannerSavedPlace : undefined,
             reverseGeocode: vaultOwnerToken ? reverseGeocodeForSavedLocation : undefined,
