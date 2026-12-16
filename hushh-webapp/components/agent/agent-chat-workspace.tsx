@@ -60,7 +60,7 @@ import {
 } from "@/lib/pkm/pkm-save-job";
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
 import { chatNavigation, chatRenameReceipt, openReviewedChat, titleRevision } from "@/lib/agent/chat-navigation";
-import { coreFileReplacement, describeDirectiveForOwner, nativeActionReview } from "@/lib/agent/action-directive-summary";
+import { coreFileReplacement, describeDirectiveForOwner, directMessageProposal, nativeActionReview } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
@@ -8252,15 +8252,9 @@ export function AgentChatWorkspace({
       }
 
       if (toolEvent.actionId === "messages.send_direct") {
-        const recipientPersonRef = String(
-          toolEvent.slots?.recipientPersonRef ?? toolEvent.slots?.recipient_person_ref ?? "",
-        ).trim();
-        const recipientName = String(
-          toolEvent.slots?.recipientName ?? toolEvent.slots?.recipient_name ?? "your connection",
-        ).trim();
-        const body = String(toolEvent.slots?.body ?? "").trim();
+        const message = directMessageProposal(toolEvent.slots ?? {});
         const idToken = await ApiService.getFirebaseIdToken();
-        if (!recipientPersonRef || !body || !idToken) {
+        if (!message || !idToken || !reviewIsCurrent()) {
           return {
             status: "failed",
             actionId: toolEvent.actionId,
@@ -8274,18 +8268,20 @@ export function AgentChatWorkspace({
           const { DirectMessagesService } = await import(
             "@/lib/services/direct-messages-service"
           );
+          if (!reviewIsCurrent()) throw new Error("This review has expired.");
           await DirectMessagesService.sendMessage({
             idToken,
-            content: body,
-            recipientPersonRef,
+            content: message.body,
+            recipientPersonRef: message.personRef,
+            clientMessageId: message.clientMessageId,
           });
-          toast.success(`Sent message to ${recipientName}.`);
+          toast.success(`Sent message to ${message.name}.`);
           return {
             status: "succeeded",
             actionId: toolEvent.actionId,
             label: toolEvent.label,
             routeBefore: pathname,
-            resultSummary: `Sent your direct message to ${recipientName}.`,
+            resultSummary: `Sent your direct message to ${message.name}.`,
           };
         } catch (error) {
           const reason =
@@ -9451,6 +9447,10 @@ export function AgentChatWorkspace({
               nativeReviews.push(toolEvent);
               return;
             }
+            const directReview = toolEvent.actionId === "messages.send_direct"
+              ? nativeActionReview(toolEvent.actionId, toolEvent.slots ?? {})
+              : null;
+            if (toolEvent.actionId === "messages.send_direct" && !directReview) return;
             stageToolForConfirmation(
               isParkedNavigation && !toolEvent.requiresConfirmation
                 ? {
@@ -9466,9 +9466,9 @@ export function AgentChatWorkspace({
                       : toolEvent.message,
                   }
                 : toolEvent,
-              toolEvent.actionId && chatNavigation(toolEvent.actionId, toolEvent.slots)
+              directReview ?? (toolEvent.actionId && chatNavigation(toolEvent.actionId, toolEvent.slots)
                 ? nativeActionReview(toolEvent.actionId, toolEvent.slots) ?? undefined
-                : undefined,
+                : undefined),
             );
           },
           onPendingConsentRequests: (requestIds) => {
