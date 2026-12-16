@@ -10266,14 +10266,12 @@ def test_stop_emergency_sos_revokes_only_sos_and_emergency_grants(monkeypatch):
         lambda **kwargs: notifications.append(kwargs) or True,
     )
     res = service.stop_emergency_sos(owner_user_id="owner_1")
-    # Identity reads finish before the revoke write opens.
     update_at = next(i for i, q in enumerate(sqls) if "UPDATE one_location_share_grants" in q)
     assert all(i < update_at for i, q in enumerate(sqls) if q.startswith("identity:"))
     assert res["status"] == "sos_stopped"
     assert res["revokedCount"] == 3
     assert res["revokedGrantIds"] == ["g_sos_1", "g_legacy_1", "g_override_1"]
     assert res["notifiedRecipients"] == 3
-    # SQL matches recorded share_kind='sos', legacy sos rows missing share_kind, and emergency_override.
     assert any(
         "share_kind', '') = 'sos'" in q
         and "share_kind', '') = ''" in q
@@ -10293,7 +10291,6 @@ def test_stop_emergency_sos_revokes_only_sos_and_emergency_grants(monkeypatch):
     assert sorted(n["user_id"] for n in ended) == ["u_alka", "u_legacy", "u_override"]
     assert all(n["show_alert"] is True for n in ended)
     revokes = [n for n in notifications if n["notification_type"] == "location_share_revoked"]
-    # One visible alert per recipient: the per-grant revoke only retires the alarm.
     assert all(n["show_alert"] is False for n in revokes)
     by_grant = {n["data"]["grant_id"]: n for n in revokes}
     assert by_grant["g_sos_1"]["title"] == "SMS location sharing stopped"
@@ -10353,7 +10350,6 @@ def test_stop_emergency_sos_scopes_to_confirmed_grant_ids_and_defers_notificatio
     assert res["revokedGrantIds"] == [alice_id]
     assert any("id = ANY(CAST(:grant_ids AS UUID[]))" in q for q in captured_sqls)
     assert captured_params[0]["grant_ids"] == [alice_id]
-    # Required revoke event runs inside the transaction; pushes and summary audit run post-commit.
     assert order == [
         "tx_enter",
         "event:location_share_revoked",
@@ -10457,7 +10453,6 @@ def _no_sse(monkeypatch):
 def test_stop_emergency_sos_counts_distinct_queued_recipients_after_dispatch(monkeypatch):
     service = OneLocationAgentService()
     events: list[dict[str, object]] = []
-    # Two grants for u_dup (one succeeds, one returns False) + one raising for u_err.
     monkeypatch.setattr(
         service,
         "_execute_many",
@@ -10515,7 +10510,6 @@ def test_stop_emergency_sos_empty_scope_skips_update_and_preserves_revokes_when_
         "pushQueuedRecipients": 0,
     }
 
-    # False from notification dispatch still preserves revocations and reports 0 notified.
     monkeypatch.setattr(
         service,
         "_execute_many",

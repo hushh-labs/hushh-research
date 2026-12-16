@@ -99,7 +99,6 @@ describe("sos-incident store", () => {
       ownerUserId: "owner-1",
     });
     expect(loadSosIncident("owner-1")).toEqual(merged);
-    // A snapshot fetched between the two alerts must not prune the newly merged grant.
     const betweenMs = Date.parse("2026-07-03T10:05:00.000Z");
     expect(reconcileSosIncident(merged, ["g1", "g2"], betweenMs)).toBe(merged);
   });

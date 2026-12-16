@@ -5155,7 +5155,6 @@ describe("OneLocationAgentPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save My Soul emergency alert" }));
     await screen.findByRole("button", { name: "Stop SMS alert" });
 
-    // Prepare voice stop while only Alice's share is active.
     const prepared = await prepareLocalOnboardingAction("location.stop_sos", {});
     expect(prepared).toMatchObject({
       status: "ready",
@@ -5163,7 +5162,6 @@ describe("OneLocationAgentPage", () => {
     });
     if (prepared?.status !== "ready") throw new Error("Missing stop preparation");
 
-    // Alert B to Bob starts before the user confirms the prepared stop for A.
     liveGrants = [aliceGrant, bobGrant];
     saveSosIncident({
       grantIds: [aliceGrant.id, bobGrant.id],
@@ -5185,7 +5183,6 @@ describe("OneLocationAgentPage", () => {
     expect(loadSosIncident("user_a")?.grantIds).toEqual(["grant_bob"]);
     expect(screen.getByRole("button", { name: "Stop SMS alert" })).toBeInTheDocument();
 
-    // Stale voice binding (grant_alice already stopped, grant_bob active) is blocked safely.
     const staleOutcome = await resolveLocalOnboardingHandler("location.stop_sos")!({}, {
       operationId: "voice-stop-alice-stale",
       preparedBinding: prepared.binding,
@@ -5194,7 +5191,6 @@ describe("OneLocationAgentPage", () => {
     expect(liveGrants.map((g) => g.id)).toEqual(["grant_bob"]);
     expect(loadSosIncident("user_a")?.grantIds).toEqual(["grant_bob"]);
 
-    // When a prepared stop for grant_bob returns 0 revoked AND refresh fails, it stays unresolved/blocked.
     const bobPrepared = await prepareLocalOnboardingAction("location.stop_sos", {});
     if (bobPrepared?.status !== "ready") throw new Error("Missing bob stop preparation");
     mockStopEmergencySos.mockResolvedValueOnce({

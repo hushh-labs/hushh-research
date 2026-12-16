@@ -248,8 +248,6 @@ export function SaveMySoul() {
     };
   }, []);
 
-  // The device record and loaded server state are owner-scoped: reset on
-  // account change so a slow read from the prior account cannot bleed over.
   const accountMountedRef = useRef(false);
   useEffect(() => {
     setIncident(loadSosIncident(userId));
