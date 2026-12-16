@@ -10,7 +10,6 @@ from typing import Literal
 
 from pydantic import AwareDatetime, Field
 
-from hushh_mcp.services.calendar_account_board_service import account_schedule
 from hushh_mcp.services.calendar_availability_rules import (
     AvailabilitySchedule,
     EventType,
@@ -22,6 +21,7 @@ from hushh_mcp.services.calendar_availability_rules import (
 from hushh_mcp.services.calendar_booking_links import Guest
 from hushh_mcp.services.calendar_booking_store import refusal
 from hushh_mcp.services.calendar_link_provider import GoogleLinkProvider, incomplete, resolve
+from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 from hushh_mcp.services.pod_commit_log import PodLogConflict
 from hushh_mcp.services.pod_sync_proof import body_digest
 
@@ -97,7 +97,18 @@ class PrivateCalendarProvider(GoogleLinkProvider):
         self.connections = PodGoogleConnections(owner_user_id=owner, local_only=True)
 
     def schedule(self, account_id):
-        return account_schedule(account_id, self.connections)
+        from hushh_mcp.services.pod_google_connections import (
+            PodCalendarProposalStore,
+            PodCalendarService,
+        )
+
+        connections = self.connections.for_calendar_account(account_id)
+        return CalendarScheduleService(
+            calendar=PodCalendarService(
+                connections=connections,
+                proposals=PodCalendarProposalStore(connections=connections),
+            )
+        )
 
     async def inventory(self, owner):
         from hushh_mcp.services import pod_connector_credentials as credentials
