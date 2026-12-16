@@ -1757,7 +1757,9 @@ async def _read_location_summary(owner_id: str) -> dict[str, Any]:
         try:
             state = svc.list_state(user_id=owner_id, read_only=True)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("pod_data_door.location_summary.list_state_failed: %s", type(exc).__name__)
+            logger.warning(
+                "pod_data_door.location_summary.list_state_failed: %s", type(exc).__name__
+            )
             errors["state"] = type(exc).__name__
 
         def _read_eligible() -> dict[str, Any]:
@@ -1830,9 +1832,11 @@ async def _read_location_summary(owner_id: str) -> dict[str, Any]:
             ("lastSos", lambda: svc.get_last_sos_summary(owner_user_id=owner_id)),
             (
                 "publicLinks",
-                lambda: _compute_public_links_from_state(state)
-                if isinstance(state, dict)
-                else svc.list_owner_public_links_summary(owner_user_id=owner_id),
+                lambda: (
+                    _compute_public_links_from_state(state)
+                    if isinstance(state, dict)
+                    else svc.list_owner_public_links_summary(owner_user_id=owner_id)
+                ),
             ),
             ("setupStatus", lambda: svc.get_location_setup_status(owner_user_id=owner_id)),
             (

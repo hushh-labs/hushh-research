@@ -51,7 +51,17 @@ from hushh_mcp.services.account_deletion_lifecycle_service import (
 from hushh_mcp.services.connection_discovery_sql import PUBLIC_RECOMMENDATION_FILTER_SQL
 from hushh_mcp.services.connection_mutuals import MUTUAL_DIRECTORY_FILTER_SQL
 from hushh_mcp.services.contact_sync_contract import CONTACT_SYNC_CONSENT_CONTRACT_VERSION
-from hushh_mcp.services.directory_candidate_statement import build_directory_candidate_statement
+from hushh_mcp.services.directory_candidate_statement import (
+    SEARCH_DIRECTORY_CAP,
+    SUGGESTED_DIRECTORY_CAP,
+    TWO_CHAR_STRANGER_PREFIX_CAP,
+    build_directory_candidate_statement,
+    compact_search_alnum,
+    directory_candidate_rotation_digest,
+    directory_query_specificity_score,
+    is_exact_directory_name_or_word,
+    resolve_directory_rotation_seed,
+)
 from hushh_mcp.services.directory_identity_service import (
     DirectoryIdentityUnavailableError,
     active_directory_user_ids,
@@ -5191,6 +5201,7 @@ class OneLocationAgentService:
         extended_network_user_ids: list[str] | None = None,
         include_recommendations: bool = True,
         advisor_service: str | None = None,
+        rotation_seed: str | None = None,
     ) -> dict[str, Any]:
         """Search existing Connect profiles before pagination.
 
@@ -5461,6 +5472,86 @@ class OneLocationAgentService:
                        OR (open_review.status = 'pending'
                            AND open_review.expires_at > clock_timestamp())))"""
 
+        is_broad_directory_search = (
+            target is None
+            and targets is None
+            and lookup_emails is None
+            and mutual_target_user_id is None
+            and network_user_ids is None
+            and extended_network_user_ids is None
+            and advisor_service is None
+        )
+        compact_alnum_needle = compact_search_alnum(raw_query)
+        is_empty_discovery = is_broad_directory_search and raw_query == ""
+        is_single_char_search = (
+            is_broad_directory_search and raw_query != "" and len(compact_alnum_needle) < 2
+        )
+        is_two_char_search = (
+            is_broad_directory_search and raw_query != "" and len(compact_alnum_needle) == 2
+        )
+        directory_rotation_seed = (
+            resolve_directory_rotation_seed(owner_user_id, rotation_seed)
+            if is_broad_directory_search
+            else ""
+        )
+
+        social_order_sql = (
+            "CASE WHEN a.has_direct_relationship = TRUE THEN 0 "
+            "WHEN a.social_mutual_count > 0 THEN 1 ELSE 2 END, "
+            "a.social_mutual_count DESC,"
+        )
+        specificity_order_sql = (
+            "GREATEST(LENGTH(REGEXP_REPLACE(LOWER(COALESCE(a.display_name, '')), "
+            "'[^[:alnum:]]+', '', 'g')), 1) ASC,"
+        )
+        priority_order_sql = (
+            "CASE WHEN a.user_id = ANY(CAST(:extended_network_user_ids AS TEXT[])) THEN 0 ELSE 1 END,"
+            if extended_network_user_ids is not None
+            else ""
+        )
+        post_tier_order_sql = ""
+        social_filter_sql = ""
+        exact_word_pattern: str | None = None
+        if is_broad_directory_search:
+            if is_empty_discovery:
+                priority_order_sql = social_order_sql
+            else:
+                post_tier_order_sql = f"{social_order_sql} {specificity_order_sql}"
+                if is_single_char_search:
+                    social_filter_sql = (
+                        "AND (a.has_direct_relationship = TRUE OR a.social_mutual_count > 0)"
+                    )
+                elif is_two_char_search:
+                    alnum_words = " ".join(
+                        "".join(ch if ch.isalnum() else " " for ch in raw_query).split()
+                    )
+                    escaped_exact_word = (
+                        (alnum_words or compact_alnum_needle)
+                        .replace("!", "!!")
+                        .replace("%", "!%")
+                        .replace("_", "!_")
+                    )
+                    exact_word_pattern = f"% {escaped_exact_word} %"
+                    priority_order_sql = (
+                        "CASE WHEN a.has_direct_relationship = TRUE "
+                        "OR a.social_mutual_count > 0 "
+                        "OR (' ' || LOWER(REGEXP_REPLACE(COALESCE(a.display_name, ''), "
+                        "'[^[:alnum:]]+', ' ', 'g')) || ' ') LIKE :exact_word_pattern ESCAPE '!' "
+                        "OR REGEXP_REPLACE(LOWER(COALESCE(a.display_name, '')), "
+                        "'[^[:alnum:]]+', '', 'g') = :compact_alnum_query "
+                        "THEN 0 ELSE 1 END,"
+                    )
+
+        secondary_order_override: dict[str, str] = {}
+        if service_aliases:
+            secondary_order_override = {
+                "secondary_order_sql": "MD5(a.user_id || :advisor_rotation_seed)"
+            }
+        elif is_broad_directory_search:
+            secondary_order_override = {
+                "secondary_order_sql": "MD5(a.user_id || :directory_rotation_seed)"
+            }
+
         directory_sql = build_directory_candidate_statement(
             usable_name=usable_name,
             separator_sql=_DIRECTORY_SEPARATOR_SQL,
@@ -5468,16 +5559,10 @@ class OneLocationAgentService:
             verified_email_clause=verified_email_clause,
             mutual_filter_clause=mutual_filter_clause,
             typed_name_sql=typed_name_sql,
-            priority_order_sql=(
-                "CASE WHEN a.user_id = ANY(CAST(:extended_network_user_ids AS TEXT[])) THEN 0 ELSE 1 END,"
-                if extended_network_user_ids is not None
-                else ""
-            ),
-            **(
-                {"secondary_order_sql": "MD5(a.user_id || :advisor_rotation_seed)"}
-                if service_aliases
-                else {}
-            ),
+            priority_order_sql=priority_order_sql,
+            post_tier_order_sql=post_tier_order_sql,
+            social_filter_sql=social_filter_sql,
+            **secondary_order_override,
         )
         params: dict[str, Any] = {
             "owner_user_id": owner_user_id,
@@ -5500,6 +5585,11 @@ class OneLocationAgentService:
             "fetch_limit": 100,
             "offset": 0,
         }
+        if is_broad_directory_search:
+            params["directory_rotation_seed"] = directory_rotation_seed
+            if exact_word_pattern is not None:
+                params["exact_word_pattern"] = exact_word_pattern
+                params["compact_alnum_query"] = compact_alnum_needle
         if lookup_emails is not None:
             params["verified_emails"] = lookup_emails
         if exclude_network_user_ids:
@@ -5551,7 +5641,14 @@ class OneLocationAgentService:
 
         eligible_rows: list[dict[str, Any]] = []
         seen_user_ids: set[str] = set()
-        required_count = offset + limit + 1
+        if not is_broad_directory_search:
+            required_count = offset + limit + 1
+        elif is_empty_discovery:
+            required_count = SUGGESTED_DIRECTORY_CAP
+        elif is_two_char_search:
+            required_count = SEARCH_DIRECTORY_CAP + 20
+        else:
+            required_count = SEARCH_DIRECTORY_CAP
         while len(eligible_rows) < required_count:
             check_deadline()
             rows = self._execute_many(directory_sql, params)
@@ -5577,22 +5674,117 @@ class OneLocationAgentService:
         eligible_by_id = {str(row["user_id"]): row for row in fallback_rows}
         eligible_by_id.update({str(row["user_id"]): row for row in eligible_rows})
         eligible_rows = list(eligible_by_id.values())
-        extended_ids = set(extended_network_user_ids or [])
-        eligible_rows.sort(
-            key=lambda row: (
-                0 if extended_network_user_ids is None or row["user_id"] in extended_ids else 1,
-                cast(int, match_rank(row)),
-                hashlib.md5(
-                    (str(row["user_id"]) + str(params["advisor_rotation_seed"])).encode(),
-                    usedforsecurity=False,
-                ).hexdigest()
-                if service_aliases
-                else str(row["display_name"]).strip().lower(),
-                str(row["user_id"]),
+
+        def _row_social_rank(row: dict[str, Any]) -> tuple[int, int]:
+            has_direct = bool(row.get("has_direct_relationship"))
+            mutual_cnt = max(0, int(row.get("social_mutual_count") or 0))
+            tier = 0 if has_direct else 1 if mutual_cnt > 0 else 2
+            return (tier, -mutual_cnt)
+
+        if is_broad_directory_search:
+            if is_empty_discovery:
+                eligible_rows.sort(
+                    key=lambda row: (
+                        *_row_social_rank(row),
+                        directory_candidate_rotation_digest(
+                            str(row["user_id"]), directory_rotation_seed
+                        ),
+                        str(row["user_id"]),
+                    )
+                )
+                eligible_rows = eligible_rows[:SUGGESTED_DIRECTORY_CAP]
+                has_more = len(eligible_rows) > offset + limit
+                page_rows = eligible_rows[offset : offset + limit]
+            elif is_single_char_search:
+                eligible_rows = [
+                    row
+                    for row in eligible_rows
+                    if bool(row.get("has_direct_relationship"))
+                    or int(row.get("social_mutual_count") or 0) > 0
+                ]
+                eligible_rows.sort(
+                    key=lambda row: (
+                        cast(int, match_rank(row)),
+                        *_row_social_rank(row),
+                        -directory_query_specificity_score(
+                            row.get("display_name"), compact_alnum_needle
+                        ),
+                        directory_candidate_rotation_digest(
+                            str(row["user_id"]), directory_rotation_seed
+                        ),
+                        str(row["user_id"]),
+                    )
+                )
+                page_rows = eligible_rows[: min(limit, SEARCH_DIRECTORY_CAP)] if page == 1 else []
+                has_more = False
+            elif is_two_char_search:
+                eligible_rows.sort(
+                    key=lambda row: (
+                        cast(int, match_rank(row)),
+                        *_row_social_rank(row),
+                        0
+                        if is_exact_directory_name_or_word(row.get("display_name"), raw_query)
+                        else 1,
+                        -directory_query_specificity_score(
+                            row.get("display_name"), compact_alnum_needle
+                        ),
+                        directory_candidate_rotation_digest(
+                            str(row["user_id"]), directory_rotation_seed
+                        ),
+                        str(row["user_id"]),
+                    )
+                )
+                admitted_rows: list[dict[str, Any]] = []
+                stranger_prefix_count = 0
+                for row in eligible_rows:
+                    row_has_social = (
+                        bool(row.get("has_direct_relationship"))
+                        or int(row.get("social_mutual_count") or 0) > 0
+                    )
+                    row_is_exact = is_exact_directory_name_or_word(
+                        row.get("display_name"), raw_query
+                    )
+                    if row_has_social or row_is_exact:
+                        admitted_rows.append(row)
+                    elif stranger_prefix_count < TWO_CHAR_STRANGER_PREFIX_CAP:
+                        stranger_prefix_count += 1
+                        admitted_rows.append(row)
+                page_rows = admitted_rows[: min(limit, SEARCH_DIRECTORY_CAP)] if page == 1 else []
+                has_more = False
+            else:
+                eligible_rows.sort(
+                    key=lambda row: (
+                        cast(int, match_rank(row)),
+                        *_row_social_rank(row),
+                        -directory_query_specificity_score(
+                            row.get("display_name"), compact_alnum_needle
+                        ),
+                        directory_candidate_rotation_digest(
+                            str(row["user_id"]), directory_rotation_seed
+                        ),
+                        str(row["user_id"]),
+                    )
+                )
+                eligible_rows = eligible_rows[:SEARCH_DIRECTORY_CAP]
+                has_more = len(eligible_rows) > offset + limit
+                page_rows = eligible_rows[offset : offset + limit]
+        else:
+            extended_ids = set(extended_network_user_ids or [])
+            eligible_rows.sort(
+                key=lambda row: (
+                    0 if extended_network_user_ids is None or row["user_id"] in extended_ids else 1,
+                    cast(int, match_rank(row)),
+                    hashlib.md5(
+                        (str(row["user_id"]) + str(params["advisor_rotation_seed"])).encode(),
+                        usedforsecurity=False,
+                    ).hexdigest()
+                    if service_aliases
+                    else str(row["display_name"]).strip().lower(),
+                    str(row["user_id"]),
+                )
             )
-        )
-        has_more = len(eligible_rows) > offset + limit
-        page_rows = eligible_rows[offset : offset + limit]
+            has_more = len(eligible_rows) > offset + limit
+            page_rows = eligible_rows[offset : offset + limit]
         if lookup_emails is not None:
             # Exact emails stay inside this server-side Calendar read. They are
             # never added to Connect's public directory response.
@@ -13889,9 +14081,7 @@ class OneLocationAgentService:
                 )
                 for row in membership_rows or []:
                     muid = str(row.get("user_id") or "").strip()
-                    matched_cname = circle_name_by_id.get(
-                        str(row.get("circle_id") or "").strip()
-                    )
+                    matched_cname = circle_name_by_id.get(str(row.get("circle_id") or "").strip())
                     if muid and matched_cname:
                         names = member_circles.setdefault(muid, [])
                         if matched_cname not in names:

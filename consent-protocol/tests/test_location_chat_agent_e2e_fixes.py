@@ -75,7 +75,14 @@ async def test_b2_read_location_summary_is_fault_isolated_and_reuses_state(monke
 
         def list_eligible_location_recipients(self, *, owner_user_id: str):
             return {
-                "people": [{"name": "Maya", "readyToReceive": True, "circles": ["Family"], "isTrusted": True}],
+                "people": [
+                    {
+                        "name": "Maya",
+                        "readyToReceive": True,
+                        "circles": ["Family"],
+                        "isTrusted": True,
+                    }
+                ],
                 "peopleCount": 1,
                 "circles": [{"name": "Family", "memberCount": 2, "kind": "family"}],
                 "circlesCount": 1,
@@ -91,13 +98,29 @@ async def test_b2_read_location_summary_is_fault_isolated_and_reuses_state(monke
             return {"hasSosHistory": False, "recipientCount": 0, "recipients": []}
 
         def get_location_setup_status(self, *, owner_user_id: str):
-            return {"sharingState": "on", "precision": "precise", "consentAccepted": True, "available": True}
+            return {
+                "sharingState": "on",
+                "precision": "precise",
+                "consentAccepted": True,
+                "available": True,
+            }
 
         def list_incoming_shares_summary(
-            self, *, recipient_user_id: str, include_expired: bool = False, days: int = 7, state=None, read_only: bool = True
+            self,
+            *,
+            recipient_user_id: str,
+            include_expired: bool = False,
+            days: int = 7,
+            state=None,
+            read_only: bool = True,
         ):
             assert state is not None and read_only is True
-            return {"activeCount": 0, "activeShares": [], "expiredCount": 1, "expiredShares": [{"ownerDisplayName": "Maya", "status": "expired"}]}
+            return {
+                "activeCount": 0,
+                "activeShares": [],
+                "expiredCount": 1,
+                "expiredShares": [{"ownerDisplayName": "Maya", "status": "expired"}],
+            }
 
     class FakeCircleService:
         def list_circles(self, *, user_id: str):
@@ -188,22 +211,32 @@ def test_b5_location_directive_prefix_and_tools_uuid_hint():
 def test_b6_validation_error_hint_and_enforcing_actions_clear_holds():
     """B6: ValidationError returns actionable field hint; enforcing actions clear matching holds."""
     ctx = SimpleNamespace(state={STATE_LOCATION_CHAT_CONVERSATION: True})
-    bad = propose_location_action("share_public", people=["Maya"], terms_check="as_requested", tool_context=ctx)
+    bad = propose_location_action(
+        "share_public", people=["Maya"], terms_check="as_requested", tool_context=ctx
+    )
     assert bad["status"] == "invalid_proposal"
     assert "public link" in bad["message"].lower()
 
     # Hold timed_pause under manage_settings -> calling pause_updates clears it.
-    blocked = propose_location_action("manage_settings", duration_hours=1.0, terms_check="timed_pause", tool_context=ctx)
+    blocked = propose_location_action(
+        "manage_settings", duration_hours=1.0, terms_check="timed_pause", tool_context=ctx
+    )
     assert blocked["status"] == "unsupported_terms"
     assert ctx.state.get("location_chat:restricted_terms:manage_settings") == "timed_pause"
-    paused = propose_location_action("pause_updates", duration_hours=1.0, terms_check="timed_pause", tool_context=ctx)
+    paused = propose_location_action(
+        "pause_updates", duration_hours=1.0, terms_check="timed_pause", tool_context=ctx
+    )
     assert paused["status"] == "proposal_ready"
     assert ctx.state.get("location_chat:restricted_terms:manage_settings") is None
 
     # Hold history_window under list_shares -> calling sharing_history clears it.
-    blocked_hist = propose_location_action("list_shares", terms_check="history_window", tool_context=ctx)
+    blocked_hist = propose_location_action(
+        "list_shares", terms_check="history_window", tool_context=ctx
+    )
     assert blocked_hist["status"] == "unsupported_terms"
-    hist = propose_location_action("sharing_history", history_days=7, terms_check="history_window", tool_context=ctx)
+    hist = propose_location_action(
+        "sharing_history", history_days=7, terms_check="history_window", tool_context=ctx
+    )
     assert hist["status"] == "proposal_ready"
     assert ctx.state.get("location_chat:restricted_terms:list_shares") is None
 
@@ -224,7 +257,9 @@ async def test_b7_get_location_sharing_history_includes_incoming_expired_shares(
                 "entries": [{"recipientLabel": "Ankit", "status": "expired", "createdAt": now_iso}]
             },
             "incomingShares": {
-                "expiredShares": [{"ownerDisplayName": "Maya", "status": "expired", "createdAt": now_iso}]
+                "expiredShares": [
+                    {"ownerDisplayName": "Maya", "status": "expired", "createdAt": now_iso}
+                ]
             },
         }
 
@@ -255,9 +290,7 @@ def test_b9_list_eligible_location_recipients_enriches_circles_in_one_query(monk
         ]
     )
     svc.list_blocked_location_peers = MagicMock(return_value=[])
-    svc._execute_many = MagicMock(
-        return_value=[{"circle_id": "c-family", "user_id": "u-maya"}]
-    )
+    svc._execute_many = MagicMock(return_value=[{"circle_id": "c-family", "user_id": "u-maya"}])
 
     class FakeCircleSvc:
         def list_circles(self, *, user_id: str):
@@ -303,7 +336,9 @@ def test_capability_graph_artifact_remains_digest_valid(monkeypatch: pytest.Monk
 
             path_by_name = {
                 "capability_runtime_compiler": Path(air.__file__),
-                "kai_action_gateway": generated_contract_path("kai", "kai-action-gateway.vnext.json"),
+                "kai_action_gateway": generated_contract_path(
+                    "kai", "kai-action-gateway.vnext.json"
+                ),
                 "route_orchestration_index": generated_contract_path(
                     "kai", "one-route-orchestration-index.v1.json"
                 ),
