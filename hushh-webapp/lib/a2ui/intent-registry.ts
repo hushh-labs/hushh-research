@@ -43,6 +43,7 @@ export type A2uiIntentDispatchContext = {
   onFollowUpPrompt?: (prompt: string) => void;
   onContinueConnector?: (provider: ConnectorContinuationProvider) => boolean | void;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void> | void;
+  onOpenVerifiedAdvisorPicker?: () => Promise<boolean> | boolean;
   onOpenConnections?: (
     provider: WorkspaceConnectorProvider,
     trigger: HTMLButtonElement,
@@ -505,6 +506,12 @@ export async function dispatchA2uiSurfaceIntent(
     }
     if (action === "share_portfolio") {
       const audience = target || "connection";
+      if (audience === "verified_advisor" && ctx.onOpenVerifiedAdvisorPicker) {
+        const opened = await ctx.onOpenVerifiedAdvisorPicker();
+        if (opened) {
+          return { handled: true, domain: "finance", action, target: audience };
+        }
+      }
       if (
         !emitFollowUp(
           ctx,
