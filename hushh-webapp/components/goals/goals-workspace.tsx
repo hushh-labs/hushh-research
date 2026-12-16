@@ -22,12 +22,15 @@ import { readGoalsPlanFromPodCustody } from "@/lib/services/pod-goals-plan-sync"
 import { TODO_LIST_PKM_DOMAIN, type TodoItem, type TodoWriteParams } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { areGoalsAvailable } from "@/lib/goals/availability";
-import { beginGoalTaskReview, GOAL_MATCH_DESCRIPTION, type GoalTaskReview } from "@/lib/goals/goal-task-review";
-import { resolveDiagnosticEnvironment } from "@/lib/app-env";
-import { GoalEditor } from "./goal-editor";
-import { scheduledRunSummary, scheduledStateLabel } from "@/components/scheduled-tasks/scheduled-tasks-panel";
-import { scheduledTaskHref } from "@/lib/navigation/scheduled-run-link";
+import type { GoalTaskReview } from "@/lib/goals/goal-task-review";
+import { ManualGoalEditor } from "./manual-goal-editor";
+import { GoalSteps, goalProgress } from "./goal-steps";
+import { GoalUnlockAction } from "./goal-unlock-action";
+import { Input } from "@/components/ui/input";
+import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
+import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { GoalScheduledRuns, useGoalScheduledRuns } from "./goal-scheduled-runs";
 
 type Workspace = Awaited<ReturnType<typeof GoalsPkmService.loadWorkspace>>;
@@ -107,7 +110,7 @@ export function GoalsWorkspace() {
     }
     return (
       <GoalsShell dataState="unavailable-valid">
-        <SurfaceCard className="p-4"><HelperText>Unlock your vault to view and edit your goals.</HelperText></SurfaceCard>
+        <SurfaceCard className="p-4"><GoalUnlockAction /></SurfaceCard>
       </GoalsShell>
     );
   }
@@ -168,9 +171,7 @@ function ColdPodGoalsWorkspace({
   if (!projected?.available) {
     return (
       <GoalsShell dataState="unavailable-valid">
-        <SurfaceCard className="p-4">
-          <HelperText>Unlock your vault to view and edit your goals.</HelperText>
-        </SurfaceCard>
+        <GoalUnlockAction key="unlock" />
       </GoalsShell>
     );
   }
@@ -178,8 +179,6 @@ function ColdPodGoalsWorkspace({
   const tasksHref = goalTasksHref(selected?.id);
   const statusLabel = (goal: Goal) =>
     goal.status === "deleted" ? "Unavailable" : STATUS_LABEL[goal.status];
-  const completedSteps = (goal: Goal) =>
-    goal.taskIds.filter((id) => tasksById.get(id)?.status === "done").length;
 
   return (
     <GoalsShell
@@ -199,14 +198,12 @@ function ColdPodGoalsWorkspace({
         ) : null
       }
     >
-      <HelperText as="p" role="status">
-        Synced from your private agent. Unlock your vault to add or edit goals.
-      </HelperText>
+      <GoalUnlockAction key="unlock" />
       {selected ? (
         <SurfaceCard>
           <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
             <div className="grid gap-3">
-              <p className="whitespace-pre-wrap break-words leading-relaxed">{selected.outcome}</p>
+              {selected.outcome !== selected.title ? <p className="whitespace-pre-wrap break-words leading-relaxed">{selected.outcome}</p> : null}
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
                 <span className="rounded-full bg-muted px-2.5 py-1 font-medium text-foreground">
                   {statusLabel(selected)}
@@ -218,13 +215,13 @@ function ColdPodGoalsWorkspace({
                 ) : null}
               </div>
             </div>
-            <section aria-label="Linked tasks" className="border-t border-border pt-4">
+            <section aria-label="Steps" className="border-t border-border pt-4">
               <div className="flex flex-wrap items-center justify-between gap-x-3">
                 <div className="flex flex-wrap items-baseline gap-x-2">
-                  <h2 className="font-semibold">Linked tasks</h2>
+                  <h2 className="font-semibold">Steps</h2>
                   {selected.taskIds.length ? (
                     <HelperText>
-                      {completedSteps(selected)} of {selected.taskIds.length} done
+                      {goalProgress(selected, tasksById)}
                     </HelperText>
                   ) : null}
                 </div>
@@ -245,7 +242,7 @@ function ColdPodGoalsWorkspace({
                         className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-3 text-sm leading-relaxed"
                       >
                         <span className="min-w-0 break-words">
-                          {task?.title ?? "Unavailable task"}
+                          {task?.title ?? "This step is no longer available."}
                         </span>
                         {task ? (
                           <span className="whitespace-nowrap text-muted-foreground">
@@ -298,7 +295,7 @@ function ColdPodGoalsWorkspace({
         <SurfaceCard className="space-y-1 p-4 sm:p-5">
           <h2 className="font-medium">No goals yet</h2>
           <HelperText>
-            Describe an outcome you want to reach, then link the tasks that help you get there.
+            Create a goal, then add its steps.
           </HelperText>
         </SurfaceCard>
       )}
@@ -316,6 +313,10 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [confirm, setConfirm] = useState<"complete" | "delete" | null>(null);
+  const [readbackPending, setReadbackPending] = useState(false);
+  const pendingReadback = useRef<{ epoch: number; finish: (workspace: Workspace) => boolean | void } | null>(null);
   const alive = useRef(false);
   const inFlight = useRef(false);
   const readVersion = useRef(0);
@@ -327,16 +328,18 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   }, []);
 
   const reload = useCallback(async () => {
+    if (pendingReadback.current) return null;
     const version = ++readVersion.current;
     const epoch = snapshotVaultSessionEpoch();
     const current = () => alive.current && version === readVersion.current && isVaultSessionEpochCurrent(epoch);
     setLoadError(false);
     try {
       const result = await GoalsPkmService.loadWorkspace(credentials);
-      if (current()) setWorkspace(result);
+      if (current()) { setWorkspace(result); return result; }
     } catch {
       if (current()) setLoadError(true);
     }
+    return null;
   }, [credentials]);
 
   useEffect(() => {
@@ -349,12 +352,12 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [workspace]);
   const selected = goals.find(goal => goal.id === selectedId);
   const goalRuns = useGoalScheduledRuns(credentials.userId,
-    resolveDiagnosticEnvironment() === "development" ? selected?.id ?? null : null);
+    selected?.id ?? null);
   const tasks = useMemo(() => (workspace?.tasks ?? []).filter(task => task.status !== "deleted"), [workspace]);
   const tasksById = new Map(tasks.map(task => [task.id, task]));
 
   function cancelDraft() {
-    if (inFlight.current) return;
+    if (inFlight.current || pendingReadback.current) return;
     setDraft(null);
     setError(null);
   }
@@ -366,39 +369,80 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
 
   useBackLayer(ROUTES.ONE_GOALS, draft || selectedId ? 2 : 0, () => {
     if (inFlight.current) return true;
+    if (pendingReadback.current) { closeReadback(); return true; }
     if (draft) cancelDraft();
     else showAllGoals();
     return true;
   });
 
-  const matchAvailable = areGoalsAvailable() && tasks.length > 0;
-  const newLabel = matchAvailable ? "New goal with suggestions" : "New goal";
-  const editLabel = matchAvailable ? "Edit with task suggestions" : "Edit goal";
+  const newLabel = "New goal";
+  const editLabel = "Rename";
 
   function openEditor(goal: Goal | null) {
     setError(null);
     setDraft({ id: crypto.randomUUID(), goal, initial: goal ?? EMPTY_PLAN,
-      matchReview: matchAvailable ? beginGoalTaskReview(credentials.userId) : null });
+      matchReview: null });
   }
 
-  async function write(operation: () => Promise<boolean>, onSaved: () => void) {
+  async function finishReadback(current: () => boolean) {
+    const pending = pendingReadback.current;
+    if (!pending || !current()) return false;
+    const refreshed = await GoalsPkmService.loadWorkspace(credentials, { fresh: true });
+    if (!current() || pendingReadback.current !== pending) return false;
+    readVersion.current += 1;
+    setWorkspace(refreshed);
+    setLoadError(false);
+    if (pending.finish(refreshed) === false) return false;
+    pendingReadback.current = null;
+    setReadbackPending(false);
+    setError(null);
+    return true;
+  }
+
+  function closeReadback() {
     if (inFlight.current) return;
+    pendingReadback.current = null;
+    setReadbackPending(false);
+    setDraft(null);
+    setConfirm(null);
+    showAllGoals();
+    setLoadError(true);
+    setError(null);
+  }
+
+  async function retryReadback() {
+    const pending = pendingReadback.current;
+    if (!pending || inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    const current = () => alive.current && isVaultSessionEpochCurrent(pending.epoch);
+    try { await finishReadback(current); }
+    catch { if (current()) setError("Your change was saved, but could not refresh. Retry the refresh."); }
+    finally { inFlight.current = false; if (alive.current) setSaving(false); }
+  }
+
+  async function write(operation: (isCurrent: () => boolean) => Promise<boolean>, onSaved: (workspace: Workspace) => boolean | void) {
+    if (inFlight.current || pendingReadback.current) return false;
     inFlight.current = true;
     const epoch = snapshotVaultSessionEpoch();
     const current = () => alive.current && isVaultSessionEpochCurrent(epoch);
     setSaving(true);
     setError(null);
+    let committed = false;
     try {
-      if (await operation()) {
+      committed = await operation(current);
+      if (committed) {
         if (current()) {
-          onSaved();
-          await reload();
+          pendingReadback.current = { epoch, finish: onSaved };
+          readVersion.current += 1;
+          setReadbackPending(true);
+          return await finishReadback(current);
         }
       } else if (current()) {
         setError("Couldn’t save this goal. Refresh if it changed elsewhere, then try again.");
       }
     } catch {
-      if (current()) setError("Couldn’t save this goal. Check the details and try again.");
+      if (current()) setError(committed ? "Saved, but your goals could not refresh. Refresh before making another change." : "Your change could not be saved. Check the details and try again.");
     } finally {
       inFlight.current = false;
       if (alive.current) {
@@ -406,6 +450,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
         if (!current()) setError("Your session changed during the save. Check your goal before trying again.");
       }
     }
+    return false;
   }
 
   function savePlan(plan: GoalPlanInput) {
@@ -413,31 +458,60 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
     const confirmed = { ...credentials, confirmedByUser: true } as const;
     const normalized = { ...plan, category: plan.category?.trim() || null };
     let savedId = draft.goal?.id ?? null;
-    void write(async () => {
+    void write(async isCurrent => {
       if (draft.goal) {
-        const result = await GoalsPkmService.savePlan({ ...confirmed,
+        const result = await GoalsPkmService.savePlan({ ...confirmed, isCurrent,
           goalId: draft.goal.id, expectedRevision: draft.goal.revision, plan: normalized });
         return result.success;
       }
-      const { goalId, result } = await GoalsPkmService.create(normalized, { ...confirmed, draftId: draft.id });
+      const { goalId, result } = await GoalsPkmService.create(normalized, { ...confirmed, isCurrent, draftId: draft.id });
       savedId = goalId;
       return result.success;
-    }, () => { setDraft(null); setSelectedId(savedId); });
+    }, refreshed => {
+      if (!refreshed.goals.some(goal => goal.id === savedId && goal.status !== "deleted")) {
+        setError("Your save was received, but the goal could not be read back. Refresh before trying again.");
+        return false;
+      }
+      setDraft(null); setSelectedId(savedId); morphyToast.success("Goal saved.");
+      return true;
+    });
   }
 
   function setStatus(goal: Goal, status: GoalStatus) {
-    void write(async () => {
-      const result = await GoalsPkmService.setStatus({ ...credentials, confirmedByUser: true,
+    void write(async isCurrent => {
+      const result = await GoalsPkmService.setStatus({ ...credentials, confirmedByUser: true, isCurrent,
         goalId: goal.id, expectedRevision: goal.revision, status });
+      return result.success;
+    }, refreshed => {
+      if (refreshed.goals.find(saved => saved.id === goal.id)?.status !== status) {
+        setError("Your change could not be confirmed. Refresh before trying again.");
+        return false;
+      }
+      setConfirm(null);
+      if (status === "deleted") showAllGoals();
+      morphyToast.success(status === "deleted" ? "Goal deleted." : status === "completed" ? "Goal completed." : "Goal reopened.");
+      return true;
+    });
+  }
+
+  function saveSteps(goal: Goal, taskIds: string[], steps?: string[]) {
+    return write(async isCurrent => (await GoalsPkmService.savePlan({ ...credentials, confirmedByUser: true, isCurrent,
+      goalId: goal.id, expectedRevision: goal.revision, plan: { ...goal, taskIds, steps } })).success, () => undefined);
+  }
+
+  function changeStep(task: TodoItem, title?: string) {
+    return write(async isCurrent => {
+      const result = title === undefined
+        ? await TodoListPkmService.setStatus({ ...credentials, task, status: task.status === "done" ? "pending" : "done",
+            expectedRevision: task.revision, isCurrent })
+        : await TodoListPkmService.update({ ...credentials, taskId: task.id, update: { title }, expectedRevision: task.revision, isCurrent });
       return result.success;
     }, () => undefined);
   }
 
   const tasksHref = goalTasksHref(selected?.id);
   const selectGoal = (goal: Goal) => { setError(null); setSelectedId(goal.id); };
-  const statusLabel = (goal: Goal) => goal.status === "deleted" ? "Unavailable" : STATUS_LABEL[goal.status];
-  const completedSteps = (goal: Goal) => goal.taskIds.filter(id => tasksById.get(id)?.status === "done").length;
-  const changeStatusLabel = selected?.status === "active" ? "Mark goal complete" : "Reopen goal";
+  const changeStatusLabel = selected?.status === "active" ? "Mark complete" : "Reopen goal";
   const title = draft ? (draft.goal ? "Edit goal" : "New goal") : selected ? selected.title : "Goals";
   const content = (
     <GoalsShell frame={frame} title={title}
@@ -448,64 +522,46 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
           <Button disabled={!workspace || loadError} onClick={() => openEditor(null)}>{newLabel}</Button>
         </>
       ) : null}>
-      {matchAvailable && !draft && !selectedId ? <HelperText as="p">{GOAL_MATCH_DESCRIPTION}</HelperText> : null}
-      {loadError ? (
+      {!draft && !selectedId && goals.length ? <Input aria-label="Search goals" placeholder="Search goals" value={query} onChange={event => setQuery(event.target.value)} /> : null}
+      {(loadError || readbackPending && error) && !confirm ? (
         <SurfaceCard className="flex flex-wrap items-center justify-between gap-3 p-4">
-          <HelperText as="p" role="alert">Your goals couldn’t refresh.</HelperText>
-          <Button variant="none" onClick={() => void reload()}>Retry</Button>
+          <HelperText as="p" role="alert">{readbackPending ? error : "Your goals could not refresh."}</HelperText>
+          <Button variant="none" disabled={saving} onClick={() => { if (pendingReadback.current) void retryReadback(); else void reload(); }}>Retry</Button>
+          {readbackPending ? <Button variant="none" disabled={saving} onClick={closeReadback}>Close</Button> : null}
         </SurfaceCard>
       ) : null}
       {!workspace && !loadError ? <HelperText role="status">Loading your goals…</HelperText> : null}
       {draft ? (
         <SurfaceCard>
-          <GoalEditor key={draft.id} initial={draft.initial} matchReview={draft.matchReview} tasks={tasks} owner={credentials} editing={Boolean(draft.goal)}
-            saving={saving} error={error} onSave={savePlan} onCancel={cancelDraft} />
+          <ManualGoalEditor key={draft.id} initial={draft.initial}
+            saving={saving || readbackPending} error={readbackPending ? null : error} onSave={savePlan} onCancel={cancelDraft} />
         </SurfaceCard>
       ) : selected ? (
         <SurfaceCard>
           <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
             <div className="grid gap-3">
-              <p data-one-type-role="body" className="whitespace-pre-wrap break-words leading-relaxed">{selected.outcome}</p>
+              {selected.outcome !== selected.title ? <p data-one-type-role="body" className="whitespace-pre-wrap break-words leading-relaxed">{selected.outcome}</p> : null}
               <div data-one-type-role="caption" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-one-caption text-muted-foreground">
-                <span data-one-type-role="caption" className="rounded-full bg-muted px-2.5 py-1 font-medium text-foreground">{statusLabel(selected)}</span>
                 {selected.category ? <span className="min-w-0 break-words">{selected.category}</span> : null}
                 {selected.targetDate ? <time className="whitespace-nowrap" dateTime={selected.targetDate}>{targetDateLabel(selected.targetDate)}</time> : null}
               </div>
             </div>
-            <section aria-label="Linked tasks" className="border-t border-border pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-x-3">
-                <div className="flex flex-wrap items-baseline gap-x-2">
-                  <h2 data-one-type-role="heading" className="font-semibold">Linked tasks</h2>
-                  {selected.taskIds.length ? <HelperText>{completedSteps(selected)} of {selected.taskIds.length} done</HelperText> : null}
-                </div>
-                <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center rounded-md px-1 text-one-action font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2">
-                  Open Tasks
-                </Link>
-              </div>
-              {selected.taskIds.length ? (
-                <ul className="divide-y divide-border">
-                  {selected.taskIds.map(id => {
-                    const task = tasksById.get(id);
-                    return (
-                      <li key={id} className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-3 text-sm leading-relaxed">
-                        <span data-one-type-role="label" className="min-w-0 break-words">{task?.title ?? "Unavailable task"}</span>
-                        {task ? <span data-one-type-role="caption" className="whitespace-nowrap text-muted-foreground">{task.status === "done" ? "Done" : "To do"}</span> : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : <HelperText>No tasks linked yet.</HelperText>}
-            </section>
+            <GoalSteps key={`${selected.id}:${selected.revision}`} goal={selected} tasks={tasksById} saving={saving || loadError || readbackPending}
+              onToggle={task => changeStep(task)} onRename={(task, title) => changeStep(task, title)}
+              onAdd={title => saveSteps(selected, selected.taskIds, [title])}
+              onRemoveUnavailable={id => saveSteps(selected, selected.taskIds.filter(value => value !== id))} />
+            <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center text-one-action font-medium text-primary hover:underline">Open Tasks</Link>
             <GoalScheduledRuns {...goalRuns} />
-            {error ? <HelperText as="p" role="alert">{error}</HelperText> : null}
+            {error && !readbackPending ? <HelperText as="p" role="alert">{error}</HelperText> : null}
             <div className="grid gap-2 border-t border-border pt-4">
-              {matchAvailable ? <HelperText>{GOAL_MATCH_DESCRIPTION}</HelperText> : null}
+
               <div className="flex flex-wrap gap-2">
-                <Button variant="none" disabled={saving || loadError} onClick={() => openEditor(selected)}>{editLabel}</Button>
-                <Button variant="none" disabled={saving || loadError}
-                  onClick={() => setStatus(selected, selected.status === "active" ? "completed" : "active")}>
+                <Button variant="none" disabled={saving || loadError || readbackPending} onClick={() => openEditor(selected)}>{editLabel}</Button>
+                <Button variant="none" disabled={saving || loadError || readbackPending}
+                  onClick={() => selected.status === "active" ? setConfirm("complete") : setStatus(selected, "active")}>
                   {changeStatusLabel}
                 </Button>
+                <Button variant="none" className="text-destructive" disabled={saving || loadError || readbackPending} onClick={() => setConfirm("delete")}>Delete</Button>
               </div>
             </div>
           </div>
@@ -516,75 +572,68 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
           <Button variant="none" onClick={showAllGoals}>All goals</Button>
         </SurfaceCard>
       ) : goals.length ? (
-        <ul className="space-y-2">{goals.map(goal => (
-          <li key={goal.id}>
-            <button type="button" onClick={() => selectGoal(goal)}
-              className="w-full rounded-xl text-left outline-offset-2 focus-visible:outline-2">
-              <SurfaceCard className="space-y-1 p-4">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <span data-one-type-role="label" className="min-w-0 break-words font-medium">{goal.title}</span>
-                  <span data-one-type-role="caption" className="text-one-caption text-muted-foreground">{statusLabel(goal)}</span>
-                </div>
-                <p data-one-type-role="caption" className="line-clamp-2 text-one-caption text-muted-foreground">{goal.outcome}</p>
-                {goal.targetDate ? <time data-one-type-role="caption" className="text-one-caption text-muted-foreground"
-                  dateTime={goal.targetDate}>{targetDateLabel(goal.targetDate)}</time> : null}
-              </SurfaceCard>
-            </button>
-          </li>
-        ))}</ul>
+        <div className="space-y-5">
+          {(["active", "completed", "archived"] as const).map(status => {
+            const matches = goals.filter(goal => goal.status === status && goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+            return matches.length ? <section key={status} aria-label={STATUS_LABEL[status]} className="space-y-2">
+              <h2 data-one-type-role="label" className="text-one-label font-medium text-muted-foreground">{STATUS_LABEL[status]}</h2>
+              <ul className="space-y-2">{matches.map(goal => <li key={goal.id}>
+                <button type="button" onClick={() => selectGoal(goal)} className="w-full rounded-xl text-left outline-offset-2 focus-visible:outline-2">
+                  <SurfaceCard className="space-y-1 p-4">
+                    <span data-one-type-role="label" className="block break-words font-medium">{goal.title}</span>
+                    {goal.targetDate ? <time data-one-type-role="caption" className="block text-one-caption text-muted-foreground" dateTime={goal.targetDate}>{targetDateLabel(goal.targetDate)}</time> : null}
+                    <HelperText>{goalProgress(goal, tasksById)}</HelperText>
+                  </SurfaceCard>
+                </button>
+              </li>)}</ul>
+            </section> : null;
+          })}
+          {!goals.some(goal => goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) ? <HelperText>No goals match your search.</HelperText> : null}
+        </div>
       ) : workspace && !loadError ? (
         <SurfaceCard className="space-y-1 p-4 sm:p-5">
           <h2 data-one-type-role="heading" className="font-medium">No goals yet</h2>
-          <HelperText>Describe an outcome you want to reach, then link the tasks that help you get there.</HelperText>
+          <HelperText>Create a goal, then add its steps.</HelperText>
         </SurfaceCard>
       ) : null}
+      <AlertDialog open={confirm !== null && !!selected} onOpenChange={open => { if (!open && !saving) { if (pendingReadback.current) closeReadback(); else setConfirm(null); } }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{confirm === "delete" ? "Delete this goal?" : "Mark this goal complete?"}</AlertDialogTitle>
+            <AlertDialogDescription>{confirm === "delete" ? "The goal will be removed. Its tasks stay in Tasks." : "Unfinished steps will stay in Tasks. You can reopen this goal later."}</AlertDialogDescription>
+          </AlertDialogHeader>
+          {error ? <div className="space-y-2">
+            <HelperText role="alert">{error}</HelperText>
+            {readbackPending ? <Button variant="none" disabled={saving} onClick={() => void retryReadback()}>Retry refresh</Button> : null}
+          </div> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={saving} onClick={() => { if (pendingReadback.current) closeReadback(); }}>{readbackPending ? "Close" : "Cancel"}</AlertDialogCancel>
+            <AlertDialogAction disabled={saving || readbackPending} onClick={event => {
+              event.preventDefault();
+              if (selected) setStatus(selected, confirm === "delete" ? "deleted" : "completed");
+            }}>{confirm === "delete" ? "Delete" : "Mark complete"}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </GoalsShell>
   );
   if (!customNativePresentationEnabled()) return content;
 
-  // The shared bridge admits at most 200 rows. Preserve the complete React
-  // list or detail when the current view would exceed that limit.
-  const rich = Boolean(draft || !workspace || loadError || (selected
-    ? selected.taskIds.length + goalRuns.tasks.length + 5 > 200
-    : goals.length + 2 > 200));
-  const sections: NativeWorkspaceSurfaceSection[] = [];
-  if (!rich && selected) {
-    sections.push({ key: "outcome", rows: [{ key: "outcome", label: selected.outcome,
-      detail: [statusLabel(selected), selected.category, selected.targetDate && targetDateLabel(selected.targetDate)]
-        .filter(Boolean).join(" · ") }] });
-    sections.push({ key: "linked", title: selected.taskIds.length
-      ? `Linked tasks · ${completedSteps(selected)} of ${selected.taskIds.length} done` : "Linked tasks", rows: selected.taskIds.length
-      ? selected.taskIds.map(id => ({ key: `task:${id}`, label: tasksById.get(id)?.title ?? "Unavailable task",
-          trailing: tasksById.has(id) ? tasksById.get(id)?.status === "done" ? "Done" : "To do" : undefined }))
-      : [{ key: "none-linked", label: "No tasks linked yet." }] });
-    if (goalRuns.tasks.length) sections.push({
-      key: "scheduled", title: "Scheduled runs", rows: goalRuns.tasks.map(task => ({
-        key: task.id, label: task.title, trailing: scheduledStateLabel(task),
-        detail: task.state === "scheduled" ? new Date(task.next_run_at * 1000).toLocaleString() : scheduledRunSummary(task),
-        run: () => router.push(scheduledTaskHref(task.id, task.state === "scheduled" ? undefined : task.last_run?.id)),
-      })),
-    });
-    if (error) sections.push({ key: "error", rows: [{ key: "save-error", label: error }] });
-    sections.push({ key: "actions", rows: [
-      { key: "tasks", label: "Open Tasks", run: () => router.push(tasksHref) },
-      { key: "edit", label: editLabel, detail: matchAvailable ? GOAL_MATCH_DESCRIPTION : undefined, enabled: !saving, web: true, run: () => openEditor(selected) },
-      { key: "status", label: changeStatusLabel, enabled: !saving,
-        run: () => setStatus(selected, selected.status === "active" ? "completed" : "active") },
-    ] });
-  } else if (!rich && selectedId) {
-    sections.push({ key: "unavailable", rows: [{ key: "notice", label: "This goal is unavailable." },
-      { key: "return", label: "All goals", run: showAllGoals }] });
-  } else if (!rich) {
-    sections.push({ key: "actions", rows: [
-      { key: "tasks", label: "Tasks", run: () => router.push(tasksHref) },
-      { key: "new", label: newLabel, detail: matchAvailable ? GOAL_MATCH_DESCRIPTION : undefined, web: true, run: () => openEditor(null) },
-    ] }, { key: "goals", rows: goals.length ? goals.map(goal => ({
-      key: `goal:${goal.id}`, label: goal.title, detail: goal.outcome,
-      trailing: [statusLabel(goal), goal.targetDate && targetDateLabel(goal.targetDate)].filter(Boolean).join(" · "),
-      run: () => selectGoal(goal),
-    })) : [{ key: "empty", label: "No goals yet", detail: "Describe an outcome you want to reach, then link the tasks that help you get there." }] });
+  const rich = Boolean(draft || selectedId || !workspace || loadError || goals.length > 190);
+  const sections: NativeWorkspaceSurfaceSection[] = [{ key: "actions", rows: [
+    { key: "tasks", label: "Tasks", run: () => router.push(tasksHref) },
+    { key: "new", label: "New goal", web: true, enabled: !saving, run: () => openEditor(null) },
+  ] }];
+  for (const status of ["active", "completed", "archived"] as const) {
+    const matches = goals.filter(goal => goal.status === status && goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+    if (matches.length) sections.push({ key: status, title: STATUS_LABEL[status], rows: matches.map(goal => ({
+      key: `goal:${goal.id}`, label: goal.title, detail: goalProgress(goal, tasksById),
+      trailing: goal.targetDate ? targetDateLabel(goal.targetDate) : undefined,
+      web: true, run: () => selectGoal(goal),
+    })) });
   }
   return <NativeWorkspaceRoute owner={credentials.userId} workspace="goals" path={ROUTES.ONE_GOALS} active
     frame={frame} title={title} sections={sections} contentKey={selectedId ?? "collection"} depth={selectedId ? 1 : 0}
-    contentPresentation={rich ? "rich" : "native"} webChild={Boolean(draft)}>{content}</NativeWorkspaceRoute>;
+    search={!selectedId && !draft ? { query, label: "Search goals", change: setQuery } : undefined}
+    contentPresentation={rich ? "rich" : "native"} webChild={Boolean(draft || selectedId)}>{content}</NativeWorkspaceRoute>;
 }

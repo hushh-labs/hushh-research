@@ -14,24 +14,29 @@ import { normalizeTodoDate, TODO_SOURCE_LABELS, type TodoItem } from "@/lib/todo
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import { groupByDate } from "./todo-list-presentation";
 import styles from "./todo-workspace.module.css";
+import { Input } from "@/components/ui/input";
 
 /** One detail view; mutations keep their existing encrypted persistence owner. */
-export function TodoTaskDetail({ task, busy, error, onBack, onToggle, onRemove, onDetailBackChange }: {
+export function TodoTaskDetail({ task, busy, error, onBack, onToggle, onRemove, onRename, onDetailBackChange }: {
   task: TodoItem; busy: boolean; onBack: () => void;
   error?: string | null;
   onToggle: (task: TodoItem, complete: boolean) => void;
   onRemove: (task: TodoItem) => void;
+  onRename?: (task: TodoItem, title: string) => Promise<boolean>;
   onDetailBackChange?: (handler: (() => boolean) | null) => void;
 }) {
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState(task.title);
   const pathname = usePathname() ?? "/one/todos";
   const date = normalizeTodoDate(task.date) ? groupByDate([task])[0]?.label : null;
   const time = task.time ? formatLocalDateTime(`1970-01-01T${task.time}:00`, { hour: "numeric", minute: "2-digit", hour12: true }) : null;
   const back = useCallback(() => {
     if (busy) return true;
-    onBack();
+    if (renaming) setRenaming(false);
+    else onBack();
     return true;
-  }, [busy, onBack]);
-  useBackLayer(pathname, 2, back);
+  }, [busy, onBack, renaming]);
+  useBackLayer(pathname, renaming ? 3 : 2, back);
   useLayoutEffect(() => {
     onDetailBackChange?.(back);
     return () => onDetailBackChange?.(null);
@@ -39,7 +44,14 @@ export function TodoTaskDetail({ task, busy, error, onBack, onToggle, onRemove, 
   return <section aria-label="Task details" data-one-type-scale="16-14-12" className={styles.detail}>
     <header className={styles.detailHeader}><button type="button" data-one-type-role="action" className={styles.back} disabled={busy} onClick={onBack} aria-label="Back to tasks"><ChevronLeft aria-hidden /> To-do</button></header>
     <div className={styles.detailBody}>
-      <h3 data-one-type-role="title" className={styles.detailTitle}>{task.title}</h3>
+      {renaming && onRename ? <form className="space-y-2" onSubmit={event => {
+        event.preventDefault();
+        if (!busy && name.trim()) void onRename(task, name.trim()).then(saved => { if (saved) setRenaming(false); });
+      }}>
+        <Input autoFocus aria-label="Task name" maxLength={240} value={name} disabled={busy} onChange={event => setName(event.target.value)} />
+        <div className="flex gap-2"><Button type="submit" disabled={busy || !name.trim()}>Save</Button>
+          <Button type="button" variant="ghost" disabled={busy} onClick={() => setRenaming(false)}>Cancel</Button></div>
+      </form> : <h3 data-one-type-role="title" className={styles.detailTitle}>{task.title}</h3>}
       {date || time ? <p data-one-type-role="caption" className={styles.detailMeta}>{[date, time].filter(Boolean).join(" · ")}</p> : null}
       {task.sourceAgent ? <div data-one-type-role="caption" className={styles.sourceLabels}><span>{task.sourceAgent === "calendar" ? <CalendarDays aria-hidden /> : <ClipboardList aria-hidden />}{TODO_SOURCE_LABELS[task.sourceAgent]}</span></div> : null}
       <div className={styles.divider} />
@@ -49,6 +61,7 @@ export function TodoTaskDetail({ task, busy, error, onBack, onToggle, onRemove, 
     <footer className={styles.detailFooter}>
       {error ? <p role="alert" data-one-type-role="caption" className="text-one-caption text-destructive">{error}</p> : null}
       <button type="button" data-one-type-role="action" className={styles.primary} disabled={busy} onClick={() => onToggle(task, task.status !== "done")}>{task.status === "done" ? "Mark as not completed" : "Mark as completed"}</button>
+      {onRename && task.type === "manual" ? <Button variant="ghost" disabled={busy} onClick={() => { setName(task.title); setRenaming(true); }}>Rename</Button> : null}
       <button type="button" data-one-type-role="action" className={styles.remove} disabled={busy} onClick={() => onRemove(task)}>Remove task</button>
     </footer>
   </section>;
