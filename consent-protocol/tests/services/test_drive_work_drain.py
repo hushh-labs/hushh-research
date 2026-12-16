@@ -64,6 +64,7 @@ def _drain(
     packet_order_worker=None,
     group_worker=None,
     period_packet_worker=None,
+    document_delivery_worker=None,
 ):
     return DriveWorkDrain(
         document_worker=workers[0],
@@ -79,7 +80,7 @@ def _drain(
         owner_payout_worker=owner_payout_worker or _worker({"outcomes": {"disabled": 1}}),
         packet_order_worker=packet_order_worker or _worker({"outcomes": {"disabled": 1}}),
         period_packet_worker=period_packet_worker or _worker({"outcomes": {"disabled": 1}}),
-        document_delivery_worker=_worker({"outcomes": {"held": 1}}),
+        document_delivery_worker=document_delivery_worker or _worker({"outcomes": {"held": 1}}),
     )
 
 
@@ -498,3 +499,53 @@ async def test_sharing_stage_reconciles_packet_orders_with_aggregate_output_only
     packet.run.assert_awaited_once_with(max_jobs=20, deadline_seconds=35)
     assert result["workers"]["packet_orders"] == {"marked": 1, "refunded": 1}
     assert "o-1" not in str(result)
+
+
+@pytest.mark.asyncio
+async def test_issued_obligations_preserve_delivery_order_and_refund_timeout_isolation():
+    workers = [_worker({"outcomes": {}}) for _ in range(4)]
+    refund = _worker({})
+    refund.run.side_effect = TimeoutError
+    payout = _worker({"outcomes": {"awaiting_refund": 1}})
+    orders = _worker({"outcomes": {"transferred": 1}})
+    delivery = _worker({"outcomes": {"held": 1}})
+    drain = _drain(
+        workers,
+        refund_worker=refund,
+        owner_payout_worker=payout,
+        packet_order_worker=orders,
+        document_delivery_worker=delivery,
+    )
+
+    async def after_delivery(**kwargs):
+        delivery.run.assert_awaited_once_with(max_jobs=8, deadline_seconds=35, issued_only=True)
+        refund.run.assert_not_awaited()
+        return {"outcomes": {"awaiting_refund": 1}}
+
+    payout.run.side_effect = after_delivery
+    result = (await drain.run(stage="issued"))["workers"]
+    assert {key: value for key, value in result.items() if value != {"deferred": 1}} == {
+        "refunds": {"deadline": 1},
+        "packet_orders": {"transferred": 1},
+        "owner_payouts": {"awaiting_refund": 1},
+        "document_deliveries": {"held": 1},
+    }
+    for worker in workers:
+        worker.run.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_issued_document_cleanup_never_starts_background_production(monkeypatch):
+    from hushh_mcp.services.document_delivery import background_service, lifecycle
+
+    produce = AsyncMock()
+    monkeypatch.setattr(background_service, "run_remaining", produce)
+    service = SimpleNamespace(
+        store=SimpleNamespace(
+            schema_ready=object(), _transaction=AsyncMock(side_effect=[True, [], []])
+        ),
+        cleanup=AsyncMock(return_value={"outcomes": {"removed": 1}}),
+    )
+    result = await lifecycle.DocumentDeliveryWorker(service).run(issued_only=True)
+    assert result["outcomes"] == {"removed": 1}
+    produce.assert_not_awaited()

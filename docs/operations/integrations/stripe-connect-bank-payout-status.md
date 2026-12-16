@@ -31,11 +31,13 @@ bank and cashes out real coins. The sandbox balance appears only while Connect
 runs in test mode, and it never spends real coins.
 
 To stop cash-out, set `DRIVE_REQUEST_HASHCOINS_LIVE_UAT_ENABLED=false` and run the
-governed UAT release, which redeploys the API and Drive worker. New withdrawals
-stop and reserved ones wait; accepted transfers and refund reversals keep
-reconciling. This is the only rollback. Never switch Connect back to test while
-live redemptions exist: the worker reconciles only the current Connect mode, so
-live transfers and refunds would go unreconciled. The deploy check refuses test
+governed UAT release. New withdrawals stop and reserved ones wait. Verify
+that the serving reconciliation owner still processes accepted transfers and
+refund reversals in the original Connect mode. If the legacy worker is absent,
+require [replacement dispatch and settlement evidence](../../../deploy/drive/README-production.md#standalone-worker-retirement)
+before declaring continuity. Never recreate a retired worker for this check.
+Keep Connect in live mode while live redemptions exist. Switching modes
+would leave live transfers and refunds unreconciled. The deploy check refuses test
 Checkout with live Connect.
 
 `STRIPE_MODE` and `STRIPE_SECRET_KEY` continue to own Checkout, refunds and actual
@@ -52,7 +54,7 @@ The existing `/api/one/payouts/connect/webhook` and signing secret retain legacy
 payment-mode event handling. `/api/one/payouts/connect/sandbox-webhook` accepts
 only test events verified with `STRIPE_CONNECT_TEST_WEBHOOK_SECRET`. Live/test
 account identifiers, signatures and payment sources cannot cross this boundary.
-Both API and Drive worker receive the Connect key for durable redemption retry.
+Verify the Connect binding on the API and any retained reconciliation worker without exposing its value.
 
 ### Live Dashboard settings
 
@@ -227,7 +229,7 @@ Stripe's payout balance-transaction filter does not support them. Never infer
 a one-to-one document-to-bank relationship. Bank status never waits for
 itemisation.
 
-Each Drive worker tick reports these Connect ledger counts in its drain
+The owner payout worker reports these Connect ledger counts in its drain
 outcomes: `balance_accounts_checked`, `balance_snapshots_changed`,
 `balance_refresh_deferred`, `payout_reconciliations_queued`,
 `payout_reconciliations_checked`, `payout_reconciliations_completed` and

@@ -101,6 +101,13 @@ export function buildIosUatRuntimeEnv({
     ),
     APP_RUNTIME_PROFILE: "uat",
     NEXT_PUBLIC_APP_ENV: "uat",
+    // Only an explicit UAT archive contract can enable the native surface.
+    NEXT_PUBLIC_ONE_CHAT_TASKS_ENABLED:
+      processEnv.APP_RUNTIME_PROFILE === "uat" &&
+      processEnv.NEXT_PUBLIC_APP_ENV === "uat" &&
+      [DEFAULT_UAT_BACKEND_URL, "https://api.uat.hushh.ai"].includes(
+        sanitizeConfiguredValue(processEnv.NEXT_PUBLIC_BACKEND_URL).replace(/\/$/, ""),
+      ) ? "1" : "0",
     NEXT_PUBLIC_BACKEND_URL: backendUrl,
     NEXT_PUBLIC_DRIVE_NATIVE_CALLBACK_ORIGIN: UAT_DRIVE_NATIVE_CALLBACK_ORIGIN,
     NEXT_PUBLIC_APP_URL: firstConfiguredValue(

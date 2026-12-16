@@ -101,9 +101,9 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: stock_verdict_debate]\n"
             "Call get_cached_stock_verdict for instant quality tier, moat thesis, avoid-list "
-            "status, and valuation multiples. When the user requests a full multi-analyst stock "
-            "debate or buy/hold/sell deep dive, invoke the Kai Stock Research Committee and "
-            "present FinanceStockPreview/FinanceStockDecision inline without tab redirects."
+            "status, and valuation multiples. For full stock analysis or debate in typed Chat, "
+            "offer FinanceStockPreview for confirmation. A quote or cached screen does not "
+            "establish a committee result."
         ),
         prefetch_targets=("renaissance_verdict", "yahoo_quote_fast", "sec_cache_check"),
         exemplars=(
