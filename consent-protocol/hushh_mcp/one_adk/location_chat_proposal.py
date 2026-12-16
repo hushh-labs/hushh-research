@@ -870,8 +870,8 @@ def propose_location_action(
             }
         )
     except ValidationError as exc:
-        first_err = exc.errors()[0] if exc.errors() else {}
-        raw_msg = str(first_err.get("msg") or "").strip()
+        errors = exc.errors()
+        raw_msg = str(errors[0].get("msg") or "").strip() if errors else ""
         if raw_msg.startswith("Value error, "):
             raw_msg = raw_msg[len("Value error, ") :]
         hint = raw_msg if raw_msg and len(raw_msg) <= 180 else "Ask for the missing or unclear details."
