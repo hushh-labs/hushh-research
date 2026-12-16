@@ -24,7 +24,7 @@ import { safeMeetingUrl } from "@/lib/calendar/calendar-url";
 import { calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
 import { isCalendarEventEnded, isFinalInvitationResponse } from "@/lib/calendar/calendar-event-status";
 import { boardOccasionKind, isCountedBoardEvent } from "@/lib/calendar/calendar-board-event";
-import type { GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
+import type { GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import { declineLabel, declinedGuests, personName } from "@/lib/calendar/calendar-decline-label";
 import { calendarEventPeople, calendarHusshPerson, verifiedCalendarAccountPhoto, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import type { CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
