@@ -299,24 +299,29 @@
 @media (width < 768px) {
   .cards.attentionGrid {
     display: flex;
-    inline-size: 100%;
-    padding: 2px 2px 10px;
+    inline-size: calc(100% + var(--page-inline-gutter-standard));
+    gap: 14px;
+    margin-inline-end: calc(-1 * var(--page-inline-gutter-standard));
+    padding-block: 2px 10px;
+    padding-inline: 2px var(--page-inline-gutter-standard);
     overflow-x: auto;
     overscroll-behavior-inline: contain;
-    scroll-padding-inline: 2px;
+    scroll-padding-inline: 2px var(--page-inline-gutter-standard);
     /* Native scrolling can coast between cards and aligns when it settles near an edge. */
     scroll-snap-type: x proximity;
     scrollbar-width: none;
   }
   .attentionGrid::-webkit-scrollbar { display: none; }
-  .attentionGrid > .cardItem { flex: 0 0 calc(100% - 32px); scroll-snap-align: start; }
+  .attentionGrid > .cardItem { flex: 0 0 calc(100% - clamp(56px, 16vw, 100px)); scroll-snap-align: start; }
   .attentionGrid > .cardItem:only-child { flex-basis: 100%; }
+  .attentionGrid .card { gap: 12px; padding-block: 22px 18px; }
+  .attentionGrid .card > .rule { margin-block-start: 28px; }
 }
 @media (width >= 768px) {
   .cards.attentionGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (width >= 1024px) {
-  .cards.attentionGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cards.attentionGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 15px; }
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .card { transition: transform 180ms ease-out, box-shadow 180ms ease-out; }
@@ -380,6 +385,8 @@
   white-space: nowrap;
 }
 .cardTitle {
+  flex: none;
+  min-inline-size: 0;
   margin: 0;
   block-size: 2lh;
   --foundation-headline-size: var(--one-type-heading-size);
@@ -403,6 +410,7 @@
 .detail > .badge { align-self: flex-start; max-width: 100%; }
 .detailSender { white-space: normal; overflow-wrap: anywhere; }
 .metaFoot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.card > .metaFoot { align-items: flex-start; }
 .people { display: flex; flex: none; align-items: center; }
 .person {
   display: grid;

@@ -272,7 +272,9 @@ for (const width of [1600, 1440, 1280, 1024, 820, 768, 430, 393, 375, 360]) {
   test(`Mail Overview lays out the approved brief at ${width}px`, async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
-    const overview = await openBrief(page, { width });
+    const referenceSubjects = [375, 768, 1280].includes(width);
+    const attrs = referenceSubjects ? `${REFERENCE_ATTRS} data-brief="alignment"` : REFERENCE_ATTRS;
+    const overview = await openBrief(page, { width, attrs });
     const frame = (await page.locator(".app-page-shell").boundingBox())!;
     const gutter = await sharedReadingGutter(page);
     const cards = await overview.getByTestId("attention-card").evaluateAll(elements => elements.map(element => { const box = element.getBoundingClientRect(); return { left: box.left, top: box.top, width: box.width, height: box.height, right: box.right }; }));
@@ -287,10 +289,41 @@ for (const width of [1600, 1440, 1280, 1024, 820, 768, 430, 393, 375, 360]) {
       const rail = overview.getByTestId("attention-list");
       const edge = (await rail.boundingBox())!;
       expect(cards[0]!.left).toBeGreaterThanOrEqual(frame.x + gutter - 1);
-      expect(cards[1]!.left).toBeLessThan(edge.x + edge.width);
+      expect(edge.x + edge.width).toBeCloseTo(width, 0);
+      expect(edge.x + edge.width - cards[1]!.left).toBeGreaterThan(48);
       expect(cards[1]!.right).toBeGreaterThan(edge.x + edge.width);
+      const preview = overview.getByTestId("attention-card").nth(1);
+      expect(await preview.evaluate((card, x) => {
+        const box = card.getBoundingClientRect();
+        return card.contains(document.elementFromPoint(x, box.top + 40));
+      }, width - 2)).toBe(true);
       await expect(rail).toHaveCSS("scroll-snap-type", /^x( proximity)?$/);
       await expect(rail).toHaveCSS("scrollbar-width", "none");
+    }
+    if (referenceSubjects) {
+      const titles = overview.getByTestId("attention-title");
+      await expect(titles).toHaveText([
+        "Get your laptop repair update",
+        "Confirm your arrival time",
+        "Pay Pine Studio invoice PS-4105",
+        "Prepare Q4 vendor report and budget deck",
+      ]);
+      const geometry = await titles.evaluateAll(elements => elements.map(title => {
+        const lineHeight = parseFloat(getComputedStyle(title).lineHeight);
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        const lines = new Set(Array.from(range.getClientRects())
+          .filter(rect => rect.width > 0)
+          .map(rect => Math.round(rect.top))).size;
+        return { lines, height: title.clientHeight, lineHeight, scrollHeight: title.scrollHeight };
+      }));
+      expect(geometry[1]!.lines).toBe(1);
+      if (width !== 768) expect(geometry[3]!.lines).toBe(2);
+      for (const subject of geometry) {
+        expect(subject.lines).toBeLessThanOrEqual(2);
+        expect(subject.height).toBeCloseTo(2 * subject.lineHeight, 0);
+        expect(subject.scrollHeight).toBeLessThanOrEqual(subject.height);
+      }
     }
     // Recent updates is the one lower section, as wide as the cards above it.
     const updates = (await overview.getByTestId("updates-list").boundingBox())!;
@@ -407,6 +440,8 @@ for (const width of [1280, 393]) {
         return {
           whyFromBottom: Math.round(box.bottom - why.bottom),
           peopleFromBottom: Math.round(box.bottom - people.bottom),
+          peopleTop: people.top,
+          metaTop: meta.top,
           metaBottom: meta.bottom,
           whyTop: why.top,
           metaLeft: meta.left,
@@ -418,6 +453,7 @@ for (const width of [1280, 393]) {
     for (const row of rows) {
       expect(Math.abs(row.whyFromBottom - rows[0]!.whyFromBottom)).toBeLessThanOrEqual(1);
       expect(row.metaBottom).toBeLessThanOrEqual(row.whyTop + 1);
+      expect(row.peopleTop).toBeCloseTo(row.metaTop, 0);
       expect(row.metaLeft).toBe(row.whyLeft);
       expect(row.peopleRight).toBeLessThan(row.metaLeft);
     }
