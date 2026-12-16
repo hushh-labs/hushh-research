@@ -254,7 +254,7 @@ function ColdPodGoalsWorkspace({
                   })}
                 </ul>
               ) : (
-                <HelperText>No tasks linked yet.</HelperText>
+                <HelperText>No steps yet.</HelperText>
               )}
             </section>
           </div>
