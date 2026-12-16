@@ -2184,7 +2184,7 @@ export function GeminiRuntimeSettingsView({ model }: { model: GeminiRuntimeSetti
 
   const setupBuiltInDefaultRow =
     requiresExplicitSelection &&
-    !privateCloud &&
+    placement === "shared" &&
     !settingsReadPending &&
     !activeConfig &&
     mode !== "byok" ? (
