@@ -83,6 +83,113 @@ it.each(["Create new chat", "Start new chat"])("allows %s to reset a locked-vaul
   }
 }, 15_000);
 
+it.each(["first answer", "retry", "new chat", "new owner", "manual rename", "rename receipt", "token renewal"] as const)(
+  "saves a reviewed draft title only on its first successful answer (%s)",
+  async scenario => {
+    vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+    const threads: string[] = [];
+    const title = "Trip budget";
+    const frame = (type: string, data: unknown) => `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+    const answer = (text: string) => frame("message", { author: "one", content: { parts: [{ text }] } });
+    vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+      if (path === "agent-chat/capabilities") return Response.json({
+        nativeAdkChatVersion: 1, nativeLocationChatReview: true, nativeLocationChatConversation: true,
+      });
+      if (path !== "agent-chat") return Response.json({});
+      const { threadId } = JSON.parse(String(init?.body));
+      threads.push(threadId);
+      const start = frame("start", { sessionId: threadId });
+      const done = frame("done", {});
+      let body = answer("Finished turn " + threads.length) + done;
+      if (threads.length === 1) {
+        body = answer("Ready to review") + frame("client_directive", {
+          id: "draft", kind: "action", payload: { actionId: "chat.start_new", type: "chat.new", title },
+        }) + done;
+      } else if (threads.length === 2 && scenario !== "first answer") {
+        body = frame("error", { code: "MODEL_FAILED" });
+      } else if (threads.length === 3 && scenario === "rename receipt") {
+        body = answer("Finished turn 3") + frame("client_directive", {
+          id: "renamed", kind: "action", payload: {
+            actionId: "chat.rename_conversation", type: "chat.renamed", conversationId: threadId, title: "My title",
+          },
+        }) + done;
+      }
+      return new Response(start + body, { headers: { "Content-Type": "text/event-stream" } });
+    });
+    vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({
+      conversations: threads[1] && (scenario === "manual rename" || scenario === "rename receipt")
+        ? [{ id: threads[1], title: scenario === "rename receipt" ? "My title" : "Untitled trip", is_main_chat: false, status: "active" }]
+        : [],
+    }));
+    const rename = vi.spyOn(ApiService, "renameAgentChatConversation").mockImplementation(
+      async input => Response.json({ id: input.conversationId, title: input.title, is_main_chat: false }),
+    );
+    const send = async (text: string) => {
+      fireEvent.change(await screen.findByRole("textbox", { name: "Message One" }), { target: { value: text } });
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    };
+    try {
+      const view = workspace();
+      await send("Start a new chat called Trip budget");
+      fireEvent.click(await screen.findByTestId("specialist-directive-confirm"));
+      await waitFor(() => expect(screen.queryByTestId("specialist-directive-confirm")).toBeNull());
+      expect(rename).not.toHaveBeenCalled();
+      await send("Plan a trip");
+      if (scenario !== "first answer") {
+        const retry = await screen.findByRole("button", { name: "Try again" });
+        expect(rename).not.toHaveBeenCalled();
+        if (scenario === "token renewal") {
+          advanceVaultSessionEpoch();
+          view.rerender(<AgentDockProvider><AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary><AgentChatWorkspace /></AgentDockProvider>);
+        }
+        if (scenario === "manual rename") {
+          fireEvent.click(screen.getByRole("button", { name: "Open chat history" }));
+          fireEvent.keyDown(await screen.findByRole("button", { name: "Open actions for Untitled trip" }), { key: "Enter" });
+          fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+          fireEvent.change(await screen.findByRole("textbox", { name: "Rename chat" }), { target: { value: "My title" } });
+          fireEvent.click(screen.getByRole("button", { name: "Save chat name" }));
+          await waitFor(() => expect(rename).toHaveBeenCalledOnce());
+          fireEvent.click(screen.getByRole("button", { name: "Close chat history" }));
+        }
+        if (scenario !== "new chat" && scenario !== "new owner") fireEvent.click(retry);
+        else {
+          if (scenario === "new chat") {
+            fireEvent.click(screen.getByRole("button", { name: "Open chat history" }));
+            fireEvent.click(await screen.findByRole("button", { name: "Create new chat" }));
+          } else {
+            fixture.auth.user.uid = "replacement";
+            publishValidatedAuthSessionPrincipal({ firebaseUid: "replacement", ownerId: "replacement", accountGeneration: 0 });
+            view.rerender(<AgentDockProvider><AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary><AgentChatWorkspace /></AgentDockProvider>);
+          }
+          await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+          await send("A different conversation");
+        }
+      }
+      const completed = scenario === "first answer" ? 2 : 3;
+      await screen.findByText("Finished turn " + completed);
+      expect(threads[1]).not.toBe(threads[0]);
+      if (scenario === "new chat" || scenario === "new owner") {
+        expect(threads[2]).not.toBe(threads[1]);
+        expect(rename).not.toHaveBeenCalled();
+      } else {
+        if (scenario !== "first answer") expect(threads[2]).toBe(threads[1]);
+        if (scenario !== "rename receipt") {
+          await waitFor(() => expect(rename).toHaveBeenCalledOnce());
+          expect(rename.mock.calls[0][0]).toMatchObject({
+            title: scenario === "manual rename" ? "My title" : title, conversationId: threads[1],
+          });
+        }
+        await send("Continue planning");
+        await screen.findByText("Finished turn " + (completed + 1));
+        expect(rename).toHaveBeenCalledTimes(scenario === "rename receipt" ? 0 : 1);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+  15_000,
+);
+
 describe("full Calendar workspace with real AG-UI stream handling", { timeout: 30000 }, () => {
   it.each(["completed", "failed", "stale", "meeting"] as const)("commits an ordinary chosen name only from an eligible %s stream", async outcome => {
     fixture.captureReady = true;
