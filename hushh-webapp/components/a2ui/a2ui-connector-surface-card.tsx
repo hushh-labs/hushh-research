@@ -204,8 +204,10 @@ function useAccountCheck(provider: GoogleConnector | null, status: string) {
         if (signal.aborted) return;
         const rows = mapLiveGoogleAccounts(accounts);
         setResult({ scope, accounts: rows, checkedAt: new Date(), grantChanged });
+        // A delivery snapshot can contain only the previously connected
+        // primary. Only an owner-bound completion can request the extra read.
         if (provider === "calendar" &&
-            (!rows.length || rows.some(row => row.status === "connected" && !row.canManage))) {
+            (grantChanged || !rows.length || rows.some(row => row.status !== "connected" || !row.canManage))) {
           return { grantChanged };
         }
         return;
