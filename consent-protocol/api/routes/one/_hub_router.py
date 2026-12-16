@@ -54,6 +54,7 @@ from .location_settings import router as location_settings_router
 from .mail_overview import router as mail_overview_router
 from .marketplace_catalog import router as marketplace_catalog_router
 from .marketplace_requests import router as marketplace_requests_router
+from .message_preferences import router as message_preferences_router
 from .messages import router as messages_router
 from .metrics import router as metrics_router
 from .models import router as models_router
@@ -113,6 +114,7 @@ router.include_router(connections_router)
 router.include_router(connection_presence_router)
 router.include_router(area_discovery_router)
 router.include_router(messages_router)
+router.include_router(message_preferences_router)
 router.include_router(calls_router)
 router.include_router(wallet_card_access_router)
 router.include_router(finance_sharing_router)

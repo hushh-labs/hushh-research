@@ -229,7 +229,7 @@ export function OnboardingStepServices({
                   id={`ria-service-${label.toLowerCase().replaceAll(" ", "-")}`}
                   checked={selected}
                   onCheckedChange={() => toggleService(label)}
-                  className="h-[26px] w-[26px] rounded-[7px] border-2 border-[color:var(--ria-select-border)] bg-transparent shadow-none data-[state=checked]:!border-white data-[state=checked]:!bg-white data-[state=checked]:!text-black"
+                  className="h-[26px] w-[26px] rounded-[7px] border-2 border-[color:var(--ria-select-border)] bg-transparent shadow-none data-[state=checked]:!border-[color:var(--ria-gold,var(--app-accent))] data-[state=checked]:!bg-[color:var(--ria-gold,var(--app-accent))] data-[state=checked]:!text-white dark:data-[state=checked]:!border-white dark:data-[state=checked]:!bg-white dark:data-[state=checked]:!text-black"
                 />
               </label>
             );

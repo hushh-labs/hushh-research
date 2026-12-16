@@ -54,7 +54,7 @@ describe("statement holding artwork", () => {
     expect(artwork().querySelector("img")).toBeNull();
     expect(artwork()).toHaveTextContent("HS");
     rerender(<SymbolAvatar symbol="BRK.B" />);
-    expect(artwork().querySelector("img")).toHaveAttribute("src", "https://financialmodelingprep.com/image-stock/BRK-B.png");
+    expect(artwork().querySelector("img")).toHaveAttribute("src", "/api/market/logo/BRK-B.png");
   });
 
   it("requires a suitable public ticker before requesting artwork for statement holdings", () => {

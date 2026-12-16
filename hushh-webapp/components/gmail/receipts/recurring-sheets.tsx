@@ -1,9 +1,13 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { Input } from "@/components/ui/input";
+import {
+  MorphyCombobox,
+  type MorphyComboboxOption,
+} from "@/lib/morphy-ux/ui/searchable-combobox";
 import { type Cadence, isoDate } from "@/lib/mail/receipt-cadence";
 import {
   currencyExponent,
@@ -23,7 +27,7 @@ import { BILL_ICON_CHOICES, BillIcon } from "./receipts-chrome";
 import styles from "./receipts.module.css";
 
 const surface = `${mailStyles.typography} ${mailStyles.portal}`;
-const fieldClass = "h-11 w-full rounded-xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 text-[16px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] sm:text-[14px]";
+const fieldClass = "h-10 min-h-10 w-full rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] px-3 text-[16px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] sm:text-[14px]";
 
 /** A bill as the list shows it, whether or not it is tracked yet. */
 export interface BillCard {
@@ -44,7 +48,35 @@ export interface BillCard {
   priceRise: DetectedBill["priceRise"];
 }
 
-function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+function Field({
+  label,
+  htmlFor,
+  children,
+  hint,
+}: {
+  label: string;
+  htmlFor?: string;
+  children: ReactNode;
+  hint?: string;
+}) {
+  if (htmlFor) {
+    return (
+      <div className="block space-y-1.5">
+        <label
+          htmlFor={htmlFor}
+          className="block text-[13px] leading-[18px] font-semibold text-foreground"
+        >
+          {label}
+        </label>
+        {children}
+        {hint ? (
+          <span className="block text-[12px] leading-[18px] text-muted-foreground">
+            {hint}
+          </span>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <label className="block space-y-1.5">
       <span className="text-[13px] leading-[18px] font-semibold text-foreground">{label}</span>
@@ -79,6 +111,7 @@ export function AddBillSheet({
   onClose: () => void;
   currencies?: readonly string[];
 }) {
+  const baseId = useId();
   const tracking = useReceiptTracking();
   const today = isoDate(new Date());
   const currencyOptions = Array.from(
@@ -88,6 +121,18 @@ export function AddBillSheet({
         .filter((code) => isValidIso4217Currency(code)),
       ...TOP_GLOBAL_CURRENCIES,
     ]),
+  );
+  const currencyComboboxOptions = useMemo<readonly MorphyComboboxOption[]>(
+    () => currencyOptions.map((code) => ({ value: code, label: code })),
+    [currencyOptions],
+  );
+  const frequencyComboboxOptions = useMemo<readonly MorphyComboboxOption[]>(
+    () =>
+      (Object.keys(FREQUENCY_LABEL) as Cadence[]).map((value) => ({
+        value,
+        label: FREQUENCY_LABEL[value],
+      })),
+    [],
   );
   const [name, setName] = useState("");
   const [kind, setKind] = useState<"fixed" | "variable">("fixed");
@@ -131,27 +176,50 @@ export function AddBillSheet({
     >
       <div className="space-y-4" data-testid="add-bill-sheet">
         {!canSave ? <p className="rounded-xl bg-muted/60 px-3 py-2.5 text-[13px] leading-[19px] text-muted-foreground" role="status">{tracking?.error ?? "Open your private vault to track bills."}</p> : null}
-        <Field label="Bill name"><Input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} placeholder="Electricity bill" className="h-11 text-[16px] sm:text-[14px]" /></Field>
-        <Field label="Kind of bill">
-          <select className={fieldClass} value={icon} onChange={(event) => setIcon(event.target.value)}>{BILL_ICON_CHOICES.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}</select>
+        <Field label="Bill name"><Input value={name} onChange={(event) => setName(event.target.value)} maxLength={80} placeholder="Electricity bill" className="h-10 text-[16px] sm:text-[14px]" /></Field>
+        <Field label="Kind of bill" htmlFor={`${baseId}-kind`}>
+          <MorphyCombobox
+            id={`${baseId}-kind`}
+            searchPlaceholder="Search bill type..."
+            className={fieldClass}
+            value={icon}
+            onValueChange={setIcon}
+            options={BILL_ICON_CHOICES}
+          />
         </Field>
         <Field label="Amount" hint={kind === "variable" ? "Different each time, like electricity." : "The same every time, like rent."}>
           <div className="flex gap-2" role="radiogroup" aria-label="Amount type">
             {(["fixed", "variable"] as const).map((option) => (
-              <button key={option} type="button" role="radio" aria-checked={kind === option} onClick={() => setKind(option)} className={cn("min-h-11 flex-1 rounded-xl border px-3 text-[14px] font-semibold", kind === option ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)]" : "border-[color:var(--app-card-border-standard)] text-muted-foreground")}>{option === "fixed" ? "Same each time" : "Varies"}</button>
+              <button key={option} type="button" role="radio" aria-checked={kind === option} onClick={() => setKind(option)} className={cn("min-h-10 flex-1 rounded-[12px] border px-3 text-[14px] font-semibold", kind === option ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)]" : "border-[color:var(--app-card-border-standard)] text-muted-foreground")}>{option === "fixed" ? "Same each time" : "Varies"}</button>
             ))}
           </div>
         </Field>
         {kind === "fixed" ? (
           <div className="grid grid-cols-[1fr_96px] gap-2">
-            <Field label="Amount"><Input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} aria-invalid={amount !== "" && !amountMinor} className="h-11 text-[16px] sm:text-[14px]" /></Field>
-            <Field label="Currency"><select className={fieldClass} value={currency} onChange={(event) => setCurrency(event.target.value)}>{currencyOptions.map((code) => <option key={code} value={code}>{code}</option>)}</select></Field>
+            <Field label="Amount"><Input inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} aria-invalid={amount !== "" && !amountMinor} className="h-10 text-[16px] sm:text-[14px]" /></Field>
+            <Field label="Currency" htmlFor={`${baseId}-currency`}>
+              <MorphyCombobox
+                id={`${baseId}-currency`}
+                searchPlaceholder="Search currency..."
+                align="end"
+                className={fieldClass}
+                value={currency}
+                onValueChange={setCurrency}
+                options={currencyComboboxOptions}
+              />
+            </Field>
           </div>
         ) : null}
-        <Field label="How often">
-          <select className={fieldClass} value={frequency} onChange={(event) => setFrequency(event.target.value as Cadence)}>{(Object.keys(FREQUENCY_LABEL) as Cadence[]).map((value) => <option key={value} value={value}>{FREQUENCY_LABEL[value]}</option>)}</select>
+        <Field label="How often" htmlFor={`${baseId}-frequency`}>
+          <MorphyCombobox
+            id={`${baseId}-frequency`}
+            className={fieldClass}
+            value={frequency}
+            onValueChange={(nextFrequency) => setFrequency(nextFrequency as Cadence)}
+            options={frequencyComboboxOptions}
+          />
         </Field>
-        <Field label="Next date"><Input type="date" value={nextOn} onChange={(event) => setNextOn(event.target.value)} className="h-11 text-[16px] sm:text-[14px]" /></Field>
+        <Field label="Next date"><Input type="date" value={nextOn} onChange={(event) => setNextOn(event.target.value)} className="h-10 text-[16px] sm:text-[14px]" /></Field>
         {error ? <p className="text-[13px] text-destructive" role="alert">{error}</p> : null}
       </div>
     </AdaptiveDetailSurface>
@@ -180,7 +248,7 @@ export function DateSheet({ bill, onClose }: { bill: BillCard | null; onClose: (
       footer={<div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-end"><button type="button" onClick={onClose} className={styles.secondaryPill}>Cancel</button><button type="button" onClick={() => void save()} disabled={busy || !date} className={styles.primaryPill}>Save date</button></div>}
     >
       <div className="space-y-3">
-        <Field label="Next bill date"><Input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="h-11 text-[16px] sm:text-[14px]" /></Field>
+        <Field label="Next bill date"><Input type="date" value={date} onChange={(event) => setDate(event.target.value)} className="h-10 text-[16px] sm:text-[14px]" /></Field>
         {error ? <p className="text-[13px] text-destructive" role="alert">{error}</p> : null}
       </div>
     </AdaptiveDetailSurface>

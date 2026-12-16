@@ -209,10 +209,14 @@ for (const width of [320, 360, 390, 430, 768, 1024, 1440]) {
       };
     });
     expect(geometry.duplicateHeader).toBe(false);
-    expect(geometry.workspace.width).toBeLessThanOrEqual(1080);
+    // Location's agent column (55rem), not a wider Wallet rail.
+    expect(geometry.workspace.width).toBeLessThanOrEqual(880);
     expect(Math.abs(geometry.workspace.x - (width - geometry.workspace.width) / 2)).toBeLessThanOrEqual(1);
+    // The tab strip and the panes under it share the column's edges.
+    expect(Math.abs(geometry.tablist.x - geometry.workspace.x)).toBeLessThanOrEqual(0.5);
+    expect(Math.abs(geometry.tablist.width - geometry.workspace.width)).toBeLessThanOrEqual(0.5);
     expect(geometry.tablist.y).toBeGreaterThanOrEqual(geometry.spacer.bottom - 1);
-    expect(geometry.tabStyles).toEqual(Array(2).fill({ size: "15px", line: "20px" }));
+    expect(geometry.tabStyles).toEqual(Array(3).fill({ size: "15px", line: "20px" }));
     expect(geometry.pageOverflow).toBeLessThanOrEqual(1);
     await expect(page.getByTestId("wallet-card-browser")).toHaveCSS("padding-top", "0px");
     await page.screenshot({ path: testInfo.outputPath(`wallet-${width}.png`) });

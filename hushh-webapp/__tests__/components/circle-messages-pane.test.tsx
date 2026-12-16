@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { toast } from "sonner";
+import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { CircleMessagesPane } from "@/components/connect/circles/circle-messages-pane";
 import { parseLastMessagesSelection, readLastMessagesSelection, writeLastMessagesSelection } from "@/lib/direct-messages/last-selection";
 import { dispatchCircleChatChanged } from "@/lib/circle-chat/events";
@@ -9,10 +11,11 @@ import { ONE_LOCATION_STATE_CHANGED_EVENT } from "@/lib/one-location/one-locatio
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
+import { MEMBER_ACTIONS_SHEET_QUERY } from "@/components/one-location/redesign/circles/circle-member-actions-menu";
 import type { OneLocationCircleDetail, OneLocationCircleSummary } from "@/lib/one-location/types";
 
 const mocks = vi.hoisted(() => ({ ownerId: "viewer", listCircles: vi.fn(), startChat: vi.fn(), stopChat: vi.fn(),
-  overview: vi.fn(), members: vi.fn(), create: vi.fn(), eligible: vi.fn(),
+  overview: vi.fn(), members: vi.fn(), create: vi.fn(), eligible: vi.fn(), add: vi.fn(),
   router: { push: vi.fn(), replace: vi.fn() },
 }));
 
@@ -31,6 +34,7 @@ vi.mock("@/lib/one-location/service", () => ({ OneLocationService: {
   listCircleMembersPage: (...args: unknown[]) => mocks.members(...args),
   createNamedCircle: (...args: unknown[]) => mocks.create(...args),
   listNamedCircleEligibleConnectionsPage: (...args: unknown[]) => mocks.eligible(...args),
+  addNamedCircleMembers: (...args: unknown[]) => mocks.add(...args),
 } }));
 vi.mock("@/components/connect/circles/circle-chat", () => ({
   CircleChat: ({ session, active = true }: { session: { circleId: string }; active?: boolean }) => {
@@ -50,7 +54,7 @@ function detail(id: string): OneLocationCircleDetail {
       canManageCircle: true, canModerateInvites: true, canDeleteCircle: true, canLeaveCircle: false },
     members: [
       { userId: "viewer", displayName: "Owner", role: "owner", phoneVerified: true, secureLocationReady: true, relationship: "self", canConnect: false },
-      { userId: "teammate", displayName: "Teammate", role: "member", phoneVerified: true, secureLocationReady: true, relationship: "connected", canConnect: false },
+      { userId: "teammate", displayName: "Teammate", publicPersonRef: "person-teammate", role: "member", phoneVerified: true, secureLocationReady: true, relationship: "connected", canConnect: false },
     ],
   };
 }
@@ -259,6 +263,47 @@ describe("CircleMessagesPane saved selection", () => {
     expect(screen.getByTestId("circle-chat")).toHaveTextContent("room");
     expect(mocks.startChat).toHaveBeenCalledOnce();
     expect(mocks.stopChat).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [["friend"], "success", "Added 1 of 2 people."],
+    [[], "warning", "No people were added."],
+  ] as const)("reports who was added from Messages: %j", async (added, kind, message) => {
+    const notice = vi.spyOn(toast, kind);
+    const announce = vi.spyOn(CacheSyncService, "onOneLocationStateMutated");
+    mocks.listCircles.mockResolvedValue([circle("room")]);
+    mocks.eligible.mockResolvedValue({ pendingInvites: [], remainingCapacity: 18, page: 1, hasMore: false, totalCount: 2,
+      eligibleConnections: [{ userId: "friend", displayName: "Friend" }, { userId: "former", displayName: "Former" }] });
+    mocks.add.mockResolvedValue({ added, invited: [], skipped: [], skippedReasons: {} });
+    render(<CircleMessagesPane active initialCircleId="room" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open room circle details" }));
+    fireEvent.click(await screen.findByRole("button", { name: /add people/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Select Friend" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select Former" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Add 2/ }));
+    await waitFor(() => expect(notice).toHaveBeenCalledWith(message, expect.any(Object)));
+    expect(announce).toHaveBeenCalledTimes(added.length);
+    notice.mockRestore(); announce.mockRestore();
+  });
+
+  it("returns a member profile fallback to Messages while retaining the Circle chat", async () => {
+    const matchMedia = window.matchMedia;
+    const media = matchMedia(MEMBER_ACTIONS_SHEET_QUERY);
+    window.matchMedia = query => ({ ...media, media: query, matches: query === MEMBER_ACTIONS_SHEET_QUERY });
+    try {
+      mocks.listCircles.mockResolvedValue([circle("room")]);
+      render(<CircleMessagesPane active initialCircleId="room" />);
+      await screen.findByTestId("circle-chat");
+      fireEvent.click(screen.getByRole("button", { name: "Open room circle details" }));
+      const members = await screen.findByRole("dialog", { name: "Circle members" });
+      fireEvent.click(await within(members).findByRole("button", { name: "Actions for Teammate" }));
+      expect(await screen.findByRole("menuitem", { name: "View profile" })).toHaveAttribute(
+        "href", "/people/person-teammate?from=%2Fone%2Fmessages",
+      );
+      expect(mocks.startChat).toHaveBeenCalledOnce();
+      expect(mocks.stopChat).not.toHaveBeenCalled();
+      expect(mocks.router.push).not.toHaveBeenCalled();
+    } finally { window.matchMedia = matchMedia; }
   });
 
   it("cancels local Circle creation back to the same Messages search and selected chat", async () => {

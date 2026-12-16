@@ -511,7 +511,7 @@ describe("PkmNaturalPanel — Memory redesign", () => {
     expect(screen.queryByRole("searchbox", { name: "Search Memory" })).toBeNull();
     expect(screen.queryByTestId("memory-recently-learned-row")).toBeNull();
     expect(screen.queryByRole("button", { name: "Open memory: Risk Profile" })).toBeNull();
-    expect(screen.getByText("Scopes")).toBeTruthy();
+    expect(screen.getByText("Categories")).toBeTruthy();
     expect(screen.getByTestId("memory-category-financial")).toBeTruthy();
   });
 

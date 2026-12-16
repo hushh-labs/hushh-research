@@ -423,4 +423,81 @@ describe("foreground SMS alarm presentation and cancellation", () => {
     expect(mocks.startTask).toHaveBeenCalledTimes(1);
   });
 
+  it.each(["standard", "sos"] as const)(
+    "invalidates only the replaced %s grant without a false stop toast even on reversed delivery",
+    async (shareKind) => {
+      await renderReady();
+      const newGrantId = `replacement-new-${shareKind}`;
+      const oldGrantId = `replacement-old-${shareKind}`;
+      const dismissSpy = vi.spyOn(
+        locationNotifications,
+        "dismissOneLocationShareNotification",
+      );
+      try {
+        // Reversed delivery: the new share arrives first, then the revoke for the old grant.
+        dispatchLocation({
+          type: "location_share_created",
+          grant_id: newGrantId,
+          owner_display_label: "Alex",
+          share_kind: shareKind,
+          ...(shareKind === "sos"
+            ? { notification_profile: "one_location_sms_emergency" }
+            : null),
+        });
+        const toastsAfterNew = mocks.toast.mock.calls.length;
+        const tasksAfterNew = mocks.startTask.mock.calls.length;
+
+        dispatchLocation({
+          type: "location_share_revoked",
+          grant_id: oldGrantId,
+          owner_display_label: "Alex",
+          share_kind: shareKind,
+          reason: "replaced",
+          replaced_by_grant_id: newGrantId,
+        });
+        // Replay of the replaced revoke remains silent and idempotent.
+        dispatchLocation({
+          type: "location_share_revoked",
+          grant_id: oldGrantId,
+          owner_display_label: "Alex",
+          share_kind: shareKind,
+          reason: "replaced",
+          replaced_by_grant_id: newGrantId,
+        });
+
+        expect(dismissSpy).toHaveBeenCalledWith(oldGrantId);
+        expect(dismissSpy).not.toHaveBeenCalledWith(newGrantId);
+        expect(mocks.toast.mock.calls.length).toBe(toastsAfterNew);
+        expect(mocks.startTask.mock.calls.length).toBe(tasksAfterNew);
+
+        // A delayed create for the old replaced grant is blocked by its ended mark.
+        expect(
+          dispatchLocation(
+            {
+              type: "location_share_created",
+              grant_id: oldGrantId,
+              owner_display_label: "Alex",
+              share_kind: shareKind,
+            },
+            { source: "service_worker" },
+          ).accepted,
+        ).toBe(true);
+        expect(mocks.toast.mock.calls.length).toBe(toastsAfterNew);
+
+        // A genuine stop (no replacement reason) still records a stop notification.
+        dispatchLocation({
+          type: "location_share_revoked",
+          grant_id: newGrantId,
+          owner_display_label: "Alex",
+          share_kind: shareKind,
+          reason: "owner_revoke",
+        });
+        expect(dismissSpy).toHaveBeenCalledWith(newGrantId);
+        expect(mocks.startTask.mock.calls.length).toBe(tasksAfterNew + 1);
+      } finally {
+        dismissSpy.mockRestore();
+      }
+    },
+  );
+
 });
