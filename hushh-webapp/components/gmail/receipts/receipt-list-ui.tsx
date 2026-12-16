@@ -128,7 +128,7 @@ export function MonthHeader({ label, summary, headingId }: { label: string; summ
         </p>
       </div>
       <div className="min-w-0 max-w-[58%] break-words text-right">
-        <p className="break-words text-[18px] leading-[24px] font-bold tabular-nums text-foreground">{money.main}</p>
+        <p className="break-words text-one-heading font-semibold tabular-nums text-foreground">{money.main}</p>
         {money.extra.length ? <p className="break-words text-[12px] leading-[18px] tabular-nums text-muted-foreground">+ {money.extra.join(" · ")}</p> : null}
         <p className="break-words text-[12px] leading-[18px] text-muted-foreground">{caption}</p>
       </div>

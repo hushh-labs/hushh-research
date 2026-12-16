@@ -55,7 +55,7 @@ function EmailBody({ presentation, ...model }: EmailPresentation & { presentatio
       ...(!model.loading ? [{ id: "email-action", rows: [{ id: model.connected ? ids.chat : ids.mail, label: model.connected ? "Ask One about Mail" : "Connect Mail", enabled: true, chevron: true }] }] : []),
     ],
   }, actions, current, back: () => {}, contentFrame: frame, presentationOwner: presentation.owner, active: pathname === ROUTES.EMAIL_AGENT });
-  return <AppPageShell as="main" ref={frame} width="reading" aria-busy={phase !== "native"} data-native-email-workspace={phase}
+  return <AppPageShell as="main" ref={frame} width="reading" data-one-type-scale="16-14-12" aria-busy={phase !== "native"} data-native-email-workspace={phase}
     nativeTest={{ routeId: ROUTES.EMAIL_AGENT, marker: phase === "native" ? "native-route-email-agent" : "native-email-admission", authState: "authenticated",
       dataState: phase === "blocked" ? "error" : phase !== "native" ? "booting" : model.loading ? "loading" : model.connected ? "loaded" : "unavailable-valid" }} />;
 }

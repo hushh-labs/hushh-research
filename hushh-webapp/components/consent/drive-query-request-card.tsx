@@ -516,7 +516,7 @@ function UnlockedDriveQueryCard({
             {name ? `${name} gets` : "They get"} Viewer access. Google emails new access links.
             You can remove access anytime.
           </HelperText>
-          <Button data-consent-role="primary-action"
+          <Button data-consent-role="primary-action" data-one-type-role="action"
             size="prominent"
             disabled={phase !== "idle" || selectedRefs.length === 0}
             onClick={shareFiles}
@@ -543,7 +543,7 @@ function UnlockedDriveQueryCard({
           </HelperText>
           <FlowActionGroup
             primary={
-              <Button data-consent-role="primary-action"
+              <Button data-consent-role="primary-action" data-one-type-role="action"
                 size="prominent"
                 disabled={!canDecide}
                 onClick={() => decide("allow")}
