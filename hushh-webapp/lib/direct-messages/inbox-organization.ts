@@ -1,7 +1,7 @@
 import type { DirectMessageConversation } from "@/lib/services/direct-messages-service";
 
-export type InboxOrganizationView = {
-  visible: DirectMessageConversation[];
+export type InboxOrganizationView<T extends DirectMessageConversation = DirectMessageConversation> = {
+  visible: T[];
   archivedCount: number;
 };
 
@@ -16,14 +16,14 @@ function timestampValue(value: string | null | undefined): number {
  * of the active inbox ordered by most recently pinned first, preserving server
  * recency ordering within unpinned conversations.
  */
-export function partitionAndSortInboxConversations(
-  conversations: readonly DirectMessageConversation[],
+export function partitionAndSortInboxConversations<T extends DirectMessageConversation>(
+  conversations: readonly T[],
   options: { showArchived: boolean; searching: boolean },
-): InboxOrganizationView {
+): InboxOrganizationView<T> {
   let archivedCount = 0;
-  const archived: DirectMessageConversation[] = [];
-  const activePinned: DirectMessageConversation[] = [];
-  const activeRegular: DirectMessageConversation[] = [];
+  const archived: T[] = [];
+  const activePinned: T[] = [];
+  const activeRegular: T[] = [];
 
   for (const conversation of conversations) {
     if (conversation.archivedAt) {
@@ -51,11 +51,11 @@ export function partitionAndSortInboxConversations(
   };
 }
 
-export function applyConversationPreferenceUpdate(
-  conversations: readonly DirectMessageConversation[],
+export function applyConversationPreferenceUpdate<T extends DirectMessageConversation>(
+  conversations: readonly T[],
   conversationId: string,
   patch: { pinnedAt?: string | null; archivedAt?: string | null },
-): DirectMessageConversation[] {
+): T[] {
   return conversations.map((item) =>
     item.id === conversationId
       ? {
