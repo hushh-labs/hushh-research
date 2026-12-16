@@ -65,8 +65,9 @@ describe("one Schedule read for either hosting", () => {
       expect(result.accounts.map(account => account.events[0]!.account_id)).toEqual(["default", second]);
       expect(result.shared_free_windows).toEqual([{ start_at: "2026-11-25T08:00:00.000Z", end_at: "2026-11-25T10:00:00.000Z" }]);
       expect(result.complete).toBe(true);
-      // Overlaps between two accounts are the shared hub's check; a private board does not claim it ran.
-      expect(result.conflicts_complete).toBe(false);
+      // An authoritative read on both accounts proves the cross-account check completed.
+      expect(result.conflicts_complete).toBe(true);
+      expect(result.conflicts).toEqual([expect.objectContaining({ left: expect.objectContaining({ account_id: "default" }), right: expect.objectContaining({ account_id: second }) })]);
       const sent = mocks.private.mock.calls.map(call => (call[1] as { account_id?: string }).account_id);
       expect(sent).toEqual(expect.arrayContaining([second]));
       expect(sent.filter(id => id === second)).toHaveLength(2);

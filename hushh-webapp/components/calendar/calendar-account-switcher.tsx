@@ -41,9 +41,9 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
   const [managing, setManaging] = useState(false);
   const usable = accounts.filter(account => account.connected);
   const lapsed = accounts.filter(account => !account.connected);
-  const all = includeAll && usable.length > 1 && value === ALL;
-  const chosen = usable.find(account => account.account_id === value) ?? (all ? null : usable[0] ?? null);
-  const label = all ? `All ${usable.length} calendars` : chosen?.google_email || (accounts.length ? "Choose an account" : "Calendar");
+  const all = includeAll && accounts.length > 1 && value === ALL;
+  const chosen = accounts.find(account => account.account_id === value) ?? (all ? null : usable[0] ?? null);
+  const label = all ? "All calendars" : chosen?.google_email || (accounts.length ? "Choose an account" : "Calendar");
   const limit = calendarMenuAccountLimit(status);
   const canAdd = accounts.length < limit;
   // Said only for the real ceiling, never for an agent that has not listed its accounts.
@@ -66,8 +66,8 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
       <DropdownMenuContent align="end" sideOffset={10} collisionPadding={16} className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu}`} data-one-type-scale="16-14-12">
         <DropdownMenuLabel className={own.menuLabel}>{includeAll ? "Show schedule for" : "Calendar account"}</DropdownMenuLabel>
         <DropdownMenuRadioGroup aria-label="Calendars" value={all ? ALL : chosen?.account_id ?? ""} onValueChange={onSelect}>
-          {includeAll && usable.length > 1 ? <DropdownMenuRadioItem value={ALL} disabled={busy} className={RADIO}>
-            <span className={own.stack}><strong>All connected calendars</strong><small>{usable.length} accounts</small></span>
+          {includeAll && accounts.length > 1 ? <DropdownMenuRadioItem value={ALL} disabled={busy} className={RADIO}>
+            <span className={own.stack}><strong>All calendars</strong><small>{usable.length} accounts</small></span>
             <span className={styles.accountMeta}>{all ? checked : null}</span>
           </DropdownMenuRadioItem> : null}
           {usable.map(account => <DropdownMenuRadioItem key={account.account_id} value={account.account_id} disabled={busy} className={RADIO}>

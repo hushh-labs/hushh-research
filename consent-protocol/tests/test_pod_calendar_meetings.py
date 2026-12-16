@@ -79,8 +79,8 @@ def _resolver(monkeypatch, artifacts):
     resolver = _Resolver(artifacts)
     real = pod_calendar_meetings._artifacts
 
-    def build():
-        calendar, schedule, _, account = real()
+    def build(account_id="default"):
+        calendar, schedule, _, account = real(account_id)
         return calendar, schedule, resolver, account
 
     monkeypatch.setattr(pod_calendar_meetings, "_artifacts", build)
@@ -311,3 +311,68 @@ def test_a_booked_event_is_recognised_on_the_next_read_by_the_same_keyed_ref(ser
     broken = {"action": "create", "event": {"id": "event-1"}}
     pod_actions._name_created_event(h.OWNER_UID, broken, {"calendar": SimpleNamespace()})
     assert "event_ref" not in broken["event"]
+
+
+@pytest.mark.parametrize("mode", ["overview", "history"])
+def test_calendar_insights_rejects_unheld_or_malformed_accounts(served, mode):
+    for account, status in [("cd" * 16, 409), ("../default", 422)]:
+        answer = served.client.post(
+            "/api/one/pod/calendar/meetings/library",
+            json={"date": DAY, "time_zone": "UTC", "mode": mode, "account_id": account},
+            headers=HEADERS,
+        )
+        assert answer.status_code == status, answer.text
+    assert served.google.requests == []
+
+
+async def test_past_meetings_search_keeps_sealed_cancellations_when_google_drops_the_event(served):
+    from datetime import UTC, datetime, timedelta
+
+    from hushh_mcp.services.pod_action_proposals import pod_action_proposals
+
+    store = pod_action_proposals()
+    date = (datetime.now(UTC).date() - timedelta(days=46)).isoformat()
+    reason = "Customer requested a different week"
+    day = datetime.now(UTC).date().isoformat()
+    event = {
+        **_event(),
+        "start": {"dateTime": f"{date}T10:00:00Z"},
+        "end": {"dateTime": f"{date}T10:30:00Z"},
+    }
+    path = f"{h.CALENDAR}/calendars/{OWNER_CALENDAR}/events"
+    served.google.on("GET", path, {"items": [event], "timeZone": "UTC"})
+    issued = await store.issue(
+        kind="calendar",
+        owner_id=h.OWNER_UID,
+        payload={
+            "action": "cancel",
+            "plan": {
+                "account_id": "default",
+                "calendar_id": "primary",
+                "event_id": "gone-event",
+                "current_event": {
+                    "title": "Customer briefing",
+                    "start": event["start"],
+                    "end": event["end"],
+                },
+                "connection_binding": [h.OWNER_UID, "calendar", "fixture-grant", h.SUBJECT],
+                "cancel_reason": reason,
+            },
+        },
+    )
+    assert await store.claim(
+        proposal_id=issued["proposal_id"], owner_id=h.OWNER_UID, kind="calendar"
+    )
+    request = {"date": day, "time_zone": "UTC", "mode": "history"}
+    before = _post(served, LIBRARY, request)
+    assert before.status_code == 200, before.text
+    assert all(item["cancel_reason"] is None for item in before.json()["meetings"])
+    await store.settle(proposal_id=issued["proposal_id"], status="executed")
+    after = _post(served, LIBRARY, {**request, "query": "Customer requested"})
+    assert after.status_code == 200, after.text
+    assert any(
+        item["status"] == "cancelled" and item["cancel_reason"] == reason
+        for item in after.json()["meetings"]
+    )
+    assert "gone-event" not in after.text
+    assert h.query(served.google.calls("GET", path)[0])["showDeleted"] == ["true"]
