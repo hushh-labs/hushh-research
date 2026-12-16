@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
-import { ArrowLeft, Check, Search, Send } from "lucide-react";
+import { ArrowLeft, Check, Search, Send } from "@/components/icons";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { connectionChoiceDetails } from "@/lib/direct-messages/connection-choice-details";
 import { Button } from "@/lib/morphy-ux/button";
