@@ -2566,6 +2566,21 @@ class FourUserMemoryService(OneLocationAgentService):
                     )
                     if self.vault_statuses.get(user_id) != "active" and not related:
                         continue
+                else:
+                    related = False
+                owner_peers = {
+                    (conn["user_b_id"] if conn["user_a_id"] == owner else conn["user_a_id"])
+                    for conn in self.connections.values()
+                    if conn.get("status") == "active"
+                    and owner in {conn.get("user_a_id"), conn.get("user_b_id")}
+                }
+                candidate_peers = {
+                    (conn["user_b_id"] if conn["user_a_id"] == user_id else conn["user_a_id"])
+                    for conn in self.connections.values()
+                    if conn.get("status") == "active"
+                    and user_id in {conn.get("user_a_id"), conn.get("user_b_id")}
+                }
+                mutual_count = len((owner_peers & candidate_peers) - {owner, user_id})
                 network_connected = user_id in connected_ids
                 # The Connect statement lets an opt-out stop only an email or
                 # phone fragment from finding someone; a person whose NAME
@@ -2612,6 +2627,8 @@ class FourUserMemoryService(OneLocationAgentService):
                         "public_key_jwk": key["public_key_jwk"] if key else None,
                         "algorithm": key["algorithm"] if key else None,
                         "key_created_at": key["created_at"] if key else None,
+                        "has_direct_relationship": related,
+                        "social_mutual_count": mutual_count,
                     }
                 )
             return rows
@@ -2636,6 +2653,8 @@ class FourUserMemoryService(OneLocationAgentService):
                         "public_key_jwk": key["public_key_jwk"] if key else None,
                         "algorithm": key["algorithm"] if key else None,
                         "key_created_at": key["created_at"] if key else None,
+                        "has_direct_relationship": related,
+                        "social_mutual_count": mutual_count,
                     }
                 )
             return rows
@@ -4438,13 +4457,18 @@ def test_directory_pages_current_accounts_after_stale_auth_rows() -> None:
         active={"current-b", "current-g"},
     )
 
-    first = service.search_directory_candidates(owner_user_id="owner", limit=1)
-    last = service.search_directory_candidates(owner_user_id="owner", page=2, limit=1)
+    first = service.search_directory_candidates(
+        owner_user_id="owner", limit=1, rotation_seed="stale-scan"
+    )
+    last = service.search_directory_candidates(
+        owner_user_id="owner", page=2, limit=1, rotation_seed="stale-scan"
+    )
 
-    assert [item["userId"] for item in first["items"]] == ["current-b"]
+    assert len(first["items"]) == 1
     assert first["hasMore"] is True
-    assert [item["userId"] for item in last["items"]] == ["current-g"]
+    assert len(last["items"]) == 1
     assert last["hasMore"] is False
+    assert {first["items"][0]["userId"], last["items"][0]["userId"]} == {"current-b", "current-g"}
     assert service.scanned_offsets == [0, 100, 0, 100]
 
 
@@ -4509,19 +4533,25 @@ def test_directory_merges_provider_named_profiles_before_search_rank_and_paging(
         },
     )
 
-    first = service.search_directory_candidates(owner_user_id="owner", query="divya", limit=1)
+    first = service.search_directory_candidates(
+        owner_user_id="owner", query="divya", limit=1, rotation_seed="merge-seed"
+    )
     second = service.search_directory_candidates(
-        owner_user_id="owner", query="divya", page=2, limit=1
+        owner_user_id="owner", query="divya", page=2, limit=1, rotation_seed="merge-seed"
     )
     last = service.search_directory_candidates(
-        owner_user_id="owner", query="divya", page=3, limit=1
+        owner_user_id="owner", query="divya", page=3, limit=1, rotation_seed="merge-seed"
     )
 
-    assert [item["userId"] for item in first["items"]] == ["adviser"]
-    assert first["items"][0]["photoUrl"] == "custom-adviser-photo"
+    tier_one = {
+        first["items"][0]["userId"]: first["items"][0]["photoUrl"],
+        second["items"][0]["userId"]: second["items"][0]["photoUrl"],
+    }
+    assert tier_one == {
+        "adviser": "custom-adviser-photo",
+        "regular": "regular-photo",
+    }
     assert first["hasMore"] is True
-    assert [item["userId"] for item in second["items"]] == ["regular"]
-    assert second["items"][0]["photoUrl"] == "regular-photo"
     assert second["hasMore"] is True
     assert [item["userId"] for item in last["items"]] == ["surname"]
     assert last["hasMore"] is False
@@ -4777,11 +4807,13 @@ def test_directory_candidate_search_filters_before_pagination(
         query="cara",
         page=3,
         limit=20,
+        rotation_seed="cara-seed",
     )
 
     assert result == {"items": [], "page": 3, "hasMore": False}
     assert "a.user_id, a.display_name, a.email" in service.sql
     assert "LIMIT :fetch_limit OFFSET :offset" in service.sql
+    expected_seed = one_location_service_module.hashlib.sha256(b"owner:cara-seed").hexdigest()
     assert service.params == {
         "owner_user_id": "owner",
         "candidate_user_id": None,
@@ -4805,6 +4837,7 @@ def test_directory_candidate_search_filters_before_pagination(
         "audience": "all",
         "fetch_limit": 100,
         "offset": 0,
+        "directory_rotation_seed": expected_seed,
     }
     # The substring predicate is what made a single letter return an empty
     # screen: it selected the page under one rule while the caller narrowed it
@@ -4883,51 +4916,45 @@ def test_directory_identifier_search_is_partial_and_phone_is_verified(
     assert "LIKE :email_prefix" not in service.sql
 
 
-def test_directory_search_ranks_name_prefix_above_word_prefix_then_alphabetically() -> None:
+def test_directory_search_ranks_name_prefix_above_word_prefix_then_social_and_seeded_hash() -> None:
     service = RecipientDirectoryProbe()
     service.search_directory_candidates(owner_user_id="owner", query="r")
 
-    # rsplit, not split: the recipient-key LEFT JOIN LATERAL carries its own
-    # ORDER BY, and asserting against that one would pass while saying nothing
-    # about how the directory is ranked.
     ordering = service.sql.rsplit("ORDER BY", 1)[1].rsplit("LIMIT", 1)[0]
-    # Tier first, then A-Z. Ranking has to be inside the ORDER BY, because
-    # LIMIT/OFFSET is applied to whatever this clause decides -- a ranking
-    # applied to the page afterwards can only reshuffle rows that were already
-    # chosen wrongly.
     assert "CASE" in ordering
     assert "LIKE :name_prefix ESCAPE '!' THEN 1" in ordering
     assert "LIKE :word_prefix ESCAPE '!' THEN 2" in ordering
     assert "ELSE 4" in ordering
-    assert "LOWER(COALESCE(NULLIF(BTRIM(a.display_name), '')" in ordering
-    # Deterministic tie-break, or OFFSET paging duplicates and skips rows.
+    assert "a.has_direct_relationship = TRUE THEN 0" in ordering
+    assert "a.social_mutual_count DESC" in ordering
+    assert "MD5(a.user_id || :directory_rotation_seed)" in ordering
+    assert "LOWER(COALESCE(NULLIF(BTRIM(a.display_name), '')" not in ordering
     assert ordering.strip().endswith("a.user_id")
 
 
-def test_directory_search_ranks_the_tier_before_the_alphabet() -> None:
-    """The tier CASE must be the FIRST key, not merely present in the clause.
-
-    The test above checks which fragments the ORDER BY contains. Move the
-    alphabetical key above the CASE and every one of those assertions stays
-    true -- the CASE is still there, ``ELSE 1`` is still there, the LOWER(...)
-    key is still there, ``a.user_id`` is still last -- while the two tiers stop
-    existing. "n" then comes back as one flat A-Z list with surname matches
-    shuffled in among the first names: Abdul Nasser, Nilesh, Nirmal, Nolan.
-
-    That is exactly the shape people report as "the search went alphabetical",
-    and a clause checked only for which fragments it contains cannot see it.
-    Assert the ORDER of the keys, not their presence.
-    """
+def test_directory_search_ranks_the_tier_before_social_specificity_and_seeded_hash() -> None:
+    """Broad directory search orders match tier -> social proximity -> specificity -> viewer-seeded hash."""
     service = RecipientDirectoryProbe()
-    service.search_directory_candidates(owner_user_id="owner", query="r")
+    service.search_directory_candidates(owner_user_id="owner", query="kushal")
 
-    # Whitespace-folded so this is an assertion about key order, not indentation.
     ordering = " ".join(service.sql.rsplit("ORDER BY", 1)[1].rsplit("LIMIT", 1)[0].split())
     assert ordering.startswith("CASE ")
-    assert ordering.index("END,") < ordering.index(
-        "LOWER(COALESCE(NULLIF(BTRIM(a.display_name), '')"
-    )
+    tier_end = ordering.index("END,")
+    social_pos = ordering.index("WHEN a.has_direct_relationship = TRUE THEN 0")
+    specificity_pos = ordering.index("GREATEST(LENGTH(")
+    seed_pos = ordering.index("MD5(a.user_id || :directory_rotation_seed)")
+    assert tier_end < social_pos < specificity_pos < seed_pos
     assert ordering.endswith("a.user_id")
+
+    # Targeted graph lookups preserve their existing alphabetical tie-break.
+    targeted = RecipientDirectoryProbe()
+    targeted.search_directory_candidates(
+        owner_user_id="owner", network_user_ids=["u-1", "u-2"], query="r"
+    )
+    targeted_ordering = " ".join(
+        targeted.sql.rsplit("ORDER BY", 1)[1].rsplit("LIMIT", 1)[0].split()
+    )
+    assert "LOWER(COALESCE(NULLIF(BTRIM(a.display_name), '')" in targeted_ordering
 
 
 def test_directory_search_folds_separators_so_tiering_is_about_the_name() -> None:
@@ -5050,8 +5077,8 @@ def test_directory_search_preserves_sql_order_against_recommendation_ranking() -
         def _execute_many(self, sql: str, params: dict | None = None) -> list[dict]:
             super()._execute_many(sql, params)
             return [
+                {"user_id": "u-nil", "display_name": "Nil", "phone_verified": True},
                 {"user_id": "u-nilesh", "display_name": "Nilesh", "phone_verified": True},
-                {"user_id": "u-nirmal", "display_name": "Nirmal", "phone_verified": True},
             ]
 
         def _apply_kai_circle_recommendations(self, **kwargs: object) -> list[dict]:
@@ -5059,10 +5086,122 @@ def test_directory_search_preserves_sql_order_against_recommendation_ranking() -
             return list(kwargs["recipients"])  # type: ignore[arg-type]
 
     service = OrderProbe()
-    result = service.search_directory_candidates(owner_user_id="owner", query="n", limit=8)
+    result = service.search_directory_candidates(owner_user_id="owner", query="nil", limit=8)
 
     assert captured["preserve_order"] is True
-    assert [item["displayName"] for item in result["items"]] == ["Nilesh", "Nirmal"]
+    assert [item["displayName"] for item in result["items"]] == ["Nil", "Nilesh"]
+
+
+def test_directory_anti_enumeration_caps_rotates_and_protects_short_queries() -> None:
+    rows = [
+        *[
+            {
+                "user_id": f"stranger-a-{idx:02d}",
+                "display_name": f"Aaron Stranger {idx:02d}",
+                "has_direct_relationship": False,
+                "social_mutual_count": 0,
+            }
+            for idx in range(25)
+        ],
+        *[
+            {
+                "user_id": f"stranger-k-{idx:02d}",
+                "display_name": f"Kushalendra {idx:02d}",
+                "has_direct_relationship": False,
+                "social_mutual_count": 0,
+            }
+            for idx in range(25)
+        ],
+        {
+            "user_id": "friend-alex",
+            "display_name": "Alex Friend",
+            "has_direct_relationship": True,
+            "social_mutual_count": 0,
+        },
+        {
+            "user_id": "mutual-zoe",
+            "display_name": "Zoe Mutual",
+            "has_direct_relationship": False,
+            "social_mutual_count": 3,
+        },
+        {
+            "user_id": "exact-bo",
+            "display_name": "Bo",
+            "has_direct_relationship": False,
+            "social_mutual_count": 0,
+        },
+        {
+            "user_id": "word-bo",
+            "display_name": "Li Bo",
+            "has_direct_relationship": False,
+            "social_mutual_count": 0,
+        },
+        *[
+            {
+                "user_id": f"stranger-bo-{idx:02d}",
+                "display_name": f"Bobby {idx:02d}",
+                "has_direct_relationship": False,
+                "social_mutual_count": 0,
+            }
+            for idx in range(10)
+        ],
+        {
+            "user_id": "exact-kushal",
+            "display_name": "Kushal",
+            "has_direct_relationship": False,
+            "social_mutual_count": 0,
+        },
+        {
+            "user_id": "mutual-kushal",
+            "display_name": "Kushal Mutual",
+            "has_direct_relationship": False,
+            "social_mutual_count": 2,
+        },
+    ]
+    service = DirectoryScanProbe(named=rows, active={str(r["user_id"]) for r in rows})
+
+    # 1. Empty query caps at 15, prioritizes social proximity, and rotates via seed.
+    slate_1 = service.search_directory_candidates(
+        owner_user_id="viewer-1", query="", limit=50, rotation_seed="bucket-1"
+    )
+    slate_2 = service.search_directory_candidates(
+        owner_user_id="viewer-1", query="", limit=50, rotation_seed="bucket-2"
+    )
+    slate_page_2 = service.search_directory_candidates(
+        owner_user_id="viewer-1", query="", page=2, limit=15, rotation_seed="bucket-1"
+    )
+    assert len(slate_1["items"]) == 15
+    assert slate_1["hasMore"] is False
+    assert [item["userId"] for item in slate_1["items"][:2]] == ["friend-alex", "mutual-zoe"]
+    assert [item["userId"] for item in slate_1["items"]] != [
+        item["userId"] for item in slate_2["items"]
+    ]
+    assert slate_page_2 == {"items": [], "page": 2, "hasMore": False}
+
+    # 2. 1-char query returns 0 strangers while still matching connected/mutual friends.
+    one_char_a = service.search_directory_candidates(owner_user_id="viewer-1", query="a")
+    one_char_s = service.search_directory_candidates(owner_user_id="viewer-1", query="s")
+    assert [item["userId"] for item in one_char_a["items"]] == ["friend-alex"]
+    assert one_char_a["hasMore"] is False
+    assert one_char_s == {"items": [], "page": 1, "hasMore": False}
+
+    # 3. 2-char query admits exact name/word matches + at most 5 seeded stranger prefixes.
+    two_char_bo = service.search_directory_candidates(
+        owner_user_id="viewer-1", query="bo", limit=50, rotation_seed="bucket-1"
+    )
+    two_char_ids = [item["userId"] for item in two_char_bo["items"]]
+    assert {"exact-bo", "word-bo"} <= set(two_char_ids)
+    assert len([uid for uid in two_char_ids if uid.startswith("stranger-bo-")]) == 5
+    assert two_char_bo["hasMore"] is False
+
+    # 4. >=3-char query ranks exact -> mutual -> specificity -> seeded tie-break, capped at 20.
+    three_plus = service.search_directory_candidates(
+        owner_user_id="viewer-1", query="kushal", limit=50, rotation_seed="bucket-1"
+    )
+    three_plus_ids = [item["userId"] for item in three_plus["items"]]
+    assert len(three_plus_ids) == 20
+    assert three_plus["hasMore"] is False
+    assert three_plus_ids[:2] == ["exact-kushal", "mutual-kushal"]
 
 
 def test_recommendations_preserve_order_only_when_asked() -> None:

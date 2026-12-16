@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactNode } from "react";
+import { Children, createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentPropsWithRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BOTTOM_CHROME_COLUMN_CLASSNAME } from "@/components/app-ui/bottom-chrome-column";
 import { cn } from "@/lib/utils";
@@ -33,7 +33,12 @@ export const AGENT_DOCK_ORB_MUTED_CLASSNAME = cn(
 );
 
 type BarPress = ComponentPropsWithRef<"div">["onPointerDown"];
-type VoiceSeat = { host: HTMLDivElement | null; registerPress: (handler: BarPress) => () => void };
+type VoiceSeat = {
+  host: HTMLDivElement | null;
+  hasVoiceOccupant: boolean;
+  setVoiceOccupant: (occupied: boolean) => void;
+  registerPress: (handler: BarPress) => () => void;
+};
 const VoiceSeatContext = createContext<VoiceSeat | undefined>(undefined);
 
 /** Voice adapters retain their layout wrapper, but the persistent shell alone
@@ -47,13 +52,20 @@ export function useRetainedAgentBarFrame(): boolean {
  * owners project only their controls here, and retain their own panels/actions. */
 export function RetainedAgentBar({ children }: { children: ReactNode }) {
   const [seat, setSeat] = useState<HTMLDivElement | null>(null);
+  const [voiceOccupants, setVoiceOccupants] = useState(0);
   const dock = useAgentDockSurface();
   const press = useRef<BarPress>(undefined);
   const registerPress = useCallback((handler: BarPress) => {
     press.current = handler;
     return () => { if (press.current === handler) press.current = undefined; };
   }, []);
-  const voiceSeat = useMemo(() => ({ host: seat, registerPress }), [seat, registerPress]);
+  const setVoiceOccupant = useCallback((occupied: boolean) => {
+    setVoiceOccupants((count) => Math.max(0, count + (occupied ? 1 : -1)));
+  }, []);
+  const voiceSeat = useMemo(
+    () => ({ host: seat, hasVoiceOccupant: voiceOccupants > 0, setVoiceOccupant, registerPress }),
+    [seat, voiceOccupants, setVoiceOccupant, registerPress],
+  );
   return <VoiceSeatContext.Provider value={voiceSeat}>
     <div data-agent-bar-shell data-agent-bar-retained className="relative flex w-full min-w-0 flex-col">
       {children}
@@ -81,6 +93,13 @@ export function AgentBarSurface({ className, children, embedded = false, retaine
   const nativeOwned = native?.owned === true;
   useLayoutEffect(() => {
     if (!voiceSeat || embedded || retained) return;
+    voiceSeat.setVoiceOccupant(true);
+    return () => {
+      voiceSeat.setVoiceOccupant(false);
+    };
+  }, [voiceSeat, embedded, retained]);
+  useLayoutEffect(() => {
+    if (!voiceSeat || embedded || retained) return;
     return voiceSeat.registerPress(props.onPointerDown);
   }, [voiceSeat, embedded, retained, props.onPointerDown]);
   // This is an explicitly authored presentation slot, not DOM-derived action
@@ -89,6 +108,21 @@ export function AgentBarSurface({ className, children, embedded = false, retaine
     return voiceSeat.host ? createPortal(<div {...props} data-testid={undefined} data-agent-dock={undefined} role={undefined} aria-label={undefined} onPointerDown={undefined}
       className={cn("flex w-full min-w-0 items-center", className)}>{children}</div>, voiceSeat.host) : null;
   }
+  const hasVoiceSlotContent = retained
+    ? Boolean(voiceSeat?.hasVoiceOccupant)
+    : Children.count(children) > 0;
+  const hasComposerSlotContent = Boolean(
+    dock?.hasClaim || dock?.host?.querySelector("[data-agent-dock-owner]:not([hidden]):not([inert])"),
+  );
+  // Never paint an empty floating capsule when both voice and composer slots are empty/hidden.
+  const emptyDockShell = Boolean(
+    dock &&
+      !embedded &&
+      !nativeOwned &&
+      !suppressed &&
+      !(composerVisible ? hasComposerSlotContent : hasVoiceSlotContent),
+  );
+  const shellHidden = Boolean(suppressed || emptyDockShell || props.hidden);
   return (
     <div
       {...props}
@@ -116,10 +150,11 @@ export function AgentBarSurface({ className, children, embedded = false, retaine
         textarea?.focus({ preventScroll: true });
       }}
       data-agent-dock-surface={dock ? (composerVisible ? "text" : "voice") : undefined}
+      data-agent-dock-empty={emptyDockShell || undefined}
       data-native-dock-owned={nativeOwned || undefined}
       data-agent-dock-embedded={embedded || undefined}
-      hidden={suppressed || props.hidden}
-      inert={suppressed || props.inert || nativeOwned}
+      hidden={shellHidden}
+      inert={suppressed || emptyDockShell || props.inert || nativeOwned}
       aria-hidden={nativeOwned ? true : props["aria-hidden"]}
       style={embedded && nativeOwned ? { ...props.style, visibility: "hidden", height: native?.height } : props.style}
       className={cn(
@@ -129,7 +164,7 @@ export function AgentBarSurface({ className, children, embedded = false, retaine
         dock && "min-h-[var(--agent-dock-resting-height)] rounded-[1.875rem]",
         BOTTOM_CHROME_COLUMN_CLASSNAME,
         className,
-        suppressed && "hidden",
+        shellHidden && "hidden",
         dock && nativeOwned && "!bg-transparent !shadow-none !ring-0",
       )}
     >

@@ -115,7 +115,9 @@ def test_advisor_service_and_blocks_filter_the_entire_corpus_before_pagination(c
     )
 
 
-def test_all_rias_stay_alphabetical_and_search_filters_before_recommendation_limit(connection):
+def test_all_rias_rotate_with_suggested_cap_and_search_filters_before_recommendation_limit(
+    connection,
+):
     connection.execute(
         text("""
         ALTER TABLE ria_profiles ADD COLUMN services_offered TEXT[];
@@ -139,16 +141,23 @@ def test_all_rias_stay_alphabetical_and_search_filters_before_recommendation_lim
         {"owner": OWNER},
     )
     directory = _Directory(connection)
-    pages = [
-        directory.search_directory_candidates(
-            owner_user_id=OWNER, audience="ria", name_only=True, page=page, limit=30
-        )
-        for page in (1, 2, 3)
+    first_slate = directory.search_directory_candidates(
+        owner_user_id=OWNER, audience="ria", name_only=True, page=1, limit=30, rotation_seed="s1"
+    )
+    second_slate = directory.search_directory_candidates(
+        owner_user_id=OWNER, audience="ria", name_only=True, page=1, limit=30, rotation_seed="s2"
+    )
+    overflow_page = directory.search_directory_candidates(
+        owner_user_id=OWNER, audience="ria", name_only=True, page=2, limit=30, rotation_seed="s1"
+    )
+    assert len(first_slate["items"]) == 15
+    assert first_slate["hasMore"] is False
+    assert [p["userId"] for p in first_slate["items"]] != [
+        p["userId"] for p in second_slate["items"]
     ]
-    assert [person["userId"] for page in pages for person in page["items"]] == [
-        f"all-ria-{index:03}" for index in range(75)
-    ]
-    assert [page["hasMore"] for page in pages] == [True, True, False]
+    # Verify rotation samples across the full 000..074 advisor table, not only 000..014.
+    assert any(int(p["userId"].rsplit("-", 1)[1]) >= 25 for p in first_slate["items"])
+    assert overflow_page["items"] == [] and overflow_page["hasMore"] is False
     connection.execute(
         text(
             "UPDATE marketplace_public_profiles SET display_name='Sharu Khan' WHERE user_id='all-ria-074'"
@@ -1539,10 +1548,15 @@ def test_mutual_directory_pages_all_eligible_shared_peers_on_postgres(
     assert [person["userId"] for person in first["items"] + last["items"]] == [
         f"peer-{index:02}" for index in range(3, 25)
     ]
-    # Negative control: the unfiltered directory includes the unrelated stranger.
+    # Negative control: the discovery directory (excluding already-connected peers)
+    # includes the unrelated stranger.
     assert any(
         person["userId"] == "stranger"
-        for person in service.search_directory_candidates(owner_user_id=OWNER, limit=50)["items"]
+        for person in service.search_directory_candidates(
+            owner_user_id=OWNER,
+            exclude_network_user_ids=[*(f"peer-{index:02}" for index in range(25)), "revoked"],
+            limit=50,
+        )["items"]
     )
 
 
@@ -1582,21 +1596,25 @@ def test_directory_hides_only_strangers_without_an_active_vault_on_postgres(
     _requested(connection, OWNER, "asked-hidden")
     service = _Directory(connection)
 
-    listed = service.search_directory_candidates(owner_user_id=OWNER, limit=50)
+    listed = service.search_directory_candidates(
+        owner_user_id=OWNER, limit=50, rotation_seed="vault-gate"
+    )
 
-    assert [item["userId"] for item in listed["items"]] == [
-        "active",
+    listed_ids = [item["userId"] for item in listed["items"]]
+    relationship_ids = {
         "asked-hidden",
         "connected-hidden",
         "connected",
         "trusted-hidden",
         "asked-me",
-        "opted-out",
         "asked-them",
-        "revoked-hidden",
         "trusted-no-vault",
         "trusts-me",
-    ]
+    }
+    stranger_ids = {"active", "opted-out", "revoked-hidden"}
+    assert len(listed_ids) == 11
+    assert set(listed_ids[: len(relationship_ids)]) == relationship_ids
+    assert set(listed_ids[len(relationship_ids) :]) == stranger_ids
     assert listed["hasMore"] is False
     # The single-person lookup behind person context, the scope catalog and
     # scope-bearing requests is the same statement, so it answers the same way.
@@ -1681,20 +1699,53 @@ def test_directory_pages_stay_full_with_no_vault_rows_interleaved_on_postgres(
             )
     service = _Directory(connection)
 
-    seen: list[str] = []
-    pages: list[tuple[int, bool]] = []
-    for page in range(1, 8):
-        result = service.search_directory_candidates(
-            owner_user_id=OWNER, query=query, page=page, limit=20
-        )
-        seen.extend(item["userId"] for item in result["items"])
-        pages.append((len(result["items"]), result["hasMore"]))
-        if not result["hasMore"]:
-            break
-
     assert len(expected) == 115
-    assert pages == [(20, True)] * 5 + [(15, False)]
-    assert seen == expected
+    expected_set = set(expected)
+    if query == "":
+        slate_a = service.search_directory_candidates(
+            owner_user_id=OWNER, query="", page=1, limit=20, rotation_seed="slate-a"
+        )
+        slate_b = service.search_directory_candidates(
+            owner_user_id=OWNER, query="", page=1, limit=20, rotation_seed="slate-b"
+        )
+        beyond = service.search_directory_candidates(
+            owner_user_id=OWNER, query="", page=2, limit=20, rotation_seed="slate-a"
+        )
+        ids_a = [item["userId"] for item in slate_a["items"]]
+        ids_b = [item["userId"] for item in slate_b["items"]]
+        assert len(ids_a) == 15
+        assert slate_a["hasMore"] is False
+        assert set(ids_a) <= expected_set
+        assert set(ids_b) <= expected_set
+        assert ids_a != ids_b
+        assert any(int(uid.rsplit("-", 1)[1]) >= 100 for uid in ids_a + ids_b)
+        assert beyond["items"] == [] and beyond["hasMore"] is False
+    else:
+        seen: list[str] = []
+        pages: list[tuple[int, bool]] = []
+        for page in range(1, 5):
+            result = service.search_directory_candidates(
+                owner_user_id=OWNER,
+                query=query,
+                page=page,
+                limit=10,
+                rotation_seed="search-cap",
+            )
+            seen.extend(item["userId"] for item in result["items"])
+            pages.append((len(result["items"]), result["hasMore"]))
+            if not result["hasMore"]:
+                break
+        assert pages == [(10, True), (10, False)]
+        assert len(set(seen)) == 20
+        assert set(seen) <= expected_set
+        beyond = service.search_directory_candidates(
+            owner_user_id=OWNER,
+            query=query,
+            page=3,
+            limit=10,
+            rotation_seed="search-cap",
+        )
+        assert beyond["items"] == [] and beyond["hasMore"] is False
 
 
 def test_mutuals_use_active_edges_in_both_directions_and_exclude_blocks(connection):
@@ -1855,7 +1906,11 @@ def test_typed_directory_search_uses_literal_short_name_matches_and_explicit_con
         )
 
     assert [row["userId"] for row in search("NE")["items"]] == ["prefix", "substring"]
-    assert [row["userId"] for row in search("n")["items"]] == ["prefix"]
+    # 1-char query never leaks unconnected strangers, while matching connected peers.
+    assert search("n")["items"] == []
+    _person(connection, "friend-n", "Neha Friend")
+    _connected(connection, "friend-n")
+    assert [row["userId"] for row in search("n")["items"]] == ["friend-n"]
     assert [row["userId"] for row in search("ne@")["items"]] == ["contact-only"]
     assert [row["userId"] for row in search("415 555")["items"]] == ["contact-only"]
     assert search("%")["items"] == []
@@ -1874,26 +1929,43 @@ def test_directory_email_typeahead_ranks_names_and_pages_contact_matches(connect
     monkeypatch.setattr(service, "_active_directory_user_ids", lambda ids: set(ids) - {"disabled"})
 
     for length in range(1, len(email) + 1):
-        result = service.search_directory_candidates(owner_user_id=OWNER, query=email[:length])
+        result = service.search_directory_candidates(
+            owner_user_id=OWNER, query=email[:length], rotation_seed="email-seed"
+        )
         ids = [item["userId"] for item in result["items"]]
-        assert "target" in ids, email[:length]
+        if length == 1:
+            assert ids == []
+        else:
+            assert "target" in ids, email[:length]
         assert not {OWNER, "hidden", "unfinished", "disabled"}.intersection(ids)
         assert all("phoneNumber" not in item and not item.get("email") for item in result["items"])
 
     for query in ("MAILBOX.ALIAS@", "  ALIAS+TAG@EXAMPLE  ", "@example.test"):
-        result = service.search_directory_candidates(owner_user_id=OWNER, query=query)
-        expected = [] if query == "MAILBOX.ALIAS@" else ["target"]
-        if query == "@example.test":
-            expected = ["second", "target"]
-        assert [item["userId"] for item in result["items"]] == expected
+        result = service.search_directory_candidates(
+            owner_user_id=OWNER, query=query, rotation_seed="email-seed"
+        )
+        if query == "MAILBOX.ALIAS@":
+            assert [item["userId"] for item in result["items"]] == []
+        elif query == "@example.test":
+            assert {item["userId"] for item in result["items"]} == {"second", "target"}
+        else:
+            assert [item["userId"] for item in result["items"]] == ["target"]
 
     pages = [
         service.search_directory_candidates(
-            owner_user_id=OWNER, query="mailbox", page=page, limit=1
+            owner_user_id=OWNER,
+            query="mailbox",
+            page=page,
+            limit=1,
+            rotation_seed="email-seed",
         )
         for page in range(1, 4)
     ]
-    assert [page["items"][0]["userId"] for page in pages] == ["name", "second", "target"]
+    assert pages[0]["items"][0]["userId"] == "name"
+    assert {pages[1]["items"][0]["userId"], pages[2]["items"][0]["userId"]} == {
+        "second",
+        "target",
+    }
     assert [page["hasMore"] for page in pages] == [True, True, False]
     names = service.search_directory_candidates(
         owner_user_id=OWNER, query="mailbox", limit=1, name_only=True
@@ -1911,14 +1983,15 @@ def test_directory_contact_search_recovers_provider_names_before_paging(connecti
         "_directory_auth_profiles",
         lambda ids: {"recovered": {"display_name": "Aaron Peer", "photo_url": None}},
     )
-    first = service.search_directory_candidates(owner_user_id=OWNER, query="match@", limit=1)
-    second = service.search_directory_candidates(
-        owner_user_id=OWNER, query="match@", limit=1, page=2
+    first = service.search_directory_candidates(
+        owner_user_id=OWNER, query="match@", limit=1, rotation_seed="contact-seed"
     )
-    assert [item["userId"] for item in first["items"]] == ["recovered"]
+    second = service.search_directory_candidates(
+        owner_user_id=OWNER, query="match@", limit=1, page=2, rotation_seed="contact-seed"
+    )
     assert first["hasMore"] is True
-    assert [item["userId"] for item in second["items"]] == ["cached"]
     assert second["hasMore"] is False
+    assert {first["items"][0]["userId"], second["items"][0]["userId"]} == {"recovered", "cached"}
 
 
 @pytest.mark.parametrize(
@@ -1958,7 +2031,10 @@ def test_directory_phone_typeahead_with_and_without_country_code(connection, pho
         for length in range(1, len(digits) + 1):
             result = service.search_directory_candidates(owner_user_id=OWNER, query=digits[:length])
             ids = [item["userId"] for item in result["items"]]
-            assert "target" in ids, digits[:length]
+            if length == 1:
+                assert ids == []
+            else:
+                assert "target" in ids, digits[:length]
             assert not {"unverified", "hidden"}.intersection(ids)
     for query in ("+999" + national, "call " + national, "+", "()"):
         assert service.search_directory_candidates(owner_user_id=OWNER, query=query)["items"] == []
@@ -1993,9 +2069,120 @@ def test_directory_email_punctuation_is_literal(connection):
     _person(connection, "target", "Target Peer", email="odd_%!+tag@example.test")
     _person(connection, "decoy", "Other Peer", email="oddABtag@example.test")
     service = _Directory(connection)
-    for query in ("_", "%", "%!", "odd_%!+", "odd_%!+tag@example.test"):
+    for query in ("_", "%", "%!"):
+        assert service.search_directory_candidates(owner_user_id=OWNER, query=query)["items"] == []
+    for query in ("odd_%!+", "odd_%!+tag@example.test"):
         result = service.search_directory_candidates(owner_user_id=OWNER, query=query)
         assert [item["userId"] for item in result["items"]] == ["target"], query
+    _connected(connection, "target")
+    _connected(connection, "decoy")
+    for query in ("_", "%", "%!"):
+        result = service.search_directory_candidates(owner_user_id=OWNER, query=query)
+        assert [item["userId"] for item in result["items"]] == ["target"], query
+
+
+def test_directory_social_discovery_and_anti_enumeration_on_postgres(
+    connection: Connection,
+) -> None:
+    _person(connection, OWNER, "Owen Owner")
+    _person(connection, "bridge-1", "Bridge One")
+    _person(connection, "bridge-2", "Bridge Two")
+    _connected(connection, "bridge-1")
+    _connected(connection, "bridge-2")
+
+    # 130 A..Z strangers so a naive LIMIT 100 alphabetical scan would miss Z people.
+    letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    for idx in range(130):
+        letter = letters[idx % len(letters)]
+        _person(connection, f"stranger-{idx:03d}", f"{letter}person {idx:03d}")
+
+    _person(connection, "pending-alex", "Alex Pending")
+    _requested(connection, OWNER, "pending-alex")
+
+    _person(connection, "mutual-two", "Zara TwoMutuals")
+    for bridge in ("bridge-1", "bridge-2"):
+        a, b = sorted((bridge, "mutual-two"))
+        connection.execute(
+            text("INSERT INTO connections VALUES (:a, :b, 'active')"), {"a": a, "b": b}
+        )
+
+    _person(connection, "mutual-one", "Yash OneMutual")
+    a, b = sorted(("bridge-1", "mutual-one"))
+    connection.execute(text("INSERT INTO connections VALUES (:a, :b, 'active')"), {"a": a, "b": b})
+
+    _person(connection, "exact-bo", "Bo")
+    _person(connection, "surname-bo", "Chen Bo")
+    _person(connection, "mutual-bobby", "Bobby Mutual")
+    a, b = sorted(("bridge-1", "mutual-bobby"))
+    connection.execute(text("INSERT INTO connections VALUES (:a, :b, 'active')"), {"a": a, "b": b})
+    for idx in range(12):
+        _person(connection, f"bobby-{idx:02d}", f"Bobby Stranger {idx:02d}")
+
+    _person(connection, "exact-kushal", "Kushal")
+    _person(connection, "mutual-kushal", "Kushal Trivedi")
+    a, b = sorted(("bridge-1", "mutual-kushal"))
+    connection.execute(text("INSERT INTO connections VALUES (:a, :b, 'active')"), {"a": a, "b": b})
+    _person(connection, "short-kushal", "Kushal S")
+    for idx in range(25):
+        _person(connection, f"kushal-long-{idx:02d}", f"Kushalendra Pratap {idx:02d}")
+
+    service = _Directory(connection)
+    excluded = ["bridge-1", "bridge-2"]
+
+    # 1. Empty query: capped at 15, social proximity first, rotating across A-Z via seed.
+    slate_1 = service.search_directory_candidates(
+        owner_user_id=OWNER,
+        exclude_network_user_ids=excluded,
+        limit=50,
+        rotation_seed="seed-alpha",
+    )
+    slate_2 = service.search_directory_candidates(
+        owner_user_id=OWNER,
+        exclude_network_user_ids=excluded,
+        limit=50,
+        rotation_seed="seed-beta",
+    )
+    ids_1 = [item["userId"] for item in slate_1["items"]]
+    ids_2 = [item["userId"] for item in slate_2["items"]]
+    assert len(ids_1) == 15
+    assert slate_1["hasMore"] is False
+    assert ids_1[0] == "pending-alex"
+    assert ids_1[1] == "mutual-two"
+    assert set(ids_1[2:5]) == {"mutual-one", "mutual-bobby", "mutual-kushal"}
+    assert ids_1[5:] != ids_2[5:]
+
+    # 2. 1-char query: returns ONLY social-graph matches ("pending-alex"), 0 strangers.
+    one_char = service.search_directory_candidates(
+        owner_user_id=OWNER, exclude_network_user_ids=excluded, query="a"
+    )
+    assert [item["userId"] for item in one_char["items"]] == ["pending-alex"]
+    assert one_char["hasMore"] is False
+
+    # 3. 2-char query: admits mutual + exact "Bo" + exact word "Chen Bo" + max 5 strangers.
+    two_char = service.search_directory_candidates(
+        owner_user_id=OWNER,
+        exclude_network_user_ids=excluded,
+        query="bo",
+        limit=50,
+        rotation_seed="seed-alpha",
+    )
+    two_char_ids = [item["userId"] for item in two_char["items"]]
+    assert {"exact-bo", "surname-bo", "mutual-bobby"} <= set(two_char_ids)
+    assert len([uid for uid in two_char_ids if uid.startswith("bobby-")]) == 5
+    assert two_char["hasMore"] is False
+
+    # 4. >=3-char query: exact -> mutual -> shorter specificity -> seeded tie-break, capped at 20.
+    three_plus = service.search_directory_candidates(
+        owner_user_id=OWNER,
+        exclude_network_user_ids=excluded,
+        query="kushal",
+        limit=50,
+        rotation_seed="seed-alpha",
+    )
+    three_plus_ids = [item["userId"] for item in three_plus["items"]]
+    assert len(three_plus_ids) == 20
+    assert three_plus["hasMore"] is False
+    assert three_plus_ids[:3] == ["exact-kushal", "mutual-kushal", "short-kushal"]
 
 
 @pytest.mark.parametrize("concurrent_claim", [False, True])

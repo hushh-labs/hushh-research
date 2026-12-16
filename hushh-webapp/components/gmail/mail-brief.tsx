@@ -24,7 +24,6 @@ import type {
   BriefStage,
   MailBrief,
   Obligation,
-  ScanWindowDays,
   UpdateItem,
 } from "@/lib/mail/mail-brief-client";
 import { cardBadge, cardNotes, firstName } from "@/lib/mail/mail-card-badge";
@@ -42,7 +41,6 @@ import styles from "./mail-brief.module.css";
 import { MailCardMenu, type CardActions } from "./mail-card-menu";
 import { MailReminders, type ReminderActions } from "./mail-reminders";
 import { MailOriginTag } from "./mail-origin-tag";
-import { MailScanWindowChoice } from "./mail-scan-window";
 import type { WhyTarget } from "./mail-brief-why";
 
 /** What a draft button asks for. `key` ties the button to its busy and failure state. */
@@ -517,8 +515,6 @@ export type MailBriefSectionsProps = {
   cardActions?: CardActions;
   /** Reminders and what can be done with them. Without it there is no Reminders section. */
   reminders?: { rows: ReminderRow[]; actions: ReminderActions; canWrite: boolean };
-  /** The one-time "How far back should One look?" answer, for a mailbox that is waiting for it. */
-  scanWindow?: { onChoose: (days: ScanWindowDays) => void; updating: boolean };
   /** The time the menus count from. Defaults to the moment of rendering. */
   now?: Date;
 };
@@ -546,29 +542,11 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
   const [expanded, setExpanded] = useState(false);
   const [updatesShown, setUpdatesShown] = useState(UPDATES_PAGE_SIZE);
   const [menuCard, setMenuCard] = useState<AttentionItem | null>(null);
-  const [chosen, setChosen] = useState(false);
   const shown = props.inlineSuggestions && expanded ? attention : attention.slice(0, OVERVIEW_ATTENTION_LIMIT);
   const updatesTotal = updates.length + receiptUpdates.length;
   const updatesVisible = Math.min(updatesShown, updatesTotal);
   const state = { onRetry: props.onRetry, onReconnect: props.onReconnect, onUnlock: props.onUnlock };
   const briefLoading = brief.status === "loading" && !brief.data;
-
-  // A mailbox that was just connected is not read until the owner says how far back to look.
-  if (brief.data?.window?.needed && props.scanWindow) {
-    const { onChoose, updating } = props.scanWindow;
-    return (
-      <div className={styles.brief} data-testid="mail-brief">
-        <MailScanWindowChoice
-          busy={chosen && updating}
-          onChoose={(days) => {
-            setChosen(true);
-            onChoose(days);
-          }}
-        />
-        {briefFailure ? <SectionState failure={briefFailure} {...state} /> : null}
-      </div>
-    );
-  }
 
   return (
     <div className={styles.brief} data-testid="mail-brief">

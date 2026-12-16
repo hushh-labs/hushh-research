@@ -7,7 +7,11 @@
 // applies the one cross-cutting policy that isn't itself a graph node (the
 // "setupDismissed" rewrite below, which can apply to ANY route's answer).
 
-import { isOneSetupSurfaceRoute, ROUTES } from "@/lib/navigation/routes";
+import {
+  isOneSetupSurfaceRoute,
+  normalizeInternalRouteHref,
+  ROUTES,
+} from "@/lib/navigation/routes";
 import {
   normalizeBreadcrumbPathname,
   walkBackNavigationGraph,
@@ -121,6 +125,31 @@ export function resolveTopShellBreadcrumb(
   // One's Finance tile carries its origin, so Back works before a local setup
   // hint hydrates. A bare first-run setup entry must still retrace to the hub.
   const here = normalizeBreadcrumbPathname(pathname);
+  if (
+    here === ROUTES.ONE_SETUP_CLOUD ||
+    here === ROUTES.ONE_SETUP_CLOUD_AZURE_RETURN
+  ) {
+    const fromHref = normalizeInternalRouteHref(searchParams?.get("from"));
+    const returnToHref = normalizeInternalRouteHref(
+      searchParams?.get("return_to"),
+    );
+    const hasExplicitPostOnboardingOrigin = Boolean(
+      (fromHref &&
+        !isOneSetupSurfaceRoute(normalizeBreadcrumbPathname(fromHref))) ||
+        (returnToHref &&
+          (normalizeBreadcrumbPathname(returnToHref) ===
+            ROUTES.PROFILE_HOSTING ||
+            returnToHref.includes("profile_panel=hosting"))),
+    );
+    if (!hasExplicitPostOnboardingOrigin) {
+      return {
+        ...config,
+        hideBack: true,
+        items: [],
+        suppressFallbackTitle: true,
+      };
+    }
+  }
   if (here === ROUTES.ONE_SETUP_FINANCE || here === ROUTES.ONE_SETUP_KAI) {
     const backPath = normalizeBreadcrumbPathname(config.backHref);
     if (backPath === ROUTES.ONE_HOME || options?.setupDismissed) {

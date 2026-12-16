@@ -108,6 +108,7 @@ async def native_chat_frames(
                     ):
                         final_answer_id = event.id
                     yield frame
+        pod_phase("native_source_closed", opened)
         if not awaiting_review and (not visible or unfinished_work):
             yield _FAILED
             return
@@ -117,7 +118,9 @@ async def native_chat_frames(
         if final_answer_id and not awaiting_review:
             payload = json.dumps({"messageId": final_answer_id}, separators=(",", ":"))
             yield f"event: settling\ndata: {payload}\n\n".encode()
+        pod_phase("native_settle_started", opened)
         await settle()
+        pod_phase("native_settle_returned", opened)
         await require_access()
         pod_phase("native_session_settled", opened)
         yield _REVIEW_REQUIRED if awaiting_review else _FINISHED

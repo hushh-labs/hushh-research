@@ -23,6 +23,7 @@ import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Optional
+from uuid import uuid4
 from weakref import WeakKeyDictionary
 
 from hushh_mcp.services.pod_connector_credential_seal import (
@@ -84,6 +85,12 @@ class ConnectorCredential:
     mcp: Optional[dict[str, Any]] = field(default=None, repr=False)
     account_id: str = ""
     account_email: str = field(default="", repr=False)
+    gmail_mailbox_lineage: str = ""
+
+    @property
+    def gmail_mailbox_id(self) -> str:
+        """Stable identity within a Gmail connection, independent of its current OAuth grant."""
+        return self.gmail_mailbox_lineage or self.credential_id
 
 
 def _now_ms() -> int:
@@ -113,6 +120,7 @@ def _from_payload(payload: Mapping[str, Any]) -> Optional[ConnectorCredential]:
             mcp=dict(payload["mcp"]) if isinstance(payload.get("mcp"), Mapping) else None,
             account_id=str(payload.get("accountId") or ""),
             account_email=str(payload.get("accountEmail") or ""),
+            gmail_mailbox_lineage=str(payload.get("gmailMailboxLineage") or ""),
         )
     except (KeyError, TypeError, ValueError):
         logger.warning("pod_connector_credentials.stored_record_ignored")
@@ -240,6 +248,11 @@ def _payload(hushh_id: str, credential: ConnectorCredential) -> dict[str, Any]:
         "mcp": credential.mcp,
         "accountId": credential.account_id,
         "accountEmail": credential.account_email,
+        **(
+            {"gmailMailboxLineage": credential.gmail_mailbox_lineage}
+            if credential.gmail_mailbox_lineage
+            else {}
+        ),
         "generation": credential.generation,
         "status": credential.status,
         "connectedAtMs": credential.connected_at_ms,
@@ -292,6 +305,14 @@ async def record_connector_credential(
                     public_account_id(existing), opened.connector_id
                 ) from None
             raise ConnectorCredentialRefused(str(exc)) from None
+        gmail_mailbox_lineage = ""
+        if opened.connector_id == "gmail":
+            # Only the verified same-subject credential in this slot can carry the lineage.
+            if previous and account_subject and previous.account_subject == account_subject:
+                gmail_mailbox_lineage = previous.gmail_mailbox_id
+            else:
+                # A new or explicitly disconnected mailbox has no connection to earlier references.
+                gmail_mailbox_lineage = f"mailbox-{uuid4().hex}"
         credential = ConnectorCredential(
             credential_id=opened.credential_id,
             connector_id=opened.connector_id,
@@ -309,6 +330,7 @@ async def record_connector_credential(
             mcp=opened.mcp,
             account_id=account_id,
             account_email=account_email,
+            gmail_mailbox_lineage=gmail_mailbox_lineage,
         )
         return (
             ACCOUNT_RECORD_KIND if credential.account_id else RECORD_KIND,
