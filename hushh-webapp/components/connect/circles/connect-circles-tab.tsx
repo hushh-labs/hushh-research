@@ -1037,6 +1037,9 @@ export function ConnectCirclesTab({
           });
         }}
         onShareWithMember={(circleId) => shareWithMember(circleId)}
+        onSetMemberRole={async (circleId, userId, role) => {
+          await withBusy(() => actions.setMemberRole(circleId, userId, role));
+        }}
         onRemoveMember={async (circleId, userId) => {
           await withBusy(() => actions.removeMember(circleId, userId));
           trackOneLocationJourneyAction({
