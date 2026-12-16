@@ -34,6 +34,17 @@ No hosted polling workflow is installed.
    protected promotion process for UAT and Main. Never infer alert closure from
    a Dev branch change.
 
+## Preflight findings
+
+Check the [CI fail-fast contract](../../../../docs/operations/releases/ci.md)
+before requesting a rerun. For an added advisory, inspect the affected manifest
+and review the exact pin against its parent constraints. Check existing Dev
+companions and the push receipt. An advisory newly introduced on a feature
+branch needs correction on that branch even if Dev is clean. Route a major
+upgrade for review. Refresh generated notices when dependency versions change.
+Retry a missing or malformed API response after checking service availability.
+Do not waive the gate or suppress a finding to unblock an unrelated build.
+
 ## 1. Trigger and Deduplication Contract
 
 1. Every coding agent running `./bin/hushh agents pre-pr` executes `check_dependency_advisories.py` against the target branch (`dev`, `uat`, or `main`).
