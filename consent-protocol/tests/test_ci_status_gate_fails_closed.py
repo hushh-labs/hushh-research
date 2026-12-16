@@ -111,8 +111,12 @@ LANES = {
     ),
     "backend": (
         "protocol-check",
+        "protocol-check-two",
+        "protocol-check-three",
         "protocol-database-check",
         "protocol-database-check-two",
+        "protocol-database-check-three",
+        "protocol-database-check-four",
         "mcp-package-check",
         "integration-check",
     ),
@@ -446,7 +450,24 @@ def test_protocol_partitions_use_independent_database_jobs_without_omitting_a_ph
         assert selected[0]["env"]["PROTOCOL_TEST_PARTITION"] == phase
         assert "@127.0.0.1:5432/command_test" in selected[0]["env"]["ONE_COMMAND_TEST_DATABASE_URL"]
     assert jobs["protocol-check"]["services"] == jobs["protocol-database-check"]["services"]
-    for name, index in (("protocol-database-check", "1"), ("protocol-database-check-two", "2")):
+    for name, index in (
+        ("protocol-check", "1"),
+        ("protocol-check-two", "2"),
+        ("protocol-check-three", "3"),
+    ):
+        assert jobs[name]["env"]["CI_PROTOCOL_SHARD"] == index
+        assert jobs[name]["services"] == jobs["protocol-check"]["services"]
+        assert jobs[name]["runs-on"] == "ubuntu-24.04"
+    protocol_step = jobs["protocol-check"]["steps"][-1]
+    assert protocol_step["env"]["PROTOCOL_PARALLEL_SHARD_COUNT"] == "3"
+    assert protocol_step["env"]["PROTOCOL_PARALLEL_SHARD_INDEX"] == "${{ env.CI_PROTOCOL_SHARD }}"
+
+    for name, index in (
+        ("protocol-database-check", "1"),
+        ("protocol-database-check-two", "2"),
+        ("protocol-database-check-three", "3"),
+        ("protocol-database-check-four", "4"),
+    ):
         assert jobs[name]["env"]["CI_DATABASE_SHARD"] == index
         assert jobs[name]["services"] == jobs["protocol-check"]["services"]
         assert jobs[name]["runs-on"] == "ubuntu-24.04"
@@ -454,7 +475,7 @@ def test_protocol_partitions_use_independent_database_jobs_without_omitting_a_ph
     database = jobs["protocol-database-check"]["steps"][-1]
     assert database["working-directory"] == "consent-protocol"
     assert database["run"] == "bash scripts/run-test-ci.sh"
-    assert database["env"]["PROTOCOL_DATABASE_SHARD_COUNT"] == "2"
+    assert database["env"]["PROTOCOL_DATABASE_SHARD_COUNT"] == "4"
     assert database["env"]["PROTOCOL_DATABASE_SHARD_INDEX"] == "${{ env.CI_DATABASE_SHARD }}"
 
 
@@ -496,9 +517,15 @@ def test_recovery_gate_uses_its_own_input_and_requires_the_historical_partition(
     passed, output = _verdict(ordinary, tmp_path)
     assert passed, output
 
-    recovery = replace(ordinary, inputs={"production_recovery_sha": HEAD_SHA}).with_result(
-        "protocol-database-check-two", "skipped"
-    )
+    recovery = replace(ordinary, inputs={"production_recovery_sha": HEAD_SHA})
+    for extra_shard in (
+        "protocol-check-two",
+        "protocol-check-three",
+        "protocol-database-check-two",
+        "protocol-database-check-three",
+        "protocol-database-check-four",
+    ):
+        recovery = recovery.with_result(extra_shard, "skipped")
     passed, output = _verdict(recovery, tmp_path)
     assert passed, output
     assert not _verdict(recovery.with_result("protocol-database-check", "skipped"), tmp_path)[0]
