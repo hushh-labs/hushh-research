@@ -2149,25 +2149,27 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const peopleCountLabel = !hasPeopleCount ? "People count unavailable" : nextInboxCursor
     ? `People ${inboxItems.length} loaded, more available` : `People ${inboxItems.length}`;
   const laneSwitcher = (
-    <SegmentedTabs
-      value={lane}
-      onValueChange={(next) => chooseLane(next as "people" | "circles")}
-      ariaLabel="Message lanes"
-      options={[
-        {
-          value: "people",
-          label: "People",
-          accessibleLabel: peopleCountLabel,
-          badge: peopleBadge,
-        },
-        {
-          value: "circles",
-          label: "Circles",
-          accessibleLabel: circleCount === null ? "Circles count unavailable" : `Circles ${circleCount}`,
-          badge: circleCount ?? "—",
-        },
-      ]}
-    />
+    <div className={styles.inboxLaneSwitcher}>
+      <SegmentedTabs
+        value={lane}
+        onValueChange={(next) => chooseLane(next as "people" | "circles")}
+        ariaLabel="Message lanes"
+        options={[
+          {
+            value: "people",
+            label: "People",
+            accessibleLabel: peopleCountLabel,
+            badge: peopleBadge,
+          },
+          {
+            value: "circles",
+            label: "Circles",
+            accessibleLabel: circleCount === null ? "Circles count unavailable" : `Circles ${circleCount}`,
+            badge: circleCount ?? "—",
+          },
+        ]}
+      />
+    </div>
   );
   const normalizedThemeMode: "light" | "system" | "dark" =
     theme === "light" || theme === "dark" ? theme : "system";
