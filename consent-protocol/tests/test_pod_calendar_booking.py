@@ -48,6 +48,8 @@ class Calendar(GoogleLinkProvider):
 
     async def inventory(self, owner):
         assert owner == OWNER
+        if self.generation is None:
+            return {}
         return {
             "default": {
                 "grant_generation": self.generation,
@@ -128,7 +130,10 @@ def test_private_provider_uses_an_account_bound_pod_calendar_without_hub_sql(mon
 
 
 @pytest.mark.asyncio
-async def test_unissued_and_rotated_grants_never_reach_calendar(booking):
+@pytest.mark.parametrize("new_credential", [None, "different-credential-with-same-account"])
+async def test_unissued_disconnected_and_rotated_grants_never_reach_calendar(
+    booking, new_credential
+):
     service, calendar, start, approval = booking
     query = SlotQuery(
         link_id=approval.link_id,
@@ -142,7 +147,7 @@ async def test_unissued_and_rotated_grants_never_reach_calendar(booking):
         await service.slots(query)
     assert denied.value.status_code == 403
     access = await approve(service, approval)
-    calendar.generation = "different-credential-with-same-account"
+    calendar.generation = new_credential
     with pytest.raises(GoogleConnectionError):
         await service.slots(query.model_copy(update={"capability": access.capability}))
     with pytest.raises(GoogleConnectionError):
@@ -175,11 +180,13 @@ async def test_guest_only_gets_slots_and_pause_invalidates_existing_authority(bo
             "event": approval.event.model_copy(update={"is_active": False}),
         }
     )
-    await approve(service, paused)
+    paused_access = await approve(service, paused)
     with pytest.raises(GoogleConnectionError):
         await service.slots(query)
     with pytest.raises(GoogleConnectionError):
-        await service.redeem(redeem_request(access, start))
+        await service.slots(query.model_copy(update=paused_access.model_dump()))
+    with pytest.raises(GoogleConnectionError):
+        await service.redeem(redeem_request(paused_access, start + timedelta(hours=2)))
     calendar.insert.assert_not_awaited()
 
 
@@ -215,7 +222,9 @@ async def test_single_use_cas_survives_competing_runtime_and_recovers_delayed_me
     with pytest.raises(GoogleConnectionError):
         await peer.redeem(winner.model_copy(update={"start_at": start - timedelta(hours=1)}))
     with pytest.raises(GoogleConnectionError):
-        await peer.redeem(redeem_request(access, start, reservation_id="reservation-c"))
+        await peer.redeem(
+            redeem_request(access, start + timedelta(hours=2), reservation_id="reservation-c")
+        )
 
 
 def test_guest_machine_identity_cannot_approve_and_proof_is_bound_to_body(monkeypatch, booking):
