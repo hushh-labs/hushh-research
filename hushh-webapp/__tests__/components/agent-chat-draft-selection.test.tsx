@@ -1,16 +1,19 @@
 import { resetCalendarChatFixture } from "./calendar-chat-workspace-fixture";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { calendarChatStream } from "../fixtures/calendar-chat-stream";
+import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { ApiService } from "@/lib/services/api-service";
 
 beforeEach(() => resetCalendarChatFixture());
 afterEach(() => { cleanup(); vi.restoreAllMocks(); publishValidatedAuthSessionPrincipal(null); });
 
-it.each(["", "Saved chat edits"])("isolates unsent New text when returning to a saved secondary chat with draft %j", async savedDraft => {
+async function openSavedChat() {
   const row = { id: "qa-saved", title: "QA saved chat", is_main_chat: false, status: "active", message_count: 1 };
   const main = { ...row, id: "qa-main", title: "One", is_main_chat: true };
   vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({ conversations: [main, row] }));
@@ -31,6 +34,11 @@ it.each(["", "Saved chat edits"])("isolates unsent New text when returning to a 
   </AgentDockProvider>);
   await choose(/^QA saved chat/);
   await screen.findByText("QA saved answer");
+  return { choose, composer };
+}
+
+it.each(["", "Saved chat edits"])("isolates unsent New text when returning to a saved secondary chat with draft %j", async savedDraft => {
+  const { choose, composer } = await openSavedChat();
   if (savedDraft) fireEvent.change(composer(), { target: { value: savedDraft } });
   await choose("Create new chat");
   expect(composer()).toHaveValue("");
@@ -44,3 +52,52 @@ it.each(["", "Saved chat edits"])("isolates unsent New text when returning to a 
   expect(composer()).toHaveValue("");
   expect(vi.mocked(ApiService.agentChatRequest).mock.calls.some(([, , streaming]) => streaming)).toBe(false);
 }, 15_000);
+
+it.each(["valid", "expired", "retired vault"])("restores a %s Calendar window only with its saved attendee draft", async state => {
+  const stream = vi.spyOn(ApiService, "apiFetchStream").mockImplementation(async () => calendarChatStream("state"));
+  const expectNoSend = () => {
+    expect(stream).not.toHaveBeenCalled();
+    expect(vi.mocked(ApiService.agentChatRequest).mock.calls.some(([, , streaming]) => streaming)).toBe(false);
+  };
+  const { choose, composer } = await openSavedChat();
+  const start = new Date(Date.now() + 3600000).toISOString();
+  const end = new Date(Date.parse(start) + 3600000).toISOString();
+  act(() => { useOneConversationSession.getState().createHandoff({
+    reason: "user_requested", calendarSlot: {
+      ownerId: "owner", accountEmail: "owner@example.com", date: start.slice(0, 10),
+      windowStart: start, windowEnd: end, durationMinutes: 30, timeZone: "UTC",
+    },
+  }); });
+  await screen.findByText("Who should join?");
+  const notes = "Attendee notes. ".repeat(90).trim();
+  if (state !== "valid") fireEvent.paste(composer(), { clipboardData: { getData: () => notes } });
+  fireEvent.change(composer(), { target: { value: "guest@example.com" } });
+  await choose("Create new chat");
+  expect(composer()).toHaveValue("");
+  expect(screen.queryByText("Who should join?")).toBeNull();
+  expect(useOneConversationSession.getState().composerDraft?.pendingSlot).toBeFalsy();
+  if (state === "retired vault") act(() => advanceVaultSessionEpoch());
+  await choose(/^QA saved chat/);
+  await screen.findByText("QA saved answer");
+  expect(composer()).toHaveValue("guest@example.com");
+  if (state !== "valid") expect(useOneConversationSession.getState().composerDraft?.attachment?.text).toBe(notes);
+  expectNoSend();
+  if (state === "expired") vi.spyOn(Date, "now").mockReturnValue(Date.parse(end) + 1);
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  if (state !== "valid") {
+    await screen.findByText(state === "expired" ? "That free window has passed. What time would work for you?"
+      : "Choose a free time in Calendar again before sending the attendee details.");
+    expectNoSend();
+    expect(composer()).toHaveValue("guest@example.com");
+    expect(useOneConversationSession.getState().composerDraft?.attachment?.text).toBe(notes);
+  } else {
+    await waitFor(() => expect(stream).toHaveBeenCalledOnce());
+    const body = JSON.parse(String(stream.mock.calls[0][1]?.body));
+    expect(body.threadId).toBe("qa-saved");
+    const parts = body.messages.at(-1).content;
+    expect(parts).toContainEqual({ type: "text", text: "guest@example.com" });
+    const context = parts.find((part: { type: string }) => part.type === "document");
+    expect(Buffer.from(context.source.value, "base64").toString()).toContain(start);
+  }
+  expect(useOneConversationSession.getState().composerDraft?.pendingSlot).toBeFalsy();
+}, 15000);

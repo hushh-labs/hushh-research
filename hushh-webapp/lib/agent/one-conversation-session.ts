@@ -4,7 +4,7 @@ import type { CalendarInvitationHandoff, CalendarAttendanceHandoff } from "@/lib
 import type { CalendarSlotHandoff } from "@/lib/calendar/calendar-slot-handoff";
 import { create } from "zustand";
 import { useCallback, useLayoutEffect, useRef, useState, type SetStateAction } from "react";
-import { isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { clearActiveAgentTurnSession } from "@/lib/agent/active-agent-turn-session";
 import * as inAppChatSelection from "@/lib/agent/in-app-chat-selection";
 import type { PendingTextAttachment } from "@/lib/agent/large-text-attachment";
@@ -150,6 +150,7 @@ function createSessionId(): string {
 type OneComposerDraft = {
   /** An explicit New chat must not fall back to pinned Main when Chat remounts. */
   explicitNew?: boolean;
+  pendingSlot?: { selection: CalendarSlotHandoff; epoch: number } | "expired" | null;
   conversationId: string | null;
   ownerId: string;
   context: string;
@@ -176,7 +177,11 @@ function selectComposer(state: OneConversationSessionState, ownerId: string, con
   }
   let remaining = MAX_PARKED_CHARS;
   const retained = parkedDrafts.filter(draft => {
-    const size = draft.input.length + (draft.attachment?.text.length ?? 0);
+    const selection = draft.pendingSlot && draft.pendingSlot !== "expired" ? draft.pendingSlot.selection : null;
+    const slotChars = selection ? Object.values(selection).reduce<number>(
+      (total, value) => total + (typeof value === "string" ? value.length : 0), 0,
+    ) : 0;
+    const size = draft.input.length + (draft.attachment?.text.length ?? 0) + slotChars;
     if (size > remaining) return false;
     remaining -= size;
     return true;
@@ -292,6 +297,22 @@ export const useOneConversationSession = create<OneConversationSessionState>((se
   },
 }));
 
+// Forget private availability even while the chat route is unmounted. Keep
+// only a reminder that the attendee draft needs a fresh time selection.
+let stopWatchingSlots: (() => void) | undefined;
+function watchSlotEpoch() {
+  stopWatchingSlots ??= subscribeVaultSessionEpoch(() => {
+    stopWatchingSlots?.();
+    stopWatchingSlots = undefined;
+    const expire = (draft: OneComposerDraft): OneComposerDraft =>
+      draft.pendingSlot ? { ...draft, pendingSlot: "expired" } : draft;
+    useOneConversationSession.setState(state => ({
+      composerDraft: state.composerDraft && expire(state.composerDraft),
+      parkedDrafts: state.parkedDrafts.map(expire),
+    }));
+  });
+}
+
 export function hasRetainedNewChat(ownerId: string): boolean {
   const draft = useOneConversationSession.getState().composerDraft;
   return draft?.ownerId === ownerId && draft.conversationId === null && draft.explicitNew === true;
@@ -307,7 +328,10 @@ export function useOneComposerDraft(
   const [local, setLocal] = useState(() => emptyComposerDraft("embedded"));
   const owned = canonical && retained?.ownerId === unlockedOwnerId && retained.conversationId === conversationId ? retained : null;
   useLayoutEffect(() => {
-    if (!canonical) return;
+    if (!canonical) {
+      setLocal(previous => previous.pendingSlot ? { ...previous, pendingSlot: null } : previous);
+      return;
+    }
     setLocal(emptyComposerDraft("embedded"));
     const session = useOneConversationSession.getState();
     if (unlockedOwnerId) session.ensureComposerDraft(unlockedOwnerId, conversationId);
@@ -329,7 +353,7 @@ export function useOneComposerDraft(
     const active = useOneConversationSession.getState().composerDraft;
     return !!unlockedOwnerId && active?.ownerId === unlockedOwnerId && active.context === context;
   }, [canonical, context, unlockedOwnerId]);
-  const change = useCallback(<K extends "input" | "attachment" | "expanded">(key: K, value: SetStateAction<OneComposerDraft[K]>) => {
+  const change = useCallback(<K extends "input" | "attachment" | "expanded" | "pendingSlot">(key: K, value: SetStateAction<OneComposerDraft[K]>) => {
     const update = (draft: OneComposerDraft): OneComposerDraft => ({ ...draft,
       [key]: typeof value === "function" ? (value as (previous: OneComposerDraft[K]) => OneComposerDraft[K])(draft[key]) : value });
     if (!canonical || !unlockedOwnerId) {
@@ -341,7 +365,12 @@ export function useOneComposerDraft(
   const setInput = useCallback((value: SetStateAction<string>) => change("input", value), [change]);
   const setAttachment = useCallback((value: SetStateAction<PendingTextAttachment | null>) => change("attachment", value), [change]);
   const setExpanded = useCallback((value: SetStateAction<boolean>) => change("expanded", value), [change]);
+  const setPendingSlot = useCallback((selection: CalendarSlotHandoff | null) => {
+    if (selection && selection.ownerId !== unlockedOwnerId) return;
+    if (canonical && selection) watchSlotEpoch();
+    change("pendingSlot", selection ? { selection, epoch: snapshotVaultSessionEpoch() } : null);
+  }, [canonical, change, unlockedOwnerId]);
   const draft = retainsOwnerDraft ? owned : local;
-  return { ready: !canonical || !!owned, context, isCurrentEditor, input: draft?.input ?? "", setInput,
+  return { ready: !canonical || !!owned, context, isCurrentEditor, pendingSlot: draft?.pendingSlot, setPendingSlot, input: draft?.input ?? "", setInput,
     attachment: draft?.attachment ?? null, setAttachment, expanded: draft?.expanded ?? false, setExpanded };
 }
