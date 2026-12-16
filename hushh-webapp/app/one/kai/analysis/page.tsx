@@ -160,6 +160,7 @@ export function KaiAnalysisPageContent() {
   // URL still reads the same, the cancelled run's `focus`/`ticker` must not
   // reopen the stock preview. Cleared as soon as the URL moves on.
   const [closingRouteKey, setClosingRouteKey] = useState<string | null>(null);
+  const [liveStreamState, setLiveStreamState] = useState<"running" | "error" | "completed">("running");
   const closeNavigationRef = useRef(0);
   const previewStartRef = useRef(0);
   const launchPendingRef = useRef(false);
@@ -199,7 +200,14 @@ export function KaiAnalysisPageContent() {
     setResolvedEntry(null);
     setFocusedRunId(null);
     setFocusedRunTask(null);
+    setLiveStreamState("running");
   }, [stocksLanding, setAnalysisParams]);
+
+  const currentRunId = activeRunTask?.runId ?? focusedRunTask?.runId ?? null;
+  const currentRunTicker = analysisParams?.ticker ?? activeRunTask?.ticker ?? focusedRunTask?.ticker ?? "";
+  useEffect(() => {
+    setLiveStreamState("running");
+  }, [currentRunId, currentRunTicker]);
 
   const setDebateIdParam = useCallback(
     (nextDebateId?: string | null) => {
@@ -1268,7 +1276,9 @@ export function KaiAnalysisPageContent() {
                       showHeader={false}
                     />
                   </div>
-                ) : (
+                ) : liveStreamState !== "error" &&
+                  (activeRunTask ?? focusedRunTask)?.status !== "failed" &&
+                  (activeRunTask ?? focusedRunTask)?.status !== "canceled" ? (
                   <SurfaceCard>
                     <SurfaceCardContent className="flex items-start gap-3 p-4">
                       <Icon
@@ -1287,7 +1297,7 @@ export function KaiAnalysisPageContent() {
                       </div>
                     </SurfaceCardContent>
                   </SurfaceCard>
-                )}
+                ) : null}
               </div>
               <div className="min-w-0 max-w-full">
                 {activeRunTask ? (
@@ -1307,6 +1317,7 @@ export function KaiAnalysisPageContent() {
                     showHeader={false}
                     detailsExpanded={workspaceTab === "debate" || !activeEntry}
                     onDetailsExpandedChange={open => setWorkspaceView(open ? "debate" : "summary")}
+                    onStreamStateChange={setLiveStreamState}
                   />
                 ) : focusedRunTask ? (
                   <DebateStreamView
@@ -1325,6 +1336,7 @@ export function KaiAnalysisPageContent() {
                     showHeader={false}
                     detailsExpanded={workspaceTab === "debate" || !activeEntry}
                     onDetailsExpandedChange={open => setWorkspaceView(open ? "debate" : "summary")}
+                    onStreamStateChange={setLiveStreamState}
                   />
                 ) : canStartNewRun && analysisParams ? (
                   <DebateStreamView
@@ -1342,6 +1354,7 @@ export function KaiAnalysisPageContent() {
                     showHeader={false}
                     detailsExpanded={workspaceTab === "debate" || !activeEntry}
                     onDetailsExpandedChange={open => setWorkspaceView(open ? "debate" : "summary")}
+                    onStreamStateChange={setLiveStreamState}
                   />
                 ) : activeEntry ? (
                   <Collapsible open={workspaceTab === "debate"} onOpenChange={open => setWorkspaceView(open ? "debate" : "summary")}>

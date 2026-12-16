@@ -96,6 +96,20 @@ describe("Portfolio display evidence", () => {
       holdings: [{ symbol: "TEST", name: "Test", market_value: 80, quantity: 8, price: 10 }, { symbol: "CASH", name: "Cash", market_value: 20, quantity: 20, price: 1, is_cash_equivalent: true }] };
     expect(overviewFacts(mapPortfolioToDashboardViewModel(portfolio), portfolio)).toMatchObject({ invested: 80, cash: 20, change: 15, changePct: 18.75 });
   });
+
+  it("excludes cash equivalents from portfolio concentration risk", () => {
+    const portfolio: PortfolioData = {
+      account_summary: { ending_value: 25_000, cash_balance: 12_500 },
+      holdings: [
+        { symbol: "CASH", name: "U S Dollar", market_value: 12_500, quantity: 12_500, price: 1, is_cash_equivalent: true, asset_type: "cash_equivalent" },
+        { symbol: "SBSI", name: "Southside Bancshares Inc.", market_value: 7_250, quantity: 200, price: 36.25, asset_type: "equity" },
+        { symbol: "AAPL", name: "Apple Inc.", market_value: 5_250, quantity: 25, price: 210, asset_type: "equity" },
+      ],
+    };
+    const model = mapPortfolioToDashboardViewModel(portfolio);
+    expect(model.concentration.map((row) => row.symbol)).toEqual(["SBSI", "AAPL"]);
+    expect(model.hero.portfolioConcentrationLabel).toBe("Medium Concentration");
+  });
 });
 
 
