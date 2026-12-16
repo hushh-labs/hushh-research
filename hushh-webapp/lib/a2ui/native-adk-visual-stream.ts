@@ -18,6 +18,7 @@ const NATIVE_EVENTS = new Set([
   "activity",
   "portfolio_context",
   "plaid_context",
+  "settling",
   "review",
   "done",
   "error",
@@ -46,6 +47,8 @@ export type NativeAdkTurnOutput = {
   settledText: string;
   partialText: string;
   status: "streaming" | "complete" | "awaiting_review" | "error";
+  /** The runner has closed, but session persistence can still fail. */
+  settling?: boolean;
   errorCode?: NativeErrorCode;
   sessionId?: string;
   serverMessageId?: string;
@@ -214,13 +217,17 @@ export function consumeNativeAdkFrames(
         tool: payload.tool,
         request: payload.request,
       } };
+    } else if (event === "settling" && next.sessionId && next.serverMessageId &&
+        payload.messageId === next.serverMessageId && Object.keys(payload).length === 1 &&
+        next.settledText.trim() && !next.partialText) {
+      next = { ...next, settling: true };
     } else if (event === "done" && Object.keys(payload).length === 0) {
-      next = { ...next, status: "complete", settledText: next.settledText + next.partialText, partialText: "" };
+      next = { ...next, settling: false, status: "complete", settledText: next.settledText + next.partialText, partialText: "" };
     } else if (event === "review" && Object.keys(payload).length === 0) {
-      next = { ...next, status: "awaiting_review", partialText: "" };
+      next = { ...next, settling: false, status: "awaiting_review", partialText: "" };
     } else if (event === "error") {
       const errorCode = NATIVE_ERROR_CODES.find(code => code === payload.code) ?? "AGENT_ERROR";
-      next = { ...next, status: "error", errorCode };
+      next = { ...next, settling: false, status: "error", errorCode };
     }
   }
   return { output: next, remainder: parsed.remainder };
