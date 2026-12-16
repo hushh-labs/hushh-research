@@ -46,6 +46,9 @@ def test_mail_routing_has_one_owner_per_request_kind():
     assert "recipient_names" in composed
     assert "searching across all connected mailboxes by default" in composed
     assert "unless the person explicitly asks for saved receipts" in composed
+    assert "list_recent_receipts on device when offered" in composed
+    assert "receipt_spending for totals" in composed
+    assert "Never infer payment or widen to Mail" in composed
     assert "Bank spending uses Finance" not in composed
     # Regression: "bills due" briefs went to ask_email_agent while bills belonged to the
     # receipt functions, so the same question had two owners.
@@ -87,6 +90,7 @@ def test_mail_admission_precedes_provider_and_clock_guidance(monkeypatch, split_
     assert MAIL_READ_DISABLED in paused
     assert "without calling any tool" in paused and "connector setup" in paused
     assert "gmail_search_mail" not in paused and "direct receipt tool" not in paused
+    assert "list_recent_receipts" not in paused and "list_recent_receipts" not in specialist
 
 
 def test_owner_clock_grounds_receipt_periods_in_the_declared_zone():
