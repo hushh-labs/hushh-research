@@ -25,7 +25,7 @@ import json
 import logging
 import os
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -596,6 +596,85 @@ def _one_dynamic_turn_context(context: Any) -> str:
     return (legacy_draft_instruction + dynamic_tail + str(turn_clock(context))).strip()
 
 
+_CONFIRMATION_TOOL_NAMES = frozenset({"adk_request_confirmation"})
+_SAFE_READ_ONLY_HEAL_TOOLS = frozenset(
+    {
+        "read_portfolio_context",
+        "read_portfolio_snapshot",
+        "get_market_quotes",
+        "get_market_movers",
+        "get_ticker_news",
+        "get_cached_stock_verdict",
+        "search_verified_advisors",
+        "list_verified_advisors",
+        "read_advisor_brochure_fees",
+        "read_plaid_financial_posture",
+        "read_plaid_mirror",
+        "list_app_actions",
+        "discover_workspace_tools",
+        "inspect_private_connectors",
+        "get_my_location",
+        "google_search",
+    }
+)
+
+
+def _aborted_function_response_payload(call_name: str) -> dict[str, Any]:
+    """Return a safe synthetic tool response for an interrupted historical call."""
+    if call_name in _CONFIRMATION_TOOL_NAMES:
+        return {
+            "confirmed": False,
+            "status": "aborted_in_prior_turn",
+            "note": (
+                "The prior confirmation request ended before the owner responded. "
+                "Treat this action as not confirmed and do not execute it without fresh confirmation."
+            ),
+        }
+    if call_name in _SAFE_READ_ONLY_HEAL_TOOLS:
+        return {
+            "status": "interrupted_read",
+            "note": (
+                "The prior read tool was interrupted before returning. "
+                "Do not fabricate its result; re-read if needed for the current request."
+            ),
+        }
+    return {
+        "status": "interrupted_unknown_outcome",
+        "note": (
+            "The prior turn ended before this tool's outcome was confirmed. "
+            "Do not assume it succeeded or failed; check current state or confirm with "
+            "the owner before retrying to avoid duplicate side effects."
+        ),
+    }
+
+
+def _build_synthetic_function_response_parts(missing_calls: list[Any]) -> list[Any]:
+    synthetic_parts: list[Any] = []
+    for call in missing_calls:
+        call_name = str(getattr(call, "name", "") or "unknown_tool")
+        resp_part = genai_types.Part.from_function_response(
+            name=call_name,
+            response=_aborted_function_response_payload(call_name),
+        )
+        call_id = getattr(call, "id", None)
+        resp_fr = resp_part.function_response
+        if call_id and resp_fr is not None:
+            resp_fr.id = str(call_id)
+        synthetic_parts.append(resp_part)
+    return synthetic_parts
+
+
+def _interrupted_model_boundary() -> Any:
+    return genai_types.Content(
+        role="model",
+        parts=[
+            genai_types.Part.from_text(
+                text="The previous step was interrupted before completion."
+            )
+        ],
+    )
+
+
 def heal_unanswered_function_calls(contents: list[Any]) -> int:
     """Repair historical unanswered function_call turns so aborted calls never poison a thread.
 
@@ -603,9 +682,10 @@ def heal_unanswered_function_calls(contents: list[Any]) -> int:
     model's ``function_call`` event without a matching ``function_response``.
     Vertex/Gemini rejects any subsequent user prompt with HTTP 400 unless every
     preceding ``function_call`` turn is immediately followed by matching
-    ``function_response`` parts and strict role alternation.
+    ``function_response`` parts and strict role alternation. Input ``Content``
+    objects are never mutated in place.
     """
-    if not isinstance(contents, list) or len(contents) < 2:
+    if not isinstance(contents, list) or not contents:
         return 0
 
     repaired = 0
@@ -616,77 +696,88 @@ def heal_unanswered_function_calls(contents: list[Any]) -> int:
         current = contents[idx]
         parts = getattr(current, "parts", None) or []
         calls = [
-            getattr(part, "function_call", None)
+            call
             for part in parts
-            if getattr(part, "function_call", None) is not None
+            if (call := getattr(part, "function_call", None)) is not None
         ]
-        if calls and idx + 1 < total:
-            nxt = contents[idx + 1]
-            nxt_parts = getattr(nxt, "parts", None) or []
-            nxt_responses = [
-                getattr(part, "function_response", None)
-                for part in nxt_parts
-                if getattr(part, "function_response", None) is not None
-            ]
-            answered_ids = {
-                str(getattr(resp, "id", "") or "")
-                for resp in nxt_responses
-                if getattr(resp, "id", None)
-            }
-            answered_names = {
-                str(getattr(resp, "name", "") or "")
-                for resp in nxt_responses
-                if getattr(resp, "name", None)
-            }
-            missing_calls: list[Any] = []
-            for call in calls:
-                if call is None:
-                    continue
-                cid = getattr(call, "id", None)
-                if cid and str(cid) in answered_ids:
-                    continue
-                if not cid and str(getattr(call, "name", "")) in answered_names:
-                    continue
-                missing_calls.append(call)
-            if missing_calls:
-                healed.append(current)
-                synthetic_parts: list[Any] = []
-                for call in missing_calls:
-                    call_name = str(getattr(call, "name", "") or "unknown_tool")
-                    resp_part = genai_types.Part.from_function_response(
-                        name=call_name,
-                        response={
-                            "status": "aborted_in_prior_turn",
-                            "note": (
-                                "The prior turn ended before this tool completed. "
-                                "Answer the current user request fresh."
+        if calls:
+            if idx + 1 < total:
+                nxt = contents[idx + 1]
+                nxt_parts = list(getattr(nxt, "parts", None) or [])
+                nxt_responses = [
+                    resp
+                    for part in nxt_parts
+                    if (resp := getattr(part, "function_response", None)) is not None
+                ]
+                # Consume ID-matched responses 1-to-1 first, then match stripped-ID calls
+                # via a multiset Counter so duplicate same-name parallel calls are repaired.
+                remaining_responses = list(nxt_responses)
+                unmatched_by_id: list[Any] = []
+                for call in calls:
+                    cid = str(getattr(call, "id", "") or "")
+                    if cid:
+                        match_idx = next(
+                            (
+                                pos
+                                for pos, resp in enumerate(remaining_responses)
+                                if str(getattr(resp, "id", "") or "") == cid
                             ),
-                        },
-                    )
-                    call_id = getattr(call, "id", None)
-                    resp_fr = resp_part.function_response
-                    if call_id and resp_fr is not None:
-                        resp_fr.id = str(call_id)
-                    synthetic_parts.append(resp_part)
-                if nxt_responses:
-                    # Merge missing responses into the existing function_response turn.
-                    nxt.parts = list(nxt_parts) + synthetic_parts
+                            None,
+                        )
+                        if match_idx is not None:
+                            remaining_responses.pop(match_idx)
+                            continue
+                    unmatched_by_id.append(call)
+                answered_name_counts: Counter[str] = Counter(
+                    str(getattr(resp, "name", "") or "")
+                    for resp in remaining_responses
+                    if getattr(resp, "name", None)
+                )
+                missing_calls: list[Any] = []
+                for call in unmatched_by_id:
+                    cid = str(getattr(call, "id", "") or "")
+                    if cid:
+                        missing_calls.append(call)
+                        continue
+                    cname = str(getattr(call, "name", "") or "")
+                    if cname and answered_name_counts[cname] > 0:
+                        answered_name_counts[cname] -= 1
+                        continue
+                    missing_calls.append(call)
+                if missing_calls:
+                    synthetic_parts = _build_synthetic_function_response_parts(missing_calls)
+                    healed.append(current)
+                    if nxt_responses:
+                        # Immutably copy nxt with missing function_responses appended.
+                        merged_parts = list(nxt_parts) + synthetic_parts
+                        repaired_nxt = (
+                            nxt.model_copy(update={"parts": merged_parts})
+                            if hasattr(nxt, "model_copy")
+                            else genai_types.Content(
+                                role=getattr(nxt, "role", None) or "user",
+                                parts=merged_parts,
+                            )
+                        )
+                        healed.append(repaired_nxt)
+                        repaired += len(missing_calls)
+                        idx += 2
+                        # Separate the function_response user turn from a following user turn.
+                        if idx < total and getattr(contents[idx], "role", None) != "model":
+                            healed.append(_interrupted_model_boundary())
+                        continue
+                    healed.append(genai_types.Content(role="user", parts=synthetic_parts))
+                    # Never emit consecutive model turns if nxt is already a model turn.
+                    if getattr(nxt, "role", None) != "model":
+                        healed.append(_interrupted_model_boundary())
                     repaired += len(missing_calls)
                     idx += 1
                     continue
-                # Insert synthetic function_response + brief model boundary before next user turn.
+            else:
+                # Trailing orphan function_call at the end of contents (before dynamic tail / queued input).
+                synthetic_parts = _build_synthetic_function_response_parts(calls)
+                healed.append(current)
                 healed.append(genai_types.Content(role="user", parts=synthetic_parts))
-                healed.append(
-                    genai_types.Content(
-                        role="model",
-                        parts=[
-                            genai_types.Part.from_text(
-                                text="The previous step was interrupted before completion."
-                            )
-                        ],
-                    )
-                )
-                repaired += len(missing_calls)
+                repaired += len(calls)
                 idx += 1
                 continue
         healed.append(current)
@@ -2899,8 +2990,8 @@ def build_one_text_agent(
             scope_leaf_tools_before_model,
             deduplicate_llm_request_tools,
             compact_horizon_before_model,
-            timed_one_before_model,
             heal_unanswered_function_calls_before_model,
+            timed_one_before_model,
             inject_dynamic_turn_context_before_model,
             club_queued_input,
             chat_memory_before_model,

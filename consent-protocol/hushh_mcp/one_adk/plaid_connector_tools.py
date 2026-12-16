@@ -19,6 +19,7 @@ import json
 import logging
 import re
 import time
+from collections.abc import Mapping
 from typing import Any
 
 from google.genai import types
@@ -45,6 +46,7 @@ STATE_PLAID_PENDING = "hussh:plaid_pending_calls"
 STATE_PLAID_POSTURE = "temp:hussh:plaid_posture"
 STATE_PLAID_RESULT = "temp:hussh:plaid_result"
 STATE_PLAID_ROUND_COUNT = "hussh:plaid_round_count"
+STATE_PLAID_AUTHORITATIVE_CONNECTED = "temp:hussh:plaid_authoritative_connected"
 
 PLAID_MAX_CONTINUATION_ROUNDS = 3
 PLAID_POSTURE_MAX_CHARS = 1_600
@@ -287,6 +289,45 @@ def _request_digest(value: dict[str, Any]) -> str:
     ).hexdigest()
 
 
+def is_plaid_fast_unconnected(state: Any) -> bool:
+    """Return True only when turn state authoritatively confirms zero linked Plaid banks.
+
+    Unwraps ``state["hussh:voice_context"]["screen_state"]`` (matching
+    ``sanitize_agent_context``), checks ``type(raw_count) is int and raw_count == 0``
+    so booleans and non-numeric strings never raise or misfire, and requires
+    authoritative confirmation so a stale browser CacheService entry can never
+    false-negative a connected Plaid user.
+    """
+    if state is None or not hasattr(state, "get"):
+        return False
+    auth_connected = state.get(STATE_PLAID_AUTHORITATIVE_CONNECTED)
+    if auth_connected is True:
+        return False
+    posture_text = resolve_request_secret(
+        state.get(STATE_PLAID_POSTURE), preserve_whitespace=True
+    )
+    if isinstance(posture_text, str) and posture_text.strip():
+        return False
+    voice_ctx = state.get("hussh:voice_context")
+    if not isinstance(voice_ctx, Mapping):
+        return False
+    screen_state = voice_ctx.get("screen_state")
+    if not isinstance(screen_state, Mapping):
+        return False
+    if screen_state.get("plaid_connected") is not False:
+        return False
+    raw_count = screen_state.get("plaid_institution_count")
+    if type(raw_count) is not int or raw_count != 0:
+        return False
+    raw_institutions = screen_state.get("plaid_institutions")
+    if isinstance(raw_institutions, list) and len(raw_institutions) > 0:
+        return False
+    # Require authoritative confirmation (either in-pod mirror read confirmed absent
+    # or explicit authoritative status flag) so stale client CacheService never blocks
+    # a genuinely connected user.
+    return auth_connected is False or screen_state.get("plaid_status_authoritative") is True
+
+
 def before_plaid_connector_tool(
     tool: Any, args: dict[str, Any], context: Any
 ) -> dict[str, Any] | None:
@@ -299,33 +340,28 @@ def before_plaid_connector_tool(
         return _envelope("unavailable", code="vault_required")
     if not state.get(STATE_PLAID_CLIENT_READY):
         return _envelope("unavailable", code="owner_device_required")
-    # Fail-fast (<5ms) for read_plaid_mirror when the unlocked browser explicitly
-    # reported zero linked Plaid institutions, avoiding 50-60s continuation hangs
-    # on affordability/cash-flow queries (the owner may still hold brokerage cash).
-    if name == "read_plaid_mirror":
-        screen_state = state.get("hussh:voice_context")
-        posture_text = resolve_request_secret(
-            state.get(STATE_PLAID_POSTURE), preserve_whitespace=True
+    # Fail-fast (<5ms) for read_plaid_mirror when authoritative state confirms zero
+    # linked Plaid institutions, avoiding 25-60s continuation hangs on affordability/
+    # cash-flow queries while cleaning up any pending slot cleanly.
+    if name == "read_plaid_mirror" and is_plaid_fast_unconnected(state):
+        call_id = getattr(context, "function_call_id", None)
+        if call_id:
+            existing_pending = dict(state.get(STATE_PLAID_PENDING) or {})
+            if call_id in existing_pending:
+                existing_pending.pop(call_id, None)
+                state[STATE_PLAID_PENDING] = existing_pending
+        return _envelope(
+            "connect_required",
+            connected=False,
+            institution_count=0,
+            code="plaid_not_connected",
+            message=(
+                "No Plaid bank account is linked yet. Answer affordability or liquidity "
+                "questions immediately using saved brokerage cash via read_portfolio_snapshot "
+                "or read_portfolio_context, note missing bank cash-flow/debt visibility, "
+                "and offer manage_connector(provider='plaid', operation='connect')."
+            ),
         )
-        has_posture_text = isinstance(posture_text, str) and bool(posture_text.strip())
-        if (
-            isinstance(screen_state, dict)
-            and screen_state.get("plaid_connected") is False
-            and int(screen_state.get("plaid_institution_count") or 0) == 0
-            and not has_posture_text
-        ):
-            return _envelope(
-                "connect_required",
-                connected=False,
-                institution_count=0,
-                code="plaid_not_connected",
-                message=(
-                    "No Plaid bank account is linked yet. Answer affordability or liquidity "
-                    "questions immediately using saved brokerage cash via read_portfolio_snapshot "
-                    "or read_portfolio_context, note missing bank cash-flow/debt visibility, "
-                    "and offer manage_connector(provider='plaid', operation='connect')."
-                ),
-            )
     try:
         request = validate_plaid_tool_request(name, args)
     except (ValueError, TypeError):
@@ -540,6 +576,10 @@ def plaid_after_model(callback_context: Any, llm_response: Any) -> None:
             request = validate_plaid_tool_request(call.name, dict(call.args or {}))
         except (ValueError, TypeError):
             invalid.append(part)
+            continue
+        if call.name == "read_plaid_mirror" and is_plaid_fast_unconnected(callback_context.state):
+            # Do not register STATE_PLAID_PENDING for calls that will short-circuit
+            # synchronously inside before_plaid_connector_tool.
             continue
         if not call.id:
             from google.adk.flows.llm_flows.functions import generate_client_function_call_id

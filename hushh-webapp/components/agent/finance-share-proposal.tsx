@@ -136,38 +136,26 @@ function ShareEntry({
       {ready ? (
         <div className="flex flex-wrap items-center gap-2">
           {verifiedAdvisorsOnly ? (
-            <>
-              <Button
-                type="button"
-                size="standard"
-                variant="blue"
-                disabled={findingAdvisor || loading}
-                onClick={() => void openAdvisorDiscovery()}
-              >
-                <Search aria-hidden="true" className="size-4" />
-                {findingAdvisor ? "Opening advisors…" : "Find & recommend advisor"}
-              </Button>
-              <Button
-                type="button"
-                size="standard"
-                variant="muted"
-                disabled={findingAdvisor || loading}
-                onClick={() => void openAdvisorDiscovery()}
-              >
-                {findingAdvisor ? "Opening advisors…" : "Choose a verified advisor"}
-              </Button>
-            </>
-          ) : (
             <Button
               type="button"
               size="standard"
               variant="blue"
-              disabled={loading || findingAdvisor}
-              onClick={() => void openShare()}
+              disabled={findingAdvisor || loading}
+              onClick={() => void openAdvisorDiscovery()}
             >
-              {loading ? "Opening portfolio…" : "Choose connections"}
+              <Search aria-hidden="true" className="size-4" />
+              {findingAdvisor ? "Opening advisors…" : "Find & recommend advisor"}
             </Button>
-          )}
+          ) : null}
+          <Button
+            type="button"
+            size="standard"
+            variant={verifiedAdvisorsOnly ? "muted" : "blue"}
+            disabled={loading || findingAdvisor}
+            onClick={() => void openShare()}
+          >
+            {loading ? "Opening portfolio…" : verifiedAdvisorsOnly ? "Choose a verified advisor" : "Choose connections"}
+          </Button>
           <FinanceSharingHistoryAction label="Manage sharing" hasPortfolio={false} />
         </div>
       ) : <p className="ui-text-row-description">Unlock your vault to {verifiedAdvisorsOnly ? "match with or share a portfolio with an advisor" : "share a portfolio"}.</p>}

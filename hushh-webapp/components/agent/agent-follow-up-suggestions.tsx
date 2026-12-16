@@ -30,10 +30,10 @@ export function visibleFollowUps(
  * a guarded turn immediately; other consumers can keep their own selection
  * behaviour.
  *
- * Each follow-up renders as a full-width stacked dashed-border action row built
- * with One's Morphy UX tokens and a 44-point touch target. When tapped, the
- * selected option highlights with a solid border and trailing checkmark while
- * sibling choices soften.
+ * Each follow-up renders as a quiet borderless, transparent, left-aligned action
+ * row matching One's layout contract (44-point touch target, aligned to the
+ * assistant column). When tapped, the selected row highlights with a trailing
+ * checkmark while sibling rows soften.
  */
 export function AgentFollowUpSuggestions({
   suggestions,
@@ -58,7 +58,7 @@ export function AgentFollowUpSuggestions({
   );
 }
 
-/** Welcome uses equal grid tracks; follow-ups render stacked full-width dashed action cards.
+/** Welcome uses equal grid tracks; follow-ups remain quiet borderless text rows.
  * Both retain the same selection, focus and flat ripple presentation; callers own submission. */
 export function AgentSuggestionList({
   suggestions,
@@ -86,7 +86,7 @@ export function AgentSuggestionList({
       aria-label={label}
       className={layout === "starter-grid"
         ? "mt-3 mb-1 grid w-full max-w-2xl grid-cols-1 auto-rows-auto gap-0 text-left sm:auto-rows-fr sm:grid-cols-3 sm:gap-3"
-        : "mt-2 mb-2 flex w-full max-w-xl flex-col items-stretch gap-2 text-left"}
+        : "mt-2 mb-2 flex w-full max-w-xl flex-col items-stretch gap-0 text-left"}
     >
       {suggestions.map((suggestion, index) => {
         const isSelected = hasSelection && selectedSuggestion === suggestion;
@@ -98,11 +98,11 @@ export function AgentSuggestionList({
             disabled={disabled}
             data-selected={isSelected ? "true" : undefined}
             onClick={() => onSelect(suggestion)}
-            className={`agent-suggestion-item group relative inline-flex !h-auto max-w-full overflow-hidden text-left text-sm font-medium !shadow-none transition-[color,background-color,border-color,opacity,transform] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 active:!scale-100 active:enabled:opacity-85 disabled:pointer-events-none disabled:opacity-60 ${layout === "starter-grid"
+            className={`agent-suggestion-item group relative inline-flex !h-auto max-w-full overflow-hidden text-left text-sm font-medium !shadow-none transition-[color,background-color,opacity,transform] duration-[140ms] ease-[var(--ease-out)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)] focus-visible:ring-offset-2 active:!scale-100 active:enabled:opacity-85 disabled:pointer-events-none disabled:opacity-60 ${layout === "starter-grid"
               ? "!min-h-11 w-full !justify-start !rounded-lg !border-0 !bg-transparent items-start gap-3 !px-0 !py-1 sm:!py-1.5 text-foreground"
               : isSelected
-                ? "!min-h-11 w-full !justify-between items-center gap-3 !rounded-xl border border-solid border-foreground/80 bg-foreground/[0.045] !px-3.5 !py-2.5 text-foreground font-semibold"
-                : `!min-h-11 w-full !justify-between items-center gap-3 !rounded-xl border border-dashed border-border/85 bg-[color:var(--app-card-surface-compact,transparent)] !px-3.5 !py-2.5 text-foreground/90 [@media(hover:hover)_and_(pointer:fine)]:hover:border-foreground/40 [@media(hover:hover)_and_(pointer:fine)]:hover:bg-foreground/[0.03] [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground ${isDimmed ? "opacity-45" : ""}`}`}
+                ? "!min-h-11 w-full !justify-between items-center gap-3 !rounded-lg !border-0 !bg-transparent !px-0 !py-1.5 text-foreground font-semibold"
+                : `!min-h-11 w-full !justify-between items-center gap-3 !rounded-lg !border-0 !bg-transparent !px-0 !py-1.5 text-foreground/90 [@media(hover:hover)_and_(pointer:fine)]:hover:text-foreground ${isDimmed ? "opacity-45" : ""}`}`}
           >
             {layout === "starter-grid" ? (
               <span aria-hidden className="flex h-6 w-8 shrink-0 items-center gap-1 text-current">

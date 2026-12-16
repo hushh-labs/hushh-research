@@ -428,14 +428,11 @@ export async function attachPodChatLiveStream(input: {
           lastLocationProposalId = output.locationChatProposal.id;
           handlers.onLocationProposal?.(output.locationChatProposal);
         }
-        const resolvedFollowUps =
-          output.followUps ??
-          (output.status === "complete" ? output.surfaceFollowUps : undefined);
-        if (resolvedFollowUps?.length) {
-          const nextKey = JSON.stringify(resolvedFollowUps);
+        if (output.followUps?.length) {
+          const nextKey = JSON.stringify(output.followUps);
           if (nextKey !== lastFollowUpsKey) {
             lastFollowUpsKey = nextKey;
-            handlers.onFollowUpSuggestions?.(resolvedFollowUps);
+            handlers.onFollowUpSuggestions?.(output.followUps);
           }
         }
         handlers.onNativeOutput?.(output);

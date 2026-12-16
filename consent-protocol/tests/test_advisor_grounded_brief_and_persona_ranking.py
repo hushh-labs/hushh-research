@@ -187,13 +187,13 @@ async def test_prepare_advisor_review_brief_is_grounded_and_projects_inline_card
     assert "LLY" in brief["brief"]["questions_to_confirm"][3]
     assert brief["brief"]["call_script"]
 
-    # Auto-projected A2UI card is Advisor Review Brief (not empty share card) with 2 follow-ups.
+    # Auto-projected A2UI card is Advisor Review Brief (not empty share card) without injected follow-ups.
     surfaces = nco.project_post_tool_a2ui_surfaces("prepare_advisor_review_brief", brief)
     assert len(surfaces) == 1
     dm = surfaces[0]["createSurface"]["dataModel"]
     assert dm["surfaceKind"] == "advisor_review_brief"
     assert dm["sharedSilently"] is False
-    assert len(dm["suggestedFollowUps"]) == 2
+    assert "suggestedFollowUps" not in dm
 
 
 @pytest.mark.asyncio
@@ -253,3 +253,114 @@ async def test_pod_advisor_projection_preserves_locality_and_canonical_profile_r
     assert proposal["profile_url"] == "/marketplace/ria?riaId=ria_uuid_42"
     assert proposal["directive"]["payload"]["advisorRiaId"] == "ria_uuid_42"
     assert "/one/finance/advisors" not in str(proposal["profile_url"])
+
+
+@pytest.mark.asyncio
+async def test_finance_domain_toolset_search_verified_advisors_holding_loss_and_conservative_on_tech_book() -> (
+    None
+):
+    """holding_loss='LLY' returns ranked advisors (never 0) and conservative outranks aggressive even with >=35% tech."""
+    from hushh_mcp.one_adk import finance_domain_toolset as fdt
+
+    tech_heavy_mirror = {
+        "currency": "USD",
+        "observation_date": "2026-12-01",
+        "portfolio_snapshot": {"is_synthetic_test": True},
+        "total_value": 100_000.0,
+        "cash_value": 5_000.0,
+        "holdings": [
+            {
+                "symbol": "NVDA",
+                "name": "NVIDIA",
+                "market_value": 50_000.0,
+                "cost_basis": 30_000.0,
+                "unrealized_gain_loss": 20_000.0,
+                "unrealized_gain_loss_pct": 66.67,
+            },
+            {
+                "symbol": "LLY",
+                "name": "Eli Lilly",
+                "market_value": 45_000.0,
+                "cost_basis": 55_000.0,
+                "unrealized_gain_loss": -10_000.0,
+                "unrealized_gain_loss_pct": -18.18,
+            },
+        ],
+    }
+    advisors_with_missing_loc = [
+        *SAMPLE_ADVISORS,
+        {
+            "name": "Jordan Lee, CFP",
+            "firm": "Plain Fiduciary",
+            "crd": "5551112",
+            "verified": True,
+            "ready": True,
+            "connected": False,
+            "specialties": ["Tax Planning"],
+            "bio": "Fiduciary planning.",
+        },
+    ]
+    ctx = _ctx(
+        {
+            STATE_IN_POD_PORTFOLIO_MIRROR: tech_heavy_mirror,
+            "temp:one_authenticated_pod_owner": "owner-ria",
+        }
+    )
+    port = _StaticAdvisorsPort(advisors_with_missing_loc)
+    with advisor_tools.pod_advisor_scope(advisors_port=port):
+        # 1. FinanceDomainToolset.search_verified_advisors(holding_loss="LLY") returns ranked matches (not 0!).
+        loss_search = await fdt.search_verified_advisors(ctx, holding_loss="LLY")
+        assert loss_search["status"] == "ok"
+        assert len(loss_search["advisors"]) >= 3
+        assert loss_search["holding_loss_context"] == "LLY"
+        # Nested PodPkmStore portfolio_snapshot.is_synthetic_test is detected cleanly.
+        assert "sample file" in loss_search["advisors"][0]["call_script"].lower()
+
+        # Missing location does NOT fabricate "Virtual / ...".
+        jordan = next(a for a in loss_search["advisors"] if a["crd"] == "5551112")
+        assert jordan["locality"] is None
+
+        # 2. Explicit conservative persona outranks aggressive advisor EVEN with 50% tech concentration.
+        cons = await advisor_tools.search_verified_advisors(
+            ctx, investor_persona="conservative"
+        )
+        assert cons["advisors"][0]["name"] == "Arthur Vance, CFP"
+
+        # 3. Nested portfolio_snapshot.is_synthetic_test triggers synthetic note in prepare_advisor_review_brief.
+        brief = await advisor_tools.prepare_advisor_review_brief(
+            "general", "LLY loss review", ctx, include_portfolio_summary=True
+        )
+        assert brief["brief"]["portfolio_snapshot"]["is_synthetic_test"] is True
+        assert "synthetic qa test file" in brief["brief"]["portfolio_snapshot"]["data_note"].lower()
+
+
+def test_pod_data_door_validates_and_url_encodes_ria_profile_id_and_rejects_bad_profile_url() -> (
+    None
+):
+    from hushh_mcp.services.pod_data_door import project_advisors_state
+
+    projected = project_advisors_state(
+        {
+            "setupStatus": {"ready": True},
+            "advisors": [
+                {
+                    "personRef": "person:01",
+                    "riaProfileId": "ria:uuid.1",
+                    "name": "Safe Advisor",
+                    "profileUrl": "https://evil.example/phish",
+                },
+                {
+                    "personRef": "person_02",
+                    "riaProfileId": "bad&injected=1",
+                    "name": "Injected ID Advisor",
+                    "profileUrl": "//evil.example/x",
+                },
+            ],
+            "activeRequests": [],
+        }
+    )
+    first, second = projected["advisors"]
+    assert first["riaProfileId"] == "ria:uuid.1"
+    assert first["profileUrl"] == "/marketplace/ria?riaId=ria%3Auuid.1"
+    assert second["riaProfileId"] is None
+    assert second["profileUrl"] == "/people/person_02"

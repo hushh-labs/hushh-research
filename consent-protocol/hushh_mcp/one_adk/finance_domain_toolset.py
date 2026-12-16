@@ -1158,9 +1158,6 @@ async def search_verified_advisors(
     user_id, auth_err = _resolve_owner_authority(tool_context)
     if auth_err or not user_id:
         return {"status": "owner_mismatch", "error": auth_err or "unauthorized"}
-    combined_query = " ".join(
-        part.strip() for part in (query, holding_loss) if part and part.strip()
-    )
     extra_kwargs: dict[str, Any] = {}
     if investor_persona.strip():
         extra_kwargs["investor_persona"] = investor_persona.strip()
@@ -1172,7 +1169,7 @@ async def search_verified_advisors(
         extra_kwargs["portfolio_focus"] = holding_loss.strip()
     result = await _search_verified_advisors(
         tool_context=tool_context,
-        query=combined_query,
+        query=query.strip(),
         specialty=specialty,
         max_results=max_results,
         **extra_kwargs,

@@ -10,6 +10,7 @@ and zero raw CSS or hex literals.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Mapping, Sequence
 from datetime import date as _dt_date
@@ -1685,6 +1686,13 @@ def build_plaid_cashflow_surface(
     )
 
 
+def _finite_number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    numeric = float(value)
+    return numeric if math.isfinite(numeric) else None
+
+
 def build_market_movers_surface(
     *,
     view: Literal["gainers", "losers", "movers"] = "movers",
@@ -1710,14 +1718,11 @@ def build_market_movers_surface(
             name = _clamp_table_cell(
                 item.get("name") or item.get("company_name") or sym, max_len=48
             )
-            raw_p = item.get("price")
-            p_str = (
-                f"${float(raw_p):,.2f}" if isinstance(raw_p, (int, float)) and raw_p > 0 else "--"
-            )
-            raw_c = item.get("change_pct")
-            if isinstance(raw_c, (int, float)):
-                c_val = float(raw_c)
-                c_str = f"{'+' if c_val > 0 else ''}{c_val:.2f}%"
+            raw_p = _finite_number(item.get("price"))
+            p_str = f"${raw_p:,.2f}" if raw_p is not None and raw_p > 0 else "--"
+            raw_c = _finite_number(item.get("change_pct"))
+            if raw_c is not None:
+                c_str = f"{'+' if raw_c > 0 else ''}{raw_c:.2f}%"
             else:
                 c_str = "--"
             out.append([sym, name, p_str, c_str])
@@ -1958,17 +1963,12 @@ def build_market_quotes_surface(
     for row in valid_quotes[:10]:
         sym = str(row.get("ticker") or "").strip().upper()[:16]
         name = str(row.get("name") or sym).strip()[:64]
-        raw_price = row.get("price")
-        price_str = (
-            f"${float(raw_price):,.2f}"
-            if isinstance(raw_price, (int, float)) and raw_price > 0
-            else "N/A"
-        )
-        raw_chg = row.get("change_percent_today")
-        if isinstance(raw_chg, (int, float)):
-            chg_val = float(raw_chg)
-            chg_str = f"{'+' if chg_val > 0 else ''}{chg_val:.2f}%"
-            role = "success" if chg_val > 0 else "danger" if chg_val < 0 else None
+        raw_price = _finite_number(row.get("price"))
+        price_str = f"${raw_price:,.2f}" if raw_price is not None and raw_price > 0 else "N/A"
+        raw_chg = _finite_number(row.get("change_percent_today"))
+        if raw_chg is not None:
+            chg_str = f"{'+' if raw_chg > 0 else ''}{raw_chg:.2f}%"
+            role = "success" if raw_chg > 0 else "danger" if raw_chg < 0 else None
         else:
             chg_str = "--"
             role = None
@@ -2252,7 +2252,7 @@ def build_verified_advisors_surface(
         ],
         footer_actions=[
             {
-                "label": "Choose advisor and scopes",
+                "label": "Choose verified advisor",
                 "intent": "finance.share_portfolio:verified_advisor",
                 "variant": "primary",
                 "semanticRole": "action",
@@ -2295,17 +2295,19 @@ def build_advisor_review_brief_surface(
         kv_rows.append({"label": "Focus topics", "value": ", ".join(clean_topics)[:260]})
     if isinstance(portfolio_snapshot, Mapping):
         cur = str(portfolio_snapshot.get("currency") or "USD").upper()
-        total_val = portfolio_snapshot.get("total_value")
-        h_count = portfolio_snapshot.get("holding_count")
-        loss_count = portfolio_snapshot.get("losing_count")
+        total_val = _finite_number(portfolio_snapshot.get("total_value"))
+        raw_h_count = portfolio_snapshot.get("holding_count")
+        h_count = raw_h_count if type(raw_h_count) is int and raw_h_count > 0 else None
+        raw_loss_count = portfolio_snapshot.get("losing_count")
+        loss_count = raw_loss_count if type(raw_loss_count) is int and raw_loss_count > 0 else None
         obs_date = str(portfolio_snapshot.get("observation_date") or "").strip()
         snap_bits: list[str] = []
-        if isinstance(total_val, (int, float)):
-            snap_bits.append(f"{cur} {float(total_val):,.2f}")
-        if h_count:
-            snap_bits.append(f"{int(h_count)} holdings")
-        if loss_count:
-            snap_bits.append(f"{int(loss_count)} in loss")
+        if total_val is not None:
+            snap_bits.append(f"{cur} {total_val:,.2f}")
+        if h_count is not None:
+            snap_bits.append(f"{h_count} holdings")
+        if loss_count is not None:
+            snap_bits.append(f"{loss_count} in loss")
         if obs_date:
             snap_bits.append(f"as of {obs_date}")
         if snap_bits:
@@ -2377,7 +2379,7 @@ def build_advisor_review_brief_surface(
         components=components,
         footer_actions=[
             {
-                "label": "Choose verified advisor & scopes",
+                "label": "Choose verified advisor",
                 "intent": "finance.share_portfolio:verified_advisor",
                 "variant": "primary",
                 "semanticRole": "action",

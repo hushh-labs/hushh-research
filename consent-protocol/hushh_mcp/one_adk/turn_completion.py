@@ -96,9 +96,20 @@ def _is_shown_sidecar_response(response: Any) -> bool:
     if response.name in {FOLLOW_UP_TOOL_NAME, REACTION_TOOL_NAME}:
         return payload.get("status") == "shown"
     if response.name == A2UI_SIDECAR_TOOL_NAME:
-        return payload.get("status") in {"ok", "shown", "rendered"} or bool(
-            payload.get("validated_a2ui_json")
-        )
+        status = payload.get("status")
+        if status == "card_offered":
+            return bool(payload.get("validated_a2ui_json")) or bool(
+                payload.get("financeHistoryReceipt")
+            )
+        if status in {"invalid_a2ui_surface", "blocked", "unavailable", "error"}:
+            return False
+        if payload.get("content_redacted") is True:
+            surfaces = payload.get("a2uiHistorySurfaces")
+            receipt = payload.get("financeHistoryReceipt")
+            return (isinstance(surfaces, list) and len(surfaces) > 0) or (
+                isinstance(receipt, str) and bool(receipt.strip())
+            )
+        return False
     return False
 
 

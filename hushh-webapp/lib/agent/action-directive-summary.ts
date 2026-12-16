@@ -201,7 +201,7 @@ export function describeDirectiveForOwner(
       const actionPhrase =
         rawKind === "consultation_booking" ? "consultation booking request" : "advisor enquiry";
       const crdPart = advisorCrd ? ` (CRD ${advisorCrd})` : "";
-      return `Send your ${actionPhrase} to ${advisorName}${crdPart}. Nothing is shared outside your approved scope and fees are confirmed in writing before any payment.`;
+      return `Send your ${actionPhrase} to ${advisorName}${crdPart}. Nothing is shared beyond what you approve, and fees are confirmed in writing before any payment.`;
     }
     default: {
       const ready = `One is ready to ${midSentence(cleanLabel)}.`;
@@ -233,6 +233,36 @@ export function directMessageProposal(slots: Record<string, unknown>) {
       typeof clientMessageId !== "string" ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientMessageId)) return null;
   return { personRef: personRef.trim(), name: name.trim(), body: body.trim(), clientMessageId };
+}
+
+/** Review preview and execution must read the exact same advisor enquiry fields. */
+export function resolveAdvisorReviewCreateFields(slots: Record<string, unknown>) {
+  const advisorCrd = text(slots.advisorCrd ?? slots.advisor_crd);
+  const messageText = text(slots.message ?? slots.messageText ?? slots.message_text);
+  const advisorName =
+    text(slots.advisorName ?? slots.advisor_name) ||
+    (advisorCrd ? `Advisor CRD ${advisorCrd}` : "this verified advisor");
+  const advisorPersonRef = text(slots.advisorPersonRef ?? slots.advisor_person_ref);
+  const advisorRiaId = text(
+    slots.advisorRiaId ?? slots.advisor_ria_id ?? slots.riaProfileId ?? slots.ria_profile_id,
+  );
+  const rawKind = text(slots.actionKind ?? slots.action_kind);
+  const isBooking = rawKind === "consultation_booking";
+  const preferredSlot = text(slots.preferredSlot ?? slots.preferred_slot);
+  const outboundMessage =
+    messageText && preferredSlot
+      ? `${messageText}\n\nPreferred time: ${preferredSlot}`
+      : messageText;
+  return {
+    advisorCrd,
+    advisorName,
+    advisorPersonRef,
+    advisorRiaId,
+    isBooking,
+    preferredSlot,
+    messageText,
+    outboundMessage,
+  } as const;
 }
 
 /** A label alone cannot authorize a write from a completed native turn. */
@@ -300,32 +330,26 @@ export function nativeActionReview(actionId: string, slots: Record<string, unkno
     };
   }
   if (actionId === "advisor_reviews.create") {
-    const advisorCrd = text(slots.advisorCrd ?? slots.advisor_crd);
-    const messageText = text(slots.message ?? slots.messageText ?? slots.message_text);
-    if (!advisorCrd || !messageText) {
+    const resolved = resolveAdvisorReviewCreateFields(slots);
+    if (!resolved.advisorCrd || !resolved.messageText) {
       return null;
     }
-    const advisorName =
-      text(slots.advisorName ?? slots.advisor_name) || `Advisor CRD ${advisorCrd}`;
-    const rawKind = text(slots.actionKind ?? slots.action_kind);
-    const isBooking = rawKind === "consultation_booking";
-    const preferredSlot = text(slots.preferredSlot ?? slots.preferred_slot);
     const details: Array<{ label: string; value: string }> = [
-      { label: "Advisor", value: `${advisorName} (CRD ${advisorCrd})` },
-      { label: "Request type", value: isBooking ? "Consultation booking" : "Advisor enquiry" },
+      { label: "Advisor", value: `${resolved.advisorName} (CRD ${resolved.advisorCrd})` },
+      { label: "Request type", value: resolved.isBooking ? "Consultation booking" : "Advisor enquiry" },
     ];
-    if (preferredSlot) {
-      details.push({ label: "Preferred time", value: preferredSlot });
+    if (resolved.preferredSlot) {
+      details.push({ label: "Preferred time", value: resolved.preferredSlot });
     }
-    details.push({ label: "Message", value: messageText });
+    details.push({ label: "Message", value: resolved.messageText });
     details.push({
       label: "Terms",
-      value: "Nothing shared outside approved scope; fee confirmed in writing before any payment.",
+      value: "Nothing is shared beyond what you approve; fees are confirmed in writing before any payment.",
     });
     return {
-      summary: isBooking
-        ? `Request a consultation with ${advisorName}?`
-        : `Send your enquiry to ${advisorName}?`,
+      summary: resolved.isBooking
+        ? `Request a consultation with ${resolved.advisorName}?`
+        : `Send your enquiry to ${resolved.advisorName}?`,
       details,
     };
   }

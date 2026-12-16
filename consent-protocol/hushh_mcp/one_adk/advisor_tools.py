@@ -12,10 +12,12 @@ proposals backed by ``advisor_reviews``.
 from __future__ import annotations
 
 import asyncio
+import re
 import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Literal, Protocol
+from urllib.parse import quote
 
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import FunctionTool
@@ -219,6 +221,42 @@ def _extract_state_context(
     return mirror, persona, locality
 
 
+_SAFE_ADVISOR_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_SAFE_PROFILE_URL_RE = re.compile(r"^/(?:marketplace(?:/ria\?riaId=[A-Za-z0-9_.%:-]{1,128})?|people/[A-Za-z0-9_.%:-]{1,128})$")
+
+
+def _safe_advisor_id(raw: Any) -> str | None:
+    text = str(raw or "").strip()
+    if not text or not _SAFE_ADVISOR_ID_RE.fullmatch(text):
+        return None
+    return text
+
+
+def _safe_advisor_profile_url(
+    raw_url: Any,
+    *,
+    ria_profile_id: str | None,
+    person_ref: str | None,
+) -> str:
+    candidate = str(raw_url or "").strip()
+    if candidate and _SAFE_PROFILE_URL_RE.fullmatch(candidate):
+        return candidate
+    if ria_profile_id:
+        return f"/marketplace/ria?riaId={quote(ria_profile_id, safe='')}"
+    if person_ref:
+        return f"/people/{quote(person_ref, safe='')}"
+    return "/marketplace"
+
+
+def _is_synthetic_mirror(mirror: dict[str, Any] | None) -> bool:
+    if not isinstance(mirror, dict):
+        return False
+    if mirror.get("is_synthetic_test") is True:
+        return True
+    nested = mirror.get("portfolio_snapshot")
+    return isinstance(nested, dict) and nested.get("is_synthetic_test") is True
+
+
 def _advisor_locality_label(adv: dict[str, Any]) -> str:
     parts = [
         str(adv.get(key) or "").strip()
@@ -230,7 +268,7 @@ def _advisor_locality_label(adv: dict[str, Any]) -> str:
         return ", ".join(deduped[:2])
     if adv.get("servesVirtual") or adv.get("virtual") or adv.get("remote"):
         return "Virtual / Nationwide"
-    return "Virtual / Verify office location in Form ADV"
+    return ""
 
 
 def _advisor_call_script(
@@ -375,7 +413,7 @@ async def search_verified_advisors(
         norm_mirror = _normalize_financial_mirror(mirror)
         analytics = compute_portfolio_analytics(norm_mirror)
         tech_pct = float(analytics.get("lookthrough_tech_pct") or 0.0)
-        is_synthetic = bool(mirror.get("is_synthetic_test"))
+        is_synthetic = _is_synthetic_mirror(mirror)
         if not eff_focus:
             top_losses = analytics.get("losers_summary", {}).get("top_losses_by_amount") or []
             if top_losses and isinstance(top_losses[0], dict):
@@ -432,6 +470,8 @@ async def search_verified_advisors(
             score += 15
 
         # Multi-factor persona + portfolio concentration + locality ranking (#9451).
+        # Evaluate explicit investor personas BEFORE falling back to tech_pct >= 35.0
+        # so conservative/retirement investors are never overridden on tech-heavy books.
         if any(
             p in eff_persona for p in ("cross", "nri", "intl", "international", "global", "india")
         ):
@@ -439,16 +479,16 @@ async def search_verified_advisors(
             if hits:
                 score += min(32, hits * 11)
                 factors.append("Cross-border / global fit")
-        elif any(p in eff_persona for p in ("aggressive", "growth")) or tech_pct >= 35.0:
-            hits = sum(1 for kw in aggressive_kws if kw in searchable)
-            if hits:
-                score += min(28, hits * 9)
-                factors.append("Equity concentration & tax fit")
         elif any(p in eff_persona for p in ("conservative", "income", "retire")):
             hits = sum(1 for kw in conservative_kws if kw in searchable)
             if hits:
                 score += min(28, hits * 9)
                 factors.append("Retirement & capital-preservation fit")
+        elif any(p in eff_persona for p in ("aggressive", "growth")) or tech_pct >= 35.0:
+            hits = sum(1 for kw in aggressive_kws if kw in searchable)
+            if hits:
+                score += min(28, hits * 9)
+                factors.append("Equity concentration & tax fit")
 
         if eff_focus and any(
             kw in searchable for kw in ("equity", "tax", "concentration", "portfolio")
@@ -470,15 +510,16 @@ async def search_verified_advisors(
     results: list[dict[str, Any]] = []
     for _, factors, adv in scored[:bounded_max]:
         crd = adv.get("crd")
-        person_ref = adv.get("personRef")
-        ria_profile_id = (
-            str(adv.get("riaProfileId") or adv.get("ria_profile_id") or "").strip() or None
+        person_ref = _safe_advisor_id(adv.get("personRef"))
+        ria_profile_id = _safe_advisor_id(
+            adv.get("riaProfileId") or adv.get("ria_profile_id")
         )
-        profile_url = adv.get("profileUrl") or (
-            f"/marketplace/ria?riaId={ria_profile_id}"
-            if ria_profile_id
-            else (f"/people/{person_ref}" if person_ref else "/marketplace")
+        profile_url = _safe_advisor_profile_url(
+            adv.get("profileUrl"),
+            ria_profile_id=ria_profile_id,
+            person_ref=person_ref,
         )
+        locality_label = _advisor_locality_label(adv)
         focus_label = eff_focus or clean_specialty or "portfolio review"
         results.append(
             {
@@ -489,7 +530,7 @@ async def search_verified_advisors(
                 "sec_number": adv.get("secNumber"),
                 "verified": bool(adv.get("verified", True)),
                 "specialties": list(adv.get("specialties") or []),
-                "locality": _advisor_locality_label(adv),
+                "locality": locality_label or None,
                 "fee_structure": adv.get("feeStructure")
                 or "Disclosed in advisor plan prior to engagement",
                 "commission_disclosure": adv.get("commissionDisclosure")
@@ -597,7 +638,7 @@ async def prepare_advisor_review_brief(
 
         norm = _normalize_financial_mirror(mirror)
         analytics = compute_portfolio_analytics(norm)
-        is_synthetic = bool(mirror.get("is_synthetic_test"))
+        is_synthetic = _is_synthetic_mirror(mirror)
         lookthrough_tech_pct = float(analytics.get("lookthrough_tech_pct") or 0.0)
         holdings_sorted = sorted(
             [row for row in (norm.get("holdings") or []) if isinstance(row, dict)],
@@ -719,24 +760,23 @@ async def prepare_advisor_review_brief(
             "crd": resolved_crd,
             "ria_profile_id": None
             if is_general
-            else (matched_advisor or {}).get("riaProfileId")
-            or (matched_advisor or {}).get("ria_profile_id"),
+            else _safe_advisor_id(
+                (matched_advisor or {}).get("riaProfileId")
+                or (matched_advisor or {}).get("ria_profile_id")
+            ),
             "sec_number": None if is_general else (matched_advisor or {}).get("secNumber"),
-            "person_ref": None if is_general else (matched_advisor or {}).get("personRef"),
+            "person_ref": None
+            if is_general
+            else _safe_advisor_id((matched_advisor or {}).get("personRef")),
             "profile_url": None
             if is_general
-            else (matched_advisor or {}).get("profileUrl")
-            or (
-                f"/marketplace/ria?riaId={(matched_advisor or {}).get('riaProfileId') or (matched_advisor or {}).get('ria_profile_id')}"
-                if (
+            else _safe_advisor_profile_url(
+                (matched_advisor or {}).get("profileUrl"),
+                ria_profile_id=_safe_advisor_id(
                     (matched_advisor or {}).get("riaProfileId")
                     or (matched_advisor or {}).get("ria_profile_id")
-                )
-                else (
-                    f"/people/{(matched_advisor or {}).get('personRef')}"
-                    if (matched_advisor or {}).get("personRef")
-                    else "/marketplace"
-                )
+                ),
+                person_ref=_safe_advisor_id((matched_advisor or {}).get("personRef")),
             ),
             "regulator_verify_url": _regulator_url(resolved_crd),
             "fee_structure": fee_structure,

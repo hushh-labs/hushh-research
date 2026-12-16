@@ -2,7 +2,7 @@
 
 import { compactActivityReceipts, compactActivityLabel } from "@/lib/agent/compact-activity-receipt";
 
-import { isValidElement, memo, useCallback, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { isValidElement, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import dynamic from "next/dynamic";
 import {
   ChevronDown,
@@ -76,10 +76,20 @@ import {
   type A2uiProgressiveEditorRequest,
   type A2uiProgressiveEditorSubmission,
 } from "@/components/a2ui/a2ui-progressive-editor-sheet";
-import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import {
+  getAuthSessionGeneration,
+  isValidatedAuthSessionOwnerCurrent,
+  snapshotValidatedAuthSessionOwner,
+  subscribeAuthSessionGeneration,
+  type AuthSessionOwnerSnapshot,
+} from "@/lib/auth/session-owner";
 import type { FinanceSource } from "@/lib/finance-sharing/contract";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
-import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import {
+  isVaultSessionEpochCurrent,
+  snapshotVaultSessionEpoch,
+  subscribeVaultSessionEpoch,
+} from "@/lib/vault/session-epoch";
 import { AuthService } from "@/lib/services/auth-service";
 import {
   EmailDeliveryService,
@@ -439,14 +449,61 @@ export const AgentBubble = memo(function AgentBubble({
   const backgroundCard = ephemeralCard ?? businessProfileCard;
   const [thoughtExpandedInline, setThoughtExpandedInline] = useState(false);
   const [thoughtOpen, setThoughtOpen] = useState(false);
+  const vaultSessionEpoch = useSyncExternalStore(
+    subscribeVaultSessionEpoch,
+    snapshotVaultSessionEpoch,
+    () => 0,
+  );
+  const authSessionGeneration = useSyncExternalStore(
+    subscribeAuthSessionGeneration,
+    getAuthSessionGeneration,
+    () => null,
+  );
+  const latestVaultCredentialsRef = useRef({ vaultKey, vaultOwnerToken });
+  useLayoutEffect(() => {
+    latestVaultCredentialsRef.current = { vaultKey, vaultOwnerToken };
+  }, [vaultKey, vaultOwnerToken]);
   const [advisorPickerState, setAdvisorPickerState] = useState<{
     context: FinanceShareContext;
     source: FinanceSource;
+    openedEpoch: number;
+    owner: AuthSessionOwnerSnapshot;
+    vaultKey: string;
+    vaultOwnerToken: string;
   } | null>(null);
   const [activeAdvisorRequest, setActiveAdvisorRequest] = useState<{
     id: string;
     context: FinanceShareContext;
+    openedEpoch: number;
+    owner: AuthSessionOwnerSnapshot;
+    vaultKey: string;
+    vaultOwnerToken: string;
   } | null>(null);
+  const isAdvisorSessionCurrent = useCallback(
+    (
+      entry: {
+        openedEpoch: number;
+        owner: AuthSessionOwnerSnapshot;
+        vaultKey: string;
+        vaultOwnerToken: string;
+      } | null,
+    ) =>
+      Boolean(
+        entry &&
+          vaultKey &&
+          vaultOwnerToken &&
+          entry.vaultKey === vaultKey &&
+          entry.vaultOwnerToken === vaultOwnerToken &&
+          entry.openedEpoch === vaultSessionEpoch &&
+          isVaultSessionEpochCurrent(entry.openedEpoch) &&
+          isValidatedAuthSessionOwnerCurrent(entry.owner),
+      ),
+    [vaultKey, vaultOwnerToken, vaultSessionEpoch],
+  );
+  useEffect(() => {
+    setAdvisorPickerState((prev) => (isAdvisorSessionCurrent(prev) ? prev : null));
+    setActiveAdvisorRequest((prev) => (isAdvisorSessionCurrent(prev) ? prev : null));
+  }, [isAdvisorSessionCurrent, authSessionGeneration]);
   const thoughtTriggerRef = useRef<HTMLButtonElement | null>(null);
   // The rating is owned by the workspace so it survives a reload; the bubble
   // only reflects it. It used to be local state that died with the tab, which
@@ -860,22 +917,30 @@ export const AgentBubble = memo(function AgentBubble({
         : undefined,
       onConfirmFinanceAnalysis,
       onOpenVerifiedAdvisorPicker: async () => {
-        if (!activeOwnerId || !vaultKey || !vaultOwnerToken) return false;
+        const owner = snapshotValidatedAuthSessionOwner();
+        const key = latestVaultCredentialsRef.current.vaultKey;
+        const token = latestVaultCredentialsRef.current.vaultOwnerToken;
+        if (!owner || !key || !token) return false;
         try {
           const epoch = snapshotVaultSessionEpoch();
-          const isCurrent = () =>
+          const isSessionCurrent = () =>
             isVaultSessionEpochCurrent(epoch) &&
-            snapshotValidatedAuthSessionOwner()?.userId === activeOwnerId;
+            isValidatedAuthSessionOwnerCurrent(owner) &&
+            latestVaultCredentialsRef.current.vaultKey === key &&
+            latestVaultCredentialsRef.current.vaultOwnerToken === token;
+          const isCurrent = () =>
+            isSessionCurrent() && (typeof document === "undefined" || !document.hidden);
           const shareContext: FinanceShareContext = {
-            userId: activeOwnerId,
-            vaultKey,
-            vaultOwnerToken,
+            userId: owner.userId,
+            vaultKey: key,
+            vaultOwnerToken: token,
             getIdToken: async () => {
-              const token = await AuthService.getIdToken();
-              if (!token) throw new Error("Sign in to continue with advisor discovery.");
-              return token;
+              const idToken = await AuthService.getIdToken();
+              if (!idToken) throw new Error("Sign in to continue with advisor discovery.");
+              return idToken;
             },
             isCurrent,
+            isSessionCurrent,
           };
           const { KaiFinancialResourceService } = await import("@/lib/kai/kai-financial-resource");
           const saved = await KaiFinancialResourceService.readForAnswer(shareContext, isCurrent);
@@ -889,6 +954,10 @@ export const AgentBubble = memo(function AgentBubble({
               kind,
               snapshotId: kind === "statement" ? saved.resource.activeStatementSnapshotId : null,
             },
+            openedEpoch: epoch,
+            owner,
+            vaultKey: key,
+            vaultOwnerToken: token,
           });
           return true;
         } catch {
@@ -1254,20 +1323,31 @@ export const AgentBubble = memo(function AgentBubble({
               : undefined
           }
         />
-        {advisorPickerState ? (
+        {advisorPickerState && isAdvisorSessionCurrent(advisorPickerState) ? (
           <InlineAdvisorRequestFlow
+            key={`${advisorPickerState.owner.userId}:${advisorPickerState.openedEpoch}`}
             context={advisorPickerState.context}
             source={advisorPickerState.source}
             onClose={() => setAdvisorPickerState(null)}
             onSent={(requestId) => {
-              const ctx = advisorPickerState.context;
+              const currentEntry = advisorPickerState;
               setAdvisorPickerState(null);
-              setActiveAdvisorRequest({ id: requestId, context: ctx });
+              if (isAdvisorSessionCurrent(currentEntry)) {
+                setActiveAdvisorRequest({
+                  id: requestId,
+                  context: currentEntry.context,
+                  openedEpoch: currentEntry.openedEpoch,
+                  owner: currentEntry.owner,
+                  vaultKey: currentEntry.vaultKey,
+                  vaultOwnerToken: currentEntry.vaultOwnerToken,
+                });
+              }
             }}
           />
         ) : null}
-        {activeAdvisorRequest ? (
+        {activeAdvisorRequest && isAdvisorSessionCurrent(activeAdvisorRequest) ? (
           <InlineAdvisorWorkspace
+            key={`${activeAdvisorRequest.owner.userId}:${activeAdvisorRequest.openedEpoch}`}
             id={activeAdvisorRequest.id}
             context={activeAdvisorRequest.context}
             onClose={() => setActiveAdvisorRequest(null)}
