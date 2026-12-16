@@ -257,6 +257,12 @@ def test_production_instruction_preserves_identity_and_disables_reads_under_empt
     text = harness.production_instruction()
     assert text == (
         agent_tree.ONE_IDENTITY_INSTRUCTION
+        + "\n\nFINANCE OUTSIDE CHAT: Inline stock cards are unavailable. For stock analysis "
+        "or debate use start_app_goal (analysis.start) for a preview if offered. "
+        "Clarify ambiguous symbols. Wait for confirmation before any debate. "
+        "For remembered portfolio information use read_my_pkm_domain_summary "
+        "only with owner authorization. It provides redacted metadata, not live balances. "
+        "Use market quotes for prices and finance for broader market analysis."
         + MAIL_READ_DISABLED
         + "\n\nDRIVE READ ADMISSION: disabled. Do not call ask_documents_agent or inspect_selected_drive_files. Do not claim Drive is disconnected or a file is absent without a current status check."
     )
@@ -958,7 +964,7 @@ def test_offline_production_context_compares_assembled_requests_without_scoring(
         assert {
             "calendar_events",
             "open_gmail_email_draft",
-            "discover_google_drive_tools",
+            "discover_workspace_tools",
             "read_google_drive",
         } <= set(connected["changes"]["added"])
         assert "google_search" in alternate["changes"]["removed"]
@@ -967,7 +973,7 @@ def test_offline_production_context_compares_assembled_requests_without_scoring(
     assert not rows["calendar.week_summary", "disconnected"]["any_expected_available"]
     assert rows["calendar.week_summary", "connected_local_clock"]["any_expected_available"]
     assert not rows["calendar.week_summary", "location_inline_review"]["routing_disagreement"]
-    assert rows["drive.browse_live_files", "connected_local_clock"]["routing_disagreement"]
+    assert not rows["drive.browse_live_files", "connected_local_clock"]["routing_disagreement"]
     mixed = rows["location.share_with_named", "location_inline_review"]
     assert mixed["redirected_expected"] == {
         "run_app_action:location.share_selected": "propose_location_action"
@@ -983,8 +989,8 @@ def test_offline_production_context_compares_assembled_requests_without_scoring(
         assert inline["missing_expected"] == ["ask_location_agent"]
         assert inline["routing_disagreement"] and not inline["available_routes"]
         assert not rows[case_id, "connected_local_clock"]["routing_disagreement"]
-    # The frozen v1 Hub names are not aliases for Private Pod operations.
-    assert not rows["drive.browse_live_files", "connected_local_clock"]["any_expected_available"]
+    assert rows["drive.browse_live_files", "connected_local_clock"]["any_expected_available"]
+    assert not rows["drive.browse_live_files", "disconnected"]["any_expected_available"]
 
 
 def test_context_audit_refuses_custom_instruction_before_model_or_file_access(tmp_path):

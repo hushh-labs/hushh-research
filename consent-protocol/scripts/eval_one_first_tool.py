@@ -73,7 +73,7 @@ import sys
 import time
 import warnings
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cache
 from pathlib import Path
@@ -97,7 +97,13 @@ from scripts.eval_one_first_tool_context import (  # noqa: E402
     _EmptyReadonlyContext as _EmptyReadonlyContext,
 )
 from scripts.eval_one_first_tool_context import (  # noqa: E402
+    case_inputs_sha256 as _case_inputs_sha256,
+)
+from scripts.eval_one_first_tool_context import (  # noqa: E402
     parse_case as _parse_case,
+)
+from scripts.eval_one_first_tool_context import (  # noqa: E402
+    prompt_with_screen as _prompt_with_screen,
 )
 
 SCHEMA_VERSION = "one.first_tool_evals.v1"
@@ -334,12 +340,6 @@ def _pct(values: Sequence[float], quantile: float) -> float | None:
 
 def _rate(hits: int, total: int) -> float:
     return round(hits / total, 4) if total else 0.0
-
-
-def _prompt_with_screen(case: Case) -> str:
-    if not case.screen:
-        return case.prompt
-    return f"[App route context] Current screen: {case.screen}\n\n{case.prompt}"
 
 
 @cache
@@ -614,13 +614,6 @@ def make_live_first_tool(
 # ---------------------------------------------------------------------------
 # Report
 # ---------------------------------------------------------------------------
-
-
-def _case_inputs_sha256(cases: Sequence[Case]) -> str:
-    """Hash selected, parsed cases in probe order, including the screen-prefixed prompt."""
-    inputs = [{**asdict(case), "probe_prompt": _prompt_with_screen(case)} for case in cases]
-    canonical = json.dumps(inputs, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _git_sha() -> str:

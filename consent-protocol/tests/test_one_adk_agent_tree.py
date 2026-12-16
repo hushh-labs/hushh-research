@@ -656,7 +656,45 @@ class TestAgentTreeShape:
         assert "Submit Verification Code => phone_mandate.submit_code" not in instruction
         assert "Never claim success until the correlated browser settlement" in instruction
 
-    def test_drive_lookup_guidance_is_limited_to_hub_with_unknown_access(self, monkeypatch):
+    @pytest.mark.parametrize(
+        ("surface", "expected"),
+        [
+            (None, True),
+            ("text", True),
+            ("voice", False),
+            ("scheduled", False),
+            ("scheduled_task", False),
+            ("typed_chat", False),
+        ],
+    )
+    def test_finance_guidance_respects_the_active_surface(self, surface, expected):
+        state = {} if surface is None else {_tree.STATE_EXECUTION_SURFACE: surface}
+        blocks = _tree.build_one_instruction_blocks(SimpleNamespace(state=state))
+        assert ("FINANCE OUTSIDE CHAT" in blocks.context) is expected
+        if expected:
+            assert "start_app_goal (analysis.start)" in blocks.context
+            assert "only with owner authorization" in blocks.context
+        state[STATE_USER_ID] = "owner"
+        signed_in = _tree.build_one_instruction_blocks(SimpleNamespace(state=state))
+        assert ("FINANCE OUTSIDE CHAT" in signed_in.context) is expected
+        assert signed_in.static_instruction == blocks.static_instruction
+
+    @pytest.mark.parametrize("surface", [None, "text"])
+    @pytest.mark.parametrize("packet", ["", "Portfolio: synthetic holdings"])
+    def test_generic_finance_discovery_defers_to_declared_packet(self, surface, packet):
+        state = {STATE_USER_ID: "owner", STATE_PKM_CONTEXT: packet}
+        if surface is not None:
+            state[_tree.STATE_EXECUTION_SURFACE] = surface
+        blocks = _tree.build_one_instruction_blocks(SimpleNamespace(state=state))
+        assert "start_app_goal (analysis.start)" in blocks.context
+        assert "Use market quotes for prices" in blocks.context
+        assert "read_my_pkm_domain_summary" not in blocks.context
+        if packet:
+            assert "Do not call read_my_pkm_domain_summary" in blocks.instruction
+        else:
+            assert "NO OWNER INFORMATION THIS TURN" in blocks.instruction
+
+    def test_drive_lookup_guidance_is_limited_to_unknown_access(self, monkeypatch):
         from hushh_mcp.one_adk import prompt_kernel
         from hushh_mcp.one_adk.workspace_toolsets import STATE_CONNECTED_WORKSPACE_PROVIDERS
 
@@ -670,10 +708,12 @@ class TestAgentTreeShape:
 
         hint = "discover_workspace_tools"
         assert hint in cue() and "if offered" in cue()
-        assert hint not in cue(pod=True)
+        assert hint in cue(pod=True) and "if offered" in cue(pod=True)
         assert "call ask_documents_agent" in cue(pod=True)
         state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = []
-        assert hint not in cue()
+        assert hint not in cue() and hint not in cue(pod=True)
+        state[STATE_CONNECTED_WORKSPACE_PROVIDERS] = ["drive"]
+        assert hint not in cue() and hint not in cue(pod=True)
         del state[STATE_CONNECTED_WORKSPACE_PROVIDERS]
         monkeypatch.setattr(prompt_kernel, "connector_feature_enabled", lambda *_: False)
         assert hint not in cue()

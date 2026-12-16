@@ -124,6 +124,7 @@ APP_SURFACE_EXACT: frozenset[str] = frozenset(
         "/api/one/pod/plaid/vault/snapshot",
         "/api/one/pod/plaid/vault/remove",
         "/api/one/pod/chat-tasks",
+        "/api/one/pod/first-tool-replay",
         "/api/one/pod/agent-chat",
         "/api/one/pod/agent-chat/capabilities",
         "/api/one/pod/agent-chat/events",
