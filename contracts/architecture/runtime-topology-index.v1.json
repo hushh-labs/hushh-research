@@ -5310,11 +5310,13 @@
           "route.profile_net_worth_score",
           "route.profile_payouts",
           "route.profile_pkm_agent_lab",
+          "route.profile_preferences_panel",
           "route.profile_privacy",
           "route.profile_referrals_panel",
           "route.profile_request_pricing",
           "route.profile_security_panel",
           "route.profile_support_panel",
+          "route.profile_trusted_devices",
           "route.profile_world_model",
           "route.ria_settings_compat"
         ],
@@ -5426,11 +5428,13 @@
           "route.profile_net_worth_score",
           "route.profile_payouts",
           "route.profile_pkm_agent_lab",
+          "route.profile_preferences_panel",
           "route.profile_privacy",
           "route.profile_referrals_panel",
           "route.profile_request_pricing",
           "route.profile_security_panel",
           "route.profile_support_panel",
+          "route.profile_trusted_devices",
           "route.profile_world_model",
           "route.ria_settings_compat"
         ],
@@ -5477,11 +5481,13 @@
           "route.profile_net_worth_score",
           "route.profile_payouts",
           "route.profile_pkm_agent_lab",
+          "route.profile_preferences_panel",
           "route.profile_privacy",
           "route.profile_referrals_panel",
           "route.profile_request_pricing",
           "route.profile_security_panel",
           "route.profile_support_panel",
+          "route.profile_trusted_devices",
           "route.profile_world_model",
           "route.ria_settings_compat"
         ],
@@ -5918,6 +5924,7 @@
       "voice": {
         "action_ids": [
           "help.open_examples",
+          "route.profile_preferences_panel",
           "route.voice_settings"
         ],
         "delegate_agent_ids": [],
@@ -5944,6 +5951,7 @@
       "voice": {
         "action_ids": [
           "help.open_examples",
+          "route.profile_preferences_panel",
           "route.voice_settings"
         ],
         "delegate_agent_ids": [],
@@ -5970,6 +5978,7 @@
       "voice": {
         "action_ids": [
           "help.open_examples",
+          "route.profile_preferences_panel",
           "route.voice_settings"
         ],
         "delegate_agent_ids": [],
@@ -5996,6 +6005,7 @@
       "voice": {
         "action_ids": [
           "help.open_examples",
+          "route.profile_preferences_panel",
           "route.voice_settings"
         ],
         "delegate_agent_ids": [],
@@ -6022,6 +6032,7 @@
       "voice": {
         "action_ids": [
           "help.open_examples",
+          "route.profile_preferences_panel",
           "route.voice_settings"
         ],
         "delegate_agent_ids": [],
@@ -6048,6 +6059,7 @@
       "voice": {
         "action_ids": [
           "help.open_examples",
+          "route.profile_preferences_panel",
           "route.voice_settings"
         ],
         "delegate_agent_ids": [],
@@ -6074,6 +6086,7 @@
       "voice": {
         "action_ids": [
           "help.open_examples",
+          "route.profile_preferences_panel",
           "route.voice_settings"
         ],
         "delegate_agent_ids": [],
@@ -6194,7 +6207,8 @@
       "semantic_routes": [],
       "voice": {
         "action_ids": [
-          "route.profile_security_panel"
+          "route.profile_security_panel",
+          "route.profile_trusted_devices"
         ],
         "delegate_agent_ids": [],
         "playbook_id": "route.profile.security"
@@ -6242,7 +6256,8 @@
       "semantic_routes": [],
       "voice": {
         "action_ids": [
-          "route.profile_security_panel"
+          "route.profile_security_panel",
+          "route.profile_trusted_devices"
         ],
         "delegate_agent_ids": [],
         "playbook_id": "route.profile.security.session"
@@ -6267,7 +6282,8 @@
       "semantic_routes": [],
       "voice": {
         "action_ids": [
-          "route.profile_security_panel"
+          "route.profile_security_panel",
+          "route.profile_trusted_devices"
         ],
         "delegate_agent_ids": [],
         "playbook_id": "route.profile.security.vault"
@@ -6894,6 +6910,31 @@
         "action_ids": [],
         "delegate_agent_ids": [],
         "playbook_id": "route.one.todos"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "unknown"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-one-vault",
+      "page_file": "app/one/vault/page.tsx",
+      "pathname": "/one/vault",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [
+          "route.one_vault"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.vault"
       }
     },
     {
@@ -7712,27 +7753,27 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "c2c35ae4a1556a21c6bdbccc2e08aa47751b1a07e9c93c1fefdae2c5dcc481de",
-    "agent_registry": "7c6ebe1c443bd2f92db55e41b25df448b7624381f605fc3da9c3dab39fd160c8",
-    "cache_manifest": "2e8085f0a31f8d18f58876870730f0653495be82aee656ab4ffb64b6451387bf",
+    "action_gateway": "82ef8a1e0623add332c9a57a826cfdf8d85e65f4a8b86d2593d19aaced5829ed",
+    "agent_registry": "85302f04ffd1d0e73c72f1b8b9c2a91d906ddd05a554b5d639ba21c4aae25e18",
+    "cache_manifest": "52324f02ad70b85adf668b24a4d9fd15a6ddd6a2be1460b833c6bd41f2095205",
     "data_plane": "03c5e1633be1522f877798c6679d82426e6c1c811ece26b4680e9153f7d42443",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
-    "one_specialist_tools": "e41dd31083cc58d8863f60862d3dae7a934b7a31bdce2a2600f21cf6fa8192e2",
-    "route_index": "071d4654fef6adb5ab526099b62404bb58042b9314f6194f5e1661348c689442",
-    "route_layout": "9793fee4bf223d1145b4db46ebe060dd463b4f1bd2cf7cbd2a52fe8db50118c2",
-    "surface_map": "4c2e2f56f0d8bc8880cb438ec3c2338012c56a08ed613cc30036faa2c4e062c5",
+    "one_specialist_tools": "a875e5fda4f969377b3e72fcad5877a0741e17f10427b16b8dbf81c41b8f3191",
+    "route_index": "0cae9f61a6df7c78c5ff6763e5b9ebe510c114723efcfabf8db66741d8fbebe9",
+    "route_layout": "801c8b1d06a5c9af8ab996db8b1ded3d02818734760df71a35b031802fc258f3",
+    "surface_map": "c60f3cb0045d2061885953c84603ebf2a8db89c150d1f81bf6914f713291ae93",
     "topology_contract": "f7648e6890e00ada03ed0a52648c819e937d33aa956a0cfb146629a1908e2779",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
   "summary": {
     "a2a_scope_gated_agents": 5,
-    "actions": 369,
+    "actions": 372,
     "agents": 24,
     "aliases": 4,
     "decision_required": 2,
     "in_process_specialists": 7,
     "one_specialist_tools": 6,
-    "physical_routes": 170,
+    "physical_routes": 171,
     "semantic_routes": 17,
     "table_families": 153
   }

@@ -8,7 +8,7 @@ export function LocationChatSend({ host, label, busy, onSend }: {
   busy: boolean;
   onSend: () => void;
 }) {
-  const button = <Button type="button" size="sm" className="min-h-11 rounded-full px-4"
+  const button = <Button type="button" size="sm" className="rounded-full px-4"
     isLoading={busy} onClick={onSend}>{label}</Button>;
   // Always fall back to inline rendering when no portal host is attached so the
   // action button (e.g. "Create public link") never silently disappears.

@@ -9,9 +9,11 @@ import { snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vau
 import { DEFAULT_REQUEST_DURATION_HOURS, REQUEST_DURATION_OPTIONS } from "@/lib/agent/action-directive-summary";
 import { OneKycClientZkService } from "@/lib/services/one-kyc-client-zk-service";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
+import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { PkmSectionPreview } from "@/components/profile/pkm-section-preview";
 import { PkmSettingsShell } from "@/components/profile/pkm-settings-shell";
 import { SegmentedTabs } from "@/components/profile/settings-ui";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
 import {
   buildPkmSectionPreviewPresentation,
@@ -78,6 +80,10 @@ const POSTURE_OPTIONS: { value: PkmVisibilityPosture; label: string }[] = [
   { value: "private", label: "Private" },
   { value: "consent_required", label: "Ask first" },
 ];
+const REQUEST_DURATION_COMBOBOX_OPTIONS = REQUEST_DURATION_OPTIONS.map((option) => ({
+  value: String(option.hours),
+  label: option.label,
+}));
 
 // Structural (system / non-personal) scope keys that can NEVER be published as
 // `default_available`, even with explicit owner consent — the backend
@@ -943,58 +949,65 @@ function OneMarketplacePageImpl() {
   // deep-links to the Guardian.
 
   const bandControls = (
-    <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
-      Buyer band <span className="text-xs">(used only to price your own slices)</span>
-      <select
-        className="rounded-full border bg-background px-3 py-1.5 text-foreground"
+    <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+      <span>
+        Buyer band <span className="text-xs">(used only to price your own slices)</span>
+      </span>
+      <MorphyCombobox
+        aria-label="Buying power"
+        variant="pill"
+        size="sm"
+        className="h-8 min-h-8 py-1 text-xs"
         value={power}
-        onChange={(e) => setPower(e.target.value as PricingPower)}
-      >
-        {POWER_OPTIONS.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      <select
-        className="rounded-full border bg-background px-3 py-1.5 text-foreground"
+        onValueChange={(next) => setPower(next as PricingPower)}
+        options={POWER_OPTIONS}
+      />
+      <MorphyCombobox
+        aria-label="Buying mood"
+        variant="pill"
+        size="sm"
+        className="h-8 min-h-8 py-1 text-xs"
         value={mood}
-        onChange={(e) => setMood(e.target.value as PricingMood)}
-      >
-        {MOOD_OPTIONS.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+        onValueChange={(next) => setMood(next as PricingMood)}
+        options={MOOD_OPTIONS}
+      />
     </div>
   );
 
   return (
     <PkmSettingsShell
+      shellWidth="agent"
       eyebrow="One / Marketplace"
       title="Information Marketplace"
       description="Private sharing always needs approval."
       actions={
-        <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="none"
+          effect="fade"
+          onClick={() => setRefreshToken((v) => v + 1)}
+        >
+          <RefreshCw className="mr-1.5 size-3.5" aria-hidden />
+          Refresh
+        </Button>
+      }
+    >
+      <TopBarRouteExtension width="agent">
+        <div
+          data-top-chrome-collapse-consumer=""
+          className="mx-auto w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))]"
+        >
           <SegmentedTabs
+            variant="agent-top"
+            ariaLabel="Marketplace sections"
+            tabSetId="one-marketplace"
             value={view}
             onValueChange={(value) => setView(value as MarketplaceView)}
             options={marketplaceTabOptions}
           />
-          <Button
-            type="button"
-            size="sm"
-            variant="none"
-            effect="fade"
-            onClick={() => setRefreshToken((v) => v + 1)}
-          >
-            <RefreshCw className="mr-2 h-4 w-4" aria-hidden />
-            Refresh
-          </Button>
         </div>
-      }
-    >
+      </TopBarRouteExtension>
       <NativeTestBeacon
         routeId="/one/marketplace"
         marker="native-route-one-marketplace"
@@ -1092,12 +1105,12 @@ function OneMarketplacePageImpl() {
 
                       <div className={"mt-4 " + (busy ? "pointer-events-none opacity-60" : "")}>
                         <SegmentedTabs
+                          variant="agent-top"
                           value={section.permission.visibilityPosture}
                           onValueChange={(next) =>
                             onTogglePosture(section, next as PkmVisibilityPosture)
                           }
                           options={POSTURE_OPTIONS}
-                          mobileColumns={1}
                         />
                       </div>
                       {structurallyBlocked ? (
@@ -1255,7 +1268,7 @@ function OneMarketplacePageImpl() {
                           </div>
                         </div>
 
-                        <Link href={`/one/consent?requestId=${encodeURIComponent(req.id)}`} className="mt-2 inline-flex min-h-11 items-center text-sm underline">Review sharing request</Link>
+                        <Link href={`/one/consent?requestId=${encodeURIComponent(req.id)}`} className="mt-2 inline-flex h-8 min-h-8 items-center text-sm underline">Review sharing request</Link>
                         {req.status === "approved" ? (
                           <div className="mt-3 border-t pt-3">
                             {delivery?.status === "loading" ? (
@@ -1350,11 +1363,18 @@ function OneMarketplacePageImpl() {
             <label className="mt-4 block space-y-2 text-sm">Purpose
               <textarea className="min-h-24 w-full rounded-lg border bg-background p-3" value={requestPurpose} maxLength={1000} onChange={event => setRequestPurpose(event.target.value)} />
             </label>
-            <label className="mt-3 block space-y-2 text-sm">Access duration
-              <select className="min-h-11 w-full rounded-lg border bg-background px-3" value={requestHours} onChange={event => setRequestHours(Number(event.target.value))}>
-                {REQUEST_DURATION_OPTIONS.map(option => <option key={option.hours} value={option.hours}>{option.label}</option>)}
-              </select>
-            </label>
+            <div className="mt-3 space-y-2 text-sm">
+              <label htmlFor="marketplace-request-duration" className="block">
+                Access duration
+              </label>
+              <MorphyCombobox
+                id="marketplace-request-duration"
+                size="sm"
+                value={String(requestHours)}
+                onValueChange={(next) => setRequestHours(Number(next))}
+                options={REQUEST_DURATION_COMBOBOX_OPTIONS}
+              />
+            </div>
             <div className="mt-4 flex justify-end gap-2">
               <Button
                 type="button"

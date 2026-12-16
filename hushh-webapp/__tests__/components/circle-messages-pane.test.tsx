@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { toast } from "sonner";
+import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { CircleMessagesPane } from "@/components/connect/circles/circle-messages-pane";
 import { MessagesCircleDescription } from "@/components/direct-messages/messages-circle-description";
 import { parseLastMessagesSelection, readLastMessagesSelection, writeLastMessagesSelection } from "@/lib/direct-messages/last-selection";
@@ -15,7 +17,7 @@ import { MEMBER_ACTIONS_SHEET_QUERY } from "@/components/one-location/redesign/c
 import type { OneLocationCircleDetail, OneLocationCircleSummary } from "@/lib/one-location/types";
 
 const mocks = vi.hoisted(() => ({ ownerId: "viewer", listCircles: vi.fn(), startChat: vi.fn(), stopChat: vi.fn(),
-  overview: vi.fn(), members: vi.fn(), create: vi.fn(), eligible: vi.fn(), update: vi.fn(),
+  overview: vi.fn(), members: vi.fn(), create: vi.fn(), eligible: vi.fn(), update: vi.fn(), add: vi.fn(),
   router: { push: vi.fn(), replace: vi.fn() },
 }));
 
@@ -35,6 +37,7 @@ vi.mock("@/lib/one-location/service", () => ({ OneLocationService: {
   createNamedCircle: (...args: unknown[]) => mocks.create(...args),
   updateNamedCircle: (...args: unknown[]) => mocks.update(...args),
   listNamedCircleEligibleConnectionsPage: (...args: unknown[]) => mocks.eligible(...args),
+  addNamedCircleMembers: (...args: unknown[]) => mocks.add(...args),
 } }));
 vi.mock("@/components/connect/circles/circle-chat", () => ({
   CircleChat: ({ session, active = true }: { session: { circleId: string }; active?: boolean }) => {
@@ -317,6 +320,27 @@ describe("CircleMessagesPane saved selection", () => {
     expect(screen.getByTestId("circle-chat")).toHaveTextContent("room");
     expect(mocks.startChat).toHaveBeenCalledOnce();
     expect(mocks.stopChat).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [["friend"], "success", "Added 1 of 2 people."],
+    [[], "warning", "No people were added."],
+  ] as const)("reports who was added from Messages: %j", async (added, kind, message) => {
+    const notice = vi.spyOn(toast, kind);
+    const announce = vi.spyOn(CacheSyncService, "onOneLocationStateMutated");
+    mocks.listCircles.mockResolvedValue([circle("room")]);
+    mocks.eligible.mockResolvedValue({ pendingInvites: [], remainingCapacity: 18, page: 1, hasMore: false, totalCount: 2,
+      eligibleConnections: [{ userId: "friend", displayName: "Friend" }, { userId: "former", displayName: "Former" }] });
+    mocks.add.mockResolvedValue({ added, invited: [], skipped: [], skippedReasons: {} });
+    render(<CircleMessagesPane active initialCircleId="room" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open room circle details" }));
+    fireEvent.click(await screen.findByRole("button", { name: /add people/i }));
+    fireEvent.click(await screen.findByRole("button", { name: "Select Friend" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select Former" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Add 2/ }));
+    await waitFor(() => expect(notice).toHaveBeenCalledWith(message, expect.any(Object)));
+    expect(announce).toHaveBeenCalledTimes(added.length);
+    notice.mockRestore(); announce.mockRestore();
   });
 
   it("returns a member profile fallback to Messages while retaining the Circle chat", async () => {

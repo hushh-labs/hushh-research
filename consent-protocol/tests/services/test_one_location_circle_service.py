@@ -2342,6 +2342,36 @@ def test_any_other_chunk_refusal_rolls_the_whole_list_back_and_tells_nobody(
     assert conn.sql == []
 
 
+def test_add_direct_connections_rolls_back_when_chunk_skips_non_member(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    service, _conn, events, _transactions = _direct_add_service(monkeypatch)
+    monkeypatch.setattr(
+        service,
+        "create_member_invites",
+        lambda **kwargs: (
+            events.append(("chunk", kwargs))
+            or {
+                "addedUserIds": list(kwargs["invitee_user_ids"][:-1]),
+                "skippedReasons": {kwargs["invitee_user_ids"][-1]: "direct_connection_required"},
+            }
+        ),
+    )
+
+    with pytest.raises(OneLocationCircleError) as raised:
+        service.add_direct_connections(
+            actor_user_id="owner-user",
+            circle_id=_DIRECT_ADD_CIRCLE_ID,
+            user_ids=["friend-01", "friend-02"],
+        )
+
+    assert (raised.value.status_code, raised.value.code) == (
+        409,
+        "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
+    )
+    assert events[-1] == ("exit", OneLocationCircleError)
+
+
 @pytest.mark.parametrize("count", [0, 101])
 def test_adding_all_connections_refuses_an_empty_or_oversized_list_before_the_database(
     monkeypatch: pytest.MonkeyPatch,
@@ -2884,7 +2914,7 @@ def test_member_invite_batch_rechecks_origins_after_connection_locks() -> None:
             {"connection_id": "connection-1", "user_id": "friend-one"},
             {"connection_id": "connection-2", "user_id": "friend-two"},
         ],
-        [{"connection_id": "connection-1"}],
+        [],
     )
     service = OneLocationCircleService(
         db=_TransactionDb(conn),  # type: ignore[arg-type]
@@ -4738,3 +4768,256 @@ def test_signup_fill_filters_tombstones_without_blocking_new_people():
         if "connection.id AS connection_id" in sql
     )
     assert lookup["invitee_user_ids"] == ["new"]
+
+
+def test_partial_circle_add_skips_missing_connection_and_invite_cooldown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    circle_id = "550e8400-e29b-41d4-a716-446655440000"
+    conn = _CapacityConnection(
+        {
+            "id": circle_id,
+            "name": "Family",
+            "kind": "family",
+            "owner_user_id": "owner-user",
+            "member_limit": 20,
+        },
+        {"role": "owner", "inviter_display_name": "Owner"},
+        [
+            {"user_id": "eligible-user"},
+            {"user_id": "not-connected"},
+            {"user_id": "stale-origin"},
+            {"user_id": "cooled-user"},
+        ],
+        None,
+        [],
+        [
+            {"connection_id": "conn-eligible", "user_id": "eligible-user"},
+            {"connection_id": "conn-stale", "user_id": "stale-origin"},
+            {"connection_id": "conn-cooled", "user_id": "cooled-user"},
+        ],
+        [{"connection_id": "conn-eligible"}, {"connection_id": "conn-cooled"}],
+        [
+            {
+                "id": "550e8400-e29b-41d4-a716-446655440009",
+                "circle_id": circle_id,
+                "inviter_user_id": "owner-user",
+                "invitee_user_id": "cooled-user",
+                "status": "declined",
+                "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+                "updated_at": datetime.now(timezone.utc) - timedelta(minutes=20),
+            }
+        ],
+        {"active_member_count": 1, "pending_invite_count": 0},
+        None,
+        [{"user_id": "eligible-user"}, {"user_id": "owner-user"}],
+    )
+    service = OneLocationCircleService(
+        db=_TransactionDb(conn),  # type: ignore[arg-type]
+        hmac_key="a" * 32,
+    )
+    monkeypatch.setattr(
+        circle_service_module,
+        "ensure_connection_origin",
+        lambda _conn, **kwargs: {},
+    )
+
+    result = service.create_member_invites(
+        actor_user_id="owner-user",
+        circle_id=circle_id,
+        invitee_user_ids=["eligible-user", "not-connected", "stale-origin", "cooled-user"],
+    )
+
+    assert result["addedUserIds"] == ["eligible-user"]
+    assert result["skippedUserIds"] == ["cooled-user", "not-connected", "stale-origin"]
+    assert result["skippedReasons"] == {
+        "not-connected": "direct_connection_required",
+        "stale-origin": "direct_connection_required",
+        "cooled-user": "invite_cooldown",
+    }
+
+
+def test_only_missing_direct_connection_still_raises_409() -> None:
+    circle_id = "550e8400-e29b-41d4-a716-446655440000"
+    conn = _CapacityConnection(
+        {
+            "id": circle_id,
+            "name": "Family",
+            "kind": "family",
+            "owner_user_id": "owner-user",
+            "member_limit": 20,
+        },
+        {"role": "owner", "inviter_display_name": "Owner"},
+        [{"user_id": "not-connected"}],
+        None,
+        [],
+        [],
+    )
+    service = OneLocationCircleService(
+        db=_TransactionDb(conn),  # type: ignore[arg-type]
+        hmac_key="a" * 32,
+    )
+
+    with pytest.raises(OneLocationCircleError) as raised:
+        service.create_member_invites(
+            actor_user_id="owner-user",
+            circle_id=circle_id,
+            invitee_user_ids=["not-connected"],
+        )
+
+    assert (raised.value.status_code, raised.value.code) == (
+        409,
+        "LOCATION_CIRCLE_DIRECT_CONNECTION_REQUIRED",
+    )
+
+
+def test_only_declined_invite_cooldown_still_raises_429() -> None:
+    circle_id = "550e8400-e29b-41d4-a716-446655440000"
+    conn = _CapacityConnection(
+        {
+            "id": circle_id,
+            "name": "Family",
+            "kind": "family",
+            "owner_user_id": "owner-user",
+            "member_limit": 20,
+        },
+        {"role": "owner", "inviter_display_name": "Owner"},
+        [{"user_id": "cooled-user"}],
+        None,
+        [],
+        [{"connection_id": "conn-cooled", "user_id": "cooled-user"}],
+        [{"connection_id": "conn-cooled"}],
+        [
+            {
+                "id": "550e8400-e29b-41d4-a716-446655440009",
+                "circle_id": circle_id,
+                "inviter_user_id": "owner-user",
+                "invitee_user_id": "cooled-user",
+                "status": "declined",
+                "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+                "updated_at": datetime.now(timezone.utc) - timedelta(minutes=20),
+            }
+        ],
+    )
+    service = OneLocationCircleService(
+        db=_TransactionDb(conn),  # type: ignore[arg-type]
+        hmac_key="a" * 32,
+    )
+
+    with pytest.raises(OneLocationCircleError) as raised:
+        service.create_member_invites(
+            actor_user_id="owner-user",
+            circle_id=circle_id,
+            invitee_user_ids=["cooled-user"],
+        )
+
+    assert (raised.value.status_code, raised.value.code) == (
+        429,
+        "LOCATION_CIRCLE_INVITE_COOLDOWN",
+    )
+
+
+def test_partial_circle_add_skips_already_member_and_left_recently(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    circle_id = "550e8400-e29b-41d4-a716-446655440000"
+    conn = _CapacityConnection(
+        {
+            "id": circle_id,
+            "name": "Family",
+            "kind": "family",
+            "owner_user_id": "owner-user",
+            "member_limit": 20,
+        },
+        {"role": "owner", "inviter_display_name": "Owner"},
+        [
+            {"user_id": "eligible-user"},
+            {"user_id": "already-user"},
+            {"user_id": "left-user"},
+        ],
+        None,
+        [
+            {"user_id": "already-user", "status": "active"},
+            {
+                "user_id": "left-user",
+                "status": "removed",
+                "left_recently": True,
+                "left_recently_remaining_seconds": 900,
+            },
+        ],
+        [{"connection_id": "conn-eligible", "user_id": "eligible-user"}],
+        [{"connection_id": "conn-eligible"}],
+        [],
+        {"active_member_count": 2, "pending_invite_count": 0},
+        None,
+        [{"user_id": "eligible-user"}, {"user_id": "owner-user"}],
+    )
+    service = OneLocationCircleService(
+        db=_TransactionDb(conn),  # type: ignore[arg-type]
+        hmac_key="a" * 32,
+    )
+    monkeypatch.setattr(
+        circle_service_module,
+        "ensure_connection_origin",
+        lambda _conn, **kwargs: {},
+    )
+
+    result = service.create_member_invites(
+        actor_user_id="owner-user",
+        circle_id=circle_id,
+        invitee_user_ids=["eligible-user", "already-user", "left-user"],
+    )
+
+    assert result["addedUserIds"] == ["eligible-user"]
+    assert result["skippedUserIds"] == ["already-user", "left-user"]
+    assert result["skippedReasons"] == {
+        "already-user": "already_member",
+        "left-user": "left_recently",
+    }
+
+
+def test_all_blocked_mixed_reasons_raises_neutral_message() -> None:
+    circle_id = "550e8400-e29b-41d4-a716-446655440000"
+    conn = _CapacityConnection(
+        {
+            "id": circle_id,
+            "name": "Family",
+            "kind": "family",
+            "owner_user_id": "owner-user",
+            "member_limit": 20,
+        },
+        {"role": "owner", "inviter_display_name": "Owner"},
+        [{"user_id": "already-user"}, {"user_id": "cooled-user"}],
+        None,
+        [{"user_id": "already-user", "status": "active"}],
+        [{"connection_id": "conn-cooled", "user_id": "cooled-user"}],
+        [{"connection_id": "conn-cooled"}],
+        [
+            {
+                "id": "550e8400-e29b-41d4-a716-446655440009",
+                "circle_id": circle_id,
+                "inviter_user_id": "owner-user",
+                "invitee_user_id": "cooled-user",
+                "status": "declined",
+                "expires_at": datetime.now(timezone.utc) + timedelta(hours=1),
+                "updated_at": datetime.now(timezone.utc) - timedelta(minutes=20),
+            }
+        ],
+    )
+    service = OneLocationCircleService(
+        db=_TransactionDb(conn),  # type: ignore[arg-type]
+        hmac_key="a" * 32,
+    )
+
+    with pytest.raises(OneLocationCircleError) as raised:
+        service.create_member_invites(
+            actor_user_id="owner-user",
+            circle_id=circle_id,
+            invitee_user_ids=["already-user", "cooled-user"],
+        )
+
+    assert (raised.value.status_code, raised.value.code) == (
+        429,
+        "LOCATION_CIRCLE_INVITE_COOLDOWN",
+    )
+    assert raised.value.message == "None of these people can be added right now."

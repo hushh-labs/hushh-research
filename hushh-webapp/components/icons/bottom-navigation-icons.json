@@ -1,5 +1,5 @@
 {
-  "chat": { "glyph": "Sparkle", "weight": "regular", "selectedWeight": "fill" },
+  "chat": { "glyph": "ChatCircle", "weight": "fill", "selectedWeight": "fill" },
   "dashboard": { "glyph": "SquaresFour", "weight": "fill", "selectedWeight": "fill" },
   "connect": { "glyph": "Compass", "weight": "fill", "selectedWeight": "fill" },
   "feed": { "glyph": "Newspaper", "weight": "fill", "selectedWeight": "fill" },

@@ -54,7 +54,7 @@ vi.mock("@/lib/one-location/service", () => ({
     revokePublicInvite: vi.fn(async () => ({ id: "pub-1", ownerUserId: "owner", status: "revoked" })),
     referRecipient: vi.fn(async () => ({ referral: { id: "ref-1" }, request: { id: "req-1" } })),
     createNamedCircle: vi.fn(async () => ({ id: "circle-new", name: "Pune Weekend", kind: "other", role: "owner", memberCount: 1, memberLimit: null })),
-    addNamedCircleMembers: vi.fn(async () => ({ circle: { id: "circle-new" } })),
+    addNamedCircleMembers: vi.fn(async () => ({ added: ["ankit"], invited: [], skipped: [], skippedReasons: {} })),
     updateNamedCircle: vi.fn(async () => ({ id: "family", name: "Core Team" })),
     createGeofence: vi.fn(), listGeofences: vi.fn(async () => ({ rules: [] })),
     captureCurrentPosition: vi.fn(async () => ({ latitude: 1, longitude: 1, capturedAt: new Date().toISOString(), sourcePlatform: "web" })) },
@@ -967,7 +967,7 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   render(<LocationChatActionPanel proposal={{ id: "create-c", action: "manage_circles", circleMemberOp: "create", circles: ["Pune Weekend"], people: ["Ankit"] }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   fireEvent.click(await screen.findByRole("button", { name: "Create Circle" }));
   await waitFor(() => expect(OneLocationService.createNamedCircle).toHaveBeenCalledWith({ vaultOwnerToken: "token", name: "Pune Weekend", kind: "other" }));
-  expect(await screen.findByText(/join only if they accept/i)).toBeTruthy();
+  expect(await screen.findByText(/added Ankit/i)).toBeTruthy();
 
   // LOC-046: Conversational check-in actually renders in Main Chat (fixes stage !== "check-in" bug)
   vi.mocked(getLocationAccountSettings).mockResolvedValueOnce({ sharing_state: "on", precision: "precise" } as Awaited<ReturnType<typeof getLocationAccountSettings>>);

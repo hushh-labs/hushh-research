@@ -362,7 +362,7 @@ async function writeLocationScrollFixture(params: {
       <div data-app-shell-top-spacer="true" aria-hidden></div>
       <main data-location-page class="app-page-shell" data-app-shell-width="reading">
         <div data-eyebrow-probe style="height:12px;width:100%;background:#ff00aa;"></div>
-        <div data-heavy-heading-probe style="margin-top:8px;height:140px;width:100%;background:#ff00aa;"></div>
+        <div data-heavy-heading-probe style="margin-top:8px;height:260px;width:100%;background:#ff00aa;"></div>
         <div style="height:1600px;"></div>
       </main>
     </div>
@@ -470,54 +470,52 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
         expect(restingEyebrowRgb[1]).toBeLessThan(15);
         expect(restingEyebrowRgb[2]).toBeGreaterThan(160);
 
-        // Scroll the 140px magenta block so it spans continuously from above
-        // the dissolve start (`maskHeight - 44`) past the bottom of the skirt (`maskHeight`).
-        const dissolveStartY = Math.max(profile.topInsetPx, geometry.maskHeight - 44);
+        // Scroll the 140px magenta block so it spans continuously from y=0
+        // (through the native status bar / Dynamic Island and upper header)
+        // past the bottom of the 22px trailing skirt (`maskHeight`), activating
+        // `--infinity-shell-top-edge: 1` as InfinityScrollEdgeController does on scroll.
         await page.evaluate(
-          ({ headingTop, targetTop }) => {
+          ({ headingTop }) => {
             const scrollRoot = document.querySelector<HTMLElement>('[data-app-scroll-root="true"]')!;
-            scrollRoot.scrollTop = Math.max(0, headingTop - targetTop);
+            const mask = document.querySelector<HTMLElement>("[data-top-mask]")!;
+            scrollRoot.scrollTop = Math.max(0, headingTop);
+            mask.style.setProperty("--infinity-shell-top-edge", "1");
           },
-          { headingTop: geometry.headingTop, targetTop: Math.max(0, dissolveStartY - 36) },
+          { headingTop: geometry.headingTop },
         );
 
-        // 1. Above the 44px dissolve window (status-bar safe area and upper header),
-        //    zero magenta pixels may bleed through on Web, iOS, or blur-free Android.
-        const upperOpaqueY = Math.max(4, dissolveStartY - 8);
-        const upperRgb = await sampleScreenshotPixel(
+        // 1. Edge-to-edge continuity through the status bar and upper header (`y = 6`):
+        //    scrolled content remains visibly present (never blocked by an opaque canvas
+        //    curtain) while smoothly dimmed by the neutral 12% (Light) / 28% (Dark) veil,
+        //    with zero white emission (`G` channel stays <= 3 on #ff00aa).
+        const topEdgeRgb = await sampleScreenshotPixel(
           page,
           profile.width / 2,
-          upperOpaqueY,
+          6,
         );
-        for (const ch of [0, 1, 2] as const) {
-          expect(
-            Math.abs(upperRgb[ch] - geometry.canvasRgb[ch]),
-            `${shellLabel} ${profile.name} channel ${ch} bled through at y=${upperOpaqueY} (got ${upperRgb.join(",")}, canvas ${geometry.canvasRgb.join(",")})`,
-          ).toBeLessThanOrEqual(3);
-        }
+        expect(
+          topEdgeRgb[0],
+          `${shellLabel} ${profile.name} blocked edge-to-edge content with an opaque curtain at y=6 (got ${topEdgeRgb.join(",")})`,
+        ).toBeGreaterThan(165);
+        expect(
+          topEdgeRgb[0],
+          `${shellLabel} ${profile.name} failed to dim top-edge content at y=6 (got ${topEdgeRgb.join(",")})`,
+        ).toBeLessThan(238);
+        expect(
+          topEdgeRgb[1],
+          `${shellLabel} ${profile.name} emitted white bleed into green channel at y=6 (got ${topEdgeRgb.join(",")})`,
+        ).toBeLessThanOrEqual(3);
 
-        // 2. At the bottom edge of the active control/tab row (midpoint of the 44px
-        //    dissolve window), the pixel must be smoothly mid-dissolve (neither a
-        //    100% opaque hard cutoff nor raw unmasked #ff00aa).
+        // 2. Progressive monotonic dimming through the midpoint of the top veil:
+        //    brighter than `y = 6`, dimmer than raw #ff00aa, and zero white bleed.
         const midDissolveRgb = await sampleScreenshotPixel(
           page,
           profile.width / 2,
-          geometry.solidHeight,
+          Math.round(geometry.maskHeight * 0.48),
         );
-        const redDeltaFromCanvas = Math.abs(midDissolveRgb[0] - geometry.canvasRgb[0]);
-        const greenDeltaFromCanvas = Math.abs(midDissolveRgb[1] - geometry.canvasRgb[1]);
-        const maxChannelShift = Math.max(redDeltaFromCanvas, greenDeltaFromCanvas);
-        expect(
-          maxChannelShift,
-          `${shellLabel} ${profile.name} had a hard opaque wall instead of mid-dissolve at y=${geometry.solidHeight} (got ${midDissolveRgb.join(",")}, canvas ${geometry.canvasRgb.join(",")})`,
-        ).toBeGreaterThan(25);
-        // In light mode green shifts from ~247 toward 0; in dark mode red shifts from ~14 toward 255.
-        const distanceFromRawMagenta =
-          Math.abs(midDissolveRgb[0] - 255) + Math.abs(midDissolveRgb[1] - 0);
-        expect(
-          distanceFromRawMagenta,
-          `${shellLabel} ${profile.name} was completely unmasked at y=${geometry.solidHeight} (got ${midDissolveRgb.join(",")})`,
-        ).toBeGreaterThan(45);
+        expect(midDissolveRgb[0]).toBeGreaterThan(topEdgeRgb[0]);
+        expect(midDissolveRgb[0]).toBeLessThan(250);
+        expect(midDissolveRgb[1]).toBeLessThanOrEqual(3);
 
         // 3. Immediately past the 22px trailing skirt, content is 100% un-occluded.
         const belowSkirtRgb = await sampleScreenshotPixel(
@@ -559,7 +557,7 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
     <header class="agent-chat-header" data-one-centered-header="true"></header>
     <div data-one-transcript-viewport="true" style="height:100%;overflow-y:auto;">
       <div role="region">
-        <div data-chat-probe style="height:180px;width:100%;background:#ff00aa;"></div>
+        <div data-chat-probe style="height:260px;width:100%;background:#ff00aa;"></div>
         <div style="height:1600px;"></div>
       </div>
     </div>
@@ -602,34 +600,29 @@ test.describe("top chrome scroll dissolve across web, iOS, and Android", () => {
       expect(geometry.maskHeight).toBeCloseTo(expectedBarHeight + 22 + expectedSafeTop, 1);
       expect(geometry.afterContent === "none" || geometry.afterContent === '""' === false).toBe(true);
 
-      const dissolveStartY = Math.max(expectedSafeTop, geometry.maskHeight - 44);
       await page.evaluate(
-        ({ probeTop, targetTop }) => {
+        ({ probeTop }) => {
+          const splitSection = document.querySelector<HTMLElement>('[data-one-chat-split-section="true"]')!;
           const viewport = document.querySelector<HTMLElement>('[data-one-transcript-viewport="true"]')!;
-          viewport.scrollTop = Math.max(0, probeTop - targetTop);
+          viewport.scrollTop = Math.max(0, probeTop);
+          splitSection.style.setProperty("--infinity-shell-top-edge", "1");
         },
-        { probeTop: geometry.probeTop, targetTop: Math.max(0, dissolveStartY - 36) },
+        { probeTop: geometry.probeTop },
       );
 
-      const upperOpaqueY = Math.max(4, dissolveStartY - 8);
-      const upperRgb = await sampleScreenshotPixel(page, profile.width / 2, upperOpaqueY);
-      for (const ch of [0, 1, 2] as const) {
-        expect(Math.abs(upperRgb[ch] - geometry.canvasRgb[ch])).toBeLessThanOrEqual(3);
-      }
+      const topEdgeRgb = await sampleScreenshotPixel(page, profile.width / 2, 6);
+      expect(topEdgeRgb[0]).toBeGreaterThan(165);
+      expect(topEdgeRgb[0]).toBeLessThan(238);
+      expect(topEdgeRgb[1]).toBeLessThanOrEqual(3);
 
       const midDissolveRgb = await sampleScreenshotPixel(
         page,
         profile.width / 2,
-        geometry.headerHeight,
+        Math.round(geometry.maskHeight * 0.48),
       );
-      const maxChannelShift = Math.max(
-        Math.abs(midDissolveRgb[0] - geometry.canvasRgb[0]),
-        Math.abs(midDissolveRgb[1] - geometry.canvasRgb[1]),
-      );
-      expect(maxChannelShift).toBeGreaterThan(25);
-      expect(
-        Math.abs(midDissolveRgb[0] - 255) + Math.abs(midDissolveRgb[1] - 0),
-      ).toBeGreaterThan(45);
+      expect(midDissolveRgb[0]).toBeGreaterThan(topEdgeRgb[0]);
+      expect(midDissolveRgb[0]).toBeLessThan(250);
+      expect(midDissolveRgb[1]).toBeLessThanOrEqual(3);
 
       const belowSkirtRgb = await sampleScreenshotPixel(
         page,
