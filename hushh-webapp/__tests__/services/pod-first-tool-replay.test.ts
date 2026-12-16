@@ -16,7 +16,10 @@ const pod = vi.hoisted(() => ({
   native: vi.fn(),
 }));
 
-vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: pod.native } }));
+vi.mock("@capacitor/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@capacitor/core")>();
+  return { ...actual, Capacitor: { ...actual.Capacitor, isNativePlatform: pod.native } };
+});
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: vi.fn() } }));
 vi.mock("@/lib/services/auth-service", () => ({
   AuthService: { getCurrentUser: () => ({ uid: "owner" }) },
@@ -65,6 +68,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   publishValidatedAuthSessionPrincipal(null);
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
 });
@@ -81,6 +86,43 @@ describe("owner UAT replay", () => {
         "X-Hussh-Chat-Key": expect.stringMatching(/^hck1\.[a-f0-9]{64}$/),
       },
     }));
+  });
+
+  it.each(["deadline", "caller"])("uses the actual web transport with a replay-only deadline (%s)", async (mode) => {
+    const { ApiService: realApi, webFetchTimeoutMsForPath } =
+      await vi.importActual<typeof import("@/lib/services/api-service")>("@/lib/services/api-service");
+    vi.spyOn(realApi, "getFirebaseIdTokenForOwner").mockResolvedValue(undefined);
+    vi.mocked(ApiService.ownerPodRequest).mockImplementationOnce(realApi.ownerPodRequest.bind(realApi));
+    const url = pin.url + "/api/one/pod/first-tool-replay";
+    expect(webFetchTimeoutMsForPath(url)).toBe(60_000);
+    vi.useFakeTimers();
+    const caller = new AbortController();
+    let started!: (signal: AbortSignal) => void;
+    const dispatched = new Promise<AbortSignal>(resolve => { started = resolve; });
+    const fetchStub = vi.fn((_url: string, init: RequestInit) => new Promise<Response>((_, reject) => {
+      const signal = init.signal!;
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      started(signal);
+    }));
+    vi.stubGlobal("fetch", fetchStub);
+    const pending = replay(caller.signal);
+    const signal = await Promise.race([dispatched, pending.then(() => { throw new Error("Unexpected reply"); })]);
+    expect(fetchStub).toHaveBeenCalledWith(url, expect.objectContaining({ method: "POST" }));
+    const rejected = expect(pending).rejects.toThrow(
+      mode === "deadline" ? "FIRST_TOOL_REPLAY_UNAVAILABLE" : "Replay cancelled",
+    );
+    if (mode === "deadline") {
+      await vi.advanceTimersByTimeAsync(99_999);
+      expect(signal.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(signal.reason.name).toBe("TimeoutError");
+      expect(caller.signal.aborted).toBe(false);
+    } else {
+      caller.abort();
+      expect(signal.reason).toBe(caller.signal.reason);
+    }
+    await rejected;
+    expect(fetchStub).toHaveBeenCalledTimes(1);
   });
 
   it("exposes exactly the frozen fixture IDs", () => {

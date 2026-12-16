@@ -2,6 +2,7 @@ import { Capacitor } from "@capacitor/core";
 import { resolveAppEnvironment, resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { isPrivateHostingMode } from "@/lib/one/owner-cloud";
 import { AuthService } from "./auth-service";
+import type { ApiFetchOptions } from "./api-service";
 import { hasAuthSessionIdentity, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
 import {
@@ -379,7 +380,8 @@ export async function ownerPodRequest(
         !key || !/^hck1\.[a-f0-9]{64}$/.test(key) || !validReplayBody(replayBody)) {
       throw new Error("POD_APP_ROUTE_REFUSED");
     }
-    const request: RequestInit & { authRefreshRetry: "never" } = {
+    const request: ApiFetchOptions = {
+      timeoutMs: 100_000,
       method: "POST", body: replayBody, signal: init.signal, credentials: "omit",
       cache: "no-store", redirect: "error", authRefreshRetry: "never",
       headers: {
