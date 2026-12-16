@@ -1,4 +1,4 @@
-import { getApiBaseUrl } from "@/lib/services/api-service";
+import { ApiService, getApiBaseUrl } from "@/lib/services/api-service";
 
 export type Slot = { start_at: string; end_at: string; date: string };
 export type Receipt = Omit<Slot, "date"> & {
@@ -6,6 +6,7 @@ export type Receipt = Omit<Slot, "date"> & {
   title: string;
   meet?: string;
   manage_token: string;
+  receipt_only?: boolean;
   location?: { kind: string; value: string };
 };
 export type Page = {
@@ -141,11 +142,28 @@ async function request<T>(
   }
   return data;
 }
-export function ownerRequest<T>(token: string, options: object) {
-  return request<T>("owner", "Bearer " + token, {
-    time_zone: localZone(),
-    ...options,
-  });
+type PrivateApproval = {
+  private_approval: { pod_id: string; grant: Record<string, unknown> };
+};
+
+export async function ownerRequest<T>(token: string, options: { action: string; [key: string]: unknown }) {
+  const authorization = "Bearer " + token;
+  const body = { time_zone: localZone(), ...options };
+  if (options.action !== "confirm") return request<T>("owner", authorization, body);
+  const result = await request<T | PrivateApproval>("owner", authorization, body);
+  if (!result || typeof result !== "object" || !("private_approval" in result)) return result as T;
+  const { pod_id, grant } = result.private_approval;
+  const response = await ApiService.ownerPodRequest("calendar/booking/owner-grant", {
+    method: "POST",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(grant),
+  }, false, undefined, pod_id);
+  const data = await response.json().catch(() => null);
+  if (!response.ok || typeof data?.capability !== "string") {
+    throw new Error("Your private agent could not approve this booking link. Review it and try again.");
+  }
+  return request<T>("owner", authorization, { ...body, private_capability: data.capability });
 }
 export function loadMonth(
   token: string,

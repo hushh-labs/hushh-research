@@ -141,6 +141,7 @@ const OWNER_POD_ROUTES = new Set([
   "tasks/review",
   "tasks/continue",
   "calendar/events",
+  "calendar/booking/owner-grant",
   "calendar/schedule/today",
   "calendar/schedule/availability",
   "calendar/schedule/event",
@@ -407,6 +408,11 @@ export async function ownerPodRequest(
     headers.set("X-Consent-Token", liveConsentToken);
   }
   const method = (init.method ?? "GET").toUpperCase();
+  if (route === "calendar/booking/owner-grant" &&
+      (path !== route || method !== "POST" || session.role !== "app" ||
+       !session.scopes.includes("pod.act"))) {
+    throw new Error("POD_CALENDAR_BOOKING_APPROVAL_REFUSED");
+  }
   if (route === "information-exchange/prepare" &&
       (path !== route || method !== "POST" || session.role !== "app" ||
        !session.scopes.includes("pkm.read"))) {

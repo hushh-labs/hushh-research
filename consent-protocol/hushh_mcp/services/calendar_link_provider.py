@@ -78,6 +78,9 @@ def provider_id(link_id, start, email):
 
 
 class GoogleLinkProvider:
+    def schedule(self, account_id):
+        return account_schedule(account_id)
+
     async def admit(self, owner):
         from hushh_mcp.services.owner_placement_guard import admit_hub_content
 
@@ -127,7 +130,7 @@ class GoogleLinkProvider:
 
     async def check_booking_access(self, owner, event, grants):
         """Prove the guest read path and the write-scoped destination without creating an event."""
-        destination = account_schedule(event["destination_account_id"])
+        destination = self.schedule(event["destination_account_id"])
         binding = await destination._read_binding(owner)
         await destination.calendar.calendar_metadata(user_id=owner, binding=binding)
         now = datetime.now(UTC)
@@ -137,7 +140,7 @@ class GoogleLinkProvider:
         await self.verify(owner, link)
 
         async def read(key):
-            schedule = account_schedule(key)
+            schedule = self.schedule(key)
             binding = await schedule._read_binding(owner)
             calendars, _ = schedule._availability_selection(
                 await schedule._included_calendars(owner, binding=binding)
@@ -184,7 +187,7 @@ class GoogleLinkProvider:
         link = record["snapshot"]
         await self.verify(owner, link)
         destination = link["event"]["destination_account_id"]
-        schedule = account_schedule(destination)
+        schedule = self.schedule(destination)
         binding = await schedule._read_binding(owner)
         event = await schedule.calendar._request(
             user_id=owner,
@@ -224,10 +227,10 @@ class GoogleLinkProvider:
             "html": event.get("htmlLink"),
         }
 
-    async def write(self, owner, link, record, operation):
+    async def write(self, owner, link, record, operation, *, before_write=None):
         event = link["event"]
         destination = event["destination_account_id"]
-        schedule = account_schedule(destination)
+        schedule = self.schedule(destination)
         calendar = schedule.calendar
         binding = await schedule._read_binding(owner)
 
@@ -244,6 +247,8 @@ class GoogleLinkProvider:
                     raise refusal()
                 if event.get("expires_at") and datetime.fromisoformat(event["expires_at"]) <= now:
                     raise refusal()
+            if before_write:
+                await before_write()
 
         await guard()
         if operation == "create":
