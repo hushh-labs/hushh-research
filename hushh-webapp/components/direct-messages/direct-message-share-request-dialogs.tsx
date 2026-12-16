@@ -42,6 +42,7 @@ import {
 } from "@/lib/services/person-profile-service";
 import { usePersonInformationRequest } from "@/lib/consent/use-person-information-request";
 import { PersonInformationRequestDialog } from "@/components/connections/person-information-request-dialog";
+import { messageInformationField, messageInformationGroup } from "@/lib/direct-messages/information-field-presentation";
 import { useLocationAccountSettings } from "@/lib/location/account-settings";
 import { coarsenPoint } from "@/lib/location/coarsen";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
@@ -348,6 +349,7 @@ export function DirectMessageInfoRequestLauncher({
   const infoRequest = usePersonInformationRequest(peerPersonRef, { preventPendingDuplicate: true });
   const resetDuplicate = infoRequest.resetDuplicate;
   const [availableScopes, setAvailableScopes] = useState<RequestablePersonScope[]>([]);
+  const [visibleScopeCount, setVisibleScopeCount] = useState(12);
   const [selectedScopeRefs, setSelectedScopeRefs] = useState<string[]>([]);
   const [loadingScopes, setLoadingScopes] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -366,6 +368,7 @@ export function DirectMessageInfoRequestLauncher({
 
   useEffect(() => {
     if (!open) {
+      setVisibleScopeCount(12);
       pendingSubmissionRef.current = null;
       resetDuplicate?.();
       setSendError(null);
@@ -397,10 +400,21 @@ export function DirectMessageInfoRequestLauncher({
     };
   }, [open, peerPersonRef, user, resetDuplicate]);
 
+  const displayScopes = useMemo(() => availableScopes.map(messageInformationField), [availableScopes]);
   const selectedScopes = useMemo(
-    () => availableScopes.filter((s) => selectedScopeRefs.includes(s.scopeRef)),
-    [availableScopes, selectedScopeRefs],
+    () => displayScopes.filter((s) => selectedScopeRefs.includes(s.scopeRef)),
+    [displayScopes, selectedScopeRefs],
   );
+  const scopeGroups = useMemo(() => {
+    const groups = new Map<string, RequestablePersonScope[]>();
+    for (const scope of displayScopes.slice(0, visibleScopeCount)) {
+      const label = messageInformationGroup(scope);
+      const group = groups.get(label);
+      if (group) group.push(scope);
+      else groups.set(label, [scope]);
+    }
+    return [...groups];
+  }, [displayScopes, visibleScopeCount]);
 
   const toggleScope = (scopeRef: string) => {
     resetDuplicate?.();
@@ -527,13 +541,16 @@ export function DirectMessageInfoRequestLauncher({
           <p className="text-xs font-medium text-muted-foreground">
             Choose fields to request
           </p>
-          <div className="flex flex-wrap gap-1.5">
-            {availableScopes.slice(0, 12).map((scope) => {
+          {scopeGroups.map(([group, scopes]) => <section key={group} aria-label={group} className="space-y-1.5">
+            <p className="text-xs font-medium text-muted-foreground">{group}</p>
+            <div className="flex flex-wrap gap-1.5">
+            {scopes.map((scope) => {
               const active = selectedScopeRefs.includes(scope.scopeRef);
               return (
                 <button
                   key={scope.scopeRef}
                   type="button"
+                  aria-pressed={active}
                   onClick={() => toggleScope(scope.scopeRef)}
                   className={`rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
                     active
@@ -541,11 +558,17 @@ export function DirectMessageInfoRequestLauncher({
                       : "border-border bg-card text-foreground hover:bg-muted"
                   }`}
                 >
-                  {scope.label || scope.scopeRef}
+                  {scope.label}
                 </button>
               );
             })}
-          </div>
+            </div>
+          </section>)}
+          {visibleScopeCount < displayScopes.length ? (
+            <Button type="button" variant="none" effect="fade" onClick={() => setVisibleScopeCount(count => count + 12)}>
+              Show more fields
+            </Button>
+          ) : null}
         </div>
       )}
       {infoRequest.error ? (
