@@ -6,8 +6,10 @@ import hashlib
 import json
 import math
 import os
+from collections.abc import Callable
 from contextlib import nullcontext
 from datetime import datetime, timedelta
+from functools import cache
 from typing import Any, Literal, cast, get_args
 from uuid import UUID
 
@@ -249,12 +251,14 @@ class LocationChatPlanService:
             if starts_at is not None and circle_id:
                 if ends_at <= starts_at:
                     raise _invalid("End time must be after the trip start time.")
-                span_hours = round((ends_at - starts_at).total_seconds() / 3600.0, 2)
+                span_hours = (ends_at - starts_at).total_seconds() / 3600.0
+                if action != "share_live" and span_hours > MAX_LOCATION_SHARE_HOURS:
+                    raise _invalid("Choose a duration of 24 hours or less for this action.")
                 if span_hours < 0.25 or span_hours > MAX_SCHEDULED_TRIP_SHARE_HOURS:
                     raise _invalid(
                         f"Scheduled Circle trip shares must be between 15 minutes and {MAX_SCHEDULED_TRIP_SHARE_DAYS} days."
                     )
-                return span_hours, "timed", ends_at
+                return round(span_hours, 2), "timed", ends_at
             max_fixed = (
                 MAX_TASK_BOUND_SHARE_HOURS
                 if share_mode == "task_bound"
@@ -290,7 +294,9 @@ class LocationChatPlanService:
         )
         max_trip = (
             MAX_SCHEDULED_TRIP_SHARE_HOURS
-            if circle_id and (starts_at is not None or (duration_hours or 0) > 24.0)
+            if action == "share_live"
+            and circle_id
+            and (starts_at is not None or (duration_hours or 0) > MAX_LOCATION_SHARE_HOURS)
             else None
         )
         duration_anchor = starts_at if (starts_at is not None and starts_at > now) else now
@@ -554,6 +560,14 @@ class LocationChatPlanService:
             if not circle_id and grant and action in {"approve", "ask_extension"}:
                 circle_id = str(grant.get("source_circle_id") or "") or None
 
+            trip_support = cache(self.location._extended_trips_supported)
+            if action == "share_live" and circle_id:
+                self.location.require_circle_trip_duration(
+                    duration_hours,
+                    starts_at=parsed_starts_at,
+                    ends_at=parsed_ends_at,
+                    supported=trip_support,
+                )
             hours, mode, next_expiry = self._duration(
                 action=action,
                 duration_hours=duration_hours,
@@ -630,7 +644,7 @@ class LocationChatPlanService:
             )
             if row is None:
                 raise RuntimeError("Location plan insert returned no row.")
-            return self._project(row)
+            return self._project(row, trip_support=trip_support)
 
     def _read(self, user_id: str, plan_id: str, *, lock: bool = False) -> dict[str, Any]:
         row = self.location._execute_one(
@@ -650,11 +664,28 @@ class LocationChatPlanService:
             )
         return row
 
-    def _project(self, row: dict[str, Any]) -> dict[str, Any]:
+    def _check_pending_trip(
+        self, terms: dict[str, Any], supported: Callable[[], bool] | None = None
+    ) -> None:
+        if terms.get("circleId"):
+            self.location.require_circle_trip_duration(
+                terms["durationHours"],
+                starts_at=_parse_datetime(terms["startsAt"], field_name="startsAt")
+                if terms.get("startsAt")
+                else None,
+                ends_at=_reviewed_expiry(terms),
+                supported=supported,
+            )
+
+    def _project(
+        self, row: dict[str, Any], *, trip_support: Callable[[], bool] | None = None
+    ) -> dict[str, Any]:
         terms = _loads_json(row["terms"])
         receipt = _loads_json(row["receipt"])
         if receipt is None:
             _require_current_action(row["action"])
+            if row["action"] == "share_live":
+                self._check_pending_trip(terms, trip_support)
         response = {
             "planId": str(row["id"]),
             "originId": str(row["origin_id"]) if row["origin_id"] else None,
@@ -733,13 +764,18 @@ class LocationChatPlanService:
             },
         )
         plans = []
+        # One lazy catalog read per page, never reused across requests.
+        trip_support = cache(self.location._extended_trips_supported)
         for row in rows[:100]:
             try:
-                plans.append(self._project(row))
+                plans.append(self._project(row, trip_support=trip_support))
             except OneLocationAgentError as exc:
-                if exc.code != "LOCATION_RECIPIENT_UNAVAILABLE":
+                if exc.code not in {
+                    "LOCATION_RECIPIENT_UNAVAILABLE",
+                    "LOCATION_CIRCLE_TRIP_UNAVAILABLE",
+                }:
                     raise
-                # Rotation invalidates this pending review, not sibling receipts.
+                # A stale pending review must not hide completed sibling receipts.
         return {"plans": plans, "nextCursor": str(rows[99]["id"]) if len(rows) > 100 else None}
 
     def purge_expired_reviews(self) -> int:
@@ -778,6 +814,8 @@ class LocationChatPlanService:
             if row["receipt"] is not None:
                 return self._project(row)
             terms = _loads_json(row["terms"])
+            if action == "share_live":
+                self._check_pending_trip(terms)
             starts_at_raw = terms.get("startsAt")
             starts_at_dt = (
                 _parse_datetime(starts_at_raw, field_name="startsAt") if starts_at_raw else None

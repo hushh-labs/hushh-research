@@ -8,6 +8,7 @@ vi.mock("@/lib/services/google-calendar-service", async importOriginal => ({
   privateScheduleRead: mocks.private, GoogleCalendarService: { boardDay: mocks.boardDay },
 }));
 
+import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { privateMeetingFileLink, readMeetingWorkspace, readPrivateEventDetail, readPrivateMeetingFiles, readScheduleBrief, readScheduleDay, readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
 
 const auth = { firebaseIdToken: "token" };
@@ -29,7 +30,7 @@ describe("one Schedule read for either hosting", () => {
       ? { date: day.date, time_zone: day.timeZone, events: [event], calendars: [{ id: "primary" }], unreadable_calendars: [] }
       : { date: day.date, time_zone: day.timeZone, windows: [{ start_at: "2026-11-25T06:30:00Z", end_at: "2026-11-25T09:30:00Z", duration_minutes: 180 }], full_count: 1 });
     mocks.boardDay.mockClear();
-    const result = await readScheduleDay({ ...auth, ...day, accountId: "default", accountEmail: "me@example.com" });
+    const result = await readScheduleDay({ ...auth, ...day, accounts: [{ account_id: "default", google_email: "me@example.com", connected: true }] });
     expect(mocks.boardDay).not.toHaveBeenCalled();
     // The private day has the board's shape: one account, tagged events, its own free time as the shared free time.
     expect(result.accounts).toHaveLength(1);
@@ -39,8 +40,74 @@ describe("one Schedule read for either hosting", () => {
     expect(result.conflicts).toEqual([]);
     const partial = await readScheduleDay({ ...auth, ...day, unsupportedAccountCount: 1 });
     expect(partial).toMatchObject({ complete: false, shared_free_windows: [], accounts: [{ free_windows: [] }] });
-    await expect(readScheduleDay({ ...auth, ...day, accountId: "work" })).rejects.toMatchObject({ reasonCode: "calendar_account_unavailable" });
+    // Nothing is sent to the primary's door that an older agent would refuse as an unknown field.
+    expect(mocks.private.mock.calls.every(call => !("account_id" in (call[1] as object)))).toBe(true);
     expect(mocks.private.mock.calls.find(call => String(call[0]).endsWith("availability"))![1]).toMatchObject({ all_windows: true, duration_minutes: 15 });
+  });
+
+  describe("a private owner with several Calendar accounts", () => {
+    const second = "ab".repeat(16), lapsed = "cd".repeat(16);
+    const accounts = [
+      { account_id: "default", google_email: "me@example.com", connected: true },
+      { account_id: second, google_email: "work@example.com", connected: true },
+    ];
+    const window = (start: string, end: string) => ({ start_at: `2026-11-25T${start}:00Z`, end_at: `2026-11-25T${end}:00Z`, duration_minutes: 60 });
+    const answer = (windows: Record<string, ReturnType<typeof window>[]>) => async (path: string, body: { account_id?: string }) => path.endsWith("today")
+      ? { date: day.date, time_zone: day.timeZone, events: [{ ...event, id: (body.account_id ?? "default").padEnd(64, "0") }], calendars: [], unreadable_calendars: [] }
+      : { date: day.date, time_zone: day.timeZone, windows: windows[body.account_id ?? "default"] ?? [], full_count: 1 };
+    beforeEach(() => mocks.custody.mockResolvedValue(true));
+
+    it("reads each account on its own login and shares only the time every account is free", async () => {
+      mocks.private.mockImplementation(answer({ default: [window("06:00", "10:00")], [second]: [window("08:00", "12:00")] }));
+      const result = await readScheduleDay({ ...auth, ...day, accounts });
+      expect(result.accounts.map(account => [account.account_id, account.google_email, account.status])).toEqual([["default", "me@example.com", "complete"], [second, "work@example.com", "complete"]]);
+      // Events are tagged with the account that read them, so one meeting is never shown under two names.
+      expect(result.accounts.map(account => account.events[0]!.account_id)).toEqual(["default", second]);
+      expect(result.shared_free_windows).toEqual([{ start_at: "2026-11-25T08:00:00.000Z", end_at: "2026-11-25T10:00:00.000Z" }]);
+      expect(result.complete).toBe(true);
+      // Overlaps between two accounts are the shared hub's check; a private board does not claim it ran.
+      expect(result.conflicts_complete).toBe(false);
+      const sent = mocks.private.mock.calls.map(call => (call[1] as { account_id?: string }).account_id);
+      expect(sent).toEqual(expect.arrayContaining([second]));
+      expect(sent.filter(id => id === second)).toHaveLength(2);
+    });
+
+    it("names the one account that could not be read and keeps the others on the board", async () => {
+      const healthy = answer({ default: [window("06:00", "10:00")] });
+      mocks.private.mockImplementation(async (path: string, body: { account_id?: string }) => {
+        if (body.account_id === second) throw new GoogleCalendarError("Calendar is slow.", "calendar_timeout", 503);
+        return healthy(path, body);
+      });
+      const result = await readScheduleDay({ ...auth, ...day, accounts });
+      expect(result.accounts[0]).toMatchObject({ account_id: "default", status: "complete" });
+      expect(result.accounts[0]!.events).toHaveLength(1);
+      expect(result.accounts[1]).toMatchObject({ account_id: second, status: "incomplete", reason_code: "calendar_timeout", error: "work@example.com could not be checked." });
+      // Free time is never reported while one account is unknown.
+      expect(result).toMatchObject({ complete: false, shared_free_windows: [] });
+      expect(result.accounts.every(account => account.free_windows.length === 0)).toBe(true);
+    });
+
+    it("does not read a signed-out account, and asks to sign in again instead of calling it empty", async () => {
+      mocks.private.mockImplementation(answer({ default: [window("06:00", "10:00")] }));
+      const result = await readScheduleDay({ ...auth, ...day, accounts: [...accounts.slice(0, 1), { account_id: lapsed, google_email: "old@example.com", connected: false }] });
+      expect(result.accounts[1]).toMatchObject({ account_id: lapsed, status: "needs_reauth", error: "old@example.com needs you to sign in again." });
+      expect(mocks.private.mock.calls.some(call => (call[1] as { account_id?: string }).account_id === lapsed)).toBe(false);
+      expect(result.complete).toBe(false);
+    });
+
+    it("still fails the read when no account can be read, as the single account always did", async () => {
+      mocks.private.mockRejectedValue(new GoogleCalendarError("Calendar is slow.", "calendar_timeout", 503));
+      await expect(readScheduleDay({ ...auth, ...day, accounts })).rejects.toMatchObject({ reasonCode: "calendar_timeout" });
+      await expect(readScheduleRange({ ...auth, startDate: "2026-11-23", endDate: "2026-11-29", timeZone: "UTC", accounts })).rejects.toMatchObject({ reasonCode: "calendar_timeout" });
+    });
+
+    it("reads at most three accounts and says the rest were not checked", async () => {
+      mocks.private.mockImplementation(answer({ default: [window("06:00", "10:00")] }));
+      const four = Array.from({ length: 4 }, (_, index) => ({ account_id: index ? String(index).padStart(32, "0") : "default", google_email: `a${index}@example.com`, connected: true }));
+      const result = await readScheduleDay({ ...auth, ...day, accounts: four });
+      expect(result.accounts).toHaveLength(3);
+      expect(result).toMatchObject({ complete: false, over_limit: true, reason_code: "account_cap_exceeded", shared_free_windows: [] });
+    });
   });
 
   it("refuses a private answer for another day instead of showing it", async () => {
