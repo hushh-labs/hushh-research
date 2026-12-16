@@ -14153,3 +14153,21 @@ html:has([data-one-type-scale="16-14-12"]) [data-sonner-toast] [data-description
     }
   }
 }
+
+/* Suppress browser-native password reveal and credential auto-fill buttons
+ * when the surface renders its own explicit password visibility toggle. */
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear,
+[data-vault-flow-content] input::-ms-reveal,
+[data-vault-flow-content] input::-ms-clear {
+  display: none;
+}
+
+[data-vault-password-field] input::-webkit-credentials-auto-fill-button,
+[data-vault-confirm-field] input::-webkit-credentials-auto-fill-button,
+[data-vault-flow-content] input[type="password"]::-webkit-credentials-auto-fill-button {
+  visibility: hidden;
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+}

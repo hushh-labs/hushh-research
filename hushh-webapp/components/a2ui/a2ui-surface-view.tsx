@@ -356,6 +356,7 @@ function SurfaceNode({
           <SegmentedTabs
             value={currentTab?.value ?? ""}
             ariaLabel={node.fieldName ?? "View tabs"}
+            mobileColumns={node.tabs.length >= 4 ? 2 : undefined}
             options={node.tabs.map((tab) => ({ value: tab.value, label: tab.label }))}
             onValueChange={(next) => inputCtx.setFieldValue(stateKey, next)}
           />

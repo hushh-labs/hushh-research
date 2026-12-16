@@ -185,3 +185,5 @@
 .mailRow:hover .mailCopy strong { text-decoration: underline; text-underline-offset: 3px; }
 .quote { margin: 0; padding: 15px 17px; border-inline-start: 3px solid var(--iv-link); border-radius: 0 10px 10px 0; background: var(--iv-tint); color: var(--iv-ink); line-height: 1.55; white-space: pre-line; overflow-wrap: anywhere; }
 .group h2.mailTitle { color: var(--iv-muted); font-size: var(--one-type-title-size); }
+
+.accountBadge { overflow-wrap: anywhere; font-weight: 600; }

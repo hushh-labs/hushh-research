@@ -21,10 +21,11 @@ import asyncio
 import logging
 import math
 import re
-from typing import Any
+from typing import Any, Literal
 
 from hushh_mcp.operons.kai.fetchers import (
     _fetch_hub_public_quotes,
+    fetch_market_company_facts,
     fetch_market_data,
     fetch_market_data_batch,
     fetch_market_news,
@@ -36,8 +37,25 @@ from hushh_mcp.types import UserID
 logger = logging.getLogger(__name__)
 
 MARKET_QUOTES_TOOL_NAME = "get_market_quotes"
+MARKET_MOVERS_TOOL_NAME = "get_market_movers"
 TICKER_NEWS_TOOL_NAME = "get_ticker_news"
 STOCK_VERDICT_TOOL_NAME = "get_cached_stock_verdict"
+_COMPANY_FACTS_ENRICH_TIMEOUT_SECONDS = 1.5
+_MOVERS_TIMEOUT_SECONDS = 6.0
+_MOVERS_OUTER_TIMEOUT_SECONDS = 12.0
+_VALID_MOVER_VIEWS = frozenset({"movers", "gainers", "losers"})
+_MOVERS_FALLBACK_TICKERS: tuple[str, ...] = (
+    "SPY",
+    "QQQ",
+    "DIA",
+    "IWM",
+    "NVDA",
+    "AAPL",
+    "MSFT",
+    "AMZN",
+    "META",
+    "TSLA",
+)
 
 # Audit identity for the fetchers. No person is behind a public quote, and a
 # real owner id here would hand it to the fetcher's logs for no reason.
@@ -66,11 +84,13 @@ def normalize_tickers(raw: Any, *, limit: int = MAX_QUOTE_TICKERS) -> list[str]:
 
 
 def _positive_float(value: Any) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
         number = float(value)
     except (TypeError, ValueError):
         return None
-    return number if number > 0 else None
+    return number if math.isfinite(number) and number > 0 else None
 
 
 def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
@@ -92,7 +112,7 @@ def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
     row: dict[str, Any] = {
         "ticker": symbol,
         "name": str(payload.get("company_name") or symbol)[:120],
-        "price": price,
+        "price": round(price, 2),
         "change_percent_today": change_percent,
         "source": str(payload.get("source") or "unknown")[:60],
         "as_of": str(as_of_raw)[:40] or None,
@@ -103,12 +123,14 @@ def _quote_row(symbol: str, payload: Any) -> dict[str, Any] | None:
         row["market_state"] = market_state
     for metric_key in (
         "pe_ratio",
+        "forward_pe",
         "pb_ratio",
         "dividend_yield",
         "market_cap",
         "week_52_high",
         "week_52_low",
         "analyst_target_price",
+        "beta",
     ):
         metric_val = _positive_float(payload.get(metric_key))
         if metric_val is not None:
@@ -131,6 +153,55 @@ async def _fetch_quote(symbol: str) -> dict[str, Any] | None:
         logger.info("one.finance.quote_unavailable ticker=%s", symbol)
         return None
     return _quote_row(symbol, payload)
+
+
+async def _enrich_quote_with_company_facts(row: dict[str, Any]) -> dict[str, Any]:
+    """Best-effort, bounded lookup of cached valuation multiples without overriding live price."""
+    sym = str(row.get("ticker") or "").strip().upper()
+    if not sym:
+        return row
+    if (
+        row.get("pe_ratio") is not None
+        and row.get("market_cap") is not None
+        and row.get("week_52_high") is not None
+    ):
+        return row
+    try:
+        facts = await asyncio.wait_for(
+            fetch_market_company_facts(sym),
+            timeout=_COMPANY_FACTS_ENRICH_TIMEOUT_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - valuation enrichment is strictly best-effort
+        return row
+    if not isinstance(facts, dict):
+        return row
+    enriched = dict(row)
+    key_aliases: tuple[tuple[str, tuple[str, ...]], ...] = (
+        ("pe_ratio", ("pe_ratio", "trailing_pe", "peRatio", "pe")),
+        ("forward_pe", ("forward_pe", "forwardPe")),
+        ("pb_ratio", ("pb_ratio", "price_to_book", "priceToBook")),
+        ("dividend_yield", ("dividend_yield", "dividendYield")),
+        ("market_cap", ("market_cap", "marketCap")),
+        ("week_52_high", ("week_52_high", "52w_high", "fiftyTwoWeekHigh")),
+        ("week_52_low", ("week_52_low", "52w_low", "fiftyTwoWeekLow")),
+        ("analyst_target_price", ("analyst_target_price", "target_mean_price", "targetMeanPrice")),
+        ("beta", ("beta",)),
+    )
+    for target_key, source_keys in key_aliases:
+        if enriched.get(target_key) is not None:
+            continue
+        for src in source_keys:
+            parsed = _positive_float(facts.get(src))
+            if parsed is not None:
+                enriched[target_key] = (
+                    round(parsed, 6) if target_key == "dividend_yield" else round(parsed, 2)
+                )
+                break
+    if not enriched.get("sector"):
+        sector = str(facts.get("sector") or "").strip()[:80]
+        if sector:
+            enriched["sector"] = sector
+    return enriched
 
 
 async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
@@ -160,9 +231,10 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
 
     remaining = [sym for sym in symbols if sym not in prefetched_by_sym]
     fetched_by_sym: dict[str, dict[str, Any]] = {}
+    live_fetcher_active = fetch_market_data.__module__ == "hushh_mcp.operons.kai.fetchers"
     if remaining:
         # Only use batched fast path when fetch_market_data hasn't been monkeypatched by unit tests.
-        if fetch_market_data.__module__ == "hushh_mcp.operons.kai.fetchers":
+        if live_fetcher_active:
             batch_payload: dict[str, Any] = {}
             if pod_mode():
                 try:
@@ -200,12 +272,192 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
         for sym in symbols
         if sym in prefetched_by_sym or sym in fetched_by_sym
     ]
+    if live_fetcher_active and quotes and len(quotes) <= 4:
+        quotes = list(await asyncio.gather(*(_enrich_quote_with_company_facts(q) for q in quotes)))
     resolved = {row["ticker"] for row in quotes}
     return {
         "status": "ok" if quotes else "unavailable",
         "quotes": quotes,
         "unavailable": [symbol for symbol in symbols if symbol not in resolved],
     }
+
+
+def _mover_row(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, dict):
+        return None
+    sym = str(raw.get("symbol") or raw.get("ticker") or "").strip().upper()
+    if not sym or not _TICKER_PATTERN.fullmatch(sym):
+        return None
+    price = _positive_float(raw.get("price"))
+    if price is None:
+        return None
+    raw_chg = raw.get("change_pct")
+    if raw_chg is None:
+        raw_chg = raw.get("change_percent_today")
+    if raw_chg is None:
+        raw_chg = raw.get("change_percent")
+    chg_val: float | None = None
+    if raw_chg is not None and not isinstance(raw_chg, bool):
+        try:
+            parsed = float(raw_chg)
+            if math.isfinite(parsed):
+                chg_val = round(parsed, 2)
+        except (TypeError, ValueError):
+            chg_val = None
+    vol = _positive_float(raw.get("volume"))
+    as_of = str(raw.get("as_of") or raw.get("quoted_at") or "").strip()[:40] or None
+    return {
+        "ticker": sym,
+        "symbol": sym,
+        "name": str(raw.get("company_name") or raw.get("name") or sym).strip()[:100],
+        "price": round(price, 2),
+        "change_pct": chg_val,
+        "volume": int(vol) if vol is not None else None,
+        "as_of": as_of,
+    }
+
+
+async def _load_market_movers_inner(
+    normalized_view: Literal["movers", "gainers", "losers"],
+) -> dict[str, Any]:
+    gainers_raw: list[Any] = []
+    losers_raw: list[Any] = []
+    active_raw: list[Any] = []
+    source = "public_market_movers"
+    session_label = "U.S. equities snapshot"
+
+    if not pod_mode():
+        try:
+            from api.routes.kai.market_insights import _load_us_movers
+
+            loaded = await asyncio.wait_for(
+                _load_us_movers("one_chat_movers", wait_for_refresh=False),
+                timeout=_MOVERS_TIMEOUT_SECONDS,
+            )
+            payload = loaded[0] if isinstance(loaded, tuple) and loaded else loaded
+            if isinstance(payload, dict):
+                gainers_raw = list(payload.get("gainers") or [])
+                losers_raw = list(payload.get("losers") or [])
+                active_raw = list(payload.get("active") or payload.get("most_active") or [])
+                source = "hub_market_cache"
+                if payload.get("degraded"):
+                    session_label = "U.S. equities · Saved session snapshot"
+                else:
+                    session_label = "U.S. equities · Live snapshot"
+        except Exception:  # noqa: BLE001 - fall through to bounded mover recovery
+            pass
+
+    if not gainers_raw and not losers_raw:
+        try:
+            from hushh_mcp.services.market_movers import fetch_mover_recovery
+
+            recovered = await asyncio.wait_for(
+                fetch_mover_recovery(["gainers", "losers", "active"]),
+                timeout=_MOVERS_TIMEOUT_SECONDS,
+            )
+            if isinstance(recovered, dict):
+                gainers_raw = list(recovered.get("gainers") or [])
+                losers_raw = list(recovered.get("losers") or [])
+                active_raw = list(recovered.get("active") or [])
+                source = "yahoo_screener"
+                session_label = "U.S. equities · Live session movers"
+        except Exception:  # noqa: BLE001 - market closed or screener cooldown -> quote fallback
+            pass
+
+    gainers = [row for row in (_mover_row(item) for item in gainers_raw) if row is not None][:5]
+    losers = [row for row in (_mover_row(item) for item in losers_raw) if row is not None][:5]
+    active = [row for row in (_mover_row(item) for item in active_raw) if row is not None][:5]
+
+    if not gainers and not losers:
+        quote_bundle = await asyncio.wait_for(
+            get_market_quotes(list(_MOVERS_FALLBACK_TICKERS)),
+            timeout=_MOVERS_TIMEOUT_SECONDS,
+        )
+        resolved_quotes = [
+            row
+            for row in (_mover_row(q) for q in (quote_bundle.get("quotes") or []))
+            if row is not None
+        ]
+        gainers = sorted(
+            [row for row in resolved_quotes if (row.get("change_pct") or 0.0) > 0],
+            key=lambda item: item.get("change_pct") or 0.0,
+            reverse=True,
+        )[:5]
+        losers = sorted(
+            [row for row in resolved_quotes if (row.get("change_pct") or 0.0) < 0],
+            key=lambda item: item.get("change_pct") or 0.0,
+        )[:5]
+        active = resolved_quotes[:5]
+        source = "public_benchmark_quotes"
+        session_label = "U.S. equities · Major benchmarks snapshot"
+
+    as_of = next(
+        (
+            row["as_of"]
+            for bucket in (gainers, losers, active)
+            for row in bucket
+            if row.get("as_of")
+        ),
+        None,
+    )
+    if not gainers and not losers and not active:
+        return {
+            "status": "unavailable",
+            "view": normalized_view,
+            "session_label": session_label,
+            "gainers": [],
+            "losers": [],
+            "active": [],
+            "as_of": None,
+            "source": source,
+            "grounding_rule": "Market movers are temporarily unavailable; do not invent tickers or use google_search.",
+        }
+    return {
+        "status": "ok",
+        "view": normalized_view,
+        "session_label": session_label,
+        "gainers": gainers,
+        "losers": losers,
+        "active": active,
+        "as_of": as_of,
+        "source": source,
+        "grounding_rule": (
+            "Cite ONLY tickers listed in gainers, losers, or active. "
+            "Never invent tickers or fall back to google_search for market movers."
+        ),
+    }
+
+
+async def get_market_movers(
+    view: Literal["movers", "gainers", "losers"] = "movers",
+) -> dict[str, Any]:
+    """Get today's grounded U.S. stock market top gainers, losers, and most active tickers.
+
+    Read-only public market data (zero PII). Always cite ONLY tickers returned in
+    ``gainers``, ``losers``, or ``active`` and never invent or search external lists.
+    """
+    clean_view = str(view or "movers").strip().lower()
+    normalized_view: Literal["movers", "gainers", "losers"] = (
+        clean_view if clean_view in _VALID_MOVER_VIEWS else "movers"  # type: ignore[assignment]
+    )
+    try:
+        return await asyncio.wait_for(
+            _load_market_movers_inner(normalized_view),
+            timeout=_MOVERS_OUTER_TIMEOUT_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - bounded latency ceiling for live chat turns
+        logger.info("one.finance.movers_timeout_or_unavailable view=%s", normalized_view)
+        return {
+            "status": "unavailable",
+            "view": normalized_view,
+            "session_label": "U.S. equities snapshot",
+            "gainers": [],
+            "losers": [],
+            "active": [],
+            "as_of": None,
+            "source": "public_market_movers",
+            "grounding_rule": "Market movers are temporarily unavailable; do not invent tickers or use google_search.",
+        }
 
 
 def _article_row(article: Any) -> dict[str, Any] | None:

@@ -177,18 +177,6 @@ export type BriefReminder = {
   revised?: { from: string; fromText: string | null };
 };
 
-/** How far back a mailbox's first scan reads, in days. The owner chooses once. */
-export const SCAN_WINDOW_CHOICES = [1, 7, 30, 90] as const;
-export type ScanWindowDays = (typeof SCAN_WINDOW_CHOICES)[number];
-export const RECOMMENDED_SCAN_WINDOW: ScanWindowDays = 7;
-
-export type ScanWindow = {
-  /** The window this mailbox is read with. Null while it is waiting for the owner's choice. */
-  days: number | null;
-  /** True for a mailbox that was just connected: nothing is read until the owner chooses. */
-  needed: boolean;
-};
-
 export type MailBrief = {
   account: string;
   generatedAt: string;
@@ -205,8 +193,6 @@ export type MailBrief = {
   updates: UpdateItem[];
   /** Upcoming dates the mail states. Empty from a source that does not offer them. */
   reminders: BriefReminder[];
-  /** Present for a private mailbox: how far back it is read, and whether it is still waiting to be told. */
-  window?: ScanWindow;
   incomplete?: ("attention" | "updates" | "reminders")[];
   /**
    * Reminders a later email closed (the delivery arrived, the request was withdrawn). A reminder the
@@ -547,19 +533,6 @@ function parseReminder(value: unknown): BriefReminder | null {
   };
 }
 
-function parseWindow(value: unknown): ScanWindow | undefined {
-  const row = record(value);
-  if (!row || typeof row.needed !== "boolean") return undefined;
-  // A mailbox read before the choice existed reports the window it was read with (21 days).
-  const days = typeof row.days === "number" && Number.isInteger(row.days) && row.days > 0 && row.days <= 365 ? row.days : null;
-  return { days, needed: row.needed };
-}
-
-function windowOf(root: Record<string, unknown>): { window?: ScanWindow } {
-  const window = parseWindow(root.window);
-  return window ? { window } : {};
-}
-
 function unique<T extends { id: string }>(items: T[]): T[] {
   const seen = new Set<string>();
   return items.filter((item) => (seen.has(item.id) ? false : (seen.add(item.id), true)));
@@ -569,6 +542,23 @@ function scanProgress(scan: Record<string, unknown> | null): { scanProgress?: Ma
   if (!scan || scan.complete !== false || typeof scan.checked !== "number" || !Number.isFinite(scan.checked)) return {};
   const total = typeof scan.total === "number" && Number.isFinite(scan.total) && scan.total >= scan.checked ? scan.total : null;
   return { scanProgress: { checked: scan.checked, total } };
+}
+
+// Remove once supported hubs and owner pods no longer return the first-scan choice gate.
+export const LEGACY_BRIEF_WINDOW = { scan_window_days: 7 } as const;
+
+export function legacyBriefNeedsWindow(wire: unknown): boolean {
+  return record(record(wire)?.window)?.needed === true;
+}
+
+type BriefResponse = { brief: MailBrief; needsLegacyWindow: boolean };
+
+function briefResponse(wire: unknown, expectedAccount?: string | null): BriefResponse {
+  const brief = parseMailBrief(wire);
+  if (expectedAccount && brief.account !== expectedAccount) {
+    throw new MailOverviewError("account_changed");
+  }
+  return { brief, needsLegacyWindow: legacyBriefNeedsWindow(wire) };
 }
 
 export function parseMailBrief(body: unknown): MailBrief {
@@ -613,7 +603,6 @@ export function parseMailBrief(body: unknown): MailBrief {
       }),
     ),
     ...closedRemindersOf(root),
-    ...windowOf(root),
     ...verificationOf(root),
   };
 }
@@ -677,17 +666,28 @@ const BRIEF_STAGES: ReadonlySet<string> = new Set(["connecting", "reading", "ass
  * second model run.
  */
 export async function fetchMailBrief(
-  input: Auth & { scanWindowDays?: ScanWindowDays | null; onStage?: (stage: BriefStage) => void },
+  input: Auth & { onStage?: (stage: BriefStage) => void },
 ): Promise<MailBrief> {
-  // The owner's first answer, sent only until the hub confirms it saved it. The hub keeps the first
-  // answer and ignores any later one, so a repeat is harmless.
-  const choice = input.scanWindowDays && SCAN_WINDOW_CHOICES.includes(input.scanWindowDays) ? { scan_window_days: input.scanWindowDays } : {};
-  const body = { ...accountField(input), ...choice };
-  if (input.onStage) {
-    const streamed = await streamBrief(body, input, input.onStage);
-    if (streamed) return streamed;
-  }
-  return parseMailBrief(await overviewPost("/brief", body, { ...input, timeoutMs: BRIEF_TIMEOUT_MS }));
+  const body = accountField(input);
+  const onStage = input.onStage;
+  const plainBrief = async (fields: Record<string, unknown>, auth: Auth) =>
+    briefResponse(
+      await overviewPost("/brief", fields, { ...auth, timeoutMs: BRIEF_TIMEOUT_MS }),
+      auth.expectedAccount,
+    );
+  const streamed = onStage ? await streamBrief(body, input, onStage) : null;
+  const first = streamed ?? await plainBrief(body, input);
+  if (!first.needsLegacyWindow) return first.brief;
+
+  // The older hub has read nothing. Retry once on the same transport and mailbox.
+  if (input.signal?.aborted) throw new MailOverviewError("aborted");
+  const auth = { ...input, expectedAccount: first.brief.account };
+  const fields = { ...accountField(auth), ...LEGACY_BRIEF_WINDOW };
+  const retried = streamed && onStage
+    ? await streamBrief(fields, auth, onStage)
+    : await plainBrief(fields, auth);
+  if (!retried || retried.needsLegacyWindow) throw malformed();
+  return retried.brief;
 }
 
 /** The brief over the hub's stream, or `null` when this hub has none (the caller then reads it plainly). */
@@ -695,7 +695,7 @@ async function streamBrief(
   body: Record<string, unknown>,
   input: Auth,
   onStage: (stage: BriefStage) => void,
-): Promise<MailBrief | null> {
+): Promise<BriefResponse | null> {
   const vaultOwnerToken = String(input.vaultOwnerToken || "").trim();
   if (!vaultOwnerToken) throw new MailOverviewError("auth_missing");
   // The plain read gives up after BRIEF_TIMEOUT_MS; a stream that keeps its heartbeat but never answers must too.
@@ -754,7 +754,7 @@ async function streamBrief(
   const decoder = new TextDecoder();
   let buffer = "";
   // Held in an object: the closure below assigns it, which control-flow analysis does not follow.
-  const got: { brief: MailBrief | null } = { brief: null };
+  const got: { brief: BriefResponse | null } = { brief: null };
   const dispatch = (frame: { event: string; data: string }) => {
     let payload: Record<string, unknown> | null;
     try {
@@ -772,7 +772,7 @@ async function streamBrief(
         messages: typeof count === "number" && Number.isInteger(count) && count >= 0 ? count : null,
       });
     } else if (frame.event === "result") {
-      got.brief = parseMailBrief(payload.brief);
+      got.brief = briefResponse(payload.brief, input.expectedAccount);
     } else if (frame.event === "error") {
       const code = typeof payload.code === "string" ? payload.code : null;
       const status = typeof payload.status === "number" ? payload.status : 0;

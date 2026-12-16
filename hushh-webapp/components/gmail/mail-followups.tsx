@@ -1,13 +1,10 @@
 "use client";
 
-import { useState } from "react";
-
-import type { BriefStage, MailBrief, ScanWindowDays } from "@/lib/mail/mail-brief-client";
+import type { BriefStage, MailBrief } from "@/lib/mail/mail-brief-client";
 import { briefStageLine, mailBriefFailureCopy } from "@/lib/mail/mail-overview-copy";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import type { VerifiedAddressPeople } from "@/lib/profile/verified-address-people";
 import { AttentionCard, scanLine, type DraftRequest } from "./mail-brief";
-import { MailScanWindowChoice } from "./mail-scan-window";
 import type { WhyTarget } from "./mail-brief-why";
 import styles from "./mail-brief.module.css";
 
@@ -31,7 +28,6 @@ export function MailFollowups({
   onRetry,
   onReconnect,
   onUnlock,
-  scanWindow,
 }: {
   brief: BriefPart<MailBrief>;
   ownerInitial: string;
@@ -49,27 +45,10 @@ export function MailFollowups({
   onRetry: () => void;
   onReconnect: () => void;
   onUnlock: () => void;
-  /** Asked once per mailbox, here as on the Overview. */
-  scanWindow?: { onChoose: (days: ScanWindowDays) => void; updating: boolean };
 }) {
-  const [chosen, setChosen] = useState(false);
   const items = brief.data?.attention ?? [];
   const failure = brief.error ? mailBriefFailureCopy(brief.error, { kept: Boolean(brief.data) }) : null;
   const loading = brief.status === "loading" && !brief.data;
-  // Nothing is read until the owner says how far back to look, so "None waiting" would be untrue.
-  if (brief.data?.window?.needed && scanWindow) {
-    return (
-      <div className={styles.brief} data-testid="mail-followups">
-        <MailScanWindowChoice
-          busy={chosen && scanWindow.updating}
-          onChoose={(days) => {
-            setChosen(true);
-            scanWindow.onChoose(days);
-          }}
-        />
-      </div>
-    );
-  }
   return (
     <div className={styles.brief} data-testid="mail-followups">
       <section className={styles.section} aria-labelledby="followups-title">

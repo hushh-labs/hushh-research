@@ -476,9 +476,52 @@ async def meeting_library(
 ):
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        result = await _insights(payload.account_id).library(
-            user_id=firebase_uid, **payload.model_dump(exclude={"account_id"})
-        )
+        service = _insights(payload.account_id)
+        if payload.mode == "history":
+            from hushh_mcp.services.calendar_meeting_history import calendar_history
+
+            binding = await service.schedule._read_binding(firebase_uid)
+            reader = getattr(
+                getattr(service.calendar.connections, "owner", service.calendar.connections),
+                "read_calendar_grant_identity",
+                None,
+            )
+            grant = (
+                await reader(user_id=firebase_uid, account_id=payload.account_id)
+                if callable(reader)
+                else None
+            )
+            receipts_reader = getattr(service.calendar.proposals, "calendar_cancellations", None)
+            receipts = (
+                await receipts_reader(
+                    user_id=firebase_uid,
+                    account_id=payload.account_id,
+                    subject=grant.provider_subject,
+                )
+                if grant and grant.binding == binding and callable(receipts_reader)
+                else []
+            )
+            result = await calendar_history(
+                service.schedule,
+                owner=firebase_uid,
+                binding=binding,
+                day=payload.date,
+                zone=payload.time_zone,
+                query=payload.query,
+                offset=payload.history_offset,
+                receipts=receipts,
+                present=lambda event: {
+                    field: event.get(field)
+                    for field in ("id", "calendar_id", "title", "start", "end", "status")
+                },
+            )
+            await service.calendar._check_read_binding(firebase_uid, binding)
+            result["account_id"] = payload.account_id
+        else:
+            result = await service.library(
+                user_id=firebase_uid,
+                **payload.model_dump(exclude={"account_id", "mode", "history_offset"}),
+            )
         await admit_hub_content(firebase_uid, "one_calendar_meeting_library")
         return result
     except Exception as exc:
