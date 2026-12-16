@@ -677,6 +677,24 @@ async def test_dm_proposal_circle_fallback_requires_one_unique_exact_person(
 
 
 @pytest.mark.asyncio
+async def test_dm_proposal_does_not_guess_between_conversation_and_circle_matches(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def messages(_owner: str) -> dict[str, Any]:
+        return {"conversations": [{"peerDisplayName": "Alex Smith", "peerPersonRef": "alex-1"}]}
+
+    async def circles(_owner: str) -> dict[str, Any]:
+        return {"circles": [{"members": [{"displayName": "Alex Jones", "personRef": "alex-2"}]}]}
+
+    monkeypatch.setattr(messages_circle_tools, "_load_messages_state", messages)
+    monkeypatch.setattr(messages_circle_tools, "_load_circle_chat_state", circles)
+    ctx = _typed_ctx()
+    proposal = await messages_circle_tools.propose_send_message("Alex", "Hello", ctx)
+    assert proposal["code"] == "MESSAGE_RECIPIENT_AMBIGUOUS"
+    assert f"{STATE_PENDING_DIRECTIVE}:dm_send" not in ctx.state
+
+
+@pytest.mark.asyncio
 async def test_dm_proposal_does_not_guess_when_messages_are_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
