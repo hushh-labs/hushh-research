@@ -393,7 +393,7 @@ export function puppyConnectCommand(): string {
 
 /** Where Puppy One is installed from. Public, so it is linked, not described. */
 export const PUPPY_ONE_INSTALL_URL =
-  "https://github.com/hushh-labs/hussh-one-hermes";
+  "https://github.com/hushh-labs/hussh-one-hermes#hussh-one-fork";
 
 export type { PuppyHeartbeatScheduledJob, PuppyHeartbeatConversation, PuppyLinkHeartbeat, PuppyLinkDevice, PuppyLinkState, PuppyLink } from "./puppy-link-store";
 export { derivePuppyLink, fetchPuppyLink, getPuppyLinkSnapshot, refreshPuppyLink, subscribePuppyLink, resetPuppyLinkStoreForTests, PUPPY_LINK_POLL_MS } from "./puppy-link-store";
