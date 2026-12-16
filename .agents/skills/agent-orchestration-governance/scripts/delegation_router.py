@@ -426,14 +426,13 @@ def _workflow_allows_auto_spawn(workflow: dict[str, Any], workflow_id: str | Non
     return False, "no workflow policy"
 
 
-def route_delegation(
-    root: Path,
+def _missing_scope_response(
+    workflow: dict[str, Any],
+    workflow_id: str | None,
     prompt: str,
     paths: list[str],
-    workflow_id: str | None,
     phase: str,
-) -> OrderedDict[str, Any]:
-    workflow = _load_workflow(root, workflow_id)
+) -> OrderedDict[str, Any] | None:
     if phase in ("resume", "handoff", "waiting") and not (
         workflow or prompt.strip() or any(path.strip() for path in paths)
     ):
@@ -454,10 +453,15 @@ def route_delegation(
                 f"or delegate. Rerun --phase {phase} with a known --workflow, --prompt or --paths."
             ),
         )
-    agents = _load_agents(root)
-    text = prompt.lower()
-    parent_only_hits = sorted(term for term in PARENT_ONLY_TERMS if term in text)
-    auto_allowed, auto_source = _workflow_allows_auto_spawn(workflow, workflow_id)
+    return None
+
+
+def _select_lanes(
+    agents: dict[str, dict[str, Any]],
+    prompt: str,
+    paths: list[str],
+    workflow_id: str | None,
+) -> list[OrderedDict[str, Any]]:
     lanes: list[OrderedDict[str, Any]] = []
 
     for rule in LANE_RULES:
@@ -510,20 +514,31 @@ def route_delegation(
                 path_signals=[],
             ),
         )
+    return lanes
 
+
+def _delegation_authority(
+    workflow: dict[str, Any],
+    workflow_id: str | None,
+    prompt: str,
+    phase: str,
+    has_lanes: bool,
+) -> dict[str, Any]:
+    text = prompt.lower()
+    parent_only_hits = sorted(term for term in PARENT_ONLY_TERMS if term in text)
+    auto_allowed, auto_source = _workflow_allows_auto_spawn(workflow, workflow_id)
     user_delegation_intent = (
         "subagent" in text
         or "delegate" in text
         or "parallel" in text
         or "agent" in text
     )
-    intent_lane_match = bool(lanes)
-    effective_auto_allowed = auto_allowed or intent_lane_match
-    should_delegate = bool(lanes) and (
+    effective_auto_allowed = auto_allowed or has_lanes
+    should_delegate = has_lanes and (
         effective_auto_allowed
         or user_delegation_intent
     )
-    if not auto_allowed and intent_lane_match and not user_delegation_intent:
+    if not auto_allowed and has_lanes and not user_delegation_intent:
         auto_source = REPO_INTENT_LANE_MATCH_MARKER
 
     reasons: list[str] = []
@@ -531,22 +546,41 @@ def route_delegation(
         reasons.append(f"{auto_source} or user intent allows read-only evidence lanes")
         if phase == "mid":
             reasons.append("mid-execution checkpoint found a specialist evidence lane")
-    elif lanes:
+    elif has_lanes:
         reasons.append("specialist lane detected, but workflow/user authorization is not present or parent-only action dominates")
     else:
         reasons.append("no specialist evidence lane detected")
     if parent_only_hits:
         reasons.append(f"parent-only action terms present: {', '.join(parent_only_hits)}")
 
+    return {
+        "auto_spawn_authorized": effective_auto_allowed,
+        "auto_spawn_source": auto_source,
+        "should_delegate": should_delegate,
+        "parent_authority": PARENT_AUTHORITY,
+        "reasons": reasons,
+    }
+
+
+def route_delegation(
+    root: Path,
+    prompt: str,
+    paths: list[str],
+    workflow_id: str | None,
+    phase: str,
+) -> OrderedDict[str, Any]:
+    workflow = _load_workflow(root, workflow_id)
+    blocked = _missing_scope_response(workflow, workflow_id, prompt, paths, phase)
+    if blocked is not None:
+        return blocked
+
+    lanes = _select_lanes(_load_agents(root), prompt, paths, workflow_id)
+    authority = _delegation_authority(workflow, workflow_id, prompt, phase, bool(lanes))
     return OrderedDict(
         schema_version="agent-delegation-router.v1",
         phase=phase,
         workflow=workflow_id or "",
-        auto_spawn_authorized=effective_auto_allowed,
-        auto_spawn_source=auto_source,
-        should_delegate=should_delegate,
-        parent_authority=PARENT_AUTHORITY,
-        reasons=reasons,
+        **authority,
         lanes=lanes,
         checkpoint=PHASE_CHECKPOINTS[phase],
     )
