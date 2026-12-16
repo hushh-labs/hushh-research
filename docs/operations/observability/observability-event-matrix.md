@@ -88,6 +88,12 @@ Every emitted observability event carries centrally added shared params:
 | `gmail_sync_result` | Gmail sync queue, terminal run, or poll result | `action`, `result` | `hushh-webapp/lib/services/gmail-receipts-service.ts`, `hushh-webapp/lib/profile/gmail-connector-store.ts` | Distinguishes a requested/accepted job from a completed, canceled, failed, or unobservable run | schema/service tests, GA DebugView |
 | `gmail_receipts_loaded` | Receipt list load result | `result` | `hushh-webapp/lib/services/gmail-receipts-service.ts` | receipts UX quality | GA DebugView |
 
+## Puppy Setup
+
+| Event | Business purpose | Required params | Primary emitter | Destination use | Proof path |
+| --- | --- | --- | --- | --- | --- |
+| `puppy_setup_completed` | Time from the pairing card first showing to the first local reply | `result`, `duration_bucket` | `hushh-webapp/lib/agent/puppy-setup-timing.ts` | setup completion and time to first local answer, in minute buckets only | `npm run verify:analytics`, GA DebugView |
+
 ## One feature-action observability (rollout contract)
 
 These are deliberate *feature* actions, not proof that a specialist AI agent was invoked. Each event carries only a fixed `route_id`, runtime-validated bounded `action`, and `result`. The common adapter adds environment and platform. `success`, `expected_error`, and `error` are recorded on completed, canceled/no-op, and failed paths respectively. No memory text/domain, card information or reveal, calendar contents, KYC scopes, counterparty, workflow ID, email, or error message may be sent. Count distinct account IDs only when GA4 actually receives a stable User-ID; device/browser counts remain a separate diagnostic.
