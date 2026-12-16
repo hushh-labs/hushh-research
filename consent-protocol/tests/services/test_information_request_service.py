@@ -502,6 +502,8 @@ async def test_cancel_writes_cancelled_and_requester_reads_cancelled() -> None:
     assert cancelled["items"][0]["status"] == "cancelled"
     refreshed = await service.get(requester_user_id="viewer", bundle_id=created["bundleId"])
     assert refreshed["items"][0]["status"] == "cancelled"
+    assert refreshed["progress"]["cancelled_at"] is not None
+    assert refreshed["progress"]["decided_at"] is None
 
 
 @pytest.mark.asyncio
@@ -815,6 +817,44 @@ def test_bundle_outcome_names_partial_answers() -> None:
     assert outcome(["cancelled", "granted"]) == "partially_granted"
     assert outcome(["cancelled", "denied"]) == "denied"
     assert outcome(["cancelled", "expired"]) == "expired"
+
+
+@pytest.mark.parametrize("source", ["bundle", "ledger", "missing"])
+def test_progress_cancellation_time_uses_only_the_actual_cancellation(source: str) -> None:
+    build = information_request_module.build_request_progress
+    progress = build(
+        bundle={"created_at": 1_000, "cancelled_at": 8_000 if source == "bundle" else None},
+        items=[{"request_id": "r1", "scope": "attr.identity.legal_name", "label": "Legal name"}],
+        ledger_rows=(
+            [
+                {"request_id": "r1", "action": "REQUESTED", "issued_at": 1_000},
+                {
+                    "request_id": "r1",
+                    "action": "CONSENT_GRANTED",
+                    "issued_at": 2_000,
+                    "expires_at": 90_000,
+                },
+            ]
+            if source != "missing"
+            else []
+        )
+        + [
+            {
+                "request_id": "r1",
+                "action": "CANCELLED",
+                **({"issued_at": 8_000} if source != "missing" else {}),
+            },
+            {"request_id": "unrelated", "action": "CANCELLED", "issued_at": 9_000},
+        ],
+        notification_rows=[],
+        now_ms=10_000,
+    )
+    assert progress["outcome"] == "cancelled"
+    assert progress["cancelled_at"] == (
+        "1970-01-01T00:00:08+00:00" if source != "missing" else None
+    )
+    if source != "missing":
+        assert progress["cancelled_at"] != progress["decided_at"]
 
 
 @pytest.mark.asyncio
