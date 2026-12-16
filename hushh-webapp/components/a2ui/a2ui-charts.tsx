@@ -42,6 +42,34 @@ function formatCompactChartNumber(value: number, unit?: string): string {
   return `${formatted} ${unit}`;
 }
 
+export function formatCompactAxisNumber(value: number, unit?: string): string {
+  if (!Number.isFinite(value)) return "";
+  const abs = Math.abs(value);
+  const sign = value < 0 ? "-" : "";
+  const prefix = unit === "$" || unit === "USD" ? "$" : "";
+  const suffix = unit === "%" ? "%" : unit && !prefix ? ` ${unit}` : "";
+  if (abs >= 1_000_000_000) {
+    const scaled = (abs / 1_000_000_000).toFixed(abs >= 10_000_000_000 ? 0 : 1).replace(/\.0$/, "");
+    return `${sign}${prefix}${scaled}B${suffix}`;
+  }
+  if (abs >= 1_000_000) {
+    const scaled = (abs / 1_000_000).toFixed(abs >= 10_000_000 ? 1 : 2).replace(/\.?0+$/, "");
+    return `${sign}${prefix}${scaled}M${suffix}`;
+  }
+  if (abs >= 10_000) {
+    const scaled = (abs / 1_000).toFixed(abs >= 100_000 ? 0 : 1).replace(/\.0$/, "");
+    return `${sign}${prefix}${scaled}k${suffix}`;
+  }
+  if (abs >= 1_000) {
+    const scaled = (abs / 1_000).toFixed(1).replace(/\.0$/, "");
+    return `${sign}${prefix}${scaled}k${suffix}`;
+  }
+  const formatted = Number.isInteger(abs)
+    ? abs.toLocaleString()
+    : abs.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  return `${sign}${prefix}${formatted}${suffix}`;
+}
+
 export function A2uiTimeSeriesChart({
   label,
   unit,
@@ -109,9 +137,10 @@ export function A2uiTimeSeriesChart({
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={52}
+            width={64}
+            tickCount={4}
             domain={["dataMin", "dataMax"]}
-            tickFormatter={(v) => formatCompactChartNumber(Number(v), unit)}
+            tickFormatter={(v) => formatCompactAxisNumber(Number(v), unit)}
             tick={{ fontSize: 11, style: { fontVariantNumeric: "tabular-nums" } }}
           />
           <ChartTooltip
@@ -181,8 +210,9 @@ export function A2uiBarChart({
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={52}
-            tickFormatter={(v) => formatCompactChartNumber(Number(v), unit)}
+            width={64}
+            tickCount={4}
+            tickFormatter={(v) => formatCompactAxisNumber(Number(v), unit)}
             tick={{ fontSize: 11, style: { fontVariantNumeric: "tabular-nums" } }}
           />
           <ChartTooltip

@@ -48,9 +48,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Literal, Optional
+from urllib.parse import quote, unquote
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
@@ -1223,6 +1225,41 @@ def _normalize_fee_structure(
     return default[:limit]
 
 
+_SAFE_ADVISOR_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_SAFE_ADVISOR_PROFILE_URL_RE = re.compile(
+    r"^/(?:marketplace(?:/ria\?riaId=[A-Za-z0-9_.%:-]{1,128})?|people/[A-Za-z0-9_.%:-]{1,128})$"
+)
+
+
+def _safe_advisor_identifier(raw: Any) -> str | None:
+    text = str(raw or "").strip()
+    if not text or text in {".", ".."} or not _SAFE_ADVISOR_ID_RE.fullmatch(text):
+        return None
+    return text
+
+
+def _safe_advisor_profile_url(
+    raw_url: Any, *, ria_profile_id: str | None, person_ref: str | None
+) -> str:
+    candidate = str(raw_url or "").strip()
+    if candidate and _SAFE_ADVISOR_PROFILE_URL_RE.fullmatch(candidate):
+        if candidate == "/marketplace":
+            return candidate
+        if candidate.startswith("/marketplace/ria?riaId="):
+            decoded = unquote(candidate[len("/marketplace/ria?riaId=") :])
+            if _safe_advisor_identifier(decoded) is not None:
+                return candidate
+        elif candidate.startswith("/people/"):
+            decoded = unquote(candidate[len("/people/") :])
+            if _safe_advisor_identifier(decoded) is not None:
+                return candidate
+    if ria_profile_id:
+        return f"/marketplace/ria?riaId={quote(ria_profile_id, safe='')}"
+    if person_ref:
+        return f"/people/{quote(person_ref, safe='')}"
+    return "/marketplace"
+
+
 def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
     """Fail-closed allowlist projection for verified financial advisors (RIAs) and review requests.
 
@@ -1246,17 +1283,28 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
     for adv in raw_advisors[:50]:
         if not isinstance(adv, dict):
             raise ValueError("advisor entry invalid")
+        safe_person_ref = _safe_advisor_identifier(
+            _bounded_str(adv.get("personRef"), limit=64, field="advisor.personRef")
+        )
+        safe_ria_profile_id = _safe_advisor_identifier(
+            _bounded_str(
+                adv.get("riaProfileId") or adv.get("ria_profile_id"),
+                limit=64,
+                field="advisor.riaProfileId",
+            )
+        )
+        raw_profile_url = _bounded_str(adv.get("profileUrl"), limit=256, field="advisor.profileUrl")
         advisors.append(
             {
-                "personRef": _bounded_str(
-                    adv.get("personRef"), limit=64, field="advisor.personRef"
-                ),
+                "personRef": safe_person_ref,
+                "riaProfileId": safe_ria_profile_id,
                 "name": _safe_display_label(adv.get("name"), fallback="Verified advisor"),
                 "firm": _bounded_str(adv.get("firm"), limit=160, field="advisor.firm"),
                 "crd": _bounded_str(adv.get("crd"), limit=32, field="advisor.crd"),
                 "secNumber": _bounded_str(
                     adv.get("secNumber"), limit=32, field="advisor.secNumber"
                 ),
+                "locality": _bounded_str(adv.get("locality"), limit=120, field="advisor.locality"),
                 "verified": _bounded_bool(
                     adv.get("verified"), field="advisor.verified", default=True
                 ),
@@ -1277,8 +1325,10 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
                     field="advisor.commissionDisclosure",
                 ),
                 "bio": _bounded_str(adv.get("bio"), limit=300, field="advisor.bio"),
-                "profileUrl": _bounded_str(
-                    adv.get("profileUrl"), limit=256, field="advisor.profileUrl"
+                "profileUrl": _safe_advisor_profile_url(
+                    raw_profile_url,
+                    ria_profile_id=safe_ria_profile_id,
+                    person_ref=safe_person_ref,
                 ),
                 "ready": _bounded_bool(adv.get("ready"), field="advisor.ready", default=True),
                 "connected": _bounded_bool(
@@ -2057,24 +2107,29 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
             for item in source_items:
                 if not isinstance(item, dict):
                     continue
-                person_ref = str(item.get("personRef") or "").strip() or None
+                person_ref = _safe_advisor_identifier(item.get("personRef"))
+                ria_profile_id = _safe_advisor_identifier(
+                    item.get("riaProfileId") or item.get("ria_profile_id")
+                )
                 crd = str(item.get("crd") or "").strip() or None
                 dedupe_key = (crd or person_ref or str(item.get("name") or "")).lower()
                 if not dedupe_key or dedupe_key in seen_keys:
                     continue
                 seen_keys.add(dedupe_key)
-                profile_url = (
-                    f"/one/finance/advisors/{crd}"
-                    if crd
-                    else (f"/one/connect/person/{person_ref}" if person_ref else None)
+                profile_url = _safe_advisor_profile_url(
+                    None,
+                    ria_profile_id=ria_profile_id,
+                    person_ref=person_ref,
                 )
                 advisors.append(
                     {
                         "personRef": person_ref,
+                        "riaProfileId": ria_profile_id,
                         "name": str(item.get("name") or "Verified advisor"),
                         "firm": item.get("firmName") or item.get("firm") or None,
                         "crd": crd,
                         "secNumber": item.get("secNumber") or None,
+                        "locality": str(item.get("locality") or "").strip()[:120] or None,
                         "verified": bool(item.get("verified", True)),
                         "specialties": list(item.get("servicesOffered") or []),
                         "feeStructure": _normalize_fee_structure(
