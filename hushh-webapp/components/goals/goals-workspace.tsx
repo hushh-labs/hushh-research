@@ -51,7 +51,7 @@ function GoalsShell({ title = "Goals", actions, dataState, children, frame }: {
   children: React.ReactNode;
 }) {
   return (
-    <AppPageShell ref={frame} width="reading" fitContent nativeTest={{
+    <AppPageShell ref={frame} width="reading" fitContent data-one-type-scale="16-14-12" nativeTest={{
       routeId: ROUTES.ONE_GOALS, marker: "native-route-one-goals", authState: "authenticated", dataState,
     }}>
       <AppPageHeaderRegion>
@@ -518,7 +518,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
       dataState={loadError ? "unavailable-valid" : !workspace ? "loading" : goals.length ? "loaded" : "empty-valid"}
       actions={!draft && !selectedId ? (
         <>
-          <Link href={tasksHref} className="inline-flex min-h-11 items-center px-3 text-sm font-medium text-primary hover:underline">Tasks</Link>
+          <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center px-3 text-one-action font-medium text-primary hover:underline">Tasks</Link>
           <Button disabled={!workspace || loadError} onClick={() => openEditor(null)}>{newLabel}</Button>
         </>
       ) : null}>
@@ -540,9 +540,8 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
         <SurfaceCard>
           <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
             <div className="grid gap-3">
-              {selected.outcome !== selected.title ? <p className="whitespace-pre-wrap break-words leading-relaxed">{selected.outcome}</p> : null}
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
-
+              {selected.outcome !== selected.title ? <p data-one-type-role="body" className="whitespace-pre-wrap break-words leading-relaxed">{selected.outcome}</p> : null}
+              <div data-one-type-role="caption" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-one-caption text-muted-foreground">
                 {selected.category ? <span className="min-w-0 break-words">{selected.category}</span> : null}
                 {selected.targetDate ? <time className="whitespace-nowrap" dateTime={selected.targetDate}>{targetDateLabel(selected.targetDate)}</time> : null}
               </div>
@@ -551,7 +550,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
               onToggle={task => changeStep(task)} onRename={(task, title) => changeStep(task, title)}
               onAdd={title => saveSteps(selected, selected.taskIds, [title])}
               onRemoveUnavailable={id => saveSteps(selected, selected.taskIds.filter(value => value !== id))} />
-            <Link href={tasksHref} className="inline-flex min-h-11 items-center text-sm font-medium text-primary hover:underline">Open Tasks</Link>
+            <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center text-one-action font-medium text-primary hover:underline">Open Tasks</Link>
             <GoalScheduledRuns {...goalRuns} />
             {error && !readbackPending ? <HelperText as="p" role="alert">{error}</HelperText> : null}
             <div className="grid gap-2 border-t border-border pt-4">
@@ -577,12 +576,12 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
           {(["active", "completed", "archived"] as const).map(status => {
             const matches = goals.filter(goal => goal.status === status && goal.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
             return matches.length ? <section key={status} aria-label={STATUS_LABEL[status]} className="space-y-2">
-              <h2 className="text-sm font-medium text-muted-foreground">{STATUS_LABEL[status]}</h2>
+              <h2 data-one-type-role="label" className="text-one-label font-medium text-muted-foreground">{STATUS_LABEL[status]}</h2>
               <ul className="space-y-2">{matches.map(goal => <li key={goal.id}>
                 <button type="button" onClick={() => selectGoal(goal)} className="w-full rounded-xl text-left outline-offset-2 focus-visible:outline-2">
                   <SurfaceCard className="space-y-1 p-4">
-                    <span className="block break-words font-medium">{goal.title}</span>
-                    {goal.targetDate ? <time className="block text-sm text-muted-foreground" dateTime={goal.targetDate}>{targetDateLabel(goal.targetDate)}</time> : null}
+                    <span data-one-type-role="label" className="block break-words font-medium">{goal.title}</span>
+                    {goal.targetDate ? <time data-one-type-role="caption" className="block text-one-caption text-muted-foreground" dateTime={goal.targetDate}>{targetDateLabel(goal.targetDate)}</time> : null}
                     <HelperText>{goalProgress(goal, tasksById)}</HelperText>
                   </SurfaceCard>
                 </button>
@@ -593,7 +592,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
         </div>
       ) : workspace && !loadError ? (
         <SurfaceCard className="space-y-1 p-4 sm:p-5">
-          <h2 className="font-medium">No goals yet</h2>
+          <h2 data-one-type-role="heading" className="font-medium">No goals yet</h2>
           <HelperText>Create a goal, then add its steps.</HelperText>
         </SurfaceCard>
       ) : null}

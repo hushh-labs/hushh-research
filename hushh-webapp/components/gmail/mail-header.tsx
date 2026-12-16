@@ -113,6 +113,7 @@ function MailboxControls({
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent
+        data-one-type-scale="16-14-12"
         align="end"
         sideOffset={10}
         collisionPadding={16}

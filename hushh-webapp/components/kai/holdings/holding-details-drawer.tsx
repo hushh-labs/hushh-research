@@ -131,7 +131,7 @@ export function HoldingDetailsDrawer({
 
   return (
     <Drawer open={open} onOpenChange={onOpenChange}>
-      <DrawerContent className={cn(financeStyles.detail, financeStyles.holdingSheet, "border-border/70 bg-background")}>
+      <DrawerContent data-one-type-scale="16-14-12" className={cn(financeStyles.detail, financeStyles.holdingSheet, "border-border/70 bg-background")}>
         <div className="min-h-0 overflow-y-auto overscroll-contain">
           <DrawerHeader className="flex-row items-center gap-3 px-5 pb-2 text-left">
             {holding ? <SymbolAvatar symbol={holding.symbol} name={holding.name} isCash={holding.isCash} size="lg" /> : null}

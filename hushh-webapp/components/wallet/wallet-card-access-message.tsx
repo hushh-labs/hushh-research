@@ -105,21 +105,21 @@ export function WalletCardAccessMessage({ grantId, senderIsViewer = false, compa
   return <div data-messages-wallet className="space-y-2 print:hidden">
     {!compact ? <p className="text-sm leading-[21px] font-medium">{senderIsViewer ? "You shared a card." : "A card was shared with you."}</p> : null}
     {!hideTrigger && !senderIsViewer && !nativeViewerUnavailable ? <Button variant="secondary" size="compact" className={compact ? "w-full" : presentationStyles.quietAction} onClick={() => { setFailed(false); setOpen(true); }}>View card</Button> : null}
-    {!hideTrigger && !senderIsViewer && nativeViewerUnavailable ? <p className="text-[13px] leading-[18px]">{compact ? "Open this card in your browser to view its details." : "Open Messages in your browser to view this card."}</p> : null}
+    {!hideTrigger && !senderIsViewer && nativeViewerUnavailable ? <p className="text-one-caption">{compact ? "Open this card in your browser to view its details." : "Open Messages in your browser to view this card."}</p> : null}
     <SettingsDetailPanel open={open} onOpenChange={value => { if (!value) close(); }} title="Shared card" mobilePresentation="sheet" surfaceClassName={`${profileStyles.walletContent} ${presentationStyles.walletPortal} ${presentationStyles.walletDialog} messages-wallet-access-panel print:hidden`} desktopMaxWidth="820px" contentClassName="!bg-[color:var(--app-glass-surface)] backdrop-blur-[var(--blur-standard)] [&_[data-slot=dialog-header]]:text-center [&_[data-slot=dialog-header]>div]:justify-center [&_[data-slot=dialog-header]>div>div]:text-center" bodyClassName="text-center">
       <SettingsPresentationProvider density="compact" separatorInset>
-        <div className="select-none" onCopy={event => event.preventDefault()} onCut={event => event.preventDefault()} onDragStart={event => event.preventDefault()} onContextMenu={event => event.preventDefault()}>
-          {failed ? <p role="alert" className="text-[13px] leading-[18px] text-destructive">Card unavailable. Close and try again.</p> : !view ? <p role="status">Checking access…</p> : null}
-          {view?.data.status === "verification_required" ? <div className="space-y-3"><p className="text-[13px] leading-[18px]">Verify your identity to view this card.</p><Button disabled={busy} onClick={() => void verify()}>{busy ? "Verifying…" : "Verify identity"}</Button></div> : null}
+        <div data-one-type-scale="16-14-12" className="select-none" onCopy={event => event.preventDefault()} onCut={event => event.preventDefault()} onDragStart={event => event.preventDefault()} onContextMenu={event => event.preventDefault()}>
+          {failed ? <p role="alert" className="text-one-caption text-destructive">Card unavailable. Close and try again.</p> : !view ? <p role="status">Checking access…</p> : null}
+          {view?.data.status === "verification_required" ? <div className="space-y-3"><p className="text-one-action">Verify your identity to view this card.</p><Button disabled={busy} onClick={() => void verify()}>{busy ? "Verifying…" : "Verify identity"}</Button></div> : null}
           {view?.data.status === "expired" || view?.data.status === "revoked" ? <p role="status">This access has ended.</p> : null}
           {view?.data.status === "unavailable" ? <p role="status">This card is currently unavailable.</p> : null}
           {profile ? <PublicWalletCardView embedded visualCard card={profile} /> : null}
           {card ? <>
-            <p className="text-[13px] leading-[18px]">{view?.data.senderName} shared this card. {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")} remaining.</p>
+            <p className="text-one-caption">{view?.data.senderName} shared this card. {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")} remaining.</p>
             <div className="mx-auto mt-4 w-full max-w-md">
               <WalletAccessCardDetails grantId={grantId} data={view!.data} />
             </div>
-            <p className="mt-3 text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">For you only. Do not copy or share. This card closes when you leave this window. Browsers cannot block screenshots or photos.</p>
+            <p className="mt-3 text-one-caption text-[color:var(--app-secondary-label)]">For you only. Do not copy or share. This card closes when you leave this window. Browsers cannot block screenshots or photos.</p>
           </> : null}
         </div>
       </SettingsPresentationProvider>

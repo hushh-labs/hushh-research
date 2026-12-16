@@ -236,6 +236,7 @@ export function ExternalAiArchiveImportSection({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2
           id="archive-import-heading"
+          data-one-type-role="heading"
           className="text-sm font-semibold text-foreground"
         >
           Full export archive (.zip or .json)
@@ -290,6 +291,7 @@ export function ExternalAiArchiveImportSection({
           type="button"
           variant="plain"
           size="sm"
+          data-one-type-role="action"
           className="border border-border/60 bg-background px-3.5"
           disabled={phase === "importing_archive" || phase === "checking_browser"}
           onClick={() => fileInputRef.current?.click()}
@@ -303,6 +305,7 @@ export function ExternalAiArchiveImportSection({
           type="button"
           variant="link"
           size="sm"
+          data-one-type-role="action"
           disabled={phase === "importing_archive" || phase === "checking_browser"}
           onClick={() => {
             void handleStartGuidedExport();

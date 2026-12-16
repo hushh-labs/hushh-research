@@ -119,7 +119,7 @@ function RecommendationBadge({ recommendation, confidence }: { recommendation: s
 
   return (
     <div className="flex items-center justify-between">
-      <Badge variant="outline" className={cn("px-3 py-1 text-[13px] font-semibold tracking-normal", colors[variant])}>
+      <Badge variant="outline" className={cn("px-3 py-1 text-one-action font-semibold tracking-normal", colors[variant])}>
         {recommendation}
       </Badge>
       {confidence !== undefined && confidence !== null && !Number.isNaN(confidence) && (
@@ -155,12 +155,12 @@ function MetricsGrid({ metrics, title }: { metrics: Record<string, any>; title: 
 
   return (
     <div className="space-y-1.5">
-      <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">{title}</p>
+      <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">{title}</p>
       <div className="grid grid-cols-2 gap-1.5">
         {entries.map(([key, value]) => (
           <div key={key} className="flex justify-between items-center py-1 px-2 rounded-md bg-muted/20">
-            <span className="text-[10px] text-muted-foreground truncate mr-2">{formatLabel(key)}</span>
-            <span className="text-[10px] font-medium whitespace-nowrap">{formatValue(value)}</span>
+            <span className="text-one-caption text-muted-foreground truncate mr-2">{formatLabel(key)}</span>
+            <span className="text-one-action font-medium whitespace-nowrap">{formatValue(value)}</span>
           </div>
         ))}
       </div>
@@ -176,7 +176,7 @@ function SentimentGauge({ score }: { score: number }) {
   return (
     <div className="space-y-1.5">
       <div className="flex justify-between items-center">
-        <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">Sentiment Score</p>
+        <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">Sentiment Score</p>
         <span className={cn("text-sm font-bold", color)}>{label}</span>
       </div>
       <div className="relative h-2 bg-muted/30 rounded-full overflow-hidden">
@@ -190,7 +190,7 @@ function SentimentGauge({ score }: { score: number }) {
           style={{ transform: `translateX(calc(${normalized}% - 5px))` }}
         />
       </div>
-      <div className="flex justify-between text-[10px] text-muted-foreground">
+      <div className="flex justify-between text-one-caption text-muted-foreground">
         <span>Bearish</span>
         <span>Neutral</span>
         <span>Bullish</span>
@@ -204,10 +204,10 @@ function CatalystChips({ catalysts }: { catalysts: string[] }) {
   if (valid.length === 0) return null;
   return (
     <div className="space-y-1.5">
-      <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">Key Catalysts</p>
+      <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">Key Catalysts</p>
       <div className="flex flex-wrap gap-1.5">
         {valid.slice(0, 6).map((c, i) => (
-          <Badge key={i} variant="outline" className="text-[10px] bg-primary/5 border-primary/20">
+          <Badge key={i} variant="outline" className="text-one-caption bg-primary/5 border-primary/20">
             <Icon icon={Zap} size={10} className="mr-1" />
             {c.length > 40 ? c.slice(0, 40) + "..." : c}
           </Badge>
@@ -227,18 +227,18 @@ function BullBearCase({ bullCase, bearCase }: { bullCase?: string; bearCase?: st
         <div className="p-2 rounded-lg bg-emerald-500/5 border border-emerald-500/20">
           <div className="flex items-center gap-1.5 mb-0.5">
             <Icon icon={TrendingUp} size={12} className="text-emerald-500" />
-            <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">Bull Case</span>
+            <span className="text-one-action font-semibold text-emerald-600 dark:text-emerald-400">Bull Case</span>
           </div>
-          <p className="text-[10px] text-muted-foreground leading-relaxed">{bullCase}</p>
+          <p className="text-one-caption text-muted-foreground leading-relaxed">{bullCase}</p>
         </div>
       )}
       {hasBear && (
         <div className="p-2 rounded-lg bg-red-500/5 border border-red-500/20">
           <div className="flex items-center gap-1.5 mb-0.5">
             <Icon icon={TrendingDown} size={12} className="text-red-500" />
-            <span className="text-[10px] font-semibold text-red-600 dark:text-red-400">Bear Case</span>
+            <span className="text-one-action font-semibold text-red-600 dark:text-red-400">Bear Case</span>
           </div>
-          <p className="text-[10px] text-muted-foreground leading-relaxed">{bearCase}</p>
+          <p className="text-one-caption text-muted-foreground leading-relaxed">{bearCase}</p>
         </div>
       )}
     </div>
@@ -253,14 +253,14 @@ function PriceTargets({ targets }: { targets: Record<string, any> }) {
 
   return (
     <div className="space-y-1.5">
-      <p className="flex items-center gap-1.5 text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">
+      <p className="flex items-center gap-1.5 text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">
         <Icon icon={Target} size="xs" />
         Price Targets
       </p>
       <div className="grid grid-cols-3 gap-1.5">
         {entries.map(([key, value]) => (
           <div key={key} className="text-center p-1.5 rounded-md bg-muted/20">
-            <p className="text-[10px] text-muted-foreground capitalize">{key.replace(/_/g, " ")}</p>
+            <p className="text-one-caption text-muted-foreground capitalize">{key.replace(/_/g, " ")}</p>
             <p className="text-xs font-bold">${typeof value === "number" ? value.toFixed(2) : value}</p>
           </div>
         ))}
@@ -280,7 +280,7 @@ function SourcesList({ sources }: { sources: string[] }) {
     <div className="space-y-1.5">
       <button
         onClick={() => setExpanded(!expanded)}
-        className="flex items-center gap-1.5 text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground transition-colors hover:text-foreground"
+        className="flex items-center gap-1.5 text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground transition-colors hover:text-foreground"
       >
         <Icon icon={ExternalLink} size={12} />
         Sources ({valid.length})
@@ -297,7 +297,7 @@ function SourcesList({ sources }: { sources: string[] }) {
                 href={url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-[10px] text-primary/80 hover:text-primary truncate pl-2 border-l-2 border-primary/20 flex items-center gap-1 transition-colors"
+                className="text-one-caption text-primary/80 hover:text-primary truncate pl-2 border-l-2 border-primary/20 flex items-center gap-1 transition-colors"
               >
                 <Icon icon={Link2} size={10} className="shrink-0" />
                 <span className="truncate">{text || url}</span>
@@ -305,7 +305,7 @@ function SourcesList({ sources }: { sources: string[] }) {
             );
           }
           return (
-            <p key={i} className="text-[10px] text-muted-foreground truncate pl-2 border-l-2 border-primary/20">
+            <p key={i} className="text-one-caption text-muted-foreground truncate pl-2 border-l-2 border-primary/20">
               {text}
             </p>
           );
@@ -426,9 +426,9 @@ export function StreamingProgressView({
             <div className="p-2 rounded-lg bg-accent-surface border border-accent-border">
               <div className="flex items-center gap-1.5 mb-0.5">
                 <Icon icon={Shield} size={12} className="text-accent-strong" />
-                <span className="text-[10px] font-semibold text-accent-strong">Business Moat</span>
+                <span className="text-one-action font-semibold text-accent-strong">Business Moat</span>
               </div>
-              <p className="text-[10px] text-muted-foreground leading-relaxed">{businessMoat}</p>
+              <p className="text-one-caption text-muted-foreground leading-relaxed">{businessMoat}</p>
             </div>
           )}
 
@@ -436,14 +436,14 @@ export function StreamingProgressView({
             <div className="grid grid-cols-2 gap-1.5">
               {isNonEmptyString(financialResilience) && (
                 <div className="p-1.5 rounded-md bg-muted/20">
-                  <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">Financial Resilience</p>
-                  <p className="text-[10px] font-medium mt-0.5">{financialResilience}</p>
+                  <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">Financial Resilience</p>
+                  <p className="text-one-action font-medium mt-0.5">{financialResilience}</p>
                 </div>
               )}
               {isNonEmptyString(growthEfficiency) && (
                 <div className="p-1.5 rounded-md bg-muted/20">
-                  <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">Growth Efficiency</p>
-                  <p className="text-[10px] font-medium mt-0.5">{growthEfficiency}</p>
+                  <p className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">Growth Efficiency</p>
+                  <p className="text-one-action font-medium mt-0.5">{growthEfficiency}</p>
                 </div>
               )}
             </div>
@@ -469,9 +469,9 @@ export function StreamingProgressView({
         <div className="p-2.5 bg-red-500/10 border border-red-500/20 rounded-lg">
           <div className="flex items-center gap-2 mb-0.5">
             <Icon icon={AlertTriangle} size={12} className="text-red-500" />
-            <span className="text-[10px] font-semibold text-red-500">Error Details</span>
+            <span className="text-one-action font-semibold text-red-500">Error Details</span>
           </div>
-          <p className="text-[10px] text-red-500/80">{errorMessage}</p>
+          <p className="text-one-caption text-red-500/80">{errorMessage}</p>
         </div>
       )}
     </div>

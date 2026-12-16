@@ -41,7 +41,7 @@ export function DirectMessageInboxRow({ label, active, disabled, onOpen, onDelet
         </button>
       </DropdownMenuTrigger>
     </div>
-    <DropdownMenuContent align="end" data-messages-type-scale>
+    <DropdownMenuContent align="end" data-one-type-scale="16-14-12" data-messages-type-scale>
       <DropdownMenuItem variant="destructive" disabled={disabled} onSelect={onDelete}>
         <Trash2 className="size-4" aria-hidden="true" /> Delete chat
       </DropdownMenuItem>

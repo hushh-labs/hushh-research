@@ -65,12 +65,12 @@ export function WalletSharedCardMessage({ content, peerPersonRef, senderIsViewer
     } catch { if (isCurrent()) morphyToast.error("Card unavailable. Ask the sender to share it again."); }
     finally { if (isCurrent()) setBusy(false); }
   };
-  return <section data-messages-wallet aria-label="Shared payment card" className={`${presentationStyles.walletSurface} space-y-3 text-sm select-none print:hidden`} onCopy={event => event.preventDefault()} onCut={event => event.preventDefault()} onDragStart={event => event.preventDefault()} onContextMenu={event => event.preventDefault()}>
+  return <section data-messages-wallet data-one-type-scale="16-14-12" aria-label="Shared payment card" className={`${presentationStyles.walletSurface} space-y-3 text-sm select-none print:hidden`} onCopy={event => event.preventDefault()} onCut={event => event.preventDefault()} onDragStart={event => event.preventDefault()} onContextMenu={event => event.preventDefault()}>
     <p className="flex items-center gap-2"><Lock aria-hidden="true" className="size-4" />Shared payment card</p>
-    {nativeViewerUnavailable ? <p className="text-[13px] leading-[18px]">Open Messages in your browser to view this card.</p> : shown ? <>
+    {nativeViewerUnavailable ? <p className="text-one-caption">Open Messages in your browser to view this card.</p> : shown ? <>
       <WalletCardFace summary={{ cardId: "shared-card", nickname: "", brand: shown.brand, last4: shown.pan.slice(-4), expiryMonth: shown.expiryMonth, expiryYear: shown.expiryYear, issuingRegion: shown.issuingRegion, createdAt: "" }} revealed={{ pan: shown.pan, cardholderName: shown.cardholderName }} />
       <Button variant="secondary" size="compact" className={presentationStyles.quietAction} onClick={() => { scope.current.revision += 1; setCard(null); }}>Hide card</Button>
-      <p className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">For you only. Do not copy or share. This card closes when you leave this window. Browsers cannot block screenshots or photos.</p>
+      <p className="text-one-caption text-[color:var(--app-secondary-label)]">For you only. Do not copy or share. This card closes when you leave this window. Browsers cannot block screenshots or photos.</p>
     </> : <Button variant="secondary" size="compact" className={presentationStyles.quietAction} disabled={busy} onClick={() => void view()}>{busy ? "Opening…" : vaultKey ? "View card details" : "Unlock to view card"}</Button>}
     {user ? <VaultUnlockDialog user={user} onSuccess={() => setUnlock(false)} open={unlock} onOpenChange={setUnlock} title="Unlock to view the card" description="Card details open only on your device." /> : null}
   </section>;

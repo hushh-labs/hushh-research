@@ -50,14 +50,14 @@
   --index-chart-down: var(--app-destructive-bright);
 }
 .indexDetailSurface {
-  --type-navigation-title-size: 20px;
-  --type-navigation-title-line: 25px;
+  --type-navigation-title-size: var(--one-type-title-size);
+  --type-navigation-title-line: 22px;
   --type-navigation-title-weight: 600;
   --type-navigation-title-tracking: normal;
-  --foundation-title3-size: 20px;
-  --foundation-title3-line: 25px;
+  --foundation-title3-size: var(--one-type-title-size);
+  --foundation-title3-line: 22px;
   --foundation-title3-weight: 600;
-  --foundation-title3-tracking: -0.025em;
+  --foundation-title3-tracking: -0.02em;
 }
 .indexDetailSectionTitle { --foundation-title3-size: 14px; --foundation-title3-line: 20px; --foundation-title3-weight: 600; --foundation-title3-tracking: normal; }
 .indexDetailValue { margin-top: 4px; font-size: var(--type-row-label-size); line-height: var(--type-row-label-line); font-weight: 600; font-variant-numeric: tabular-nums; }
