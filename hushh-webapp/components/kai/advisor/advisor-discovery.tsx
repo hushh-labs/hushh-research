@@ -245,7 +245,10 @@ export function AdvisorDiscovery({ context, onChoose }: {
         title={person.name}
         description={
           <span className="block space-y-1 whitespace-normal break-words">
-            <span className="block text-[11px] font-medium text-foreground/80" data-testid="advisor-trust-metadata">
+            <span
+              className="block whitespace-normal break-words leading-snug text-[11px] font-medium text-foreground/80"
+              data-testid="advisor-trust-metadata"
+            >
               {trustParts.join(" · ")}
             </span>
             <span className="block whitespace-normal break-words ui-text-helper-text">

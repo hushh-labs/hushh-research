@@ -1282,34 +1282,77 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
     advisors: list[dict[str, Any]] = []
     for adv in raw_advisors[:50]:
         if not isinstance(adv, dict):
-            raise ValueError("advisor entry invalid")
+            continue
+        raw_specialties = adv.get("specialties")
+        if isinstance(raw_specialties, list):
+            safe_specialties = [
+                str(item).strip()[:80]
+                for item in raw_specialties[:20]
+                if item is not None and str(item).strip()
+            ]
+        else:
+            safe_specialties = []
+        raw_person_ref = adv.get("personRef")
+        raw_ria_profile_id = adv.get("riaProfileId") or adv.get("ria_profile_id")
+        raw_profile_url_in = adv.get("profileUrl")
         safe_person_ref = _safe_advisor_identifier(
-            _bounded_str(adv.get("personRef"), limit=64, field="advisor.personRef")
+            _bounded_str(
+                str(raw_person_ref) if raw_person_ref is not None else None,
+                limit=64,
+                field="advisor.personRef",
+            )
         )
         safe_ria_profile_id = _safe_advisor_identifier(
             _bounded_str(
-                adv.get("riaProfileId") or adv.get("ria_profile_id"),
+                str(raw_ria_profile_id) if raw_ria_profile_id is not None else None,
                 limit=64,
                 field="advisor.riaProfileId",
             )
         )
-        raw_profile_url = _bounded_str(adv.get("profileUrl"), limit=256, field="advisor.profileUrl")
+        raw_profile_url = _bounded_str(
+            str(raw_profile_url_in) if raw_profile_url_in is not None else None,
+            limit=256,
+            field="advisor.profileUrl",
+        )
+        raw_firm = adv.get("firm")
+        raw_crd = adv.get("crd")
+        raw_sec = adv.get("secNumber")
+        raw_locality = adv.get("locality")
+        raw_commission = adv.get("commissionDisclosure")
+        raw_bio = adv.get("bio")
         advisors.append(
             {
                 "personRef": safe_person_ref,
                 "riaProfileId": safe_ria_profile_id,
-                "name": _safe_display_label(adv.get("name"), fallback="Verified advisor"),
-                "firm": _bounded_str(adv.get("firm"), limit=160, field="advisor.firm"),
-                "crd": _bounded_str(adv.get("crd"), limit=32, field="advisor.crd"),
-                "secNumber": _bounded_str(
-                    adv.get("secNumber"), limit=32, field="advisor.secNumber"
+                "name": _safe_display_label(
+                    str(adv.get("name")) if adv.get("name") is not None else None,
+                    fallback="Verified advisor",
                 ),
-                "locality": _bounded_str(adv.get("locality"), limit=120, field="advisor.locality"),
+                "firm": _bounded_str(
+                    str(raw_firm) if raw_firm is not None else None,
+                    limit=160,
+                    field="advisor.firm",
+                ),
+                "crd": _bounded_str(
+                    str(raw_crd) if raw_crd is not None else None,
+                    limit=32,
+                    field="advisor.crd",
+                ),
+                "secNumber": _bounded_str(
+                    str(raw_sec) if raw_sec is not None else None,
+                    limit=32,
+                    field="advisor.secNumber",
+                ),
+                "locality": _bounded_str(
+                    str(raw_locality) if raw_locality is not None else None,
+                    limit=120,
+                    field="advisor.locality",
+                ),
                 "verified": _bounded_bool(
                     adv.get("verified"), field="advisor.verified", default=True
                 ),
                 "specialties": _bounded_str_list(
-                    adv.get("specialties"), field="advisor.specialties", max_items=20, item_limit=80
+                    safe_specialties, field="advisor.specialties", max_items=20, item_limit=80
                 ),
                 "feeStructure": _bounded_str(
                     _normalize_fee_structure(
@@ -1320,11 +1363,15 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
                     field="advisor.feeStructure",
                 ),
                 "commissionDisclosure": _bounded_str(
-                    adv.get("commissionDisclosure"),
+                    str(raw_commission) if raw_commission is not None else None,
                     limit=240,
                     field="advisor.commissionDisclosure",
                 ),
-                "bio": _bounded_str(adv.get("bio"), limit=300, field="advisor.bio"),
+                "bio": _bounded_str(
+                    str(raw_bio) if raw_bio is not None else None,
+                    limit=300,
+                    field="advisor.bio",
+                ),
                 "profileUrl": _safe_advisor_profile_url(
                     raw_profile_url,
                     ria_profile_id=safe_ria_profile_id,
@@ -1340,31 +1387,51 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
     active_requests: list[dict[str, Any]] = []
     for req in raw_requests[:30]:
         if not isinstance(req, dict):
-            raise ValueError("advisor request invalid")
+            continue
+        raw_req_id = req.get("requestId") or req.get("id") or ""
+        raw_req_crd = req.get("advisorCrd")
+        raw_req_pref = req.get("advisorPersonRef")
+        raw_req_status = req.get("status") or "pending"
+        raw_req_fee = req.get("feeSummary")
+        raw_created = req.get("createdAt")
+        raw_updated = req.get("updatedAt")
+        created_ts = (
+            _project_feed_timestamp(raw_created)
+            if isinstance(raw_created, (datetime, str)) or raw_created is None
+            else str(raw_created)[:64]
+        )
+        updated_ts = (
+            _project_feed_timestamp(raw_updated)
+            if isinstance(raw_updated, (datetime, str)) or raw_updated is None
+            else str(raw_updated)[:64]
+        )
         active_requests.append(
             {
                 "requestId": _bounded_str(
-                    req.get("requestId") or req.get("id") or "",
+                    str(raw_req_id),
                     limit=64,
                     field="advisorRequest.requestId",
                     allow_none=False,
                 )
                 or "",
                 "advisorName": _safe_display_label(
-                    req.get("advisorName"), fallback="Verified advisor"
+                    str(req.get("advisorName")) if req.get("advisorName") is not None else None,
+                    fallback="Verified advisor",
                 ),
                 "advisorCrd": _bounded_str(
-                    req.get("advisorCrd"), limit=32, field="advisorRequest.advisorCrd"
+                    str(raw_req_crd) if raw_req_crd is not None else None,
+                    limit=32,
+                    field="advisorRequest.advisorCrd",
                 ),
                 "advisorPersonRef": _bounded_str(
-                    req.get("advisorPersonRef"), limit=64, field="advisorRequest.advisorPersonRef"
+                    str(raw_req_pref) if raw_req_pref is not None else None,
+                    limit=64,
+                    field="advisorRequest.advisorPersonRef",
                 ),
-                "status": _bounded_str(
-                    req.get("status") or "pending", limit=32, field="advisorRequest.status"
-                )
+                "status": _bounded_str(str(raw_req_status), limit=32, field="advisorRequest.status")
                 or "pending",
-                "createdAt": _project_feed_timestamp(req.get("createdAt")),
-                "updatedAt": _project_feed_timestamp(req.get("updatedAt")),
+                "createdAt": created_ts,
+                "updatedAt": updated_ts,
                 "hasMeeting": _bounded_bool(
                     req.get("hasMeeting"), field="advisorRequest.hasMeeting", default=False
                 ),
@@ -1372,7 +1439,9 @@ def project_advisors_state(raw: dict[str, Any]) -> dict[str, Any]:
                     req.get("hasPlanOffer"), field="advisorRequest.hasPlanOffer", default=False
                 ),
                 "feeSummary": _bounded_str(
-                    req.get("feeSummary"), limit=200, field="advisorRequest.feeSummary"
+                    str(raw_req_fee) if raw_req_fee is not None else None,
+                    limit=200,
+                    field="advisorRequest.feeSummary",
                 ),
             }
         )
@@ -2094,8 +2163,18 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
     from hushh_mcp.services.advisor_review_service import AdvisorReviewService
 
     def _collect() -> dict[str, Any]:
-        connected_page = advisor_candidates(owner_id, connected=True, page=1) or {}
-        global_page = advisor_candidates(owner_id, connected=False, page=1) or {}
+        try:
+            connected_page = advisor_candidates(owner_id, connected=True, page=1) or {}
+        except Exception as exc:  # noqa: BLE001 - connected lookup must never fail global directory
+            logger.warning("pod_data_door.advisors_connected_failed err=%s", type(exc).__name__)
+            connected_page = {}
+        try:
+            global_page = advisor_candidates(owner_id, connected=False, page=1) or {}
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("pod_data_door.advisors_global_failed err=%s", type(exc).__name__)
+            if not connected_page:
+                raise
+            global_page = {}
         connected_refs = {
             str(item.get("personRef") or "")
             for item in (connected_page.get("items") or [])
@@ -2111,7 +2190,7 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                 ria_profile_id = _safe_advisor_identifier(
                     item.get("riaProfileId") or item.get("ria_profile_id")
                 )
-                crd = str(item.get("crd") or "").strip() or None
+                crd = str(item.get("crd") or "").strip()[:32] or None
                 dedupe_key = (crd or person_ref or str(item.get("name") or "")).lower()
                 if not dedupe_key or dedupe_key in seen_keys:
                     continue
@@ -2121,23 +2200,41 @@ async def _read_advisors(owner_id: str) -> dict[str, Any]:
                     ria_profile_id=ria_profile_id,
                     person_ref=person_ref,
                 )
+                raw_services = item.get("servicesOffered")
+                clean_specialties = (
+                    [
+                        str(svc).strip()[:80]
+                        for svc in raw_services[:20]
+                        if svc is not None and str(svc).strip()
+                    ]
+                    if isinstance(raw_services, list)
+                    else []
+                )
+                firm_val = item.get("firmName") or item.get("firm")
+                sec_val = item.get("secNumber")
                 advisors.append(
                     {
                         "personRef": person_ref,
                         "riaProfileId": ria_profile_id,
-                        "name": str(item.get("name") or "Verified advisor"),
-                        "firm": item.get("firmName") or item.get("firm") or None,
+                        "name": str(item.get("name") or "Verified advisor")[:160],
+                        "firm": str(firm_val).strip()[:160]
+                        if firm_val is not None and str(firm_val).strip()
+                        else None,
                         "crd": crd,
-                        "secNumber": item.get("secNumber") or None,
+                        "secNumber": str(sec_val).strip()[:32]
+                        if sec_val is not None and str(sec_val).strip()
+                        else None,
                         "locality": str(item.get("locality") or "").strip()[:120] or None,
                         "verified": bool(item.get("verified", True)),
-                        "specialties": list(item.get("servicesOffered") or []),
+                        "specialties": clean_specialties,
                         "feeStructure": _normalize_fee_structure(
                             item.get("feeStructure"),
                             fallback=item.get("feeSummary"),
                         ),
-                        "commissionDisclosure": item.get("commissionDisclosure")
-                        or "Review Form ADV and FINRA BrokerCheck before engaging",
+                        "commissionDisclosure": str(
+                            item.get("commissionDisclosure")
+                            or "Review Form ADV and FINRA BrokerCheck before engaging"
+                        )[:240],
                         "bio": str(item.get("bio") or "")[:300] or None,
                         "profileUrl": profile_url,
                         "ready": bool(item.get("ready", True)),

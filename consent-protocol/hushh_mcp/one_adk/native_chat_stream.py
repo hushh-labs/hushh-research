@@ -3,12 +3,21 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
+from typing import Any
 
 from google.adk.events import Event
 
+from hushh_mcp.one_adk.follow_up_suggestions import (
+    FINANCE_FOLLOW_UP_TOOL_NAMES,
+    FOLLOW_UP_TOOL_NAME,
+    SIDECAR_PRESENTATION_TOOL_NAMES,
+    encode_follow_up_suggestions_frame,
+    synthesize_finance_follow_ups,
+)
 from hushh_mcp.one_adk.native_chat_output import (
     encode_native_activity_frames,
     encode_native_chat_output,
@@ -22,11 +31,56 @@ from hushh_mcp.services.pod_upgrade_admission import (
 )
 from hushh_mcp.services.sandbox_timing import pod_phase
 
+logger = logging.getLogger(__name__)
+
 _FINISHED = b"event: done\ndata: {}\n\n"
 _BUSY = b'event: error\ndata: {"code":"POD_CHAT_BUSY"}\n\n'
 _UPDATING = b'event: error\ndata: {"code":"POD_CHAT_UPDATING"}\n\n'
 _FAILED = b'event: error\ndata: {"code":"AGENT_ERROR"}\n\n'
 _REVIEW_REQUIRED = b"event: review\ndata: {}\n\n"
+
+
+def _extract_finance_follow_up_meta(tool_name: str, payload: Any) -> dict[str, Any]:
+    """Extract strictly non-private structural metadata (ticker, section, peers) for follow-ups."""
+    if not isinstance(payload, dict):
+        return {}
+    meta: dict[str, Any] = {}
+    section = payload.get("section")
+    if isinstance(section, str) and section.strip():
+        meta["section"] = section.strip()[:32]
+    ticker = payload.get("ticker")
+    if isinstance(ticker, str) and ticker.strip():
+        meta["ticker"] = ticker.strip().upper()[:16]
+    tickers: list[str] = []
+    quotes = payload.get("quotes")
+    if isinstance(quotes, list):
+        for row in quotes[:6]:
+            if isinstance(row, dict) and isinstance(row.get("ticker"), str):
+                tickers.append(row["ticker"].strip().upper()[:16])
+    if tickers:
+        meta["tickers"] = tickers
+    screening = payload.get("screening")
+    if isinstance(screening, dict):
+        peers = screening.get("sector_peers")
+        if isinstance(peers, list):
+            meta["peers"] = [str(p).strip().upper()[:16] for p in peers[:3] if str(p or "").strip()]
+    losers = payload.get("losers_summary")
+    if isinstance(losers, dict):
+        top_losses = losers.get("top_losses_by_amount")
+        if isinstance(top_losses, list) and top_losses and isinstance(top_losses[0], dict):
+            sym = str(top_losses[0].get("symbol") or "").strip().upper()[:16]
+            if sym:
+                meta["top_loser"] = sym
+    underperformers = payload.get("underperformers")
+    if isinstance(underperformers, list):
+        syms = [
+            str(u.get("symbol") or "").strip().upper()[:16]
+            for u in underperformers[:3]
+            if isinstance(u, dict) and str(u.get("symbol") or "").strip()
+        ]
+        if syms:
+            meta["underperformers"] = syms
+    return meta
 
 
 async def native_chat_frames(
@@ -51,18 +105,34 @@ async def native_chat_frames(
         opened = checked_at
         visible = False
         final_answer_id: str | None = None
+        final_answer_text = ""
         awaiting_review = False
         unfinished_work = False
         started = False
+        saw_follow_ups = False
+        finance_tool_calls: list[tuple[str, dict[str, Any]]] = []
         seen_thoughts: set[str] = set()
         async with aclosing(open_source()) as source:
             async for event in source:
                 if not event.partial or time.monotonic() - checked_at >= 1.5:
                     await require_access()
                     checked_at = time.monotonic()
-                # A later tool or model step supersedes an earlier answer.
-                final_answer_id = None
+                responses = (
+                    event.get_function_responses()
+                    if (not event.partial and hasattr(event, "get_function_responses"))
+                    else []
+                )
+                is_pure_sidecar_response = bool(responses) and all(
+                    r.name in SIDECAR_PRESENTATION_TOOL_NAMES for r in responses
+                )
+                if not is_pure_sidecar_response:
+                    # A later tool or model step supersedes an earlier answer.
+                    final_answer_id = None
                 if event.error_code or event.error_message:
+                    logger.warning(
+                        "one.native_stream_event_error code=%s",
+                        str(event.error_code or "unknown")[:64],
+                    )
                     yield _FAILED
                     return
                 if announce_start and not started:
@@ -80,6 +150,21 @@ async def native_chat_frames(
                     # Let ADK write its confirmation event before exposing a
                     # review boundary to the app.
                     continue
+                if event.author == "one" and responses:
+                    for resp in responses:
+                        if resp.name == FOLLOW_UP_TOOL_NAME:
+                            raw_follow = resp.response if isinstance(resp.response, dict) else {}
+                            if raw_follow.get("status") == "shown":
+                                saw_follow_ups = True
+                        elif resp.name in FINANCE_FOLLOW_UP_TOOL_NAMES:
+                            raw_payload = resp.response if isinstance(resp.response, dict) else {}
+                            if raw_payload.get("status") not in {"blocked", "unavailable", "error"}:
+                                finance_tool_calls.append(
+                                    (
+                                        resp.name,
+                                        _extract_finance_follow_up_meta(resp.name, raw_payload),
+                                    )
+                                )
                 if announce_start and (
                     activity := encode_native_activity_frames(event, seen_thoughts=seen_thoughts)
                 ):
@@ -95,22 +180,37 @@ async def native_chat_frames(
                         pod_phase("native_first_output", opened)
                     visible = True
                     if (
-                        announce_start
-                        and event.author == "one"
-                        and event.is_final_response()
+                        event.author == "one"
                         and not event.partial
                         and event.content
                         and event.content.role == "model"
-                        and any(
-                            not part.thought and part.text and part.text.strip()
-                            for part in event.content.parts or []
-                        )
                     ):
-                        final_answer_id = event.id
+                        visible_chunks = [
+                            part.text.strip()
+                            for part in (event.content.parts or [])
+                            if not part.thought and isinstance(part.text, str) and part.text.strip()
+                        ]
+                        if visible_chunks:
+                            final_answer_text = "\n".join(visible_chunks)
+                            if announce_start and event.is_final_response():
+                                final_answer_id = event.id
                     yield frame
         if not awaiting_review and (not visible or unfinished_work):
             yield _FAILED
             return
+        if (
+            not awaiting_review
+            and visible
+            and not unfinished_work
+            and not saw_follow_ups
+            and finance_tool_calls
+        ):
+            fallback_chips = synthesize_finance_follow_ups(
+                finance_tool_calls,
+                answer_text=final_answer_text,
+            )
+            if fallback_frame := encode_follow_up_suggestions_frame(fallback_chips):
+                yield fallback_frame
         await require_access()
         # The runner and its tools have closed. End cancellation only. A failed
         # save or a revoked session still has to surface as a terminal error.
