@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent } from "react";
 
 import { LocationChatActionCard } from "@/components/agent/location-chat-action/location-chat-action-card";
 import { captureChatLocation } from "@/components/agent/location-chat-action/location-chat-permission";
@@ -20,7 +20,7 @@ import {
 import { indexRecipientsByUserId } from "@/lib/location/publisher";
 import { formatCircleSkipReason } from "@/lib/one-location/circle-invite-contract";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
-import { updateOneLocationControlState } from "@/lib/one-location/location-control-state";
+import { readOneLocationControlState, subscribeOneLocationControlState, updateOneLocationControlState } from "@/lib/one-location/location-control-state";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { OneLocationService } from "@/lib/one-location/service";
 import { clearSosIncident } from "@/lib/one-location/sos-incident";
@@ -171,6 +171,140 @@ function formatCircleMemberAddOutcome(params: {
   };
 }
 
+function LocationControlReview({
+  proposal, token, ownerId, allowReview, onConversationText, onFinished, announce,
+}: Props & { announce: () => void }) {
+  const pause = proposal.action === "pause_updates";
+  const hours = proposal.durationHours ?? 1;
+  const title = pause ? "Pause location updates" : "Stop Save My Soul";
+  const [busy, setBusy] = useState(false);
+  const [receipt, setReceipt] = useState<{ text: string; until?: string }>();
+  const [uncertain, setUncertain] = useState(false);
+  const invalidPause = pause && (!Number.isFinite(hours) || hours < 0.25 || hours > 24 || proposal.durationMode === "until_stopped");
+  const pausedHere = useRef(false);
+  useLayoutEffect(() => {
+    if (!receipt?.until || !pausedHere.current) return;
+    // Once this pause ends elsewhere, a later device pause belongs to a different action.
+    return subscribeOneLocationControlState(ownerId, state => {
+      if (!state.paused) pausedHere.current = false;
+    });
+  }, [ownerId, receipt]);
+  const authority = useRef<{ token: string } | null>(null);
+  // Consume the reviewed action before dispatch. Only a verified pause can
+  // offer a separate Resume, even while React is still rendering the receipt.
+  const available = useRef<"confirm" | "resume" | null>("confirm");
+
+  // Retire in-flight callbacks even if the same owner later reopens review.
+  useLayoutEffect(() => {
+    authority.current = allowReview ? { token } : null;
+    return () => { authority.current = null; };
+  }, [allowReview, token]);
+
+  useEffect(() => {
+    onFinished?.(!allowReview || invalidPause || uncertain || Boolean(receipt));
+  }, [allowReview, invalidPause, onFinished, receipt, uncertain]);
+
+  if (!allowReview) return null;
+  if (uncertain) return <LocationChatActionCard model={{
+    phase: "recovery", title: "Change unconfirmed",
+    description: "Check Location for the current status.", actions: [],
+  }} />;
+  if (invalidPause) {
+    return <LocationChatActionCard model={{ phase: "result", title, error: "Choose a pause between 15 minutes and 24 hours." }} />;
+  }
+
+  function canReview(event?: MouseEvent<HTMLButtonElement>) {
+    return authority.current?.token === token && event?.nativeEvent.isTrusted &&
+      !event.currentTarget.closest("[hidden]") && document.visibilityState !== "hidden";
+  }
+
+  async function apply(event: MouseEvent<HTMLButtonElement>, resume = false) {
+    const review = authority.current;
+    if (!review || !canReview(event)) return;
+    if (available.current !== (resume ? "resume" : "confirm")) return;
+    available.current = null;
+    setBusy(true);
+    try {
+      if (pause) {
+        const settings = resume ? await resumeLocationUpdates(token) : await pauseLocationUpdates(token, hours);
+        if (authority.current !== review) return;
+        const until = settings.paused_until ?? undefined;
+        const confirmed = resume
+          ? settings.is_paused === false && settings.paused_until === null
+          : settings.is_paused === true && until && Date.parse(until) > Date.now();
+        if (settings.user_id !== ownerId || !confirmed) {
+          throw new Error("Location pause was not confirmed");
+        }
+        // An account-level Resume must not clear an independent device pause.
+        if (!resume) pausedHere.current = !readOneLocationControlState(ownerId).paused;
+        LocationAccountSettingsResource.write(ownerId, settings);
+        if (pausedHere.current) {
+          updateOneLocationControlState(ownerId, current => ({ ...current, paused: !resume }));
+        }
+        announce();
+        const text = resume
+          ? readOneLocationControlState(ownerId).paused
+            ? "The timed pause ended. Updates are still paused on this device."
+            : "Location updates resumed."
+          : `Location updates paused for ${formatDurationMinutes(hours)}. Active shares remain intact.`;
+        setReceipt({ text, until: resume ? undefined : until });
+        onConversationText?.(text);
+        if (!resume && authority.current === review) available.current = "resume";
+      } else {
+        const result = await OneLocationService.stopEmergencySos(token);
+        if (authority.current !== review) return;
+        const { revokedCount, revokedGrantIds, notifiedRecipients } = result;
+        if (result.status !== "sos_stopped" || !Array.isArray(revokedGrantIds) ||
+            revokedGrantIds.length !== revokedCount || new Set(revokedGrantIds).size !== revokedCount ||
+            revokedGrantIds.some(id => typeof id !== "string" || !id.trim()) ||
+            !Number.isSafeInteger(notifiedRecipients) || notifiedRecipients < 0 || notifiedRecipients > revokedCount) {
+          throw new Error("Emergency stop was not confirmed");
+        }
+        clearSosIncident();
+        announce();
+        const text = result.revokedCount > 0
+          ? `Save My Soul sharing stopped (${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} ended).${result.notifiedRecipients > 0 ? " Trusted contacts notified you are safe." : ""}`
+          : "No active Save My Soul sharing was running.";
+        setReceipt({ text });
+        onConversationText?.(text);
+      }
+    } catch {
+      setUncertain(true);
+    } finally {
+      setBusy(false);
+      if (authority.current !== review) setUncertain(true);
+    }
+  }
+
+  if (receipt) return <LocationChatActionCard
+    model={{
+      phase: "result", title: receipt.until ? "Location updates paused" : "Location",
+      status: receipt.text, endAt: receipt.until,
+      actions: receipt.until ? [{ id: "resume", label: "Resume now", variant: "primary" }] : undefined,
+    }}
+    busy={busy}
+    onRecover={(id, event) => { if (id === "resume") void apply(event, true); }}
+  />;
+
+  return <LocationChatActionCard
+    model={{
+      phase: "review", title,
+      description: pause
+        ? `Pause updates for ${formatDurationMinutes(hours)}. Active shares stay in place. The account pause ends automatically.`
+        : "End emergency location sharing and notify trusted contacts that you are safe.",
+      confirmLabel: pause ? "Pause updates" : "Stop Save My Soul",
+    }}
+    busy={busy}
+    onDismiss={(event?: MouseEvent<HTMLButtonElement>) => {
+      if (available.current !== "confirm" || !canReview(event)) return;
+      available.current = null;
+      setReceipt({ text: "Cancelled." });
+      onConversationText?.("Cancelled.");
+    }}
+    onConfirm={(_, event) => void apply(event)}
+  />;
+}
+
 export function LocationChatE2eActions({
   proposal,
   ownerId,
@@ -186,7 +320,6 @@ export function LocationChatE2eActions({
   const [status, setStatus] = useState<string>();
   const [resultTitle, setResultTitle] = useState<string>();
   const [createdCircle, setCreatedCircle] = useState<{ id: string; name: string } | null>(null);
-  const [pausedUntil, setPausedUntil] = useState<string | null>(null);
   const [historyEvents, setHistoryEvents] = useState<OneLocationActivityEvent[]>([]);
   const [rules, setRules] = useState<OneLocationGeofenceRule[]>([]);
   const [matchedPeers, setMatchedPeers] = useState<OneLocationRecipient[]>([]);
@@ -207,14 +340,15 @@ export function LocationChatE2eActions({
   const [emergencyStopped, setEmergencyStopped] = useState(false);
   const [dismissed, setDismissed] = useState(false);
 
+  const control = proposal.action === "pause_updates" || proposal.action === "sos_stop";
   const isReadOnlyAction =
     proposal.action === "sharing_history" ||
     proposal.action === "manage_geofences" ||
     proposal.action === "stop_viewing";
 
   useEffect(() => {
-    onFinished?.(Boolean(settled || dismissed || !allowReview || isReadOnlyAction));
-  }, [allowReview, dismissed, isReadOnlyAction, onFinished, settled]);
+    if (!control) onFinished?.(Boolean(settled || dismissed || !allowReview || isReadOnlyAction));
+  }, [allowReview, control, dismissed, isReadOnlyAction, onFinished, settled]);
 
   const dismiss = useCallback(() => {
     setDismissed(true);
@@ -227,29 +361,16 @@ export function LocationChatE2eActions({
     dispatchFeedStateChanged("arrived");
   }, [ownerId]);
 
-  // Read-only initial loads only. Destructive/privacy-sensitive mutations
-  // (stopAll, pause_updates, emergency_share, sos_stop) MUST wait for explicit
-  // trusted user confirmation via LocationChatActionCard.
   useEffect(() => {
+    if (control) return;
     let active = true;
     async function runInitial() {
       setError(undefined);
-      if (
-        (proposal.action === "stop" && proposal.stopAll) ||
-        proposal.action === "pause_updates" ||
-        proposal.action === "emergency_share" ||
-        proposal.action === "sos_stop"
-      ) {
+      if ((proposal.action === "stop" && proposal.stopAll) || proposal.action === "emergency_share") {
         if (allowReview) {
-          const promptCopy =
-            proposal.action === "stop"
-              ? "Review stopping all active location shares and public links below."
-              : proposal.action === "pause_updates"
-                ? `Review pausing location updates for ${formatDurationMinutes(proposal.durationHours ?? 1)} below.`
-                : proposal.action === "emergency_share"
-                  ? "Review starting SMS (Save My Soul) below."
-                  : "Review stopping active Save My Soul sharing below.";
-          onConversationText?.(promptCopy);
+          onConversationText?.(proposal.action === "stop"
+            ? "Review stopping all active location shares and public links below."
+            : "Review starting SMS (Save My Soul) below.");
         }
         return;
       }
@@ -593,7 +714,15 @@ export function LocationChatE2eActions({
     return () => {
       active = false;
     };
-  }, [allowReview, announce, onConversationText, ownerId, proposal, token]);
+  }, [allowReview, announce, control, onConversationText, ownerId, proposal, token]);
+
+  if (control) {
+    return <LocationControlReview
+      key={JSON.stringify([ownerId, proposal.id, proposal.attemptId, proposal.action, proposal.durationHours, proposal.durationMode])}
+      proposal={proposal} ownerId={ownerId} token={token} allowReview={allowReview}
+      onConversationText={onConversationText} onFinished={onFinished} announce={announce}
+    />;
+  }
 
   if (dismissed) {
     return (
@@ -677,84 +806,7 @@ export function LocationChatE2eActions({
     );
   }
 
-  // US-030: Timed pause (explicit confirmation required + server/device state sync)
-  if (proposal.action === "pause_updates") {
-    const hours = proposal.durationHours ?? 1;
-    if (settled) {
-      return (
-        <LocationChatActionCard
-          model={{
-            phase: "result",
-            title: "Location updates paused",
-            status: status ?? `Location updates paused for ${formatDurationMinutes(hours)}.`,
-            endAt: pausedUntil ?? undefined,
-            error,
-            actions:
-              allowReview && pausedUntil
-                ? [{ id: "resume", label: "Resume now", variant: "primary" }]
-                : undefined,
-          }}
-          busy={busy}
-          onRecover={async (actionId, event) => {
-            if (actionId !== "resume" || !event.nativeEvent.isTrusted) return;
-            setBusy(true);
-            setError(undefined);
-            try {
-              const next = await resumeLocationUpdates(token);
-              LocationAccountSettingsResource.write(ownerId, next);
-              updateOneLocationControlState(ownerId, (current) => ({ ...current, paused: false }));
-              announce();
-              setPausedUntil(null);
-              setStatus("Location updates resumed.");
-              onConversationText?.("Location updates resumed.");
-            } catch (err) {
-              setError(err instanceof Error ? err.message : "Could not resume location updates.");
-            } finally {
-              setBusy(false);
-            }
-          }}
-        />
-      );
-    }
-    return (
-      <LocationChatActionCard
-        model={{
-          phase: "review",
-          title: `Pause location updates (${formatDurationMinutes(hours)})`,
-          description:
-            "Temporarily pauses location updates without revoking your active shares. You can resume anytime.",
-          confirmLabel: "Pause updates",
-          error,
-        }}
-        busy={busy}
-        onDismiss={dismiss}
-        onConfirm={async (_, event) => {
-          if (!allowReview || !event.nativeEvent.isTrusted) return;
-          setBusy(true);
-          setError(undefined);
-          try {
-            const updated = await pauseLocationUpdates(token, hours);
-            LocationAccountSettingsResource.write(ownerId, updated);
-            updateOneLocationControlState(ownerId, (current) => ({ ...current, paused: true }));
-            announce();
-            setPausedUntil(updated.paused_until ?? null);
-            const msg = updated.paused_until
-              ? `Location updates paused for ${formatDurationMinutes(hours)} (auto-resumes at ${new Date(updated.paused_until).toLocaleTimeString()}). Active shares remain intact.`
-              : `Location updates paused for ${formatDurationMinutes(hours)}.`;
-            setStatus(msg);
-            setSettled(true);
-            onConversationText?.(msg);
-          } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not pause location updates.");
-          } finally {
-            setBusy(false);
-          }
-        }}
-      />
-    );
-  }
-
-  // US-031: SMS (Save My Soul) emergency override (explicit confirmation required — never auto-broadcast on mount)
+  // US-031: SMS (Save My Soul) emergency override requires explicit owner confirmation
   if (proposal.action === "emergency_share") {
     const durationHours = proposal.durationHours ?? 2.0;
     if (settled) {
@@ -853,59 +905,6 @@ export function LocationChatE2eActions({
             onConversationText?.(msg);
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not start Save My Soul sharing.");
-          } finally {
-            setBusy(false);
-          }
-        }}
-      />
-    );
-  }
-
-  // LOC-056: Safe-stop Save My Soul sharing (explicit confirmation required)
-  if (proposal.action === "sos_stop") {
-    if (settled) {
-      return (
-        <LocationChatActionCard
-          model={{
-            phase: "result",
-            title: "Stop Save My Soul",
-            status: status ?? "Save My Soul sharing stopped.",
-            error,
-          }}
-          busy={busy}
-        />
-      );
-    }
-    return (
-      <LocationChatActionCard
-        model={{
-          phase: "review",
-          title: "Stop Save My Soul",
-          description:
-            "Ends your active Save My Soul emergency location shares and notifies emergency contacts that you are safe.",
-          confirmLabel: "Stop Save My Soul",
-          confirmTone: "destructive",
-          error,
-        }}
-        busy={busy}
-        onDismiss={dismiss}
-        onConfirm={async (_, event) => {
-          if (!allowReview || !event.nativeEvent.isTrusted) return;
-          setBusy(true);
-          setError(undefined);
-          try {
-            const result = await OneLocationService.stopEmergencySos(token);
-            clearSosIncident();
-            announce();
-            const msg =
-              result.revokedCount > 0
-                ? `Save My Soul sharing stopped (${result.revokedCount} active ${result.revokedCount === 1 ? "share" : "shares"} ended). Trusted contacts notified you are safe.`
-                : "No active Save My Soul sharing was running.";
-            setStatus(msg);
-            setSettled(true);
-            onConversationText?.(msg);
-          } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not stop Save My Soul sharing.");
           } finally {
             setBusy(false);
           }

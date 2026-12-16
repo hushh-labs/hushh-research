@@ -51,8 +51,15 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertFalse(draft.valid)
     }
     @MainActor
-    func testMemoryLiveSearchCoalescesUntilAuthoritativeProjectionAndScrubs() throws {
+    func testMemoryLiveSearchCoalescesUntilAuthoritativeProjectionAndScrubs() async throws {
         guard #available(iOS 26.0, *) else { throw XCTSkip("Native workspace requires iOS 26") }
+        // update(_:) defers its live search flush to the main queue. Enqueue
+        // our observation after that flush, including when no edit is due.
+        func awaitSearchFlush() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
         func projection(_ sequence: Int, _ query: String) throws -> NativeWorkspaceProjection {
             let object: [String: Any] = ["documentId": "document", "ownerEpoch": "owner", "ownerGeneration": 1, "revision": 1,
                 "workspace": "memory", "updateSequence": sequence, "privacyGeneration": 0, "isolationGeneration": 0,
@@ -74,15 +81,19 @@ final class NativeSupportTests: XCTestCase {
         field.text = "AB"; field.sendActions(for: .editingChanged)
         XCTAssertEqual(values, ["A"])
         XCTAssertTrue(model.confirm(first)); XCTAssertTrue(model.settle(first))
+        await awaitSearchFlush()
+        XCTAssertEqual(values, ["A"], "Settlement alone must not release the queued edit")
         let acknowledged = try projection(2, "A")
         XCTAssertTrue(model.update(acknowledged)); control.update(try XCTUnwrap(acknowledged.search))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        await awaitSearchFlush()
         XCTAssertEqual(values, ["A", "AB"])
         let second = try XCTUnwrap(model.pending)
         XCTAssertTrue(model.confirm(second)); XCTAssertTrue(model.settle(second))
         let latest = try projection(3, "AB")
         XCTAssertTrue(model.update(latest)); control.update(try XCTUnwrap(latest.search))
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        await awaitSearchFlush()
+        XCTAssertNil(model.pending)
+        XCTAssertEqual(values, ["A", "AB"], "The final projection must not echo the query")
         let window = UIWindow(frame: UIScreen.main.bounds)
         let host = UIViewController(); window.rootViewController = host
         host.view.addSubview(control); window.makeKeyAndVisible()
@@ -2813,11 +2824,37 @@ final class NativeSupportTests: XCTestCase {
         let shield = HushhSessionPrivacyShield.shared
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let host = try XCTUnwrap(scene.windows.compactMap { $0.rootViewController as? MyViewController }.first)
-        let documentDeadline = Date().addingTimeInterval(15)
-        while host.committedNativeDocumentId == nil && Date() < documentDeadline {
-            try await Task.sleep(nanoseconds: 100_000_000)
+        // Exercise the installed bridge and its document-start script without
+        // depending on the timing or navigation state of the app's launch page.
+        let webView = try XCTUnwrap(host.webView)
+        let priorDocument = host.committedNativeDocumentId
+        let marker = UUID().uuidString
+        let localURL = try XCTUnwrap(host.bridge?.config.localURL)
+        _ = try XCTUnwrap(webView.loadHTMLString("<title>\(marker)</title><p>Pane retirement</p>", baseURL: localURL))
+        // Back navigation can resurrect a retired document from WebKit's
+        // page cache. Restore a fresh packaged document even on test failure.
+        addTeardownBlock { @MainActor in
+            let fixture = host.committedNativeDocumentId
+            _ = try XCTUnwrap(webView.load(URLRequest(url: localURL)))
+            let restored = NSPredicate { _, _ in
+                guard let id = host.committedNativeDocumentId else { return false }
+                return id != fixture && id != priorDocument && webView.title != marker &&
+                    host.authorizesNativeDocument(id)
+            }
+            let ready = XCTNSPredicateExpectation(predicate: restored, object: webView)
+            let result = await XCTWaiter.fulfillment(of: [ready], timeout: 15)
+            XCTAssertEqual(result, .completed, "The packaged app must regain document authority")
         }
-        let currentDocument = try XCTUnwrap(host.committedNativeDocumentId, "The native host must commit its current document")
+        let committed = NSPredicate { _, _ in
+            guard let id = host.committedNativeDocumentId else { return false }
+            return id != priorDocument && host.authorizesNativeDocument(id) && webView.title == marker
+        }
+        let admitted = XCTNSPredicateExpectation(predicate: committed, object: webView)
+        await fulfillment(of: [admitted], timeout: 15)
+        let currentDocument = try XCTUnwrap(host.committedNativeDocumentId)
+        guard currentDocument != priorDocument, webView.title == marker else {
+            return XCTFail("The fixture did not acquire the new WebKit document")
+        }
         XCTAssertTrue(host.authorizesNativeDocument(currentDocument))
         let oldDocument = "public-retirement-old-\(UUID().uuidString)"
         shield.observeDocument(oldDocument)
@@ -2859,7 +2896,11 @@ final class NativeSupportTests: XCTestCase {
             }, error: { _ in XCTFail("NATIVE_COVERED_PANE_CANCEL_REFUSED"); cancellation.fulfill() }))
         installedPlugin.cancelContentPane(cancel)
         await fulfillment(of: [cancellation], timeout: 3)
-        let privacy = shield.snapshot().generation
+    }
+
+    @MainActor
+    func testContentPaneFenceRejectsLateReleaseAcrossDocumentReplacement() {
+        let privacy = HushhSessionPrivacyShield.shared.snapshot().generation
         let old = NativeContentPaneIdentity(document: "old-document", ownerEpoch: "owner", generation: 1, privacyGeneration: privacy)
         var firstDocument = NativeContentPaneFence()
         XCTAssertTrue(firstDocument.beginRetirement(old), "Cleanup may precede the first admitted acquisition")
@@ -3009,16 +3050,27 @@ final class NativeSupportTests: XCTestCase {
         controller.view.frame = container.bounds
         controller.didMove(toParent: parent)
         defer { controller.retire(); window.isHidden = true; window.rootViewController = nil }
+        // Start with a live document. Cold WebKit startup is independent of
+        // the drawer's animation and the document must survive both closes.
+        let marker = UUID().uuidString
+        _ = try await web.evaluateJavaScript("document.title = '\(marker)'")
         var lease = NativeDrawerLease()
         XCTAssertTrue(lease.apply(state))
         controller.invalidateInteractions = { lease.invalidateInteractions() }
         controller.isolation = { container.isolateForOwnedDrawer($0) }
+        let admitted = expectation(description: "History drawer finished opening")
+        controller.presentationDidSettle = { projection in
+            guard projection.open, projection.updateSequence == state.updateSequence else { return }
+            admitted.fulfill()
+        }
         controller.activateInitialPresentation()
         XCTAssertEqual(controller.model.headerInsets.leading, 16)
         XCTAssertEqual(controller.model.headerInsets.top + controller.view.safeAreaInsets.top, 72,
             accuracy: 1, "Close uses its authored opener seat, not UIKit's different default inset")
-        let admitted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in controller.model.interactionEnabled }, object: nil)
         await fulfillment(of: [admitted], timeout: 3)
+        controller.presentationDidSettle = nil
+        XCTAssertTrue(controller.motion.committedOpen)
+        XCTAssertTrue(controller.model.interactionEnabled)
         let host = try XCTUnwrap(controller.host)
         var emitted = expectation(description: "Close emitted")
         var token: Int?, interaction = 0
@@ -3067,6 +3119,8 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertTrue(web.isUserInteractionEnabled)
         XCTAssertFalse(web.accessibilityElementsHidden)
         XCTAssertTrue(web.superview === container)
+        let retainedTitle = try await web.evaluateJavaScript("document.title") as? String
+        XCTAssertEqual(retainedTitle, marker)
         XCTAssertFalse(lease.confirm(identity: state.identity, update: 1, privacy: 0, sequence: sequence,
             interaction: interaction, action: "close", row: nil, allowed: true), "Close is never replayed")
 
@@ -3259,9 +3313,22 @@ final class NativeSupportTests: XCTestCase {
             previousKeyWindow?.makeKeyAndVisible()
         }
         controller.activateInitialPresentation()
+        // The closed fixture shares the root sequence. Wait for the committed open
+        // presentation so a transient interaction change cannot admit the first push.
+        let admitted = expectation(description: "Profile root settled and interactive")
+        controller.presentationDidSettle = { [weak controller] projection in
+            guard let controller, projection.open, projection.updateSequence == root.updateSequence,
+                  projection.profileStack?.isEmpty == true else { return }
+            controller.presentationDidSettle = nil
+            XCTAssertTrue(controller.motion.committedOpen)
+            XCTAssertTrue(controller.presentationLayoutSettled)
+            XCTAssertTrue(controller.model.interactionEnabled)
+            XCTAssertTrue(controller.host.view.isUserInteractionEnabled)
+            admitted.fulfill()
+        }
         controller.update(root)
-        let admitted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in controller.model.interactionEnabled }, object: controller)
         await fulfillment(of: [admitted], timeout: 2)
+        controller.presentationDidSettle = nil
         func requireClose(_ phase: String) async {
             // This is now an owned public UINavigationController, not
             // introspection of SwiftUI's undocumented controller hierarchy.
