@@ -91,7 +91,7 @@ describe("CalendarAgentPage", () => {
     render(<CalendarAgentPage />);
     fireEvent.click(await waitForConnectButton());
     await waitFor(() => expect(mocks.privateConnect).toHaveBeenCalledWith("calendar", expect.objectContaining({ vaultOwnerCapability: "synthetic-owner-capability" })));
-    // The shared Google exchange is never started for an owner whose custody is private.
+    expect(window.open).not.toHaveBeenCalled();
     expect(mocks.startConnect).not.toHaveBeenCalled();
   });
 

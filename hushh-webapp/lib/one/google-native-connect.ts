@@ -20,6 +20,7 @@ import {
   matchesValidatedFirebaseIdentity,
 } from "@/lib/auth/session-owner";
 import { Capacitor } from "@capacitor/core";
+import { preloadGoogleIdentityServices } from "@/lib/contacts/google-contacts-token";
 import { ApiService } from "@/lib/services/api-service";
 import { AuthService } from '@/lib/services/auth-service';
 import { notifyPrivateGoogleConnectorChanged, ownerPodConnectorGetWithWake } from '@/lib/services/private-google-connections';
@@ -28,6 +29,14 @@ import { openGoogleConnectorAuth } from './google-connector-auth';
 import { base64UrlEncode } from "./ai-selection-seal";
 import { googleConnectorTransition, HOSTED_WEB_GOOGLE_CONNECTORS, type GoogleConnectorTransition, type AuthorizationCodePlaintext, type GoogleClientProfile, type GoogleConnector } from "./connector-credential-seal";
 import type { MailAccountIntent } from './connector-credential-seal';
+
+/** Prepare the browser SDK without starting OAuth or changing grant custody. */
+export function preloadHostedGoogleConnect(): void {
+  if (typeof window === "undefined" || Capacitor.isNativePlatform() || !isHostedWebOAuthOrigin(window.location.origin)) return;
+  void preloadGoogleIdentityServices().catch(() => {
+    // The initiating connect action can retry SDK loading.
+  });
+}
 
 const AUTH_ENDPOINT = "https://accounts.google.com/o/oauth2/v2/auth";
 const G = "https://www.googleapis.com/auth/";
@@ -243,18 +252,18 @@ export function phoneHandoff(connector: GoogleConnector, includeOtherContacts?: 
   return { connector, deepLink: `hushh://one/connect/google/${connector}${suffix}` };
 }
 
-// Keep only a blocked Gmail attempt long enough for the original Add/Reconnect
-// control to supply a fresh gesture. No OAuth code has been issued at this point.
-let blockedMailPopup: {
+// Keep a blocked Gmail or Calendar attempt until the original control supplies a
+// fresh gesture. Google has yet to issue an authorization code.
+let blockedGooglePopup: {
   key: string;
   current: () => boolean;
   resume: () => Promise<ConnectOutcome>;
   timer: ReturnType<typeof setTimeout>;
 } | undefined;
 
-function clearBlockedMailPopup() {
-  if (blockedMailPopup) clearTimeout(blockedMailPopup.timer);
-  blockedMailPopup = undefined;
+function clearBlockedGooglePopup() {
+  if (blockedGooglePopup) clearTimeout(blockedGooglePopup.timer);
+  blockedGooglePopup = undefined;
 }
 
 /** Sign in on this phone, seal the code to the agent, and let the agent redeem it. */
@@ -295,9 +304,10 @@ export async function connectGoogleConnector(
   const capability = deps.vaultOwnerCapability;
   if (!capability) return { ok: false, code: 'PRIVATE_AGENT_UNLOCK_REQUIRED' };
   if (!current()) return { ok: false, code: changedCode() };
-  const popupKey = JSON.stringify([owner, vaultEpoch, connector, deps.mailAccount ?? null, webOrigin]);
-  const blocked = blockedMailPopup;
-  clearBlockedMailPopup();
+  const requestedScopes = connectorScopes(connector, deps.includeOtherContacts, deps.includeCalendarList);
+  const popupKey = JSON.stringify([owner, vaultEpoch, connector, requestedScopes, deps.mailAccount ?? null, webOrigin]);
+  const blocked = blockedGooglePopup;
+  clearBlockedGooglePopup();
   if (browserSupported && blocked?.key === popupKey && blocked.current()) return blocked.resume();
   // Prove this installation can reach its owner's session-only connector door
   // before asking Google for any new authority.
@@ -344,7 +354,6 @@ export async function connectGoogleConnector(
     return { ok: false, code: current() ? (error instanceof Error ? error.message : 'GOOGLE_TRANSITION_UNAVAILABLE') : changedCode() };
   }
   const approvedClient = client;
-  const requestedScopes = connectorScopes(connector, deps.includeOtherContacts, deps.includeCalendarList);
   async function authorize(): Promise<ConnectOutcome> {
     let verifier: string | null = null;
     let code: string;
@@ -366,10 +375,10 @@ export async function connectGoogleConnector(
       }
       if (!current()) throw new Error(changedCode());
     } catch (error) {
-      if (connector === "gmail" && error instanceof Error && error.message === "GOOGLE_POPUP_BLOCKED" && current()) {
-        clearBlockedMailPopup();
-        blockedMailPopup = { key: popupKey, current, resume: authorize,
-          timer: setTimeout(clearBlockedMailPopup, 60_000) };
+      if ((connector === "gmail" || connector === "calendar") && error instanceof Error && error.message === "GOOGLE_POPUP_BLOCKED" && current()) {
+        clearBlockedGooglePopup();
+        blockedGooglePopup = { key: popupKey, current, resume: authorize,
+          timer: setTimeout(clearBlockedGooglePopup, 60_000) };
       }
       return { ok: false, code: error instanceof Error ? error.message : "SIGN_IN_INCOMPLETE" };
     }
@@ -396,7 +405,9 @@ export async function connectGoogleConnector(
 /** Plain words for every outcome the person can see. */
 export function connectRefusalMessage(code: string, connectorName: string): string {
   switch (code) {
-    case "GOOGLE_POPUP_BLOCKED": return "Google sign-in was blocked. Try the same Mail action again, or allow pop-ups for this site.";
+    case "GOOGLE_POPUP_BLOCKED": return connectorName === "Calendar"
+      ? "Google sign-in was blocked. Try connecting Calendar again, or allow pop-ups for this site."
+      : "Google sign-in was blocked. Try the same Mail action again, or allow pop-ups for this site.";
     case 'MAIL_BROWSER_NOT_CONFIGURED': return 'Browser sign-in is not configured on this private agent yet.';
     case 'MAIL_ACCOUNT_ALREADY_CONNECTED': return `This ${connectorName} account is already connected. Choose another Google account.`;
     case 'MAIL_ACCOUNT_MISMATCH': return `Choose the same Google account to reconnect this ${connectorName} account.`;

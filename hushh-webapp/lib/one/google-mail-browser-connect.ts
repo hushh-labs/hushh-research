@@ -11,7 +11,6 @@ export { HOSTED_WEB_OAUTH_ORIGINS, isHostedWebOAuthOrigin, UAT_MAIL_ORIGIN } fro
 
 const CONNECTOR_DIALOG_HEADINGS: Record<string, string> = {
   gmail: "Connect Gmail",
-  calendar: "Connect Google Calendar",
   drive: "Connect Google Drive",
 };
 
@@ -27,9 +26,8 @@ type CodeClientOptions = {
 
 /**
  * Open Google's sign-in straight from the click that started the connection, with
- * no confirmation first. Only when the browser refuses that window (it no longer
- * counts the click as recent) does the owner see one "Continue with Google" button,
- * whose own click is the fresh gesture the browser wants.
+ * no confirmation first. Mail and Calendar return a blocked popup to their own
+ * connect action, where a fresh tap can resume the prepared sign-in.
  */
 export async function requestHostedBrowserGoogleCode(
   clientId: string,
@@ -45,6 +43,7 @@ export async function requestHostedBrowserGoogleCode(
     throw new Error("SIGN_IN_INCOMPLETE");
   }
   const init = oauth.initCodeClient.bind(oauth);
+  const retryFromConnect = connector === "gmail" || connector === "calendar";
   const titleText = CONNECTOR_DIALOG_HEADINGS[connector] ?? "Connect Google";
   return new Promise((resolve, reject) => {
     let dialog: HTMLDialogElement | undefined;
@@ -75,7 +74,8 @@ export async function requestHostedBrowserGoogleCode(
           error_callback: (error) => (blocked && error?.type === "popup_failed_to_open" ? blocked() : finish()),
         }).requestCode();
       } catch {
-        if (blocked) blocked();
+        if (connector === "calendar") finish(undefined, "SIGN_IN_INCOMPLETE");
+        else if (blocked) blocked();
         else finish();
       }
     }
@@ -108,7 +108,7 @@ export async function requestHostedBrowserGoogleCode(
         finish();
       }
     }
-    open(connector === "gmail" ? () => finish(undefined, "GOOGLE_POPUP_BLOCKED") : askToContinue);
+    open(retryFromConnect ? () => finish(undefined, "GOOGLE_POPUP_BLOCKED") : askToContinue);
   });
 }
 
