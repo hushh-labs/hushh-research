@@ -105,7 +105,7 @@ def location_facts(has: Any, columns: Any, uuid_sql: Any, *, historical: bool):
           'circle_id',CASE WHEN recorded_location.metadata->>'circle_id' ~* '^[0-9a-f-]{36}$' THEN recorded_location.metadata->>'circle_id' END,
           'circle_name',CASE WHEN jsonb_typeof(recorded_location.metadata->'circle_name')='string' THEN left(recorded_location.metadata->>'circle_name',160) END,
           'actor_is_self',CASE WHEN recorded_location.actor_user_id IS NOT NULL THEN recorded_location.actor_user_id=f.user_id END,
-          'reason',CASE WHEN recorded_location.metadata->>'reason' IN('owner_revoke','recipient_revoke','owner_shorten','recipient_shorten','expired','circle_membership_ended','circle_deleted','connection_disconnected') THEN recorded_location.metadata->>'reason' END,
+          'reason',CASE WHEN recorded_location.metadata->>'reason' IN('owner_revoke','recipient_revoke','owner_shorten','recipient_shorten','expired','circle_membership_ended','circle_deleted','connection_disconnected','replaced') THEN recorded_location.metadata->>'reason' END,
           'approval_mode',CASE WHEN recorded_location.metadata->>'approval_mode' IN('automatic','manual') THEN recorded_location.metadata->>'approval_mode' END,
           'added_duration_hours',CASE WHEN jsonb_typeof(recorded_location.metadata->'added_duration_hours') IN('number','string') THEN left(recorded_location.metadata->>'added_duration_hours',32) END))""")
     source_kinds = ["to_jsonb(" + alias + ")->'metadata'->>'share_kind'" for alias in grants]
