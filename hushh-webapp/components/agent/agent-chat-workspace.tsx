@@ -953,6 +953,14 @@ const headerScrollCompactionStates = new WeakMap<
   HTMLElement,
   HeaderScrollCompactionState
 >();
+// Leave the portrait controls reachable while the rename or its result is visible.
+// Sonner already supplies 16px on mobile and 24px on desktop above the notice.
+const CHAT_RENAME_NOTICE = [
+  "mt-[104px] md:mt-[142px] !py-0 min-h-[46px]",
+  "[&_[data-action]]:min-h-[44px] [&_[data-action]]:min-w-[44px]",
+  "[&_[data-action]]:!rounded-[10px] [&_[data-action]]:!border-[6px] [&_[data-action]]:!border-solid [&_[data-action]]:!border-transparent [&_[data-action]]:!bg-clip-padding",
+].join(" ");
+
 const HEADER_COMPACTION_TRAVEL_PX = 96;
 const HEADER_SCROLLED_TOP_PX = 6;
 const HEADER_SCROLL_JITTER_PX = 0.2;
@@ -6622,6 +6630,7 @@ export function AgentChatWorkspace({
       const previousRequest = historyActionRequest.current.get(id);
       let used = false;
       toast.success("Agent chat renamed.", {
+        className: CHAT_RENAME_NOTICE,
         action: { label: "Undo", onClick: async () => {
           if (used || !current() || previousRequest !== historyActionRequest.current.get(id)) return;
           const token = getVaultOwnerToken();
@@ -6634,9 +6643,9 @@ export function AgentChatWorkspace({
             });
             if (!current() || previousRequest !== historyActionRequest.current.get(id)) return;
             setConversations(rows => rows.map(row => row.id === id ? restored : row));
-            toast.success("Chat name restored.");
+            toast.success("Chat name restored.", { className: CHAT_RENAME_NOTICE });
           } catch {
-            if (current()) toast.error("Couldn’t verify Undo. Check the name in Chat History.");
+            if (current()) toast.error("Couldn’t verify Undo. Check the name in Chat History.", { className: CHAT_RENAME_NOTICE });
           } finally {
             if (current()) void loadConversationList(true).catch(() => undefined);
           }
