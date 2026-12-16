@@ -60,7 +60,7 @@ function Fixture() {
     circleId="trusted"
     circleName="Trusted"
     onLoadEligibleConnections={async () => ({ eligibleConnections, pendingInvites: [], remainingCapacity: 50 })}
-    onInviteConnections={async () => {}}
+    onInviteConnections={async (_id, userIds) => userIds}
     onCancelMemberInvite={async () => {}}
   />
   );

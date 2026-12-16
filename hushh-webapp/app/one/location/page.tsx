@@ -9570,22 +9570,25 @@ export function OneLocationAgentPageContent({
       if (!vaultOwnerToken) {
         throw new Error("Unlock One before inviting people.");
       }
-      if (!inviteeUserIds.length) return;
+      if (!inviteeUserIds.length) return [];
       setBusy("circleMemberInvite");
       try {
-        await OneLocationService.createNamedCircleMemberInvites({
+        const { added: addedIds } = await OneLocationService.addNamedCircleMembers({
           vaultOwnerToken,
           circleId,
           inviteeUserIds,
         });
-        trackOneLocationJourneyAction({
-          action: "circle_member_invited",
-          routeId: "one_location",
-          targetType: "circle",
-          countBucket: oneLocationCountBucket(inviteeUserIds.length),
-        });
+        if (addedIds.length > 0) {
+          trackOneLocationJourneyAction({
+            action: "circle_member_invited",
+            routeId: "one_location",
+            targetType: "circle",
+            countBucket: oneLocationCountBucket(addedIds.length),
+          });
+        }
         scheduleNamedCircleStateRefresh();
         await refreshSmsRoster();
+        return addedIds;
       } catch (error) {
         throw new Error(
           oneLocationErrorMessage(error, "Could not add them to the Circle."),
