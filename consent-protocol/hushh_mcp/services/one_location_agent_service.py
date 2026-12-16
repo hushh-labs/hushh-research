@@ -21,6 +21,7 @@ from typing import Any, Iterator, NotRequired, TypedDict, cast
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 
 from api.utils.fcm_messages import build_push_message
 from api.utils.firebase_admin import ensure_firebase_admin
@@ -33,6 +34,7 @@ from hushh_mcp.operons.location.policy import (
     LOCATION_PEER_UNAVAILABLE,
     LOCATION_PEER_UNAVAILABLE_MESSAGE,
     MAX_LOCATION_SHARE_HOURS,
+    MAX_SCHEDULED_TRIP_SHARE_HOURS,
     TIMED_LOCATION_SHARE_DURATION_MODE,
     UNTIL_STOPPED_LOCATION_SHARE_DURATION_MODE,
     format_duration_label,
@@ -252,6 +254,17 @@ class OneLocationAgentError(RuntimeError):
         self.message = message
         self.status_code = status_code
         super().__init__(message)
+
+
+# Migration 489's exact PostgreSQL definition, also recognized by replay of 150.
+# Presence of the name alone proves nothing: 150 and 489 use the same name.
+_TRIP_CONSTRAINT = (
+    "CHECK ((((duration_mode = 'timed'::text) AND (duration_hours IS NOT NULL) AND "
+    "(duration_hours > (0)::numeric) AND ((duration_hours <= (24)::numeric) OR "
+    "((source_circle_id IS NOT NULL) AND (duration_hours <= (720)::numeric))) AND "
+    "(expires_at IS NOT NULL)) OR ((duration_mode = 'until_stopped'::text) AND "
+    "(duration_hours IS NULL) AND (expires_at IS NULL))))"
+)
 
 
 def _utcnow() -> datetime:
@@ -6681,6 +6694,103 @@ class OneLocationAgentService:
                 status_code=500,
             ) from exc
 
+    def _extended_trips_supported(self) -> bool:
+        # Resolve the same relation as the writer on this database connection.
+        # A missing, unvalidated, shadowed or different predicate stays closed.
+        try:
+            row = self._execute_one(
+                """SELECT COUNT(*) = 1 AND bool_and(
+                     c.conname = 'one_location_share_grants_duration_contract'
+                     AND c.convalidated AND NOT c.connoinherit
+                     AND pg_catalog.pg_get_constraintdef(c.oid) = :definition
+                   ) AS supported
+                   FROM pg_catalog.pg_constraint c
+                   JOIN pg_catalog.pg_class r ON r.oid = c.conrelid
+                   JOIN pg_catalog.pg_attribute a ON a.attrelid = r.oid
+                     AND a.attname = 'duration_hours' AND a.attnum = ANY(c.conkey)
+                   WHERE c.conrelid = pg_catalog.to_regclass('one_location_share_grants')
+                     AND c.contype = 'c' AND r.relpersistence = 'p' AND r.relkind = 'r'""",
+                {"definition": _TRIP_CONSTRAINT},
+            )
+        except (DatabaseExecutionError, SQLAlchemyError):
+            return False
+        return bool(row and row.get("supported") is True)
+
+    def require_circle_trip_duration(
+        self,
+        hours: float | None,
+        *,
+        starts_at: datetime | None = None,
+        ends_at: datetime | None = None,
+        supported: Callable[[], bool] | None = None,
+    ) -> None:
+        # Compare exact timestamps before the display duration is rounded to
+        # hundredths of an hour. A scheduled start can itself be days away.
+        extended = (hours is not None and hours > MAX_LOCATION_SHARE_HOURS) or (
+            starts_at is not None
+            and ends_at is not None
+            and ends_at - starts_at > timedelta(hours=MAX_LOCATION_SHARE_HOURS)
+        )
+        if extended and not (supported or self._extended_trips_supported)():
+            raise OneLocationAgentError(
+                "LOCATION_CIRCLE_TRIP_UNAVAILABLE",
+                "Circle trips longer than 24 hours are unavailable. Choose 24 hours or less and review again.",
+                status_code=409,
+            )
+
+    def _resolve_grant_duration(
+        self,
+        *,
+        duration_hours: float | None,
+        duration_mode: str | None,
+        share_kind: str,
+        source_circle_id: str | None,
+        starts_at: datetime | None,
+        reviewed_expires_at: datetime | str | None,
+        now: datetime,
+    ) -> tuple[float | None, datetime | None, str, bool]:
+        """Resolve consent terms identically for scheduled and atomic grants."""
+        duration_anchor = starts_at if (starts_at is not None and starts_at > now) else now
+        trip_max = (
+            MAX_SCHEDULED_TRIP_SHARE_HOURS
+            if source_circle_id
+            and (starts_at is not None or (duration_hours or 0) > MAX_LOCATION_SHARE_HOURS)
+            else None
+        )
+        duration, expires_at, resolved_duration_mode = _resolve_share_duration(
+            duration_hours=duration_hours,
+            duration_mode=duration_mode,
+            share_kind=share_kind,
+            now=duration_anchor,
+            max_hours=trip_max,
+        )
+        reviewed_expires_dt = (
+            _parse_datetime(reviewed_expires_at, field_name="expiresAt")
+            if reviewed_expires_at is not None
+            else None
+        )
+        if resolved_duration_mode == TIMED_LOCATION_SHARE_DURATION_MODE and source_circle_id:
+            self.require_circle_trip_duration(
+                duration_hours, starts_at=duration_anchor, ends_at=reviewed_expires_dt
+            )
+        if (
+            reviewed_expires_dt is not None
+            and resolved_duration_mode == TIMED_LOCATION_SHARE_DURATION_MODE
+        ):
+            if reviewed_expires_dt <= duration_anchor:
+                raise OneLocationAgentError(
+                    "LOCATION_GRANT_EXPIRED",
+                    "The reviewed location share end time has already passed.",
+                    status_code=409,
+                )
+            return duration, reviewed_expires_dt, resolved_duration_mode, True
+        return (
+            duration,
+            expires_at,
+            resolved_duration_mode,
+            duration_anchor > now and expires_at is not None,
+        )
+
     def create_grant(
         self,
         *,
@@ -6803,42 +6913,18 @@ class OneLocationAgentService:
             _parse_datetime(starts_at, field_name="startsAt") if starts_at is not None else None
         )
         now_utc = _utcnow()
-        duration_anchor = (
-            starts_at_dt if (starts_at_dt is not None and starts_at_dt > now_utc) else now_utc
-        )
         resolved_kind = share_kind or _classify_share_kind(reason)
-        trip_max = (
-            720.0
-            if source_circle_id and (starts_at_dt is not None or (duration_hours or 0) > 24.0)
-            else None
+        duration, expires_at, resolved_duration_mode, explicit_expiry_override = (
+            self._resolve_grant_duration(
+                duration_hours=duration_hours,
+                duration_mode=duration_mode,
+                share_kind=resolved_kind,
+                source_circle_id=source_circle_id,
+                starts_at=starts_at_dt,
+                reviewed_expires_at=_reviewed_expires_at,
+                now=now_utc,
+            )
         )
-        duration, expires_at, resolved_duration_mode = _resolve_share_duration(
-            duration_hours=duration_hours,
-            duration_mode=duration_mode,
-            share_kind=resolved_kind,
-            now=duration_anchor,
-            max_hours=trip_max,
-        )
-        explicit_expiry_override = False
-        reviewed_expires_dt = (
-            _parse_datetime(_reviewed_expires_at, field_name="expiresAt")
-            if _reviewed_expires_at is not None
-            else None
-        )
-        if (
-            reviewed_expires_dt is not None
-            and resolved_duration_mode == TIMED_LOCATION_SHARE_DURATION_MODE
-        ):
-            if reviewed_expires_dt <= duration_anchor:
-                raise OneLocationAgentError(
-                    "LOCATION_GRANT_EXPIRED",
-                    "The reviewed location share end time has already passed.",
-                    status_code=409,
-                )
-            expires_at = reviewed_expires_dt
-            explicit_expiry_override = True
-        elif starts_at_dt is not None and starts_at_dt > now_utc and expires_at is not None:
-            explicit_expiry_override = True
         if _auto_approve_until is not None:
             # The request duration was validated above. A rule ending in five
             # minutes may grant five minutes despite the normal 15-minute minimum.
@@ -7148,47 +7234,18 @@ class OneLocationAgentService:
         starts_at_dt = (
             _parse_datetime(starts_at, field_name="startsAt") if starts_at is not None else None
         )
-        now_for_duration = _utcnow()
-        duration_anchor = (
-            starts_at_dt
-            if (starts_at_dt is not None and starts_at_dt > now_for_duration)
-            else now_for_duration
-        )
         resolved_kind = share_kind or _classify_share_kind(reason)
-        trip_max = (
-            720.0
-            if source_circle_id and (starts_at_dt is not None or (duration_hours or 0) > 24.0)
-            else None
+        duration, expires_at, resolved_duration_mode, explicit_expiry_override = (
+            self._resolve_grant_duration(
+                duration_hours=duration_hours,
+                duration_mode=duration_mode,
+                share_kind=resolved_kind,
+                source_circle_id=source_circle_id,
+                starts_at=starts_at_dt,
+                reviewed_expires_at=_reviewed_expires_at,
+                now=_utcnow(),
+            )
         )
-        duration, expires_at, resolved_duration_mode = _resolve_share_duration(
-            duration_hours=duration_hours,
-            duration_mode=duration_mode,
-            share_kind=resolved_kind,
-            now=duration_anchor,
-            max_hours=trip_max,
-        )
-        explicit_expiry_override = False
-        reviewed_expires_dt = (
-            _parse_datetime(_reviewed_expires_at, field_name="expiresAt")
-            if _reviewed_expires_at is not None
-            else None
-        )
-        if (
-            reviewed_expires_dt is not None
-            and resolved_duration_mode == TIMED_LOCATION_SHARE_DURATION_MODE
-        ):
-            if reviewed_expires_dt <= duration_anchor:
-                raise OneLocationAgentError(
-                    "LOCATION_GRANT_EXPIRED",
-                    "The reviewed location share end time has already passed.",
-                    status_code=409,
-                )
-            expires_at = reviewed_expires_dt
-            explicit_expiry_override = True
-        elif (
-            starts_at_dt is not None and starts_at_dt > now_for_duration and expires_at is not None
-        ):
-            explicit_expiry_override = True
         # Record which relationship authorized this share. When the caller names
         # a Circle it must be that Circle; otherwise a Circle-only peer still
         # gets its source Circle stamped, so revoking the Circle later revokes
