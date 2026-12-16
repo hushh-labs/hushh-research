@@ -201,8 +201,12 @@ function useAccountCheck(provider: GoogleConnector | null, status: string) {
       if (signal.aborted) return;
       try {
         const accounts = await privateGoogleAccounts(provider, signal);
-        if (!signal.aborted) {
-          setResult({ scope, accounts: mapLiveGoogleAccounts(accounts), checkedAt: new Date(), grantChanged });
+        if (signal.aborted) return;
+        const rows = mapLiveGoogleAccounts(accounts);
+        setResult({ scope, accounts: rows, checkedAt: new Date(), grantChanged });
+        if (provider === "calendar" &&
+            (!rows.length || rows.some(row => row.status === "connected" && !row.canManage))) {
+          return { grantChanged };
         }
         return;
       } catch {
@@ -213,19 +217,20 @@ function useAccountCheck(provider: GoogleConnector | null, status: string) {
     };
     let inventory = check();
     // Delivery can trigger a read before Calendar verifies the completed connection.
-    // Repair only that failed read. Completion itself grants no account permissions.
-    const retryFailedCalendarRead = async (ownerId: string | null) => {
+    // Completion identifies the owner only. Recheck stale inventory once per
+    // delivery and let the fresh account rows establish permissions.
+    const retryCalendarRead = async (ownerId: string | null) => {
       if (!ownerId) return;
       const current = inventory;
-      const failure = await current;
-      if (!failure || current !== inventory || active?.signal.aborted) return;
+      const stale = await current;
+      if (!stale || current !== inventory || active?.signal.aborted) return;
       const principal = snapshotValidatedAuthSessionPrincipal();
       if (principal?.ownerId !== ownerId || principal.generation !== scope.generation ||
           snapshotVaultSessionEpoch() !== scope.epoch) return;
-      inventory = check(failure.grantChanged);
+      inventory = check(stale.grantChanged).then(() => undefined);
     };
     const unsubscribe = provider === "calendar"
-      ? subscribeCalendarConnectionChanged(retryFailedCalendarRead)
+      ? subscribeCalendarConnectionChanged(retryCalendarRead)
       : undefined;
     const onGoogleChanged = (event: Event) => {
       const detail = (event as CustomEvent<PrivateGoogleConnectorChangedDetail | undefined>).detail;
