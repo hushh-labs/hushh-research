@@ -14,6 +14,8 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ApiService } from "@/lib/services/api-service";
 import { LegalAcceptanceService } from "@/lib/services/legal-acceptance-service";
 import { useAuth } from "@/lib/firebase/auth-context";
+import { auth } from "@/lib/firebase/config";
+import { fetchSignInMethodsForEmail } from "firebase/auth";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { SessionVerificationRecovery } from "@/components/auth/session-verification-recovery";
@@ -107,11 +109,11 @@ function debugError(label: string, error?: unknown) {
   console.error(label);
 }
 
-function authErrorMessage(error: unknown): string {
+export function authErrorMessage(error: unknown): string {
   if (error && typeof error === "object" && "code" in error) {
     const code = String((error as { code?: unknown }).code ?? "");
     if (code === "auth/account-exists-with-different-credential") {
-      return "An account already exists with this mail using a different sign-in method.";
+      return "An account already exists with this email using a different sign-in method.";
     }
     if (code === "auth/network-request-failed") {
       return "Network error. Check your connection and try again.";
@@ -123,6 +125,32 @@ function authErrorMessage(error: unknown): string {
   return error instanceof Error && error.message
     ? error.message
     : "Sign-in failed. Please try again.";
+}
+
+const COLLISION_PROVIDER_LABELS: Readonly<Record<string, string>> = {
+  "google.com": "Google",
+  "apple.com": "Apple",
+  "microsoft.com": "Microsoft",
+};
+
+export function collisionSignInMessage(methods: readonly string[]): string | null {
+  const provider = methods.map((method) => COLLISION_PROVIDER_LABELS[method]).find(Boolean);
+  return provider ? `This email already uses ${provider}. Continue with ${provider}.` : null;
+}
+
+async function signInFailureMessage(error: unknown): Promise<string> {
+  const fallback = authErrorMessage(error);
+  if (!error || typeof error !== "object" || (error as { code?: unknown }).code !== "auth/account-exists-with-different-credential") {
+    return fallback;
+  }
+  const email = (error as { customData?: { email?: unknown } }).customData?.email;
+  if (typeof email !== "string" || !email) return fallback;
+  try {
+    const methods = await fetchSignInMethodsForEmail(auth, email);
+    return collisionSignInMessage(methods) ?? fallback;
+  } catch {
+    return fallback;
+  }
 }
 
 export function AuthStep({
@@ -761,7 +789,7 @@ export function AuthStep({
               routeAfter,
             };
         })
-        .catch((error: unknown) => {
+        .catch(async (error: unknown) => {
           if (controller.signal.aborted || providerAttemptRef.current?.id !== attempt.id) {
             return {
               status: "blocked" as const,
@@ -787,7 +815,7 @@ export function AuthStep({
           if (!cancelled) {
             morphyToast.error(
               `Could not sign in with ${PROVIDER_NAMES[provider]}.`,
-              { description: authErrorMessage(error) },
+              { description: await signInFailureMessage(error) },
             );
           }
           return {
