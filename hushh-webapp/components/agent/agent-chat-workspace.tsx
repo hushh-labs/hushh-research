@@ -8162,24 +8162,31 @@ export function AgentChatWorkspace({
         };
       }
 
-      if (
-        toolEvent.actionId === "tasks.create" ||
-        toolEvent.actionId === "tasks.complete" ||
-        toolEvent.actionId === "tasks.remove"
-      ) {
+      if (toolEvent.actionId === "tasks.remove") {
+        // The Pod only proposed removal. A confirmation tap has no deletion receipt.
+        const summary = "I couldn’t remove this task from Chat.";
+        toast.error(summary);
+        return {
+          status: "failed",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: summary,
+        };
+      }
+
+      if (toolEvent.actionId === "tasks.create" || toolEvent.actionId === "tasks.complete") {
         const title = String(toolEvent.slots?.title ?? "").trim();
         const summary =
           toolEvent.actionId === "tasks.create"
             ? title
               ? `Task saved: ${title}.`
               : "Task saved."
-            : toolEvent.actionId === "tasks.complete"
-              ? title
-                ? `Marked complete: ${title}.`
-                : "Task updated."
-              : title
-                ? `Removed task: ${title}.`
-                : "Task removed.";
+            : title
+              ? toolEvent.slots.completed === false
+                ? `Reopened task: ${title}.`
+                : `Marked complete: ${title}.`
+              : "Task updated.";
         toast.success(summary);
         return {
           status: "succeeded",
