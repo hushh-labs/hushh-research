@@ -9,7 +9,15 @@ function profileWritingIcon(Glyph: Icon, accent: { x: number; y: number; width: 
   function ProfileWritingIcon({ size = "1em", className, style, ...props }: AgentIconProps) {
     const paintId = useId();
     return <Glyph {...props} size={size} weight="regular" aria-hidden="true"
-      className={className} style={{ ...style, color: "var(--ios-account-label)" }} fill={`url(#${paintId})`}>
+      data-profile-writing-icon="true"
+      data-profile-motion="writing"
+      className={className}
+      style={{
+        ...style,
+        color: "var(--ios-account-label)",
+        ["--profile-pattern-paint" as string]: `url(#${paintId})`,
+      }}
+      fill={`url(#${paintId})`}>
       <defs>
         <pattern id={paintId} patternUnits="userSpaceOnUse" width="256" height="256">
           <rect width="256" height="256" fill="currentColor" />

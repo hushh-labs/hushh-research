@@ -8,7 +8,10 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping
+
+if TYPE_CHECKING:
+    from hushh_mcp.services.pod_connector_credentials import ConnectorCredential
 
 ACCOUNT_ID = re.compile(r"^[a-f0-9]{32}$")
 MAX_ACCOUNTS = 20
@@ -33,7 +36,9 @@ def public_account_id(credential: Any) -> str:
     )
 
 
-def find_account(current: Mapping[str, Any], account_id: str, connector_id: str = "gmail") -> Any:
+def find_account(
+    current: Mapping[str, ConnectorCredential], account_id: str, connector_id: str = "gmail"
+) -> ConnectorCredential | None:
     return next(
         (
             item

@@ -119,6 +119,7 @@ function TopShellTabsBody({
   const usesModuleSegmentedTabs =
     tabSet.id === "public" ||
     tabSet.id === "wallet" ||
+    tabSet.id === "vault" ||
     tabSet.id === "calendar" ||
     tabSet.id === "location" ||
     tabSet.id === "connect" ||
@@ -283,9 +284,10 @@ function TopShellTabsBody({
               // (no authenticated route reachable locally without reviewer
               // credentials) at desktop and mobile widths against Location
               // side by side.
-              tabSet.id === "wallet"
-                ? "h-9 w-full max-w-[1080px] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
-                : "h-9 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
+              //
+              // Wallet joined 2026-12 and no longer has a wider rail of its own:
+              // its shell, its top bar and this strip are all the agent column.
+              "h-9 w-full max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-[10px] bg-[color:var(--app-neutral-fill)] p-0.5"
             : "h-full w-full",
         )}
         role="tablist"
@@ -404,7 +406,7 @@ function TopShellTabsBody({
               // second animation chasing the first, retargeted every frame.
               tabSwipeState.pagerOwned
                 ? "transition-none"
-                : "transition-transform duration-[200ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))]",
+                : "transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)]",
             )}
             style={{
               transform: indicatorTransform,

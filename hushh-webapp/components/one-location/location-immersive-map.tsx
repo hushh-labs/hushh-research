@@ -4901,7 +4901,12 @@ export function LocationImmersiveMap({
                     data-testid="one-location-map-ghost"
                   >
                     <span
-                      className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--app-accent-surface)] text-[var(--app-accent-deep)] dark:text-[var(--app-accent-bright)]"
+                      className={cn(
+                        "grid h-9 w-9 shrink-0 place-items-center rounded-full transition-colors duration-[160ms]",
+                        isGhostMode
+                          ? "bg-[var(--app-accent-surface)] text-[var(--app-accent-deep)] dark:text-[var(--app-accent-bright)]"
+                          : "bg-foreground/[0.06] text-muted-foreground dark:bg-white/[0.08]",
+                      )}
                       aria-hidden="true"
                     >
                       {isGhostMode ? (
@@ -4920,7 +4925,6 @@ export function LocationImmersiveMap({
                       id="one-location-map-ghost-toggle"
                       data-testid="one-location-map-ghost-toggle"
                       checked={isGhostMode}
-                      disabled={busy === "presence"}
                       onCheckedChange={() => void setPresence()}
                     />
                   </div>

@@ -1,0 +1,22 @@
+.dialog { width: min(calc(100vw - 1.5rem), 28rem); max-width: 28rem; gap: .9rem; padding: 1.25rem; border-radius: 1rem; font-family: var(--font-app-body); }
+.header { flex: none; gap: .2rem; padding-right: 1.5rem; text-align: left; }
+.form { display: grid; min-width: 0; gap: .95rem; }
+.field { display: grid; grid-template-columns: minmax(0, 1fr); gap: .35rem; min-width: 0; margin: 0; padding: 0; border: 0; font-size: var(--type-form-label-size); font-weight: var(--type-form-label-weight); line-height: var(--type-form-label-line); color: var(--app-label); }
+.field legend { padding: 0; margin-bottom: .35rem; font-size: inherit; font-weight: inherit; line-height: inherit; }
+.field input:not([type="radio"]) { font-weight: 400; }
+/* Segmented pills: real radio buttons, so arrow keys and screen readers work, drawn as one track. */
+.choices { display: grid; grid-template-columns: repeat(var(--choice-count, 4), minmax(0, 1fr)); gap: .2rem; padding: .2rem; border-radius: 999px; background: var(--app-segmented-track-surface, var(--app-neutral-fill)); }
+.choices[data-count="3"] { --choice-count: 3; }
+.choice { position: relative; display: block; min-width: 0; cursor: pointer; }
+.choice input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.choice span { display: grid; place-items: center; min-height: 36px; padding: 0 .4rem; border-radius: 999px; color: var(--app-secondary-label); font-size: var(--type-form-label-size); font-weight: 550; line-height: 1.2; text-align: center; white-space: nowrap; transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease; }
+.choice input:checked + span { background: var(--app-segmented-active-surface, var(--app-card-surface-default-solid)); color: var(--app-label); box-shadow: var(--app-segmented-active-shadow, 0 1px 2px rgb(0 0 0 / .14)); }
+.choice input:focus-visible + span { outline: 2px solid var(--app-accent); outline-offset: 1px; }
+.choice input:disabled + span { opacity: .6; }
+.note, .error { margin: 0; font-size: var(--profile-type-description-size, 13px); line-height: var(--profile-type-description-line, 19px); }
+.note { color: var(--app-secondary-label); }
+.error { color: var(--app-destructive); overflow-wrap: anywhere; }
+.actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .5rem; padding-top: .15rem; }
+.actions button { min-height: 44px; }
+@media (max-width: 480px) { .dialog { width: calc(100vw - 1rem); padding-bottom: max(1.25rem, env(safe-area-inset-bottom)); } .choice span { padding: 0 .2rem; font-size: 14px; } .actions button { flex: 1 1 0; } }
+@media (prefers-reduced-motion: reduce) { .choice span { transition: none; } }

@@ -3,7 +3,6 @@
 import { useCallback, useId, useState } from "react";
 import { SettingsRow } from "@/components/app-ui/settings-ui";
 import { PROFILE_ICONS } from "@/components/icons/profile-icons";
-import { Timer } from "@/components/icons";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -34,17 +33,17 @@ function EmailFrequencySelect({ model }: { model: EmailPreferenceModel }) {
   const enabled = model.enabledDraft, frequency = model.frequencyDraft;
   return (
     <SettingsRow
-      icon={Timer}
+      icon={PROFILE_ICONS.timer}
       iconTone="capability"
       title={
         <Select value={frequency} disabled={model.busy} open={frequencyMenu !== null} onOpenChange={setFrequencyOpen} onValueChange={(value) => model.edit(enabled, value as EmailFrequency)}>
-          <SelectTrigger aria-label="Email frequency" data-voice-control-id="one_email_updates_frequency" className="min-h-11 w-full border-0 bg-transparent px-0 text-inherit shadow-none dark:bg-transparent">
+          <SelectTrigger aria-label="Email frequency" data-voice-control-id="one_email_updates_frequency" className="h-9 min-h-9 w-full border-0 bg-transparent px-0 text-inherit shadow-none dark:bg-transparent">
             <SelectValue />
           </SelectTrigger>
           <SelectContent align="end" position="popper">
-            <SelectItem value="weekly" className="min-h-11 py-2.5">Weekly digest</SelectItem>
-            <SelectItem value="daily" className="min-h-11 py-2.5">Daily tips</SelectItem>
-            <SelectItem value="updates" className="min-h-11 py-2.5">Product updates only</SelectItem>
+            <SelectItem value="weekly" className="min-h-9 py-1.5">Weekly digest</SelectItem>
+            <SelectItem value="daily" className="min-h-9 py-1.5">Daily tips</SelectItem>
+            <SelectItem value="updates" className="min-h-9 py-1.5">Product updates only</SelectItem>
           </SelectContent>
         </Select>
       }

@@ -2,7 +2,7 @@
 
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { NativeChatChrome } from "@/components/app-ui/native-chat-chrome";
-import { MoonIcon as Moon, DesktopIcon as Monitor, SunIcon as Sun } from "@/components/icons";
+import { Check, MoonIcon as Moon, DesktopIcon as Monitor, SunIcon as Sun } from "@/components/icons";
 import { useTheme } from "next-themes";
 
 import {
@@ -14,6 +14,7 @@ import {
 import { Icon } from "@/lib/morphy-ux/ui";
 import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
 import {
+  commitThemeTransition,
   resolveThemePreference,
   type ThemePreference,
 } from "@/lib/theme/theme-preference";
@@ -62,8 +63,10 @@ export function useStableThemeSelection() {
 
   const selectTheme = useCallback(
     (nextTheme: ThemeOption) => {
-      setActiveTheme(nextTheme);
-      setTheme(nextTheme);
+      commitThemeTransition(nextTheme, () => {
+        setActiveTheme(nextTheme);
+        setTheme(nextTheme);
+      });
     },
     [setTheme],
   );
@@ -204,7 +207,7 @@ export function ThemeToggleCompact({ className }: { className?: string }) {
             >
               <Icon icon={option.icon} size="sm" aria-hidden="true" className="text-current" />
               <span className="flex-1">{option.label}</span>
-              {isActive && <span className="text-xs">✓</span>}
+              {isActive && <Icon icon={Check} size="xs" aria-hidden="true" className="text-current" />}
             </DropdownMenuItem>
           );
         })}

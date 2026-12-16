@@ -202,15 +202,15 @@ export default function TrustedDeviceAuthorizePage() {
           <DevicesProfileIcon className="size-10" aria-hidden />
         </div>
         <h1 className="text-2xl font-semibold tracking-tight">
-          Connect this Hermes device
+          Connect this Puppy One computer
         </h1>
         <p className="mt-3 text-sm leading-6 text-muted-foreground">
-          Approve this computer to use One. Your password stays on Hermes.
+          Approve this computer to use One. Your password stays on your Mac.
         </p>
 
-        <dl className="mt-6 rounded-2xl bg-muted/50 p-4 text-sm">
+        <dl className="mt-6 space-y-2.5 rounded-2xl bg-muted/50 p-4 text-sm">
           <div className="flex justify-between gap-4">
-            <dt className="text-muted-foreground">Hussh account</dt>
+            <dt className="text-muted-foreground">hussh account</dt>
             <dd className="truncate font-medium">
               {user?.email || "Sign in required"}
             </dd>
@@ -221,7 +221,7 @@ export default function TrustedDeviceAuthorizePage() {
               {request.device_name || "Unknown device"}
             </dd>
           </div>
-          <div className="mt-2 flex justify-between gap-4">
+          <div className="flex justify-between gap-4">
             <dt className="text-muted-foreground">Access</dt>
             <dd className="text-right font-medium">
               Trusted until you revoke it
@@ -242,7 +242,7 @@ export default function TrustedDeviceAuthorizePage() {
         ) : null}
         {!complete ? (
           <p className="mt-5 text-sm text-destructive">
-            This approval link is incomplete. Return to Hermes and try again.
+            This approval link is incomplete. Return to Puppy One and try again.
           </p>
         ) : null}
 

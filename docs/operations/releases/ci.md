@@ -504,6 +504,16 @@ Minimum expectation:
 
 UAT Cloud Run provenance is a release blocker. The deploy workflow stamps each backend/frontend revision with `HUSHH_DEPLOY_ENV`, `HUSHH_DEPLOY_SOURCE`, `HUSHH_DEPLOY_SHA`, and `HUSHH_DEPLOY_RUN_ID`, then verifies live traffic with [scripts/ci/verify-cloudrun-revision-provenance.py](../../../scripts/ci/verify-cloudrun-revision-provenance.py). A revision that is unlabelled, manually deployed, or built from a different SHA is classified as `deploy_authority_drift` and must not keep UAT traffic.
 
+### Local CI window
+
+Keep one foreground observer per checkpoint while the Mac is awake. It uses GitHub read access. It does not dispatch, approve or retry jobs.
+
+```bash
+python3 -B scripts/ci/watch_ci_window.py --repo hushh-labs/hushh-research --state tmp/devops-watch/ci-window.json
+```
+
+Add `--once` for a single observation. The observer checks active runs every 40 seconds, refreshes the rolling 24-hour summary every 15 minutes and catches up after sleep. An incomplete scan retains the previous checkpoint. Check its timestamp before relying on the result. Use the attempt and run ID to open the original logs. The summary reports workflow start delay separately from sampled job wait and current queue age. Check the sampled and eligible counts and the partial flag before comparing runs. These times do not establish billing. Keep release-specific watchers active for the exact candidate. The observer reports a failed job once per attempt when sampled, even if a sibling still runs. Job sampling is less frequent than workflow polling. A failed advisory job and a failed workflow are separate events.
+
 Codex-first PR watcher:
 
 ```bash
@@ -696,11 +706,28 @@ Fail-fast contract:
 1. Cheap prerequisites run before expensive web/protocol/integration lanes:
    UI Contracts, secret scan, DCO/base policy where applicable and path resolution.
 2. The `Preflight Gate` stops dependent work when those prerequisites fail.
+   For PRs and uncached merge groups, the existing path filter also selects
+   dependency manifests, lockfiles and Actions changes. A PR with 3,000 or
+   more files, or no file count, requires review because the file list can
+   be incomplete. Before native, web
+   and protocol jobs start, compare the event base with the tested merge SHA
+   using [GitHub dependency review](https://docs.github.com/en/rest/dependency-graph/dependency-review).
+   The read-only step blocks an increased count of a reported advisory for
+   a package in a manifest, across all response pages and severities. It
+   needs no checkout, install, alert secret or additional runner. An API
+   error or malformed evidence fails the step. Retry infrastructure failures.
+   Review flagged pins and check the existing companion before changing them.
+   A clean diff covers only dependencies GitHub reported for that comparison.
+   Repository-wide alert handling and release security checks remain separate.
 3. Governance runs alongside unprivileged functional lanes; its failure still
    refuses the final CI gate, merge and release. This removes serial waiting
    without removing checks or granting credentials. Web Unit Contracts retain
    their separate Governance dependency because Governance publishes their matrix.
    Deployment authorization, migrations and traffic changes keep ordered safeguards.
+   If a focused PR or queue inventory is empty and the resolver commits have
+   identical Git trees, Governance fails immediately. Combine ancestry-only
+   syncs with the next reviewed change. Unverified inventories retain the
+   existing conservative fallback.
 
 Required `CI Status Gate` remains the landing authority on PR and queue commits.
 Destination sync is advisory; the queue verifies the current combined code.

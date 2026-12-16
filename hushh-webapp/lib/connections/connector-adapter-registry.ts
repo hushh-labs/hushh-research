@@ -39,7 +39,7 @@ export type ConnectorContinuationBuildDetail = {
 export type ConnectorAdapter = {
   readonly provider: ConnectorContinuationProvider;
   readonly label: string;
-  readonly profileConnectorId: "gmail" | "google_drive" | null;
+  readonly profileConnectorId: "gmail" | "calendar" | "google_drive" | null;
   readonly supportsInlineDirectiveConnect: boolean;
   readonly buildContinuation: (
     detail?: ConnectorContinuationBuildDetail,
@@ -62,7 +62,7 @@ const CONNECTOR_ADAPTERS: Readonly<Record<ConnectorContinuationProvider, Connect
   calendar: {
     provider: "calendar",
     label: "Calendar",
-    profileConnectorId: null,
+    profileConnectorId: "calendar",
     supportsInlineDirectiveConnect: true,
     buildContinuation: () => ({
       provider: "calendar",

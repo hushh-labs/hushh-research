@@ -680,31 +680,48 @@ export function verbFamilyOf(actionId: string): string {
  * outranks an unboosted one from a "fairer" family. Fairness decides who wins
  * a tie, never who outranks whom.
  */
+const MAX_WARNED_VOICE_ACTION_CACHE = 512;
+const warnedVoiceActionIssues = new Set<string>();
+
 export function interleaveByVerbFamily(
   competing: string[],
   rankOf: (actionId: string) => number,
 ): string[] {
   if (competing.length <= ACTION_ID_SCREEN_SEGMENT_CAP) return competing;
   const byRank = new Map<number, Map<string, string[]>>();
-  competing.forEach((actionId) => {
+  for (let i = 0; i < competing.length; i += 1) {
+    const actionId = competing[i]!;
     const rank = rankOf(actionId);
-    const families = byRank.get(rank) ?? new Map<string, string[]>();
+    let families = byRank.get(rank);
+    if (!families) {
+      families = new Map<string, string[]>();
+      byRank.set(rank, families);
+    }
     const family = verbFamilyOf(actionId);
-    families.set(family, [...(families.get(family) ?? []), actionId]);
-    byRank.set(rank, families);
-  });
+    let bucket = families.get(family);
+    if (!bucket) {
+      bucket = [];
+      families.set(family, bucket);
+    }
+    bucket.push(actionId);
+  }
   const out: string[] = [];
   for (const rank of [...byRank.keys()].sort((a, b) => a - b)) {
     // Insertion order of the family map is first-appearance order, so the
-    // result stays deterministic for a given input.
-    const queues = [...(byRank.get(rank) ?? new Map()).values()];
+    // result stays deterministic for a given input while avoiding O(K^2)
+    // array spread copies and Array.prototype.shift() reindexing.
+    const queues = [...(byRank.get(rank) ?? new Map()).values()].map((items) => ({
+      items,
+      cursor: 0,
+    }));
     let drained = false;
     while (!drained) {
       drained = true;
-      for (const queue of queues) {
-        const next = queue.shift();
-        if (next === undefined) continue;
-        out.push(next);
+      for (let q = 0; q < queues.length; q += 1) {
+        const queue = queues[q]!;
+        if (queue.cursor >= queue.items.length) continue;
+        out.push(queue.items[queue.cursor]!);
+        queue.cursor += 1;
         drained = false;
       }
     }
@@ -730,71 +747,57 @@ function prioritizeAvailableActionIds(
     seen.add(clean);
     deduped.push(clean);
   }
-  const rankOf = (actionId: string): number => {
+  const actionById = new Map<string, ReturnType<typeof getKaiActionById>>();
+  const rankById = new Map<string, number>();
+  const computeRank = (actionId: string): number => {
+    const cachedRank = rankById.get(actionId);
+    if (cachedRank !== undefined) return cachedRank;
     const action = getKaiActionById(actionId);
+    actionById.set(actionId, action);
     if (!action || action.execution_target.status !== "wired") {
-      // An id the generated gateway does not know (or an unwired one) ranks
-      // last and can silently fall off the cap. Surface it in dev so
-      // contract drift is caught before it reads as "action not detected".
-      if (process.env.NODE_ENV !== "production") {
-        console.warn(
-          "[VOICE_CONTEXT] published action id is",
-          action ? "unwired" : "unknown to the generated gateway",
-          ":",
-          actionId,
-        );
+      // Security-governed `manual_only` controls (e.g. credential secrets and
+      // owner-only PKM file actions) are intentionally unwired by contract;
+      // only warn once per genuine drift or unknown gateway id in dev so we do
+      // not spam browser-to-server console forwarding on every render.
+      if (
+        process.env.NODE_ENV !== "production" &&
+        action?.execution_policy !== "manual_only"
+      ) {
+        const issueKey = `${action ? "unwired" : "unknown"}:${actionId}`;
+        if (!warnedVoiceActionIssues.has(issueKey)) {
+          if (warnedVoiceActionIssues.size >= MAX_WARNED_VOICE_ACTION_CACHE) {
+            warnedVoiceActionIssues.clear();
+          }
+          warnedVoiceActionIssues.add(issueKey);
+          console.warn(
+            "[VOICE_CONTEXT] published action id is",
+            action ? "unwired" : "unknown to the generated gateway",
+            ":",
+            actionId,
+          );
+        }
       }
+      rankById.set(actionId, 4);
       return 4;
     }
+    let resolvedRank = 3;
     if (screen && action.reachability.screens.includes(screen)) {
-      // Among the actions this screen owns, the ones that cannot be reached
-      // any other way come first, and within those, the ones tied to
-      // whatever subview is actually open right now come first of all --
-      // see SUBVIEW_ACTION_BOOST. A screen with more local handlers than the
-      // cap can hold should lose the ones the person is not looking at, not
-      // whichever happened to be declared first.
-      //
-      // A route action that loses its slot is still reachable: the relay
-      // admits navigation from any screen whether or not it was submitted
-      // here. A local handler that loses its slot is simply gone, and comes
-      // back from the relay as `action_unavailable` -- which reads as a
-      // broken feature rather than as a full context array.
-      //
-      // Without this, a surface with more actions than the cap drops
-      // whichever happen to be declared last. On Location that was every
-      // action that DOES something, while nineteen ways to open a tab kept
-      // their slots.
-      if (action.execution_target.path === "route") return 2;
-      return boosted.has(actionId) ? 0 : 1;
+      resolvedRank =
+        action.execution_target.path === "route"
+          ? 2
+          : boosted.has(actionId)
+            ? 0
+            : 1;
     }
-    return 3;
+    rankById.set(actionId, resolvedRank);
+    return resolvedRank;
   };
   const ranked = deduped
-    .map((actionId, index) => ({ actionId, index, rank: rankOf(actionId) }))
+    .map((actionId, index) => ({ actionId, index, rank: computeRank(actionId) }))
     .sort((left, right) => left.rank - right.rank || left.index - right.index)
     .map((entry) => entry.actionId);
-  // A wired route action is admitted by the relay whether or not it appears
-  // in this screen's own segment -- the model can still call it directly, or
-  // find it through list_app_actions -- and cross-screen navigation already
-  // has its own guaranteed GLOBAL_NAV_ACTION_IDS segment below. A local
-  // handler dropped past the cap has no such fallback: it comes back
-  // action_unavailable, which reads as a broken feature. So route actions
-  // never compete for one of the ACTION_ID_SCREEN_SEGMENT_CAP slots -- every
-  // slot goes to a local handler first, and only the leftover room (if any)
-  // is offered to route actions, preserving today's behavior on screens that
-  // do not have more local handlers than the cap can hold.
-  //
-  // Deliberately NOT extended to backend-direct local handlers
-  // (BACKEND_DIRECT_ACTION_IDS) even though they also bypass the inventory
-  // guard the same way: unlike a route action, a backend-direct local
-  // handler (e.g. add_to_circle) is often the exact verb a boosted subview
-  // exists to surface -- "surfaces the circle actions someone is looking at
-  // when the local handlers outgrow even the ranked cap" below asserts the
-  // People tab must still list add_to_circle. Being callable without a slot
-  // is not the same as the model knowing to call it; SUBVIEW_ACTION_BOOST's
-  // rank-0 priority is what protects that, not a cap exemption.
   const isCapExempt = (actionId: string): boolean => {
-    const action = getKaiActionById(actionId);
+    const action = actionById.get(actionId) ?? getKaiActionById(actionId);
     return Boolean(
       action &&
         action.execution_target.status === "wired" &&
@@ -803,22 +806,11 @@ function prioritizeAvailableActionIds(
   };
   const capCompeting = interleaveByVerbFamily(
     ranked.filter((actionId) => !isCapExempt(actionId)),
-    rankOf,
+    computeRank,
   );
   const capExemptActions = ranked.filter(isCapExempt);
   if (capCompeting.length > ACTION_ID_SCREEN_SEGMENT_CAP) {
-    // Loud, and it names what was lost. This was a console.debug, and the
-    // truncation it describes is invisible in the product: a dropped id comes
-    // back from the relay as `action_unavailable`, which reads as "this
-    // feature is broken" rather than "this screen declared more than the
-    // context can carry". Location growing to 19 actions is what found it.
     const dropped = capCompeting.slice(ACTION_ID_SCREEN_SEGMENT_CAP);
-    // Deliberately NOT gated on NODE_ENV. This used to be silenced in
-    // production, which is the only place it matters: a dropped id comes back
-    // from the relay as `action_unavailable`, indistinguishable from a broken
-    // feature. Location shipped for months with 18 actions -- every circle
-    // verb, both check-in families, and trigger_sos -- invisible to the model
-    // and nobody could see it happening.
     logVoiceMetric({
       metric: "voice_inventory_truncated",
       value: dropped.length,
@@ -837,11 +829,6 @@ function prioritizeAvailableActionIds(
         `Dropped: ${dropped.join(", ")}`,
     );
   }
-  // Screen-ranked segment first (own cap, wider than the generic array
-  // default -- see ACTION_ID_SCREEN_SEGMENT_CAP), then the reserved global
-  // navigation segment so cross-agent navigation is always proposable. The
-  // combined list stays within AVAILABLE_ACTION_IDS_CAP, which the backend
-  // accepts (Pydantic max_length is kept in sync).
   const screenSegment = enforceArrayDimensionCap(
     capCompeting,
     ACTION_ID_SCREEN_SEGMENT_CAP,
@@ -852,13 +839,15 @@ function prioritizeAvailableActionIds(
   }
   if (!includeGlobalNavigation) return screenSegment;
   const combined = [...screenSegment];
+  const combinedSet = new Set<string>(screenSegment);
   for (const navId of [
     ...GLOBAL_NAV_ACTION_IDS,
     ...GLOBAL_SESSION_ACTION_IDS,
   ]) {
     if (combined.length >= AVAILABLE_ACTION_IDS_CAP) break;
-    if (combined.includes(navId)) continue;
+    if (combinedSet.has(navId)) continue;
     if (!getKaiActionById(navId)) continue;
+    combinedSet.add(navId);
     combined.push(navId);
   }
   return combined;

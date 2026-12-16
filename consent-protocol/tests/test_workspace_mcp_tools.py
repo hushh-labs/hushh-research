@@ -309,6 +309,24 @@ async def test_execution_uses_authenticated_owner_and_rechecks_it(provider, admi
 
 
 @pytest.mark.asyncio
+async def test_drive_discovery_declaration_and_unadmitted_call(admission):
+    from google.adk.tools import FunctionTool
+
+    discovery = FunctionTool(tools.discover_workspace_tools)
+    declaration = discovery._get_declaration()
+    assert declaration.name == "discover_workspace_tools"
+    description = declaration.description.lower()
+    assert all(term in description for term in ("admitted", "drive", "schema", "attachment"))
+    request = context()
+    request.state.pop(tools.WORKSPACE_CHAT_ADMISSION_STATE)
+    result = await discovery.run_async(args={"provider": "drive"}, tool_context=request)
+    assert result["status"] == "blocked"
+    tools.validate_first_party_owner_token.assert_not_awaited()
+    admission.discover_for_owner.assert_not_awaited()
+    admission.read_tool.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_mismatched_owner_never_reaches_provider(admission):
     request = context()
     request.user_id = "owner-b"

@@ -25,7 +25,7 @@ import json
 import logging
 import os
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -596,6 +596,226 @@ def _one_dynamic_turn_context(context: Any) -> str:
     return (legacy_draft_instruction + dynamic_tail + str(turn_clock(context))).strip()
 
 
+_CONFIRMATION_TOOL_NAMES = frozenset({"adk_request_confirmation"})
+_SAFE_READ_ONLY_HEAL_TOOLS = frozenset(
+    {
+        "read_portfolio_context",
+        "read_portfolio_snapshot",
+        "get_market_quotes",
+        "get_market_movers",
+        "get_ticker_news",
+        "get_cached_stock_verdict",
+        "search_verified_advisors",
+        "list_verified_advisors",
+        "read_advisor_brochure_fees",
+        "read_plaid_financial_posture",
+        "read_plaid_mirror",
+        "list_app_actions",
+        "discover_workspace_tools",
+        "inspect_private_connectors",
+        "get_my_location",
+        "google_search",
+    }
+)
+
+
+def _aborted_function_response_payload(call_name: str) -> dict[str, Any]:
+    """Return a safe synthetic tool response for an interrupted historical call."""
+    if call_name in _CONFIRMATION_TOOL_NAMES:
+        return {
+            "confirmed": False,
+            "status": "aborted_in_prior_turn",
+            "note": (
+                "The prior confirmation request ended before the owner responded. "
+                "Treat this action as not confirmed and do not execute it without fresh confirmation."
+            ),
+        }
+    if call_name in _SAFE_READ_ONLY_HEAL_TOOLS:
+        return {
+            "status": "interrupted_read",
+            "note": (
+                "The prior read tool was interrupted before returning. "
+                "Do not fabricate its result; re-read if needed for the current request."
+            ),
+        }
+    return {
+        "status": "interrupted_unknown_outcome",
+        "note": (
+            "The prior turn ended before this tool's outcome was confirmed. "
+            "Do not assume it succeeded or failed; check current state or confirm with "
+            "the owner before retrying to avoid duplicate side effects."
+        ),
+    }
+
+
+def _build_synthetic_function_response_parts(missing_calls: list[Any]) -> list[Any]:
+    synthetic_parts: list[Any] = []
+    for call in missing_calls:
+        call_name = str(getattr(call, "name", "") or "unknown_tool")
+        resp_part = genai_types.Part.from_function_response(
+            name=call_name,
+            response=_aborted_function_response_payload(call_name),
+        )
+        call_id = getattr(call, "id", None)
+        resp_fr = resp_part.function_response
+        if call_id and resp_fr is not None:
+            resp_fr.id = str(call_id)
+        synthetic_parts.append(resp_part)
+    return synthetic_parts
+
+
+_SYNTHETIC_INTERRUPTED_STATUSES = frozenset(
+    {"aborted_in_prior_turn", "interrupted_read", "interrupted_unknown_outcome"}
+)
+
+
+def is_healed_synthetic_function_response_turn(content: Any) -> bool:
+    """Return True when ``content`` is a user function_response turn containing healed interruptions."""
+    if getattr(content, "role", None) != "user":
+        return False
+    parts = getattr(content, "parts", None) or []
+    responses = [
+        resp for part in parts if (resp := getattr(part, "function_response", None)) is not None
+    ]
+    if not responses:
+        return False
+    return any(
+        isinstance(getattr(resp, "response", None), dict)
+        and resp.response.get("status") in _SYNTHETIC_INTERRUPTED_STATUSES
+        for resp in responses
+    )
+
+
+def interrupted_model_boundary() -> Any:
+    return genai_types.Content(
+        role="model",
+        parts=[
+            genai_types.Part.from_text(text="The previous step was interrupted before completion.")
+        ],
+    )
+
+
+_interrupted_model_boundary = interrupted_model_boundary
+
+
+def heal_unanswered_function_calls(contents: list[Any]) -> int:
+    """Repair historical unanswered function_call turns so aborted calls never poison a thread.
+
+    When a prior turn aborts or times out mid-tool-call, ADK may have sealed the
+    model's ``function_call`` event without a matching ``function_response``.
+    Vertex/Gemini rejects any subsequent user prompt with HTTP 400 unless every
+    preceding ``function_call`` turn is immediately followed by matching
+    ``function_response`` parts and strict role alternation. Input ``Content``
+    objects are never mutated in place.
+    """
+    if not isinstance(contents, list) or not contents:
+        return 0
+
+    repaired = 0
+    healed: list[Any] = []
+    idx = 0
+    total = len(contents)
+    while idx < total:
+        current = contents[idx]
+        parts = getattr(current, "parts", None) or []
+        calls = [
+            call for part in parts if (call := getattr(part, "function_call", None)) is not None
+        ]
+        if calls:
+            if idx + 1 < total:
+                nxt = contents[idx + 1]
+                nxt_parts = list(getattr(nxt, "parts", None) or [])
+                nxt_responses = [
+                    resp
+                    for part in nxt_parts
+                    if (resp := getattr(part, "function_response", None)) is not None
+                ]
+                # Consume ID-matched responses 1-to-1 first, then match stripped-ID calls
+                # via a multiset Counter so duplicate same-name parallel calls are repaired.
+                remaining_responses = list(nxt_responses)
+                unmatched_by_id: list[Any] = []
+                for call in calls:
+                    cid = str(getattr(call, "id", "") or "")
+                    if cid:
+                        match_idx = next(
+                            (
+                                pos
+                                for pos, resp in enumerate(remaining_responses)
+                                if str(getattr(resp, "id", "") or "") == cid
+                            ),
+                            None,
+                        )
+                        if match_idx is not None:
+                            remaining_responses.pop(match_idx)
+                            continue
+                    unmatched_by_id.append(call)
+                idless_resp_name_counts: Counter[str] = Counter(
+                    str(getattr(resp, "name", "") or "")
+                    for resp in remaining_responses
+                    if not str(getattr(resp, "id", "") or "") and getattr(resp, "name", None)
+                )
+                missing_calls: list[Any] = []
+                for call in unmatched_by_id:
+                    cname = str(getattr(call, "name", "") or "")
+                    if cname and idless_resp_name_counts[cname] > 0:
+                        idless_resp_name_counts[cname] -= 1
+                        continue
+                    missing_calls.append(call)
+                if missing_calls:
+                    synthetic_parts = _build_synthetic_function_response_parts(missing_calls)
+                    healed.append(current)
+                    if nxt_responses:
+                        # Immutably copy nxt with missing function_responses appended.
+                        merged_parts = list(nxt_parts) + synthetic_parts
+                        repaired_nxt = (
+                            nxt.model_copy(update={"parts": merged_parts})
+                            if hasattr(nxt, "model_copy")
+                            else genai_types.Content(
+                                role=getattr(nxt, "role", None) or "user",
+                                parts=merged_parts,
+                            )
+                        )
+                        healed.append(repaired_nxt)
+                        repaired += len(missing_calls)
+                        idx += 2
+                        # Separate the function_response user turn from a following user turn.
+                        if idx < total and getattr(contents[idx], "role", None) != "model":
+                            healed.append(_interrupted_model_boundary())
+                        continue
+                    healed.append(genai_types.Content(role="user", parts=synthetic_parts))
+                    # Never emit consecutive model turns if nxt is already a model turn.
+                    if getattr(nxt, "role", None) != "model":
+                        healed.append(_interrupted_model_boundary())
+                    repaired += len(missing_calls)
+                    idx += 1
+                    continue
+            else:
+                # Trailing orphan function_call at the end of contents (before dynamic tail / queued input).
+                synthetic_parts = _build_synthetic_function_response_parts(calls)
+                healed.append(current)
+                healed.append(genai_types.Content(role="user", parts=synthetic_parts))
+                repaired += len(calls)
+                idx += 1
+                continue
+        healed.append(current)
+        idx += 1
+
+    if repaired:
+        contents[:] = healed
+    return repaired
+
+
+def heal_unanswered_function_calls_before_model(callback_context: Any, llm_request: Any) -> None:
+    """Before-model self-healer preventing orphaned tool calls from poisoning threads."""
+    del callback_context
+    contents = getattr(llm_request, "contents", None)
+    if isinstance(contents, list) and contents:
+        repaired = heal_unanswered_function_calls(contents)
+        if repaired:
+            logger.warning("one.session_self_heal repaired_unanswered_calls=%d", repaired)
+    return None
+
+
 def inject_dynamic_turn_context_before_model(callback_context: Any, llm_request: Any) -> None:
     """Append dynamic turn context to the tail user turn so Gemini prefix caches hold."""
     state = getattr(callback_context, "state", None)
@@ -634,6 +854,24 @@ def inject_dynamic_turn_context_before_model(callback_context: Any, llm_request:
         ):
             parts.append(part)
             return None
+    if contents and is_healed_synthetic_function_response_turn(contents[-1]):
+        contents.append(interrupted_model_boundary())
+    elif (
+        contents
+        and getattr(contents[-1], "role", None) == "user"
+        and not any(
+            getattr(existing, "function_response", None)
+            for existing in (getattr(contents[-1], "parts", None) or [])
+        )
+    ):
+        tail_parts = list(getattr(contents[-1], "parts", None) or [])
+        tail_parts.append(part)
+        contents[-1] = (
+            contents[-1].model_copy(update={"parts": tail_parts})
+            if hasattr(contents[-1], "model_copy")
+            else genai_types.Content(role="user", parts=tail_parts)
+        )
+        return None
     contents.append(genai_types.Content(role="user", parts=[part]))
     return None
 
@@ -1420,9 +1658,16 @@ async def _specialist_turn(
                 "action_id": action_id,
                 "slots": {"person": slots["person"].strip(), id_slot: slots[id_slot]},
             }
+            condition = (
+                "This would disconnect the person. Stop for a relationship label or trust "
+                "change. Only if the owner explicitly requested disconnection, "
+                if action_id == "connect.remove_connection"
+                else "Only if this matches the requested action, "
+            )
             payload["next_step"] = (
-                "Use run_app_action with this proposed action and all slots, preserving the exact record ID. "
-                "The gateway validates the current screen and records and obtains owner confirmation. "
+                condition
+                + "use run_app_action with all proposed slots, preserving the exact record ID. "
+                "The gateway validates the screen and records and obtains owner confirmation. "
                 "Do not claim the change has happened."
             )
             return payload
@@ -1511,6 +1756,9 @@ async def open_gmail_email_draft(
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
+    Call directly for a supplied address or an unspecified recipient. Leave a
+    role-only recipient blank for review, without searching contacts. Drafts
+    requesting saved facts must use verified facts or leave gaps for the owner.
     Put real addresses in to, cc or bcc. For someone named without an address,
     pass the name exactly as said in recipient_names (cc_names for cc), unless
     EMAIL ADDRESSING says this app needs addresses: the app matches the owner's
@@ -1755,12 +2003,12 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
 
 
 async def ask_location_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
-    """Ask the Location specialist ONLY for legacy/voice public links, incoming-share viewing, device permission prompts, or share referrals.
+    """Outside inline Location review, call first for public links or help fixing device permissions.
 
-    NEVER call this tool for live location sharing, requesting location, stopping/pausing/extending
-    shares, Circles, settings, geofences, or sharing history. Main Chat handles every Location
-    request inline via ``propose_location_action``; legacy surfaces use ``run_app_action`` /
-    ``start_app_goal`` directly.
+    Pass the original request. Also handles viewing incoming shares and share referrals.
+    Use get_location_setup_status for a status check. Live sharing, requests, stopping,
+    pausing, extending, Circles, settings, geofences and history use their dedicated tools.
+    When LOCATION IN CHAT is active use propose_location_action instead.
     """
     if tool_context.state.get(STATE_LOCATION_CHAT_REVIEW) is True:
         logger.info("one_adk_specialist_decision agent_id=agent_location status=use_chat_review")
@@ -1839,48 +2087,45 @@ async def ask_consent_agent(
     tool_context: ToolContext,
     target: Literal["consent", "connections"] = "consent",
 ) -> dict[str, Any]:
-    """Hand a trusted-people or relationship change to the Connections specialist, or a consent-review request to Nav.
+    """For changes to trusted people or relationships, call first with target="connections".
 
-    Consent questions -- what is waiting, what is shared, what was asked for,
-    asking, denying, revoking, withdrawing -- are answered by One's own tools
-    (list_pending_information_requests, list_active_grants,
-    list_my_outgoing_information_requests, discover_person_information,
-    propose_information_request, run_app_action). Do not send those here.
-    Use target "connections" to add or remove a trusted person or change a
-    relationship. Use target "consent" only for a review Nav specifically owns.
+    Pass the owner's original words before listing people or looking up app actions.
+    For an explicit disconnect use the dedicated removal action with owner confirmation.
+    A relationship label change is unsupported. Never replace it with a disconnect.
+    If the intended change is unclear ask for clarification. A handoff or suggestion
+    changes nothing. Use only matching actions with their required confirmations.
 
-    One semantically selects ``target``.  This function only validates that
-    selection and preserves the authored hierarchy: ``consent`` reaches Nav;
-    ``connections`` reaches Nav's declared Connections child. It never
-    examines request words to choose a subagent. One makes that selection,
-    and nothing here reroutes ``consent`` to ``connections`` or the reverse.
-    Connections still requires task-specific ingress authority and stays
-    unavailable until that authority is supplied.
-
-    What the request words DO decide is whether a specialist is the right lane
-    at all.  A named, concrete request that an authored journey already
-    performs is refused here with a redirect to that journey, because sending
-    it onward produces a consent boundary the person cannot act on for
-    something the app can simply do.  This narrows what specialists receive; it
-    never widens it, and it cannot pick a different specialist.
+    Connections is a child of Nav and needs task-specific authority. Use target="consent"
+    only for a review Nav owns. One handles information requests, sharing, grants,
+    revocation and withdrawal directly. Use list_my_connections for connection lookups.
     """
+    # This handoff preserves One's explicit target. It never examines request words to choose a subagent.
+    # A matching journey below may decline the handoff, but cannot switch the target.
     agent_id = {"consent": "agent_nav", "connections": "agent_connections"}.get(target)
     if agent_id is None:
         return {
             "status": "invalid_target",
             "message": "Choose either the Consent Center or its Connections specialist.",
         }
-    # A named, concrete request goes to the journey that does it, not to a
-    # specialist that can only talk about it.
-    #
-    # This is a hard block rather than guidance because the guidance did not
-    # hold: One asked this specialist to "connect me with Ankit", the specialist
-    # reported a consent boundary, and One relayed it -- so a request the app
-    # can satisfy end to end came back as "I don't have the right permissions",
-    # pointing at the consent screen. Refusing here is the same refuse-with-
-    # redirect shape `run_app_action` already uses in the opposite direction.
     journey = journey_for_specialist_request(agent_id, request)
     if journey is not None:
+        # The word "connection" alone can win the removal journey. A ranked match
+        # cannot establish intent to disconnect. Do not try the runner-up or Nav.
+        if journey["action_id"] == "connect.remove_connection":
+            logger.info(
+                "one_adk_specialist_decision agent_id=%s status=needs_clarification "
+                "reason=connection_change_ambiguous",
+                agent_id,
+            )
+            return {
+                "status": "needs_clarification",
+                "reason": "connection_change_ambiguous",
+                "message": (
+                    "No connection changed. Leave the connection intact. For a label edit, "
+                    "explain that relationship labels cannot be edited here. If the request "
+                    "is unclear, ask what the owner wants to change."
+                ),
+            }
         logger.info(
             "one_adk_specialist_decision agent_id=%s status=use_journey action=%s score=%s",
             agent_id,
@@ -1893,10 +2138,8 @@ async def ask_consent_agent(
             "action_id": journey["action_id"],
             "goal_id": journey["goal_id"],
             "message": (
-                f"Do not ask a specialist for this. {journey['label']} is an "
-                f"authored journey: call start_app_goal with action id "
-                f"'{journey['action_id']}'. In typed Chat, this stages a tap-to-open "
-                "button rather than silently leaving Chat."
+                "Only if this matches the requested action, call start_app_goal with action id "
+                f"'{journey['action_id']}'. In typed Chat this stages a tap-to-open button."
             ),
         }
     result = await _specialist_turn("agent_nav", request, tool_context, specialist_target=target)
@@ -2567,16 +2810,31 @@ def _scope_location_chat_review(callback_context: Any, llm_request: Any) -> None
         kept = [declaration for declaration in declarations if declaration.name not in excluded]
         if state is not None and state.get(STATE_LOCATION_CHAT_CONVERSATION) is True:
             for index, declaration in enumerate(kept):
+                if declaration.name != LOCATION_CHAT_TOOL_NAME:
+                    continue
+                updates: dict[str, Any] = {}
                 schema = declaration.parameters_json_schema
-                if declaration.name == LOCATION_CHAT_TOOL_NAME and isinstance(schema, dict):
+                if isinstance(schema, dict):
                     # Require the model's semantic judgment on the first call. Keep the
                     # cached legacy/voice tool declaration untouched.
                     required = list(
                         dict.fromkeys([*schema.get("required", []), "terms_check", "complete_turn"])
                     )
-                    kept[index] = declaration.model_copy(
-                        update={"parameters_json_schema": {**schema, "required": required}}
+                    updates["parameters_json_schema"] = {**schema, "required": required}
+                params = getattr(declaration, "parameters", None)
+                if params is not None and hasattr(params, "model_copy"):
+                    param_required = list(
+                        dict.fromkeys(
+                            [
+                                *(getattr(params, "required", None) or []),
+                                "terms_check",
+                                "complete_turn",
+                            ]
+                        )
                     )
+                    updates["parameters"] = params.model_copy(update={"required": param_required})
+                if updates:
+                    kept[index] = declaration.model_copy(update=updates)
         if kept:
             tools.append(
                 tool
@@ -2584,6 +2842,10 @@ def _scope_location_chat_review(callback_context: Any, llm_request: Any) -> None
                 else tool.model_copy(update={"function_declarations": kept})
             )
     config.tools = tools
+    tools_dict = getattr(llm_request, "tools_dict", None)
+    if isinstance(tools_dict, dict) and excluded:
+        for excluded_name in excluded:
+            tools_dict.pop(excluded_name, None)
 
 
 def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
@@ -2767,6 +3029,7 @@ def build_one_text_agent(
             scope_leaf_tools_before_model,
             deduplicate_llm_request_tools,
             compact_horizon_before_model,
+            heal_unanswered_function_calls_before_model,
             timed_one_before_model,
             inject_dynamic_turn_context_before_model,
             club_queued_input,

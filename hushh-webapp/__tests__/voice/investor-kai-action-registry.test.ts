@@ -40,6 +40,14 @@ describe("investor-kai-action-registry", () => {
     }
   });
 
+  it("keeps failed Messages card recovery manual and without an automatic execution binding", () => {
+    const action = getInvestorKaiActionById("messages.retry_shared_card");
+    expect(action?.risk).toMatchObject({ level: "medium", executionPolicy: "manual_only" });
+    expect(action?.scope.routes).toContain("/one/messages");
+    expect(action?.wiring.status).toBe("unwired");
+    expect(action && resolveInvestorKaiActionWiring(action).resolvable).toBe(false);
+  });
+
   it("resolves all wired actions to known live bindings", () => {
     const unresolvedWired = INVESTOR_KAI_ACTION_REGISTRY.filter(
       (action) => action.wiring.status === "wired"

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import ts from "typescript";
 import { publishValidatedAuthSessionPrincipal, snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch, isVaultSessionEpochCurrent } from "@/lib/vault/session-epoch";
+import { titleRevision } from "@/lib/agent/chat-navigation";
 import type { ComponentProps } from "react";
 import type { EmailDraftCard } from "@/components/agent/email-draft-card";
 import { createSourceBoundEmailReply } from "@/lib/chat/email-draft-review";
@@ -66,22 +67,25 @@ const historyProgram = (() => {
   const workspace = file.statements.filter(ts.isFunctionDeclaration)
     .find((fn) => fn.name?.text === "AgentChatWorkspace");
   const names = new Set([
+    "CHAT_RENAME_NOTICE", "draftTitleRef",
     "historyListRequest", "historyActionRequest", "loadConversationList",
-    "handleRenameConversation", "handleDeleteConversation",
+    "offerRenameUndo", "handleRenameConversation", "handleDeleteConversation",
   ]);
-  const statements = workspace?.body?.statements.filter(ts.isVariableStatement)
+  const statements = [...file.statements, ...(workspace?.body?.statements ?? [])]
+    .filter(ts.isVariableStatement)
     .filter((statement) => statement.declarationList.declarations.some(
       (decl) => ts.isIdentifier(decl.name) && names.has(decl.name.text),
     ));
-  if (statements?.length !== names.size) throw new Error("Workspace history declarations changed");
+  if (statements.length !== names.size) throw new Error("Workspace history declarations changed");
   const program = statements.map((statement) => statement.getText(file)).join("\n");
-  return ts.transpileModule(program + "\nreturn { loadConversationList, handleRenameConversation, handleDeleteConversation };",
+  return ts.transpileModule(program + "\nreturn { draftTitleRef, loadConversationList, handleRenameConversation, handleDeleteConversation };",
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
 })();
 
 // Execute the same workspace callbacks at their service ports. The native
 // workspace cannot be mounted here; no authorization logic is copied to this fixture.
 function historyCallbacks() {
+  const session = { forgetComposerDraft: vi.fn() };
   publishValidatedAuthSessionPrincipal({ firebaseUid: "history-owner", ownerId: "history-owner", accountGeneration: 0 });
   const deps = {
     useCallback: <T,>(callback: T) => callback,
@@ -94,6 +98,7 @@ function historyCallbacks() {
     getVaultOwnerToken: () => "synthetic-capability",
     vaultKeyRef: { current: "synthetic-key" },
     pkmCaptureReadinessRef: { current: { authLoading: false, sessionVerificationRequired: false, isVaultUnlocked: true } },
+    titleRevision, updateAgentChatConversation: vi.fn(),
     warmAgentChatHistoryCache: vi.fn(), renameAgentChatConversation: vi.fn(), deleteAgentChatConversation: vi.fn(),
     clearAgentChatHistoryCache: vi.fn(),
     setConversations: vi.fn(), setIsLoadingHistory: vi.fn(), setHistoryActionPendingId: vi.fn(),
@@ -104,15 +109,17 @@ function historyCallbacks() {
     pendingMainChatIdRef: { current: null as string | null },
     setPendingMainChatId: vi.fn(),
     currentDraftRef: { current: { input: "Unsent synthetic draft", attachment: { text: "Synthetic attachment" } } },
+    useOneConversationSession: { getState: () => session },
     chatMemory: { withdrawConversation: vi.fn(async () => undefined) },
     handleHistoryDrawerOpenChange: vi.fn(), handleCreateNewChat: vi.fn(),
   };
   const callbacks = new Function(...Object.keys(deps), historyProgram)(...Object.values(deps)) as {
+    draftTitleRef: { current: { conversationId: string; title: string } | null };
     loadConversationList: () => Promise<unknown>;
     handleRenameConversation: (id: string, title: string) => Promise<void>;
     handleDeleteConversation: (id: string) => Promise<void>;
   };
-  return { callbacks, deps };
+  return { callbacks, deps, session };
 }
 
 describe("History caller authority", () => {
@@ -126,7 +133,9 @@ describe("History caller authority", () => {
     deps.renameAgentChatConversation.mockReturnValueOnce(new Promise(resolve => { settleRename = resolve; }));
     deps.warmAgentChatHistoryCache.mockResolvedValue({ conversations: [] });
     const list = callbacks.loadConversationList();
+    callbacks.draftTitleRef.current = { conversationId: "selected-chat", title: "Unsent title" };
     const rename = callbacks.handleRenameConversation("selected-chat", "Synthetic title");
+    expect(callbacks.draftTitleRef.current).toBeNull();
     deps.setIsLoadingHistory.mockClear(); deps.setHistoryActionPendingId.mockClear();
     if (transition === "owner ABA") {
       publishValidatedAuthSessionPrincipal({ firebaseUid: "another-owner", ownerId: "another-owner", accountGeneration: 0 }); publishValidatedAuthSessionPrincipal({ firebaseUid: "history-owner", ownerId: "history-owner", accountGeneration: 0 });
@@ -147,6 +156,29 @@ describe("History caller authority", () => {
     publishValidatedAuthSessionPrincipal(null);
   });
 
+  it.each(["current", "changed owner", "stale"])("undo submits the exact server revision once for %s", async mode => {
+    const {callbacks, deps} = historyCallbacks();
+    const revision = crypto.randomUUID();
+    const id = "selected-chat";
+    deps.warmAgentChatHistoryCache.mockResolvedValue({ conversations: [] });
+    deps.renameAgentChatConversation.mockResolvedValue({ id, title: "New", is_main_chat:false, undoable:true, title_revision:revision });
+    await callbacks.handleRenameConversation(id, "New");
+    const undo = deps.toast.success.mock.calls[0][1].action.onClick;
+    if (mode === "changed owner") publishValidatedAuthSessionPrincipal(null);
+    if (mode === "stale") deps.updateAgentChatConversation.mockRejectedValue(new Error("conflict"));
+    else deps.updateAgentChatConversation.mockResolvedValue({ id, title:"Old", undoable:false, title_revision:null });
+    await Promise.all([undo(),undo()]);
+    expect(deps.updateAgentChatConversation).toHaveBeenCalledTimes(mode === "changed owner" ? 0 : 1);
+    if (mode !== "changed owner") {
+      const body = deps.updateAgentChatConversation.mock.calls[0][0];
+      expect(body).toMatchObject({conversationId:id, undoTitleRevision:revision});
+      expect(body).not.toHaveProperty("title");
+    }
+    expect(deps.toast.success).toHaveBeenCalledTimes(mode === "current" ? 2 : 1);
+    expect(deps.toast.error).toHaveBeenCalledTimes(mode === "stale" ? 1 : 0);
+    publishValidatedAuthSessionPrincipal(null);
+  });
+
   it("refuses unresolved and pinned targets before any local deletion effect", async () => {
     const { callbacks, deps } = historyCallbacks();
     await expect(callbacks.handleDeleteConversation("missing")).rejects.toThrow("CHAT_IDENTITY_PROTECTED");
@@ -158,17 +190,20 @@ describe("History caller authority", () => {
   });
 
   it("preserves text and attachment until deletion commits", async () => {
-    const { callbacks, deps } = historyCallbacks();
+    const { callbacks, deps, session } = historyCallbacks();
     const draft = structuredClone(deps.currentDraftRef.current);
     deps.deleteAgentChatConversation.mockRejectedValueOnce(new Error("synthetic refusal"));
     await expect(callbacks.handleDeleteConversation("selected-chat")).rejects.toThrow("CHAT_DELETE_FAILED");
     expect(deps.currentDraftRef.current).toEqual(draft);
+    expect(session.forgetComposerDraft).not.toHaveBeenCalled();
     expect(deps.handleCreateNewChat).not.toHaveBeenCalled();
     expect(deps.setConversations).not.toHaveBeenCalled();
     deps.deleteAgentChatConversation.mockResolvedValueOnce(undefined);
     deps.warmAgentChatHistoryCache.mockResolvedValue({ conversations: [] });
     await callbacks.handleDeleteConversation("selected-chat");
     expect(deps.chatMemory.withdrawConversation).toHaveBeenCalledWith("selected-chat");
+    expect(session.forgetComposerDraft).toHaveBeenCalledExactlyOnceWith("history-owner", "selected-chat");
+    expect(session.forgetComposerDraft.mock.invocationCallOrder[0]).toBeLessThan(deps.handleCreateNewChat.mock.invocationCallOrder[0]);
     expect(deps.handleCreateNewChat).toHaveBeenCalledWith({
       triggerMemory: false,
       oneStreamDraft: false,
@@ -262,6 +297,8 @@ describe("Initial history warm return", () => {
         storedMessagesToAgentMessages: (value: unknown) => value,
         mergePendingConsentMessages: (value: unknown) => value, createGreetingMessage: () => ({ id: "greeting" }),
         setConversations: vi.fn(), setMessages: vi.fn(), updateConversationId: vi.fn(),
+        conversationIdRef: { current: "selected-chat" as string | null },
+        restoreHistoryConversation: vi.fn(),
         setHistoryReadyForSlot: vi.fn(), setIsLoadingHistory: vi.fn(), setSlotHistoryFailed: vi.fn(),
         restorePendingMcpReviews: vi.fn(async () => undefined),
         isPinnedOneStreamConversation: (item: { is_main_chat?: boolean }) => item.is_main_chat === true,
@@ -278,6 +315,7 @@ describe("Initial history warm return", () => {
       const restore = new Function(...Object.keys(deps), compiled)(...Object.values(deps)) as () => Promise<void>;
       const pending = restore();
       await vi.waitFor(() => expect(deps.setHistoryReadyForSlot).toHaveBeenCalledWith(true));
+      expect(deps.restoreHistoryConversation).toHaveBeenCalledExactlyOnceWith("selected-chat", null);
       expect(deps.warmAgentChatHistoryCache).toHaveBeenCalledTimes(1);
       expect(deps.setIsLoadingHistory).not.toHaveBeenCalledWith(true);
       expect(deps.setMessages.mock.calls[0][0]([])[0]).toEqual({ id: "cached", restoredFromHistory: true });
@@ -285,6 +323,7 @@ describe("Initial history warm return", () => {
         expect(deps.setMessages.mock.calls[0][0]([])[1]).toMatchObject({ status: "streaming" });
         watched = false;
       }
+      deps.restoreHistoryConversation.mockClear();
       deps.setMessages.mockClear(); deps.setConversations.mockClear(); deps.setSlotHistoryFailed.mockClear();
       if (transition === "selection") chatEpoch++;
       if (transition === "typed turn") deps.historyRestoreEpochRef.current++;
@@ -296,9 +335,11 @@ describe("Initial history warm return", () => {
       else settle(cached);
       await pending;
       if (transition === "current" || transition === "watched turn") {
+        expect(deps.restoreHistoryConversation).toHaveBeenCalledExactlyOnceWith("selected-chat", null);
         expect(deps.loadAgentChatConversationHistory).toHaveBeenCalledWith(expect.objectContaining({ force: true }));
         expect(deps.setMessages.mock.calls[0][0]([])).toEqual([{ id: "refreshed", restoredFromHistory: true }]);
       } else {
+        expect(deps.restoreHistoryConversation).not.toHaveBeenCalled();
         expect(deps.setMessages).not.toHaveBeenCalled();
       }
       if (transition === "foreground stream") {

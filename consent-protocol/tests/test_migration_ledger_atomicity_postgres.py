@@ -72,6 +72,60 @@ def isolated_ledger_pg(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.asyncio
 @pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
+async def test_observation_never_creates_or_repairs_the_ledger(isolated_ledger_pg, tmp_path):
+    (tmp_path / "100_base.sql").write_text("SELECT 1", encoding="utf-8")
+    entries = build_manifest_entries(tmp_path, ("100_base.sql",))
+    conn = await asyncpg.connect(
+        host=isolated_ledger_pg.dir, port=isolated_ledger_pg.port, user="hushh", database="postgres"
+    )
+
+    async def observe():
+        return await apply_manifest_entries(conn, entries, mode=MigrationMode.OBSERVE)
+
+    try:
+        await conn.execute("SET default_transaction_read_only = on")
+        assert await observe() == ()
+        assert await conn.fetchval("SELECT to_regclass('public.schema_migrations')") is None
+        await conn.execute("RESET default_transaction_read_only")
+        await conn.execute("CREATE TABLE schema_migrations (migration_id TEXT PRIMARY KEY)")
+        with pytest.raises(asyncpg.UndefinedColumnError):
+            await observe()
+        await conn.execute("DROP TABLE schema_migrations")
+        await conn.execute(migration_authority._ledger_ddl())
+        await conn.execute("CREATE TEMP TABLE schema_migrations (LIKE public.schema_migrations)")
+        with pytest.raises(migration_authority.MigrationAuthorityError, match="ledger identity"):
+            await observe()
+        await conn.execute("DROP TABLE pg_temp.schema_migrations")
+        await conn.execute("ALTER TABLE schema_migrations ENABLE ROW LEVEL SECURITY")
+        with pytest.raises(migration_authority.MigrationAuthorityError, match="ledger identity"):
+            await observe()
+        await conn.execute("ALTER TABLE schema_migrations DISABLE ROW LEVEL SECURITY")
+        await conn.execute("CREATE ROLE ledger_observer")
+        await conn.execute("SET ROLE ledger_observer")
+        with pytest.raises(asyncpg.InsufficientPrivilegeError):
+            await observe()
+        await conn.execute("RESET ROLE")
+        await conn.execute(
+            "INSERT INTO schema_migrations (migration_id, filename, checksum_sha256, status) "
+            "VALUES ('100', '100_base.sql', $1, 'applied')",
+            entries[0].checksum_sha256,
+        )
+        await conn.execute("GRANT SELECT ON schema_migrations TO ledger_observer")
+        await conn.execute("SET ROLE ledger_observer")
+        assert await observe() == ()
+        await conn.execute("RESET ROLE")
+        await conn.execute("UPDATE schema_migrations SET checksum_sha256 = repeat('a',64)")
+        with pytest.raises(migration_authority.MigrationAuthorityError, match="checksum changed"):
+            await observe()
+        assert not await conn.fetchval(
+            "SELECT EXISTS (SELECT FROM pg_locks WHERE pid = pg_backend_pid() AND locktype='advisory')"
+        )
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(find_pg_bin() is None, reason="local PostgreSQL unavailable")
 async def test_wrapped_migration_failure_rolls_back_ddl_atomically_in_ledger_mode(
     isolated_ledger_pg: TempPostgres,
     tmp_path: Path,

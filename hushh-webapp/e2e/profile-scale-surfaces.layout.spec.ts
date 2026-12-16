@@ -202,12 +202,12 @@ for (const width of [320, 393, 430, 768]) {
     if (width === 393) await shoot(page, "feed-needs-you-393", "fx-feed");
   });
 
-  test(`Agents roster follows the Profile header, label and count roles at ${width}px`, async ({ page }) => {
+  test(`Agents roster follows the 16/14/12 header, label and count hierarchy at ${width}px`, async ({ page }) => {
     await open(page, width);
     await assertRosterControls(page);
-    expect(await read(page, '[data-testid="one-agents-section"] [data-profile-role="header"]')).toMatchObject({ size: "20px", weight: "600", line: "23px" });
+    expect(await read(page, '[data-testid="one-agents-section"] [data-profile-role="header"]')).toMatchObject({ size: "16px", weight: "600", line: "18.4px" });
     await expect(page.getByRole("heading", { name: /^Agents \(\d+\)$/ })).toBeVisible();
-    expect(await read(page, '[data-testid="one-agent-tile-location"] [data-profile-role="label"]')).toMatchObject({ size: "13px", weight: "550", line: "15.6px" });
+    expect(await read(page, '[data-testid="one-agent-tile-location"] [data-profile-role="label"]')).toMatchObject({ size: "14px", weight: "600", line: "17.5px" });
     for (const index of [0, 1]) {
       expect(await read(page, '[data-testid="one-agent-tile-ria"] [data-profile-role="description"]', index)).toMatchObject({ size: "12px", weight: "400", line: "15.6px" });
     }
@@ -215,7 +215,7 @@ for (const width of [320, 393, 430, 768]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     if (width === 393) await shoot(page, "agents-grid-393", "fx-agents");
     await page.getByTestId("one-agents-view-list").click();
-    expect(await read(page, '[data-testid="one-agent-list-row-ria"] [data-profile-role="label"]')).toMatchObject({ size: "13px", weight: "550" });
+    expect(await read(page, '[data-testid="one-agent-list-row-ria"] [data-profile-role="label"]')).toMatchObject({ size: "14px", weight: "600" });
     if (width === 393) await shoot(page, "agents-list-393", "fx-agents");
   });
 

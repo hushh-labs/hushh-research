@@ -146,7 +146,7 @@ describe("ProfileGmailOAuthReturnPage", () => {
       expect(mocks.routerReplace).toHaveBeenCalledWith("/one/gmail");
     });
 
-    expect(screen.queryByText("Mail connection needs attention")).toBeNull();
+    expect(screen.queryByText("Gmail connection needs attention")).toBeNull();
   });
 
   it("uses live search params when the initial server props are empty", async () => {
@@ -624,6 +624,64 @@ describe("ProfileGmailOAuthReturnPage", () => {
     }
   });
 
+  it.each(["access_denied", "private_provider_error"])(
+    "keeps Gmail and Google Calendar distinct and redacts %s in the popup and opener",
+    async (error) => {
+      const opener = { closed: false, postMessage: vi.fn() };
+      const close = vi.spyOn(window, "close").mockImplementation(() => undefined);
+      Object.defineProperty(window, "opener", { configurable: true, value: opener });
+      window.sessionStorage.setItem("one_gmail_oauth_popup_attempt_v1", JSON.stringify({
+        version: 1, attemptId: "gmail-calendar-test", startedAt: Date.now(),
+        ownerId: "user-123", presentation: "calendar", purpose: "send",
+      }));
+      mocks.searchParamsGet.mockImplementation((key: string) =>
+        key === "error" ? error : key === "error_description" ? "secret-provider-detail" : null,
+      );
+      render(<ProfileGmailOAuthReturnPage />);
+      await screen.findByRole("heading", { name: "Gmail sign-in for Google Calendar" });
+      expect(document.body.textContent).not.toMatch(/access_denied|private_provider_error|secret-provider-detail/);
+      expect(opener.postMessage).toHaveBeenCalledWith(expect.objectContaining({
+        outcome: error === "access_denied" ? "cancelled" : "failed",
+        message: expect.stringContaining("Gmail"),
+      }), window.location.origin);
+      expect(JSON.stringify(opener.postMessage.mock.calls)).not.toMatch(/access_denied|private_provider_error|secret-provider-detail/);
+      expect(mocks.gmailReceiptsService.completeConnect).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Back to Google Calendar" }));
+      expect(mocks.routerReplace).toHaveBeenCalledWith("/one/calendar");
+      await waitFor(() => expect(close).toHaveBeenCalled());
+    },
+  );
+
+  it("keeps an exchange exception out of the background Gmail handoff", async () => {
+    mocks.searchParamsGet.mockImplementation((key: string) =>
+      key === "code" || key === "state" ? "synthetic" : null,
+    );
+    mocks.gmailReceiptsService.completeConnect.mockRejectedValueOnce(new Error("private_provider_detail"));
+    render(<ProfileGmailOAuthReturnPage />);
+    await waitFor(() => expect(mocks.failGmailOAuthCompletion).toHaveBeenCalledWith(
+      "user-123", "We couldn’t verify Gmail access. Try signing in again.",
+    ));
+    expect(mocks.primeConnectorStatus).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { revoked: true },
+    { needs_reauth: true },
+    { connection_state: "needs_reauth" },
+    { status: "error" },
+    { configured: false },
+  ])("does not accept contradictory Gmail status %o", async (overrides) => {
+    mocks.searchParamsGet.mockImplementation((key: string) =>
+      key === "code" || key === "state" ? "synthetic" : null,
+    );
+    mocks.gmailReceiptsService.completeConnect.mockResolvedValueOnce({
+      configured: true, connected: true, status: "connected", revoked: false, ...overrides,
+    });
+    render(<ProfileGmailOAuthReturnPage />);
+    await waitFor(() => expect(mocks.failGmailOAuthCompletion).toHaveBeenCalledOnce());
+    expect(mocks.primeConnectorStatus).not.toHaveBeenCalled();
+  });
+
   it("does not settle setup when no pending Gmail callback exists", async () => {
     mocks.bootstrapState.mockResolvedValue({
       setupCompleted: false,
@@ -636,13 +694,13 @@ describe("ProfileGmailOAuthReturnPage", () => {
 
     render(<ProfileGmailOAuthReturnPage />);
 
-    await waitFor(() => expect(screen.getByText("Mail connection needs attention")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Gmail connection needs attention")).toBeTruthy());
     expect(mocks.gmailReceiptsService.recordConsentFailure).toHaveBeenCalledWith(
       { code: "USER_CANCELLED" },
       "user-123",
     );
     expect(mocks.syncOnboardingJourney).not.toHaveBeenCalled();
-    expect(screen.getByText("Mail connection needs attention")).toBeTruthy();
+    expect(screen.getByText("Gmail connection needs attention")).toBeTruthy();
   });
 
   it("does not mark a callback without the matching browser correlation", async () => {
@@ -653,11 +711,13 @@ describe("ProfileGmailOAuthReturnPage", () => {
 
     render(<ProfileGmailOAuthReturnPage />);
 
-    await waitFor(() => expect(screen.getByText("Mail connection needs attention")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("Gmail connection needs attention")).toBeTruthy());
     expect(mocks.gmailReceiptsService.recordConsentFailure).toHaveBeenCalledWith(
       { code: "MALFORMED_CALLBACK" },
       "user-123",
     );
+    expect(screen.getByText("We couldn’t verify Gmail access. Try signing in again.")).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/OAuth|code or state/);
     expect(mocks.syncOnboardingJourney).not.toHaveBeenCalled();
   });
 
@@ -722,7 +782,7 @@ describe("ProfileGmailOAuthReturnPage", () => {
     await waitFor(() => {
       expect(mocks.routerReplace).toHaveBeenCalledWith("/one/gmail");
     });
-    expect(screen.queryByText("Mail connection needs attention")).toBeNull();
+    expect(screen.queryByText("Gmail connection needs attention")).toBeNull();
     expect(
       window.sessionStorage.getItem("one_onboarding_connector_intent_v1"),
     ).toBeNull();
@@ -822,7 +882,7 @@ describe("ProfileGmailOAuthReturnPage", () => {
       }
     });
 
-    it("offers Back to KYC after a refused sign-in that started from KYC, and Back to Mail otherwise", async () => {
+    it("offers Back to KYC after a refused sign-in that started from KYC, and Back to Gmail otherwise", async () => {
       rememberGmailConnectReturn("user-123", "/one/kyc");
       mocks.searchParamsGet.mockImplementation((key: string) => (key === "error" ? "access_denied" : null));
 
@@ -834,7 +894,7 @@ describe("ProfileGmailOAuthReturnPage", () => {
 
       mocks.routerReplace.mockClear();
       render(<ProfileGmailOAuthReturnPage />);
-      fireEvent.click(await screen.findByRole("button", { name: "Back to Mail" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Back to Gmail" }));
       expect(mocks.routerReplace).toHaveBeenCalledWith("/one/gmail");
       expect(screen.queryByRole("button", { name: "Back to KYC" })).toBeNull();
     });

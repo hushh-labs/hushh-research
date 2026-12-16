@@ -168,6 +168,34 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
     expect(props.onOpenChange).toHaveBeenCalledWith(false);
   });
 
+  it("uses clear field labels without changing the requested scope", async () => {
+    const items = Array.from({ length: 12 }, (_, index) => ({
+      scopeRef: `scope-${index}`, label: index === 0 ? "Source statement period start" : `Field ${index}`, domain: "financial",
+      sensitivity: "Standard", wildcard: false,
+    }));
+    items.push({
+      scopeRef: "scope-postal", label: "Saved Places Locations Items Address Details Postal Code",
+      domain: "location", sensitivity: "Standard", wildcard: false,
+    });
+    vi.spyOn(PersonProfileService, "getViewer").mockResolvedValue({
+      personRef: "peer-ref-1", displayName: "Bob", requestableScopes: items,
+    } as Awaited<ReturnType<typeof PersonProfileService.getViewer>>);
+    mockInfoRequestHook.submitWithReceipt.mockResolvedValue({ bundle: { bundleId: UUID_V7_BUNDLE } });
+    render(<DirectMessageInfoRequestLauncher open onOpenChange={vi.fn()} peerPersonRef="peer-ref-1"
+      peerDisplayName="Bob" onSendOpaqueMessage={vi.fn().mockResolvedValue(undefined)} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Show more fields" }));
+    const postal = await screen.findByRole("button", { name: "Saved place: postal code" });
+    expect(screen.getByRole("region", { name: "Places and location" })).toBeTruthy();
+    expect(screen.getByTestId("dm-info-request-scope-row-scope-0").textContent).toContain("Statement start date");
+    fireEvent.click(postal);
+    fireEvent.change(screen.getByTestId("dm-info-request-purpose"), { target: { value: "Send a letter" } });
+    fireEvent.click(screen.getByRole("button", { name: /Send request/i }));
+    await waitFor(() => expect(mockInfoRequestHook.submitWithReceipt).toHaveBeenCalledWith(
+      expect.objectContaining({ scopeRefs: ["scope-0", "scope-postal"] }),
+    ));
+  });
+
   it.each([false, true])("reuses an info-request retry only for the same owner (owner changed=%s)", async (ownerChanged) => {
     vi.spyOn(PersonProfileService, "getViewer").mockResolvedValue({
       personRef: "peer-ref-1",
@@ -482,6 +510,36 @@ describe("People Messaging in-thread share & request dialogs (#10600 Phase 1a)",
       formatPreference: wire,
     }, { clientRequestId: expect.any(String), preventPendingDuplicate: true });
     expect(onSendOpaqueMessage).toHaveBeenCalledExactlyOnceWith(formatAnswerRequestReference(UUID_V7_BUNDLE), expect.any(String));
+  });
+
+  it.each(["123456", "1234567", " 1234567 "])("blocks an undersized question (%s) before contacting the service", question => {
+    const create = vi.spyOn(AnswerRequestService, "create");
+    const onSend = vi.fn();
+    render(<DirectMessageAnswerRequestDialog open onOpenChange={vi.fn()}
+      peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={onSend} />);
+    const input = screen.getByRole("textbox", { name: "Your question" });
+    fireEvent.change(input, { target: { value: question } });
+    expect(input).toHaveAttribute("minlength", "8");
+    expect(input).toHaveAccessibleDescription("Use at least 8 characters.");
+    const send = screen.getByRole("button", { name: "Send request" });
+    expect(send).toBeDisabled();
+    fireEvent.click(send);
+    expect(create).not.toHaveBeenCalled();
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("sends a question at the service's eight-character minimum", async () => {
+    const create = vi.spyOn(AnswerRequestService, "create").mockResolvedValue({
+      requestId: UUID_V7_BUNDLE,
+    } as Awaited<ReturnType<typeof AnswerRequestService.create>>);
+    const onSend = vi.fn(async () => undefined);
+    render(<DirectMessageAnswerRequestDialog open onOpenChange={vi.fn()}
+      peerPersonRef="peer-ref-1" peerDisplayName="Bob" onSendOpaqueMessage={onSend} />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Your question" }), { target: { value: " 12345678 " } });
+    fireEvent.click(screen.getByRole("button", { name: "Send request" }));
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    expect(create).toHaveBeenCalledWith("firebase-id-token", "peer-ref-1",
+      expect.objectContaining({ question: "12345678" }), expect.any(Object));
   });
 
   it("keeps the reviewed document period, request key and card identity stable across a midnight retry", async () => {

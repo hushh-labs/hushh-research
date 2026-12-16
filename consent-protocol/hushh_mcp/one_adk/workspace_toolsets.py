@@ -51,13 +51,22 @@ def _tool_name(entry: Any) -> str:
     return str(getattr(entry, "name", None) or getattr(entry, "__name__", "") or "")
 
 
-def _state_connected_set(state: Any) -> frozenset[str] | None:
+def workspace_provider_override(state: Any) -> frozenset[str] | None:
+    """Direct toolsets allowed by a fixed runtime restriction or explicit turn list.
+
+    None leaves connection discovery to the toolsets. It does not mean disconnected.
+    """
+    if private_pod_runtime() and not personal_sandbox_workspace_runtime():
+        return frozenset()
     if state is None:
         return None
     getter = getattr(state, "get", None)
     raw = getter(STATE_CONNECTED_WORKSPACE_PROVIDERS) if callable(getter) else None
     if isinstance(raw, (list, tuple, set, frozenset)):
-        return frozenset(str(item).strip().lower() for item in raw if str(item).strip())
+        providers = frozenset(str(item).strip().lower() for item in raw if str(item).strip())
+        if "contacts" in providers and pod_mode() and not owner_cloud_agent():
+            return providers - {"contacts"}
+        return providers
     return None
 
 
@@ -140,17 +149,12 @@ class WorkspaceDomainToolset(BaseToolset):
         self,
         readonly_context: ReadonlyContext | None = None,
     ) -> list[BaseTool]:
-        if private_pod_runtime() and not personal_sandbox_workspace_runtime():
-            return []
+        state = getattr(readonly_context, "state", None)
+        explicit = workspace_provider_override(state)
+        if explicit is not None:
+            return list(self._tools) if self.provider in explicit else []
         if readonly_context is None:
             return list(self._tools)
-
-        state = getattr(readonly_context, "state", None)
-        explicit = _state_connected_set(state)
-        if explicit is not None:
-            if self.provider == "contacts" and pod_mode() and not owner_cloud_agent():
-                return []
-            return list(self._tools) if self.provider in explicit else []
 
         if pod_mode():
             if not personal_sandbox_workspace_runtime():
@@ -257,4 +261,5 @@ __all__ = [
     "WorkspaceDomain",
     "WorkspaceDomainToolset",
     "expand_declared_tool_names",
+    "workspace_provider_override",
 ]

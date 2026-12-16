@@ -12,13 +12,22 @@ export function ConnectorsShortcutIcon({ style, ...props }: SVGProps<SVGSVGEleme
 
   useEffect(() => {
     const glyph = glyphRef.current;
-    const trigger = glyph?.closest("button");
+    const trigger =
+      glyph?.closest("button") ??
+      glyph?.closest<HTMLElement>("[data-row-layout]");
     if (!glyph || !trigger) return;
-    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const reduced =
+      typeof window !== "undefined" && typeof window.matchMedia === "function"
+        ? window.matchMedia("(prefers-reduced-motion: reduce)")
+        : null;
     let frame = 0;
     let start: number | null = null;
     let playing = false;
     let phase = 0;
+
+    const isTriggerDisabled = () =>
+      (trigger instanceof HTMLButtonElement && trigger.disabled) ||
+      trigger.getAttribute("aria-disabled") === "true";
 
     const paint = (progress: number) => { glyph.innerHTML = weaveFrame(progress, phase); };
     const cancel = () => {
@@ -43,26 +52,29 @@ export function ConnectorsShortcutIcon({ style, ...props }: SVGProps<SVGSVGEleme
       frame = requestAnimationFrame(step);
     };
     const play = () => {
-      if (playing || trigger.disabled || reduced.matches || document.hidden) return;
+      if (playing || isTriggerDisabled() || reduced?.matches || document.hidden) return;
       playing = true;
       trigger.setAttribute("data-shortcut-icon-playing", "true");
       frame = requestAnimationFrame(step);
     };
     const pointerEnter = (event: PointerEvent) => { if (event.pointerType !== "touch") play(); };
+    const pointerDown = (event: PointerEvent) => { if (event.pointerType === "touch") play(); };
     const focus = () => { if (trigger.matches(":focus-visible")) play(); };
-    const preference = () => { if (reduced.matches) cancel(); };
+    const preference = () => { if (reduced?.matches) cancel(); };
     const visibility = () => { if (document.hidden) cancel(); };
     trigger.addEventListener("pointerenter", pointerEnter);
+    trigger.addEventListener("pointerdown", pointerDown, true);
     trigger.addEventListener("focus", focus);
     trigger.addEventListener("click", play, true);
-    reduced.addEventListener("change", preference);
+    reduced?.addEventListener("change", preference);
     document.addEventListener("visibilitychange", visibility);
     return () => {
       cancel();
       trigger.removeEventListener("pointerenter", pointerEnter);
+      trigger.removeEventListener("pointerdown", pointerDown, true);
       trigger.removeEventListener("focus", focus);
       trigger.removeEventListener("click", play, true);
-      reduced.removeEventListener("change", preference);
+      reduced?.removeEventListener("change", preference);
       document.removeEventListener("visibilitychange", visibility);
     };
   }, []);

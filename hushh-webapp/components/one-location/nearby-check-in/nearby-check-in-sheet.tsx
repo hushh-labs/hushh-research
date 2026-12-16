@@ -10,7 +10,6 @@ import {
   type ReactNode,
 } from "react";
 import {
-  CaretDownIcon,
   Check,
   Compass,
   Loader2,
@@ -70,6 +69,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { TaskSheetContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import sheetStyles from "./nearby-check-in-sheet.module.css";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -3394,36 +3394,22 @@ export function NearbyCheckInSheet({
                   >
                     Visible for
                   </h2>
-                  {/* Keep the duration menu inside the sheet's own interaction
-                    tree. The portaled menu was treated as an outside
-                    interaction by this intentionally non-dismissible sheet on
-                    UAT, so it closed before it could paint. A native select is
-                    reliable on web and in the mobile WebView, keeps the same
-                    three values, and gives each platform its familiar picker. */}
-                  <div className="relative mt-3">
-                    <select data-location-type-role="input"
+                  <div className="mt-3">
+                    <MorphyCombobox
+                      data-location-type-role="input"
                       aria-labelledby="nearby-check-in-duration-label"
-                      value={durationMinutes}
-                      onChange={(event) => {
-                        const parsed = Number(event.target.value);
+                      value={String(durationMinutes)}
+                      options={DURATIONS.map((duration) => ({
+                        value: String(duration.value),
+                        label: duration.label,
+                      }))}
+                      onValueChange={(val) => {
+                        const parsed = Number(val);
                         if (isCheckInDuration(parsed)) {
                           setDurationMinutes(parsed);
                         }
                       }}
-                      className="h-11 w-full appearance-none rounded-[var(--app-input-radius)] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-3 pr-10 text-sm text-foreground shadow-none outline-none transition-[border-color,box-shadow] focus-visible:border-[color:var(--accent-preview-blue)] focus-visible:ring-0"
-                    >
-                      {DURATIONS.map((duration) => (
-                        <option
-                          key={duration.value}
-                          value={String(duration.value)}
-                        >
-                          {duration.label}
-                        </option>
-                      ))}
-                    </select>
-                    <CaretDownIcon
-                      aria-hidden="true"
-                      className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground"
+                      className="h-10 min-h-10 border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] text-sm shadow-none focus-visible:border-[color:var(--accent-preview-blue)] focus-visible:ring-0"
                     />
                   </div>
                 </section>

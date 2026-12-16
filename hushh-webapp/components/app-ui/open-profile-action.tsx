@@ -5,6 +5,7 @@ import { UserRound } from "@/components/icons";
 import { IdentityVerifiedBadge } from "@/components/profile/identity-verified-badge";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { useIdentityVerificationStatus } from "@/hooks/use-identity-verification-status";
+import { useSandboxIdentityVerification } from "@/hooks/use-sandbox-identity-verification";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 import { requestProfilePaneOpen, requestProfilePanePrewarm } from "@/lib/navigation/profile-pane";
 import { ShellActionSurface } from "./shell-action-surface";
@@ -21,12 +22,15 @@ export function OpenProfileAction({ avatarUrl, displayName }: {
   displayName?: string | null;
 }) {
   const lastPointerActivationRef = useRef(0);
-  const verified = useIdentityVerificationStatus().status?.status === "verified";
+  const { owner, status } = useIdentityVerificationStatus();
+  const demoResult = useSandboxIdentityVerification(owner);
+  const verified = status?.status === "verified";
+  const simulated = !verified && demoResult === "verified";
   const initials = displayName?.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase();
   return <ShellActionSurface
     variant="avatar"
     aria-label="Open Profile"
-    aria-description={verified ? "Identity verified" : undefined}
+    aria-description={verified ? "Identity verified" : simulated ? "Test identity verified" : undefined}
     onPointerEnter={requestProfilePanePrewarm}
     onFocus={requestProfilePanePrewarm}
     onPointerDown={(event) => {
@@ -56,7 +60,7 @@ export function OpenProfileAction({ avatarUrl, displayName }: {
           {initials || <UserRound className="h-4 w-4" />}
         </AvatarFallback>
       </Avatar>
-      {verified ? <IdentityVerifiedBadge className="absolute -bottom-px -right-px size-3.5" /> : null}
+      {verified || simulated ? <IdentityVerifiedBadge className="absolute -bottom-px -right-px size-3.5" simulated={simulated} /> : null}
     </span>
   </ShellActionSurface>;
 }

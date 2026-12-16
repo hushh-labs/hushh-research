@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/lib/morphy-ux/button";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { ConnectorVectorGlyph } from "@/components/agent/connector-brand-mark";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
@@ -393,9 +394,19 @@ export function useCustomConnectorSettings({ access, enabled = true, isAccessCur
 }
 export type CustomConnectorSettingsModel = ReturnType<typeof useCustomConnectorSettings>;
 
+const OAUTH_TOKEN_AUTH_OPTIONS: ReadonlyArray<{
+  value: CustomConnectorDraft["oauthAuthMethod"];
+  label: string;
+}> = [
+  { value: "none", label: "Public client" },
+  { value: "client_secret_post", label: "Client secret in request" },
+  { value: "client_secret_basic", label: "Client secret in header" },
+];
+
 export function CustomConnectorsSettings(props: CustomConnectorSettingsProps & {
   render?: (model: CustomConnectorSettingsModel, webBody: ReactNode) => ReactNode;
 }) {
+  const tokenAuthId = useId();
   const model = useCustomConnectorSettings(props);
   const { items, invalid, catalogs, authRequired, checkFailed, status, editing, busy, removing, removingInvalid,
     save, connect, refresh, setToolBlocked, remove, removeInvalid } = model;
@@ -476,7 +487,20 @@ export function CustomConnectorsSettings(props: CustomConnectorSettingsProps & {
         <div className="space-y-3 pb-3">
           <label className="block space-y-1">Authorization server issuer<Input type="url" placeholder="https://accounts.example.com" maxLength={2048} value={oauthIssuer} disabled={busy} onChange={event => model.field("oauthIssuer", event.target.value)} /></label>
           <label className="block space-y-1">Client ID<Input maxLength={8192} autoComplete="off" value={oauthClientId} disabled={busy} onChange={event => model.field("oauthClientId", event.target.value)} /></label>
-          <label className="block space-y-1">Token authentication<select className="flex min-h-11 w-full rounded-[var(--app-input-radius)] border border-input bg-background px-3" value={oauthAuthMethod} disabled={busy} onChange={event => { const method = event.target.value as typeof oauthAuthMethod; model.field("oauthAuthMethod", method); if (method === "none") model.field("oauthClientSecret", ""); }}><option value="none">Public client</option><option value="client_secret_post">Client secret in request</option><option value="client_secret_basic">Client secret in header</option></select></label>
+          <div className="space-y-1">
+            <label htmlFor={tokenAuthId} className="block">Token authentication</label>
+            <MorphyCombobox
+              id={tokenAuthId}
+              value={oauthAuthMethod}
+              disabled={busy}
+              options={OAUTH_TOKEN_AUTH_OPTIONS}
+              onValueChange={(val) => {
+                const method = val as typeof oauthAuthMethod;
+                model.field("oauthAuthMethod", method);
+                if (method === "none") model.field("oauthClientSecret", "");
+              }}
+            />
+          </div>
           {oauthAuthMethod !== "none" ? <label className="block space-y-1">Client secret<Input type="password" autoComplete="off" maxLength={8192} value={oauthClientSecret} disabled={busy} onChange={event => model.field("oauthClientSecret", event.target.value)} /></label> : null}
         </div>
       </details>

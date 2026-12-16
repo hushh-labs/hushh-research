@@ -45,6 +45,21 @@ describe("Next proxy root-entry contract", () => {
     expect(target.searchParams.get("source")).toBe("legacy");
   });
 
+  it.each([
+    ["/one/profile/receipts", "/one/gmail", null],
+    ["/profile/receipts", "/one/gmail", null],
+    ["/one/profile/pkm", "/one/pkm", null],
+    ["/one/profile/referrals", "/one/referrals", null],
+    ["/one/pkm/logins", "/one/vault", "logins"],
+  ])("redirects retired destination %s directly to %s without collapsing into profile_pane", (source, expectedPath, expectedTab) => {
+    const response = proxy(request(source));
+    expect(response.status).toBe(307);
+    const target = new URL(response.headers.get("location")!);
+    expect(target.pathname).toBe(expectedPath);
+    expect(target.searchParams.get("profile_pane")).toBeNull();
+    expect(target.searchParams.get("tab")).toBe(expectedTab);
+  });
+
   it("does not pretend that proxy auth is available for protected app routes", () => {
     const response = proxy(request("/one"));
 

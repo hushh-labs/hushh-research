@@ -14,8 +14,8 @@ from typing import Any
 from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
+from hushh_mcp.one_adk.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.one_adk.pod_connector_tools import workspace_unavailable_message
-from hushh_mcp.pod_connectors.contacts_tool import STATE_CONTACT_CALENDAR_READ
 from hushh_mcp.services.connector_feature_admission import connector_feature_enabled
 
 logger = logging.getLogger(__name__)
@@ -234,6 +234,7 @@ _SAFE_ACTION_READ_TOOL_NAMES = frozenset(
 _SAFE_FINANCE_MARKET_READ_TOOLS = frozenset(
     {
         "get_market_quotes",
+        "get_market_movers",
         "get_ticker_news",
         "get_cached_stock_verdict",
     }
@@ -562,7 +563,7 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
         operation = str((args or {}).get("operation") or "status").strip().lower()
         return tool.func is manage_connector and operation == "status"
     if name == "search_my_contacts":
-        from hushh_mcp.pod_connectors.contacts_tool import search_my_contacts
+        from hushh_mcp.one_adk.contacts_tool import search_my_contacts
 
         return tool.func is search_my_contacts
     return False
@@ -920,6 +921,21 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         return None
     safe_args = args if isinstance(args, Mapping) else {}
     name = getattr(tool, "name", "")
+    if name == "send_a2ui_json_to_client":
+        from hushh_mcp.one_adk.morphy_a2ui_toolset import STATE_A2UI_SIDECAR_OUTCOMES
+
+        a2ui_status = str(tool_response.get("status") or "error")
+        call_id = getattr(tool_context, "function_call_id", None)
+        if isinstance(call_id, str) and call_id:
+            existing = tool_context.state.get(STATE_A2UI_SIDECAR_OUTCOMES)
+            outcomes = dict(existing) if isinstance(existing, Mapping) else {}
+            outcomes[call_id] = a2ui_status
+            tool_context.state[STATE_A2UI_SIDECAR_OUTCOMES] = outcomes
+        if a2ui_status != "card_offered":
+            actions = getattr(tool_context, "actions", None)
+            if actions is not None:
+                actions.skip_summarization = False
+        return None
     if (
         name in DIRECT_MAIL_READ_TOOLS
         and isinstance(tool_response, dict)

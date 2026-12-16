@@ -40,7 +40,7 @@ def _failure(exc: IdentityVerificationError) -> HTTPException:
 async def owner_status(response: Response, uid: str = Depends(require_firebase_auth_read_only)):
     response.headers.update(_NO_STORE)
     try:
-        return await verification_status(uid, identity_config())
+        return await verification_status(uid, await identity_config())
     except IdentityVerificationError as exc:
         raise _failure(exc) from None
     except (asyncpg.PostgresError, TimeoutError):
@@ -54,7 +54,7 @@ async def begin_session(
 ):
     response.headers.update(_NO_STORE)
     try:
-        url = await start_verification(uid, identity_config())
+        url = await start_verification(uid, await identity_config())
     except IdentityVerificationError as exc:
         raise _failure(exc) from None
     except (asyncpg.PostgresError, TimeoutError):
@@ -70,7 +70,7 @@ async def stripe_identity_webhook(
     stripe_signature: str | None = Header(default=None, alias="Stripe-Signature"),
 ) -> Response:
     try:
-        cfg = identity_config()
+        cfg = await identity_config()
         if not stripe_signature:
             raise IdentityVerificationError("invalid_signature", 400)
         payload = bytearray()

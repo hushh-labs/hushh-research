@@ -7,6 +7,8 @@ const m = vi.hoisted(() => ({
   unlocked: true,
   epoch: 0,
   authGeneration: 0,
+  authListeners: new Set<() => void>(),
+  vaultListeners: new Set<() => void>(),
   vaultToken: "fixture-owner-token",
   token: vi.fn(),
   inbox: vi.fn(),
@@ -35,8 +37,12 @@ vi.mock("@/lib/vault/vault-context", () => ({
 vi.mock("@/lib/vault/session-epoch", () => ({
   snapshotVaultSessionEpoch: () => m.epoch,
   isVaultSessionEpochCurrent: (epoch: number) => epoch === m.epoch,
+  subscribeVaultSessionEpoch: (listener: () => void) => { m.vaultListeners.add(listener); return () => { m.vaultListeners.delete(listener); }; },
 }));
-vi.mock("@/lib/auth/session-owner", () => ({ getAuthSessionGeneration: () => m.authGeneration }));
+vi.mock("@/lib/auth/session-owner", () => ({
+  getAuthSessionGeneration: () => m.authGeneration,
+  subscribeAuthSessionGeneration: (listener: () => void) => { m.authListeners.add(listener); return () => { m.authListeners.delete(listener); }; },
+}));
 vi.mock("@/lib/services/auth-service", () => ({
   AuthService: { getIdToken: m.token },
 }));
@@ -78,6 +84,8 @@ vi.mock("@/lib/morphy-ux/button", () => ({
   ),
 }));
 vi.mock("@/components/app-ui/typography", () => ({
+  RowLabel: ({ children }: { children: ReactNode }) => <p>{children}</p>,
+  RowDescription: ({ children }: { children: ReactNode }) => <p>{children}</p>,
   BodyText: ({ children }: { children: ReactNode }) => <p>{children}</p>,
   HelperText: ({ children, role }: { children: ReactNode; role?: string }) => (
     <p role={role}>{children}</p>

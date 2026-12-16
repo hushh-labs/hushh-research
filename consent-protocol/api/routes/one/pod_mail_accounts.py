@@ -46,37 +46,28 @@ async def account_inventory(
         except store.ConnectorCredentialsUnavailable:
             raise HTTPException(503, detail={"code": "CONNECTOR_CREDENTIALS_UNAVAILABLE"}) from None
     durable_sources = pod_key_is_durable() if (checked == "gmail" and accounts) else False
-    return {
-        "accounts": [
-            {
-                "accountId": public_account_id(item),
-                "credentialId": item.credential_id,
-                "email": item.account_email or None,
-                "provider": "google",
-                "status": item.status,
-                "isDefault": not bool(item.account_id),
-                **(
-                    {
-                        "receiptSyncAvailable": durable_sources
-                        and permissions["capabilities"]["read"]
-                    }
-                    if checked == "gmail"
-                    else {}
-                ),
-                **permissions,
-            }
-            for item in accounts
-            for permissions in [store.connector_permissions(item, connector_id=checked)]
-        ]
-    }
-
-
-async def _forget_mail_sync(credential_id: str) -> None:
-    """A disconnected mailbox keeps no saved conversations or checkpoint."""
-    from hushh_mcp.services.pod_mail_sync_state import forget_mailbox
-    from hushh_mcp.services.pod_owner_cloud import pod_owner_user_id
-
-    await forget_mailbox(pod_owner_user_id(), credential_id)
+    rows = []
+    for item in accounts:
+        bridged = item.client_profile == store.HUB_BRIDGED_PROFILE
+        permissions = store.connector_permissions(item, connector_id=checked)
+        row = {
+            "accountId": public_account_id(item),
+            "credentialId": None if bridged else item.credential_id,
+            "email": item.account_email or None,
+            "provider": "google",
+            "status": item.status,
+            "isDefault": not bool(item.account_id),
+            **permissions,
+        }
+        if bridged:
+            # A broker grant is not a local disconnect or receipt-sync handle.
+            row["custody"] = "hub"
+        if checked == "gmail":
+            row["receiptSyncAvailable"] = (
+                not bridged and durable_sources and permissions["capabilities"]["read"]
+            )
+        rows.append(row)
+    return {"accounts": rows}
 
 
 async def disconnect_account(
@@ -119,8 +110,6 @@ async def disconnect_account(
         )
     except (PodLogConflict, PodLogFenced):
         raise HTTPException(409, detail={"code": "CONNECTOR_NOT_RECORDED"}) from None
-    if checked == "gmail":
-        await _forget_mail_sync(held.credential_id)
     current = store.active_connector_account(checked, account_id)
     return {
         "accountId": account_id,

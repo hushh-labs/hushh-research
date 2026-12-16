@@ -9,11 +9,17 @@ import {
   startOfMonth,
   startOfWeek,
 } from "date-fns";
+import { ChevronLeft, ChevronRight } from "@/components/icons";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { cn } from "@/lib/utils";
 
 const MONTHS = Array.from({ length: 12 }, (_, month) =>
   format(new Date(2024, month, 1), "MMMM"),
 );
+const MONTH_OPTIONS = MONTHS.map((label, index) => ({
+  value: String(index),
+  label,
+}));
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function displayDate(value: string): string {
@@ -59,6 +65,14 @@ export function MobileDocumentDateRange({
       (_, index) => firstYear + index,
     );
   }, [yearRangeEnd]);
+  const yearOptions = useMemo(
+    () =>
+      years.map((year) => ({
+        value: String(year),
+        label: String(year),
+      })),
+    [years],
+  );
 
   const open = (field: "start" | "end") => {
     if (editing === field) {
@@ -122,42 +136,43 @@ export function MobileDocumentDateRange({
             <button
               type="button"
               aria-label="Previous month"
-              onClick={() => setMonth(addMonths(month, -1))}
-              className="min-h-11 min-w-11 rounded-full text-[color:var(--app-accent)] focus-visible:outline-2 focus-visible:outline-[color:var(--app-accent)]"
+              onClick={() => setMonth((current) => addMonths(current, -1))}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-[color:var(--app-accent)] focus-visible:outline-2 focus-visible:outline-[color:var(--app-accent)]"
             >
-              ‹
+              <ChevronLeft className="size-4" aria-hidden="true" />
             </button>
-            <select data-consent-input="true"
+            <MorphyCombobox
+              data-consent-input="true"
               aria-label="Month"
-              value={month.getMonth()}
-              onChange={(event) =>
-                setMonth(new Date(month.getFullYear(), Number(event.target.value), 1))
+              size="sm"
+              searchPlaceholder="Search month..."
+              value={String(month.getMonth())}
+              onValueChange={(next) =>
+                setMonth((current) => new Date(current.getFullYear(), Number(next), 1))
               }
-              className="min-h-11 min-w-0 flex-1 rounded-[var(--app-input-radius)] bg-[color:var(--app-secondary-surface)] px-1 text-center text-sm font-semibold text-[color:var(--app-label)]"
-            >
-              {MONTHS.map((label, index) => (
-                <option key={label} value={index}>{label}</option>
-              ))}
-            </select>
-            <select data-consent-input="true"
+              options={MONTH_OPTIONS}
+              className="min-w-0 flex-1 bg-[color:var(--app-secondary-surface)] font-semibold text-[color:var(--app-label)]"
+            />
+            <MorphyCombobox
+              data-consent-input="true"
               aria-label="Year"
-              value={month.getFullYear()}
-              onChange={(event) =>
-                setMonth(new Date(Number(event.target.value), month.getMonth(), 1))
+              size="sm"
+              align="end"
+              searchPlaceholder="Search year..."
+              value={String(month.getFullYear())}
+              onValueChange={(next) =>
+                setMonth((current) => new Date(Number(next), current.getMonth(), 1))
               }
-              className="min-h-11 w-[72px] rounded-[var(--app-input-radius)] bg-[color:var(--app-secondary-surface)] px-1 text-center text-sm font-semibold text-[color:var(--app-label)]"
-            >
-              {years.map((year) => (
-                <option key={year} value={year}>{year}</option>
-              ))}
-            </select>
+              options={yearOptions}
+              className="w-[5.75rem] shrink-0 bg-[color:var(--app-secondary-surface)] px-2.5 font-semibold text-[color:var(--app-label)]"
+            />
             <button
               type="button"
               aria-label="Next month"
-              onClick={() => setMonth(addMonths(month, 1))}
-              className="min-h-11 min-w-11 rounded-full text-[color:var(--app-accent)] focus-visible:outline-2 focus-visible:outline-[color:var(--app-accent)]"
+              onClick={() => setMonth((current) => addMonths(current, 1))}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-[color:var(--app-accent)] focus-visible:outline-2 focus-visible:outline-[color:var(--app-accent)]"
             >
-              ›
+              <ChevronRight className="size-4" aria-hidden="true" />
             </button>
           </div>
           <div className="grid grid-cols-7 text-center text-xs text-[color:var(--app-secondary-label)]">

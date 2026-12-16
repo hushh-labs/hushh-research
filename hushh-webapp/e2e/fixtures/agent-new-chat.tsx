@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import { AmbientChromeController } from "../../components/app-ui/ambient-chrome-mask";
 import { AgentChatWorkspace } from "../../components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "../../components/agent/agent-dock";
-import { AgentBarSurface } from "../../components/agent/agent-bar-surface";
+import { AgentBarSurface, RetainedAgentBar } from "../../components/agent/agent-bar-surface";
 import {
   BOTTOM_CHROME_COLUMN_CLASSNAME,
   BOTTOM_CHROME_INSET_CLASSNAME,
@@ -19,6 +19,13 @@ if (typingProof) {
   // eslint-disable-next-line no-restricted-syntax -- The fixture implements the browser transport stub.
   ApiService.agentChatRequest = (path, init) => fetch(path, init);
   // Keep status and wake checks on the same synthetic owner as the transport.
+  if (location.search.includes("feedback=1")) {
+    // A new synthetic owner has no saved domain snapshots.
+    const apiFetch = ApiService.apiFetch.bind(ApiService);
+    ApiService.apiFetch = (path, init) => String(path).includes("/domain-snapshot/")
+      ? Promise.resolve(new Response(null, { status: 404 }))
+      : apiFetch(path, init);
+  }
   const wake = new URLSearchParams(location.search).has("wake");
   ApiService.getPersonalAgentStatus = async () => wake
     ? { state: "active", health: "healthy", deploymentTarget: "ace" } : {};
@@ -48,7 +55,11 @@ if (location.search.includes("model_frame=1")) {
     <AmbientChromeController enabled />
     <div className={`fixed inset-x-0 bottom-0 z-50 ${BOTTOM_CHROME_INSET_CLASSNAME} pb-[max(0.5rem,var(--app-safe-area-bottom-effective))]`}>
       <div className={`mx-auto flex ${BOTTOM_CHROME_COLUMN_CLASSNAME} flex-col items-center`}>
-        <AgentDockVoiceBoundary><AgentBarSurface /></AgentDockVoiceBoundary>
+        <AgentDockVoiceBoundary>
+          {location.search.includes("feedback=1")
+            ? <RetainedAgentBar><AgentBarSurface /></RetainedAgentBar>
+            : <AgentBarSurface />}
+        </AgentDockVoiceBoundary>
       </div>
     </div>
     <AgentChatWorkspace className={typingProof ? "h-dvh" : undefined} />

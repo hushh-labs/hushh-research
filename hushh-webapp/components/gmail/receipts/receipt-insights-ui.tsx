@@ -117,7 +117,7 @@ export function InsightCard({
   return (
     <section aria-label="One noticed" className="rounded-[20px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] p-4 shadow-[var(--shadow-xs)] sm:p-5" data-testid="insight-card">
       <div className="flex items-center justify-between gap-3">
-        <p className="flex items-center gap-2 text-[13px] leading-[18px] font-semibold text-[color:var(--app-accent)]">
+        <p className="flex items-center gap-2 text-one-action font-semibold text-[color:var(--app-accent)]">
           <span aria-hidden="true" className="size-2 rounded-full bg-[color:var(--app-accent)]" />
           One noticed
         </p>
@@ -211,7 +211,7 @@ export function InsightsSheet({
                 <span className="block text-[14px] leading-[21px] font-semibold text-foreground">{insight.title}</span>
                 <span className="block text-[12px] leading-[18px] text-muted-foreground">{insight.reason}</span>
               </span>
-              <span className="flex shrink-0 items-center gap-1 text-[13px] font-medium text-[color:var(--app-accent)]">{insight.action.label}<ChevronRight aria-hidden="true" className="size-4" /></span>
+              <span className="flex shrink-0 items-center gap-1 text-one-action font-medium text-[color:var(--app-accent)]">{insight.action.label}<ChevronRight aria-hidden="true" className="size-4" /></span>
             </button>
           )) : <p className="text-[14px] leading-[21px] text-muted-foreground" role="status">Nothing needs a look. One checks again when your mail changes.</p>}
           {settled.length ? (
@@ -328,7 +328,7 @@ function NoticeInsightReview({ insight, onClose }: { insight: ReceiptInsight; on
         )}
       >
         <div className="space-y-4" data-testid="insight-review">
-          <p className="text-[13px] font-semibold text-foreground">Why you’re seeing this</p>
+          <p className="text-one-heading font-semibold text-foreground">Why you’re seeing this</p>
           <NoticeFacts finding={finding} />
           {planChoices ? (
             <ul className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)]" data-testid="insight-plans">
@@ -351,7 +351,7 @@ function NoticeInsightReview({ insight, onClose }: { insight: ReceiptInsight; on
                             role="radio"
                             aria-checked={choice === option}
                             onClick={() => setChoices((previous) => ({ ...previous, [planKey(plan.domain)]: option }))}
-                            className={cn("min-h-11 min-w-[68px] px-3 text-[13px] font-semibold capitalize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]", choice === option ? (option === "cancel" ? "bg-[color:var(--app-destructive-tint)] text-[color:var(--app-destructive-deep)]" : "bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)]") : "text-muted-foreground")}
+                            className={cn("min-h-11 min-w-[68px] px-3 text-one-action font-semibold capitalize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]", choice === option ? (option === "cancel" ? "bg-[color:var(--app-destructive-tint)] text-[color:var(--app-destructive-deep)]" : "bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)]") : "text-muted-foreground")}
                           >
                             {option}
                           </button>
@@ -366,7 +366,7 @@ function NoticeInsightReview({ insight, onClose }: { insight: ReceiptInsight; on
           ) : <EvidenceList evidence={finding.evidence} onOpen={setSource} />}
           {caveat ? <p className="text-[12px] leading-[18px] text-muted-foreground">{caveat}</p> : null}
           {single && saved ? <p className="text-[12px] leading-[18px] text-muted-foreground" role="status">{status(finding.provider?.domain ?? "") ?? ""}</p> : null}
-          {message ? <p className="text-[13px] leading-[19px] text-muted-foreground" role="status">{message}</p> : null}
+          {message ? <p className="text-one-caption text-muted-foreground" role="status">{message}</p> : null}
         </div>
       </AdaptiveDetailSurface>
       <NoticeSourceSheet target={source} onClose={() => setSource(null)} />
@@ -467,7 +467,7 @@ function ReceiptsInsightReview({
                               role="radio"
                               aria-checked={choice === option}
                               onClick={() => setChoices((previous) => ({ ...previous, [plan.key]: option }))}
-                              className={cn("min-h-11 min-w-[68px] px-3 text-[13px] font-semibold capitalize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]", choice === option ? (option === "cancel" ? "bg-[color:var(--app-destructive-tint)] text-[color:var(--app-destructive-deep)]" : "bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)]") : "text-muted-foreground")}
+                              className={cn("min-h-11 min-w-[68px] px-3 text-one-action font-semibold capitalize focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--app-accent-ring)]", choice === option ? (option === "cancel" ? "bg-[color:var(--app-destructive-tint)] text-[color:var(--app-destructive-deep)]" : "bg-[color:var(--app-accent-surface)] text-[color:var(--app-accent-deep)]") : "text-muted-foreground")}
                             >
                               {option}
                             </button>
@@ -484,7 +484,7 @@ function ReceiptsInsightReview({
           ) : (
             <>
               {insight.rise ? (
-                <dl className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-4 text-[13px]">
+                <dl className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)] px-4 text-one-caption">
                   {riseFacts(insight.rise).map((fact) => <div key={fact.label} className="flex justify-between gap-3 py-2"><dt className="text-muted-foreground">{fact.label}</dt><dd className="font-medium tabular-nums">{fact.value}</dd></div>)}
                 </dl>
               ) : null}
@@ -504,7 +504,7 @@ function ReceiptsInsightReview({
               </ul>
             </>
           )}
-          {message ? <p className="text-[13px] leading-[19px] text-muted-foreground" role="status">{message}</p> : null}
+          {message ? <p className="text-one-caption text-muted-foreground" role="status">{message}</p> : null}
         </div>
       ) : null}
     </AdaptiveDetailSurface>

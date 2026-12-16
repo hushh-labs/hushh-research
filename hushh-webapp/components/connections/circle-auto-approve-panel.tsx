@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { SettingsGroup } from "@/components/profile/settings-ui";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -40,6 +40,7 @@ export function CircleAutoApprovePanel({
   const [sessionOnlyLockdown, setSessionOnlyLockdown] = useState(false);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
+  const toggleSerialRef = useRef<Map<string, number>>(new Map());
 
   const [circleId, setCircleId] = useState<string>("trusted");
   const [label, setLabel] = useState("");
@@ -138,25 +139,42 @@ export function CircleAutoApprovePanel({
   };
 
   const handleToggle = async (rule: CircleAutoApproveRule, next: boolean) => {
-    if (busy) return;
     const owner = snapshotValidatedAuthSessionOwner();
     const isCurrent = () => !owner || isValidatedAuthSessionOwnerCurrent(owner);
     if (!isCurrent()) return;
 
-    setBusy(true);
+    const previousEnabled = rule.enabled;
+    const serial = (toggleSerialRef.current.get(rule.ruleId) ?? 0) + 1;
+    toggleSerialRef.current.set(rule.ruleId, serial);
+    const isLatestToggle = () =>
+      isCurrent() && toggleSerialRef.current.get(rule.ruleId) === serial;
+
+    setRules((prev) =>
+      prev.map((item) =>
+        item.ruleId === rule.ruleId ? { ...item, enabled: next } : item,
+      ),
+    );
+
     try {
-      const updated = await togglePodCircleRule(rule.ruleId, next, { isCurrent });
-      if (isCurrent()) {
+      const updated = await togglePodCircleRule(rule.ruleId, next, {
+        isCurrent: isLatestToggle,
+      });
+      if (isLatestToggle()) {
         setRules((prev) =>
           prev.map((item) => (item.ruleId === updated.ruleId ? updated : item)),
         );
       }
     } catch {
-      if (isCurrent()) {
+      if (isLatestToggle()) {
+        setRules((prev) =>
+          prev.map((item) =>
+            item.ruleId === rule.ruleId
+              ? { ...item, enabled: previousEnabled }
+              : item,
+          ),
+        );
         morphyToast.error("Could not update Circle rule. Try again.");
       }
-    } finally {
-      if (isCurrent()) setBusy(false);
     }
   };
 
@@ -240,7 +258,6 @@ export function CircleAutoApprovePanel({
                   <Switch
                     aria-label={`Toggle ${rule.label}`}
                     checked={rule.enabled}
-                    disabled={busy}
                     onCheckedChange={(checked) => void handleToggle(rule, checked)}
                   />
                   <Button

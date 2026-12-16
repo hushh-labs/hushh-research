@@ -3,17 +3,19 @@
 import { useInterfaceRevision } from "@/lib/capacitor/native-interface-revision";
 import { useEffect } from "react";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
-import { ChevronLeft } from "@/components/icons";
 import { usePathname } from "next/navigation";
 
 import { previewProfilePane, requestProfilePaneOpen } from "@/lib/navigation/profile-pane";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 
 const BACK_GESTURE_RESERVED_WIDTH_PX = 28;
-const AXIS_LOCK_PX = 8;
-const DIRECTION_RATIO = 1.12;
+const AXIS_LOCK_PX = 18;
+const VERTICAL_ABORT_PX = 7;
+const DIRECTION_RATIO = 2.2;
 const COMMIT_DISTANCE_PX = 72;
-const COMMIT_VELOCITY_PX_PER_MS = 0.48;
+const MIN_VELOCITY_COMMIT_PX = 40;
+const COMMIT_VELOCITY_PX_PER_MS = 0.52;
+const SCROLL_MOMENTUM_LOCKOUT_MS = 180;
 const INDICATOR_REVEAL_DISTANCE_PX = 44;
 const INDICATOR_MAX_OFFSET_PX = 34;
 
@@ -121,6 +123,10 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
     const root = document.documentElement;
     let gesture: ProfileBodyGesture | null = null;
     let suppressedClick: { link: HTMLAnchorElement; expires: number } | null = null;
+    let lastScrollAt = -Infinity;
+    const onScroll = () => {
+      lastScrollAt = performance.now();
+    };
 
     let previewing = false;
     const reset = () => {
@@ -132,13 +138,10 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
     };
 
     const begin = (params: Omit<ProfileBodyGesture, "axis">) => {
+      if (performance.now() - lastScrollAt < SCROLL_MOMENTUM_LOCKOUT_MS) return;
       reset();
       suppressedClick = null;
       gesture = { ...params, axis: "undecided" };
-      setIndicator(root, {
-        active: true,
-        y: Math.max(16, Math.min(window.innerHeight - 64, params.startY - 24)),
-      });
     };
 
     const move = (x: number, y: number, event: Event) => {
@@ -149,12 +152,22 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
       const horizontal = Math.abs(deltaX);
       const vertical = Math.abs(deltaY);
 
-      if (
-        gesture.axis === "undecided" &&
-        (horizontal >= AXIS_LOCK_PX || vertical >= AXIS_LOCK_PX)
-      ) {
-        gesture.axis =
-          horizontal > vertical * DIRECTION_RATIO ? "horizontal" : "vertical";
+      if (gesture.axis === "undecided") {
+        if (performance.now() - lastScrollAt < SCROLL_MOMENTUM_LOCKOUT_MS) {
+          reset();
+          return;
+        }
+        if (vertical >= VERTICAL_ABORT_PX && horizontal < AXIS_LOCK_PX) {
+          gesture.axis = "vertical";
+          reset();
+          return;
+        }
+        if (horizontal >= AXIS_LOCK_PX || vertical >= AXIS_LOCK_PX) {
+          gesture.axis =
+            deltaX < 0 && horizontal >= vertical * DIRECTION_RATIO
+              ? "horizontal"
+              : "vertical";
+        }
       }
       if (gesture.axis === "vertical" || deltaX >= 0) {
         reset();
@@ -166,9 +179,8 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
       previewing = true;
       previewProfilePane({ phase: "drag", distance: Math.abs(deltaX) });
       // No preventDefault: the window listeners are passive so scrolling
-      // never waits on this handler (see app-edge-back-gesture.tsx for the
-      // WebKit reasoning). `touch-pan-y` on the scroll root already refuses
-      // the horizontal pan this gesture owns.
+      // never waits on this handler. `touch-pan-y` on the scroll root already
+      // refuses the horizontal pan this gesture owns.
       const progress = Math.min(
         1,
         Math.abs(deltaX) / INDICATOR_REVEAL_DISTANCE_PX,
@@ -193,9 +205,11 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
         !hasBlockingOverlay() && document.visibilityState !== "hidden" &&
         current.axis === "horizontal" &&
         deltaX < 0 &&
-        horizontal > vertical * DIRECTION_RATIO &&
+        horizontal >= vertical * DIRECTION_RATIO &&
         (horizontal >= COMMIT_DISTANCE_PX ||
-          (!current.link && velocity >= COMMIT_VELOCITY_PX_PER_MS));
+          (!current.link &&
+            horizontal >= MIN_VELOCITY_COMMIT_PX &&
+            velocity >= COMMIT_VELOCITY_PX_PER_MS));
 
       if (current.axis === "horizontal" && (!current.link || shouldOpen)) consume(event);
       gesture = null;
@@ -308,6 +322,7 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
       );
     };
 
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
     window.addEventListener("click", suppressCommittedLinkClick, true);
     window.addEventListener("blur", reset);
     window.addEventListener("resize", reset);
@@ -341,6 +356,7 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
 
     return () => {
       reset();
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("blur", reset);
       window.removeEventListener("resize", reset);
       document.removeEventListener("visibilitychange", reset);
@@ -360,18 +376,7 @@ export function AppProfileEdgeGesture({ enabled }: { enabled: boolean }) {
     };
   }, [enabled, pathname, interfaceRevision]);
 
-  return (
-    <div
-      aria-hidden
-      data-testid="app-profile-edge-indicator"
-      className="pointer-events-none fixed right-0 top-0 z-[130] flex h-12 w-12 items-center justify-center rounded-l-2xl border border-border/60 bg-background/86 text-foreground shadow-lg backdrop-blur-xl transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none"
-      style={{
-        opacity: "var(--app-profile-edge-opacity, 0)",
-        transform:
-          "translate3d(calc(3rem - var(--app-profile-edge-offset, 0px)), var(--app-profile-edge-y, -64px), 0)",
-      }}
-    >
-      <ChevronLeft className="h-5 w-5" />
-    </div>
-  );
+  // Real 1:1 Profile drawer + scrim translation owns visual feedback; no
+  // floating edge chevron pill is rendered.
+  return null;
 }

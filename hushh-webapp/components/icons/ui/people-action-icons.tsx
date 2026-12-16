@@ -8,11 +8,15 @@ export const PeoplePairIcon = forwardRef<SVGSVGElement, CanonicalIconProps>(
     ref,
   ) {
     return (
-      <svg ref={ref} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={["profile-pane-icon", className].filter(Boolean).join(" ")} {...props}>
-        <circle cx="6.6" cy="8.2" r="2.7" />
-        <path d="M2.4 19.4c.3-3.5 1.9-5.6 4.2-5.6s3.9 2.1 4.2 5.6" />
-        <circle className="profile-pane-icon-accent" cx="17.4" cy="8.2" r="2.7" stroke="var(--app-accent)" />
-        <path className="profile-pane-icon-accent" stroke="var(--app-accent)" d="M13.2 19.4c.3-3.5 1.9-5.6 4.2-5.6s3.9 2.1 4.2 5.6" />
+      <svg ref={ref} data-profile-motion="people" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={["profile-pane-icon", className].filter(Boolean).join(" ")} {...props}>
+        <g className="profile-motion-person-lead">
+          <circle cx="6.6" cy="8.2" r="2.7" />
+          <path d="M2.4 19.4c.3-3.5 1.9-5.6 4.2-5.6s3.9 2.1 4.2 5.6" />
+        </g>
+        <g className="profile-motion-person-accent">
+          <circle className="profile-pane-icon-accent" cx="17.4" cy="8.2" r="2.7" stroke="var(--ios-account-accent)" />
+          <path className="profile-pane-icon-accent" stroke="var(--ios-account-accent)" d="M13.2 19.4c.3-3.5 1.9-5.6 4.2-5.6s3.9 2.1 4.2 5.6" />
+        </g>
       </svg>
     );
   },

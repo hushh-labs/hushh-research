@@ -44,8 +44,9 @@ describe("Server-backed Feed search", () => {
         expect(screen.queryByRole("combobox", { name: "Agent scope" })).toBeNull();
         expect(mocks.search).not.toHaveBeenCalled();
         open();
-        expect(screen.getByRole("option", {name:"Cards"})).toBeInTheDocument();
-        fireEvent.change(screen.getByRole("combobox", { name: "Agent scope" }), { target: { value: "wallet" } });
+        fireEvent.click(screen.getByRole("combobox", { name: "Agent scope" }));
+        expect(screen.getByRole("option", { name: "Cards" })).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("option", { name: "Cards" }));
         await waitFor(() => expect(mocks.search.mock.calls.at(-1)[0].query.scope).toBe("wallet"));
         fireEvent.change(screen.getByRole("combobox", { name: "Agent scope" }), { target: { value: "location" } });
         await waitFor(() => expect(mocks.search).toHaveBeenCalledWith(expect.objectContaining({ query: expect.objectContaining({ scope: "location", query: "", cursor: null }) })));

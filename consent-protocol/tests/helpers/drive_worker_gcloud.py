@@ -52,11 +52,11 @@ elif command[:4] == ["run", "revisions", "describe", "consent-protocol-01234-api
 elif command[:3] == ["run", "services", "list"]:
     if state == "list_error":
         sys.exit(77)
-    names = ["consent-protocol-drive-worker"] if state in ("existing", "ambiguous", "failed_first_create") else []
+    names = ["consent-protocol-drive-worker"] if state in ("existing", "ambiguous", "failed_first_create", "cancel_during_deploy") else []
     print(json.dumps([{"metadata": {"name": name}} for name in names]))
 elif command[:3] == ["run", "services", "describe"]:
     traffic = ([{"revisionName": "worker-previous-00001", "percent": 100}]
-               if state == "existing" else
+               if state in ("existing", "cancel_during_deploy") else
                [{"revisionName": "worker-previous-00001", "percent": 50},
                 {"revisionName": "worker-previous-00002", "percent": 50}]
                if state == "ambiguous" else [])
@@ -329,6 +329,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+if sys.argv[1:] == ["scripts/ci/cloudrun-rollback.sh", "consent-protocol-drive-worker", "us-central1", "worker-previous-00001"]:
+    os.execv("/bin/bash", ["/bin/bash", *sys.argv[1:]])
 if sys.argv[1:] != ["deploy/drive/setup_work_drain_scheduler.sh"]:
     sys.exit(80)
 result = subprocess.run(["/bin/bash", *sys.argv[1:]], check=False)

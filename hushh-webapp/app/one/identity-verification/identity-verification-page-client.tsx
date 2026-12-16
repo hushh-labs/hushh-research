@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { AlertCircle, ArrowUpRight, Clock, Hash, LockKeyhole, ShieldCheck } from "@/components/icons";
 import { KycAgentIcon } from "@/components/icons/agents";
@@ -9,8 +9,14 @@ import { CameraIcon } from "@/components/icons/ui";
 import { AppPageContentRegion, AppPageShell } from "@/components/app-ui/app-page-shell";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { useIdentityVerificationStatus } from "@/hooks/use-identity-verification-status";
-import { isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
+import {
+  canSimulateIdentityVerification,
+  setSandboxIdentityVerification,
+  useSandboxIdentityVerification,
+} from "@/hooks/use-sandbox-identity-verification";
+import { isValidatedAuthSessionOwnerCurrent, type AuthSessionOwnerSnapshot } from "@/lib/auth/session-owner";
 import { Button } from "@/lib/morphy-ux/button";
+import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { isOneCapabilityEnabled } from "@/lib/onboarding/one-capabilities";
 import { ApiError } from "@/lib/services/api-client";
@@ -61,8 +67,79 @@ export function IdentityVerificationPageClient() {
     >
       <AppPageContentRegion>
         <VerificationPanel key={model.owner?.generation ?? "pending"} model={model} />
+        {canSimulateIdentityVerification(model.owner) ? (
+          <SandboxVerification key={model.owner.generation} owner={model.owner} />
+        ) : null}
       </AppPageContentRegion>
     </AppPageShell>
+  );
+}
+
+const SAMPLE_STEPS = [
+  { title: "Government ID", description: "Use a sample U.S. driver’s license.", action: "Use sample ID" },
+  { title: "Selfie", description: "Use a simulated selfie match.", action: "Use sample selfie" },
+  { title: "Social Security number", description: "Use a fictional SSN fixture.", action: "Submit sample details" },
+];
+
+function SandboxVerification({ owner }: { owner: AuthSessionOwnerSnapshot }) {
+  const result = useSandboxIdentityVerification(owner);
+  const [step, setStep] = useState(0);
+  const sample = SAMPLE_STEPS[step - 1];
+  const endDemo = useCallback(() => {
+    if (step === 0 && !result) return false;
+    setStep(0);
+    setSandboxIdentityVerification(owner, null);
+    return true;
+  }, [owner, result, step]);
+  useBackLayer(ROUTES.ONE_IDENTITY_VERIFICATION, step > 0 && result !== "verified" ? 1 : 0, endDemo);
+
+  return (
+    <SurfaceCard className={`${styles.checklist} mb-8`}>
+      <h2 className="type-headline text-foreground">Test KYC</h2>
+      <p className={styles.detail}>Use sample details to simulate approval or retry. Your demo badge lasts for this tab.</p>
+      <div aria-live="polite" className="mt-3">
+        {result === "verified" ? <p>Test identity verified. Open your profile to see the test check.</p> : null}
+        {result === "requires_input" ? <p>Test verification needs a retry.</p> : null}
+        {result === "processing" ? <p>Checking your sample details…</p> : null}
+        {sample && !result ? <p><strong>{sample.title}</strong> · {sample.description}</p> : null}
+      </div>
+      <div className={styles.actions}>
+        {(step === 0 && !result) || result === "requires_input" ? (
+          <Button type="button" variant="blue" effect="fill" onClick={() => {
+            setSandboxIdentityVerification(owner, null);
+            setStep(1);
+          }}>{result === "requires_input" ? "Retry test" : "Start test"}</Button>
+        ) : null}
+        {sample && !result ? (
+          <Button type="button" variant="blue" effect="fill" onClick={() => {
+            if (step === SAMPLE_STEPS.length) setSandboxIdentityVerification(owner, "processing");
+            setStep(step + 1);
+          }}>{sample.action}</Button>
+        ) : null}
+        {result === "processing" ? (
+          <>
+            <Button type="button" variant="blue" effect="fill" onClick={() => setSandboxIdentityVerification(owner, "verified")}>
+              Simulate approval
+            </Button>
+            <Button type="button" variant="none" effect="fade" onClick={() => setSandboxIdentityVerification(owner, "requires_input")}>
+              Simulate retry
+            </Button>
+          </>
+        ) : null}
+        {result === "verified" ? <LeaveVerification>Back to One</LeaveVerification> : null}
+        {result === "verified" ? (
+          <Button type="button" variant="none" effect="fade" onClick={() => { endDemo(); }}>
+            Reset test
+          </Button>
+        ) : step > 0 || result ? (
+          <Button asChild variant="none" effect="fade">
+            <Link href={ROUTES.ONE_HOME} onClick={() => setSandboxIdentityVerification(owner, null)}>
+              Skip test
+            </Link>
+          </Button>
+        ) : null}
+      </div>
+    </SurfaceCard>
   );
 }
 

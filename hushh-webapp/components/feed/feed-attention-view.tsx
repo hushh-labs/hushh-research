@@ -182,10 +182,10 @@ export function FeedAttentionView({ owner, active, getToken, isCurrent, actions,
   }, [actions, page?.covered_operation_keys]);
   if (!active) return null;
   return <section className="space-y-3" aria-label="Feed attention">
-    <div className="flex min-h-11 items-center gap-1 text-sm" role="group" aria-label="Feed view">
-      <Button variant="ghost" aria-pressed={view === "for_you"} onClick={() => setView("for_you")} data-voice-control-id="feed.attention.for_you">For you</Button>
-      <Button variant="ghost" aria-pressed={view === "needs_you"} onClick={() => setView("needs_you")} data-voice-control-id="feed.attention.needs_you">Needs you{page && page.needs_you_count + pending.length ? ` · ${page.needs_you_count + pending.length}` : ""}</Button>
-      <Button variant="ghost" onClick={() => window.dispatchEvent(new Event(FEED_SEARCH_OPEN_EVENT))} data-voice-control-id="feed.attention.all_activity">All activity</Button>
+    <div className="inline-flex min-h-9 w-full max-w-md items-center gap-1 rounded-[11px] bg-[color:var(--app-segmented-track-surface)] p-[3px] text-sm" role="group" aria-label="Feed view">
+      <Button variant="ghost" aria-pressed={view === "for_you"} onClick={() => setView("for_you")} data-voice-control-id="feed.attention.for_you" className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13]">For you</Button>
+      <Button variant="ghost" aria-pressed={view === "needs_you"} onClick={() => setView("needs_you")} data-voice-control-id="feed.attention.needs_you" className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground aria-pressed:bg-[color:var(--app-card-surface-default-solid)] aria-pressed:font-semibold aria-pressed:text-[color:var(--app-accent)] aria-pressed:shadow-[0_1px_2.5px_rgba(0,0,0,0.10)] dark:aria-pressed:bg-white/[0.13]">Needs you{page && page.needs_you_count + pending.length ? ` · ${page.needs_you_count + pending.length}` : ""}</Button>
+      <Button variant="ghost" onClick={() => window.dispatchEvent(new Event(FEED_SEARCH_OPEN_EVENT))} data-voice-control-id="feed.attention.all_activity" className="h-8 flex-1 rounded-[8px] px-3 text-[13px] font-medium text-muted-foreground shadow-none hover:text-foreground">All activity</Button>
     </div>
     {loading && !page ? <p role="status" className="py-4 text-sm text-muted-foreground">Loading…</p> : null}
     {failed ? <Button variant="ghost" onClick={() => void refresh()}>Refresh Feed</Button> : null}

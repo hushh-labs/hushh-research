@@ -65,6 +65,12 @@ def _user_id(tool_context: ToolContext) -> str:
     return user_id
 
 
+def _declared_time_zone(tool_context: ToolContext, time_zone: str | None) -> str:
+    """Keep a missing wall-clock zone distinct from an explicitly requested UTC."""
+    requested = str(time_zone or "").strip()
+    return requested or str(tool_context.state.get(_STATE_TIMEZONE) or "").strip()
+
+
 def _timezone(tool_context: ToolContext) -> str:
     value = str(tool_context.state.get(_STATE_TIMEZONE) or "UTC").strip() or "UTC"
     try:
@@ -507,11 +513,7 @@ async def _run_calendar_read(
         refusal = await calendar_turn_refusal(tool_context)
         if refusal is not None:
             return refusal
-        display_zone = normalize_time_zone(
-            display_time_zone
-            if display_time_zone is not None
-            else tool_context.state.get("hussh:timezone")
-        )
+        display_zone = normalize_time_zone(_declared_time_zone(tool_context, display_time_zone))
         if required_action is not None:
             from hushh_mcp.agents.calendar.request_scope import require_action
 
@@ -612,7 +614,7 @@ async def _run_calendar_read(
                 "message": "That Calendar event was not found. Check the event and try again.",
             }
         if exc.status_code == 422:
-            if exc.reason_code == "calendar_page_required":
+            if exc.reason_code in {"calendar_page_required", "calendar_time_zone_required"}:
                 return {
                     "status": "input_required",
                     "reason_code": exc.reason_code,
@@ -652,9 +654,7 @@ def _iso_window(
     clean_days = max(1, min(int(days), 31))
     from hushh_mcp.agents.calendar.read_projection import turn_instant
 
-    zone = ZoneInfo(
-        normalize_time_zone(time_zone if time_zone is not None else _timezone(tool_context))
-    )
+    zone = ZoneInfo(normalize_time_zone(_declared_time_zone(tool_context, time_zone)))
     start = (
         (turn_instant(tool_context) or datetime.now(UTC))
         .astimezone(zone)
@@ -671,11 +671,16 @@ def _calendar_iso(value: str, tool_context: ToolContext, time_zone: str | None =
     try:
         if "T" not in str(value) and " " not in str(value):
             raise ValueError("calendar_time_missing")
-        zone_name = normalize_time_zone(
-            time_zone if time_zone is not None else tool_context.state.get("hussh:timezone")
-        )
-        resolved = resolve_calendar_time(str(value), timezone_name=zone_name)
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        declared = _declared_time_zone(tool_context, time_zone)
+        if parsed.tzinfo is None and not declared:
+            raise GoogleConnectionError(
+                "Which time zone should I use for this Calendar search?",
+                status_code=422,
+                reason_code="calendar_time_zone_required",
+            )
+        zone_name = normalize_time_zone(declared)
+        resolved = resolve_calendar_time(str(value), timezone_name=zone_name)
         return (parsed if parsed.tzinfo else resolved.astimezone(ZoneInfo(zone_name))).isoformat()
     except (ValueError, OverflowError) as exc:
         raise GoogleConnectionError(
@@ -693,7 +698,10 @@ async def calendar_summary(
 ) -> dict[str, Any]:
     """Read the next 1–31 days from this turn's clock, including after restoration.
 
-    Use local_start_at/local_end_at in display_time_zone; pass an explicit IANA time_zone.
+    This rolling window needs no clock lookup. For an exact date or calendar week,
+    use calendar_events with the actual boundaries. Pass time_zone for a requested
+    IANA zone, otherwise the turn zone applies (UTC if absent). Use local_start_at
+    and local_end_at in display_time_zone.
     For a read of a named account, account_id accepts its full email or the exact account ID.
     """
 
@@ -779,7 +787,7 @@ async def calendar_insights(
         from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
         from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 
-        zone = normalize_time_zone(time_zone if time_zone is not None else _timezone(tool_context))
+        zone = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
         day = _insights_week_day(week_of, tool_context, zone)
         before = await _read_binding(service, user_id)
         insights = CalendarInsightsService(
@@ -837,7 +845,7 @@ async def calendar_changes(
     async def _call(user_id: str, service: Any, account_id: str) -> dict[str, Any]:
         from hushh_mcp.services.calendar_sync import CalendarSyncService
 
-        zone = normalize_time_zone(time_zone if time_zone is not None else _timezone(tool_context))
+        zone = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
         bound = max(1, min(int(limit), 50))
         before = await _read_binding(service, user_id)
         feed = CalendarSyncService(calendar=service, db=service.db)
@@ -947,6 +955,90 @@ def _creator_email(event: dict[str, Any]) -> str | None:
     return email.strip().casefold() if isinstance(email, str) and "@" in email else None
 
 
+async def _events_across_accounts(
+    tool_context: ToolContext,
+    user_id: str,
+    service: Any,
+    *,
+    start_at: str,
+    end_at: str,
+    query: str | None,
+    limit: int,
+) -> dict[str, Any]:
+    accounts = await _read_accounts(service, user_id)
+
+    async def read(account: dict[str, Any]) -> dict[str, Any]:
+        account_id = account["account_id"]
+        if account.get("status") != "connected":
+            return {"account_id": account_id, "status": "unavailable", "events": []}
+        try:
+            calendar = (
+                service
+                if account_id == "default"
+                else _calendar_service(account_id, expected_email=account.get("account_email"))
+            )
+            binding = await _read_binding(calendar, user_id)
+            page = await calendar.list_events(
+                user_id=user_id,
+                start_at=start_at,
+                end_at=end_at,
+                query=query,
+                max_results=limit,
+                expected_binding=binding,
+                include_hidden_invitations=True,
+            )
+            await _check_stable_binding(calendar, user_id, binding)
+        except GoogleConnectionError:
+            return {"account_id": account_id, "status": "unavailable", "events": []}
+        return {
+            "account_id": account_id,
+            "status": "partial" if page.get("truncated") else "checked",
+            "events": [
+                {field: event.get(field) for field in ("title", "start", "end", "status")}
+                for event in page.get("events", [])
+            ],
+        }
+
+    tool_context.state[STATE_EVENTS_PAGE] = None
+    tool_context.state[STATE_EVENT_OFFER] = None
+    if not accounts:
+        raise GoogleConnectionError(
+            "Connect Calendar before checking your accounts.", status_code=403
+        )
+    results = await asyncio.gather(*(read(account) for account in accounts))
+    return {
+        "status": "ok",
+        "range_start": start_at,
+        "range_end": end_at,
+        "accounts": [
+            {
+                "account_id": result["account_id"],
+                "account_email": account.get("account_email"),
+                "status": result["status"],
+            }
+            for account, result in zip(accounts, results, strict=True)
+        ],
+        "events": sorted(
+            (
+                {
+                    **event,
+                    "account_id": result["account_id"],
+                    "account_email": account.get("account_email"),
+                }
+                for account, result in zip(accounts, results, strict=True)
+                for event in result["events"]
+            ),
+            key=lambda event: str(
+                (event.get("start") or {}).get("dateTime")
+                or (event.get("start") or {}).get("date")
+                or ""
+            ),
+        ),
+        "complete": all(result["status"] == "checked" for result in results),
+        "note": "To change a meeting, list its account or select it in Schedule.",
+    }
+
+
 async def calendar_events(
     tool_context: ToolContext,
     start_at: str = "",
@@ -960,9 +1052,15 @@ async def calendar_events(
     time_zone: str | None = None,
     next_page: bool = False,
     created_by_me: bool | None = None,
+    all_accounts: bool = False,
 ) -> dict[str, Any]:
-    """List events in an exact ISO-8601, time-zone-qualified interval.
+    """List events in an exact ISO-8601 interval without changing them.
 
+    Pass local start_at and end_at directly for a dated read. An exact date needs
+    no clock lookup. Use local midnight to the next midnight for a whole day.
+    For a calendar week, derive the actual bounds from the current turn date when
+    available. Times without offsets use the turn zone unless the person specifies
+    an IANA time_zone. Without either zone, ask for one. Never invent an offset.
     ``query`` is optional free text Google matches against title, description,
     location, attendees and organizer. ``limit`` is 1-250 events. When the
     result says ``truncated``, more events exist than were returned: say so,
@@ -974,9 +1072,12 @@ async def calendar_events(
     never creator.self, organizer or calendar ownership.
     Filtering is deterministic over this provider page; unknown creators are reported
     separately and a partial page never proves a complete matching count.
-    Pass the person's explicit IANA ``time_zone``. Render ``local_start_at`` /
-    ``local_end_at`` in ``display_time_zone``; retain their dates and source instants.
+    Render ``local_start_at`` and ``local_end_at`` in ``display_time_zone``;
+    retain their dates and source instants.
     For a read of a named account, account_id accepts its full email or the exact account ID.
+    For an explicit request across all connected accounts, pass all_accounts=true
+    without an account, calendar, filter by creator or page. For a change, first
+    list the exact account to get an event ordinal bound to that account.
     """
 
     async def _call(user_id: str, service: Any, account_id: str) -> dict[str, Any]:
@@ -1110,6 +1211,39 @@ async def calendar_events(
             "events": numbered_events,
         }
 
+    if all_accounts:
+        if (
+            account_id
+            or calendar_id != "primary"
+            or calendar_ordinal is not None
+            or next_page
+            or page_token
+            or created_by_me is not None
+        ):
+            return {
+                "status": "input_required",
+                "message": "Choose either all accounts or a single calendar.",
+            }
+
+        async def read_all(user_id: str, service: Any, _account: str) -> dict[str, Any]:
+            return await _events_across_accounts(
+                tool_context,
+                user_id,
+                service,
+                start_at=_calendar_iso(start_at, tool_context, time_zone),
+                end_at=_calendar_iso(end_at, tool_context, time_zone),
+                query=query,
+                limit=_bounded_limit(limit),
+            )
+
+        return await _run_calendar_read(
+            tool_context,
+            read_all,
+            owner_local_only=True,
+            account_id="default",
+            display_time_zone=time_zone,
+        )
+
     if next_page and account_id is None:
         try:
             saved = CalendarEventsPage.model_validate(tool_context.state.get(STATE_EVENTS_PAGE))
@@ -1240,7 +1374,7 @@ async def calendar_event_detail(
 def _offer_event_attendees(
     tool_context: ToolContext, user_id: str, binding: tuple[str, ...], result: dict[str, Any]
 ) -> None:
-    from hushh_mcp.pod_connectors.contacts_tool import calendar_guest_choices
+    from hushh_mcp.one_adk.contacts_tool import calendar_guest_choices
 
     event = result.get("event")
     if (
@@ -1306,8 +1440,8 @@ async def _selected_event_attendees(
 async def _selected_mail_sender(
     tool_context: ToolContext, ordinal: int, reply_body: str | None
 ) -> tuple[str, tuple[str, str], dict[str, Any] | None] | None:
+    from hushh_mcp.one_adk.contacts_tool import calendar_guest_choices
     from hushh_mcp.one_adk.pod_connector_tools import pod_tool_owner
-    from hushh_mcp.pod_connectors.contacts_tool import calendar_guest_choices
     from hushh_mcp.services.email_delegated_read import current_mail_read_offer
     from hushh_mcp.services.gmail_delivery_service import GmailDeliveryError
     from hushh_mcp.services.gmail_metadata_reader import GmailMetadataError
@@ -1387,9 +1521,12 @@ async def calendar_availability(
     account_id: str | None = None,
     time_zone: str | None = None,
 ) -> dict[str, Any]:
-    """Check busy periods in an exact ISO-8601, time-zone-qualified interval.
+    """Check busy periods in an exact ISO-8601 interval without changing events.
 
-    Pass an explicit IANA time_zone; display local_start/local_end in display_time_zone.
+    For a dated busy/free check, pass the exact local start_at and end_at directly.
+    An exact date needs no clock lookup. Times without offsets use the turn zone
+    unless the person specifies an IANA time_zone. Without either zone, ask for one.
+    Never invent an offset. Display local_start/local_end in display_time_zone.
     """
 
     async def _call(user_id: str, service: Any, account_id: str) -> dict[str, Any]:
@@ -1443,9 +1580,7 @@ async def calendar_free_slots(
         from hushh_mcp.services.google_connection_service import CALENDAR_LIST_READ_SCOPE
 
         before = await _read_binding(service, user_id)
-        effective_tz = normalize_time_zone(
-            time_zone if time_zone is not None else _timezone(tool_context)
-        )
+        effective_tz = normalize_time_zone(_declared_time_zone(tool_context, time_zone))
         start = _calendar_iso(start_at, tool_context, time_zone)
         end = _calendar_iso(end_at, tool_context, time_zone)
         include_calendars = not owner_cloud_agent() or await service.connections.has_service_scope(
@@ -1737,7 +1872,7 @@ async def propose_calendar_event(
         selected_guests, expected_binding = event_selection
         calendar_guests.extend(selected_guests)
     if contact_ordinals is not None:
-        from hushh_mcp.pod_connectors.contacts_tool import resolve_calendar_contact_attendees
+        from hushh_mcp.one_adk.contacts_tool import resolve_calendar_contact_attendees
 
         contact_selection = await resolve_calendar_contact_attendees(tool_context, contact_ordinals)
         if contact_selection is None:
@@ -1876,7 +2011,7 @@ async def propose_calendar_reschedule(
     payload.update({key: value for key, value in changes.items() if value is not None})
     contact_selection = None
     if contact_ordinals is not None:
-        from hushh_mcp.pod_connectors.contacts_tool import resolve_calendar_contact_attendees
+        from hushh_mcp.one_adk.contacts_tool import resolve_calendar_contact_attendees
 
         contact_selection = await resolve_calendar_contact_attendees(tool_context, contact_ordinals)
         if contact_selection is None:
@@ -1901,8 +2036,12 @@ async def propose_calendar_cancellation(
     calendar_id: str | None = None,
     event_ordinal: int | None = None,
     recent_booking: bool = False,
+    reason: str | None = None,
 ) -> dict[str, Any]:
-    """Prepare cancellation of the event selected from the latest Calendar list."""
+    """Prepare cancellation of the selected event with the owner's one-line reason.
+
+    Ask for the reason when the owner has not supplied one. Preserve their wording.
+    """
     if getattr(tool_context, "tool_confirmation", None) is not None:
         from hushh_mcp.one_adk.scheduled_action_approval import (
             execute_resumed_scheduled_pod_action,
@@ -1920,6 +2059,7 @@ async def propose_calendar_cancellation(
             "event_ordinal": event_ordinal,
             "recent_booking": recent_booking,
             "send_updates": send_updates,
+            "cancel_reason": reason,
         },
         tool_context=tool_context,
     )
@@ -2196,6 +2336,39 @@ async def _propose(
                 )
             payload["calendar_id"] = offer.calendar_id
             source_binding = binding
+        inventory = getattr(getattr(service, "connections", None), "calendar_accounts_status", None)
+        if action == "cancel" and callable(inventory):
+            reason = payload.get("cancel_reason")
+            if not isinstance(reason, str) or not reason.strip():
+                return {
+                    "status": "input_required",
+                    "reason_code": "calendar_cancel_reason_required",
+                    "message": "What one-line reason should I save for cancelling this meeting?",
+                }
+        if (
+            action in {"create", "reschedule"}
+            and payload.get("start_at")
+            and payload.get("end_at")
+            and not payload.get("repeat_weekly")
+            and not payload.get("shared_opening_selection")
+            and linked_reply is None
+            and callable(inventory)
+        ):
+            from hushh_mcp.services.google_calendar_booking import checked_accounts
+
+            checked = await checked_accounts(service, user_id)
+            if len(checked) > 1:
+                zone = normalize_time_zone(
+                    payload.get("time_zone") or clarification_time_zone or _timezone(tool_context)
+                )
+                start = datetime.fromisoformat(payload["start_at"])
+                payload.update(
+                    booking_source="board",
+                    time_zone=zone,
+                    named_conflicts=True,
+                    selected_date=start.astimezone(ZoneInfo(zone)).date().isoformat(),
+                    checked_account_ids=checked,
+                )
         if scope_receipt(tool_context) != proof:
             return scope_refusal(action, tool_context)
         proposal = await service.propose(
@@ -2291,6 +2464,20 @@ async def _propose(
         return {
             "status": "failed",
             "message": "Could not prepare that calendar change. Try again in a moment.",
+        }
+    if plan.get("board_conflicts"):
+        return {
+            "status": "conflict",
+            "message": "This time overlaps another meeting. Choose a verified opening.",
+            "conflicts": [
+                {
+                    key: row[key]
+                    for key in ("title", "account_email", "start_at", "end_at")
+                    if key in row
+                }
+                for row in plan["board_conflicts"][:10]
+            ],
+            "openings": plan.get("alternatives") or [],
         }
     verb = (
         "Update"
@@ -2418,7 +2605,7 @@ async def _propose(
             "googleMeet": google_meet,
             **(
                 {"reviewContract": 1, "metadataOnly": bool(plan.get("preserve_time"))}
-                if plan.get("review_contract") == 1
+                if plan.get("review_contract") in {1, 2}
                 else {}
             ),
             **({"allDay": True} if plan.get("all_day") else {}),
@@ -2514,6 +2701,7 @@ async def _propose(
             "attendee_grant_binding",
             "mail_attendee_grant",
             "connection_binding",
+            "review_connection_binding",
             "linked_gmail_reply",
             "shared_opening_selection",
             "board_accounts",
@@ -2594,6 +2782,8 @@ def _proposal_summary(
     else:
         attendee_note = f" and notify {_attendees(count)}" if count else ""
     change_note = _attendee_change_note(plan) if action == "reschedule" else ""
+    if action == "cancel" and plan.get("cancel_reason"):
+        change_note = f" Cancellation reason: {plan['cancel_reason']}."
     if plan.get("weekly_recurrence"):
         change_note += f" Repeats weekly for {plan['weekly_recurrence']['count']} occurrences through {plan['recurrence_last_date']}."
     if "reminders" in plan:
@@ -3036,9 +3226,7 @@ async def calendar_invitations(
             window["end_at"] = _calendar_iso(end_at, tool_context, time_zone)
         result = await service.invitations(
             user_id=user_id,
-            time_zone=normalize_time_zone(
-                time_zone if time_zone is not None else _timezone(tool_context)
-            ),
+            time_zone=normalize_time_zone(_declared_time_zone(tool_context, time_zone)),
             selected_calendar_id=selected_calendar_id or None,
             selected_event_id=selected_event_id or None,
             **window,
@@ -3079,9 +3267,7 @@ async def calendar_invitations(
                 "filter": filter,
                 "accountEmail": account,
                 "accountId": account_id,
-                "timeZone": normalize_time_zone(
-                    time_zone if time_zone is not None else _timezone(tool_context)
-                ),
+                "timeZone": normalize_time_zone(_declared_time_zone(tool_context, time_zone)),
                 "startAt": result["start_at"],
                 "endAt": result["end_at"],
             },

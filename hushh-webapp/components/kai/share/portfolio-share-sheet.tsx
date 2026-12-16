@@ -123,6 +123,7 @@ export function PortfolioShareSheet({ open, onOpenChange, payload }: PortfolioSh
   return (
     <Sheet modal open={open} onOpenChange={onOpenChange}>
       <SheetContent
+        data-one-type-scale="16-14-12"
         side="bottom"
         className="rounded-t-3xl border-border/70 bg-background/95 p-0 sm:mx-auto sm:max-w-md"
       >

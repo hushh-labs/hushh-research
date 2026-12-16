@@ -1,0 +1,48 @@
+"use client";
+
+import { useId, useState, type FormEvent } from "react";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { HelperText } from "@/components/app-ui/typography";
+import { Button } from "@/lib/morphy-ux/button";
+import type { GoalPlanInput } from "@/lib/services/goals-pkm-service";
+
+/** The manual screen edits names/dates; Chat retains its separate plan review. */
+export function ManualGoalEditor({ initial, saving, error, onSave, onCancel }: {
+  initial: GoalPlanInput; saving: boolean; error: string | null;
+  onSave: (plan: GoalPlanInput) => void; onCancel: () => void;
+}) {
+  const id = useId();
+  const [title, setTitle] = useState(initial.title);
+  const [date, setDate] = useState(initial.targetDate ?? "");
+  const [invalid, setInvalid] = useState(false);
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (saving) return;
+    if (!title.trim()) { setInvalid(true); return; }
+    // Keep existing outcomes and associations. A name-only manual goal uses
+    // that owner-authored name as its outcome in the existing record contract.
+    onSave({ ...initial, title: title.trim(), outcome: initial.outcome.trim() && initial.outcome !== initial.title ? initial.outcome : title.trim(),
+      category: initial.category ?? null, targetDate: date || null });
+  }
+  return <form noValidate onSubmit={submit} className="space-y-5 p-4 sm:p-5" aria-label={initial.title ? "Edit goal" : "New goal"}>
+    <fieldset disabled={saving} className="space-y-4">
+      <div className="space-y-2">
+        <Label htmlFor={`${id}-name`}>Goal name <span aria-hidden="true">*</span></Label>
+        <Input id={`${id}-name`} aria-label="Goal name" autoFocus required maxLength={240} value={title}
+          aria-invalid={invalid} aria-describedby={invalid ? `${id}-error` : undefined}
+          onChange={event => { setTitle(event.target.value); setInvalid(false); }} />
+        {invalid ? <HelperText id={`${id}-error`} role="alert">Write a goal name to save.</HelperText> : null}
+      </div>
+      <div className="space-y-2">
+        <Label htmlFor={`${id}-date`}>Target date (optional)</Label>
+        <Input id={`${id}-date`} type="date" value={date} onChange={event => setDate(event.target.value)} />
+      </div>
+    </fieldset>
+    {error ? <HelperText role="alert">{error}</HelperText> : null}
+    <div className="flex justify-end gap-2">
+      <Button type="button" variant="none" disabled={saving} onClick={onCancel}>Cancel</Button>
+      <Button type="submit" disabled={saving}>{saving ? "Saving…" : initial.title ? "Save" : "Save goal"}</Button>
+    </div>
+  </form>;
+}

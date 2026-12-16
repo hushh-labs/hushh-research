@@ -26,10 +26,16 @@ describe("One route voice playbooks", () => {
       }
     }
   });
-  it.each([["", "Setup", "/one/setup"], ["from=%2Fone%2Fprofile%2Fhosting", "Hosting", "/one/profile/hosting"]])("preserves the cloud visit parent (%s)", (query, label, href) => {
-    const breadcrumb = resolveTopShellBreadcrumb("/one/setup/cloud", new URLSearchParams(query));
-    expect(breadcrumb?.items[1]).toEqual({ label, href });
-    expect(breadcrumb?.backHref).toBe(href);
+  it("suppresses first-run setup breadcrumbs on bare /one/setup/cloud while preserving Hosting parent re-entry", () => {
+    const bare = resolveTopShellBreadcrumb("/one/setup/cloud", new URLSearchParams(""));
+    expect(bare?.hideBack).toBe(true);
+    expect(bare?.items).toEqual([]);
+    expect(bare?.suppressFallbackTitle).toBe(true);
+
+    const fromHosting = resolveTopShellBreadcrumb("/one/setup/cloud", new URLSearchParams("from=%2Fone%2Fprofile%2Fhosting"));
+    expect(fromHosting?.items[1]).toEqual({ label: "Hosting", href: "/one/profile/hosting" });
+    expect(fromHosting?.backHref).toBe("/one/profile/hosting");
+
     const playbook = resolveAppRouteLayout("/one/setup/cloud").voicePlaybook;
     expect(playbook.primaryActionId).toBe("setup.finish_cloud");
   });

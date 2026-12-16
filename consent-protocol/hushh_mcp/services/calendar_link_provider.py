@@ -25,14 +25,29 @@ def incomplete():
     )
 
 
+def no_eligible_account():
+    return refusal(
+        "calendar_no_eligible_account",
+        "No eligible Calendar account is available for booking links.",
+    )
+
+
+def scheduling_permission_required():
+    return refusal(
+        "calendar_permission_required",
+        "Allow scheduling on a Google Calendar account to create a booking link.",
+        403,
+    )
+
+
 def resolve(event, accounts):
     if len(accounts) > MAX_CALENDAR_ACCOUNTS:
         raise incomplete()
+    if not accounts:
+        raise no_eligible_account()
     writable = [key for key, value in accounts.items() if value["access_level"] == "manage"]
     if not writable:
-        raise refusal(
-            "calendar_permission_required", "Connect a writable Google Calendar account.", 403
-        )
+        raise scheduling_permission_required()
     destination = event.destination_account_id or (
         "default" if "default" in writable else writable[0]
     )
@@ -73,11 +88,19 @@ class GoogleLinkProvider:
             )
         if status.get("complete") is False or len({a["account_id"] for a in rows}) != len(rows):
             raise incomplete()
-        return {
-            a["account_id"]: a
-            for a in rows
-            if a["connected"] and a["status"] == "connected" and a.get("grant_generation")
-        }
+        accounts = {}
+        for row in rows:
+            if not row["connected"] and row["status"] != "connected":
+                continue
+            if (
+                not row["connected"]
+                or row["status"] != "connected"
+                or not row.get("grant_generation")
+                or row.get("access_level") not in ("read", "manage")
+            ):
+                raise incomplete()
+            accounts[row["account_id"]] = row
+        return accounts
 
     async def verify(self, owner, link):
         accounts = await self.inventory(owner)

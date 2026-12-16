@@ -91,29 +91,29 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
       <fieldset disabled={saving || !!saveRecovery} className="min-w-0 space-y-4">
         <div className="grid gap-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
           <div className="min-w-0 space-y-2">
-            <Label htmlFor={`${id}-title`}>Goal name</Label>
+            <Label htmlFor={`${id}-title`} data-one-type-role="label">Goal name</Label>
             <Input id={`${id}-title`} required maxLength={240} value={plan.title}
               onChange={event => setPlan({ ...plan, title: event.target.value })} />
           </div>
           <div className="min-w-0 space-y-2">
-            <Label htmlFor={`${id}-category`}>Category (optional)</Label>
+            <Label htmlFor={`${id}-category`} data-one-type-role="label">Category (optional)</Label>
             <Input id={`${id}-category`} maxLength={80} value={plan.category ?? ""}
               onChange={event => setPlan({ ...plan, category: event.target.value })} />
           </div>
         </div>
         <div className="space-y-2">
-          <Label htmlFor={`${id}-outcome`}>What would success look like?</Label>
+          <Label htmlFor={`${id}-outcome`} data-one-type-role="label">What would success look like?</Label>
           <Textarea id={`${id}-outcome`} required maxLength={4000} rows={3} value={plan.outcome}
             onChange={event => setPlan({ ...plan, outcome: event.target.value })} />
         </div>
         <div className="w-full max-w-xs space-y-2">
-          <Label htmlFor={id + "-target-date"}>Target date (optional)</Label>
+          <Label htmlFor={id + "-target-date"} data-one-type-role="label">Target date (optional)</Label>
           <Input id={id + "-target-date"} type="date" value={plan.targetDate ?? ""}
             onChange={event => setPlan({ ...plan, targetDate: event.target.value || null })} />
         </div>
         {!editing || initial.steps ? (
           <fieldset className="min-w-0 space-y-2">
-            <legend className="ui-text-form-label">{initial.steps ? "Proposed tasks" : "New tasks"}</legend>
+            <legend data-one-type-role="heading" className="ui-text-form-label">{initial.steps ? "Proposed tasks" : "New tasks"}</legend>
             {draftTasks.map((task, index) => (
               <div key={task.id} className="flex items-center gap-2">
                 <Input ref={input => {
@@ -132,14 +132,14 @@ export function GoalEditor({ initial, tasks, owner, matchReview, editing, saving
               </div>
             ))}
             <div className="flex flex-wrap items-center gap-x-2">
-              <Button ref={addTaskButton} type="button" size="compact" className="min-h-11"
+              <Button ref={addTaskButton} type="button" size="compact"
                 variant="none" disabled={!hasRoom} onClick={addTask}>
                 <Plus className="size-4" aria-hidden="true" /> Add task
               </Button>
               {removedTask ? (
                 <div className="flex items-center gap-1">
                   <HelperText role="status">Task removed.</HelperText>
-                  <Button type="button" size="compact" className="min-h-11" variant="none"
+                  <Button type="button" size="compact" variant="none"
                     aria-label="Undo task removal" disabled={!hasRoom} onClick={undoRemove}>Undo</Button>
                 </div>
               ) : null}

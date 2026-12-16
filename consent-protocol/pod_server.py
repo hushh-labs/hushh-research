@@ -66,6 +66,7 @@ from api.routes.one.pod_capabilities import (
     connectors_capability,
     pod_capabilities,
 )
+from api.routes.one.pod_chat_tasks import router as pod_chat_tasks_router
 from api.routes.one.pod_circle_rules import router as pod_circle_rules_router
 from api.routes.one.pod_commands import router as pod_commands_router
 from api.routes.one.pod_connectors import router as pod_connectors_router
@@ -171,6 +172,7 @@ _POD_ROUTERS = (
     pod_turn_router,
     pod_live_direct_router,
     pod_agent_chat_router,
+    pod_chat_tasks_router,
     # The learning loop's doors: conversation close (review on the conversation's
     # model), owner revoke, provider consent and memory status. Same admission as
     # the turn route; see api/routes/one/pod_memory.py.

@@ -475,7 +475,7 @@ try {
   for (const entry of [...PROFILE_MENU_GROUPS.flatMap(group => group.entries), ...formIcons]) {
     if (!/^[a-z][a-z-]*$/.test(entry.id)) throw new Error("Invalid authored Profile asset id");
     const glyphSize = entry.size ?? profileGlyphSize;
-    const markup = renderToStaticMarkup(createElement(entry.icon, { size: glyphSize }));
+    const markup = renderToStaticMarkup(createElement(entry.nativeIcon ?? entry.icon, { size: glyphSize }));
     const document = new JSDOM(markup, { contentType: "image/svg+xml" }).window.document;
     const svg = document.documentElement;
     svg.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns", "http://www.w3.org/2000/svg");

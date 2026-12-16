@@ -5,6 +5,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import { Button } from "@/lib/morphy-ux/button";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ConnectedSystemsAgentIcon, EyeIcon, KeyIcon, PencilIcon } from "@/components/icons";
@@ -34,6 +35,11 @@ type Outcome =
   | { kind: "already"; name: string }
   | { kind: "signing_in" }
   | { kind: "error"; title: string; next: string };
+
+const HEADER_OPTIONS: ReadonlyArray<{ value: ConnectorCredential["header"]; label: string }> = [
+  { value: "Authorization", label: "Authorization: Bearer" },
+  { value: "X-API-Key", label: "X-API-Key header" },
+];
 
 const TOOLS_PREVIEW = 4;
 // Every glyph sits in the same 32 pt well, so all glyph centres share one axis
@@ -295,14 +301,15 @@ export function CustomConnectorProbeCard({ experience, onOpenConnections }: {
               <Input id={secretId} type="password" autoComplete="off" spellCheck={false} maxLength={8192}
                 value={secret} onChange={event => setSecret(event.target.value)} />
             </label>
-            <label htmlFor={headerId} className="block space-y-2 text-sm">
-              <span>Send it as</span>
-              <select id={headerId} value={header} onChange={event => setHeader(event.target.value as ConnectorCredential["header"])}
-                className="flex min-h-11 w-full rounded-[var(--app-input-radius)] border border-input bg-background px-3">
-                <option value="Authorization">Authorization: Bearer</option>
-                <option value="X-API-Key">X-API-Key header</option>
-              </select>
-            </label>
+            <div className="space-y-2 text-sm">
+              <label htmlFor={headerId} className="block">Send it as</label>
+              <MorphyCombobox
+                id={headerId}
+                value={header}
+                onValueChange={(val) => setHeader(val as ConnectorCredential["header"])}
+                options={HEADER_OPTIONS}
+              />
+            </div>
             <DialogFooter>
               <Button type="submit" size="compact" disabled={!secret.trim()}>Connect</Button>
             </DialogFooter>

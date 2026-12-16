@@ -43,6 +43,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { Icon } from "@/lib/morphy-ux/ui";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { Button } from "@/lib/morphy-ux/morphy";
 import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
 import { buildConnectedSystemRoute, ROUTES } from "@/lib/navigation/routes";
@@ -2491,22 +2492,20 @@ export function ConnectedSystemsPanel({
           {editingField ? (
             <div className="space-y-4 p-4 sm:p-5">
               {Array.isArray(editingField.constraints?.allowedValues) ? (
-                <select
+                <MorphyCombobox
+                  aria-label={editingField.label}
                   value={editingValue}
-                  onChange={(event) => setEditingValue(event.target.value)}
-                  className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
-                >
-                  <option value="">Not set</option>
-                  {editingField.constraints?.allowedValues
-                    ?.filter(
-                      (value): value is string => typeof value === "string",
-                    )
-                    .map((value) => (
-                      <option key={value} value={value}>
-                        {value}
-                      </option>
-                    ))}
-                </select>
+                  placeholder="Not set"
+                  options={[
+                    { value: "", label: "Not set" },
+                    ...(editingField.constraints?.allowedValues
+                      ?.filter(
+                        (value): value is string => typeof value === "string",
+                      )
+                      .map((value) => ({ value, label: value })) ?? []),
+                  ]}
+                  onValueChange={(nextValue) => setEditingValue(nextValue)}
+                />
               ) : (
                 <Input
                   type={editingField.inputType || "text"}

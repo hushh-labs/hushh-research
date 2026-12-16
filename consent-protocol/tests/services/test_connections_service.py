@@ -2005,12 +2005,7 @@ def test_search_directory_filters_by_query_against_display_name():
 
 
 def test_search_directory_fallback_matches_prefixes_and_ranks_them():
-    """The in-memory fallback answers the same question as the SQL path.
-
-    Typing one letter is an index request. A substring match answers a
-    different question -- "Anand" contains an n -- and the two paths disagreeing
-    would mean findability depended on which branch a deployment took.
-    """
+    """The in-memory fallback mirrors SQL prefix tiers and 1-char anti-enumeration."""
     svc = _svc()
     svc._directory_lookup = lambda owner_user_id: [
         {"userId": "u-anand", "displayName": "Anand"},  # contains n, starts with a
@@ -2018,15 +2013,31 @@ def test_search_directory_fallback_matches_prefixes_and_ranks_them():
         {"userId": "u-abdul", "displayName": "Abdul Nasser"},  # second word starts with n
         {"userId": "u-nilesh", "displayName": "Nilesh"},
     ]
-    db = _RecordingDB([[], [], []])
-    with patch("hushh_mcp.services.connections_service.get_db", lambda: db):
-        out = svc.search_directory("user-a", query="n", page=1, limit=20)
+    # 1-char query against pure strangers returns nothing (blocks A-Z scraping).
+    stranger_db = _RecordingDB([[], [], []])
+    with patch("hushh_mcp.services.connections_service.get_db", lambda: stranger_db):
+        stranger_out = svc.search_directory("user-a", query="n", page=1, limit=20)
+    assert stranger_out["items"] == []
+    assert stranger_out["hasMore"] is False
 
-    # Anand is gone: it only ever matched as a substring. Name-prefix names
-    # come first and A-Z within the tier; the surname match ranks below them
-    # rather than being mixed in, which is what made the earlier version of
-    # this read as random.
-    assert [i["displayName"] for i in out["items"]] == ["Nilesh", "Nirmal", "Abdul Nasser"]
+    # Within the viewer's own relationship graph, 1-char prefix tiers still resolve,
+    # ranking first-name prefixes above second-word prefixes and excluding substring-only "Anand".
+    graph_db = _RecordingDB([[], [], []])
+    graph_db.relationships = {
+        "u-anand": "connected",
+        "u-nirmal": "pending_outgoing",
+        "u-abdul": "connected",
+        "u-nilesh": "pending_incoming",
+    }
+    with patch("hushh_mcp.services.connections_service.get_db", lambda: graph_db):
+        out = svc.search_directory(
+            "user-a", query="n", page=1, limit=20, rotation_seed="fixed-seed"
+        )
+
+    names = [i["displayName"] for i in out["items"]]
+    assert set(names[:2]) == {"Nilesh", "Nirmal"}
+    assert names[2] == "Abdul Nasser"
+    assert out["hasMore"] is False
 
 
 def test_search_directory_fallback_folds_separators_like_the_sql_path():
@@ -2035,19 +2046,19 @@ def test_search_directory_fallback_folds_separators_like_the_sql_path():
         {"userId": "u-hyphen", "displayName": "Abdul-Rashid"},
         {"userId": "u-initial", "displayName": "Abdul R."},
         {"userId": "u-spaced", "displayName": "  Rashid Ahmed"},
+        {"userId": "u-stranger", "displayName": "Rachel Stranger"},
     ]
     db = _RecordingDB([[], [], []])
+    db.relationships = {
+        "u-hyphen": "connected",
+        "u-initial": "pending_outgoing",
+        "u-spaced": "connected",
+    }
     with patch("hushh_mcp.services.connections_service.get_db", lambda: db):
         out = svc.search_directory("user-a", query="r", page=1, limit=20)
 
-    # "  Rashid Ahmed" is trimmed, so it earns the first tier rather than being
-    # demoted by a leading space. The hyphen and the full stop are separators,
-    # so both reach the second tier instead of hiding their second word.
-    #
-    # Asserted as tiers rather than one exact sequence on purpose: how "Abdul
-    # R." and "Abdul-Rashid" order against each other depends on whether
-    # punctuation is significant in the active collation, and pinning that here
-    # would be pinning the database's locale, not this code's behaviour.
+    # "  Rashid Ahmed" is trimmed into tier 1; hyphen and period fold into tier 2;
+    # the unconnected stranger is excluded on a 1-character query.
     found = [i["userId"] for i in out["items"]]
     assert found[0] == "u-spaced"
     assert sorted(found[1:]) == ["u-hyphen", "u-initial"]
@@ -2056,7 +2067,7 @@ def test_search_directory_fallback_folds_separators_like_the_sql_path():
 @pytest.mark.parametrize(
     "query",
     [
-        "k",
+        "ku",
         "kushaltrivedi54",
         "kushaltrivedi54@",
         "TRIVEDI54@GMAIL",
@@ -2066,7 +2077,7 @@ def test_search_directory_fallback_folds_separators_like_the_sql_path():
         "15550100002",
         "5550100002",
         "555-010",
-        "5",
+        "55",
     ],
 )
 def test_search_directory_fallback_matches_partial_contact_identifiers(query):
@@ -2095,10 +2106,14 @@ def test_search_directory_fallback_matches_partial_contact_identifiers(query):
     assert out["items"][0]["maskedPhone"] == "55******02"
     assert "phoneNumber" not in out["items"][0]
     with patch("hushh_mcp.services.connections_service.get_db", lambda: _RecordingDB([[], [], []])):
+        single_letter_stranger = svc.search_directory("user-a", query="k")
+        single_digit_stranger = svc.search_directory("user-a", query="5")
         phone = svc.search_directory("user-a", query="+1 555 010 0002")
         prefix = svc.search_directory("user-a", query="kushaltrivedi54@", name_only=True)
         partial_phone = svc.search_directory("user-a", query="555010", name_only=True)
         name = svc.search_directory("user-a", query="Kushal")
+    assert single_letter_stranger["items"] == []
+    assert single_digit_stranger["items"] == []
     assert [item["userId"] for item in phone["items"]] == ["user-c"]
     assert [item["userId"] for item in name["items"]] == ["user-c"]
     assert prefix["items"] == []
@@ -2109,20 +2124,59 @@ def test_search_directory_fallback_pages_the_ranked_list_not_the_raw_one():
     svc = _svc()
     svc._directory_lookup = lambda owner_user_id: [
         {"userId": f"u-{name}", "displayName": name}
-        for name in ["Nolan", "Anand", "Nilesh", "Chandan", "Nirmal"]
+        for name in ["Abdul Nilay", "Anand", "Nil", "Chandan", "Nilesh"]
     ]
     db = _RecordingDB([[], [], []])
     with patch("hushh_mcp.services.connections_service.get_db", lambda: db):
-        first = svc.search_directory("user-a", query="n", page=1, limit=2)
-        second = svc.search_directory("user-a", query="n", page=2, limit=2)
+        first = svc.search_directory("user-a", query="nil", page=1, limit=2, rotation_seed="seed-1")
+        second = svc.search_directory(
+            "user-a", query="nil", page=2, limit=2, rotation_seed="seed-1"
+        )
 
-    # Ranking finishes before the slice, so page 1 holds the first two N names
-    # and page 2 continues the same list. Slicing first and ranking after is
-    # exactly the bug this replaced.
-    assert [i["displayName"] for i in first["items"]] == ["Nilesh", "Nirmal"]
+    # Exact match ("Nil") outranks prefix ("Nilesh"), which outranks word-prefix ("Abdul Nilay").
+    assert [i["displayName"] for i in first["items"]] == ["Nil", "Nilesh"]
     assert first["hasMore"] is True
-    assert [i["displayName"] for i in second["items"]] == ["Nolan"]
+    assert [i["displayName"] for i in second["items"]] == ["Abdul Nilay"]
     assert second["hasMore"] is False
+
+
+def test_search_directory_fallback_enforces_suggested_cap_rotation_and_two_char_anti_scraping():
+    svc = _svc()
+    svc._directory_lookup = lambda owner_user_id: [
+        *[
+            {"userId": f"stranger-{idx:02d}", "displayName": f"Bobby {idx:02d}"}
+            for idx in range(25)
+        ],
+        {"userId": "exact-bo", "displayName": "Bo"},
+        {"userId": "word-bo", "displayName": "Chen Bo"},
+        {"userId": "friend-bob", "displayName": "Bob Friend"},
+    ]
+    db = _RecordingDB([[], [], []])
+    db.relationships = {"friend-bob": "pending_outgoing"}
+    with patch("hushh_mcp.services.connections_service.get_db", lambda: db):
+        suggested_a = svc.search_directory("user-a", query="", page=1, limit=50, rotation_seed="s1")
+        suggested_b = svc.search_directory("user-a", query="", page=1, limit=50, rotation_seed="s2")
+        past_cap = svc.search_directory("user-a", query="", page=2, limit=20, rotation_seed="s1")
+        two_char = svc.search_directory("user-a", query="bo", page=1, limit=50, rotation_seed="s1")
+        three_char = svc.search_directory(
+            "user-a", query="bobby", page=1, limit=50, rotation_seed="s1"
+        )
+
+    assert len(suggested_a["items"]) == 15
+    assert suggested_a["hasMore"] is False
+    assert suggested_a["items"][0]["userId"] == "friend-bob"
+    assert [i["userId"] for i in suggested_a["items"]] != [
+        i["userId"] for i in suggested_b["items"]
+    ]
+    assert past_cap["items"] == [] and past_cap["hasMore"] is False
+
+    two_char_ids = [i["userId"] for i in two_char["items"]]
+    assert {"friend-bob", "exact-bo", "word-bo"} <= set(two_char_ids)
+    assert len([uid for uid in two_char_ids if uid.startswith("stranger-")]) == 5
+    assert two_char["hasMore"] is False
+
+    assert len(three_char["items"]) == 20
+    assert three_char["hasMore"] is False
 
 
 def test_search_directory_name_only_excludes_contact_matches_before_pagination():

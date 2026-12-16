@@ -102,7 +102,7 @@ describe("curated connector popup completion", () => {
         <Callback />
       </StrictMode>,
     );
-    await screen.findByText(/Connection saved/);
+    await screen.findByText(/Sign-in is still being verified/);
     expect(mocks.complete).toHaveBeenCalledExactlyOnceWith({
       idToken: "firebase-only",
       code: "secret-code",
@@ -122,7 +122,7 @@ describe("curated connector popup completion", () => {
   it("accepts a connected result", async () => {
     mocks.complete.mockResolvedValue({ connectorId: "notion", status: "connected" });
     render(<Callback />);
-    await screen.findByText(/Connection saved/);
+    await screen.findByText(/Sign-in complete/);
     expect(mocks.notifyCurated).toHaveBeenCalledWith(expect.anything(), "succeeded");
   });
   it.each([
@@ -145,7 +145,7 @@ describe("curated connector popup completion", () => {
   it("reports a cancelled provider return without exchanging anything", async () => {
     window.history.replaceState(null, "", returnUrl(`error=access_denied&state=${SIGNED_STATE}`));
     render(<Callback />);
-    await screen.findByText(/not completed/);
+    await screen.findByText(/was cancelled/);
     expect(mocks.complete).not.toHaveBeenCalled();
     expect(mocks.notifyCurated).toHaveBeenCalledExactlyOnceWith(expect.anything(), "cancelled");
     expect(window.close).toHaveBeenCalled();
@@ -195,7 +195,7 @@ describe("curated connector popup completion", () => {
     expect(mocks.complete).not.toHaveBeenCalled();
     mocks.auth = { ...mocks.auth, loading: false };
     view.rerender(<Callback />);
-    await screen.findByText(/Connection saved/);
+    await screen.findByText(/Sign-in is still being verified/);
     expect(mocks.complete).toHaveBeenCalledOnce();
   });
   it("still routes a Drive popup return to the Drive branch", async () => {
@@ -206,7 +206,7 @@ describe("curated connector popup completion", () => {
     );
     mocks.complete.mockResolvedValue({ connectorId: "google_drive", status: "verifying" });
     render(<Callback />);
-    await screen.findByText(/Authorization saved/);
+    await screen.findByText(/Google Drive sign-in is still being verified/);
     expect(mocks.notifyDrive).toHaveBeenCalledExactlyOnceWith(expect.anything(), "succeeded");
     expect(mocks.notifyCurated).not.toHaveBeenCalled();
   });

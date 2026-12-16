@@ -953,6 +953,7 @@ class GoogleCalendarService:
         page_token: str | None = None,
         expected_binding: tuple[str, ...] | None = None,
         include_hidden_invitations: bool = False,
+        show_deleted: bool = False,
     ) -> dict[str, Any]:
         """One bounded page of primary-calendar events, honest about truncation.
 
@@ -972,6 +973,8 @@ class GoogleCalendarService:
             "orderBy": "startTime",
             "maxResults": max(1, min(int(max_results), EVENT_PAGE_MAX)),
         }
+        if show_deleted:
+            params["showDeleted"] = "true"
         if include_hidden_invitations:
             params["showHiddenInvitations"] = "true"
         search = " ".join(str(query or "").split())
@@ -1399,6 +1402,7 @@ class GoogleCalendarService:
         exclude_event_id: str | None = None,
         expected_binding: tuple[str, ...] | None = None,
         calendar_id: str = "primary",
+        access: Literal["manage", "read"] = "manage",
     ) -> list[dict[str, Any]]:
         """Read the exact overlapping events used to warn the owner."""
         conflicts: list[dict[str, Any]] = []
@@ -1409,7 +1413,7 @@ class GoogleCalendarService:
                 user_id=user_id,
                 method="GET",
                 path=f"/calendars/{quote(calendar_id, safe='')}/events",
-                access="manage",
+                access=access,
                 expected_binding=expected_binding,
                 params={
                     "timeMin": start_at,
@@ -1564,6 +1568,26 @@ class GoogleCalendarService:
             self._check_secondary_event_copy(plan, event)
             expected_etag = str(event.get("etag") or "") or None
             plan["current_event"] = self._event_summary(event)
+            if (
+                action == "cancel"
+                and plan.get("cancel_reason")
+                and isinstance(self.proposals, SqlCalendarProposalStore)
+            ):
+                grant_reader = getattr(
+                    getattr(self.connections, "owner", self.connections),
+                    "read_calendar_grant_identity",
+                    None,
+                )
+                grant = (
+                    await grant_reader(user_id=user_id, account_id=plan["account_id"])
+                    if callable(grant_reader)
+                    else None
+                )
+                if not grant or grant.binding != binding:
+                    raise GoogleConnectionError(
+                        "Calendar account changed. Review it again.", status_code=409
+                    )
+                plan["cancellation_subject"] = grant.provider_subject
             if action == "reschedule":
                 self._stage_reschedule(plan, event)
                 await self._stage_reminders(user_id, plan, event, binding)
@@ -1619,11 +1643,14 @@ class GoogleCalendarService:
                     status_code=409,
                     reason_code="calendar_availability_changed",
                 )
+        if plan.get("named_conflicts") and plan.get("board_conflicts"):
+            plan["alternatives"] = await booking.board_alternatives(self, user_id, plan)
         await self._check_read_binding(user_id, binding)
         plan = proposal_options.seal_review_plan(action=action, plan=plan)
         proposal_id, expires_at = await self.proposals.issue(
             user_id=user_id, action=action, plan=plan, expected_etag=expected_etag
         )
+        plan.pop("cancellation_subject", None)
         await self._check_read_binding(user_id, binding)
         self._check_attendee_grant(plan)
         self._check_mail_attendee_grant(user_id, plan)
@@ -2012,6 +2039,8 @@ class GoogleCalendarService:
         value_epoch = await capture_value_epoch(user_id)
         plan = proposal["plan"]
         gmail_reply = None
+        cancelling_with_receipt = False
+        cancellation_receipt_id: str | None = None
         try:
             plan = proposal_options.open_review_plan(
                 action=proposal["action"], plan=plan, client_review_contract=client_review_contract
@@ -2046,7 +2075,7 @@ class GoogleCalendarService:
                         reason_code="calendar_selection_changed",
                     )
             action = proposal["action"]
-            if action == "create" and plan.get("booking_source") == "board":
+            if plan.get("booking_source") == "board":
                 await booking.verify_board_execution(self, user_id=user_id, plan=plan)
             if action == "create" and "included_conflicts" in plan:
                 if "availability_calendar_ids" not in plan:
@@ -2089,7 +2118,7 @@ class GoogleCalendarService:
                     raise GoogleConnectionError(
                         "Calendar event changed; review it again before confirming", status_code=409
                     )
-                if action == "reschedule":
+                if action == "reschedule" and plan.get("booking_source") != "board":
                     self._reject_new_conflicts(
                         planned=plan.get("primary_conflicts", plan.get("conflicts")),
                         current=await booking.plan_conflicts(
@@ -2138,6 +2167,15 @@ class GoogleCalendarService:
                         ),
                     )
                 else:
+                    if plan.get("cancellation_receipt") and isinstance(
+                        self.proposals, SqlCalendarProposalStore
+                    ):
+                        cancellation_receipt_id = await self.proposals.prepare_cancellation(
+                            user_id=user_id, proposal_id=proposal_id, plan=plan
+                        )
+                    cancelling_with_receipt = bool(
+                        plan.get("cancel_reason") or cancellation_receipt_id
+                    )
                     await self._request(
                         user_id=user_id,
                         method="DELETE",
@@ -2158,13 +2196,29 @@ class GoogleCalendarService:
                 gmail_reply = await self._complete_linked_reply(
                     user_id=user_id, proposal_id=proposal_id, event_id=response["id"], plan=plan
                 )
+            if cancellation_receipt_id and isinstance(self.proposals, SqlCalendarProposalStore):
+                await self.proposals.settle_cancellation(
+                    user_id=user_id, receipt_id=cancellation_receipt_id, executed=True
+                )
             finish_chat = getattr(self.proposals, "finish_confirmed_chat_booking", None)
             if action == "create" and plan.get("chat_conversation_id") and callable(finish_chat):
                 await finish_chat(proposal_id=proposal_id, event_id=response["id"])
             else:
                 await self.proposals.finish(user_id=user_id, proposal_id=proposal_id, executed=True)
-        except Exception:
-            await self.proposals.finish(user_id=user_id, proposal_id=proposal_id, executed=False)
+        except Exception as exc:
+            definite_refusal = isinstance(exc, GoogleConnectionError) and exc.status_code < 500
+            if (
+                definite_refusal
+                and cancellation_receipt_id
+                and isinstance(self.proposals, SqlCalendarProposalStore)
+            ):
+                await self.proposals.settle_cancellation(
+                    user_id=user_id, receipt_id=cancellation_receipt_id, executed=False
+                )
+            if not cancelling_with_receipt or definite_refusal:
+                await self.proposals.finish(
+                    user_id=user_id, proposal_id=proposal_id, executed=False
+                )
             raise
 
         await record_calendar_effect(

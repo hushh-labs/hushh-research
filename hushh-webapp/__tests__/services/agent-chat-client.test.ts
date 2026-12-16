@@ -1469,7 +1469,7 @@ describe("AG-UI Agent One client", () => {
     // all rendered as "Agent step · Completing a step for your request."
     const onToolStart = vi.fn();
     const onToolWaiting = vi.fn();
-    const tools = ["calendar_events", "google_search", "ask_memory_agent", "finance", "ask_email_agent", "list_app_actions"];
+    const tools = ["calendar_events", "google_search", "ask_memory_agent", "finance", "run_stock_debate", "ask_email_agent", "list_app_actions"];
     mockTransport.emitEvents = (subscriber) => {
       for (const name of tools) {
         subscriber.onToolCallStartEvent({ event: { toolCallId: `call-${name}`, toolCallName: name } });
@@ -1489,6 +1489,7 @@ describe("AG-UI Agent One client", () => {
       ["Web search", "Searching the web"],
       ["Your memory", "Checking your memory"],
       ["Finance", "Checking your finances"],
+      ["Stock research", "Checking stock research"],
       ["Gmail", "Checking your Gmail"],
       ["App actions", "Looking up actions"],
       ["Connector access", "Checking connector access"],
@@ -2432,7 +2433,7 @@ describe("AG-UI Agent One client", () => {
     mockTransport.failWith = Object.assign(new Error("private transport detail"), {
       code: "ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY",
     });
-    const expected = "Agent One connection is not ready. Open Hosting in Settings to reconnect, then try again.";
+    const expected = "Agent One connection is not ready. Open Hosting in Profile to reconnect, then try again.";
     try {
       await expect(streamAgentChat({
         vaultKey: TEST_VAULT_KEY, userId: "user-1", message: "Hello",

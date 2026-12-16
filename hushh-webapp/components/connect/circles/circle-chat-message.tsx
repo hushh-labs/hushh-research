@@ -1,7 +1,7 @@
 "use client";
 
-import { memo, useEffect, useRef, useState, type RefObject } from "react";
-import { ArrowBendUpLeft, Check, CheckCheck, ChevronDown, Copy, FileText, Pencil, Smile, Trash2 } from "@/components/icons";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { ArrowBendUpLeft, Check, CheckCheck, ChevronDown, Copy, FileText, Info, Pencil, Smile, Trash2 } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { MessageReactionMenu } from "@/components/app-ui/message-reaction-menu";
@@ -9,10 +9,12 @@ import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { DirectMessageEmojiPicker } from "@/components/direct-messages/direct-message-emoji-picker";
+import { MessageInfoDialog } from "@/components/direct-messages/message-info-dialog";
 import { OneChatTimeSeparator } from "@/components/agent/chat-message-styles";
 import { conversationDayLabel, messagesFormGroup } from "@/components/app-ui/conversation-message";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { CircleChatService, type CircleChatSession } from "@/lib/services/circle-chat-service";
+import { beginReaction, reconcileReactions, settleReaction, type ReactionMessage } from "@/lib/direct-messages/reaction-mutation";
 import type { ChatContent, ChatMessage } from "@/lib/circle-chat/crypto";
 import { ChatImage, ChatSharedFile } from "./circle-chat-media";
 import styles from "./circle-chat-message.module.css";
@@ -33,15 +35,7 @@ function senderColor(userId: string): number {
   return hash % 6;
 }
 
-function toggleReaction(current: Reaction[], emoji: string, active: boolean): Reaction[] {
-  const existing = current.find((item) => item.emoji === emoji);
-  const count = (existing?.count ?? 0) + (active ? 1 : -1);
-  if (count <= 0) return current.filter((item) => item.emoji !== emoji);
-  if (!existing) return [...current, { emoji, count, reactedByViewer: active }];
-  return current.map((item) => item.emoji === emoji ? { ...item, count, reactedByViewer: active } : item);
-}
-
-export const CircleChatMessage = memo(function CircleChatMessage({ message, previous, session, visible, layoutBlocked, scrollRoot, messagesLane = false, onMediaError, onViewerChange, onReply, onAction, replyTarget, onJump, replyDisabled }: {
+export const CircleChatMessage = memo(function CircleChatMessage({ message, previous, session, visible, layoutBlocked, scrollRoot, messagesLane = false, onMediaError, onViewerChange, onReply, onAction, replyTarget, onJump, replyDisabled, onReactionSettled }: {
   message: OpenChatMessage | OutgoingChatMessage; previous?: OpenChatMessage; session: CircleChatSession;
   visible: boolean; layoutBlocked: boolean; scrollRoot: RefObject<HTMLDivElement | null>; onMediaError: (error: unknown) => void;
   messagesLane?: boolean;
@@ -51,6 +45,7 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
   replyTarget?: OpenChatMessage;
   onJump?: (message: OpenChatMessage) => void;
   replyDisabled?: boolean;
+  onReactionSettled?: (messageId: string, reactions?: Reaction[]) => void;
 }) {
   const own = message.senderUserId === session.userId;
   const senderName = connectPersonName({ displayName: message.senderName });
@@ -62,11 +57,24 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
   const receipt = message.receipt;
   const seen = Boolean(receipt && receipt.recipientCount !== null && receipt.recipientCount > 0 && receipt.readCount === receipt.recipientCount);
   const status = seen ? "Seen by everyone" : receipt?.recipientCount ? `Sent · Read by ${receipt.readCount} of ${receipt.recipientCount}` : "Sent";
-  const [reactions, setReactions] = useState<Reaction[]>(message.reactions ?? []);
+  const incomingReaction = useRef<ReactionMessage>({ id: message.id, conversationId: session.circleId });
+  incomingReaction.current = { id: message.id, conversationId: session.circleId,
+    deletedForEveryoneAt: confirmed ? message.deletedForEveryoneAt : null, reactions: message.reactions ?? [] };
+  const [reactionState, setReactionState] = useState(incomingReaction.current);
+  const reactionSnapshot = useRef(reactionState);
+  const updateReaction = useCallback((next: ReactionMessage) => {
+    reactionSnapshot.current = next;
+    setReactionState(next);
+  }, []);
+  const reactions = reactionState.reactions ?? [];
+  const reactionVisit = useRef<object | null>(null);
   const [busy, setBusy] = useState(false);
   const [reactionError, setReactionError] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [infoSelection, setInfoSelection] = useState<{ session: CircleChatSession; id: string } | null>(null);
+  const infoReturnFocus = useRef<{ session: CircleChatSession; id: string } | null>(null);
+  const optionsRef = useRef<HTMLButtonElement | null>(null);
   const longPress = useLongPress(!confirmed || !visible || layoutBlocked, false, messagesLane ? 500 : 1_000);
   const selecting = useRef(false);
   const saving = useRef(false);
@@ -90,25 +98,46 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
     }
   };
   useEffect(() => {
-    if (!visible || layoutBlocked || deleted) { setMenuOpen(false); setPickerOpen(false); }
+    if (!visible || layoutBlocked || deleted) { setMenuOpen(false); setPickerOpen(false); setInfoSelection(null); }
   }, [visible, layoutBlocked, deleted]);
-  useEffect(() => setReactions(message.reactions ?? []), [message.reactions]);
+  useEffect(() => setInfoSelection(null), [session, message.id, messagesLane]);
+  useLayoutEffect(() => {
+    const visit = {};
+    reactionVisit.current = visit;
+    saving.current = false; setBusy(false); setReactionError(false);
+    updateReaction(incomingReaction.current);
+    return () => { reactionVisit.current = null; };
+  }, [message.id, session, updateReaction]);
+  useEffect(() => {
+    updateReaction(reconcileReactions(reactionSnapshot.current, incomingReaction.current));
+  }, [message.reactions, deleted, message.id, session, updateReaction]);
 
   const react = async (emoji: string) => {
     if (saving.current || !confirmed || deleted || !visible || layoutBlocked) return;
     saving.current = true;
-    const previousReactions = reactions;
-    const active = !reactions.some((item) => item.emoji === emoji && item.reactedByViewer);
-    setReactions(toggleReaction(reactions, emoji, active));
+    const visit = reactionVisit.current;
+    const isCurrent = () => visit !== null && reactionVisit.current === visit && copyScope.current.session === session &&
+      current.current.id === message.id && !("deletedForEveryoneAt" in current.current && current.current.deletedForEveryoneAt);
+    const token = {};
+    const active = !reactionSnapshot.current.reactions?.some((item) => item.emoji === emoji && item.reactedByViewer);
+    updateReaction(beginReaction(reactionSnapshot.current, emoji, token, !active));
     setReactionError(false);
     setBusy(true);
     try {
       const result = await CircleChatService.react(session, message, emoji, active);
-      if (!("deletedForEveryoneAt" in current.current && current.current.deletedForEveryoneAt)) setReactions(result.reactions);
+      if (!isCurrent()) return;
+      const previous = reactionSnapshot.current;
+      const settled = settleReaction(previous, emoji, token, { ...incomingReaction.current, reactions: result.reactions });
+      updateReaction(settled);
+      onReactionSettled?.(message.id, settled === previous ? undefined : settled.reactions);
     } catch {
-      setReactions(previousReactions);
-      setReactionError(true);
-    } finally { saving.current = false; setBusy(false); }
+      if (!isCurrent()) return;
+      const previous = reactionSnapshot.current;
+      const reverted = settleReaction(previous, emoji, token);
+      updateReaction(reverted);
+      if (reverted !== previous) setReactionError(true);
+      onReactionSettled?.(message.id, undefined);
+    } finally { if (reactionVisit.current === visit) { saving.current = false; setBusy(false); } }
   };
   const attachment = message.content?.attachment;
   const image = message.content?.image ?? (attachment?.kind === "photo" ? attachment : null);
@@ -164,7 +193,7 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
             triggerClassName={styles.addReaction}
             dismissSignal={layoutBlocked || !visible ? 1 : 0} onEmojiSelect={(emoji) => void react(emoji)} /> : null}
           {confirmed && onAction ? <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-            <DropdownMenuTrigger asChild><ShellActionSurface wrapperClassName={styles.messageOptions} className="size-11" aria-label="Message options" disabled={!visible || layoutBlocked}>
+            <DropdownMenuTrigger asChild><ShellActionSurface ref={optionsRef} wrapperClassName={styles.messageOptions} className="size-11" aria-label="Message options" disabled={!visible || layoutBlocked}>
               <ChevronDown className="size-4" aria-hidden="true" />
             </ShellActionSurface></DropdownMenuTrigger>
             <DropdownMenuContent side="top" align={own ? "end" : "start"} collisionPadding={12} className={`${styles.messageMenu} motion-reduce:animate-none`} data-messages-type-scale={messagesLane || undefined}
@@ -174,6 +203,13 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
               {!deleted && !message.failed ? <DropdownMenuItem className="min-h-11" disabled={replyDisabled} onSelect={() => { selecting.current = true; onReply?.(message); }}><ArrowBendUpLeft weight="fill" aria-hidden="true" />Reply</DropdownMenuItem> : null}
               {messagesLane && !deleted && !message.failed && message.content?.text?.trim() ? <DropdownMenuItem className="min-h-11" data-voice-control-id="messages-circles-copy-text" onSelect={() => { void copyText(); }}><Copy aria-hidden="true" />Copy text</DropdownMenuItem> : null}
               {own && !deleted && !message.failed ? <DropdownMenuItem className="min-h-11" onSelect={() => { selecting.current = true; onAction(message, "edit"); }}><Pencil aria-hidden="true" />Edit</DropdownMenuItem> : null}
+              {messagesLane && !deleted ? <DropdownMenuItem className="min-h-11" onSelect={() => {
+                if (!visible || layoutBlocked) return;
+                selecting.current = true;
+                const selection = { session, id: message.id };
+                infoReturnFocus.current = selection;
+                setInfoSelection(selection);
+              }}><Info aria-hidden="true" />Message info</DropdownMenuItem> : null}
               <DropdownMenuItem className="min-h-11" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "me"); }}><Trash2 inheritColor aria-hidden="true" />Delete for me</DropdownMenuItem>
               {own && !deleted ? <DropdownMenuItem className="min-h-11" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "everyone"); }} disabled={message.failed}><Trash2 inheritColor aria-hidden="true" />Delete for everyone</DropdownMenuItem> : null}
             </DropdownMenuContent>
@@ -183,6 +219,17 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
           className={`${styles.pill} ${reaction.reactedByViewer ? styles.mine : ""}`} aria-label={`${reaction.emoji}, ${reaction.count} reactions${reaction.reactedByViewer ? ", you reacted" : ""}`}
           disabled={busy || !visible || layoutBlocked} onClick={() => void react(reaction.emoji)}><span className={styles.badge}><span aria-hidden="true">{reaction.emoji}</span><span>{reaction.count}</span></span></button>)}
         </div> : null}
+        {messagesLane ? <MessageInfoDialog
+          open={Boolean(infoSelection?.session === session && infoSelection.id === message.id && confirmed && visible && !layoutBlocked && !deleted)}
+          onOpenChange={open => { if (!open) setInfoSelection(null); }} sentAt={message.createdAt} editedAt={confirmed ? message.editedAt : undefined}
+          receipt={own && confirmed ? { kind: "circle", recipientCount: receipt?.recipientCount ?? null, readCount: receipt?.readCount ?? 0 } : undefined}
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            const focus = infoReturnFocus.current;
+            infoReturnFocus.current = null;
+            if (focus && copyLifetime.current && focus.session === copyScope.current.session && focus.id === current.current.id &&
+                copyScope.current.messagesLane && copyScope.current.visible && !copyScope.current.layoutBlocked) optionsRef.current?.focus();
+          }} /> : null}
         {reactionError ? <p data-connect-role="description" role="alert" className={styles.reactionError}>Reaction could not be saved. Try again.</p> : null}
       </div>
     </div>

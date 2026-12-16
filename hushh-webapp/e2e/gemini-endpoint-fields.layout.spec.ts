@@ -148,8 +148,10 @@ test.describe("Choose your AI — API endpoint fields", () => {
       expect(select.radius).toBe(input.radius);
       expect(parseFloat(select.radius)).toBeGreaterThan(8);
 
-      // And the rest of the pairing, which was also off: 40px vs 44px tall,
-      // and text inset 12px vs 14px.
+      // And the rest of the pairing: unified 40px standalone field height
+      // and matching horizontal text inset (12px).
+      expect(select.height).toBeCloseTo(40, 0);
+      expect(input.height).toBeCloseTo(40, 0);
       expect(Math.abs(select.height - input.height)).toBeLessThanOrEqual(0.5);
       expect(select.paddingLeft).toBe(input.paddingLeft);
 

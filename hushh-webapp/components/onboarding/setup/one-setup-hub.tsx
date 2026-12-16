@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Cloud } from "@/components/icons";
+import { Cloud, Smartphone } from "@/components/icons";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import {
@@ -989,7 +989,7 @@ export function OneSetupHub() {
                   }
                   href={buildPhoneMandateRoute(ROUTES.ONE_SETUP)}
                   voiceControlId="one_setup_tile_phone"
-                  icon={lucideCapabilityIcon(Cloud)}
+                  icon={lucideCapabilityIcon(Smartphone)}
                   tone="connected"
                   statusLabel={
                     phoneVerified

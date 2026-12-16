@@ -5,6 +5,7 @@ import Link from "next/link";
 import { validDocumentRequestPeriod } from "@/lib/services/drive-sharing-service";
 import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
 import { Button } from "@/lib/morphy-ux/button";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
 import { SettingsGroup } from "@/components/app-ui/settings-ui";
 import { BodyText, HelperText } from "@/components/app-ui/typography";
@@ -27,6 +28,17 @@ export type { FileRequestTerms } from "./file-request-contract";
 export { useFileRequest } from "./use-file-request";
 export { useRecipientIdentityPreview, RecipientIdentityNotice } from "./recipient-identity-preview";
 export type { RecipientIdentityPreview } from "./recipient-identity-preview";
+
+const REQUEST_ACTOR_TYPE_OPTIONS = [
+  { value: "person", label: "Myself" },
+  { value: "ria", label: "Verified RIA" },
+] as const;
+
+const DOCUMENT_ACCESS_DAY_OPTIONS = [
+  { value: "7", label: "7 days" },
+  { value: "30", label: "30 days" },
+  { value: "90", label: "90 days" },
+] as const;
 
 /** One existing Drive request also asks for a separately owner-approved background copy. */
 export function RequestFilesButton({
@@ -204,13 +216,14 @@ export function RequestFilesButton({
               {agentPackagesEnabled && <>
                 <div className="space-y-[var(--app-form-field-gap)]">
                   <Label htmlFor="document-request-role" data-consent-role="form-label">Requesting as</Label>
-                  <select id="document-request-role" data-consent-input="true" value={requesterActorType}
-                    onChange={event => setRequesterActorType(event.target.value as "person" | "ria")}
+                  <MorphyCombobox
+                    id="document-request-role"
+                    data-consent-input="true"
+                    value={requesterActorType}
+                    onValueChange={(next) => setRequesterActorType(next as "person" | "ria")}
                     disabled={busy}
-                    className="block min-h-11 w-full cursor-pointer rounded-md border border-input bg-background px-3 text-sm font-normal">
-                    <option value="person">Myself</option>
-                    <option value="ria">Verified RIA</option>
-                  </select>
+                    options={REQUEST_ACTOR_TYPE_OPTIONS}
+                  />
                 </div>
                 {requesterActorType === "ria" ? <div className="space-y-[var(--app-form-field-gap)]">
                   <Label htmlFor="document-request-reason" data-consent-role="form-label">Reason</Label>
@@ -254,14 +267,14 @@ export function RequestFilesButton({
               </fieldset>
               {agentPackagesEnabled && <div className="space-y-[var(--app-form-field-gap)]">
                 <Label htmlFor="document-access-days" data-consent-role="form-label">Access period</Label>
-                <select id="document-access-days" data-consent-input="true" value={accessDays}
-                  onChange={event => setAccessDays(Number(event.target.value))}
+                <MorphyCombobox
+                  id="document-access-days"
+                  data-consent-input="true"
+                  value={String(accessDays)}
+                  onValueChange={(next) => setAccessDays(Number(next))}
                   disabled={busy}
-                  className="block min-h-11 w-full cursor-pointer rounded-md border border-input bg-background px-3 text-sm font-normal">
-                  <option value={7}>7 days</option>
-                  <option value={30}>30 days</option>
-                  <option value={90}>90 days</option>
-                </select>
+                  options={DOCUMENT_ACCESS_DAY_OPTIONS}
+                />
               </div>}
               {(start || end) && (!start || !end) ? (
                 <HelperText role="status">Choose a start and end date.</HelperText>
