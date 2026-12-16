@@ -697,13 +697,13 @@ fi
 TEMPLATE_MANIFEST="${WORK_DIR}/sandbox-template-and-pool.yaml"
 template_name=hussh-one-sandbox-v1
 pool_name=hussh-one-warm-pool
+# Only the separately validated dark template may enable tasks in production.
+CHAT_TASKS_ENABLED=0
 if [[ -n "${DARK_EDGE_TAG:-}" ]]; then
   template_name="pod-$DARK_EDGE_TAG"
   pool_name="one-$DARK_EDGE_TAG"
-fi
-# Only the separately validated dark template may enable tasks in production.
-CHAT_TASKS_ENABLED=0
-if [[ "$DEPLOY_ENV" == dev || "$DEPLOY_ENV" == uat || -n "$DARK_EDGE_TAG" ]]; then
+  CHAT_TASKS_ENABLED=1
+elif [[ "$DEPLOY_ENV" == dev || "$DEPLOY_ENV" == uat ]]; then
   CHAT_TASKS_ENABLED=1
 fi
 # The gateway and the pool must agree before an owner can open a relay.

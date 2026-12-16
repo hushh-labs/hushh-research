@@ -19,13 +19,19 @@ export class ChatTasksUnavailable extends Error {}
 export class ChatTaskBusy extends Error {}
 
 const chat = z.string().regex(/^[A-Za-z0-9_.:-]{1,256}$/);
-const text = z.string().min(1).max(2000);
+// Pod string limits count Unicode code points, not UTF-16 units.
+const podText = (limit: number) =>
+  z
+    .string()
+    .min(1)
+    .refine((value) => Array.from(value).length <= limit);
+const text = podText(2000);
 const taskSchema = z.object({
   task_id: z.string().uuid(),
   conversation_id: chat,
   child_conversation_id: chat,
   new_chat: z.boolean(),
-  child_title: z.string().min(1).max(160).nullish(),
+  child_title: podText(160).nullish(),
   revision: z.number().int().positive(),
   attempt: z.number().int().nonnegative(),
   expires_at_ms: z.number().int().positive(),
@@ -93,7 +99,7 @@ export function readChatTasks(value: unknown, parent: string, command: TaskComma
         (t.state === "pending_review" &&
           (!t.pending_review ||
             t.scope === "read_chat" ||
-            (t.scope === "create_task" && t.pending_review.note.length > 200))) ||
+            (t.scope === "create_task" && Array.from(t.pending_review.note).length > 200))) ||
         (t.state === "completed" &&
           (!t.verified || !t.result || (t.scope !== "read_chat" && !t.effect_id)))
     )
