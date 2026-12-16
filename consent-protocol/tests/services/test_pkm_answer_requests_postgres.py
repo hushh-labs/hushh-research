@@ -471,8 +471,9 @@ async def test_identical_pending_questions_from_different_operations_are_not_acc
     assert replacement["requestId"] != first["requestId"]
 
 
+@pytest.mark.parametrize("engagement_mode", ["immediate", "owner_deferred"])
 async def test_mirrored_question_retry_preserves_duplicate_and_terminal_state(
-    answer_engine, monkeypatch
+    answer_engine, monkeypatch, engagement_mode
 ):
     from uuid import uuid4
 
@@ -496,6 +497,7 @@ async def test_mirrored_question_retry_preserves_duplicate_and_terminal_state(
         "owner_user_id": OWNER,
         "question": "Please share the signed agreement.",
         "client_request_id": operation,
+        "engagement_mode": engagement_mode,
         "mirror_to_people": True,
         "prevent_pending_duplicate": True,
     }
@@ -514,8 +516,19 @@ async def test_mirrored_question_retry_preserves_duplicate_and_terminal_state(
             text("UPDATE pkm_answer_requests SET status='cancelled',cancelled_at=clock_timestamp()")
         )
     replay = await service.create(**terms)
-    assert replay["requestId"] == operation and replay["status"] == "cancelled"
+    assert replay["requestId"] == operation
+    if engagement_mode == "owner_deferred":
+        assert replay["status"] == "cancelled"
+    else:
+        assert "status" not in replay
     with answer_engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT status FROM pkm_answer_requests WHERE request_id=CAST(:id AS UUID)"),
+                {"id": operation},
+            ).scalar_one()
+            == "cancelled"
+        )
         assert (
             connection.execute(text("SELECT count(*) FROM test_mirror_receipts")).scalar_one() == 1
         )
