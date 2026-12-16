@@ -6,6 +6,7 @@ import {
   ConnectorsShortcutIcon,
   CheckIcon as Check,
   DownloadAppIcon,
+  Laptop,
   MessageSquareIcon as MessageSquare,
   DotsThreeIcon as MoreHorizontal,
   Loader2Icon as Loader2,
@@ -283,16 +284,25 @@ export function AgentHistorySidebar({
   const shortcutInteraction = useShortcutIconMotion();
   const isMobileMode = mode === "mobile";
   const showPinnedOneStream = surface === "one" && Boolean(onSelectOneStream);
+  const showPinnedPuppyStream = surface === "puppy";
   const pinConflict = showPinnedOneStream && historyPinConflict(conversations, pinnedOneConversationId);
   const oneStreamActive = requestedOneStreamActive && !pinConflict;
   // Neutral on the default path, owned when the other agent is on screen.
   const listTitle = surface === "puppy" ? "Puppy chats" : "Chats";
-  const puppyFootnote =
-    surface === "puppy" ? (
-      <p className="mt-1 text-[12px] text-muted-foreground">
-        Puppy One&apos;s chats stay on your machine.
-      </p>
-    ) : null;
+  const handleSelectPinnedPuppy = () => {
+    const targetId =
+      activeConversationId && conversations.some((row) => row.id === activeConversationId)
+        ? activeConversationId
+        : conversations[0]?.id ?? null;
+    if (targetId) {
+      onSelectConversation(targetId);
+    } else if (!createNewDisabled) {
+      onCreateNew();
+    }
+    if (isMobileMode) {
+      onClose?.();
+    }
+  };
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<AgentChatConversation | null>(null);
@@ -743,8 +753,38 @@ export function AgentHistorySidebar({
                   </button>
                 </div>
               </div>
+            ) : showPinnedPuppyStream ? (
+              <div data-agent-history-controls className="relative z-10 shrink-0 border-b border-[color:var(--profile-pane-hair)] bg-transparent px-[var(--page-inline-gutter-standard)] pb-3 pt-1">
+                <div
+                  data-agent-history-pinned-puppy-row
+                  data-state="active"
+                  className="group/puppy relative flex min-h-11 w-full min-w-0 items-center rounded-[14px] border border-black/[0.08] bg-white shadow-[0_2px_8px_-2px_rgba(0,0,0,0.07),0_0_0_0.5px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] transition-[background-color,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:border-white/[0.12] dark:bg-white/[0.10] dark:shadow-[0_2px_10px_-2px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.16)]"
+                >
+                  <button
+                    type="button"
+                    data-testid="agent-history-pinned-puppy"
+                    data-state="active"
+                    className="relative isolate flex min-h-11 min-w-0 flex-1 items-center justify-between gap-3 overflow-hidden rounded-[13px] py-2 pl-3.5 pr-3.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60"
+                    onClick={handleSelectPinnedPuppy}
+                    disabled={disabled}
+                    aria-label="Puppy One (On-device)"
+                  >
+                    <HusshOneLockup label="Puppy One" variant="drawer" active className="relative z-10" />
+                    <span className="relative z-10 flex shrink-0 items-center gap-1.5 rounded-full border border-black/[0.06] bg-black/[0.035] px-2.5 py-0.5 text-[11px] font-medium leading-4 text-[color:var(--one-chat-meta)] dark:border-white/[0.10] dark:bg-white/[0.07]">
+                      <Laptop className="size-3 shrink-0 text-[color:var(--app-accent)]" aria-hidden="true" />
+                      <span>On-device</span>
+                    </span>
+                    <MaterialRipple variant="none" effect="glass" disableHover />
+                  </button>
+                </div>
+                <p
+                  data-testid="agent-history-puppy-subtitle"
+                  className="mt-2 px-0.5 text-[12px] leading-4 text-muted-foreground"
+                >
+                  Chats stay on your device.
+                </p>
+              </div>
             ) : null}
-            {puppyFootnote}
 
           </>
         ) : railMode ? (
@@ -781,6 +821,20 @@ export function AgentHistorySidebar({
                 {pendingOneActionCount > 0 ? (
                   <span className="absolute right-1 top-1 size-2 rounded-full bg-[color:var(--app-accent)]" aria-hidden="true" />
                 ) : null}
+                <MaterialRipple variant="none" effect="glass" disableHover />
+              </button>
+            ) : showPinnedPuppyStream ? (
+              <button
+                type="button"
+                data-testid="agent-history-pinned-puppy"
+                data-state="active"
+                className="relative isolate grid h-10 w-10 place-items-center overflow-hidden rounded-[12px] border border-black/[0.08] bg-white text-[color:var(--app-accent)] shadow-[0_2px_6px_rgba(0,0,0,0.06)] transition-[background-color,border-color,box-shadow] duration-[180ms] motion-reduce:transition-none outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60 dark:border-white/[0.14] dark:bg-white/[0.12]"
+                onClick={handleSelectPinnedPuppy}
+                disabled={disabled}
+                aria-label="Puppy One (On-device)"
+                title="Puppy One"
+              >
+                <Laptop className="size-4" aria-hidden="true" />
                 <MaterialRipple variant="none" effect="glass" disableHover />
               </button>
             ) : null}
@@ -851,11 +905,46 @@ export function AgentHistorySidebar({
                   Chats
                 </div>
               </div>
+            ) : showPinnedPuppyStream ? (
+              <div className="shrink-0 px-2.5 pb-2 pt-[calc(var(--agent-chat-header-safe-top,0px)+0.75rem)]">
+                <div
+                  data-agent-history-pinned-puppy-row
+                  data-state="active"
+                  className="group/puppy relative flex min-h-9 w-full min-w-0 items-center rounded-[12px] border border-black/[0.08] bg-white shadow-[0_2px_8px_-2px_rgba(0,0,0,0.07),0_0_0_0.5px_rgba(0,0,0,0.03),inset_0_1px_0_rgba(255,255,255,0.9)] transition-[background-color,border-color,box-shadow] duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:border-white/[0.12] dark:bg-white/[0.10] dark:shadow-[0_2px_10px_-2px_rgba(0,0,0,0.45),inset_0_0.5px_0_rgba(255,255,255,0.16)]"
+                >
+                  <button
+                    type="button"
+                    data-testid="agent-history-pinned-puppy"
+                    data-state="active"
+                    className="relative isolate flex min-h-9 min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden rounded-[11px] py-2 pl-3 pr-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent)]/60"
+                    onClick={handleSelectPinnedPuppy}
+                    disabled={disabled}
+                    aria-label="Puppy One (On-device)"
+                  >
+                    <HusshOneLockup label="Puppy One" variant="drawer" active className="relative z-10" />
+                    <span className="relative z-10 flex shrink-0 items-center gap-1 rounded-full border border-black/[0.06] bg-black/[0.035] px-2 py-0.5 text-[10.5px] font-medium leading-4 text-[color:var(--one-chat-meta)] dark:border-white/[0.10] dark:bg-white/[0.07]">
+                      <Laptop className="size-3 shrink-0 text-[color:var(--app-accent)]" aria-hidden="true" />
+                      <span>On-device</span>
+                    </span>
+                    <MaterialRipple variant="none" effect="glass" disableHover />
+                  </button>
+                </div>
+                <p
+                  data-testid="agent-history-puppy-subtitle"
+                  className="mt-2 px-1 text-[11.5px] leading-4 text-muted-foreground"
+                >
+                  Chats stay on your device.
+                </p>
+                <div
+                  data-agent-history-chats-label
+                  className="mt-2.5 border-t border-[color:var(--one-chat-divider)] px-1 pb-0 pt-2.5 text-[11px] font-semibold tracking-[0.02em] text-[color:var(--one-chat-meta)]"
+                >
+                  Puppy chats
+                </div>
+              </div>
             ) : null}
           </>
         )}
-
-        {!isMobileMode && !railMode && puppyFootnote ? <div className="px-4">{puppyFootnote}</div> : null}
 
         <div
           onScroll={() => {
@@ -882,7 +971,7 @@ export function AgentHistorySidebar({
               </div>
               <p className="text-[13px] font-semibold text-foreground/80">No chats yet</p>
               <p className="mt-1 text-[11.5px] leading-relaxed text-muted-foreground">
-                Start a new chat to begin your conversation with One.
+                Start a new chat to begin your conversation with {surface === "puppy" ? "Puppy One" : "One"}.
               </p>
               <Button
                 type="button"
