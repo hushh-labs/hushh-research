@@ -3,17 +3,19 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 import check_dependency_advisories as advisories  # noqa: E402
+import push_security as worker  # noqa: E402
 
 
 def _sample_alert(
@@ -80,23 +82,6 @@ class DependencyAdvisoryHygieneTests(unittest.TestCase):
         self.assertEqual(report["status"], "clean")
         self.assertEqual(report["non_breaking_companion_pr"], [])
         self.assertEqual(len(report["already_patched_on_target"]), 1)
-
-    def test_open_companion_pr_deduplicates_followup_pushes(self) -> None:
-        report = advisories.evaluate_alerts(
-            [_sample_alert(575)],
-            base_ref="dev",
-            version_lookup=lambda _m, _p: "0.48.0",
-            open_security_prs=[
-                {
-                    "number": 10200,
-                    "title": "fix(security): bump golang.org/x/crypto to 0.52.0",
-                    "url": "https://github.com/hushh-labs/hushh-research/pull/10200",
-                    "headRefName": "sec/patch-go-crypto-dev",
-                }
-            ],
-        )
-        self.assertEqual(report["status"], "clean")
-        self.assertEqual(len(report["claimed_by_open_pr"]), 1)
 
     def test_uat_signing_input_lockfile_sets_caution_flag(self) -> None:
         report = advisories.evaluate_alerts(
@@ -178,49 +163,116 @@ class DependencyAdvisoryHygieneTests(unittest.TestCase):
             self.assertEqual(result["non_breaking_companion_pr"], [])
             self.assertTrue(result["breaking_project_79_issue"][0]["reason"])
 
-    def test_unrelated_security_pr_cannot_claim_a_package(self):
-        for title in ("fix(security): tar-stream 8.0.2", "fix(security): tar 8.0.1 and ws 8.0.2", "security updates"):
-            result = advisories.evaluate_alerts(
-                [_sample_alert(1, package="tar", patched="8.0.2")], base_ref="dev",
-                version_lookup=lambda *_: "8.0.0",
-                open_security_prs=[{"number": 20, "title": title, "headRefName": "fix/security-all"}],
-            )
-            self.assertEqual(result["claimed_by_open_pr"], [])
-            self.assertEqual(result["status"], "action_recommended")
+    def scan_pr(self, *, title="dependency maintenance", version="3.5.1", nested=None,
+                filename="web/package-lock.json", base="1" * 40, final_head="2" * 40,
+                wrong_blob=False, unavailable=False, target="3.5.0", fix="3.5.1"):
+        sha, head = "1" * 40, "2" * 40
 
-    def test_all_pages_are_checked_at_one_commit(self):
-        sha = "1" * 40
+        def lock(pin, extra=None):
+            packages = {"node_modules/dompurify": {"version": pin}}
+            if extra:
+                packages["node_modules/x/node_modules/dompurify"] = {"version": extra}
+            return json.dumps({"packages": packages})
+
+        content = lock(version, nested)
+        data = content.encode()
+        blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
         calls = []
+
         def capture(cmd, **kwargs):
-            calls.append(cmd)
+            calls.append(cmd[-1])
             if cmd[:2] == ["git", "rev-parse"]:
                 return 0, sha, ""
             if cmd[:2] == ["git", "show"]:
-                self.assertTrue(cmd[-1].startswith(sha + ":"))
-                return 0, "require golang.org/x/crypto v0.48.0", ""
+                self.assertEqual(cmd[-1], sha + ":web/package-lock.json")
+                return 0, lock(target), ""
+            if "/contents/" in cmd[-1]:
+                self.assertEqual(cmd[-1], "repos/o/r/contents/web/package-lock.json?ref=" + head)
+                return (1, "", "") if unavailable else (0, content, "")
             self.assertIn("--paginate", cmd)
             self.assertIn("--slurp", cmd)
             if "/dependabot/alerts?" in cmd[-1]:
-                return 0, json.dumps([[_sample_alert(1)], [_sample_alert(2)]]), ""
+                alerts = [_sample_alert(i, ecosystem="npm", manifest="web/package.json",
+                                        package="dompurify", patched=fix) for i in (1, 2)]
+                return 0, json.dumps([[alerts[0]], [alerts[1]]]), ""
+            if "/pulls/7/files?" in cmd[-1]:
+                return 0, json.dumps([[], [{"filename": filename, "status": "modified",
+                                           "sha": "0" * 40 if wrong_blob else blob}]]), ""
             self.assertIn("/pulls?state=open&base=dev", cmd[-1])
-            return 0, json.dumps([[], [{"number": 7, "title": "bump golang.org/x/crypto to 0.52.0",
-                                         "html_url": "https://example.org/pull/7"}]]), ""
+            pr = {"number": 7, "title": title, "state": "open", "base": {"ref": "dev", "sha": base},
+                  "head": {"sha": head if calls.count(cmd[-1]) == 1 else final_head}}
+            return 0, json.dumps([[], [pr]]), ""
 
         with patch.object(advisories, "_run_capture", side_effect=capture):
             report = advisories.run_check(repo="o/r", base_ref="origin/dev")
-        self.assertEqual(report["base_sha"], sha)
-        self.assertEqual(report["claimed_by_open_pr"][0]["alert_numbers"], [1, 2])
-        self.assertEqual(len(calls), 4)
+        return report, calls
+
+    def test_open_companion_pr_deduplicates_followup_pushes(self):
+        report, calls = self.scan_pr(version="3.5.2")
+        claim, = report["claimed_by_open_pr"]
+        self.assertEqual(report["non_breaking_companion_pr"], [])
+        self.assertEqual(claim["alert_numbers"], [1, 2])
+        self.assertEqual(claim["claimed_head"], "2" * 40)
+        self.assertEqual(claim["claimed_by_pr"], 7)
+        self.assertEqual(claim["proposed_versions"], ["3.5.2"])
+        self.assertEqual(sum("/contents/" in c for c in calls), 1)
+
+    def test_revert_wrong_manifest_and_remaining_nested_copy_cannot_claim(self):
+        for case in ({"title": "Revert dompurify 3.5.1", "version": "3.5.0"},
+                     {"title": "fix dompurify 3.5.1", "filename": "other/package-lock.json"},
+                     {"title": "fix dompurify 3.5.1", "nested": "3.5.0"}):
+            with self.subTest(case=case):
+                report, _ = self.scan_pr(**case)
+                self.assertEqual(report["status"], "action_recommended")
+                self.assertEqual(report["claimed_by_open_pr"], [])
+                self.assertEqual(len(report["non_breaking_companion_pr"]), 1)
+
+    def test_stale_base_moved_head_wrong_blob_or_unknown_pin_blocks_dispatch(self):
+        for case in ({"base": "3" * 40}, {"final_head": "3" * 40}, {"wrong_blob": True},
+                     {"unavailable": True}, {"version": "unknown"}):
+            with self.subTest(case=case):
+                report, _ = self.scan_pr(**case)
+                self.assertEqual(report["status"], "unavailable")
+                self.assertEqual(report["non_breaking_companion_pr"], [])
+                self.assertFalse(report.get("claimed_by_open_pr"))
+
+    def test_clean_and_major_only_skip_pr_queries(self):
+        for fix, category in (("3.5.0", "already_patched_on_target"), ("4.0.0", "breaking_project_79_issue")):
+            report, calls = self.scan_pr(fix=fix)
+            self.assertEqual(len(report[category]), 1)
+            self.assertFalse(any("/pulls" in c for c in calls))
+
+    def test_worker_dispatches_only_verified_uncovered_patch(self):
+        dispatch = Mock(return_value={"status": "mock"})
+        report, _ = self.scan_pr()
+        receipt = worker.reconcile("1" * 40, report, dispatch)
+        self.assertEqual(receipt["results"][0]["status"], "review_required")
+        self.assertTrue(receipt["results"][0]["url"].endswith("/pull/7"))
+        stale, _ = self.scan_pr(final_head="3" * 40)
+        with self.assertRaises(ValueError):
+            worker.reconcile("1" * 40, stale, dispatch)
+        dispatch.assert_not_called()
+        revert, _ = self.scan_pr(title="Revert dompurify 3.5.1", version="3.5.0")
+        worker.reconcile("1" * 40, revert, dispatch)
+        dispatch.assert_called_once_with("1" * 40, "npm", revert["non_breaking_companion_pr"])
+
+    def test_no_alerts_need_only_the_alert_inventory(self):
+        with patch.object(advisories, "_run_capture", side_effect=[(0, "1" * 40, ""), (0, "[[]]", "")]) as run:
+            result = advisories.run_check(repo="o/r", base_ref="dev")
+        self.assertEqual(result["status"], "clean")
+        self.assertEqual(run.call_count, 2)
+        self.assertIn("/dependabot/alerts?", run.call_args.args[0][-1])
 
     def test_incomplete_inputs_never_report_clean_or_offer_patches(self):
         sha = "c" * 40
         alert = _sample_alert(2, manifest="web/package-lock.json", package="pkg", ecosystem="npm")
         good = (0, json.dumps([[alert]]), "")
+        lock = (0, json.dumps({"packages": {"node_modules/pkg": {"version": "0.51.0"}}}), "")
         for replies in (
             [(1, "", "unavailable")], [(0, "not json", "")], [(0, "{}", "")],
-            [(0, "[[{}]]", ""), (0, "[[]]", "")], [good, (1, "", "unavailable")],
-            [(0, json.dumps([[alert], [alert]]), ""), (0, "[[]]", "")],
-            [good, (0, "[[null]]", "")], [good, (0, "[[]]", ""), (0, "{", "")],
+            [(0, "[[{}]]", "")], [good, (1, "", "unavailable")], [good, lock, (1, "", "")],
+            [(0, json.dumps([[alert], [alert]]), "")],
+            [good, lock, (0, "[[null]]", "")], [good, (0, "{", "")],
         ):
             with patch.object(advisories, "_run_capture", side_effect=[(0, sha, ""), *replies]):
                 result = advisories.run_check(repo="o/r", base_ref="dev", base_sha=sha)
