@@ -35,6 +35,7 @@ export type GoogleOAuthPopupAttempt = {
   accessLevel?: "read" | "manage";
   calendarAdditional?: boolean;
   meetingFiles?: true;
+  inPlaceMeetingRenewal?: true;
   targetAccountId?: string;
   expectedSubjectSha256?: string;
   priorGrantGeneration?: string;
@@ -119,6 +120,11 @@ export function createGoogleOAuthPopupAttempt(
     service,
     startedAt: Date.now(),
     ownerId: options.ownerId,
+    // Distinguish an in-place renewal from a library upgrade whose return
+    // context was lost. The latter must never fall back to a plain renewal.
+    ...(service === "calendar" && options.meetingFiles && options.calendarAdditional &&
+      options.targetAccountId && options.targetAccountId !== "default" && !options.meetingReturn
+      ? { inPlaceMeetingRenewal: true as const } : {}),
     ...(options.accessLevel ? { accessLevel: options.accessLevel } : {}),
     ...(options.calendarAdditional ? { calendarAdditional: true } : {}),
     ...(options.meetingFiles ? { meetingFiles: true } : {}),
@@ -171,6 +177,22 @@ export function navigateGoogleOAuthPopup(
   popup.location.replace(authorizeUrl);
 }
 
+function validMeetingBinding(attempt: Partial<GoogleOAuthPopupAttempt>): boolean {
+  const hasProof = attempt.expectedSubjectSha256 !== undefined || attempt.priorGrantGeneration !== undefined;
+  if (attempt.inPlaceMeetingRenewal !== undefined) {
+    return attempt.inPlaceMeetingRenewal === true && attempt.service === "calendar" &&
+      attempt.meetingFiles === true && attempt.returnMode !== "same_window" &&
+      attempt.calendarAdditional === true && attempt.accessLevel !== undefined &&
+      attempt.targetAccountId !== undefined && attempt.targetAccountId !== "default" &&
+      !attempt.meetingReturn && !hasProof;
+  }
+  if (!attempt.meetingFiles) return !attempt.meetingReturn && !hasProof;
+  if (attempt.service !== "calendar") return false;
+  if (attempt.meetingReturn) return attempt.targetAccountId === attempt.meetingReturn.accountId;
+  // First connection or Add can request optional scopes without a target.
+  return attempt.targetAccountId === undefined && !hasProof;
+}
+
 export function readGoogleOAuthPopupAttempt(): GoogleOAuthPopupAttempt | null {
   try {
     const parsed = JSON.parse(
@@ -183,7 +205,7 @@ export function readGoogleOAuthPopupAttempt(): GoogleOAuthPopupAttempt | null {
         parsed.service === "calendar") &&
       validId(parsed.attemptId) &&
       typeof parsed.ownerId === "string" &&
-      parsed.ownerId.length > 0 &&
+      parsed.ownerId.trim().length > 0 &&
       parsed.ownerId.length <= 256 &&
       typeof parsed.startedAt === "number" &&
       (parsed.returnMode === undefined ||
@@ -195,14 +217,11 @@ export function readGoogleOAuthPopupAttempt(): GoogleOAuthPopupAttempt | null {
       (parsed.calendarAdditional === undefined ||
         parsed.calendarAdditional === true) &&
       (parsed.meetingFiles === undefined || parsed.meetingFiles === true) &&
-      (parsed.targetAccountId === undefined || /^[A-Za-z0-9_-]{1,128}$/.test(parsed.targetAccountId)) &&
-      (parsed.expectedSubjectSha256 === undefined || /^[a-f0-9]{64}$/.test(parsed.expectedSubjectSha256)) &&
+      (parsed.targetAccountId === undefined || typeof parsed.targetAccountId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(parsed.targetAccountId)) &&
+      (parsed.expectedSubjectSha256 === undefined || typeof parsed.expectedSubjectSha256 === "string" && /^[a-f0-9]{64}$/.test(parsed.expectedSubjectSha256)) &&
       (parsed.priorGrantGeneration === undefined || typeof parsed.priorGrantGeneration === "string" && parsed.priorGrantGeneration.length <= 128) &&
       (parsed.meetingReturn === undefined || validCalendarMeetingReturn(parsed.meetingReturn)) &&
-      (!parsed.meetingFiles || (parsed.service === "calendar" &&
-        (parsed.targetAccountId === undefined
-          ? parsed.meetingReturn === undefined
-          : parsed.targetAccountId === parsed.meetingReturn?.accountId))) &&
+      validMeetingBinding(parsed) &&
       Date.now() - parsed.startedAt >= 0 &&
       Date.now() - parsed.startedAt <= MAX_AGE_MS
     )
