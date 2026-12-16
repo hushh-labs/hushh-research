@@ -1,19 +1,20 @@
 name: Deploy to Production
-run-name: ${{ inputs.operation == 'verify_current' && 'VERIFY CURRENT PRODUCTION — read only' || format('Production · source main · app {0} · scope {1}', inputs.sha || 'unselected', inputs.scope || 'all') }}
+run-name: ${{ inputs.operation == 'reconcile_fence_49081022416' && 'Reconcile Production deletion fence 49081022416' || inputs.operation == 'verify_current' && 'VERIFY CURRENT PRODUCTION — read only' || format('Production · source main · app {0} · scope {1}', inputs.sha || 'unselected', inputs.scope || 'all') }}
 
 on:
   workflow_dispatch:
     inputs:
       operation:
-        description: "Deploy the requested release (default) or verify the current serving Production release without deploying"
+        description: "Deploy, verify current Production, or reconcile only the recorded release fence"
         required: true
         default: deploy
         type: choice
         options:
           - deploy
           - verify_current
+          - reconcile_fence_49081022416
       sha:
-        description: "Exact green main application SHA to deploy; leave blank only for verify_current"
+        description: "Exact green main application SHA to deploy; leave blank for verification or fence reconciliation"
         required: false
         default: ""
         type: string
@@ -245,7 +246,7 @@ jobs:
   deployment-security:
     needs: validate-dispatch
     name: Deployment security
-    if: needs.validate-dispatch.outputs.operation == 'deploy'
+    if: needs.validate-dispatch.outputs.operation == 'deploy' || needs.validate-dispatch.outputs.operation == 'reconcile_fence_49081022416'
     uses: ./.github/workflows/deployment-security.yml
     secrets:
       GH_SECURITY_ALERTS_TOKEN: ${{ secrets.GH_SECURITY_ALERTS_TOKEN }}
@@ -5101,3 +5102,109 @@ jobs:
         env:
           RELEASE_STATUS: ${{ steps.release-status.outputs.status }}
         run: test "$RELEASE_STATUS" == healthy
+
+  reconcile-fence-49081022416:
+    name: Reconcile Production deletion fence 49081022416
+    needs: [validate-dispatch, deployment-security]
+    if: needs.validate-dispatch.outputs.operation == 'reconcile_fence_49081022416' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.sha == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: production
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+      id-token: write
+    steps:
+      - name: Require current-attempt deployment security
+        env:
+          SECURITY_ATTEMPT: ${{ needs.deployment-security.outputs.attempt }}
+          SECURITY_SHA: ${{ needs.deployment-security.outputs.application_sha }}
+        run: |
+          set -euo pipefail
+          test "$SECURITY_ATTEMPT" = "$GITHUB_RUN_ATTEMPT"
+          test "$SECURITY_SHA" = "$GITHUB_SHA"
+      - name: Checkout immutable Main recovery tooling
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate production incident boundary
+        id: dispatch-authority
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/production_emergency.py dispatch
+      - name: Require ordinary dispatch and current authorized operators
+        env:
+          MODE: ${{ steps.dispatch-authority.outputs.mode }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_AUTHORIZATION: ${{ needs.deployment-security.outputs.authorization }}
+          RELEASE_APPLICATION_SHA: ${{ needs.deployment-security.outputs.application_sha }}
+        run: |
+          set -euo pipefail
+          test "$MODE" = ordinary
+          python3 scripts/ci/assert-governed-actor.py --surface production --actor "$GITHUB_ACTOR"
+          python3 scripts/ci/assert-governed-actor.py --surface production --actor "$GITHUB_TRIGGERING_ACTOR"
+      - name: Verify the current Main smoke gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          REQUIRED_BRANCH: main
+          REQUIRE_CI_SUCCESS: "1"
+          REQUIRED_CHECK_NAME: Main Post-Merge Smoke Gate
+        run: |
+          set -euo pipefail
+          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.https://github.com.helper
+          export GIT_CONFIG_VALUE_0='!gh auth git-credential'
+          bash scripts/ci/require-deploy-sha-on-main.sh "$GITHUB_SHA"
+          test "$(git rev-parse origin/main)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Require reconciled maintenance mutations under deployment lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/ci/uat-retention-maintenance.py --environment production \
+            --check-mutations --state-dir "$RUNNER_TEMP/production-maintenance-guard"
+      - name: Set up Python + uv runtime
+        uses: ./consent-protocol/.github/actions/setup-python-uv
+        with:
+          python-version: "3.13"
+          protocol-dir: ./consent-protocol
+          sync-dev-group: "false"
+      - name: Validate production WIF configuration
+        env:
+          WIF_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          DEPLOY_SERVICE_ACCOUNT: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+        run: test -n "$WIF_PROVIDER" && test -n "$DEPLOY_SERVICE_ACCOUNT"
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+          project_id: hushh-pda
+          create_credentials_file: true
+          export_environment_variables: true
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v3
+      - name: Prepare the canonical production database client
+        run: |
+          set -euo pipefail
+          test "$(gcloud config get-value project 2>/dev/null)" = hushh-pda
+          command -v psql
+          curl -fsSL https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.18.3/cloud-sql-proxy.linux.amd64 -o /usr/local/bin/cloud-sql-proxy
+          chmod +x /usr/local/bin/cloud-sql-proxy
+      - name: Qualify the held release and reconcile only temporary deletion fences
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_OPERATION: ${{ needs.validate-dispatch.outputs.operation }}
+          SECURITY_ATTEMPT: ${{ needs.deployment-security.outputs.attempt }}
+          SECURITY_SHA: ${{ needs.deployment-security.outputs.application_sha }}
+        run: '"$PROTOCOL_PYTHON" scripts/ci/reconcile_stranded_recovery.py'
+      - name: Retain bounded recovery evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: deletion-recovery-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/deletion-recovery.json
+          if-no-files-found: error
