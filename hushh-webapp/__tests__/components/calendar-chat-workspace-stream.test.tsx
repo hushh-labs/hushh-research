@@ -84,6 +84,74 @@ it.each(["Create new chat", "Start new chat"])("allows %s to reset a locked-vaul
   }
 }, 15_000);
 
+it.each(["done", "error"])("ends Stop only on native settlement and waits for %s", async terminal => {
+  vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "1");
+  let turns = 0;
+  let channel!: ReadableStreamDefaultController<Uint8Array>;
+  const encoder = new TextEncoder();
+  const push = (event: string, payload: unknown) => act(() => {
+    channel.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
+  });
+  vi.spyOn(ApiService, "ownerPodRequest").mockImplementation(async (path, init) => {
+    if (path === "agent-chat/capabilities") return Response.json({
+      nativeAdkChatVersion: 1, nativeLocationChatReview: true, nativeLocationChatConversation: true,
+    });
+    if (path !== "agent-chat") return Response.json({});
+    const { threadId } = JSON.parse(String(init?.body));
+    turns++;
+    return new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        channel = controller;
+        controller.enqueue(encoder.encode(`event: start\ndata: ${JSON.stringify({ sessionId: threadId })}\n\n`));
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+  });
+  try {
+    workspace();
+    const composer = await screen.findByRole("textbox", { name: "Message One" });
+    fireEvent.change(composer, { target: { value: "Read my schedule" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(channel).toBeDefined());
+    const stop = () => screen.queryByRole("button", { name: "Stop One" });
+    push("message", { id: "first", author: "one", content: { parts: [{ text: "Checking. " }] } });
+    await screen.findByText("Checking.", { exact: false });
+    expect(stop()).toBeVisible();
+    const activity = { label: "calendar_free_slots", callId: "read", tool: "calendar_free_slots" };
+    push("activity", { ...activity, phase: "start" });
+    await act(async () => {});
+    expect(stop()).toBeVisible();
+    push("activity", { ...activity, phase: "result" });
+    push("message", { id: "answer", author: "one", content: { parts: [{ text: "No events today." }] } });
+    push("settling", { messageId: "first" });
+    await screen.findByText("No events today.", { exact: false });
+    expect(stop()).toBeVisible();
+    push("settling", { messageId: "answer" });
+    await waitFor(() => expect(stop()).toBeNull());
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    if (terminal === "done") {
+      fireEvent.change(composer, { target: { value: "And tomorrow?" } });
+      expect(screen.queryByRole("button", { name: "Send immediately" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+      await waitFor(() => expect(composer).toHaveValue(""));
+      expect(turns).toBe(1);
+    }
+    push(terminal, terminal === "error" ? { code: "AGENT_ERROR" } : {});
+    act(() => channel.close());
+    if (terminal === "error") await screen.findByRole("button", { name: "Try again" });
+    else {
+      await waitFor(() => expect(turns).toBe(2));
+      await screen.findByRole("button", { name: "Stop One" });
+      push("message", { id: "next", author: "one", content: { parts: [{ text: "Tomorrow is clear." }] } });
+      push("done", {});
+      act(() => channel.close());
+      await screen.findByText("Tomorrow is clear.");
+      await waitFor(() => expect(stop()).toBeNull());
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+}, 15000);
+
 it.each(["first answer", "retry", "new chat", "new owner", "manual rename", "rename receipt", "stale receipt", "cross-chat rename", "token renewal"] as const)(
   "saves a reviewed draft title only on its first successful answer (%s)",
   async scenario => {
