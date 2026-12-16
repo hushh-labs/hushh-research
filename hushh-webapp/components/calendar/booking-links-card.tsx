@@ -44,15 +44,22 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
   const [rowError, setRowError] = useState("");
   const [copied, setCopied] = useState("");
   const [notice, setNotice] = useState("");
+  const calendarAccounts = statusAccounts(status);
+  const preference = preferredAccountId ?? (status?.private_agent_required ? "default" : undefined);
+  const selected = calendarAccounts.find(account => account.id === preference);
+  const selectedEmail = selected?.email;
 
   useEffect(() => {
     let active = true;
     void getToken.current()
-      .then(token => ownerRequest<Workspace>(token, { action: "workspace" }))
+      .then(token => ownerRequest<Workspace>(token, {
+        action: "workspace",
+        ...(selectedEmail ? { expected_destination_email: selectedEmail } : {}),
+      }))
       .then(data => { if (active) { setWorkspace(data); setLoadError(""); } })
       .catch(failure => { if (active) setLoadError(message(failure)); });
     return () => { active = false; };
-  }, [revision]);
+  }, [revision, selectedEmail]);
 
   useEffect(() => {
     if (!copied) return;
@@ -61,9 +68,6 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
   }, [copied]);
 
   const accounts = workspace?.accounts ?? [];
-  const calendarAccounts = statusAccounts(status);
-  const preference = preferredAccountId ?? (status?.private_agent_required ? "default" : undefined);
-  const selected = calendarAccounts.find(account => account.id === preference);
   const destination = selected?.writable === false ? undefined : chosenDestination(accounts, preference, selected?.email);
   const selectionUnavailable = Boolean(selected?.writable && selected.email && !destination);
   const canCreate = !loadError && !selectionUnavailable && accounts.some(account => account.writable);

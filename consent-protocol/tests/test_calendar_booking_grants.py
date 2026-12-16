@@ -189,3 +189,40 @@ async def test_owner_409_keeps_its_reason_and_guest_409_stays_generic():
     assert guest_response.status_code == 409
     assert b"calendar_no_eligible_account" not in guest_response.body
     assert b"This time or link is no longer available" in guest_response.body
+
+
+@pytest.mark.asyncio
+async def test_signed_chat_stages_private_review_only_after_custody_handshake(booking, monkeypatch):
+    from hushh_mcp.services.calendar_pod_booking import PrivateCalendarProvider
+
+    ctx, post, _ = booking
+    accounts = {
+        "default": {
+            "google_email": "private@example.com",
+            "access_level": "manage",
+            "calendar_list_access": True,
+            "grant_generation": "a" * 64,
+        }
+    }
+    inventory = AsyncMock(return_value=accounts)
+    monkeypatch.setattr(PrivateCalendarProvider, "inventory", inventory)
+    post.side_effect = [
+        SimpleNamespace(
+            status_code=200,
+            json=lambda: {"data": {"private_review_required": {"pod_id": "serving-pod"}}},
+        ),
+        SimpleNamespace(
+            status_code=200,
+            json=lambda: {"data": {"id": "pod-review", "event": {"max_uses": 1}}},
+        ),
+    ]
+
+    result = await booking_tools.propose_calendar_booking_link(ctx, settings=EventType(max_uses=1))
+
+    assert result["directive"]["payload"]["reviewId"] == "pod-review"
+    assert result["event"]["max_uses"] == 1
+    inventory.assert_awaited_once_with("owner")
+    first, second = (call.kwargs["json"] for call in post.call_args_list)
+    assert first["calendar_review"] == second["calendar_review"]
+    assert "private_inventory" not in first
+    assert second["private_inventory"] == accounts

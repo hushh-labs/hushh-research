@@ -123,6 +123,7 @@ class PodGoogleAccessTokenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, populate_by_name=True)
     action: Literal["grant", "access_token", "accounts", "calendar_review"] = "access_token"
     calendar_review: dict | None = None
+    private_inventory: dict | None = Field(default=None, max_length=3)
     service: Literal["calendar", "gmail", "drive"]
     level: Literal["read", "manage", "read_calendar_list"] = "read"
     account_id: str = Field(default="default", alias="accountId", max_length=128)
@@ -212,7 +213,29 @@ async def broker_pod_google_access_token(
                 "review",
             }:
                 raise HTTPException(403)
-            return {"status": "ok", "data": await BookingLinks().owner(owner_id, query)}
+            private_inventory = None
+            if payload.private_inventory is not None:
+                from pydantic import TypeAdapter
+
+                from hushh_mcp.services.calendar_availability_rules import Key
+                from hushh_mcp.services.calendar_pod_booking import AccountProjection
+
+                if query.action not in {"review", "workspace"} or query.schedule:
+                    raise HTTPException(403)
+                rows = TypeAdapter(dict[Key, AccountProjection]).validate_python(
+                    payload.private_inventory
+                )
+                private_inventory = (
+                    serving_id,
+                    {key: account.model_dump() for key, account in rows.items()},
+                )
+            service = BookingLinks()
+            result = (
+                await service.owner(owner_id, query, private_inventory=private_inventory)
+                if private_inventory is not None
+                else await service.owner(owner_id, query)
+            )
+            return {"status": "ok", "data": result}
         except BookingError as exc:
             raise HTTPException(exc.status_code, detail={"code": exc.reason_code}) from None
         except ValueError:

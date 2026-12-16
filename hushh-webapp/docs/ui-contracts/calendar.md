@@ -624,14 +624,16 @@ For linked Calendars held by a managed private agent, **Create link** and Chat's
 **Confirm** approve the same reviewed settings through the owner app session.
 Guests can see open times and reserve one meeting. On those links the receipt
 shows the meeting and its Google Meet URL when ready. It offers **Copy receipt
-link**. The host continues to manage the event in Google Calendar.
+link**. The host continues to manage the event in Google Calendar. Changing the
+reviewed hours stops the private link from offering slots until the owner
+reviews the link again.
 
 New link opens [BookingLinkDialog](../../components/calendar/booking-link-dialog.tsx) with three
 choices: Title (it follows the duration until the owner types one), Duration (15, 30, 45 or 60 minutes)
 and Location (Google Meet, Phone or In person). Phone and In person add one line for the number or place,
 because the server requires it. Create link keeps the dialog open and shows Booking link ready,
 the meeting summary and a selectable guest URL. Copy shows Copied for two seconds. Share opens
-WhatsApp, X, LinkedIn and Email. More opens the device share sheet when the browser supports it.
+WhatsApp, X, LinkedIn and Email. More uses the native device share sheet on iOS and Android, and Web Share in browsers that support it.
 Each saved link that guests can still use opens this same view from its Share button. Done dismisses
 the dialog and returns focus to its trigger.
 

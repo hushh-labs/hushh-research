@@ -15,7 +15,7 @@ from api.routes.one import calendar_booking_links as hub_routes
 from api.routes.one import pod_calendar_booking as routes
 from hushh_mcp.agents.calendar import booking_tools
 from hushh_mcp.services.calendar_availability_rules import AvailabilitySchedule, EventType
-from hushh_mcp.services.calendar_booking_links import BookingLinks
+from hushh_mcp.services.calendar_booking_links import BookingLinks, OwnerRequest
 from hushh_mcp.services.calendar_link_provider import GoogleLinkProvider
 from hushh_mcp.services.calendar_pod_booking import (
     MACHINE_PATH,
@@ -208,6 +208,7 @@ def test_guest_machine_identity_cannot_approve_and_proof_is_bound_to_body(monkey
     monkeypatch.setenv("HUSSH_ID", POD)
     monkeypatch.setattr(routes, "_service", lambda: service)
     monkeypatch.setattr(routes, "require_serving_role", AsyncMock())
+    monkeypatch.setattr(routes, "_guest_access", AsyncMock())
     monkeypatch.setattr(
         routes,
         "resolve_pod_config",
@@ -237,6 +238,7 @@ def test_guest_machine_identity_cannot_approve_and_proof_is_bound_to_body(monkey
         assert is_app_surface(f"{MACHINE_PATH}/owner-grant")
         assert not is_app_surface(f"{MACHINE_PATH}/slots")
         assert not is_app_surface(f"{MACHINE_PATH}/redeem")
+        assert client.post(f"{MACHINE_PATH}/inventory", json={}).status_code == 404
         draft = approval.model_dump(mode="json")
         assert (
             client.post(
@@ -268,6 +270,15 @@ def test_guest_machine_identity_cannot_approve_and_proof_is_bound_to_body(monkey
             ).status_code
             == 403
         )
+        forged = {**query, "capability": "x" * 43}
+        assert (
+            client.post(
+                f"{MACHINE_PATH}/slots",
+                json=forged,
+                headers={"X-Hussh-Hub-Proof": proof_audience(POD, "slots", forged)},
+            ).status_code
+            == 403
+        )
         assert client.post(f"{MACHINE_PATH}/slots", json=query, headers=auth).status_code == 200
 
 
@@ -283,17 +294,26 @@ async def test_public_booking_from_confirmed_owner_review(engine, booking, monke
 
         async def call(self, owner, operation, body, **_kwargs):
             assert owner == OWNER
-            if operation == "inventory":
-                return {"accounts": await pod.provider.inventory(owner)}
             if operation == "check":
                 return {"digest": await pod.check(GrantAccess.model_validate(body))}
             if operation == "slots":
                 return await pod.slots(SlotQuery.model_validate(body))
             assert operation == "redeem"
-            return await pod.redeem(Redemption.model_validate(body))
+            request = Redemption.model_validate(body)
+            if surface == "calendar" and not attempts:
+                attempts.append(request.identity())
+                raise GoogleConnectionError("Pod warming", status_code=503)
+            attempts.append(request.identity())
+            return await pod.redeem(request)
 
+    attempts = []
     engine.provider.accounts.clear()
     service = BookingLinks(engine.store, engine.provider, Relay())
+    private_inventory = (POD, await pod.provider.inventory(OWNER))
+
+    async def brokertest(owner, query):
+        return await service.owner(owner, query, private_inventory=private_inventory)
+
     monkeypatch.setattr(hub_routes, "BookingLinks", lambda: service)
     app = FastAPI()
     app.include_router(hub_routes.router)
@@ -308,9 +328,13 @@ async def test_public_booking_from_confirmed_owner_review(engine, booking, monke
                 json={"action": "review", "event": {"max_uses": 1}, "time_zone": "UTC"},
             )
             assert response.status_code == 200, response.text
-            review_id = response.json()["id"]
+            assert response.json() == {"private_review_required": {"pod_id": POD}}
+            review = await brokertest(
+                OWNER, OwnerRequest(action="review", event=EventType(max_uses=1))
+            )
+            review_id = review["id"]
         else:
-            monkeypatch.setattr(booking_tools, "calendar_booking_request", service.owner)
+            monkeypatch.setattr(booking_tools, "calendar_booking_request", brokertest)
             monkeypatch.setattr(
                 booking_tools, "calendar_turn_refusal", AsyncMock(return_value=None)
             )
@@ -370,6 +394,19 @@ async def test_public_booking_from_confirmed_owner_review(engine, booking, monke
             },
             headers=auth,
         )
+        if surface == "calendar":
+            assert booked.status_code == 503, booked.text
+            assert booked.json()["detail"]["code"] == "calendar_booking_confirmation_pending"
+            booked = await client.post(
+                "/booking/public",
+                json={
+                    "action": "submit",
+                    "hold_id": held.json()["hold_id"],
+                    "guest": {"guest_name": "Guest", "guest_email": "guest@example.com"},
+                },
+                headers=auth,
+            )
+            assert len(set(attempts)) == 1
         assert booked.status_code == 200, booked.text
         assert booked.json()["status"] == "confirmed"
         assert booked.json()["meet"] is None

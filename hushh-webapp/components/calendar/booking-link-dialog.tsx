@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { XLogo } from "@phosphor-icons/react";
+import { Capacitor } from "@capacitor/core";
 import { Check, Copy, Linkedin, Mail, MoreHorizontal, Share2, WhatsappLogo } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -11,6 +12,7 @@ import {
   type LinkDuration, type LinkFields, type LinkPlaceKind,
 } from "@/lib/calendar/calendar-booking-link-model";
 import type { Link } from "@/lib/services/calendar-booking-links";
+import { isShareCancellationError, shareLink } from "@/lib/share/share-link";
 import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./booking-link-dialog.module.css";
@@ -63,9 +65,13 @@ function LinkReady({ link, startSharing, onClose }: {
   async function nativeShare() {
     setShareFailed(false);
     try {
-      await navigator.share({ title, text: invite, url });
+      const delivery = await shareLink(
+        { title, text: invite, url, dialogTitle: "Share booking link" },
+        () => addressRef.current !== null,
+      );
+      if (delivery === "copied") setCopyState("copied");
     } catch (failure) {
-      if (!(failure instanceof DOMException && failure.name === "AbortError")) setShareFailed(true);
+      if (!isShareCancellationError(failure)) setShareFailed(true);
     }
   }
 
@@ -92,7 +98,7 @@ function LinkReady({ link, startSharing, onClose }: {
         target={label === "Email" ? undefined : "_blank"} rel="noopener noreferrer">
         <span className={styles.shareTile} data-app={label}><Icon aria-hidden="true" className="size-5" /></span>{label}
       </a>)}
-      {typeof navigator.share === "function" && <button type="button" className={styles.shareApp} onClick={() => void nativeShare()}>
+      {(Capacitor.isNativePlatform() || typeof navigator.share === "function") && <button type="button" className={styles.shareApp} onClick={() => void nativeShare()}>
         <span className={styles.shareTile}><MoreHorizontal aria-hidden="true" className="size-5" /></span>More
       </button>}
     </div>}
