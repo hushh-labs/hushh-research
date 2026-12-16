@@ -4,6 +4,8 @@ const apiFetch = vi.hoisted(() => vi.fn());
 const ownerPodRequest = vi.hoisted(() => vi.fn());
 const privateStatus = vi.hoisted(() => vi.fn());
 const disconnectPrivate = vi.hoisted(() => vi.fn());
+const privateAccounts = vi.hoisted(() => vi.fn());
+const disconnectAccount = vi.hoisted(() => vi.fn());
 const session = vi.hoisted(() => ({ ownerId: "custody-owner" as string | undefined }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { apiFetch, ownerPodRequest } }));
 const routingRead = vi.hoisted(() => vi.fn(async () => false));
@@ -16,13 +18,16 @@ vi.mock("@/lib/services/private-google-connections", async importOriginal => ({
   ...(await importOriginal<typeof import("@/lib/services/private-google-connections")>()),
   privateGoogleStatus: privateStatus,
   disconnectPrivateGoogle: disconnectPrivate,
+  privateGoogleAccounts: privateAccounts,
+  disconnectPrivateGoogleAccount: disconnectAccount,
 }));
 
 import { resetConnectorCustodyForTests } from "@/lib/one/connector-custody";
 import { GmailReceiptsService } from "@/lib/services/gmail-receipts-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
+import { calendarDisconnectReview } from "@/lib/calendar/calendar-account-status";
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
-import { PrivateGoogleUnsupportedError } from "@/lib/services/private-google-connections";
+import { PrivateGoogleAccountListUnsupportedError, PrivateGoogleUnsupportedError } from "@/lib/services/private-google-connections";
 
 const shared = (body: object) => Response.json({ connected: false, status: "disconnected", accounts: [], ...body });
 const connected = { connectorId: "calendar", status: "connected", accessLevel: "manage", capabilities: { read: true, manage: true, calendarList: true }, accountEmail: "owner@example.com" };
@@ -43,6 +48,9 @@ describe("Unified Sovereign-Pod Connector Custody across Calendar and Mail", () 
     ownerPodRequest.mockReset();
     privateStatus.mockReset();
     disconnectPrivate.mockReset();
+    // The default agent is an older one that has no account list; a test that lists them, or fails to, says so.
+    privateAccounts.mockReset().mockRejectedValue(new PrivateGoogleAccountListUnsupportedError("calendar"));
+    disconnectAccount.mockReset();
     session.ownerId = "custody-owner";
     routingRead.mockReset().mockResolvedValue(false);
   });
@@ -72,7 +80,9 @@ describe("Unified Sovereign-Pod Connector Custody across Calendar and Mail", () 
     expect(status).toMatchObject({ connected: true, status: "connected", access_level: "manage", private_agent_required: true });
     // Later reads across both Calendar and Mail stay with the agent without asking the hub again.
     privateStatus.mockResolvedValue({ connectorId: "calendar", status: "absent", accessLevel: null, capabilities: { read: false, manage: false } });
-    await GoogleCalendarService.disconnect("token", "custody-owner");
+    // An older agent states that it has no account list, so it holds one login and can remove it as a whole.
+    expect(status.account_list).toBe("legacy");
+    await GoogleCalendarService.disconnect("token", "custody-owner", "default", calendarDisconnectReview(status, "default"));
     expect(disconnectPrivate).toHaveBeenCalledWith("calendar");
     expect(apiFetch).toHaveBeenCalledTimes(1);
   });
@@ -136,6 +146,123 @@ describe("Unified Sovereign-Pod Connector Custody across Calendar and Mail", () 
     });
     privateStatus.mockResolvedValue({ connectorId: "calendar", status: "absent", accessLevel: null, capabilities: { read: false, manage: false } });
     expect(await GoogleCalendarService.status("token", "custody-owner")).toMatchObject({ connected: false, accounts: [] });
+  });
+
+  describe("when the agent lists every Calendar login it holds", () => {
+    const login = (index: number, extra: object = {}) => ({
+      connectorId: "calendar", accountId: String(index).padStart(32, "a"), email: `person${index}@example.com`, provider: "google", status: "connected",
+      isDefault: index === 0, accessLevel: "manage", capabilities: { read: true, manage: true, calendarList: true },
+      credentialId: `0000000${index}-2222-4333-8444-555555555555`, ...extra,
+    });
+
+    it("names all of them, with the primary as default and the rest by their own id, and admits three", async () => {
+      privateAccounts.mockResolvedValue([login(0), login(1)]);
+      const status = await becomePrivateOwner();
+      expect(status.accounts).toEqual([
+        expect.objectContaining({ account_id: "default", google_email: "person0@example.com", connected: true, status: "connected" }),
+        expect.objectContaining({ account_id: login(1).accountId, google_email: "person1@example.com", connected: true }),
+      ]);
+      // The extra login is no longer "not checked", and the board may offer a third account.
+      expect(status).toMatchObject({ account_limit: 3, private_agent_required: true });
+      expect(status.unsupported_account_count).toBeUndefined();
+      expect(status.over_limit).toBeUndefined();
+    });
+
+    it("shows a signed-out login as needing sign-in, and four logins as over the limit", async () => {
+      privateAccounts.mockResolvedValue([login(0), login(1, { status: "needs_reauth", accessLevel: null, capabilities: { read: false, manage: false } }), login(2), login(3)]);
+      const status = await becomePrivateOwner();
+      expect(status.accounts?.[1]).toMatchObject({ connected: false, status: "needs_reauth" });
+      expect(status).toMatchObject({ over_limit: true, reason_code: "account_cap_exceeded" });
+    });
+
+    it("keeps reporting the extra logins as not checked when the agent cannot list them", async () => {
+      privateStatus.mockResolvedValue({ ...connected, unsupportedAccountCount: 1 });
+      apiFetch.mockResolvedValueOnce(shared({ private_agent_required: true }));
+      const status = await GoogleCalendarService.status("token", "custody-owner");
+      expect(status).toMatchObject({ account_limit: 1, unsupported_account_count: 1, reason_code: "calendar_account_unavailable" });
+      expect(status.accounts).toHaveLength(1);
+    });
+
+    it("disconnects the named login on the agent with its own credential, and never another", async () => {
+      privateAccounts.mockResolvedValue([login(0), login(1)]);
+      disconnectAccount.mockResolvedValue({ disconnected: true, providerRevoked: true });
+      await becomePrivateOwner();
+      await GoogleCalendarService.disconnect("token", "custody-owner", login(1).accountId);
+      expect(disconnectAccount).toHaveBeenCalledOnce();
+      expect(disconnectAccount).toHaveBeenCalledWith("calendar", login(1).accountId, login(1).credentialId);
+      // The primary is `default` on the board; the agent knows it by its own id.
+      disconnectAccount.mockClear();
+      await GoogleCalendarService.disconnect("token", "custody-owner", "default");
+      expect(disconnectAccount).toHaveBeenCalledWith("calendar", login(0).accountId, login(0).credentialId);
+      // An account the agent does not hold is refused, and nothing is disconnected.
+      disconnectAccount.mockClear();
+      await expect(GoogleCalendarService.disconnect("token", "custody-owner", "f".repeat(32))).rejects.toMatchObject({ reasonCode: "calendar_account_unavailable" });
+      expect(disconnectAccount).not.toHaveBeenCalled();
+      expect(disconnectPrivate).not.toHaveBeenCalled();
+    });
+
+    it("never treats a failed account list as a single login, so nothing is removed on a guess", async () => {
+      privateAccounts.mockResolvedValue([login(0), login(1)]);
+      const status = await becomePrivateOwner();
+      expect(status.account_list).toBe("listed");
+      const review = calendarDisconnectReview(status, "default");
+      // The list read fails after the owner has reviewed the primary of two logins: nothing is removed, not even as a whole.
+      privateAccounts.mockRejectedValue(new Error("Your private agent could not load your calendar accounts. Update your agent if this continues."));
+      await expect(GoogleCalendarService.disconnect("token", "custody-owner", "default", review)).rejects.toMatchObject({ reasonCode: "calendar_account_unverified" });
+      await expect(GoogleCalendarService.disconnect("token", "custody-owner", "default")).rejects.toMatchObject({ reasonCode: "calendar_account_unverified" });
+      expect(disconnectAccount).not.toHaveBeenCalled();
+      expect(disconnectPrivate).not.toHaveBeenCalled();
+      // A status read that failed the same way is reported as unavailable, not as a legacy agent.
+      expect((await GoogleCalendarService.status("token", "custody-owner")).account_list).toBe("unavailable");
+    });
+
+    it("removes the reviewed login only, and asks again when the primary changed between review and confirmation", async () => {
+      privateAccounts.mockResolvedValue([login(0), login(1)]);
+      disconnectAccount.mockResolvedValue({ disconnected: true, providerRevoked: true });
+      const reviewed = calendarDisconnectReview(await becomePrivateOwner(), "default");
+      expect(reviewed).toMatchObject({ credentialId: login(0).credentialId, email: "person0@example.com", legacy: false });
+      // Before the owner confirms, the second login becomes the primary.
+      privateAccounts.mockResolvedValue([login(0, { isDefault: false }), login(1, { isDefault: true })]);
+      await expect(GoogleCalendarService.disconnect("token", "custody-owner", "default", reviewed)).rejects.toMatchObject({ reasonCode: "calendar_connection_changed", status: 409 });
+      expect(disconnectAccount).not.toHaveBeenCalled();
+      expect(disconnectPrivate).not.toHaveBeenCalled();
+      // The owner reviews the primary as it is now and confirms again: that login, and no other, is removed.
+      const again = calendarDisconnectReview(await GoogleCalendarService.status("token", "custody-owner"), "default");
+      expect(again).toMatchObject({ credentialId: login(1).credentialId, email: "person1@example.com" });
+      await GoogleCalendarService.disconnect("token", "custody-owner", "default", again);
+      expect(disconnectAccount).toHaveBeenCalledOnce();
+      expect(disconnectAccount).toHaveBeenCalledWith("calendar", login(1).accountId, login(1).credentialId);
+    });
+
+    it("asks again when a named login was signed in again as a different connection or has gone", async () => {
+      privateAccounts.mockResolvedValue([login(0), login(1)]);
+      const reviewed = calendarDisconnectReview(await becomePrivateOwner(), login(1).accountId);
+      privateAccounts.mockResolvedValue([login(0), login(1, { credentialId: "99999999-2222-4333-8444-555555555555" })]);
+      await expect(GoogleCalendarService.disconnect("token", "custody-owner", login(1).accountId, reviewed)).rejects.toMatchObject({ reasonCode: "calendar_connection_changed" });
+      privateAccounts.mockResolvedValue([login(0)]);
+      await expect(GoogleCalendarService.disconnect("token", "custody-owner", login(1).accountId, reviewed)).rejects.toMatchObject({ reasonCode: "calendar_connection_changed" });
+      expect(disconnectAccount).not.toHaveBeenCalled();
+    });
+
+    it("keeps legacy single-login removal to an agent that says it has no list and holds no other login", async () => {
+      const reviewed = calendarDisconnectReview(await becomePrivateOwner(), "default");
+      expect(reviewed).toMatchObject({ credentialId: null, legacy: true });
+      // The agent reports another login it cannot list: the connector-wide removal is refused.
+      privateStatus.mockResolvedValue({ ...connected, unsupportedAccountCount: 1 });
+      await expect(GoogleCalendarService.disconnect("token", "custody-owner", "default", reviewed)).rejects.toMatchObject({ reasonCode: "calendar_account_unavailable" });
+      // A different owner address than the one reviewed is a different login.
+      privateStatus.mockResolvedValue({ ...connected, accountEmail: "someone-else@example.com" });
+      await expect(GoogleCalendarService.disconnect("token", "custody-owner", "default", reviewed)).rejects.toMatchObject({ reasonCode: "calendar_connection_changed" });
+      // The agent that listed a login at review time and now cannot list at all has changed under the owner.
+      privateAccounts.mockResolvedValue([login(0), login(1)]);
+      const listed = calendarDisconnectReview(await GoogleCalendarService.status("token", "custody-owner"), "default");
+      privateAccounts.mockRejectedValue(new PrivateGoogleAccountListUnsupportedError("calendar"));
+      await expect(GoogleCalendarService.disconnect("token", "custody-owner", "default", listed)).rejects.toMatchObject({ reasonCode: "calendar_connection_changed" });
+      // A named login cannot be removed through the connector-wide path.
+      await expect(GoogleCalendarService.disconnect("token", "custody-owner", login(1).accountId, listed)).rejects.toMatchObject({ reasonCode: "calendar_account_unavailable" });
+      expect(disconnectPrivate).not.toHaveBeenCalled();
+      expect(disconnectAccount).not.toHaveBeenCalled();
+    });
   });
 
   it("keeps the shared connection for an owner whose Google the hub holds", async () => {
