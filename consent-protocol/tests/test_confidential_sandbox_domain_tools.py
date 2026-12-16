@@ -997,6 +997,47 @@ def test_schedule_defaults_to_owner_zone_and_preserves_explicit_zone():
     assert pod_schedule_proposal.propose_pod_schedule(**args)["status"] == "invalid_argument"
 
 
+@pytest.mark.parametrize(
+    ("when", "target"),
+    [
+        ("by December 10, 2026", {"target_date": "2026-12-10"}),
+        ("in one day", {"target_after_count": 1, "target_after_unit": "days"}),
+    ],
+)
+def test_private_goal_date_requires_trusted_local_day(when, target):
+    request = f"Create a goal to finish the paperwork {when}"
+    ctx = _typed_ctx()
+    ctx.invocation_id = "current-turn"
+    ctx.user_content = SimpleNamespace(role="user", parts=[SimpleNamespace(text=request)])
+    args = dict(
+        title="Paperwork",
+        outcome="Submitted",
+        steps=["Gather documents"],
+        tool_context=ctx,
+        save_request=request,
+        **target,
+    )
+
+    def assert_review_only():
+        draft = goal_plan_proposal.propose_goal_plan(**args)
+        assert draft["status"] == "proposal_ready"
+        assert "target_date" not in draft
+        assert goal_plan_proposal.propose_goal_plan(**args, direct_save=True) == draft
+
+    assert_review_only()
+    ctx.state["temp:hussh:turn_started_at"] = datetime.fromisoformat(
+        "2026-12-08T20:00:00+00:00"
+    ).timestamp()
+    zone = ctx.state.pop("hussh:timezone")
+    assert_review_only()
+    ctx.state["hussh:timezone"] = "Invalid/Zone"
+    assert_review_only()
+    ctx.state["hussh:timezone"] = zone
+    pending = goal_plan_proposal.propose_goal_plan(**args, direct_save=True)
+    assert pending["status"] == "save_requested"
+    assert pending["target_date"] == "2026-12-10"
+
+
 def test_explicit_private_goal_requests_one_owner_write_without_claiming_success(monkeypatch):
     from hushh_mcp.one_adk.external_read_boundary import STATE_EXTERNAL_READ
 

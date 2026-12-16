@@ -178,9 +178,10 @@ def propose_goal_plan(
     Pass target_date as YYYY-MM-DD, or use target_after_count and
     target_after_unit (days, weeks, months, or years) for an exact offset from
     today. Use only one form. Leave a fuzzy or unspecified timeframe undated.
-    A missing trusted local date leaves the proposal undated. For a proposed
-    date earlier than the person's local today, use a future date they gave,
-    ask one focused question if timing materially matters, or leave it undated.
+    Without a trusted local date, requested dates yield an undated draft
+    for review only. If the date is before the person's local today,
+    use a future date they gave, ask one focused question if timing
+    materially matters, or leave it undated.
 
     Only for an explicit request to create or save a private goal now, set
     direct_save=True and copy the owner's exact request into save_request.
@@ -225,7 +226,8 @@ def propose_goal_plan(
         # The model may request an effect only on the current, plain owner turn.
         # Imported material, background jobs and tool handbacks stay review-only.
         if (
-            not invocation
+            (resolved_date is None and (target_date or target_after_unit))
+            or not invocation
             or external_read_active(tool_context)
             or tool_context.state.get(STATE_RECEIPT_HANDBACK) == invocation
             or getattr(content, "role", None) != "user"
