@@ -631,6 +631,73 @@ class LiveTeamPolicyTest(unittest.TestCase):
             return {'slug': slug, 'id': self.team.TEAM_IDS[slug], 'parent': None}
         return [{'type': 'User', 'login': login, 'id': index + 1} for index, login in enumerate(self.members[slug])]
 
+    def test_queue_snapshot_overlaps_teams_once_and_joins_workers(self):
+        import threading
+
+        first_wave = threading.Barrier(3, timeout=3)
+        threads = set()
+        calls = []
+        lock = threading.Lock()
+
+        def read(path):
+            with lock:
+                threads.add(threading.current_thread())
+                calls.append(path)
+                wait = len(calls) <= 3
+            if wait:
+                first_wave.wait()
+            return self.read(path)
+
+        self.assertEqual(self.team.read_teams(read, parallel=True), self.team.read_teams(self.read))
+        self.assertEqual(len(threads), 3)
+        self.assertTrue(all(not worker.is_alive() for worker in threads))
+        self.assertEqual(len(calls), 2 * len(self.members))
+        for slug in self.members:
+            prefix = f"orgs/hushh-labs/teams/{slug}"
+            self.assertLess(calls.index(prefix), calls.index(prefix + "/members?per_page=100"))
+
+    def test_queue_snapshot_failure_does_not_grant_partial_authority(self):
+        def read(path):
+            if path.endswith("/deploy-dev"):
+                raise self.team.Refused("identity unavailable")
+            self.assertNotIn("/deploy-dev/members", path)
+            return self.read(path)
+
+        with self.assertRaisesRegex(self.team.Refused, "identity unavailable"):
+            self.team.read_teams(read, parallel=True)
+
+    def test_queue_broker_requires_two_separate_snapshots_around_decision(self):
+        import deployment_security
+        from threading import Lock
+
+        request = {"kind": "queue", "phase": "finish", "id": 7, "run_attempt": 1, "head_sha": HEAD}
+        source = {"event": "merge_group", "status": "in_progress"}
+        calls = [[], []]
+        lock = Lock()
+        phase = 0
+
+        def read(path):
+            with lock:
+                calls[phase].append(path)
+            return self.read(path)
+
+        def decide(*_):
+            nonlocal phase
+            self.assertEqual(len(calls[0]), 2 * len(self.members))
+            phase = 1
+            self.members["pipeline-editors"] = ["operator"]
+            return {}
+
+        with patch.object(deployment_security, "verify_run", return_value={}), \
+             patch.object(self.team, "source_identity", return_value=source), \
+             patch.object(self.team, "team_reader", return_value=read), \
+             patch.object(self.team, "read_teams", wraps=self.team.read_teams) as snapshots, \
+             patch.object(self.team, "authorize_queue", side_effect=decide):
+            with self.assertRaisesRegex(self.team.Refused, "membership changed"):
+                self.team.produce_queue_request({}, self.read, request)
+        self.assertCountEqual(*calls)
+        self.assertEqual([call.kwargs for call in snapshots.call_args_list], [{"parallel": True}] * 2)
+
     def test_live_membership_replaces_stale_rosters_without_weakening_reviews(self):
         from copy import deepcopy
         policy = {name: {} for name in ('main', 'pr_train', 'uat_merge', 'dev', 'uat', 'production')}
@@ -669,8 +736,9 @@ class LiveTeamPolicyTest(unittest.TestCase):
                 elif defect == 'outsider' and '/deploy-production/' in path:
                     row.append({'type': 'User', 'login': 'outsider', 'id': 500})
                 return row
-            with self.subTest(defect=defect), self.assertRaises(self.team.Refused):
-                self.team.read_teams(broken)
+            for parallel in (False, True):
+                with self.subTest(defect=defect, parallel=parallel), self.assertRaises(self.team.Refused):
+                    self.team.read_teams(broken, parallel=parallel)
 
     def test_local_identity_and_hosted_credentials_cannot_be_substituted(self):
         with patch.dict('os.environ', {'GITHUB_ACTIONS': 'false'}), self.assertRaisesRegex(self.team.Refused, 'authenticated CLI'):
