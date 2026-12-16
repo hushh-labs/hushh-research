@@ -8016,7 +8016,6 @@ export function OneLocationAgentPageContent({
       const result = { revoked, unresolved };
       if (sosOwnerRef.current !== owner) return result;
 
-      // Remove only shares confirmed ended; preserve newer alerts and unresolved grants.
       let next = removeSosIncidentGrants(owner, confirmedEnded);
       if (unresolved.length) {
         const stored = loadSosIncident(owner);

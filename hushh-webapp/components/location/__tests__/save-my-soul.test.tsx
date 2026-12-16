@@ -620,7 +620,6 @@ describe("SaveMySoul", () => {
 
     render(<SaveMySoul />);
     fireEvent.click(await screen.findByTestId("sos-stop"));
-    // A newer alert arrives while the stop response is still in flight.
     saveSosIncident({
       grantIds: ["grant-alice", "grant-bob"],
       startedAt: new Date(Date.now() + 5_000).toISOString(),
@@ -667,7 +666,6 @@ describe("SaveMySoul", () => {
       reason: "owner_approved",
     };
 
-    // 1. Partial server return where grant-b is still active after refresh -> stays unresolved.
     saveSosIncident({
       grantIds: ["grant-a", "grant-b"],
       startedAt: new Date().toISOString(),
@@ -700,7 +698,6 @@ describe("SaveMySoul", () => {
     );
     first.unmount();
 
-    // 2. Zero matches when refresh fails -> keeps unmatched id pending without claiming stop.
     vi.clearAllMocks();
     saveSosIncident({
       grantIds: ["grant-b"],
@@ -725,7 +722,6 @@ describe("SaveMySoul", () => {
     expect(loadSosIncident("user-1")?.grantIds).toEqual(["grant-b"]);
     second.unmount();
 
-    // 3. Confirmed stop while an ordinary share stays active -> honest copy, zero matches -> honest empty copy.
     vi.clearAllMocks();
     saveSosIncident({
       grantIds: ["grant-b"],
@@ -789,7 +785,6 @@ describe("SaveMySoul", () => {
     });
     expect(await screen.findByText("Bob Contact")).toBeInTheDocument();
 
-    // Late Account A response must not overwrite Account B's rendered contacts.
     await act(async () => {
       resolveAccountA(
         stateWith({
@@ -840,7 +835,6 @@ describe("SaveMySoul", () => {
     fireEvent.click(sendButton);
     await waitFor(() => expect(resolveEmail).toBeTypeOf("function"));
 
-    // Switch to Account B while Account A's SOS send is still finishing.
     auth.userId = "user-2";
     auth.vaultOwnerToken = "owner-token-2";
     view.rerender(<SaveMySoul />);
@@ -880,7 +874,6 @@ describe("SaveMySoul", () => {
     fireEvent.click(await screen.findByTestId("sos-send"));
     await waitFor(() => expect(resolvePoint).toBeTypeOf("function"));
 
-    // Switch A -> B -> A before location capture completes.
     auth.userId = "user-2";
     auth.vaultOwnerToken = "owner-token-2";
     view.rerender(<SaveMySoul />);

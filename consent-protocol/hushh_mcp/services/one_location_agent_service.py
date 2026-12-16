@@ -14524,7 +14524,6 @@ class OneLocationAgentService:
                     revoked_metadata = {}
                 stored_share_kind = str(revoked_metadata.get("share_kind") or "").strip().lower()
                 stored_reason = str(revoked_metadata.get("reason") or "").strip().lower()
-                # Legacy SOS rows lacked share_kind; respect any recorded share_kind first.
                 revoked_via_sms = _is_sos_lane(stored_share_kind) or (
                     not stored_share_kind and stored_reason in {"sos", "sos_panic"}
                 )
@@ -14563,9 +14562,6 @@ class OneLocationAgentService:
                             share_kind=event_share_kind,
                         )
                     )
-        # Post-commit only. Per-grant revokes are silent so the recipient's
-        # devices retire each alarm; the per-recipient "Save My Soul ended"
-        # push below is the one visible alert.
         for notice in revoked_notifications:
             try:
                 self._send_metadata_notification(

@@ -117,7 +117,6 @@ export function saveSosIncident(incident: SosIncident): SosIncident {
   const addedGrant = mergedGrantIds.some((id) => !existingIds.has(id));
   const merged: SosIncident = {
     grantIds: mergedGrantIds,
-    // Keep startedAt on replay; advance on new grants so older snapshots cannot prune them.
     startedAt: addedGrant
       ? laterIsoTimestamp(existing.startedAt, incoming.startedAt)
       : existing.startedAt,
