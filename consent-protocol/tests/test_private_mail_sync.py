@@ -933,14 +933,58 @@ async def test_what_is_stored_is_findings_and_positions_never_message_text(monke
 
 
 @pytest.mark.asyncio
-async def test_a_fenced_log_is_not_written_and_the_check_still_works(monkeypatch):
+async def test_an_unreadable_saved_window_never_starts_a_wider_scan(monkeypatch):
+    model = Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    await keep_window(store, 1)
+    questions(box, 3)
+    log.open = False
+
+    with pytest.raises(RuntimeError, match="the log is fenced"):
+        await sync(box, store)
+
+    assert not box.calls and model.messages == 0
+    assert saved_window(log) == 1
+
+
+@pytest.mark.asyncio
+async def test_revocation_during_a_saved_window_load_prevents_a_saved_mail_frame(monkeypatch):
+    model = Model(monkeypatch)
+    box, (_, store) = Mailbox(), pod()
+    questions(box, 1, days=0.5)
+    await sync(box, store)
+    revoked = AsyncMock(side_effect=[None, HTTPException(409)])
+    stream = batches.brief_batches(
+        box.reader, revoked, "owner", "slot", "grant", KEY, "consent", object,
+        subject="subject", store=store,
+    )  # fmt: skip
+
+    with pytest.raises(HTTPException):
+        await anext(stream)
+    assert model.messages == 1
+
+
+@pytest.mark.asyncio
+async def test_an_unconfirmed_first_window_write_never_starts_reading(monkeypatch, shipped_default):
     model = Model(monkeypatch)
     box, (log, store) = Mailbox(), pod()
     questions(box, 3)
-    log.open = False
-    frames = await sync(box, store)
-    assert len(frames[-1]["attention"]) == 3 and model.messages == 3
-    assert LEDGER_KEY not in log._store.data
+    monkeypatch.setattr(log._store, "put_if_generation", AsyncMock(return_value=None))
+
+    with pytest.raises(RuntimeError, match="MAIL_SYNC_WINDOW_NOT_STORED"):
+        await sync(box, store)
+
+    assert not box.calls and model.messages == 0
+
+
+@pytest.mark.asyncio
+async def test_concurrent_first_window_writes_keep_the_first_saved_range(shipped_default):
+    _, store = pod()
+    signature = state.fingerprint(state.model_identity())
+    original = await store.load("grant", "subject", signature, NOW)
+    concurrent = await store.load("grant", "subject", signature, NOW)
+    assert (await state.ensure_window(store, original, NOW, 1)).window_days() == 1
+    assert (await state.ensure_window(store, concurrent, NOW, 7)).window_days() == 1
 
 
 @pytest.mark.asyncio
@@ -1667,6 +1711,138 @@ async def test_the_default_is_saved_before_anything_is_read_and_a_second_run_doe
     # A reload after that is an update, not a second first scan.
     again = (await sync(box, restarted))[-1]
     assert again["scan"]["mode"] == "update" and model.messages == 5 and saved_window(log) == 7
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored_days", [1, 7, 30, 90])
+async def test_reconnecting_the_verified_mailbox_rotates_the_grant_without_a_first_scan(
+    monkeypatch, tmp_path, shipped_default, stored_days
+):
+    from dataclasses import replace
+
+    from hushh_mcp.services import pod_connector_connect as connect_service
+    from hushh_mcp.services import pod_connector_credentials as credentials
+    from hushh_mcp.services import pod_mail_followups as followups
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+    from hushh_mcp.services.pod_connector_credential_seal import OpenedConnectorCredential
+    from hushh_mcp.services.pod_mail_accounts import public_account_id
+
+    model = Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    questions(box, 4, days=0.5)
+    journal = PodCommitLog(LocalObjectStore(str(tmp_path / "journal")), KEY, owner_id="hid")
+    monkeypatch.setattr(credentials, "_ACTIVE", {})
+    scopes = ("https://www.googleapis.com/auth/gmail.readonly",)
+
+    async def connect(credential, issued, mail_account=None):
+        return await credentials.record_connector_credential(
+            journal,
+            hushh_id="hid",
+            opened=OpenedConnectorCredential(
+                kind="authorization_code",
+                connector_id="gmail",
+                provider="google",
+                credential_id=credential,
+                issued_at_ms=issued,
+                client_profile="hussh_ios",
+                scopes=scopes,
+                mail_account=mail_account,
+            ),
+            account_subject="subject",
+            granted_scopes=scopes,
+            refresh_token="fixture",  # noqa: S106
+        )
+
+    original = await connect("original-grant", 1)
+    # A predecessor pod stored only a credential ID. Reconnect must adopt that existing ledger.
+    legacy = replace(original, gmail_mailbox_lineage="")
+    await journal.append(credentials.RECORD_KIND, credentials._payload("hid", legacy))
+    await keep_window(store, stored_days, credential=legacy.credential_id)
+    first = (await sync(box, store, credential=original.credential_id))[-1]
+    assert first["scan"]["complete"] and first["attention"]
+    account = public_account_id(original)
+    current = original
+    for next_id, issued in (("rotated-grant", 2), ("latest-grant", 3)):
+        current = await connect(
+            next_id,
+            issued,
+            {"mode": "reconnect", "accountId": account, "credentialId": current.credential_id},
+        )
+    replayed, _ = await credentials.read_connector_credentials(journal, hushh_id="hid")
+    assert replayed["gmail"].credential_id == "latest-grant"
+    assert replayed["gmail"].gmail_mailbox_id == "original-grant"
+
+    monkeypatch.setattr(credentials, "active_mail_account", lambda _: replayed["gmail"])
+    monkeypatch.setattr(state, "resolve_store", lambda _owner, **_: store)
+    monkeypatch.setattr(followups, "resolve_pod_log_key", lambda: KEY)
+    monkeypatch.setattr(
+        "hushh_mcp.services.mail_overview.OverviewMailReader", lambda **_: box.reader()
+    )
+
+    async def brief(connection):
+        return await followups.run_mail(
+            "brief",
+            followups.BriefSelection(account=account, connection=connection),
+            owner="owner",
+            check=AsyncMock(),
+            consent_token="consent",  # noqa: S106
+            model_factory=object,
+            progressive=True,
+        )
+
+    box.calls.clear()
+    with pytest.raises(HTTPException, match="MAIL_CONNECTION_CHANGED"):
+        await brief(original.credential_id)
+    frames = [frame async for frame in await brief(current.credential_id)]
+
+    assert frames[0]["scan"]["saved"] and frames[0]["scan"]["mode"] == "update"
+    assert frames[-1]["scan"]["complete"] and frames[-1]["coverage"]["window_days"] == stored_days
+    assert frames[-1]["attention"] == first["attention"]
+    assert not box.calls["scan_page"] and model.messages == 4
+    assert saved_window(log, credential=original.credential_id) == stored_days
+
+    monkeypatch.setattr("hushh_mcp.services.pod_owner_cloud.pod_owner_user_id", lambda: "owner")
+    monkeypatch.setattr(connect_service, "_revoke_unless_shared", AsyncMock(return_value=True))
+    stale_clear = await connect_service.disconnect(
+        journal, hushh_id="hid", connector_id="gmail", expected_credential_id=original.credential_id
+    )
+    assert stale_clear is None and saved_window(log, original.credential_id) == stored_days
+
+    assert await connect_service.disconnect(
+        journal, hushh_id="hid", connector_id="gmail", expected_credential_id=current.credential_id
+    )
+    assert original.credential_id not in json.loads(log._store.data[LEDGER_KEY])["mailboxes"]
+    readded = await connect(original.credential_id, 4)
+    # Reusing the old OAuth envelope ID cannot revive the previous mailbox identity.
+    assert readded.gmail_mailbox_id != legacy.gmail_mailbox_id
+    fresh = await store.load(
+        readded.gmail_mailbox_id, "subject", state.fingerprint(state.model_identity()), NOW
+    )
+    assert fresh.window["days"] is None and fresh.scan["state"] == "first"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("existing", [None, 1, 30, 90])
+async def test_an_old_tabs_choice_is_acknowledged_without_replacing_a_saved_range(
+    monkeypatch, shipped_default, existing
+):
+    from hushh_mcp.services import pod_mail_followups as followups
+
+    selection = followups.BriefSelection.model_validate(
+        {"account": "slot", "connection": "grant", "scan_window_days": 7}
+    )
+    Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    questions(box, 2, days=0.5)
+    if existing is not None:
+        await keep_window(store, existing)
+
+    frames = await sync(box, store, window_days=selection.scan_window_days)
+    effective = existing or 7
+    assert frames[-1]["scan"]["complete"]
+    assert frames[-1]["window"] == {"days": effective, "needed": False}
+    assert saved_window(log) == effective
+    assert box.calls["scan_page"] > 0
 
 
 @pytest.mark.asyncio

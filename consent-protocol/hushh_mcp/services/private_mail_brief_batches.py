@@ -50,6 +50,7 @@ from hushh_mcp.services.pod_ai_selection import ai_selection_revision
 from hushh_mcp.services.pod_mail_sync_state import (
     MailboxLedger,
     VolatileStore,
+    ensure_window,
     fingerprint,
     model_identity,
     thread_marks,
@@ -228,10 +229,12 @@ class _Run:
         clock,
         wall,
         budget,
+        window_days,
     ):
         self.new_reader, self.check = new_reader, check
         self.owner, self.account = owner, account
         self.credential, self.subject = credential, subject
+        self.legacy_window_choice = window_days
         self.consent, self.model_factory, self.store = consent, model_factory, store
         self.seal = partial(seal_source_id, key=key)
         self.clock, self.wall = clock, wall
@@ -286,6 +289,7 @@ class _Run:
         if not force and now - self.saved_at < _SAVE_INTERVAL_SECONDS:
             return
         try:
+            await self.check()
             self.persisted = bool(await self.store.save(self.ledger))
         except Exception:
             self.persisted = False
@@ -319,6 +323,11 @@ class _Run:
                 "stored": self.persisted,
                 "mode": self.mode,
             },
+            **(
+                {"window": {"days": self.ledger.window_days(), "needed": False}}
+                if self.legacy_window_choice is not None
+                else {}
+            ),
             "attention": attention,
             "updates": updates,
             "reminders": self.ledger.reminders_view(now),
@@ -913,25 +922,19 @@ class _Run:
 
     async def frames(self) -> AsyncIterator[dict[str, Any]]:
         async with _lock(self.owner, self.credential):
+            await self.check()
             signature = fingerprint(model_identity())
-            try:
-                self.ledger = await self.store.load(
-                    self.credential, self.subject, signature, self.wall()
-                )
-            except Exception:
-                # Durable storage that cannot be read costs this run its saved picture, not the check.
-                _logger.warning("private_mail_sync load_failed")
-                self.store = _volatile
-                self.ledger = await _volatile.load(
-                    self.credential, self.subject, signature, self.wall()
-                )
+            now = self.wall()
+            self.ledger = await self.store.load(self.credential, self.subject, signature, now)
+            await self.check()
+            unset = self.ledger.window["days"] is None
+            self.ledger = await ensure_window(
+                self.store, self.ledger, now, self.legacy_window_choice
+            )
             self.mode = "first" if self.ledger.scan["state"] == "first" else "update"
-            if self.ledger.start_window(self.wall()):
-                # A mailbox that was just connected starts with the default window. It is saved before
-                # anything is read, so an interrupted scan resumes with the same window on any device.
-                await self._save(force=True)
-                # Said at once, before the first Gmail read: the screen shows that the check has begun
-                # instead of waiting for the first model round.
+            if unset and self.mode == "first":
+                await self.check()
+                # The first progress frame comes before Gmail and only after the range is saved.
                 yield self._frame(complete=False)
             complete = False
             try:
@@ -939,11 +942,13 @@ class _Run:
                     # What was found before is shown at once, from any device, before Gmail is asked.
                     yield self._frame(complete=False, saved=True)
                 async for _ in self._steps():
+                    await self.check()
                     yield self._frame(complete=False)
                 complete = not self.paused and self.ledger.scan["state"] == "ready"
                 # A run that ended before the mailbox was up to date asks to be run again.
                 self.paused = self.paused or not complete
                 await self._save(force=True)
+                await self.check()
                 yield self._frame(complete=complete)
             finally:
                 await self._save(force=True)
@@ -980,6 +985,7 @@ async def brief_batches(
     clock=time.monotonic,
     wall=time.time,
     budget=SCAN_BUDGET_SECONDS,
+    window_days=None,
 ):
     """Frames of what needs the owner in one mailbox, each a full and verified picture.
 
@@ -1002,6 +1008,7 @@ async def brief_batches(
         clock,
         wall,
         budget,
+        window_days,
     )
     async for frame in run.frames():
         yield frame

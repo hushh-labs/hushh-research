@@ -1,4 +1,4 @@
-import { parseMailBrief } from "@/lib/mail/mail-brief-client";
+import { LEGACY_BRIEF_WINDOW, legacyBriefNeedsWindow, parseMailBrief } from "@/lib/mail/mail-brief-client";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { z } from "zod";
 import { notifyMailGrantsChanged, readOwnerConnectorWithWake } from "./private-google-connections";
@@ -493,50 +493,68 @@ function mailFollowupsClient() {
       signal: AbortSignal,
       onVerified?: (wire: unknown, partial?: boolean) => void,
     ) => {
-      const response = await responseFor("brief", selection(box), signal, true);
-      const accept = (wire: unknown, partial: boolean) => {
+      const fetchBrief = async (fields: ReturnType<typeof selection> & Partial<typeof LEGACY_BRIEF_WINDOW>) => {
         signal.throwIfAborted();
-        const brief = parseMailBrief(wire);
-        if (brief.account !== box.account) throw new Error("Mailbox changed.");
-        onVerified?.(wire, partial);
-        return brief;
-      };
-      if (!response.headers?.get("content-type")?.startsWith("text/event-stream"))
-        return accept(await response.json(), false);
-      if (!response.body) throw new Error("Mail scan could not start.");
-      const reader = response.body.getReader();
-      // Web fetch releases its header timeout after admission. Close the body promptly
-      // if the owner switches mailboxes while the model is still assessing a batch.
-      const cancelRead = () => { void reader.cancel().catch(() => undefined); };
-      signal.addEventListener("abort", cancelRead, {once: true});
-      const decoder = new TextDecoder();
-      let tail = "";
-      try {
-        signal.throwIfAborted();
-        for (;;) {
-          const part = await reader.read();
+        const response = await responseFor("brief", fields, signal, true);
+        let accepted = false;
+        const accept = (wire: unknown, partial: boolean) => {
           signal.throwIfAborted();
-          if (part.done) throw new Error("Mail scan stopped before it finished.");
-          const parsed = parseSSEBlocks(decoder.decode(part.value, {stream: true}), tail);
-          tail = parsed.remainder;
-          for (const frame of parsed.events) {
-            const wire = JSON.parse(frame.data);
-            if (frame.event === "error") {
-              if (["MAIL_CONNECTION_CHANGED", "MAIL_RECONNECT_REQUIRED", "MAIL_CONNECT_REQUIRED"].includes(wire.code))
-                notifyMailGrantsChanged("recheck");
-              throw new Error("Mail could not finish this scan.");
-            }
-            if (frame.event !== "brief" || typeof wire.scan?.complete !== "boolean") throw new Error("Invalid mail scan.");
-            const brief = accept(wire, !wire.scan.complete);
-            // A paused scan ends its stream on purpose, with its place saved: the caller asks again.
-            if (wire.scan.complete || wire.scan.paused === true) return brief;
+          const brief = parseMailBrief(wire);
+          if (brief.account !== box.account) throw new Error("Mailbox changed.");
+          if (legacyBriefNeedsWindow(wire)) {
+            if (accepted) throw new Error("Invalid mail scan.");
+            return null;
           }
+          accepted = true;
+          onVerified?.(wire, partial);
+          return brief;
+        };
+        if (!response.headers?.get("content-type")?.startsWith("text/event-stream"))
+          return accept(await response.json(), false);
+        if (!response.body) throw new Error("Mail scan could not start.");
+        const reader = response.body.getReader();
+        // Web fetch releases its header timeout after admission. Close the body promptly
+        // if the owner switches mailboxes while the model is still assessing a batch.
+        const cancelRead = () => { void reader.cancel().catch(() => undefined); };
+        signal.addEventListener("abort", cancelRead, {once: true});
+        const decoder = new TextDecoder();
+        let tail = "";
+        try {
+          signal.throwIfAborted();
+          for (;;) {
+            const part = await reader.read();
+            signal.throwIfAborted();
+            if (part.done) throw new Error("Mail scan stopped before it finished.");
+            const parsed = parseSSEBlocks(decoder.decode(part.value, {stream: true}), tail);
+            tail = parsed.remainder;
+            for (const frame of parsed.events) {
+              const wire = JSON.parse(frame.data);
+              if (frame.event === "error") {
+                if (["MAIL_CONNECTION_CHANGED", "MAIL_RECONNECT_REQUIRED", "MAIL_CONNECT_REQUIRED"].includes(wire.code))
+                  notifyMailGrantsChanged("recheck");
+                throw new Error("Mail could not finish this scan.");
+              }
+              if (frame.event !== "brief" || typeof wire.scan?.complete !== "boolean") throw new Error("Invalid mail scan.");
+              const brief = accept(wire, !wire.scan.complete);
+              // A paused scan ends its stream on purpose, with its place saved: the caller asks again.
+              if (!brief || wire.scan.complete || wire.scan.paused === true) return brief;
+            }
+          }
+        } finally {
+          signal.removeEventListener("abort", cancelRead);
+          await reader.cancel().catch(() => undefined);
+          reader.releaseLock();
         }
-      } finally {
-        signal.removeEventListener("abort", cancelRead);
-        await reader.cancel().catch(() => undefined);
-        reader.releaseLock();
-      }
+      };
+
+      const fields = selection(box);
+      const first = await fetchBrief(fields);
+      if (first) return first;
+      // A predecessor asks for one choice and closes before reading Gmail. Keep the retry
+      // scoped to this mailbox until all supported owner pod images auto-start the scan.
+      const retried = await fetchBrief({ ...fields, ...LEGACY_BRIEF_WINDOW });
+      if (!retried) throw new Error("Mail scan could not start.");
+      return retried;
     },
     recent: (box: FollowupMailbox, signal: AbortSignal) =>
       read("recent", selection(box), sourceListSchema, signal),

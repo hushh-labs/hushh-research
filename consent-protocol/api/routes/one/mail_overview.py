@@ -12,12 +12,12 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncGenerator
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from hushh_mcp.services import mail_overview, mail_overview_brief
 from hushh_mcp.services.gmail_receipts_service import get_gmail_receipts_service
@@ -38,7 +38,15 @@ class _Request(BaseModel):
 
 
 class BriefRequest(_Request):
-    """The brief takes only the account the screen is showing: how far back it reads is kept, not asked."""
+    # Rollout compatibility for already-open tabs and newer clients talking to older hubs.
+    scan_window_days: Literal[1, 7, 30, 90] | None = None
+
+    @field_validator("scan_window_days", mode="before")
+    @classmethod
+    def _a_whole_number(cls, value: Any) -> Any:
+        if value is not None and type(value) is not int:
+            raise ValueError("scan_window_days must be a whole number")
+        return value
 
 
 class RecentRequest(_Request):
@@ -85,6 +93,7 @@ async def brief(
             user_id=_owner(token_data),
             consent_token=str(token_data.get("token") or ""),
             expected_account=payload.expected_account,
+            scan_window_days=payload.scan_window_days,
         )
         return result
     except MailOverviewError as exc:
@@ -126,6 +135,7 @@ async def _brief_stream(
                 user_id=owner,
                 consent_token=consent_token,
                 expected_account=payload.expected_account,
+                scan_window_days=payload.scan_window_days,
                 on_stage=on_stage,
             )
         except asyncio.CancelledError:

@@ -569,6 +569,7 @@ def _send_fixture(monkeypatch):
     source = Source(account="mailbox-c", connection="credential-c", source="ms1.synthetic-source")
     held = SimpleNamespace(
         credential_id=source.connection,
+        gmail_mailbox_id="mailbox-lineage-c",
         status=credentials.STATUS_CONNECTED,
         account_subject="google-c",
     )
@@ -632,7 +633,7 @@ async def test_the_reviewed_cc_and_bcc_are_what_is_sent_and_the_sent_email_gets_
     from hushh_mcp.services.mail_source_identity import open_source_id
 
     pointed = open_source_id(result["source"], key=KEY, owner_user_id="owner")
-    assert (pointed.account, pointed.message_id) == ("credential-c", "gmail-sent-1")
+    assert (pointed.account, pointed.message_id) == ("mailbox-lineage-c", "gmail-sent-1")
 
 
 @pytest.mark.asyncio

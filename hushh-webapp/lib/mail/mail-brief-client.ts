@@ -537,6 +537,23 @@ function scanProgress(scan: Record<string, unknown> | null): { scanProgress?: Ma
   return { scanProgress: { checked: scan.checked, total } };
 }
 
+// Remove once supported hubs and owner pods no longer return the first-scan choice gate.
+export const LEGACY_BRIEF_WINDOW = { scan_window_days: 7 } as const;
+
+export function legacyBriefNeedsWindow(wire: unknown): boolean {
+  return record(record(wire)?.window)?.needed === true;
+}
+
+type BriefResponse = { brief: MailBrief; needsLegacyWindow: boolean };
+
+function briefResponse(wire: unknown, expectedAccount?: string | null): BriefResponse {
+  const brief = parseMailBrief(wire);
+  if (expectedAccount && brief.account !== expectedAccount) {
+    throw new MailOverviewError("account_changed");
+  }
+  return { brief, needsLegacyWindow: legacyBriefNeedsWindow(wire) };
+}
+
 export function parseMailBrief(body: unknown): MailBrief {
   const root = record(body);
   const coverage = record(root?.coverage);
@@ -645,11 +662,25 @@ export async function fetchMailBrief(
   input: Auth & { onStage?: (stage: BriefStage) => void },
 ): Promise<MailBrief> {
   const body = accountField(input);
-  if (input.onStage) {
-    const streamed = await streamBrief(body, input, input.onStage);
-    if (streamed) return streamed;
-  }
-  return parseMailBrief(await overviewPost("/brief", body, { ...input, timeoutMs: BRIEF_TIMEOUT_MS }));
+  const onStage = input.onStage;
+  const plainBrief = async (fields: Record<string, unknown>, auth: Auth) =>
+    briefResponse(
+      await overviewPost("/brief", fields, { ...auth, timeoutMs: BRIEF_TIMEOUT_MS }),
+      auth.expectedAccount,
+    );
+  const streamed = onStage ? await streamBrief(body, input, onStage) : null;
+  const first = streamed ?? await plainBrief(body, input);
+  if (!first.needsLegacyWindow) return first.brief;
+
+  // The older hub has read nothing. Retry once on the same transport and mailbox.
+  if (input.signal?.aborted) throw new MailOverviewError("aborted");
+  const auth = { ...input, expectedAccount: first.brief.account };
+  const fields = { ...accountField(auth), ...LEGACY_BRIEF_WINDOW };
+  const retried = streamed && onStage
+    ? await streamBrief(fields, auth, onStage)
+    : await plainBrief(fields, auth);
+  if (!retried || retried.needsLegacyWindow) throw malformed();
+  return retried.brief;
 }
 
 /** The brief over the hub's stream, or `null` when this hub has none (the caller then reads it plainly). */
@@ -657,7 +688,7 @@ async function streamBrief(
   body: Record<string, unknown>,
   input: Auth,
   onStage: (stage: BriefStage) => void,
-): Promise<MailBrief | null> {
+): Promise<BriefResponse | null> {
   const vaultOwnerToken = String(input.vaultOwnerToken || "").trim();
   if (!vaultOwnerToken) throw new MailOverviewError("auth_missing");
   // The plain read gives up after BRIEF_TIMEOUT_MS; a stream that keeps its heartbeat but never answers must too.
@@ -716,7 +747,7 @@ async function streamBrief(
   const decoder = new TextDecoder();
   let buffer = "";
   // Held in an object: the closure below assigns it, which control-flow analysis does not follow.
-  const got: { brief: MailBrief | null } = { brief: null };
+  const got: { brief: BriefResponse | null } = { brief: null };
   const dispatch = (frame: { event: string; data: string }) => {
     let payload: Record<string, unknown> | null;
     try {
@@ -734,7 +765,7 @@ async function streamBrief(
         messages: typeof count === "number" && Number.isInteger(count) && count >= 0 ? count : null,
       });
     } else if (frame.event === "result") {
-      got.brief = parseMailBrief(payload.brief);
+      got.brief = briefResponse(payload.brief, input.expectedAccount);
     } else if (frame.event === "error") {
       const code = typeof payload.code === "string" ? payload.code : null;
       const status = typeof payload.status === "number" ? payload.status : 0;

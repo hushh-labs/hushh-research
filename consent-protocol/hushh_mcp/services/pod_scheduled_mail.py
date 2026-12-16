@@ -109,7 +109,7 @@ class ScheduledMailFollowup:
         sent = seal_source_id(
             key=key,
             owner_user_id=self.grants.owner_id,
-            account=held.credential_id,
+            account=held.gmail_mailbox_id,
             message_id=result["message_id"],
         )
 

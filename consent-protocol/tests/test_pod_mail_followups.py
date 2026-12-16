@@ -474,7 +474,12 @@ async def test_claim_checks_for_reply_before_confirmed_thread_delivery(
     monkeypatch.setattr(scheduled, "resolve_request_secret", lambda _: "synthetic")
     reader = AsyncMock(return_value={"source": "received" if already_received else None})
     monkeypatch.setattr(scheduled, "run_mail", reader)
-    held = SimpleNamespace(account_subject="subject-c", credential_id="slot-c", status="connected")
+    held = SimpleNamespace(
+        account_subject="subject-c",
+        credential_id="slot-c",
+        gmail_mailbox_id="mailbox-lineage-c",
+        status="connected",
+    )
     monkeypatch.setattr(
         mail.credentials, "active_mail_account", lambda slot: held if slot == "mail-c" else None
     )
@@ -509,7 +514,7 @@ async def test_claim_checks_for_reply_before_confirmed_thread_delivery(
             mail.open_source_id(
                 row["last_run"]["sent_source"], key=KEY, owner_user_id="owner"
             ).account
-            == "slot-c"
+            == "mailbox-lineage-c"
         )
 
 
@@ -1084,7 +1089,11 @@ async def _check_with_thanks_only(monkeypatch):
         row("mail:2", "Thanks!", "2026-11-20T11:00:00Z"),
     ]
     held = SimpleNamespace(
-        credential_id="slot-c", account_subject="subject-c", account_id="mail-c", status="connected"
+        credential_id="slot-c",
+        gmail_mailbox_id="slot-c",
+        account_subject="subject-c",
+        account_id="mail-c",
+        status="connected",
     )
     monkeypatch.setattr(
         mail.credentials, "active_mail_account", lambda slot: held if slot == "mail-c" else None
@@ -1164,52 +1173,43 @@ async def test_unreadable_saved_findings_are_no_answer_and_never_fail_the_check(
     assert await _check_with_thanks_only(monkeypatch) == {"source": None, "filename": None}
 
 
-class _SavedWindow:
-    """A saved mailbox whose owner chose a look-back, as the sealed store returns it."""
-
-    def __init__(self, days):
-        self._days = days
-
-    async def load(self, *_args):
-        return SimpleNamespace(window_days=lambda: self._days)
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize("saved_days", [1, 7, 30, 90])
-async def test_a_single_pass_brief_reads_the_window_the_mailbox_already_has(
+@pytest.mark.parametrize("saved_days", [1, 7, 30, 90, 21])
+async def test_a_single_pass_brief_keeps_the_saved_window_even_for_an_old_tab(
     monkeypatch, saved_days
 ):
     from hushh_mcp.services import pod_mail_sync_state as saved
 
-    monkeypatch.setattr(saved, "resolve_store", lambda owner: _SavedWindow(saved_days))
-    assert await mail._brief_window_days("owner", "slot-c", None) == saved_days
+    store = saved.VolatileStore()
+    monkeypatch.setattr(saved, "resolve_store", lambda owner, **_: store)
+    ledger = await store.load("slot-c", "slot-c", saved.fingerprint(saved.model_identity()), 1.0)
+    ledger.window = {"days": saved_days, "at": 1.0}
+    assert await mail._brief_window_days("owner", "slot-c", None, 7) == saved_days
 
 
 @pytest.mark.asyncio
-async def test_a_single_pass_brief_reads_7_days_for_a_mailbox_with_no_saved_window(monkeypatch):
+async def test_a_single_pass_brief_saves_seven_days_for_a_new_mailbox(monkeypatch):
     from hushh_mcp.services import pod_mail_sync_state as saved
 
-    class NewMailbox:
-        async def load(self, *args):
-            return saved.MailboxLedger(args[0], args[1], args[2])
+    store = saved.VolatileStore()
+    monkeypatch.setattr(saved, "resolve_store", lambda owner, **_: store)
 
-    monkeypatch.setattr(saved, "resolve_store", lambda owner: NewMailbox())
     assert await mail._brief_window_days("owner", "slot-c", None) == 7
+    ledger = await store.load("slot-c", "slot-c", saved.fingerprint(saved.model_identity()), 1.0)
+    assert ledger.window["days"] == 7
 
 
 @pytest.mark.asyncio
-async def test_a_single_pass_brief_reads_the_default_when_the_saved_window_cannot_be_read(
-    monkeypatch,
-):
-    from hushh_mcp.services import mail_overview_brief as brief
+async def test_a_single_pass_brief_fails_if_the_saved_window_cannot_be_read(monkeypatch):
     from hushh_mcp.services import pod_mail_sync_state as saved
 
     class Broken:
         async def load(self, *_args):
             raise RuntimeError("the object store is away")
 
-    monkeypatch.setattr(saved, "resolve_store", lambda owner: Broken())
-    assert await mail._brief_window_days("owner", "slot-c", None) == brief.BRIEF_WINDOW_DAYS
+    monkeypatch.setattr(saved, "resolve_store", lambda owner, **_: Broken())
+    with pytest.raises(RuntimeError, match="object store is away"):
+        await mail._brief_window_days("owner", "slot-c", None)
 
 
 # --- the draft as a stream ---------------------------------------------------------------------

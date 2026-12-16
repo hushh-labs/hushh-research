@@ -194,7 +194,7 @@ class MailboxLedger:
         days = self.window["days"]
         return days if days in (*WINDOW_CHOICES, LEGACY_WINDOW_DAYS) else DEFAULT_WINDOW_DAYS
 
-    def start_window(self, now: float) -> bool:
+    def start_window(self, now: float, days: int = DEFAULT_WINDOW_DAYS) -> bool:
         """Give a mailbox that was just connected its window, the default. True when it was given now.
 
         A mailbox that already has a window, or that is being read or was read before, keeps what it
@@ -208,7 +208,7 @@ class MailboxLedger:
             or self.scan["state"] != "first"
         ):
             return False
-        self.window = {"days": DEFAULT_WINDOW_DAYS, "at": now}
+        self.window = {"days": days, "at": now}
         self.dirty = True
         return True
 
@@ -624,7 +624,12 @@ class MailboxLedger:
             and isinstance(window.get("at"), (int, float))
         ):
             ledger.window = {"days": window["days"], "at": float(window["at"])}
-        elif threads or raw["scan"].get("started") or raw["history"].get("id"):
+        elif (
+            threads
+            or raw["scan"].get("started")
+            or raw["history"].get("id")
+            or ledger.scan["state"] != "first"
+        ):
             # A mailbox read before it had a window keeps the window it was read with, even if every
             # saved finding was since cleared.
             ledger.window = {"days": LEGACY_WINDOW_DAYS, "at": 0.0}
@@ -763,7 +768,7 @@ class VolatileStore:
             self._ledgers.popitem(last=False)
         return held
 
-    async def save(self, ledger: MailboxLedger) -> bool:
+    async def save(self, ledger: MailboxLedger, *, initialize: bool = False) -> bool:
         ledger.dirty = False
         return True
 
@@ -794,9 +799,7 @@ class SealedStore:
         try:
             record = self._log._unseal(blob)
         except Exception:
-            # A cache that cannot be read is rebuilt, never trusted.
-            _logger.warning("pod.mail_sync_unreadable")
-            return {}, generation
+            raise RuntimeError("MAIL_SYNC_UNREADABLE") from None
         mailboxes = record.get("mailboxes")
         if (
             record.get("kind") != LEDGER_KEY
@@ -805,7 +808,7 @@ class SealedStore:
             or record.get("hushhId") != self._hushh_id
             or not isinstance(mailboxes, dict)
         ):
-            return {}, generation
+            raise RuntimeError("MAIL_SYNC_UNREADABLE")
         return mailboxes, generation
 
     async def load(
@@ -815,10 +818,21 @@ class SealedStore:
         await self._log.require_open()
         return MailboxLedger.restore(mailboxes.get(credential), credential, subject, signature, now)
 
-    async def save(self, ledger: MailboxLedger) -> bool:
+    async def save(self, ledger: MailboxLedger, *, initialize: bool = False) -> bool:
         """Write this mailbox, leaving every other one as it is. False when it was not stored."""
         for _ in range(4):
             mailboxes, generation = await self._read()
+            if initialize:
+                saved = MailboxLedger.restore(
+                    mailboxes.get(ledger.credential),
+                    ledger.credential,
+                    ledger.subject,
+                    ledger.fingerprint,
+                    0.0,
+                )
+                if saved.window["days"] is not None:
+                    # A concurrent request initialized this mailbox. Its choice wins.
+                    return False
             mailboxes[ledger.credential] = ledger.dump()
             for stale in list(mailboxes)[:-_MAX_MAILBOXES]:
                 del mailboxes[stale]
@@ -864,7 +878,24 @@ class SealedStore:
                 return
 
 
-def resolve_store(owner: str) -> VolatileStore | SealedStore:
+async def ensure_window(
+    store: VolatileStore | SealedStore,
+    ledger: MailboxLedger,
+    now: float,
+    initial_days: int | None = None,
+) -> MailboxLedger:
+    """Assign and confirm the first range, or adopt the winning concurrent write."""
+    if not ledger.start_window(now, initial_days or DEFAULT_WINDOW_DAYS):
+        return ledger
+    if await store.save(ledger, initialize=True):
+        return ledger
+    saved = await store.load(ledger.credential, ledger.subject, ledger.fingerprint, now)
+    if saved.window["days"] is None:
+        raise RuntimeError("MAIL_SYNC_WINDOW_NOT_STORED")
+    return saved
+
+
+def resolve_store(owner: str, *, require_durable: bool = False) -> VolatileStore | SealedStore:
     """The owner's durable store when this pod has a log, else this runtime's memory."""
     hushh_id = (os.environ.get("HUSSH_ID") or "").strip()
     if not hushh_id:
@@ -877,12 +908,13 @@ def resolve_store(owner: str) -> VolatileStore | SealedStore:
         log = getattr(getattr(authority, "_store", None), "_log", None)
         if log is None or getattr(log, "_owner_id", None) != hushh_id:
             log = _resolve_log()
-        if log is None or getattr(log, "_owner_id", None) != hushh_id:
-            return _volatile
-        return SealedStore(log, owner=owner, hushh_id=hushh_id)
+        if log is not None and getattr(log, "_owner_id", None) == hushh_id:
+            return SealedStore(log, owner=owner, hushh_id=hushh_id)
     except Exception:
         _logger.warning("pod.mail_sync_store_unavailable")
-        return _volatile
+    if require_durable:
+        raise RuntimeError("MAIL_SYNC_STORE_UNAVAILABLE")
+    return _volatile
 
 
 async def forget_mailbox(owner: str, credential: str) -> None:

@@ -1288,18 +1288,49 @@ class _ConnectionRows:
 
     def execute_raw(self, sql, params):
         self.writes.append((" ".join(sql.split()), params))
+        if self.row["user_id"] != params["user_id"] or self.row["google_sub"] != params["account"]:
+            return SimpleNamespace(data=[])
+        if (
+            self.row.get("overview_scan_window_days") is not None
+            and self.row.get("overview_scan_window_account") == params["account"]
+        ):
+            return SimpleNamespace(data=[])
+        self.row.update(
+            overview_scan_window_days=params["days"],
+            overview_scan_window_account=params["account"],
+            overview_scan_window_chosen_at="stored",
+        )
+        return SimpleNamespace(data=[{"overview_scan_window_days": params["days"]}])
 
 
 def _connection(**over):
     return {"user_id": OWNER, "google_sub": "acct-1", **over}
 
 
-async def test_the_connection_row_store_reads_7_days_for_a_mailbox_with_no_saved_window():
+async def test_shared_default_is_saved_before_gmail_and_visible_to_the_rollback_reader():
     from hushh_mcp.services.mail_overview_window import ConnectionRowStore
 
-    rows = _ConnectionRows(_connection(overview_scan_window_days=None))
-    assert await ConnectionRowStore(rows).load(OWNER, "acct-1") == 7
-    assert rows.writes == []  # reading the default saves nothing
+    fake = _mailbox()
+    rows = _ConnectionRows(_connection(google_sub=ACCOUNT, overview_scan_window_days=None))
+    store = ConnectionRowStore(rows)
+
+    checked = []
+
+    async def on_stage(stage, _details):
+        if stage == "reading":
+            # Predecessor logic requires a saved range for the connected Google subject.
+            checked.append((len(fake.requests), dict(rows.row)))
+
+    result, _ = await _brief(fake, _answer_nothing, windows=store, on_stage=on_stage)
+    [(requests, rollback_row)] = checked
+    assert requests == 0
+    assert rollback_row["overview_scan_window_account"] == rollback_row["google_sub"] == ACCOUNT
+    assert rollback_row["overview_scan_window_days"] == 7
+    assert rollback_row["overview_scan_window_chosen_at"]
+    assert _queried_days(fake) == ["7d"]
+    assert result["coverage"]["window_days"] == 7 and "window" not in result
+    assert await store.load(OWNER, ACCOUNT) == 7
+    assert len(rows.writes) == 1
 
 
 @pytest.mark.parametrize("stored", [1, 7, 30, 90, 21])
@@ -1310,7 +1341,7 @@ async def test_the_connection_row_store_keeps_an_existing_window_and_never_reset
     rows = _ConnectionRows(row)
     store = ConnectionRowStore(rows)
     assert await store.load(OWNER, "acct-1") == stored
-    assert await store.load(OWNER, "acct-1") == stored
+    assert await store.load(OWNER, "acct-1", initial_days=7) == stored
     assert rows.writes == [] and rows.row == row
 
 
@@ -1318,9 +1349,12 @@ async def test_a_second_google_account_starts_at_7_days_whatever_the_first_one_k
     from hushh_mcp.services.mail_overview_window import ConnectionRowStore
 
     row = _connection(overview_scan_window_days=30, overview_scan_window_account="acct-1")
-    store = ConnectionRowStore(_ConnectionRows(row))
+    rows = _ConnectionRows(row)
+    store = ConnectionRowStore(rows)
     assert await store.load(OWNER, "acct-1") == 30
+    rows.row = {**row, "google_sub": "acct-2"}
     assert await store.load(OWNER, "acct-2") == 7
+    assert row["overview_scan_window_days"] == 30
 
 
 async def test_the_connection_row_store_reads_the_default_where_the_database_has_no_columns_yet():
@@ -1328,9 +1362,8 @@ async def test_the_connection_row_store_reads_the_default_where_the_database_has
 
     store = ConnectionRowStore(_ConnectionRows(_connection()))
     assert await store.load(OWNER, "acct-1") == mail_overview.BRIEF_WINDOW_DAYS
-    assert await ConnectionRowStore(_ConnectionRows(_connection())).load("someone-else", "a") == (
-        mail_overview.BRIEF_WINDOW_DAYS
-    )
+    with pytest.raises(MailOverviewError, match="ACCOUNT_CHANGED"):
+        await store.load("someone-else", "acct-1")
 
 
 def test_the_shared_and_private_scans_share_their_windows_and_their_default():

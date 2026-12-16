@@ -74,19 +74,29 @@ def test_brief_uses_the_owners_identity_and_consent_token_and_is_never_cached(ap
                 "user_id": USER,
                 "consent_token": "vault-fixture",
                 "expected_account": "acct",
+                "scan_window_days": None,
             },
         )
     ]
 
 
-@pytest.mark.parametrize("days", [7, 30, "7", True, None])
-def test_brief_takes_no_window_from_the_browser_because_how_far_back_it_reads_is_kept(app, days):
+@pytest.mark.parametrize("path", ["brief", "brief/stream"])
+@pytest.mark.parametrize("days", [1, 7, 30, 90, None])
+def test_an_old_tab_can_complete_a_brief_on_the_new_hub(app, path, days):
     client, service = app
-
     response = client.post(
-        "/api/one/mail/overview/brief", json={"expected_account": "acct", "scan_window_days": days}
+        f"/api/one/mail/overview/{path}",
+        json={"expected_account": "acct", "scan_window_days": days},
     )
 
+    assert response.status_code == 200
+    assert service.calls[0][1]["scan_window_days"] == days
+
+
+@pytest.mark.parametrize("days", ["7", True, 21, 0])
+def test_brief_rejects_invalid_legacy_window_values(app, days):
+    client, service = app
+    response = client.post("/api/one/mail/overview/brief", json={"scan_window_days": days})
     assert response.status_code == 422
     assert service.calls == []
 
@@ -198,6 +208,7 @@ def test_the_brief_stream_says_connecting_at_once_then_each_step_then_the_brief(
             "user_id": USER,
             "consent_token": "vault-fixture",
             "expected_account": "acct",
+            "scan_window_days": None,
         }
     ]
 
@@ -208,7 +219,7 @@ def test_the_brief_stream_refuses_loose_shapes_like_the_plain_route(app, monkeyp
 
     for body in (
         {"expected_account": "acct", "user_id": "someone-else"},
-        {"scan_window_days": 7},
+        {"scan_window_days": "7"},
     ):
         assert client.post("/api/one/mail/overview/brief/stream", json=body).status_code == 422
 

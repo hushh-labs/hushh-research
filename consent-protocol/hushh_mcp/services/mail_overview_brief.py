@@ -1792,6 +1792,7 @@ async def build_brief(
     runner: Runner | None = None,
     clock: Callable[[], datetime] | None = None,
     windows: WindowStore | None = None,
+    scan_window_days: int | None = None,
     on_stage: StageReporter | None = None,
 ) -> dict[str, Any]:
     """The verified attention items and updates for the connected mailbox.
@@ -1809,7 +1810,11 @@ async def build_brief(
     connected = await _connection_gate(gmail, user_id, expected_account)
     now = (clock or (lambda: datetime.now(timezone.utc)))()
     store = windows or ConnectionRowStore(gmail)
-    days = await store.load(user_id, connected)
+    days = (
+        await store.load(user_id, connected)
+        if scan_window_days is None
+        else await store.load(user_id, connected, initial_days=scan_window_days)
+    )
     await _report(on_stage, "reading")
     # Ask Gmail only where the mailbox stands (one small request). When nothing has changed since the last
     # brief for this window, that brief is the answer and the mailbox is not read at all.
@@ -1818,7 +1823,7 @@ async def build_brief(
             gmail=gmail,
             user_id=user_id,
             require_access=_reads_access(user_id),
-            expect_account=expected_account or None,
+            expect_account=connected,
         )
     )
     history_key = (user_id, connected, history, days) if history else None
@@ -1834,7 +1839,7 @@ async def build_brief(
             gmail=gmail,
             user_id=user_id,
             require_access=_reads_access(user_id),
-            expect_account=expected_account or None,
+            expect_account=connected,
         )
         try:
             rows = await reader.brief_window(days=days, limit=window)
@@ -1969,7 +1974,7 @@ async def completed_items(
         gmail=gmail,
         user_id=user_id,
         require_access=_reads_access(user_id),
-        expect_account=expected_account or None,
+        expect_account=connected,
     )
     try:
         proofs = await reader.sent_proofs(ids)

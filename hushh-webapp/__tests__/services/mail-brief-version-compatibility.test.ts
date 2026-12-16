@@ -1,0 +1,81 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const pod = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/services/api-service", () => ({ ApiService: { ownerPodRequest: pod } }));
+vi.mock("@/lib/services/private-agent-specialist-chat", () => ({ ownerContentIsPrivate: async () => true }));
+vi.mock("@/lib/services/owner-connector-wake", () => ({
+  readOwnerConnectorWithWake: async (request: () => Promise<Response>) => request(),
+}));
+
+import { MailFollowupsService } from "@/lib/services/mail-followups-service";
+
+const mailbox = { account: "acct-1", connection: "grant-1", address: "owner@example.test" };
+const selected = { account: mailbox.account, connection: mailbox.connection };
+const signal = () => new AbortController().signal;
+const wire = (days: number, complete = true) => ({
+  account: mailbox.account,
+  generated_at: "2026-12-10T09:00:00Z",
+  coverage: { messages: 0, window_days: days, may_be_partial: !complete },
+  scan: { complete, paused: false },
+  attention: [],
+  updates: [],
+});
+const legacyGate = { ...wire(21, false), window: { needed: true, days: null, choices: [1, 7, 30, 90] } };
+const stream = (value: unknown) => new Response("event: brief\ndata: " + JSON.stringify(value) + "\n\n", {
+  headers: { "content-type": "text/event-stream" },
+});
+const requests = () => pod.mock.calls.map(([, init]) => JSON.parse(init.body));
+
+afterEach(() => pod.mockReset());
+
+describe("Mail Brief across pod releases", () => {
+  it.each([stream, Response.json])("retries an older pod's unscanned mailbox only once with seven days (%#)", async (respond) => {
+    const scanned = wire(7);
+    const verified = vi.fn();
+    pod.mockResolvedValueOnce(respond(legacyGate)).mockResolvedValueOnce(respond(scanned));
+
+    const brief = await MailFollowupsService.brief(mailbox, signal(), verified);
+
+    expect(brief.coverage.windowDays).toBe(7);
+    expect(requests()).toEqual([selected, { ...selected, scan_window_days: 7 }]);
+    expect(verified.mock.calls).toEqual([[scanned, false]]);
+  });
+
+  it.each([["old", 1], ["old", 30], ["old", 90], ["new", 7], ["new", 1], ["new", 30], ["new", 90]] as const)(
+    "reads a %s pod's %i-day response without resetting the mailbox",
+    async (version, days) => {
+      const scanned = { ...wire(days), ...(version === "old" && { window: { needed: false, days } }) };
+      pod.mockResolvedValueOnce(stream(scanned));
+
+      const brief = await MailFollowupsService.brief(mailbox, signal());
+
+      expect(brief.coverage.windowDays).toBe(days);
+      expect(requests()).toEqual([selected]);
+    },
+  );
+
+  it("does not retry a legacy gate from a different mailbox", async () => {
+    pod.mockResolvedValueOnce(stream({ ...legacyGate, account: "another-account" }));
+    await expect(MailFollowupsService.brief(mailbox, signal())).rejects.toThrow("Mailbox changed.");
+    expect(requests()).toEqual([selected]);
+  });
+
+  it("never publishes a legacy gate even when the older pod repeats it", async () => {
+    pod.mockResolvedValueOnce(stream(legacyGate)).mockResolvedValueOnce(stream(legacyGate));
+    const verified = vi.fn();
+
+    await expect(MailFollowupsService.brief(mailbox, signal(), verified)).rejects.toThrow("could not start");
+    expect(verified).not.toHaveBeenCalled();
+    expect(requests()).toEqual([selected, { ...selected, scan_window_days: 7 }]);
+  });
+
+  it("accepts an actual plain brief from a pre-window pod without replaying its scan", async () => {
+    const { scan: _scan, ...scanned } = wire(21);
+    pod.mockResolvedValueOnce(Response.json(scanned));
+
+    const brief = await MailFollowupsService.brief(mailbox, signal());
+
+    expect(brief.coverage.windowDays).toBe(21);
+    expect(requests()).toEqual([selected]);
+  });
+});
