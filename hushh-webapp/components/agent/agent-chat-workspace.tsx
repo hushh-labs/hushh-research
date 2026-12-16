@@ -9247,6 +9247,8 @@ export function AgentChatWorkspace({
         handlers: {
           onNativeOutput: (output) => {
             if (streamAbortController.signal.aborted || turnStopped || !isTurnSessionActive()) return;
+            // The runner closed its inbox. Keep earlier offers held until terminal settlement.
+            if (output.settling) turnQueue?.stopAccepting();
             nativeHasSurfaces = output.surfaces.size > 0;
             const outputText = output.settledText + output.partialText;
             responseOutputRef.current = Boolean(outputText || nativeHasSurfaces || output.locationChatProposal);
