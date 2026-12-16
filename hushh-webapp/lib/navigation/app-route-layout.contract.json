@@ -4555,15 +4555,12 @@
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
     "backVerification": {
-      "kind": "parent",
+      "kind": "surface-owned",
+      "reason": "First-run setup enters directly into the 4-step cloud, AI, PCHP, and Vault lock wizard without retracing into completed phone verification; internal steps unwind via useBackLayer, while Profile Hosting re-entry preserves its explicit return parent.",
       "cases": [
         {
           "href": "/one/setup/cloud",
-          "expected": {
-            "href": "/one/setup",
-            "mode": "push",
-            "transitionMode": "full"
-          }
+          "expected": null
         },
         {
           "href": "/one/setup/cloud?from=%2Fone%2Fprofile%2Fhosting",
@@ -4619,15 +4616,12 @@
       "outOfScopeBehavior": "Answer naturally, ask at most one clarifying question, and never invent a control."
     },
     "backVerification": {
-      "kind": "parent",
+      "kind": "surface-owned",
+      "reason": "First-run Azure setup callback settles inside the setup wizard without top-shell Back chrome unless an explicit post-onboarding origin is present.",
       "cases": [
         {
           "href": "/one/setup/cloud/azure/return",
-          "expected": {
-            "href": "/one/setup",
-            "mode": "push",
-            "transitionMode": "full"
-          }
+          "expected": null
         }
       ]
     }

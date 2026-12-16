@@ -146,7 +146,7 @@ export function SetupExperienceStrip() {
                   }
                   selectAccent(item.value);
                 }}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
                 <span
                   aria-hidden="true"
@@ -285,7 +285,7 @@ export function SetupExperienceStrip() {
                   }
                   selectAccent(item.value);
                 }}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] transition-transform active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-[8px] transition-opacity hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
               >
                 <span
                   aria-hidden="true"
