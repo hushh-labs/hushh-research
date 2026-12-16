@@ -11,13 +11,18 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { cookies } from "next/headers";
-import { createSessionCookie, verifySessionCookie } from "@/lib/firebase/admin";
+import {
+  createSessionCookie,
+  revokeUserSessions,
+  verifyIdToken,
+  verifySessionCookie,
+} from "@/lib/firebase/admin";
 
 // Session cookie name
 const SESSION_COOKIE_NAME = "hushh_session";
 
-// Session duration: 5 days in milliseconds
-const SESSION_DURATION = 5 * 24 * 60 * 60 * 1000;
+// Session duration: 24 hours in milliseconds (CASA AL2 2.2.3 compliance)
+const SESSION_DURATION = 24 * 60 * 60 * 1000;
 
 const NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store",
@@ -83,11 +88,36 @@ export async function POST(request: NextRequest) {
 
 /**
  * DELETE /api/auth/session
- * Destroy the current session
+ * Destroy the current session and revoke Firebase refresh tokens server-side (CASA AL2 2.2.1)
  */
-export async function DELETE() {
+export async function DELETE(request?: NextRequest) {
   try {
     const cookieStore = await cookies();
+    const existingCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    let uidToRevoke: string | null = null;
+
+    if (existingCookie) {
+      const checked = await verifySessionCookie(existingCookie, false);
+      if (checked.valid && checked.uid) {
+        uidToRevoke = checked.uid;
+      }
+    }
+
+    if (!uidToRevoke && request) {
+      const authHeader = request.headers.get("authorization") || "";
+      const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+      if (match?.[1]) {
+        const verified = await verifyIdToken(match[1].trim());
+        if (verified.valid && verified.uid) {
+          uidToRevoke = verified.uid;
+        }
+      }
+    }
+
+    if (uidToRevoke) {
+      await revokeUserSessions(uidToRevoke);
+    }
+
     cookieStore.set(SESSION_COOKIE_NAME, "", {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
@@ -99,6 +129,7 @@ export async function DELETE() {
     return NextResponse.json(
       {
         success: true,
+        revoked: Boolean(uidToRevoke),
         message: "Session destroyed",
       },
       { headers: NO_STORE_HEADERS }

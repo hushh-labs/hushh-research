@@ -53,6 +53,8 @@ export function buildWebContentSecurityPolicy({
     "wss://*.hushh.si",
     "https://*.a.run.app",
     "wss://*.a.run.app",
+    "https://*.azurecontainerapps.io",
+    "wss://*.azurecontainerapps.io",
     "https://*.googleapis.com",
     "https://*.google.com",
     "https://*.gstatic.com",
