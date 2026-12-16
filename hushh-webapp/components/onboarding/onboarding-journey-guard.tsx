@@ -9,6 +9,7 @@ import { Capacitor } from "@capacitor/core";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { SessionVerificationRecovery } from "@/components/auth/session-verification-recovery";
 import { useAuth } from "@/hooks/use-auth";
+import { useSessionHydration } from "@/lib/auth/use-session-hydration";
 import {
   buildOneSetupCloudRoute,
   buildOneSetupRoute,
@@ -36,6 +37,11 @@ import { InitialContactsOnboardingService as InitialContacts } from "@/lib/servi
 import { safeWorldModelInvitationReturnPath } from "@/lib/world-model/invitation-handoff";
 
 const SETUP_REDIRECT_RETRY_MS = 1200;
+const pendingSession = {
+  userId: null,
+  loading: true,
+  sessionVerificationRequired: false,
+};
 const SETUP_REDIRECT_FAILURE_MS = 2400;
 const SETUP_BOOTSTRAP_RETRY_MS = 300;
 
@@ -127,13 +133,14 @@ export function OnboardingJourneyGuard({
   const pathname = usePathname() || "/";
   const normalizedGuardPathname = normalizeStaticExportPathname(pathname);
   const router = useRouter();
+  const auth = useAuth();
+  const { retrySessionVerification, signOut } = auth;
+  const hydrating = useSessionHydration();
   const {
     userId,
     loading: authLoading,
     sessionVerificationRequired,
-    retrySessionVerification,
-    signOut,
-  } = useAuth();
+  } = hydrating ? pendingSession : auth;
   const initialContacts = useSyncExternalStore(InitialContacts.subscribe, InitialContacts.getSnapshot, InitialContacts.getServerSnapshot);
   const exempt = isOnboardingAdmissionExemptRoute(pathname);
   const setupSurface = isOneSetupSurfaceRoute(pathname);

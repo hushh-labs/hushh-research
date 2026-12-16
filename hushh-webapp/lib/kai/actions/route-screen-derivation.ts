@@ -59,6 +59,9 @@ export function deriveVoiceRouteScreen(
   if (normalizedPath === ROUTES.ONE_WALLET) {
     return { screen: "one_wallet", subview: null };
   }
+  if (normalizedPath === ROUTES.ONE_VAULT) {
+    return { screen: "one_vault", subview: query.get("tab") || null };
+  }
   if (normalizedPath === ROUTES.ONE_FILES) {
     return { screen: "one_files", subview: null };
   }

@@ -6,6 +6,7 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { localScheduleInput } from "@/lib/agent/file-schedule-proposal";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -27,6 +28,7 @@ export function ScheduleOccurrenceDialog({ task, client, busy, open, onOpenChang
   const [when, setWhen] = useState("");
   const [error, setError] = useState("");
   const changeName = useId();
+  const runSelectId = useId();
   useEffect(() => {
     if (!open) return;
     const work = new AbortController();
@@ -81,21 +83,24 @@ export function ScheduleOccurrenceDialog({ task, client, busy, open, onOpenChang
           {options ? (
             options.length ? (
               <>
-                <label className="grid gap-1.5 text-sm">
-                  Scheduled run ({task.timezone})
-                  <select
-                    className="min-h-10 w-full rounded-md border border-input bg-background px-3"
-                    value={originalAt} required disabled={busy}
-                    onChange={event => {
-                      const chosen = options.find(slot => slot.original_at === Number(event.target.value));
+                <div className="grid gap-1.5 text-sm">
+                  <label htmlFor={runSelectId}>Scheduled run ({task.timezone})</label>
+                  <MorphyCombobox
+                    id={runSelectId}
+                    value={originalAt ? String(originalAt) : ""}
+                    placeholder="Choose a run"
+                    disabled={busy}
+                    options={options.map(slot => ({
+                      value: String(slot.original_at),
+                      label: label(slot),
+                    }))}
+                    onValueChange={val => {
+                      const chosen = options.find(slot => slot.original_at === Number(val));
                       setOriginalAt(chosen?.original_at ?? 0);
                       setWhen(chosen ? localScheduleInput(chosen.effective_at * 1000) : "");
                     }}
-                  >
-                    <option value={0} disabled>Choose a run</option>
-                    {options.map(slot => <option key={slot.original_at} value={slot.original_at}>{label(slot)}</option>)}
-                  </select>
-                </label>
+                  />
+                </div>
                 <fieldset className="flex flex-wrap gap-4 text-sm" disabled={busy || !selected}>
                   <legend>Change</legend>
                   <label className="flex items-center gap-2">

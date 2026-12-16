@@ -22,7 +22,7 @@ export function PayoutSandbox({ wallet, redeem, "data-voice-control-id": voiceCo
   // Like Redeem: shown only with something to redeem or a test transfer to check.
   const shown = redeemAmount >= 1 || Boolean(retryIntent || unsettled) || busy || refreshing;
   return <section aria-label="Payout sandbox" className="space-y-3">
-    <SettingsGroup title="Payout sandbox" description="Your real hussh Coins stay unchanged." density="compact">
+    <SettingsGroup title="Test payouts" description="Your real hussh Coins stay unchanged." density="compact">
       <SettingsRow icon={ProfileAccountWalletIcon} iconTone="capability" title="Test balance"
         description={data ? coins(available) : "Loading…"}
         trailing={available > 0 ? <span className="tabular-nums">{money(available)}</span> : undefined} />

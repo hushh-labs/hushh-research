@@ -1,5 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { StrictMode } from "react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -110,6 +112,28 @@ describe("authenticated root entry", () => {
     mocks.getIdToken.mockResolvedValue("redacted-id-token");
     mocks.getIdTokenWithRetry.mockResolvedValue("redacted-id-token");
     mocks.resolveAfterLogin.mockResolvedValue("/");
+  });
+
+  it.each(["", "invite=one"])("hydrates the original welcome when sign-out settles early (%s)", async search => {
+    mocks.search = search;
+    mocks.user = null;
+    mocks.loading = true;
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(<Home />);
+    expect(container.textContent).toBe(search ? "Preparing welcome…" : "Welcome");
+
+    mocks.loading = false;
+    const onRecoverableError = vi.fn();
+    const root = await act(async () => hydrateRoot(container, <Home />, { onRecoverableError }));
+    try {
+      expect(onRecoverableError).not.toHaveBeenCalled();
+      expect(container.textContent).toBe("Welcome");
+      await act(async () => container.querySelector("button")!.click());
+      expect(mocks.push).toHaveBeenCalledExactlyOnceWith(search ? "/login?redirect=%2F%3Finvite%3Done" : "/login");
+      expect(mocks.replace).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+    }
   });
 
   it("preserves a signed-out One invitation through the public intro and login", async () => {

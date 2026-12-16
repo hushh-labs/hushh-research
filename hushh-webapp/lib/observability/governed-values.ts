@@ -76,6 +76,7 @@ export const GOVERNED_VALUES_BY_EVENT: Partial<
     ["outcome", new Set(LIVE_ACTIVITY_CONSOLIDATION_OUTCOMES)],
     ["saved_bucket", COUNT_BUCKET_SET],
   ]),
+  puppy_setup_completed: new Map([["duration_bucket", new Set(MINUTE_DURATION_BUCKETS)]]),
 };
 
 export function isGovernedLongString(

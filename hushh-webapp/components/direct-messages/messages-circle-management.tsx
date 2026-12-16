@@ -112,8 +112,9 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
       return result;
     },
     invite: async (id: string, userIds: string[]) => {
-      await mutate(async () => { await OneLocationService.createNamedCircleMemberInvites({ vaultOwnerToken: scope.token, circleId: id, inviteeUserIds: userIds }); });
-      announce("location_circle_member_added", id);
+      const { added } = await mutate(() => OneLocationService.addNamedCircleMembers({ vaultOwnerToken: scope.token, circleId: id, inviteeUserIds: userIds }));
+      if (added.length) announce("location_circle_member_added", id);
+      return added;
     },
     remove: async (id: string, memberUserId: string) => {
       await mutate(async () => { await OneLocationService.removeNamedCircleMember({ vaultOwnerToken: scope.token, circleId: id, memberUserId }); });
@@ -197,6 +198,7 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
         <ArrowLeft className="size-4" aria-hidden="true" /> Back to chat
       </Button> : null}
       {circle ? <CircleDetailFlow circleId={circle.id} initialCircleSummary={circle} sessionScope={scope}
+        memberProfileOrigin={ROUTES.ONE_MESSAGES}
         currentUserId={scope.ownerId} busy={busy} reloadSignal={reload} onBack={close}
         onLoad={ports.load} onLoadOverview={ports.overview} onLoadMembersPage={ports.members}
         onRename={ports.rename} onGenerateCode={ports.generateCode} onCopyCode={ports.copyCode}
@@ -214,4 +216,3 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
     </DialogContent>
   </Dialog>;
 }
-

@@ -12,6 +12,10 @@ from urllib.parse import parse_qs, unquote_plus, urlsplit, urlunsplit
 import httpx
 from defusedxml import ElementTree as DefusedET
 
+from hushh_mcp.market_data.http_pool import market_http_client
+from hushh_mcp.services.market_insights_cache import market_insights_cache
+from hushh_mcp.services.market_refresh_policy import provider_news_cache_ttl_seconds
+
 logger = logging.getLogger(__name__)
 YAHOO_PUBLISHER_LOGO = "https://s.yimg.com/rz/stage/p/yahoo_finance_en-US_h_p_finance_2.png"
 _UUID = re.compile(r"^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$", re.I)
@@ -154,6 +158,36 @@ def attach_article_images(
     return result
 
 
+async def _fetch_symbol_news_image_metadata(ticker: str) -> tuple[list[dict[str, Any]], str]:
+    """Fetch Yahoo search + RSS image join metadata once per symbol window via pooled HTTP."""
+    symbol = str(ticker or "").strip().upper()
+    headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}
+    async with market_http_client(
+        profile="yahoo_news_images",
+        timeout=4.0,
+        follow_redirects=False,
+        headers=headers,
+        client_cls=httpx.AsyncClient,
+    ) as client:
+        search, rss = await asyncio.gather(
+            client.get(
+                "https://query1.finance.yahoo.com/v1/finance/search",
+                params={"q": symbol, "quotesCount": 0, "newsCount": 20},
+            ),
+            client.get(
+                "https://feeds.finance.yahoo.com/rss/2.0/headline",
+                params={"s": symbol, "region": "US", "lang": "en-US"},
+            ),
+            return_exceptions=True,
+        )
+        if isinstance(search, BaseException):
+            raise RuntimeError("yahoo_news_image_search_failed") from search
+        search.raise_for_status()
+        rows = search.json().get("news") or []
+        rss_text = rss.text if isinstance(rss, httpx.Response) and rss.status_code == 200 else ""
+        return list(rows[:20]), rss_text
+
+
 async def enrich_market_news_images(
     ticker: str, articles: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -165,31 +199,23 @@ async def enrich_market_news_images(
         for row in missing
     ):
         return articles
+    symbol = str(ticker or "").strip().upper()
+    if not symbol:
+        return articles
+    fresh_ttl = provider_news_cache_ttl_seconds()
     try:
-        async with httpx.AsyncClient(
-            timeout=4.0,
-            follow_redirects=False,
-            headers={"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"},
-        ) as client:
-            search, rss = await asyncio.gather(
-                client.get(
-                    "https://query1.finance.yahoo.com/v1/finance/search",
-                    params={"q": ticker, "quotesCount": 0, "newsCount": 20},
-                ),
-                client.get(
-                    "https://feeds.finance.yahoo.com/rss/2.0/headline",
-                    params={"s": ticker, "region": "US", "lang": "en-US"},
-                ),
-                return_exceptions=True,
-            )
-            if isinstance(search, BaseException):
-                return articles
-            search.raise_for_status()
-            rows = search.json().get("news") or []
-            rss_text = (
-                rss.text if isinstance(rss, httpx.Response) and rss.status_code == 200 else ""
-            )
-            return attach_article_images(articles, rows[:20], rss_text)
+        cached = await market_insights_cache.get_or_refresh(
+            f"news_img_meta:v1:{symbol}",
+            fresh_ttl_seconds=fresh_ttl,
+            stale_ttl_seconds=max(fresh_ttl * 4, 7_200),
+            fetcher=lambda: _fetch_symbol_news_image_metadata(symbol),
+            serve_stale_while_revalidate=True,
+        )
+        meta_val = cached.value
+        if isinstance(meta_val, tuple) and len(meta_val) == 2:
+            rows, rss_text = meta_val
+            return attach_article_images(articles, rows, rss_text)
+        return articles
     except Exception:
-        logger.debug("Market article image metadata unavailable for %s", ticker)
+        logger.debug("Market article image metadata unavailable for %s", symbol)
         return articles
