@@ -8,14 +8,20 @@ import { Button } from "@/lib/morphy-ux/button";
 
 const VaultUnlockDialog = dynamic(() => import("@/components/vault/vault-unlock-dialog").then(module => module.VaultUnlockDialog), { ssr: false });
 
-export function GoalUnlockAction() {
+export function GoalUnlockAction({
+  message = "Your goals are saved in your vault. Unlock to see and edit them.",
+  description = "Unlock to see and edit your goals.",
+}: {
+  message?: string;
+  description?: string;
+} = {}) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
   return <div className="space-y-3">
-    <HelperText as="p">Your goals are saved in your vault. Unlock to see and edit them.</HelperText>
+    <HelperText as="p" data-profile-role="description">{message}</HelperText>
     <Button disabled={!user} onClick={() => setOpen(true)}>Unlock vault</Button>
     {user && open ? <VaultUnlockDialog user={user} open onOpenChange={setOpen}
-      title="Unlock vault" description="Unlock to see and edit your goals."
+      title="Unlock vault" description={description}
       onSuccess={() => setOpen(false)} /> : null}
   </div>;
 }

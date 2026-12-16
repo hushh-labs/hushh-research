@@ -87,6 +87,7 @@ export async function streamNativeCloudChat(input: {
   const browserReceipts = new Set<string>();
   const deliveredDirectives = new Set<string>();
   let lastLocationProposalId: string | undefined;
+  let lastFollowUpsKey = "";
   let fileScheduleDelivered = false;
   let podScheduleDelivered = false;
   let sentPortfolioResult = false;
@@ -205,7 +206,15 @@ export async function streamNativeCloudChat(input: {
         handlers.onStart?.({ conversationId });
       }
       if (!started && output.status !== "error") throw new Error("POD_CHAT_REQUEST_INVALID");
-      const { portfolioContext, plaidContext, goalPlanProposal, fileScheduleProposal, podScheduleProposal, ...visible } = output;
+      const {
+        portfolioContext,
+        plaidContext,
+        goalPlanProposal,
+        fileScheduleProposal,
+        podScheduleProposal,
+        followUps,
+        ...visible
+      } = output;
       if (portfolioContext && input.portfolio && !sentPortfolioResult) {
         sentPortfolioResult = true;
         handlers.onReceiptPrivate?.("portfolio");
@@ -281,6 +290,13 @@ export async function streamNativeCloudChat(input: {
       if (podScheduleProposal && !podScheduleDelivered) {
         podScheduleDelivered = true;
         handlers.onPodScheduleProposal?.(podScheduleProposal);
+      }
+      if (followUps?.length) {
+        const nextKey = JSON.stringify(followUps);
+        if (nextKey !== lastFollowUpsKey) {
+          lastFollowUpsKey = nextKey;
+          handlers.onFollowUpSuggestions?.(followUps);
+        }
       }
       handlers.onNativeOutput?.(visible);
     }, (receipt, sessionId) => {

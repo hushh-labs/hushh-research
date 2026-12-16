@@ -535,6 +535,8 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "circle_chat.send": "Send circle message",
   "advisor_reviews.create": "Send advisor request",
   "earnings.update_request_pricing": "Update request pricing",
+  "finance.review_portfolio_import": "Review imported portfolio holdings",
+  "finance.commit_portfolio_artifact": "Save imported portfolio to vault",
 };
 
 const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
@@ -550,6 +552,7 @@ const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
   "circle_chat.send",
   "advisor_reviews.create",
   "earnings.update_request_pricing",
+  "finance.commit_portfolio_artifact",
 ]);
 
 export function parseNativeClientDirectiveToToolEvent(
@@ -604,7 +607,7 @@ export function parseNativeClientDirectiveToToolEvent(
   };
 }
 
-function parseStateActionDirective(
+export function parseStateActionDirective(
   path: string,
   value: unknown,
   threadId: string,
@@ -867,6 +870,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Market quotes",
     message: "Checking live market prices.",
     activity: "Checking market prices",
+  },
+  get_market_movers: {
+    label: "Market movers",
+    message: "Checking today's top market gainers and losers.",
+    activity: "Checking market movers",
   },
   get_ticker_news: {
     label: "Stock news",

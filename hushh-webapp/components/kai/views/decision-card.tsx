@@ -19,10 +19,6 @@ import {
   FileText,
   Link2,
   Target,
-  Crown,
-  Star,
-  Trophy,
-  Medal,
 } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -57,10 +53,21 @@ import { toStockAnalysisDecisionLabel } from "@/lib/copy/investor-language";
 
 const COMMITTEE_BOILERPLATE_RE = /^after\s+\d+\s+rounds?\s+of\s+analysis\b/i;
 
+const INTERNAL_TIER_JARGON_RE = /\b(?:Renaissance(?:\s+(?:Ace|King|Queen|Jack|screening|screen|investable\s+universe))?|(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier(?:\s+STRONG[_ ]BUY)?|STRONG[_ ]BUY)\b/gi;
+
+function scrubInternalTierJargon(text: string): string {
+  return text
+    .replace(INTERNAL_TIER_JARGON_RE, (match) =>
+      /strong[_ ]buy/i.test(match) ? "Strong Buy" : "quantitative screen",
+    )
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 function pickVerdictRationale(...candidates: Array<string | null | undefined>): string {
   let fallback = "";
   for (const candidate of candidates) {
-    const trimmed = typeof candidate === "string" ? candidate.trim() : "";
+    const trimmed = typeof candidate === "string" ? scrubInternalTierJargon(candidate) : "";
     if (!trimmed) continue;
     if (!fallback) fallback = trimmed;
     if (!COMMITTEE_BOILERPLATE_RE.test(trimmed)) return trimmed;
@@ -711,42 +718,6 @@ function PriceTargetsChart({ targets }: { targets: Record<string, number> }) {
   );
 }
 
-// NEW: Renaissance Badge
-function RenaissanceBadge({ tier, score }: { tier: "ACE" | "KING" | "QUEEN" | "JACK"; score?: number }) {
-  const badgeConfig = {
-    ACE: {
-      color: "bg-fuchsia-100 text-fuchsia-700 border-fuchsia-200 dark:bg-fuchsia-950/30 dark:text-fuchsia-400 dark:border-fuchsia-800",
-      icon: <Icon icon={Crown} size="xs" className="fill-current" aria-hidden="true" />,
-      label: "Renaissance Ace",
-    },
-    KING: {
-      color: "bg-amber-100 text-amber-700 border-amber-200 dark:bg-amber-950/30 dark:text-amber-400 dark:border-amber-800",
-      icon: <Icon icon={Trophy} size="xs" className="fill-current" aria-hidden="true" />,
-      label: "Renaissance King",
-    },
-    QUEEN: {
-      color: "bg-violet-100 text-violet-700 border-violet-200 dark:bg-violet-950/30 dark:text-violet-400 dark:border-violet-800",
-      icon: <Icon icon={Star} size="xs" className="fill-current" aria-hidden="true" />,
-      label: "Renaissance Queen",
-    },
-    JACK: {
-      color: "bg-blue-100 text-blue-700 border-blue-200 dark:bg-blue-950/30 dark:text-blue-400 dark:border-blue-800",
-      icon: <Icon icon={Medal} size="xs" className="fill-current" aria-hidden="true" />,
-      label: "Renaissance Jack",
-    },
-  };
-
-  const config = badgeConfig[tier];
-
-  return (
-    <div className={cn("inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-bold uppercase tracking-wider shadow-sm", config.color)}>
-      {config.icon}
-      {config.label}
-      {score && <span className="ml-1 opacity-70">| {score.toFixed(0)}</span>}
-    </div>
-  );
-}
-
 // ============================================================================
 // Main Component
 // ============================================================================
@@ -842,16 +813,8 @@ export function DecisionCard({ result }: { result: DecisionResult }) {
         </p> : null}
         <div className="space-y-4">
         
-        {/* HERO SECTION: Decision + Badges */}
+        {/* HERO SECTION: Decision */}
         <div className="flex flex-wrap items-center gap-3">
-            
-            {/* Renaissance Badge - Positioned prominently if exists */}
-            {rawCard?.renaissance_tier && (
-                <div className="animate-in fade-in slide-in-from-top-2">
-                    <RenaissanceBadge tier={rawCard.renaissance_tier} score={rawCard.renaissance_score} />
-                </div>
-            )}
-
             {/* Main Decision Pill */}
             <div
                 className={cn(

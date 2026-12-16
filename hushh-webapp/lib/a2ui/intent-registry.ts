@@ -43,6 +43,7 @@ export type A2uiIntentDispatchContext = {
   onFollowUpPrompt?: (prompt: string) => void;
   onContinueConnector?: (provider: ConnectorContinuationProvider) => boolean | void;
   onConfirmFinanceAnalysis?: (confirmation: string) => Promise<void> | void;
+  onOpenVerifiedAdvisorPicker?: () => Promise<boolean> | boolean;
   onOpenConnections?: (
     provider: WorkspaceConnectorProvider,
     trigger: HTMLButtonElement,
@@ -420,6 +421,79 @@ export async function dispatchA2uiSurfaceIntent(
       navigate(buildKaiImportRoute(href));
       return { handled: true, domain: "finance", action };
     }
+    if (action === "review_portfolio_import") {
+      if (ctx.vaultAccess?.userId) {
+        const { requestOpenChatStatementReview } = await import(
+          "@/lib/kai/import/chat-statement-import"
+        );
+        if (requestOpenChatStatementReview(ctx.vaultAccess.userId)) {
+          ctx.notifySuccess?.("Opened your uploaded holdings for review before saving to your vault.");
+          return { handled: true, domain: "finance", action };
+        }
+      }
+      navigate(buildKaiImportRoute(href));
+      return { handled: true, domain: "finance", action };
+    }
+    if (action === "commit_portfolio_artifact") {
+      const artifactId = target || stringDataField(ctx.surface, "artifact_id") || stringDataField(ctx.surface, "artifactId");
+      const contentSha256 =
+        stringDataField(ctx.surface, "content_sha256") ||
+        stringDataField(ctx.surface, "contentSha256") ||
+        undefined;
+      const fileName =
+        stringDataField(ctx.surface, "file_name") ||
+        stringDataField(ctx.surface, "fileName") ||
+        undefined;
+      if (!ctx.vaultAccess?.userId || !ctx.vaultAccess?.vaultKey || !ctx.vaultAccess?.vaultOwnerToken) {
+        const msg = "Unlock your vault to save this imported portfolio.";
+        ctx.notifyError?.(msg);
+        morphyToast.error(msg);
+        return { handled: true, domain: "finance", action: "vault_locked", target: artifactId || undefined };
+      }
+      try {
+        const { commitStagedChatStatementImport } = await import(
+          "@/lib/kai/import/chat-statement-import"
+        );
+        const committed = await commitStagedChatStatementImport({
+          userId: ctx.vaultAccess.userId,
+          vaultKey: ctx.vaultAccess.vaultKey,
+          vaultOwnerToken: ctx.vaultAccess.vaultOwnerToken,
+          artifactId: artifactId || null,
+          contentSha256: contentSha256 || null,
+          fileName,
+        });
+        const msg = `Saved ${committed.holdingsCount} holding${committed.holdingsCount === 1 ? "" : "s"} to your encrypted vault.`;
+        ctx.notifySuccess?.(msg);
+        morphyToast.success(msg);
+        return {
+          handled: true,
+          domain: "finance",
+          action,
+          target: committed.artifactId || artifactId || undefined,
+        };
+      } catch (err) {
+        const reason =
+          err instanceof Error && err.message
+            ? err.message
+            : "Could not save this portfolio to your encrypted vault.";
+        ctx.notifyError?.(reason);
+        morphyToast.error(reason);
+        return { handled: true, domain: "finance", action: "commit_failed", target: artifactId || undefined };
+      }
+    }
+    if (action === "cancel_portfolio_artifact") {
+      const artifactId = target || stringDataField(ctx.surface, "artifact_id") || stringDataField(ctx.surface, "artifactId");
+      if (ctx.vaultAccess?.userId) {
+        const { discardActiveChatStatementReview } = await import(
+          "@/lib/kai/import/chat-statement-import"
+        );
+        discardActiveChatStatementReview(ctx.vaultAccess.userId, artifactId || null);
+      }
+      const msg = "Discarded statement import preview. Nothing was saved to your vault.";
+      ctx.notifySuccess?.(msg);
+      morphyToast.info(msg);
+      return { handled: true, domain: "finance", action, target: artifactId || undefined };
+    }
     if (action === "switch_portfolio") {
       if (!emitFollowUp(ctx, "Switch my active portfolio source.")) {
         navigate(buildKaiMarketRoute("portfolio"));
@@ -432,6 +506,12 @@ export async function dispatchA2uiSurfaceIntent(
     }
     if (action === "share_portfolio") {
       const audience = target || "connection";
+      if (audience === "verified_advisor" && ctx.onOpenVerifiedAdvisorPicker) {
+        const opened = await ctx.onOpenVerifiedAdvisorPicker();
+        if (opened) {
+          return { handled: true, domain: "finance", action, target: audience };
+        }
+      }
       if (
         !emitFollowUp(
           ctx,
