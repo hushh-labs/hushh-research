@@ -858,12 +858,36 @@ Remove an activation to return that account to legacy on its next request. Set
 retain activation, case, preference, source and proof records. No preview tap or
 presentation feedback grants access, sends a message, or initiates payment.
 
+### Calendar account coverage and Schedule review
+
+The Calendar workspace reuses the selected account across Schedule, Invitations,
+and Insights. Private Calendar invitation and meeting reads accept `account_id`
+(`default` or the opaque ID listed for the owner). An invalid or unheld selector
+fails before reading Google. A failed account leaves the other account reads
+available and leaves shared availability incomplete.
+
+Schedule Add and Move use the existing Calendar proposal and one-time
+confirmation doors. A private Move identifies the occurrence by its
+account-bound Schedule digest and original civil day. Timed Schedule proposals
+verify the connected account inventory and Calendar availability at both review
+and confirmation. Verified overlaps prevent confirmation. The provider's event
+version also fences Move and Cancel.
+
+Insights uses Calendar-only overview and history reads. History pages search a
+90-day window across each selected account, including available deleted events.
+Confirmed cancellations retain the person's one-line reason and minimal meeting
+details in the owner-scoped cancellation history. The private agent reads these
+receipts from its sealed action log. The Hub keeps the minimized receipt encrypted
+in the existing sealed Calendar review-receipt store and expires the executable plan.
+Reconnecting the same Google identity preserves access to its receipts. Switching
+the selected account to a different Google identity never exposes prior receipts.
+
 ## Calendar Insights workspace
 
 The Calendar account switcher applies one scope to Schedule and Insights.
 Insights reads up to three selected Google accounts concurrently and shows
 incomplete coverage on the affected account. On the hub, the owner-bound
-`POST /api/one/calendar/meetings` request accepts `mode: activity | history`.
+`POST /api/one/calendar/meetings` request accepts `mode: activity | archive` for the Insights workspace.
 The private agent serves the same view over its existing
 `POST /api/one/pod/calendar/meetings/library` door. The optional private
 `account_id` defaults to `default`. A malformed identifier is refused with

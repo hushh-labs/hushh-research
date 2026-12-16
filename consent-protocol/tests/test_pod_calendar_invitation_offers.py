@@ -46,7 +46,7 @@ def served(monkeypatch):
         require_current=lambda: SimpleNamespace(account_subject=ACCOUNT)
     )
     schedule = _OfferSchedule(google)
-    monkeypatch.setattr(doors, "_schedule", lambda: (google, schedule))
+    monkeypatch.setattr(doors, "_schedule", lambda _account_id: (google, schedule))
 
     async def admitted(_door):
         return OWNER
