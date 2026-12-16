@@ -1007,6 +1007,70 @@ def test_production_no_longer_hard_blocks_migration_201() -> None:
     assert "201_account_deletion_tombstones.sql" not in text
 
 
+def test_dark_source_preflight_runs_before_mutation_without_granting_admission(tmp_path):
+    steps = _production_steps()
+    names = [step.get("name") for step in steps]
+    index = names.index("Resolve deployment scope") + 1
+    check = steps[index]
+    assert (
+        check["if"]
+        == "env.TRAFFIC_POSTURE == 'stage_dark' && steps.scope.outputs.deploy_backend == 'true'"
+    )
+    assert check["env"] == {
+        "BACKEND_BASE_SHA": "${{ steps.predeploy-state.outputs.backend_sha }}",
+        "APPLICATION_SHA": "${{ inputs.sha }}",
+    }
+    for name in (
+        "Sync frontend hosted runtime secrets",
+        "Optional predeploy logical backup run",
+        "Start frontend image build in parallel",
+        "Build and pin backend image before lifecycle migration",
+        "Sync canonical hosted runtime secrets",
+        "Qualify uninterrupted account deletion",
+    ):
+        assert index < names.index(name)
+    tools = tmp_path / "release-tools"
+    tools.mkdir()
+    shutil.copyfile(FENCE_DECISION_SCRIPT, tools / FENCE_DECISION_SCRIPT.name)
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    output = tmp_path / "outputs"
+    for base, success in ((head, True), ("0" * 40, False), ("", False)):
+        result = subprocess.run(  # noqa: S603 - repository step with isolated inputs
+            ["bash", "-eu"],
+            input=check["run"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            env={
+                "PATH": os.environ["PATH"],
+                "RUNNER_TEMP": str(tmp_path),
+                "GITHUB_OUTPUT": str(output),
+                "BACKEND_BASE_SHA": base,
+                "APPLICATION_SHA": head,
+            },
+        )
+        assert (result.returncode == 0) == success, result.stderr
+        assert not result.stdout and not output.exists()
+        if not success:
+            assert "forward history unproven" in result.stderr
+
+
+def test_dark_source_preflight_refuses_lifecycle_changes_and_mixed_modes(monkeypatch, tmp_path):
+    decision = _fence_decision_module()
+    monkeypatch.setattr(decision, "changed_paths", lambda *_: [decision.MIGRATION_MANIFEST])
+    args = ["decision", "--target-sha", "b" * 40, "--backend-base-sha", "a" * 40]
+    monkeypatch.setattr(sys, "argv", [*args, "--dark-source-preflight"])
+    with pytest.raises(SystemExit, match="account lifecycle changes"):
+        decision.main()
+    output = tmp_path / "outputs"
+    for flags in ([], ["--dark-source-preflight", "--github-output", str(output)]):
+        monkeypatch.setattr(sys, "argv", [*args, *flags])
+        with pytest.raises(SystemExit) as exc:
+            decision.main()
+        assert exc.value.code == 2
+        assert not output.exists()
+
+
 def test_production_release_orders_image_fence_schema_runtime_and_activation() -> None:
     names = [str(step.get("name") or "") for step in _production_steps()]
     expected_order = [

@@ -140,27 +140,52 @@ def changed_paths(base_sha: str, target_sha: str) -> list[str] | None:
     return paths
 
 
+def source_requires_fence(paths: list[str] | None) -> bool:
+    return paths is None or any(changes_lifecycle_boundary(path) for path in paths)
+
+
 def eligible_for_unfenced_release(revisions: object, paths: list[str] | None) -> bool:
-    return (
-        revision_contracts_are_v201(revisions)
-        and paths is not None
-        and not any(changes_lifecycle_boundary(path) for path in paths)
-    )
+    return revision_contracts_are_v201(revisions) and not source_requires_fence(paths)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--revisions-json", type=Path, required=True)
+    parser.add_argument(
+        "--dark-source-preflight",
+        action="store_true",
+        help="Reject unsafe dark staging sources only. Revision and database checks still apply.",
+    )
+    parser.add_argument("--revisions-json", type=Path)
     parser.add_argument("--backend-base-sha", required=True)
     parser.add_argument("--target-sha", required=True)
-    parser.add_argument("--github-output", type=Path, required=True)
+    parser.add_argument("--github-output", type=Path)
     args = parser.parse_args()
+
+    if args.dark_source_preflight:
+        if args.revisions_json is not None or args.github_output is not None:
+            parser.error("dark source preflight takes no revision file or output")
+    elif args.revisions_json is None or args.github_output is None:
+        parser.error(
+            "--revisions-json and --github-output are required for the fence decision"
+        )
+
+    paths = changed_paths(args.backend_base_sha, args.target_sha)
+    if args.dark_source_preflight:
+        if source_requires_fence(paths):
+            reason = (
+                "forward history unproven"
+                if paths is None
+                else "account lifecycle changes"
+            )
+            raise SystemExit(
+                f"Dark staging cannot install a shared account deletion fence ({reason})."
+            )
+        return
 
     try:
         revisions = json.loads(args.revisions_json.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         revisions = None
-    paths = changed_paths(args.backend_base_sha, args.target_sha)
     eligible = eligible_for_unfenced_release(revisions, paths)
     with args.github_output.open("a", encoding="utf-8") as output:
         output.write(f"eligible_for_unfenced={'true' if eligible else 'false'}\n")
