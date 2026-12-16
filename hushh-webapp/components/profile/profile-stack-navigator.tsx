@@ -65,7 +65,7 @@ export function ProfileStackNavigator({
   const [activeIndex, setActiveIndex] = useState(entries.length);
   const [renderedEntries, setRenderedEntries] = useState(entries);
   const pruneTimerRef = useRef<number | null>(null);
-  const entryFrameRef = useRef<number | null>(null);
+  const cancelEntryRef = useRef<(() => void) | null>(null);
   const generationRef = useRef(0);
   const requestedEntriesRef = useRef(entries);
   const previousActiveKeyRef = useRef("root");
@@ -75,7 +75,7 @@ export function ProfileStackNavigator({
   useEffect(() => {
     return () => {
       generationRef.current += 1;
-      if (entryFrameRef.current !== null) cancelAnimationFrame(entryFrameRef.current);
+      cancelEntryRef.current?.();
       if (pruneTimerRef.current !== null) {
         window.clearTimeout(pruneTimerRef.current);
       }
@@ -89,10 +89,7 @@ export function ProfileStackNavigator({
     if (screensMatch(requestedEntriesRef.current, entries)) return;
     requestedEntriesRef.current = entries;
     const generation = ++generationRef.current;
-    if (entryFrameRef.current !== null) {
-      cancelAnimationFrame(entryFrameRef.current);
-      entryFrameRef.current = null;
-    }
+    cancelEntryRef.current?.();
     if (pruneTimerRef.current !== null) {
       window.clearTimeout(pruneTimerRef.current);
       pruneTimerRef.current = null;
@@ -105,14 +102,6 @@ export function ProfileStackNavigator({
       setActiveIndex(entries.length);
       return;
     }
-    const enter = (index: number) => {
-      entryFrameRef.current = requestAnimationFrame(() => {
-        if (generationRef.current !== generation) return;
-        entryFrameRef.current = null;
-        setActiveIndex(index);
-      });
-    };
-
     if (screensMatch(renderedEntries, entries)) {
       setActiveIndex(entries.length);
       return;
@@ -121,20 +110,35 @@ export function ProfileStackNavigator({
     const currentLength = renderedEntries.length;
     const nextLength = entries.length;
 
-    if (currentLength === 0 && nextLength > 0) {
-      setRenderedEntries(entries);
-      setActiveIndex(0);
-      enter(nextLength);
-      return;
-    }
-
     if (
       stackPrefixMatches(renderedEntries, entries) &&
       nextLength > currentLength
     ) {
       setRenderedEntries(entries);
+      // Background tabs can suspend frames indefinitely. The destination
+      // still needs to own interaction even when there is no slide to paint.
+      if (document.visibilityState === "hidden") {
+        setActiveIndex(nextLength);
+        return;
+      }
       setActiveIndex(currentLength);
-      enter(nextLength);
+      const activate = () => {
+        if (generationRef.current !== generation || cancelEntryRef.current !== cancel) return;
+        cancel();
+        setActiveIndex(nextLength);
+      };
+      const onVisibilityChange = () => {
+        if (document.visibilityState === "hidden") activate();
+      };
+      let frame: number | undefined;
+      const cancel = () => {
+        if (frame !== undefined) cancelAnimationFrame(frame);
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        cancelEntryRef.current = null;
+      };
+      cancelEntryRef.current = cancel;
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      frame = requestAnimationFrame(activate);
       return;
     }
 
