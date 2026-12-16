@@ -533,7 +533,17 @@ def validate_plan(
     if action == "create":
         meeting_type = str(payload.get("meeting_type") or "google_meet")
         meeting_link = str(payload.get("meeting_link") or "").strip()
-        if booking_source == "board" or payload.get("meeting_type") or meeting_link:
+        focus_block = payload.get("focus_block") is True
+        if focus_block:
+            if (
+                booking_source != "board"
+                or attendees
+                or meeting_type != "in_person"
+                or meeting_link
+            ):
+                raise options.invalid("A focus block must be a private booking without guests.")
+            plan["focus_block"] = True
+        elif booking_source == "board" or payload.get("meeting_type") or meeting_link:
             validate_meeting_place(meeting_type, meeting_link, location)
         plan.update(
             {
@@ -607,7 +617,10 @@ def validate_board_request(
     end_at = datetime.fromisoformat(end.replace("Z", "+00:00"))
     if start_at <= datetime.now(UTC):
         raise GoogleConnectionError("Choose a future time before reviewing", status_code=422)
-    if (
+    if payload.get("focus_block") is True:
+        if action != "create" or end_at - start_at != timedelta(hours=2):
+            raise GoogleConnectionError("Choose an exact two-hour focus block", status_code=422)
+    elif (
         action == "create"
         and not payload.get("named_conflicts")
         and end_at - start_at
@@ -731,6 +744,7 @@ def booking_event_id(user_id: str, plan: dict[str, Any]) -> str:
             str(plan.get("title") or "").strip(),
             sorted(str(email).casefold() for email in plan.get("attendees") or []),
             plan.get("meeting_type", "google_meet"),
+            *(["focus"] if plan.get("focus_block") else []),
         ]
     )
     digest = hashlib.sha256(intent.encode()).digest()[:20]
@@ -913,6 +927,14 @@ def event_payload(plan: dict[str, Any]) -> dict[str, Any]:
         "end": {"dateTime": plan["end_at"], "timeZone": plan["time_zone"]},
         "attendees": [{"email": email} for email in plan["attendees"]],
     }
+    if plan.get("focus_block"):
+        from hushh_mcp.services.calendar_insights_memory import FOCUS_PROPERTY
+
+        body.update(
+            visibility="private",
+            transparency="opaque",
+            extendedProperties={"private": {FOCUS_PROPERTY: "1"}},
+        )
     if plan.get("all_day"):
         body["start"] = {"date": plan["start_date"]}
         body["end"] = {"date": plan["end_date"]}
