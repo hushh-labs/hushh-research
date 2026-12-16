@@ -1086,15 +1086,20 @@ async def purge_location_retention(request: Request, older_than_hours: float = 1
         result = await run_in_threadpool(
             _service().purge_terminal_work, older_than_hours=older_than_hours
         )
-        if os.getenv("ONE_MAIN_CHAT_LOCATION_ENABLED", "").strip().lower() in {
+        if "ONE_MAIN_CHAT_LOCATION_ENABLED" not in os.environ or os.getenv(
+            "ONE_MAIN_CHAT_LOCATION_ENABLED", ""
+        ).strip().lower() in {
             "1",
             "true",
             "yes",
             "on",
         }:
-            result["location_chat_reviews"] = await run_in_threadpool(
-                LocationChatPlanService().purge_expired_reviews
-            )
+            try:
+                result["location_chat_reviews"] = await run_in_threadpool(
+                    LocationChatPlanService().purge_expired_reviews
+                )
+            except Exception:  # noqa: BLE001 - best-effort retention cleanup
+                logger.warning("one_location.chat_review_purge_failed", exc_info=True)
         result["nearby_presence"] = await run_in_threadpool(
             _nearby_presence_service().purge_terminal,
             older_than_hours=older_than_hours,

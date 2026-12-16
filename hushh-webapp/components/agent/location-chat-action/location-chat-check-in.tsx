@@ -57,7 +57,7 @@ async function loadAudience(token: string, ownerId: string, choices: MainLocatio
   return [...audience.values()];
 }
 
-export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChanged, renderPoint, onConversationText }: {
+export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChanged, onFinished, renderPoint, onConversationText }: {
   proposal: MainLocationProposal;
   ownerId: string;
   token: string;
@@ -65,20 +65,23 @@ export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, on
   capturePoint: () => Promise<PlainLocationPoint>;
   onBack: () => void;
   onChanged: () => void;
+  onFinished?: (finished: boolean) => void;
   renderPoint: (point: PlainLocationPoint) => ReactNode;
   onConversationText?: (text: string) => void;
 }) {
   if (proposal.action === "nearby_check_in") {
-    return <NearbyReview token={token} onChanged={onChanged} onConversationText={onConversationText} />;
+    return <NearbyReview token={token} onBack={onBack} onChanged={onChanged} onFinished={onFinished} onConversationText={onConversationText} />;
   }
   return <PrivateCheckIn proposal={proposal} ownerId={ownerId} token={token}
-    capturePoint={capturePoint} onBack={onBack} onChanged={onChanged}
+    capturePoint={capturePoint} onBack={onBack} onChanged={onChanged} onFinished={onFinished}
     renderPoint={renderPoint} onConversationText={onConversationText} />;
 }
 
-function NearbyReview({ token, onChanged, onConversationText }: {
+function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText }: {
   token: string;
+  onBack: () => void;
   onChanged: () => void;
+  onFinished?: (finished: boolean) => void;
   onConversationText?: (text: string) => void;
 }) {
   const [places, setPlaces] = useState<OneLocationNearbyPlaceSuggestion[]>([]);
@@ -125,7 +128,12 @@ function NearbyReview({ token, onChanged, onConversationText }: {
     return () => { active = false; };
   }, [token]);
 
-  if (!isOneLocationNearbyCheckInAvailable()) return <LocationChatActionCard model={{
+  const nearbyAvailable = isOneLocationNearbyCheckInAvailable();
+  useEffect(() => {
+    onFinished?.(Boolean(checkedInName) || !nearbyAvailable);
+  }, [checkedInName, nearbyAvailable, onFinished]);
+
+  if (!nearbyAvailable) return <LocationChatActionCard model={{
     phase: "result", title: "Nearby check-in", status: "Nearby check-in is unavailable in this app.",
   }} />;
 
@@ -144,6 +152,7 @@ function NearbyReview({ token, onChanged, onConversationText }: {
       description: "Choose a real nearby venue to check in.",
       choiceLabel: "Nearby venue",
       confirmLabel: "Check in here",
+      dismissLabel: "Close",
       choices: places.map((place, idx) => ({
         id: String(idx),
         label: place.name || place.text,
@@ -159,8 +168,9 @@ function NearbyReview({ token, onChanged, onConversationText }: {
       description: loading
         ? "Finding real nearby venues from your current position…"
         : "No nearby venues matched your current position. You can open Check-in to search manually.",
+      actions: [{ id: "cancel", label: "Close" }],
       error,
-    }} busy={loading} onConfirm={async ({ choiceId }, event) => {
+    }} busy={loading} onDismiss={onBack} onRecover={(action) => { if (action === "cancel") onBack(); }} onConfirm={async ({ choiceId }, event) => {
       if (!event.nativeEvent.isTrusted || !point) return;
       const venue = places[Number(choiceId)];
       if (!venue?.placeId) return;
@@ -190,7 +200,7 @@ function NearbyReview({ token, onChanged, onConversationText }: {
   </>;
 }
 
-function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChanged, renderPoint, onConversationText }: Omit<Parameters<typeof LocationChatCheckIn>[0], "vaultKey">) {
+function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChanged, onFinished, renderPoint, onConversationText }: Omit<Parameters<typeof LocationChatCheckIn>[0], "vaultKey">) {
   const initialNote = proposal.checkInMessage?.trim()
     || (proposal.checkInPlace?.trim() ? `Checked in at ${proposal.checkInPlace.trim()}` : "");
   const [choices, setChoices] = useState<MainLocationTarget[]>([]);
@@ -198,6 +208,9 @@ function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChan
   const [draftMinutes, setDraftMinutes] = useState(proposal.durationHours ? Math.round(proposal.durationHours * 60) : 15);
   const [note, setNote] = useState(initialNote);
   const [succeeded, setSucceeded] = useState<Audience[]>([]);
+  useEffect(() => {
+    onFinished?.(Boolean(succeeded.length && !review));
+  }, [onFinished, review, succeeded.length]);
   const [error, setError] = useState<string>();
   const [permissionIssue, setPermissionIssue] = useState<ChatLocationPermissionIssue>(null);
   const [busy, setBusy] = useState(false);
