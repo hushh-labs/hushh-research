@@ -140,30 +140,9 @@ def _claim_key(root: Path, path: Path, fold_case: bool) -> ClaimKey:
     raise FileNotFoundError(root)
 
 
-def compute_budget(
-    root: Path,
-    *,
-    open_agents: int | None,
-    requested_lanes: int,
-    recovery_slot: int,
-    max_new_lanes: int,
-    close_hung: bool,
-    host_slots: int | None = None,
-    write_paths: tuple[str, ...] = (),
-    idle_agents: int | None = None,
-    roster: Path | None = None,
-) -> SubagentBudget:
-    max_threads, max_depth, errors = _load_agent_config(root)
-    if host_slots is not None and host_slots < 1:
-        errors.append("host_slots must include at least the parent")
-    overdue, claims = [], []
-    sidebar = None
-    if roster is not None:
-        try:
-            open_agents, idle_agents, sidebar, overdue, claims = _read_roster(roster)
-        except (OSError, ValueError) as exc:
-            errors.append(f"invalid roster: {exc}")
-    claims.extend(("parent/proposed", name) for name in write_paths)
+def _validate_path_claims(root: Path, claims: list[tuple[str, str]]) -> list[str]:
+    """Check retained and proposed file claims together, in roster order."""
+    errors: list[str] = []
     # Probe an existing checkout entry without creating a case-test file.
     fold_case = False
     if claims:
@@ -202,6 +181,57 @@ def compute_budget(
         if conflict:
             errors.append(f"overlapping file and directory claims: {path} ({conflict}, {owner})")
         claimed[key] = owner
+    return errors
+
+
+def _budget_guidance(
+    *, sidebar: dict[str, str] | None, idle_candidates: int | None,
+    overdue: list[str], verified: bool,
+) -> list[str]:
+    guidance = [
+        "Keep .agents/config.json at max_threads=6 and max_depth=1.",
+        "Reserve one thread for recovery, synthesis, or governor-style follow-up.",
+        "Request independent lanes up to the effective budget; two is only the CLI fallback.",
+        "Close or summarize old child threads sequentially before spawning a new wave.",
+        "If close_agent hangs once in a turn, stop close/spawn attempts and continue locally.",
+        "If a child returns too much output, ask it for a compact handoff instead of re-waiting.",
+    ]
+    if sidebar:
+        guidance.insert(0, "Sidebar sessions share ownership and checkpoints. Verify sidebar capacity separately.")
+    if idle_candidates:
+        guidance.insert(0, f"Check {idle_candidates} idle session(s) for reusable ownership before spawning. Idle sessions still occupy slots.")
+    if overdue:
+        guidance.insert(0, f"Check live state and request a compact update from {', '.join(overdue)}. Retain slots and ownership.")
+    if not verified:
+        guidance.insert(0, "Estimate only. Supply verified --host-slots and --open-agents, child states or a roster before dispatch.")
+    return guidance
+
+
+def compute_budget(
+    root: Path,
+    *,
+    open_agents: int | None,
+    requested_lanes: int,
+    recovery_slot: int,
+    max_new_lanes: int,
+    close_hung: bool,
+    host_slots: int | None = None,
+    write_paths: tuple[str, ...] = (),
+    idle_agents: int | None = None,
+    roster: Path | None = None,
+) -> SubagentBudget:
+    max_threads, max_depth, errors = _load_agent_config(root)
+    if host_slots is not None and host_slots < 1:
+        errors.append("host_slots must include at least the parent")
+    overdue, claims = [], []
+    sidebar = None
+    if roster is not None:
+        try:
+            open_agents, idle_agents, sidebar, overdue, claims = _read_roster(roster)
+        except (OSError, ValueError) as exc:
+            errors.append(f"invalid roster: {exc}")
+    claims.extend(("parent/proposed", name) for name in write_paths)
+    errors.extend(_validate_path_claims(root, claims))
     if open_agents is not None and open_agents < 0:
         errors.append("open_agents must be >= 0")
     if idle_agents is not None and not 0 <= idle_agents <= (open_agents or 0):
@@ -227,25 +257,10 @@ def compute_budget(
     recommended = min(max(requested_lanes, 0), max(max_new_lanes, 0), effective_available)
     verified = host_slots is not None and open_agents is not None
     safe = verified and requested_lanes <= recommended and not errors and not close_hung
-    guidance = [
-        "Keep .agents/config.json at max_threads=6 and max_depth=1.",
-        "Reserve one thread for recovery, synthesis, or governor-style follow-up.",
-        "Request independent lanes up to the effective budget; two is only the CLI fallback.",
-        "Close or summarize old child threads sequentially before spawning a new wave.",
-        "If close_agent hangs once in a turn, stop close/spawn attempts and continue locally.",
-        "If a child returns too much output, ask it for a compact handoff instead of re-waiting.",
-    ]
-    idle_candidates = idle_agents
-    if sidebar:
-        guidance.insert(0, "Sidebar sessions share ownership and checkpoints. Verify sidebar capacity separately.")
-    if close_hung or errors:
-        idle_candidates = 0
-    elif idle_agents:
-        guidance.insert(0, f"Check {idle_agents} idle session(s) for reusable ownership before spawning. Idle sessions still occupy slots.")
-    if overdue:
-        guidance.insert(0, f"Check live state and request a compact update from {', '.join(overdue)}. Retain slots and ownership.")
-    if not verified:
-        guidance.insert(0, "Estimate only. Supply verified --host-slots and --open-agents, child states or a roster before dispatch.")
+    idle_candidates = 0 if close_hung or errors else idle_agents
+    guidance = _budget_guidance(
+        sidebar=sidebar, idle_candidates=idle_candidates, overdue=overdue, verified=verified
+    )
     return SubagentBudget(
         host_slots=host_slots,
         idle_candidates=idle_candidates,
