@@ -60,16 +60,27 @@ const CRYPTO_SYMBOLS = new Set([
   "BCH",
 ]);
 
+const EXCHANGE_TRADED_SECURITY_TYPES = new Set([
+  "etf",
+  "mutual fund",
+  "equity",
+  "derivative",
+]);
+
 function isCryptoSecurity(
   ticker: string | null,
   name: string | null,
   type: string | null,
   subtype: string | null,
 ): boolean {
+  if (type && EXCHANGE_TRADED_SECURITY_TYPES.has(type)) {
+    return false;
+  }
   if (type === "cryptocurrency" || type === "crypto" || subtype === "cryptocurrency" || subtype === "crypto") {
     return true;
   }
-  if (ticker && CRYPTO_SYMBOLS.has(ticker)) return true;
+  const bareTicker = ticker?.replace(/^CUR:/i, "") ?? null;
+  if (bareTicker && CRYPTO_SYMBOLS.has(bareTicker)) return true;
   if (name && /\b(bitcoin|ethereum|solana|dogecoin|cryptocurrency)\b/i.test(name)) return true;
   return false;
 }
@@ -80,11 +91,13 @@ export function toSecurityRecord(security: PlaidSecurity): SecurityRecord {
   const ticker = cleanText(security.ticker_symbol)?.toUpperCase() ?? null;
   const name = cleanText(security.name);
   const crypto = isCryptoSecurity(ticker, name, type, subtype);
+  const resolvedType =
+    crypto && !(type && EXCHANGE_TRADED_SECURITY_TYPES.has(type)) ? "cryptocurrency" : type;
   return {
     security_id: security.security_id,
     ticker,
     name,
-    type: crypto ? "cryptocurrency" : type,
+    type: resolvedType,
     subtype,
     cusip: cleanText(security.cusip),
     is_cash_equivalent: !crypto && (security.is_cash_equivalent === true || type === "cash"),
