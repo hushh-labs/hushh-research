@@ -101,7 +101,7 @@ describe("Portfolio workspace hierarchy", () => {
     const sections = ["holdings", "allocation", "performance", "analysis", "sources"];
 
     for (const section of sections) {
-      const page = read(`app/one/kai/portfolio/${section}/page.tsx`);
+      const page = read(`app/one/finance/portfolio/${section}/page.tsx`);
       expect(page).toContain("KaiPortfolioDetailPage");
       expect(page).toContain(`section="${section}"`);
     }

@@ -359,17 +359,17 @@ function createDefaultGoalWorkflowSteps(action) {
         label: "Prepare stock analysis",
         failure_behavior: "stop",
         settlement_target: {
-          route: "/one/kai/analysis",
+          route: "/one/finance/analysis",
           screen: "kai_analysis",
         },
       },
       {
         type: "service",
         service: "kai_debate.ensure_run",
-        label: "Run Kai debate",
+        label: "Run Finance debate",
         failure_behavior: "stop",
         settlement_target: {
-          route: "/one/kai/analysis",
+          route: "/one/finance/analysis",
           screen: "kai_analysis_workspace",
         },
       },

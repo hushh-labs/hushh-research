@@ -146,7 +146,7 @@ export function ProfileBasedPicksList({
       <div className="space-y-0.5">
         <h3 className="text-sm font-semibold">Personalized picks</h3>
         <p className="text-[11px] text-muted-foreground">
-          Source: Kai risk profile ({riskProfile}) + current holdings context.
+          Source: Finance risk profile ({riskProfile}) + current holdings context.
         </p>
       </div>
 

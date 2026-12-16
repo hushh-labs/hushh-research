@@ -121,6 +121,7 @@ import {
 } from "@/lib/kai/actions/voice-surface-metadata";
 import {
   buildKaiPortfolioSectionRoute,
+  KAI_MARKET_PATH,
   type KaiPortfolioSection,
 } from "@/lib/navigation/routes";
 
@@ -426,7 +427,7 @@ export function DashboardMasterView({
   const presentation = { view: presentationView, change: setPresentationView };
   useEffect(() => { setPresentationView(null); setChartsOpen(false); }, [userId, section, portfolioPaneSelected]);
   const router = useRouter();
-  const pathname = normalizeStaticExportPathname(usePathname() ?? "/one/kai");
+  const pathname = normalizeStaticExportPathname(usePathname() ?? KAI_MARKET_PATH);
   const { vaultKey } = useVault();
   const { setPortfolioData: setCachePortfolioData } = useCache();
   const baselineBySourceRef = useRef<Map<string, ComparableHolding>>(new Map());
@@ -1182,7 +1183,7 @@ export function DashboardMasterView({
     setIsHoldingsEditing(false);
   }, [closeHoldingModal, statementEditablePortfolio]);
 
-  useBackLayer(pathname || "/one/kai", isHoldingsEditing || chartsOpen ? 1 : 0, () => {
+  useBackLayer(pathname || KAI_MARKET_PATH, isHoldingsEditing || chartsOpen ? 1 : 0, () => {
     if (chartsOpen) { setChartsOpen(false); return true; }
     if (isSavingHoldings) return true;
     cancelHoldingsEdit();

@@ -30,7 +30,7 @@ export type KaiRouteTabId = (typeof KAI_ROUTE_TABS)[number]["id"];
 export function activeKaiRouteTabFromPath(pathname: string): KaiRouteTabId {
   const [basePath, rawQuery = ""] = pathname.split("?", 2);
   const tab = new URLSearchParams(rawQuery).get("tab");
-  if (basePath === KAI_MARKET_PATH) {
+  if (basePath === KAI_MARKET_PATH || basePath === ROUTES.LEGACY_ONE_KAI_HOME) {
     if (tab === "portfolio") return "dashboard";
     if (tab === "analysis") return "analysis";
     return "market";

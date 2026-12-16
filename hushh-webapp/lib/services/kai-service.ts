@@ -191,7 +191,7 @@ export async function streamKaiAnalysis(params: {
 }): Promise<Response> {
   // SSE streaming is now supported via ApiService.apiFetchStream
 
-  const response = await ApiService.apiFetchStream("/api/kai/analyze/stream", {
+  const response = await ApiService.apiFetchStream("/api/finance/analyze/stream", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${params.vaultOwnerToken}`,

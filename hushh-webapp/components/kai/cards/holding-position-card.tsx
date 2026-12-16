@@ -95,7 +95,7 @@ export function HoldingPositionCard({ holding, onAnalyze, onManage }: HoldingPos
               onClick={() => onAnalyze(holding.symbol)}
             >
               <Icon icon={BarChart3} size="sm" className="mr-1.5" />
-              Connect Kai
+              Analyze in Finance
             </Button>
           </div>
         </div>

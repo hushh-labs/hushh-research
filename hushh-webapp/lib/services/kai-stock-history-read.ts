@@ -3,7 +3,7 @@ import { normalizePriceHistory, type StockPriceHistory } from "@/lib/kai/price-h
 export async function readKaiStockHistory(userId: string, symbol: string, token: string,
   apiFetch: (path: string, options: RequestInit) => Promise<Response>, signal?: AbortSignal, market: "US" | "IN" = "US", period: "1d" | "1mo" = "1mo"): Promise<StockPriceHistory> {
   const query = new URLSearchParams({ symbol, ...(market === "IN" ? { market } : {}), ...(period === "1d" ? { period: "1d" } : {}) });
-  const response = await apiFetch(`/api/kai/market/history/${encodeURIComponent(userId)}?${query}`, {
+  const response = await apiFetch(`/api/finance/market/history/${encodeURIComponent(userId)}?${query}`, {
     signal, headers: { Authorization: `Bearer ${token}` },
   });
   if (response.status === 422) return { points: [], stale: true, retrievedAt: null, unavailableReason: "unsupported_symbol" };

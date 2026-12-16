@@ -234,7 +234,7 @@ export function LoserReportView({
         <CardContent>
           <p className="text-sm text-muted-foreground">
             These positions are currently below their cost basis. Click on any position
-            to get Kai's analysis with buy, hold, or reduce recommendations based on
+            to get Finance analysis with buy, hold, or reduce recommendations based on
             fundamental data and market conditions.
           </p>
         </CardContent>

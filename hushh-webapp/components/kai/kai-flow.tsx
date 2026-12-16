@@ -51,6 +51,7 @@ import {
   buildKaiAnalysisPreviewRoute,
   buildKaiImportRoute,
   buildOneSetupRoute,
+  KAI_MARKET_PATH,
   resolveOneSetupReturnTo,
   ROUTES,
 } from "@/lib/navigation/routes";
@@ -3748,7 +3749,7 @@ export function KaiFlow({
   const handleReimport = useCallback(() => {
     discardImportResult();
     if (mode === "dashboard") {
-      const from = pathname === "/one/kai" ? ROUTES.KAI_PORTFOLIO : pathname;
+      const from = pathname === KAI_MARKET_PATH ? ROUTES.KAI_PORTFOLIO : pathname;
       router.push(buildKaiImportRoute(from));
       return;
     }

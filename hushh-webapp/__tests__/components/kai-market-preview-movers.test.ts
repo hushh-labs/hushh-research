@@ -255,7 +255,7 @@ describe("toMoverGroups", () => {
       fireEvent.click(screen.getByRole("button", { name: /AAPL/ }));
       expect(navigate).toHaveBeenCalledOnce();
       const href = (navigate.mock.calls[0]![0] as CustomEvent<{ href: string }>).detail.href;
-      expect(href).toBe("/one/kai?tab=analysis&ticker=AAPL");
+      expect(href).toBe("/one/finance?tab=analysis&ticker=AAPL");
     } finally {
       window.removeEventListener("app-internal-navigation-requested", navigate);
     }
@@ -430,7 +430,7 @@ describe("market route overlays", () => {
       "utf8",
     );
     const analysis = readFileSync(
-      join(process.cwd(), "app/one/kai/analysis/page.tsx"),
+      join(process.cwd(), "app/one/finance/analysis/page.tsx"),
       "utf8",
     );
     const portfolioFlow = readFileSync(
@@ -450,7 +450,7 @@ describe("market route overlays", () => {
 
   it("lets a stock preview return to recommendations without the archived global Search", () => {
     const analysis = readFileSync(
-      join(process.cwd(), "app/one/kai/analysis/page.tsx"),
+      join(process.cwd(), "app/one/finance/analysis/page.tsx"),
       "utf8",
     );
     const preview = readFileSync(
@@ -470,7 +470,7 @@ describe("market route overlays", () => {
 
   it('labels the preview start button "Start analysis debate" on every surface', () => {
     const read = (path: string) => readFileSync(join(process.cwd(), path), "utf8");
-    const analysis = read("app/one/kai/analysis/page.tsx");
+    const analysis = read("app/one/finance/analysis/page.tsx");
     const preview = read("components/kai/cards/stock-comparison-preview.tsx");
     const voice = JSON.parse(read("components/kai/analysis-controls.voice-action-contract.json")) as {
       actions: Array<{ action_id: string; aliases: string[] }>;

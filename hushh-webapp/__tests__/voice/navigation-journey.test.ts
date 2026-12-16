@@ -21,7 +21,7 @@ describe("navigation journeys", () => {
   it("resolves the analysis journey entirely from its contract", () => {
     expect(resolveNavigationJourney("analysis.start")).toEqual({
       goalId: "goal.analysis.start_debate",
-      destinationRoute: "/one/kai?tab=analysis",
+      destinationRoute: "/one/finance?tab=analysis",
       destinationScreen: "kai_analysis",
       navigationActionId: "route.kai_analysis",
       label: "Open stock analysis preview",

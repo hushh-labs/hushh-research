@@ -52,7 +52,7 @@ export function FeedFinanceRecordDetail({ kind, id }: { kind: "statement" | "ins
   }, [attempt, capture, id, kind, ready, session, valid]);
   const current = ready && valid && state?.session === session ? state : null;
   const record = current?.record;
-  const sources = feedResultHref("/one/kai/portfolio/sources");
+  const sources = feedResultHref("/one/finance/portfolio/sources");
   return <AppPageShell as="main" width="reading"><AppPageContentRegion>
     <article className="space-y-5 px-4 py-5" data-testid="feed-finance-record-detail">
       <h1 className="text-xl font-semibold">{record?.title || (kind === "statement" ? "Statement" : "Institution")}</h1>

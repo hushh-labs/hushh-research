@@ -35,7 +35,7 @@ function toHttpsRedirectUrl(origin: string, path: string): string | undefined {
 }
 
 export function resolvePlaidRedirectUri(
-  path: string = ROUTES.KAI_PLAID_OAUTH_RETURN
+  path: string = ROUTES.LEGACY_ONE_KAI_PLAID_OAUTH_RETURN
 ): string | undefined {
   const configuredOrigin = normalizeOrigin(APP_FRONTEND_ORIGIN);
   if (Capacitor.isNativePlatform()) {

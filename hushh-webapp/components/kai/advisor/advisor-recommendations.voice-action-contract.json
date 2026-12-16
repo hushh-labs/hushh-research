@@ -12,7 +12,7 @@
         "investor"
       ],
       "routes": [
-        "/one/kai/portfolio/analysis"
+        "/one/finance/portfolio/analysis"
       ],
       "screens": [
         "kai_portfolio_analysis"

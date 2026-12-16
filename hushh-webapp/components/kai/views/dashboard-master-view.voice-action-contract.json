@@ -28,7 +28,7 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai?tab=portfolio"
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_dashboard"
@@ -42,7 +42,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai?tab=portfolio"
+        "target": "/one/finance?tab=portfolio"
       },
       "control_ids": [],
       "state_exposure": [],
@@ -65,7 +65,7 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai/import"
+          "/one/finance/import"
         ],
         "screens": [
           "kai_portfolio_dashboard",

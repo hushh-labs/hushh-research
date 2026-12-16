@@ -268,7 +268,7 @@ export function PortfolioOverviewView({
                 <div className="w-full text-left">
                   <h4 className={cn(kaiAppCardTitleClassName, "mb-1")}>Analyze Stock</h4>
                   <p className={cn(kaiAppHelperClassName, "text-muted-foreground")}>
-                    Get Kai's investment analysis
+                    Get Finance investment analysis
                   </p>
                 </div>
               </MorphyButton>
@@ -326,7 +326,7 @@ export function PortfolioOverviewView({
             <div>
               <h4 className={cn(kaiAppCardTitleClassName, "mb-1 text-foreground")}>About Your Portfolio</h4>
               <p className={cn(kaiAppCardBodyClassName, "text-muted-foreground")}>
-                Kai tracks your portfolio using encrypted data in your personal vault.
+                Finance tracks your portfolio using encrypted data in your personal vault.
                 All analysis happens with your privacy intact. Holdings data is organized
                 into the financial domain of your Personal Knowledge Model.
               </p>

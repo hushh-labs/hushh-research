@@ -1,7 +1,7 @@
 "use client";
 
 import type { FinancePortfolioPresentation } from "../sharing/finance-portfolio-sharing";
-import { normalizeStaticExportPathname } from "@/lib/navigation/routes";
+import { KAI_MARKET_PATH, normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { useState } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Download, Loader2, Share2 } from "@/components/icons";
@@ -31,9 +31,9 @@ export function PortfolioReportAction({ model, source, period, disabled, busy, o
   const setSharing = (value: boolean) => presentation ? presentation.change(value ? "share" : null) : setLocalSharing(value);
   const pathname = normalizeStaticExportPathname(usePathname() ?? "/");
   const params = useSearchParams();
-  const active = pathname !== "/one/kai" || params.get("tab") === "portfolio";
+  const active = pathname !== KAI_MARKET_PATH || params.get("tab") === "portfolio";
   const visible = open && active;
-  useBackLayer(pathname, visible ? 1 : 0, () => { setOpen(false); return true; }, pathname === "/one/kai" ? { tab: "portfolio" } : undefined);
+  useBackLayer(pathname, visible ? 1 : 0, () => { setOpen(false); return true; }, pathname === KAI_MARKET_PATH ? { tab: "portfolio" } : undefined);
   const portfolioCurrency = resolveModelCurrency(model);
   const money = (value: number, currency = portfolioCurrency) => formatSavedPortfolioMoney(value, currency);
   return <>

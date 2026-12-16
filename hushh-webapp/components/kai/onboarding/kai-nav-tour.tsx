@@ -33,8 +33,8 @@ const TOUR_STEPS = [
   },
   {
     id: "kai-command-bar",
-    title: "Ask Kai",
-    description: "Search a ticker, jump to a section, or ask Kai a question. All from one place.",
+    title: "Ask Finance",
+    description: "Search a ticker, jump to a section, or ask Finance a question. All from one place.",
     icon: Command,
   },
   {
@@ -52,7 +52,7 @@ const TOUR_STEPS = [
   {
     id: "nav-analysis",
     title: "Analysis",
-    description: "Review past research and get Kai's take on your investments.",
+    description: "Review past research and get Finance's take on your investments.",
     icon: LineChart,
   },
   {

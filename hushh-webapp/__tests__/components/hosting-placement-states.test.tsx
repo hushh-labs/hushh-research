@@ -33,7 +33,7 @@ vi.mock("@/lib/services/owner-pod-endpoint", () => ({
   loadPinnedEndpoint: async () => null,
 }));
 vi.mock("next/navigation", () => ({
-  usePathname: () => "/one/kai",
+  usePathname: () => "/one/finance",
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -145,7 +145,7 @@ describe("cloud step placement states", () => {
 
     given({ hostingMode: "byoc", state: "active" });
     render(<KaiPrivateAgentGate><div>kai workspace</div></KaiPrivateAgentGate>);
-    expect(await screen.findByText("Kai will be available on your agent soon.")).toBeTruthy();
+    expect(await screen.findByText("Finance will be available on your agent soon.")).toBeTruthy();
     expect(screen.queryByText("kai workspace")).toBeNull();
     expect(ApiService.apiFetch).not.toHaveBeenCalled();
   });

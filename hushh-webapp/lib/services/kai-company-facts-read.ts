@@ -47,7 +47,7 @@ export async function readKaiCompanyFacts(
   const chunks = Array.from({ length: Math.ceil(missing.length / 8) }, (_, index) => missing.slice(index * 8, index * 8 + 8));
   const results = await Promise.allSettled(chunks.map(async symbols => {
     const query = new URLSearchParams({ symbols: symbols.join(","), ...(data.market === "IN" ? { market: data.market } : {}) });
-    const response = await request(`/api/kai/market/company-facts/${encodeURIComponent(data.userId)}?${query}`, {
+    const response = await request(`/api/finance/market/company-facts/${encodeURIComponent(data.userId)}?${query}`, {
       method: "GET", signal: data.signal,
       headers: { Authorization: `Bearer ${authToken}` },
     });

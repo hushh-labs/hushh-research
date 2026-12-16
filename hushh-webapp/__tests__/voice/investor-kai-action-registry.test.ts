@@ -73,7 +73,7 @@ describe("investor-kai-action-registry", () => {
     expect(getInvestorKaiActionByKaiCommand("dashboard")).toBeNull();
     expect(getInvestorKaiActionById("route.kai_dashboard")?.wiring).toMatchObject({
       status: "wired",
-      binding: { kind: "route", href: "/one/kai?tab=portfolio" },
+      binding: { kind: "route", href: "/one/finance?tab=portfolio" },
     });
 
     const voiceAction = getInvestorKaiActionByVoiceToolCall({

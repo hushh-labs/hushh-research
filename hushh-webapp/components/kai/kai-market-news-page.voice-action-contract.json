@@ -28,7 +28,7 @@
       ],
       "reachability": {
         "routes": [
-          "/one/kai/news"
+          "/one/finance/news"
         ],
         "screens": [
           "kai_market_news"
@@ -44,7 +44,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai/news"
+        "target": "/one/finance/news"
       },
       "control_ids": [],
       "state_exposure": [],

@@ -27,7 +27,7 @@ export function readRouteCacheSource(route, contractEntry, { appRoot, pageFileFo
   if (route === "/one/identity-verification") {
     files.add("lib/services/identity-verification-service.ts");
   }
-  if (route === "/one/kai/analysis") {
+  if (route === "/one/finance/analysis" || route === "/one/kai/analysis") {
     // Stock-preview loading lives in this hook, so the page alone would hide its ApiService evidence.
     files.add("lib/kai/use-stock-preview.ts");
   }

@@ -6,6 +6,7 @@ import { History, Loader2 } from "@/components/icons";
 import { KaiControlSurface } from "@/components/app-ui/kai-control-surface";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { useBackLayer } from "@/lib/navigation/back-layers";
+import { KAI_MARKET_PATH } from "@/lib/navigation/routes";
 import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
 import { NativeFinanceLayer, useNativeFinancePaneActive } from "@/components/kai/native-finance-workspace";
 import type { NativeWorkspaceSurfaceRow } from "@/lib/capacitor/native-workspace-surface";
@@ -33,7 +34,7 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
   const [historyOpen, setHistoryOpen] = useState(false);
   const closeHistory = () => { setHistoryOpen(false); onHistoryClose?.(); };
   const isHistoryOpen = active && (historyOpen || historyRequested);
-  useBackLayer("/one/kai", isHistoryOpen ? 1 : 0, () => {
+  useBackLayer(KAI_MARKET_PATH, isHistoryOpen ? 1 : 0, () => {
     closeHistory();
     return true;
   }, { tab: "analysis" });

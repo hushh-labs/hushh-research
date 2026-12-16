@@ -45,7 +45,7 @@ const LazyKaiFlow = dynamic(
 );
 
 const LazyKaiAnalysisPageContent = dynamic(
-  () => import("@/app/one/kai/analysis/page").then((mod) => mod.KaiAnalysisPageContent),
+  () => import("@/app/one/finance/analysis/page").then((mod) => mod.KaiAnalysisPageContent),
   {
     loading: () => (
       <div className="flex min-h-64 w-full items-center justify-center">

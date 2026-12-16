@@ -34,7 +34,9 @@ from .price_history import router as price_history_router
 from .stream import router as stream_router
 from .support import router as support_router
 
-# Create the main Kai router with prefix
+# Canonical Finance router (/api/finance) plus compatibility alias (/api/kai)
+# so live native builds, Gmail/Plaid callbacks, and older clients keep working cleanly.
+finance_router = APIRouter(prefix="/api/finance", tags=["finance"])
 kai_router = APIRouter(prefix="/api/kai", tags=["kai"])
 
 # NOTE: Keep these paths listed for route-contract verification.
@@ -91,20 +93,27 @@ KAI_ROUTE_CONTRACT_PATHS = [
     "/stock-preview/{user_id}",
 ]
 
-# Include all sub-routers (no prefix since main router has /api/kai)
-kai_router.include_router(health_router)
-kai_router.include_router(chat_router)
-kai_router.include_router(portfolio_router)
-kai_router.include_router(plaid_vault_router)
+_FINANCE_SUBROUTERS = (
+    health_router,
+    chat_router,
+    portfolio_router,
+    plaid_vault_router,
+    consent_router,
+    analyze_router,
+    stream_router,
+    decisions_router,
+    losers_router,
+    local_runtime_router,
+    market_insights_router,
+    price_history_router,
+)
+
+for _subrouter in _FINANCE_SUBROUTERS:
+    finance_router.include_router(_subrouter)
+    kai_router.include_router(_subrouter)
+
+# Mail and Support remain under their existing compatibility prefix.
 kai_router.include_router(gmail_router)
-kai_router.include_router(consent_router)
-kai_router.include_router(analyze_router)
-kai_router.include_router(stream_router)
-kai_router.include_router(decisions_router)
-kai_router.include_router(losers_router)
-kai_router.include_router(local_runtime_router)
-kai_router.include_router(market_insights_router)
-kai_router.include_router(price_history_router)
 kai_router.include_router(support_router)
 
 # Export for server.py
