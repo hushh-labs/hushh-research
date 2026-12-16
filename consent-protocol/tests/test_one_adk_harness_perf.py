@@ -1101,6 +1101,43 @@ def test_goal_plan_tool_offers_two_approaches_with_a_legacy_checklist():
     }
 
 
+def test_saved_goal_view_guidance_travels_with_the_chat_tool(monkeypatch):
+    from google.adk.tools.function_tool import FunctionTool
+
+    from hushh_mcp.one_adk.agent_tree import _one_roster_tools
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.goal_plan_proposal import (
+        SAVED_GOALS_TOOL,
+        goal_conversation_instruction,
+        review_saved_goal_workspace,
+    )
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    assert review_saved_goal_workspace not in _one_roster_tools(specialist_model="test-model")
+    roster = _one_roster_tools(specialist_model="test-model", allow_planning_review=True)
+    (review,) = [tool for tool in roster if tool is review_saved_goal_workspace]
+    declaration = FunctionTool(review)._get_declaration()
+    assert declaration.name == SAVED_GOALS_TOOL
+    description = " ".join(declaration.description.split())
+    assert "typed Chat only" in description
+    assert 'intent="view"' in description and "progress" in description
+
+    context = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
+    for environment in ("dev", "uat", "stage_dark", "production"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
+        planning = goal_conversation_instruction(context.state.get)
+        assert bool(planning) is (environment == "dev")
+        assert SAVED_GOALS_TOOL not in planning
+        assert review("goal", "view", tool_context=context) == {
+            "status": "workspace_requested",
+            "type": "goals.workspace",
+            "workspace": {"target": "goal", "intent": "view", "query": ""},
+        }
+    for surface in ("voice", "scheduled_task"):
+        context.state[STATE_EXECUTION_SURFACE] = surface
+        assert review("goal", "view", tool_context=context) == {"status": "invalid_proposal"}
+
+
 def test_saved_goal_workspace_is_an_owner_review_offer_only(monkeypatch):
     from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
     from hushh_mcp.one_adk.goal_plan_proposal import (
