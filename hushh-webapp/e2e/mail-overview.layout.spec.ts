@@ -110,7 +110,9 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         if (workspace === "receipts") {
           await expect(page.getByText("Amazon", { exact: true })).toBeVisible();
           await expect(page.getByTestId("receipt-controls")).toBeVisible();
-          await expect(page.getByRole("heading", { name: "Receipts", level: 2 })).toBeVisible();
+          const receiptsHeader = page.getByTestId("receipts-header");
+          await expect(receiptsHeader.getByRole("heading", { name: "Receipts", level: 2 })).toHaveClass(/\bsr-only\b/);
+          await expect(receiptsHeader.getByRole("tablist", { name: "Receipts view" })).toBeVisible();
           const month = await page.getByTestId("receipt-month-group").first().getByRole("heading").evaluate(element => {
             const style = getComputedStyle(element);
             return [style.fontSize, style.lineHeight, style.fontWeight, style.letterSpacing];
@@ -275,7 +277,7 @@ for (const width of [1600, 1440, 1280, 1024, 820, 768, 430, 393, 375, 360]) {
     const gutter = await sharedReadingGutter(page);
     const cards = await overview.getByTestId("attention-card").evaluateAll(elements => elements.map(element => { const box = element.getBoundingClientRect(); return { left: box.left, top: box.top, width: box.width, height: box.height, right: box.right }; }));
     expect(cards).toHaveLength(4);
-    const perRow = width < 768 || width >= 1600 ? 4 : width >= 1024 ? 3 : 2;
+    const perRow = width < 768 ? 4 : width >= 1024 ? 3 : 2;
     expect(cards.filter(card => Math.abs(card.top - cards[0]!.top) <= 1)).toHaveLength(perRow);
     for (const card of cards) {
       expect(Math.abs(card.height - cards[0]!.height)).toBeLessThanOrEqual(1);
@@ -287,7 +289,7 @@ for (const width of [1600, 1440, 1280, 1024, 820, 768, 430, 393, 375, 360]) {
       expect(cards[0]!.left).toBeGreaterThanOrEqual(frame.x + gutter - 1);
       expect(cards[1]!.left).toBeLessThan(edge.x + edge.width);
       expect(cards[1]!.right).toBeGreaterThan(edge.x + edge.width);
-      await expect(rail).toHaveCSS("scroll-snap-type", "x mandatory");
+      await expect(rail).toHaveCSS("scroll-snap-type", /^x( proximity)?$/);
       await expect(rail).toHaveCSS("scrollbar-width", "none");
     }
     // Recent updates is the one lower section, as wide as the cards above it.
@@ -344,6 +346,7 @@ test.describe("Mail Overview touch scrolling", () => {
     for (let step = 1; step <= 12; step++) {
       await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: start - 22 * step, y }] });
     }
+    await expect.poll(() => rail.evaluate(el => el.scrollLeft)).toBeGreaterThan(100);
     await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await expect.poll(() => rail.evaluate(el => el.scrollLeft)).toBeGreaterThan(100);
     await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
@@ -361,6 +364,21 @@ test.describe("Mail Overview touch scrolling", () => {
     })).toBe(true);
     await page.screenshot({ path: testInfo.outputPath("mail-bottom-clearance-375.png") });
   });
+});
+
+test("Mail Overview at 375px can settle between cards during horizontal trackpad scrolling", async ({ page }, testInfo) => {
+  const overview = await openBrief(page, { width: 375 });
+  const rail = overview.getByTestId("attention-list");
+  const box = (await rail.boundingBox())!;
+  const cards = await rail.getByTestId("attention-card").evaluateAll(elements => elements.slice(0, 2).map(element => element.getBoundingClientRect().x));
+  const stride = cards[1]! - cards[0]!;
+  const midpoint = Math.round(stride / 2);
+  await page.mouse.move(box.x + 30, box.y + box.height / 2);
+  await page.mouse.wheel(midpoint, 0);
+  await expect.poll(() => rail.evaluate(el => el.scrollLeft)).toBeGreaterThan(stride * 0.3);
+  await expect.poll(() => rail.evaluate(el => el.scrollLeft)).toBeLessThan(stride * 0.7);
+  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+  await page.screenshot({ path: testInfo.outputPath("mail-overview-scroll-375.png") });
 });
 
 for (const width of [1440, 393]) {

@@ -65,7 +65,7 @@ for (const width of [360, 375, 430, 768, 1024, 1280, 1600]) {
 
       const cards = await boxes(page, "attention-card");
       expect(cards).toHaveLength(4);
-      const perRow = width < 768 || width >= 1600 ? 4 : width >= 1024 ? 3 : 2;
+      const perRow = width < 768 ? 4 : width >= 1024 ? 3 : 2;
       const firstRow = cards.filter((card) => Math.abs(card.y - cards[0]!.y) < 1);
       expect(firstRow).toHaveLength(perRow);
       await expect(page.getByTestId("all-in-followups")).toHaveText("Show all 6");
@@ -89,7 +89,7 @@ for (const width of [360, 375, 430, 768, 1024, 1280, 1600]) {
         const edge = (await rail.boundingBox())!;
         expect(cards[1]!.x).toBeLessThan(edge.x + edge.width);
         expect(cards[1]!.right).toBeGreaterThan(edge.x + edge.width);
-        await expect(rail).toHaveCSS("scroll-snap-type", "x mandatory");
+        await expect(rail).toHaveCSS("scroll-snap-type", /^x( proximity)?$/);
         await expect(rail).toHaveCSS("scrollbar-width", "none");
       }
       await expect(page.getByTestId("update-badge")).toHaveCount(0);

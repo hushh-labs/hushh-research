@@ -1051,12 +1051,21 @@ describe("ProfileReceiptsPage", () => {
     );
   });
 
-  it("opens connected receipts automatically without a Start sync control", async () => {
+  it("opens receipts automatically and keeps Disconnect available during the scan", async () => {
+    let finish!: (value: Awaited<ReturnType<typeof GmailReceiptsService.scanReceipts>>) => void;
+    vi.mocked(GmailReceiptsService.scanReceipts).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     render(<ProfileReceiptsPage initialWorkspace="receipts" />);
     await startReceiptSync();
-    expect(screen.queryByRole("button", { name: /Start sync|Refresh/ })).toBeNull();
+
+    expect(screen.queryByRole("button", { name: /Start sync|Refresh|Sync receipts|Syncing receipts|Sync unavailable/i })).toBeNull();
     expect(screen.queryByTestId("receipt-sync-hero")).toBeNull();
     expect(screen.getByTestId("receipt-sync-toolbar")).toBeVisible();
+    const confirmation = await openDisconnectConfirmation();
+    expect(within(confirmation).getByRole("button", { name: "Disconnect" })).toBeEnabled();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Keep connected" }));
+    expect(gmailView.disconnectGmail).not.toHaveBeenCalled();
+
+    await act(async () => finish({ items: [], page: 1, per_page: 6, total: 0, has_more: false, coverage: makeLiveCoverage(1) }));
   });
 
   it("restores a mailbox before its delayed scan and ignores its response after another switch", async () => {

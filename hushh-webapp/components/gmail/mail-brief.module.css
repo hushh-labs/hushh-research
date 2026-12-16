@@ -304,7 +304,8 @@
     overflow-x: auto;
     overscroll-behavior-inline: contain;
     scroll-padding-inline: 2px;
-    scroll-snap-type: x mandatory;
+    /* Native scrolling can coast between cards and aligns when it settles near an edge. */
+    scroll-snap-type: x proximity;
     scrollbar-width: none;
   }
   .attentionGrid::-webkit-scrollbar { display: none; }
@@ -316,10 +317,6 @@
 }
 @media (width >= 1024px) {
   .cards.attentionGrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (width >= 1600px) {
-  .cards.attentionGrid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .attentionGrid .card { padding-inline: 8px; }
 }
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
   .card { transition: transform 180ms ease-out, box-shadow 180ms ease-out; }

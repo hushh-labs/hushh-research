@@ -40,7 +40,7 @@ async function openReceipts(
   }));
   await page.goto("http://localhost/mail-workspace");
   await awaitProductFont(page);
-  await expect(page.getByRole("heading", { name: "Receipts", level: 2 })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Receipts view" })).toBeVisible();
 }
 
 const paymentCalls: string[] = [];
@@ -65,19 +65,45 @@ async function expectLastRowClearsBottomBar(page: Page, rowTestId: string) {
   expect(row.y + row.height).toBeLessThanOrEqual(bar.y + 1);
 }
 
-for (const width of [393, 1024, 1440]) {
+for (const width of [375, 393, 1024, 1440]) {
   test(`All receipts matches the reference structure at ${width}px`, async ({ page }, testInfo) => {
     await openReceipts(page, width);
-    await expect(page.getByRole("button", { name: /Activity/ })).toBeVisible();
-    await expect(page.getByRole("tab", { name: "All receipts" })).toHaveAttribute("aria-selected", "true");
+    const workspaceTabs = page.getByRole("tablist", { name: "Gmail workspace" });
+    await expect(workspaceTabs.getByRole("tab")).toHaveText(["Overview", "Follow-ups", "Receipts"]);
+    await expect(workspaceTabs.getByRole("tab", { name: "Receipts" })).toHaveAttribute("aria-selected", "true");
+    const header = page.getByTestId("receipts-header");
+    await expect(header.getByRole("heading", { name: "Receipts", level: 2 })).toHaveClass(/\bsr-only\b/);
+    const tabs = header.getByRole("tablist", { name: "Receipts view" });
+    await expect(tabs.getByRole("tab")).toHaveText(["All receipts", "Recurring"]);
+    await expect(tabs).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    const all = tabs.getByRole("tab", { name: "All receipts" });
+    await expect(all).toHaveAttribute("aria-selected", "true");
+    await expect(all).toHaveCSS("border-bottom-width", "2px");
+    await expect(all).toHaveCSS("border-bottom-color", await all.evaluate(element => getComputedStyle(element).color));
+    const action = header.getByRole("button", { name: "Activity", exact: true });
+    const main = (await workspaceTabs.boundingBox())!;
+    const row = (await header.boundingBox())!;
+    const links = (await tabs.boundingBox())!;
+    const activity = (await action.boundingBox())!;
+    expect(links.y).toBeGreaterThanOrEqual(main.y + main.height);
+    await expect(page.getByRole("button", { name: /^(?:sync(?:ing)? receipts|sync unavailable)/i })).toHaveCount(0);
+    expect(links.y - (main.y + main.height)).toBeLessThan(64);
+    expect(Math.abs(links.x - row.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(activity.y - links.y)).toBeLessThanOrEqual(1);
+    expect(activity.x).toBeGreaterThan(links.x + links.width);
+    expect(Math.abs(activity.x + activity.width - (row.x + row.width))).toBeLessThanOrEqual(1);
     const card = page.getByTestId("insight-card");
     await expect(card).toContainText("You pay for 5 subscription plans");
     await expect(card).toContainText("₹1,395 a month");
     await expect(card.getByRole("button", { name: "Review plans" })).toBeVisible();
     await expect(page.getByRole("button", { name: /See all/ })).toBeVisible();
     await expect(page.getByPlaceholder("Search receipts")).toBeVisible();
-    await expect(page.getByTestId("receipt-date-filter")).toHaveValue("all");
-    await expect(page.getByTestId("receipt-type-filter").getByRole("option", { name: "Due", exact: true })).toHaveCount(0);
+    await expect(page.getByTestId("receipt-date-filter")).toHaveText("All dates");
+    await page.getByTestId("receipt-type-filter").click();
+    const types = page.getByRole("listbox");
+    await expect(types.getByRole("option", { name: "All types", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(types.getByRole("option", { name: "Due", exact: true })).toHaveCount(0);
+    await page.keyboard.press("Escape");
     const december = page.getByTestId("receipt-month-group").first();
     await expect(december.getByRole("heading", { name: "December 2026" })).toBeVisible();
     await expect(december.getByTestId("receipt-month-summary")).toContainText("2 payments");
@@ -222,17 +248,43 @@ test("Back from Recurring returns to All receipts; sheets open and close", async
   await expect(page.getByTestId("activity-sheet")).toBeVisible();
 });
 
+test("Manage mailboxes offers Disconnect from all three Mail tabs", async ({ page }) => {
+  await openReceipts(page, 375);
+  const workspaceTabs = page.getByRole("tablist", { name: "Gmail workspace" });
+  for (const name of ["Receipts", "Overview", "Follow-ups"]) {
+    await workspaceTabs.getByRole("tab", { name, exact: true }).click();
+    await expect(workspaceTabs.getByRole("tab", { name, exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("button", { name: /^(?:sync(?:ing)? receipts|sync unavailable)/i })).toHaveCount(0);
+    await page.getByRole("button", { name: "Manage mailboxes" }).click();
+    const dialog = page.getByRole("dialog", { name: "Mailboxes" });
+    const disconnect = dialog.getByRole("button", { name: /^Disconnect .+@/ });
+    await expect(disconnect).toBeEnabled();
+    await disconnect.click();
+    await expect(dialog.getByTestId("mail-disconnect-confirm")).toContainText(/^Disconnect .+@/);
+    await dialog.getByRole("button", { name: "Keep connected" }).click();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  }
+});
+
 test("Search and filters work, and the last rows stay above the bottom bar", async ({ page }) => {
   await openReceipts(page, 393);
   await page.getByPlaceholder("Search receipts").fill("maple");
   await expect(page.getByTestId("receipt-row")).toHaveCount(4);
   await page.getByPlaceholder("Search receipts").fill("");
-  await page.getByTestId("receipt-type-filter").selectOption("recurring");
+  const type = page.getByTestId("receipt-type-filter");
+  const date = page.getByTestId("receipt-date-filter");
+  const options = page.getByRole("listbox");
+  await type.click();
+  await options.getByRole("option", { name: "Recurring", exact: true }).click();
   await expect(page.getByTestId("receipt-row").first()).toBeVisible();
-  await page.getByTestId("receipt-date-filter").selectOption("last_30_days");
+  await date.click();
+  await options.getByRole("option", { name: "Last 30 days", exact: true }).click();
   await expectLastRowClearsBottomBar(page, "receipt-row");
-  await page.getByTestId("receipt-type-filter").selectOption("all");
-  await page.getByTestId("receipt-date-filter").selectOption("all");
+  await type.click();
+  await options.getByRole("option", { name: "All types", exact: true }).click();
+  await date.click();
+  await options.getByRole("option", { name: "All dates", exact: true }).click();
   await showRecurring(page);
   await expectLastRowClearsBottomBar(page, "bill-row");
 });
@@ -351,7 +403,7 @@ test("Keep it is remembered across a reload, and the same evidence never asks a 
   await expect(card).toHaveCount(0);
   await page.reload();
   await awaitProductFont(page);
-  await expect(page.getByRole("heading", { name: "Receipts", level: 2 })).toBeVisible();
+  await expect(page.getByRole("tablist", { name: "Receipts view" })).toBeVisible();
   await expect(page.getByTestId("receipt-month-group").first()).toBeVisible();
   await expect(page.getByTestId("insight-card")).toHaveCount(0);
   await page.waitForTimeout(2500);
