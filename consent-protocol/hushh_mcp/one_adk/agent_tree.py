@@ -1861,6 +1861,8 @@ async def ask_consent_agent(
     only for a review Nav owns. One handles information requests, sharing, grants,
     revocation and withdrawal directly. Use list_my_connections for connection lookups.
     """
+    # This handoff preserves One's explicit target. It never examines request words to choose a subagent.
+    # A matching journey below may decline the handoff, but cannot switch the target.
     agent_id = {"consent": "agent_nav", "connections": "agent_connections"}.get(target)
     if agent_id is None:
         return {
