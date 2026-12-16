@@ -17,6 +17,75 @@ const message: OpenChatMessage = {
 };
 beforeEach(() => { api.react.mockReset(); api.image.mockReset(); api.copy.mockReset().mockResolvedValue(true); api.copied.mockReset(); api.copyFailed.mockReset(); window.localStorage.clear(); });
 
+test("retains a pending third reaction while refreshing other emoji counts", async () => {
+  let finish!: (value: unknown) => void;
+  api.react.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const baseline = [{ emoji: "❤️", count: 2, reactedByViewer: false }, { emoji: "😂", count: 1, reactedByViewer: false }];
+  const props = { message: { ...message, reactions: baseline }, session, visible: true, layoutBlocked: false,
+    scrollRoot: { current: null }, onMediaError: vi.fn(), onViewerChange: vi.fn(), onAction: vi.fn() };
+  const view = render(<CircleChatMessage {...props} />);
+  fireEvent.contextMenu(screen.getByText("Hello"));
+  await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "React 👍" })));
+  expect(screen.getByRole("button", { name: "👍, 1 reactions, you reacted" })).toBeVisible();
+  view.rerender(<CircleChatMessage {...props} message={{ ...props.message,
+    reactions: [{ ...baseline[0]!, count: 5 }, baseline[1]!] }} />);
+  expect(screen.getByRole("button", { name: "👍, 1 reactions, you reacted" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "❤️, 5 reactions" })).toBeVisible();
+  await act(async () => finish({ messageId: message.id, reactions: [...baseline, { emoji: "👍", count: 1, reactedByViewer: true }] }));
+  expect(screen.getByRole("button", { name: "❤️, 5 reactions" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "👍, 1 reactions, you reacted" })).toBeVisible();
+});
+
+test("rolls a failed removal back to the latest refreshed count", async () => {
+  let reject!: (error: Error) => void;
+  api.react.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+  const props = { message: { ...message, reactions: [{ emoji: "❤️", count: 4, reactedByViewer: true }] }, session,
+    visible: true, layoutBlocked: false, scrollRoot: { current: null }, onMediaError: vi.fn(), onViewerChange: vi.fn() };
+  const view = render(<CircleChatMessage {...props} />);
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "❤️, 4 reactions, you reacted" })));
+  view.rerender(<CircleChatMessage {...props} message={{ ...props.message,
+    reactions: [{ emoji: "❤️", count: 7, reactedByViewer: true }] }} />);
+  expect(screen.getByRole("button", { name: "❤️, 6 reactions" })).toBeVisible();
+  await act(async () => reject(new Error("Reaction failed")));
+  expect(screen.getByRole("button", { name: "❤️, 7 reactions, you reacted" })).toBeVisible();
+});
+
+test.each(["success", "failure"])("preserves a newer server echo after delayed reaction %s", async outcome => {
+  let finish!: () => void;
+  api.react.mockImplementationOnce(() => new Promise((resolve, reject) => { finish = () => outcome === "success"
+    ? resolve({ messageId: message.id, reactions: [{ emoji: "❤️", count: 3, reactedByViewer: true }] })
+    : reject(new Error("Late failure")); }));
+  const settled = vi.fn();
+  const props = { message, session, visible: true, layoutBlocked: false, scrollRoot: { current: null },
+    onMediaError: vi.fn(), onViewerChange: vi.fn(), onReactionSettled: settled, onAction: vi.fn() };
+  const view = render(<CircleChatMessage {...props} />);
+  fireEvent.contextMenu(screen.getByText("Hello"));
+  await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "React ❤️" })));
+  view.rerender(<CircleChatMessage {...props} message={{ ...message,
+    reactions: [{ emoji: "❤️", count: 9, reactedByViewer: true }] }} />);
+  await act(async () => finish());
+  expect(screen.getByRole("button", { name: "❤️, 9 reactions, you reacted" })).toBeVisible();
+  expect(settled).toHaveBeenCalledExactlyOnceWith(message.id, undefined);
+});
+
+test.each(["delete", "session", "unmount"])("ignores a reaction completion after %s", async change => {
+  let reject!: (error: Error) => void;
+  api.react.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+  const settled = vi.fn();
+  const props = { message, session, visible: true, layoutBlocked: false, scrollRoot: { current: null },
+    onMediaError: vi.fn(), onViewerChange: vi.fn(), onReactionSettled: settled, onAction: vi.fn() };
+  const view = render(<CircleChatMessage {...props} />);
+  fireEvent.contextMenu(screen.getByText("Hello"));
+  await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "React ❤️" })));
+  if (change === "delete") view.rerender(<CircleChatMessage {...props} message={{ ...message, deletedForEveryoneAt: "2026-12-11T12:00:00Z" }} />);
+  else if (change === "session") view.rerender(<CircleChatMessage {...props} session={{ ...session, userId: "carol" }} />);
+  else view.unmount();
+  await act(async () => reject(new Error("Late failure")));
+  expect(screen.queryByRole("button", { name: "❤️, 1 reactions, you reacted" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/Reaction could not be saved/)).not.toBeInTheDocument();
+  expect(settled).not.toHaveBeenCalled();
+});
+
 test("hides contact-only Circle sender, reply and membership labels without changing identity targets", () => {
   const target = { ...message, id: "original", senderName: "member@example.test", content: { text: "Quoted body" } };
   const onJump = vi.fn();
