@@ -322,11 +322,15 @@ class _RequestService(InformationRequestService):
 
     async def _rows(self, sql: str, params: dict[str, Any]):
         world = self._world
-        if "SELECT bundle_id, request_fingerprint FROM one_information_request_bundles" in sql:
+        if (
+            "SELECT bundle_id, request_fingerprint" in sql
+            and "FROM one_information_request_bundles" in sql
+        ):
             return [
                 {
                     "bundle_id": bundle["bundle_id"],
                     "request_fingerprint": bundle["request_fingerprint"],
+                    "subject_user_id": bundle["subject_user_id"],
                 }
                 for bundle in world.bundles.values()
                 if bundle["requester_user_id"] == params["requester"]

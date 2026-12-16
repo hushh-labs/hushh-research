@@ -479,6 +479,7 @@ async def test_mirrored_question_retry_preserves_duplicate_and_terminal_state(
 
     service = PkmAnswerRequestService(_db(answer_engine))
     with answer_engine.begin() as connection:
+        connection.execute(text("DROP TABLE IF EXISTS test_mirror_receipts"))
         connection.execute(text("CREATE TABLE test_mirror_receipts (request_id UUID PRIMARY KEY)"))
 
     def record_card(connection, requester, owner, identifier):

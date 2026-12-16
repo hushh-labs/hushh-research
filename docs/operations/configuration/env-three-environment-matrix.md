@@ -395,14 +395,14 @@ failed intermittently on 2026-10-29.
 The deployment compiler reads the packaged default and pins both existing
 `HUSHH_UAT_MANAGED_AI_PROVIDER` and `HUSHH_UAT_MANAGED_TEXT_PROVIDER` values on
 the candidate revision. These internal verification pins take precedence over
-the file at runtime; conflicting pins fail closed. Both Drive workers inherit
-the verified API binding. Operators should edit the file, rather than manually
+the file at runtime; conflicting pins fail closed. Any retained Drive workers inherit
+the verified API binding. Absent workers stay retired. Operators should edit the file, rather than manually
 change those pins independently. The existing exact-image readiness and
 promotion gates remain mandatory. They require the configured provider's complete
 bundle, including chat tool round trips and voice audio; a healthy alternate
 cannot silently replace the configured choice. Config validation proves shape,
 not live quota, model quality or availability. Azure remains the fleet default;
-the packaged Drive override selects Vertex in the API and both Drive workers.
+the packaged Drive override selects Vertex in the API and any retained Drive workers.
 
 The file is packaged with the backend. A source edit takes effect through the
 normal authorized backend release/restart, including affected workers; it does
