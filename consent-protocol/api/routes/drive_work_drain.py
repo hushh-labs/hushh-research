@@ -48,14 +48,28 @@ _V1_DRAIN_STAGE = "v1"
 _MAX_DRAIN_BODY_BYTES = 64
 
 
-def _drain_enabled() -> bool:
-    """Keep the operational route unavailable unless this worker enables it."""
-    environment = str(os.getenv("ENVIRONMENT") or "").strip().lower()
-    return (
-        environment in {"production", "uat", "test", "local", "development"}
-        and str(os.getenv("DRIVE_WORK_DRAIN_ENABLED") or "").strip().lower() == "true"
-        and str(os.getenv("DRIVE_WORKER_MODE") or "").strip().lower() == "true"
-    )
+def _admitted_stages() -> frozenset[str]:
+    """Bind one runtime role to the verified request before selecting any work."""
+    environment = os.getenv("ENVIRONMENT", "").strip().lower()
+    worker = os.getenv("DRIVE_WORKER_MODE", "false").strip().lower()
+    drain = os.getenv("DRIVE_WORK_DRAIN_ENABLED", "").strip().lower()
+    v1 = os.getenv("DRIVE_WORKER_V1_ONLY", "false").strip().lower()
+    issued = os.getenv("DRIVE_ISSUED_MAINTENANCE_ENABLED", "false").strip().lower()
+    if issued == "true":
+        if (
+            environment in {"production", "uat"}
+            and os.getenv("K_SERVICE") == "consent-protocol"
+            and worker == drain == v1 == "false"
+        ):
+            return frozenset({"issued"})
+        return frozenset()
+    if (
+        issued == "false"
+        and environment in {"production", "uat", "test", "local", "development"}
+        and worker == drain == "true"
+    ):
+        return frozenset({_V1_DRAIN_STAGE, "groups"}) if v1 == "true" else _DRAIN_STAGES
+    return frozenset()
 
 
 def _configuration() -> tuple[str, str, str]:
@@ -119,9 +133,10 @@ def _unauthorized() -> HTTPException:
     )
 
 
-async def _require_scheduler_oidc(request: Request) -> None:
+async def _require_scheduler_oidc(request: Request) -> frozenset[str]:
     """Accept only the configured same-project Cloud Scheduler identity."""
-    if not _drain_enabled():
+    stages = _admitted_stages()
+    if not stages:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail={
@@ -177,13 +192,14 @@ async def _require_scheduler_oidc(request: Request) -> None:
         or claimed_audience != audience
     ):
         raise _unauthorized()
+    return stages
 
 
 @router.post("/drain")
 async def drain_drive_work(
     request: Request,
     response: Response,
-    _authorized: None = Depends(_require_scheduler_oidc),
+    allowed_stages: frozenset[str] = Depends(_require_scheduler_oidc),
 ) -> dict[str, Any]:
     """Run only the fixed stage named by the authenticated scheduler job."""
     response.headers.update(NO_STORE)
@@ -197,11 +213,6 @@ async def drain_drive_work(
         # The previous scheduler sends {}. Keep that one legacy shape mapped
         # to documents, so rollback to its exact prior target remains safe.
         stage = "documents" if payload == {} else payload["stage"]
-        allowed_stages = (
-            frozenset({_V1_DRAIN_STAGE, "groups"})
-            if str(os.getenv("DRIVE_WORKER_V1_ONLY") or "").strip().lower() == "true"
-            else _DRAIN_STAGES
-        )
         if (
             not isinstance(payload, dict)
             or (payload and set(payload) != {"stage"})
@@ -217,15 +228,17 @@ async def drain_drive_work(
             headers=NO_STORE,
         ) from None
     try:
-        retention = safe_retention_result(await ConnectorAttemptRetention().purge_batch())
-        # Independent metadata cleanup; migration-first rollout and collection
-        # failures must never prevent domain work from draining.
-        try:
-            from hushh_mcp.services.product_activity import purge_expired
+        retention = {}
+        if stage != "issued":
+            retention = safe_retention_result(await ConnectorAttemptRetention().purge_batch())
+            # Independent metadata cleanup; migration-first rollout and collection
+            # failures must never prevent domain work from draining.
+            try:
+                from hushh_mcp.services.product_activity import purge_expired
 
-            await run_in_threadpool(purge_expired)
-        except Exception:  # noqa: BLE001 - bounded optional observation maintenance
-            pass
+                await run_in_threadpool(purge_expired)
+            except Exception:  # noqa: BLE001 - bounded optional observation maintenance
+                pass
         result = await DriveWorkDrain().run(
             stage=stage,
             max_jobs_per_worker=MAX_JOBS_PER_WORKER,

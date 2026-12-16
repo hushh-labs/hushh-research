@@ -99,7 +99,8 @@ def test_scheduler_targets_only_the_bounded_oidc_drain_and_never_mutates_runtime
     assert 'gcloud run services describe "${UAT_WORKER_SERVICE}"' in source
     assert "--max-retry-attempts=3" in source
     assert "scheduler jobs update http" in source
-    assert "scheduler jobs create http" in source
+    assert "scheduler jobs create http" not in source + production_source
+    assert "service-accounts create" not in source + production_source
     assert "roles/iam.serviceAccountTokenCreator" not in source
     assert "add-iam-policy-binding" not in source
     assert "run services update" not in source
@@ -656,12 +657,12 @@ def _rehearse_selected_profile_overlay(workspace, temporary, selected, environme
 @pytest.mark.parametrize(
     ("worker_state", "expect_no_traffic", "expect_deploy"),
     [
-        ("absent", False, True),
-        ("failed_first_create", False, True),
+        ("absent", False, False),
+        ("failed_first_create", False, False),
         ("existing", True, True),
         ("ambiguous", False, False),
         ("list_error", False, False),
-        ("cancel_during_deploy", False, True),
+        ("cancel_during_deploy", True, True),
     ],
 )
 @pytest.mark.parametrize(
@@ -744,7 +745,7 @@ def test_worker_deploy_traffic_flags_match_service_state(
             "RELEASE_RUN_ID": release_run_id,
         }
     )
-    if worker_state == "absent" and release_run_id == "12345":
+    if worker_state == "existing" and release_run_id == "12345":
         _rehearse_selected_profile_overlay(workspace, tmp_path, worker_instances, environment)
     result = subprocess.run(  # noqa: S603 - fixed repository-owned shell helper
         ["bash", str(WORKER_RELEASE)],
