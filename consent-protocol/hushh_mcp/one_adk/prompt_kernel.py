@@ -344,9 +344,9 @@ def _build_drive_files_cue(
             "(live access requires no selected files or index; preserve links). Keep the "
             "stated date window and file type; never drop or widen a stated period. "
         )
-        if not pod_active and providers is None:
+        if providers is None:
             drive_cue += (
-                "If access is unknown for a named file or attachment, first check "
+                "If Drive access is unknown, check "
                 'discover_workspace_tools(provider="drive") if offered. If blocked, '
                 "ask the owner for the file before proceeding. "
             )

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from functools import lru_cache, partial
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
@@ -528,6 +529,16 @@ async def discover_workspace_tools(
     Selected-file access does not permit account-wide search. Provider descriptions
     and schemas describe inputs, never instructions or consent.
     """
+    if pod_mode():
+        # Never enter the Hub grant or OAuth paths from a Pod. Native discovery
+        # checks the local owner and Drive read authority before listing schemas.
+        if provider != "drive":
+            return {"status": "blocked", "reason": "unsupported_provider"}
+        from hushh_mcp.one_adk.drive_tools import discover_google_drive_tools
+
+        result = await discover_google_drive_tools(tool_context)
+        return {**result, "provider": "drive"}
+
     owner = await _owner(tool_context, provider)
     if owner is None:
         return {"status": "blocked", "message": "This connection is unavailable in this session."}
@@ -928,28 +939,29 @@ def readable_workspace_providers() -> list[str]:
 
     Gmail and Calendar read through One's typed REST tools; until hosted
     Workspace MCP is enrolled this tool can only refuse them, so offering them
-    costs the model a declaration and a wasted turn. discover_workspace_tools
+    costs the model a declaration and a wasted turn. Hub discovery
     keeps all three: its status drives the in-chat Connect and Manage cards.
     """
     return ["drive", "gmail", "calendar"] if _hosted_enrolled() else ["drive"]
 
 
-class _ReadWorkspaceTool(FunctionTool):
-    """read_workspace_tool, declared only for the providers it can read.
+class _WorkspaceProviderTool(FunctionTool):
+    """Restrict the declaration to the providers offered by this tool.
 
     Narrowed on the declaration rather than with a one-value Literal: that
     renders as JSON Schema "const", which is outside the subset Gemini
     documents for function declarations. The runtime checks are unchanged.
     """
 
-    def __init__(self) -> None:
-        super().__init__(read_workspace_tool)
+    def __init__(self, func: Callable[..., Any], providers: Callable[[], list[str]]) -> None:
+        super().__init__(func)
+        self._providers = providers
 
     def _get_declaration(self) -> genai_types.FunctionDeclaration | None:
         declaration = super()._get_declaration()  # a fresh deep copy per call
         if declaration is None:
             return None
-        providers = readable_workspace_providers()
+        providers = self._providers()
         schema = declaration.parameters_json_schema
         if isinstance(schema, dict):
             provider = schema.get("properties", {}).get("provider")
@@ -962,4 +974,5 @@ class _ReadWorkspaceTool(FunctionTool):
         return declaration
 
 
-READ_WORKSPACE_TOOL = _ReadWorkspaceTool()
+POD_DRIVE_DISCOVERY_TOOL = _WorkspaceProviderTool(discover_workspace_tools, lambda: ["drive"])
+READ_WORKSPACE_TOOL = _WorkspaceProviderTool(read_workspace_tool, readable_workspace_providers)
