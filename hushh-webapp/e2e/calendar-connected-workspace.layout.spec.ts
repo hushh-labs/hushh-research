@@ -70,7 +70,7 @@ test("@presentation Calendar account pickers show verified portraits and readabl
     await page.getByRole("tab", { name: section, exact: true }).click();
     const picker = page.getByTestId("calendar-account-chip");
     await expect(page.getByRole("button", { name: /^Calendar account:/ })).toHaveCount(0);
-    if (section === "Invitations") await expect(page.getByRole("heading", { name: "Needs your reply" })).toBeVisible();
+    if (section === "Invitations") await expect(page.getByRole("heading", { name: "Needs your reply" })).toHaveCount(3);
     await picker.press("Enter");
     await expect(picker).toHaveAttribute("aria-expanded", "true");
     const owner = page.getByRole("menuitemradio", { name: /qa-owner@example.com/ });
@@ -506,7 +506,7 @@ for (const width of [390, 1280]) {
     const fixture = await openFixture(page, width, false, "standard", false, true);
     await page.route("**/api/one/calendar/meetings", route => {
       const body = route.request().postDataJSON() as { date: string; time_zone: string; query: string; mode?: string; account_id: string };
-      if (body.mode === "activity" || body.mode === "history") return route.fulfill({
+      if (body.mode === "activity" || body.mode === "archive") return route.fulfill({
         json: { account_id: body.account_id, complete: true, memory_complete: true, next_offset: null, events: [] },
       });
       const rows = [
@@ -607,7 +607,8 @@ for (const width of [390, 1280]) {
     });
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
     const cards = page.getByRole("article");
-    await expect(cards).toHaveCount(11);
+    await expect(cards).toHaveCount(10);
+    await expect(page.getByRole("article", { name: "QA Tomorrow" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Needs your reply" })).toHaveCount(1);
     await expect(page.getByRole("tablist", { name: "Invitation filters" })).toHaveCount(0);
     await page.screenshot({ path: path.join(screenshotDirectory, `invitations-day-list-${width}.png`) });
@@ -626,7 +627,7 @@ for (const width of [390, 1280]) {
     const before = reads;
     await page.getByRole("tab", { name: "Schedule", exact: true }).click();
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-    await expect(cards).toHaveCount(11);
+    await expect(cards).toHaveCount(10);
     await expect(page.getByRole("status", { name: "Invitations loading" })).toHaveCount(0);
     expect(reads).toBe(before);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -826,7 +827,7 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
     return route.abort();
   });
   await page.getByRole("tab", { name: "Insights", exact: true }).click();
-  await page.getByRole("button", { name: "View all" }).click();
+  await page.getByRole("button", { name: "Follow-ups", exact: true }).click();
   const next = page.getByRole("button", { name: "Go to next page" });
   await expect(next).toHaveCSS("font-size", "12px");
   await expect(next).toHaveCSS("line-height", "18px");

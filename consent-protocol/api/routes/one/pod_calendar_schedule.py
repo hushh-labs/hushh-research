@@ -131,6 +131,13 @@ def _event(item: dict[str, Any], owner: str, account: str) -> dict[str, Any]:
         shaped["recurring_event_id"] = _key(
             owner, account, f"series:{item['calendar_id']}:{series}"
         )
+    uid = item.get("ical_uid")
+    if isinstance(uid, str) and uid:
+        from hushh_mcp.services.calendar_invitations import occurrence_key
+
+        shaped["occurrence_ref"] = _key(owner, "calendar-occurrence", str(occurrence_key(item)))
+    organizer = item.get("organizer")
+    shaped["can_manage"] = isinstance(organizer, dict) and organizer.get("self") is True
     attendees = [a for a in item.get("attendees") or [] if isinstance(a, dict)]
     own = next((a for a in attendees if a.get("self") is True), None)
     if own and own.get("response_status") in _RESPONSES:

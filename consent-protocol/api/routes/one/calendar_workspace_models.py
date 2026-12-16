@@ -19,8 +19,8 @@ class CalendarInsightsDay(CalendarDay):
 
 
 class CalendarMeetingPage(CalendarInsightsDay):
-    mode: Literal["files", "activity", "history"] = "files"
-    history_offset: int = Field(default=0, ge=0, le=1199, strict=True)
+    mode: Literal["files", "history", "activity", "archive"] = "files"
+    history_offset: int = Field(default=0, ge=0, le=1199)
     cursor: str | None = Field(default=None, min_length=40, max_length=40000)
     query: str = Field(default="", max_length=120)
     kind: str = Field(default="all", pattern="^(all|recording|notes)$")

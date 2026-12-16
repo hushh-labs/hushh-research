@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 
 from hushh_mcp.services.calendar_insights_memory import (
+    CalendarInsightsMemory,
     confirmed_change,
     event_revision,
     insights_memory,
@@ -16,8 +17,7 @@ from hushh_mcp.services.calendar_insights_memory import (
 from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
 from hushh_mcp.services.calendar_schedule_service import day_window
 
-Mode = Literal["activity", "history"]
-HISTORY_DAYS = 90
+Mode = Literal["activity", "archive"]
 
 
 def activity_event(
@@ -72,6 +72,25 @@ def activity_event(
     }
 
 
+async def _cancellation_receipts(
+    service: CalendarInsightsService, memory: CalendarInsightsMemory
+) -> list[dict[str, Any]]:
+    if memory.private:
+        from hushh_mcp.services.pod_action_proposals import pod_action_proposals
+
+        rows: list[dict[str, Any]] = await pod_action_proposals().calendar_cancellations(
+            owner_id=memory.owner, account_id=memory.account, account_subject=memory.subject
+        )
+        return rows
+    reader = getattr(service.calendar.proposals, "calendar_cancellations", None)
+    if not callable(reader):
+        return []
+    result: list[dict[str, Any]] = await reader(
+        user_id=memory.owner, account_id=memory.account, subject=memory.subject
+    )
+    return result
+
+
 async def read_activity(
     service: CalendarInsightsService,
     *,
@@ -82,94 +101,87 @@ async def read_activity(
     offset: int,
     present: Callable[[dict[str, Any]], dict[str, Any]],
 ) -> dict[str, Any]:
+    from hushh_mcp.services.calendar_meeting_history import calendar_history
+
     binding = await service.schedule._read_binding(owner)
-    today = date.fromisoformat(day)
-    history = mode == "history"
-    if history:
-        last = today - timedelta(days=offset * HISTORY_DAYS)
-        first = last - timedelta(days=HISTORY_DAYS - 1)
-    else:
-        monday = today - timedelta(days=today.weekday())
-        first = monday - timedelta(days=7)
-        last = max(monday + timedelta(days=6), today + timedelta(days=7))
-    start, _ = day_window(first.isoformat(), zone)
-    _, end = day_window(last.isoformat(), zone)
-    if history:
-        end = min(end, datetime.now(UTC))
-    events, complete = (
-        await service.events(
-            user_id=owner, start=start, end=end, show_deleted=history, canonical_primary=True
-        )
-        if start < end
-        else ([], True)
-    )
-    by_key = {
-        (event["calendar_id"], event["id"]): event
-        for event in events
-        if event.get("id") and event.get("calendar_id")
-    }
-    complete_memory = True
+    memory = None
+    records: list[dict[str, Any]] = []
+    memory_complete = True
     try:
         memory = await insights_memory(service.calendar, owner, service.account_id, binding)
         records = await memory.read()
     except Exception:  # Calendar access and archive storage can fail independently.
-        records = []
-        complete_memory = False
-    outcomes, changes = {}, {}
-    for record in records:
-        key = record["calendar_id"], record["event_id"]
-        if record["kind"] == "outcome":
-            outcomes[key] = record.get("text")
-        elif record["kind"] == "change" and not history:
-            changes.setdefault(key, []).append(record)
-        elif history and record["kind"] == "cancellation" and record.get("event"):
-            snapshot = record["event"]
-            stamp = (snapshot.get("start") or {}).get("dateTime")
-            if (
-                stamp
-                and start <= datetime.fromisoformat(stamp)
-                and (datetime.fromisoformat(stamp) < end or offset == 0)
-            ):
-                current = by_key.get(key)
-                if (current is None and not record.get("pending")) or (
-                    current and current.get("status") == "cancelled"
-                ):
-                    by_key[key] = {
-                        **snapshot,
-                        "id": key[1],
-                        "calendar_id": key[0],
-                        "status": "cancelled",
-                        "cancel_reason": record.get("reason"),
-                    }
-    await service.calendar._check_read_binding(owner, binding)
-    rows = []
-    for key, event in by_key.items():
-        row = present(event)
-        if history:
-            row.update(outcome=outcomes.get(key), cancel_reason=event.get("cancel_reason"))
-        else:
+        memory_complete = False
+    if mode == "archive":
+        receipts, receipts_complete = [], True
+        if memory is not None:
+            try:
+                receipts = await _cancellation_receipts(service, memory)
+            except Exception:
+                receipts_complete = False
+        outcomes = {
+            (record["calendar_id"], record["event_id"]): record.get("text")
+            for record in records
+            if record["kind"] == "outcome"
+        }
+
+        def archive_row(event: dict[str, Any]) -> dict[str, Any]:
+            return {**present(event), "outcome": outcomes.get((event["calendar_id"], event["id"]))}
+
+        result = await calendar_history(
+            service.schedule,
+            owner=owner,
+            binding=binding,
+            day=day,
+            zone=zone,
+            query="",
+            offset=offset,
+            receipts=receipts,
+            present=archive_row,
+            history_ready=receipts_complete,
+            canonical_primary=True,
+        )
+        rows, complete, next_offset = result["meetings"], result["complete"], result["next_offset"]
+    else:
+        today = date.fromisoformat(day)
+        monday = today - timedelta(days=today.weekday())
+        start, _ = day_window((monday - timedelta(days=7)).isoformat(), zone)
+        _, end = day_window(
+            max(monday + timedelta(days=6), today + timedelta(days=7)).isoformat(), zone
+        )
+        events, complete = await service.events(
+            user_id=owner, start=start, end=end, canonical_primary=True
+        )
+        changes: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for record in records:
+            if record["kind"] == "change":
+                key = record["calendar_id"], record["event_id"]
+                changes.setdefault(key, []).append(record)
+        rows, next_offset = [], None
+        for event in events:
+            if not event.get("id") or not event.get("calendar_id"):
+                continue
+            row = present(event)
             change = next(
                 (
                     entry
-                    for entry in changes.get(key, [])
+                    for entry in changes.get((event["calendar_id"], event["id"]), [])
                     if confirmed_change(entry, row.get("revision"), event)
                 ),
                 None,
             )
             if change:
                 row["change"] = {
-                    "start_at": change["start_at"],
-                    "end_at": change["end_at"],
-                    "agent": change["agent"],
-                    "changed_at": change["changed_at"],
+                    key: change[key] for key in ("start_at", "end_at", "agent", "changed_at")
                 }
-        rows.append(row)
+            rows.append(row)
+    await service.calendar._check_read_binding(owner, binding)
     return {
         "account_id": service.account_id,
         "events": rows,
-        "memory_complete": complete_memory,
+        "memory_complete": memory_complete,
         "complete": complete,
-        "next_offset": offset + 1 if history and first.year > 1900 and offset < 1199 else None,
+        "next_offset": next_offset,
     }
 
 

@@ -83,8 +83,8 @@ def _resolver(monkeypatch, artifacts):
     resolver = _Resolver(artifacts)
     real = pod_calendar_meetings._artifacts
 
-    def build():
-        calendar, schedule, _, account = real()
+    def build(account_id="default"):
+        calendar, schedule, _, account = real(account_id)
         return calendar, schedule, resolver, account
 
     monkeypatch.setattr(pod_calendar_meetings, "_artifacts", build)
@@ -317,6 +317,82 @@ def test_a_booked_event_is_recognised_on_the_next_read_by_the_same_keyed_ref(ser
     assert "event_ref" not in broken["event"]
 
 
+@pytest.mark.parametrize("mode", ["overview", "history"])
+def test_calendar_insights_rejects_unheld_or_malformed_accounts(served, mode):
+    for account, status in [("cd" * 16, 409), ("../default", 422)]:
+        answer = served.client.post(
+            "/api/one/pod/calendar/meetings/library",
+            json={"date": DAY, "time_zone": "UTC", "mode": mode, "account_id": account},
+            headers=HEADERS,
+        )
+        assert answer.status_code == status, answer.text
+    assert served.google.requests == []
+
+
+async def test_past_meetings_search_keeps_sealed_cancellations_when_google_drops_the_event(served):
+    from datetime import UTC, datetime, timedelta
+
+    from hushh_mcp.services.pod_action_proposals import pod_action_proposals
+
+    store = pod_action_proposals()
+    date = (datetime.now(UTC).date() - timedelta(days=46)).isoformat()
+    reason = "Customer requested a different week"
+    day = datetime.now(UTC).date().isoformat()
+    event = {
+        **_event(),
+        "start": {"dateTime": f"{date}T10:00:00Z"},
+        "end": {"dateTime": f"{date}T10:30:00Z"},
+    }
+    path = f"{h.CALENDAR}/calendars/{OWNER_CALENDAR}/events"
+    served.google.on("GET", path, {"items": [event], "timeZone": "UTC"})
+    issued = await store.issue(
+        kind="calendar",
+        owner_id=h.OWNER_UID,
+        payload={
+            "action": "cancel",
+            "plan": {
+                "account_id": "default",
+                "calendar_id": "primary",
+                "event_id": "gone-event",
+                "current_event": {
+                    "title": "Customer briefing",
+                    "start": event["start"],
+                    "end": event["end"],
+                },
+                "connection_binding": [h.OWNER_UID, "calendar", "fixture-grant", h.SUBJECT],
+                "cancel_reason": reason,
+            },
+        },
+    )
+    assert await store.claim(
+        proposal_id=issued["proposal_id"], owner_id=h.OWNER_UID, kind="calendar"
+    )
+    request = {"date": day, "time_zone": "UTC", "mode": "history"}
+    before = _post(served, LIBRARY, request)
+    assert before.status_code == 200, before.text
+    assert all(item["cancel_reason"] is None for item in before.json()["meetings"])
+    await store.settle(proposal_id=issued["proposal_id"], status="executed")
+    after = _post(served, LIBRARY, {**request, "query": "Customer requested"})
+    assert after.status_code == 200, after.text
+    assert any(
+        item["status"] == "cancelled" and item["cancel_reason"] == reason
+        for item in after.json()["meetings"]
+    )
+    assert "gone-event" not in after.text
+    assert h.query(served.google.calls("GET", path)[0])["showDeleted"] == ["true"]
+    from hushh_mcp.services.calendar_insights_memory import CalendarInsightsMemory
+
+    memory = CalendarInsightsMemory(h.OWNER_UID, "default", h.SUBJECT, True)
+    await memory.put(
+        "outcome", calendar_id="primary", event_id=event["id"], fields={"text": "Confirmed rollout"}
+    )
+    archive = _post(served, LIBRARY, {**request, "mode": "archive"})
+    assert archive.status_code == 200, archive.text
+    rows = archive.json()["events"]
+    assert any(row.get("cancel_reason") == reason for row in rows)
+    assert any(row.get("outcome") == "Confirmed rollout" for row in rows)
+
+
 def test_activity_selects_each_grant_and_requests_deleted_only_for_history(
     two_accounts, monkeypatch
 ):
@@ -332,7 +408,7 @@ def test_activity_selects_each_grant_and_requests_deleted_only_for_history(
     )
     params = {"date": DAY, "time_zone": "UTC"}
     first = _post(two_accounts, LIBRARY, {**params, "mode": "activity"})
-    other = _post(two_accounts, LIBRARY, {**params, "mode": "history", "account_id": SECOND})
+    other = _post(two_accounts, LIBRARY, {**params, "mode": "archive", "account_id": SECOND})
     assert first.status_code == other.status_code == 200, (first.text, other.text)
     assert other.json()["account_id"] == SECOND
     assert first.json()["events"][0]["id"] != other.json()["events"][0]["id"]

@@ -34,6 +34,7 @@ import { CalendarConflictPanel } from "./calendar-conflict-panel";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { CalendarInvitationsBoard } from "./calendar-invitations-board";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
+import { CalendarDateNavigation } from "./calendar-date-navigation";
 import { CalendarInsights } from "./calendar-insights";
 import { CalendarInsightsActivity } from "./calendar-insights-activity";
 import { CalendarAccountSwitcher } from "./calendar-account-switcher";
@@ -52,9 +53,9 @@ import { useScheduleFiles } from "./use-schedule-files";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
 import { eventInterval, monthGrid, occurrenceKey, overlappingEvents, seriesKey, shiftDate, weekStart, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
 import { CalendarBookingDialog, type BookingOpening } from "./calendar-booking-dialog";
-import { CalendarFollowupsService } from "@/lib/services/calendar-followups-service";
+import { CalendarFollowupsService, type FollowupRequest } from "@/lib/services/calendar-followups-service";
 import { CalendarJoinLink, calendarJoinHref } from "./calendar-join-link";
-import { bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
+import { bookingInstant, bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
 import { calendarFollowupHref } from "@/lib/calendar/calendar-followup-notification";
 import { calendarTimeZone } from "@/lib/calendar/calendar-time-zone";
 import { consumeCalendarMeetingOAuthReturn, type CalendarMeetingReturnContext } from "@/lib/calendar/calendar-oauth-journey";
@@ -145,9 +146,11 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const [date, setDate] = useState(today);
   const [tab, setTab] = useState<"board" | "invitations" | "insights">(restored ? "insights" : "board");
   const [scope, setScope] = useState(restored?.accountId || "all");
-  const invitationAccount = scope === "all" ? status.accounts?.find(account => account.connected)?.account_id || "default" : scope;
-  const insightsAccount = scope === "all" ? status.accounts?.find(account => account.connected)?.account_id || "default" : scope;
-  const selectedInsightsAccount = status.accounts?.find(account => account.account_id === insightsAccount);
+  const [invitationDate, setInvitationDate] = useState(today);
+  const visibleAccounts = (status.accounts || []).filter(account => scope === "all" || scope === account.account_id).slice(0, 3);
+  const invitationAccount = scope === "all" ? undefined : scope;
+  const selectedInsightsAccount = visibleAccounts.find(account => account.connected);
+  const insightsAccount = selectedInsightsAccount?.account_id ?? scope;
   const [followupIntent, setFollowupIntent] = useState<{ accountId: string; requestId: string } | null>(null);
   const intentRead = useRef(false);
   useEffect(() => {
@@ -164,14 +167,14 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     setTab("insights");
   }, [status.accounts]);
   useEffect(() => {
-    if (tab === "insights" && restored?.accountId === insightsAccount) setRestored(null);
-  }, [tab, restored, insightsAccount]);
+    if (tab === "insights" && restored?.accountId === scope) setRestored(null);
+  }, [tab, restored, scope]);
   const [views, setViews] = useState<Record<string, "events" | "free">>({});
   const [revision, setRevision] = useState(0);
   const [period, setPeriod] = useState<SchedulePeriod>("day");
-  // A calendar that is no longer connected cannot stay selected; show everything that is.
+  // Keep a lapsed selection visible with its reconnect action.
   useEffect(() => {
-    if (scope !== "all" && !status.accounts?.some(account => account.account_id === scope && account.connected)) setScope("all");
+    if (scope !== "all" && !status.accounts?.some(account => account.account_id === scope)) setScope("all");
   }, [scope, status.accounts]);
   const [insightsRefreshRevision, setInsightsRefreshRevision] = useState(0);
   const owner = snapshotValidatedAuthSessionOwner();
@@ -184,12 +187,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   // A private agent reads every connected account on its own login; the accounts it names are read, never guessed.
   const readAccounts = useRef(status.accounts); readAccounts.current = status.accounts;
   const privateOwner = knownConnectorCustody(userId) === true;
-  // Existing booking and invitation actions still use the private agent's primary login.
-  // A second account is never shown the primary's data or booked into by mistake.
   const primaryOnly = (accountId: string) => privateOwner && accountId !== "default";
-  const primaryEmail = status.accounts?.find(account => account.account_id === "default")?.google_email;
-  const primaryOnlyNotice = (what: string) => <p role="status">{what} are available for {primaryEmail ? `your primary calendar, ${primaryEmail}` : "your primary calendar"} for now. Choose it in the account menu.</p>;
-  const bookingAccounts = privateOwner ? (status.accounts || []).filter(account => !primaryOnly(account.account_id)) : status.accounts || [];
+  const bookingAccounts = status.accounts || [];
   const key = `${userId}:${unsupportedAccountCount}:${date}:${zone}:${ownerKey}:${connectionRevision || 0}:${accountGeneration}`;
   const requestKey = `${key}:${revision}`;
   const currentKey = useRef(requestKey); currentKey.current = requestKey;
@@ -326,7 +325,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   }, [loading, actionBusy, selected, selectedEvent, close, occasionAccountId, occasionEvents.length]);
   const checkedAt = board?.checked_at ? new Date(board.checked_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : null;
   const openBooking = (window: { start_at: string; end_at: string }, accountId: string | null, button: HTMLButtonElement | null, titleHint?: string) => {
-    if (accountId && primaryOnly(accountId)) { morphyToast.error("Scheduling is available on your primary calendar for now."); return; }
     const openings = accountId ? board?.accounts.find(account => account.account_id === accountId)?.free_windows : board?.shared_free_windows;
     // A slot is bookable only inside an opening every checked account still shows as free.
     if (busy || !board?.complete || error || board.date !== date || board.time_zone !== zone ||
@@ -381,11 +379,40 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     focusTask.current = null;
     openBooking({ start_at: new Date(slot.start).toISOString(), end_at: new Date(slot.end).toISOString() }, accountId, button);
   };
+  const addMeeting = (button: HTMLButtonElement | null) => {
+    const [chosen, primary, writable] = [
+      bookingAccounts.find(account => account.account_id === scope && account.connected && account.access_level === "manage"),
+      bookingAccounts.find(account => account.account_id === "default" && account.connected && account.access_level === "manage"),
+      bookingAccounts.find(account => account.connected && account.access_level === "manage"),
+    ];
+    const start = Math.ceil((Date.now() + 15 * 60_000) / (15 * 60_000)) * 15 * 60_000;
+    const dateStart = bookingLocalFields(new Date(start).toISOString(), zone).date;
+    const value = date > dateStart ? bookingInstant(date, "09:00", zone) : new Date(start).toISOString();
+    bookingTrigger.current = button;
+    focusTask.current = null;
+    setBooking({ start_at: value, end_at: new Date(Date.parse(value) + 30 * 60_000).toISOString(),
+      scope: "all", accountId: (chosen || primary || writable || bookingAccounts[0])?.account_id || null, reviewFirst: true });
+  };
+  const changeMeeting = (event: CalendarEventSummary, kind: "reschedule" | "cancel", button: HTMLButtonElement | null) => {
+    if (!event.id || !event.start?.dateTime || !event.end?.dateTime) return;
+    bookingTrigger.current = button;
+    focusTask.current = null;
+    setBooking({
+      start_at: event.start.dateTime, end_at: event.end.dateTime, accountId: event.account_id || "default", scope: "account",
+      titleHint: event.title, reviewFirst: true,
+      change: { kind, id: event.id, date, calendarId: event.source_calendar_id || event.calendar_id || "primary" },
+    });
+  };
   const extras = useMeetingExtras({ userId, event: selectedEvent ?? null, date, zone, accountEmail: selectedAccount?.google_email ?? null, getIdToken });
   const detailEvent = extras?.event ?? selectedEvent;
   // Files exist only for meetings that have ended; ask Drive nothing about the future.
   const fileScopeKey = `${userId}:${date}:${zone}:${scope}:${revision}:${ownerKey}:${accountGeneration}`;
   const fileKinds = useScheduleFiles({ enabled: tab === "board" && date <= today && period !== "free", userId, board, accounts: scopeAccounts(board, scope).filter(account => !primaryOnly(account.account_id)), date, zone, scopeKey: fileScopeKey, privateOwner, now, getIdToken });
+  const followupBooking = useMemo(() => new Map((status.accounts || []).map(({ account_id: accountId }) =>
+    [accountId, (request: FollowupRequest, startAt: string, endAt: string, timeZone: string) =>
+      setBooking({ start_at: startAt, end_at: endAt, accountId, scope: "account", titleHint: request.title,
+        timeZoneHint: timeZone, followupRequest: { id: request.id, revision: request.revision } })] as const
+  )), [status.accounts]);
   const scheduleView = <CalendarScheduleView date={date} today={today} zone={zone} now={now} period={period} disabled={busy || actionBusy}
     onPeriod={next => { setPeriod(next); if (next === "free" && date < today) setDate(today); }} onDate={setDate}
     scope={scope} onScope={setScope} status={status} accounts={status.accounts || []}
@@ -393,16 +420,21 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     range={range} rangeError={rangeSnapshot.key === rangeKey ? rangeSnapshot.error : null}
     brief={brief} briefKey={`${date}:${scope}`} onBriefAction={openBriefAction} briefBusy={Boolean(booking) || actionBusy}
     fileKinds={fileKinds} onOpenEvent={openSchedule} onOpenGroup={(events, button) => openSchedule(events[0]!, button)} onOpenOccasion={setOccasionAccountId}
-    onBook={bookSlot} onRecover={recoverAccount}
+    onBook={bookSlot} onRecover={recoverAccount} onAdd={addMeeting} onChangeMeeting={changeMeeting}
+    onReviewClash={() => { setInvitationDate(date); setTab("invitations"); }}
     manage={{ onAddAccount, onRefresh: refreshCurrentView, onDisconnect: onDisconnectAccount, busy: busy || actionBusy }} />;
 
+  const unavailableAccount = (account: GoogleCalendarAccount) => <div key={account.account_id} role="status">
+    <p>{account.google_email || "Calendar account"} needs to be reconnected.</p>
+    <Button size="compact" variant="outline" onClick={() => onReconnectAccount(account.account_id)}>Reconnect</Button>
+  </div>;
   const content = <AppPageShell ref={nativeFrame} width="agent" headerContentSpacing="compact" fitContent className={`${styles.shell} ${presentationStyles.scope}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: loading ? "loading" : error ? "error" : board?.complete ? "loaded" : "unavailable-valid" }}>
     <AppPageHeaderRegion>
       {/* The app's top bar names the screen; the account chip and menu sit beside the profile, as in Mail, on every tab. */}
       {coverageWarning && <p role="status">{coverageWarning}</p>}
       <PageHeader title="Calendar" titleRole="agent" titleVisuallyHidden className={styles.accountSummary} />
-      <CalendarAccountSwitcher accounts={status.accounts || []} people={people} includeAll={tab !== "invitations"} disabled={busy || actionBusy} status={status}
-        value={tab === "invitations" ? invitationAccount : scope}
+      <CalendarAccountSwitcher accounts={status.accounts || []} people={people} includeAll disabled={busy || actionBusy} status={status}
+        value={scope}
         onSelect={setScope}
         manage={{ onAddAccount, onDisconnect: onDisconnectAccount, onReconnect: onReconnectAccount, busy: busy || actionBusy }} />
       <NativeCalendarReactOnly>
@@ -421,8 +453,14 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       {tab === "board" ? scheduleView : tab === "invitations" ? <section className={styles.secondary} aria-label="Invitations">
         <BookingWorkspace key={userId + String(connectionRevision)} getIdToken={getIdToken} status={status} preferredAccountId={invitationAccount} />
 
-        {/* The account is chosen in the top bar beside the profile, the one selector for this tab. */}
-        {primaryOnly(invitationAccount) ? primaryOnlyNotice("Invitations") : status.accounts?.find(account => account.account_id === invitationAccount)?.connected ? <CalendarInvitationsBoard key={invitationAccount} userId={userId} accountId={invitationAccount} onReconnectAccount={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)} accountEmail={status.accounts.find(account => account.account_id === invitationAccount)?.google_email} zone={zone} now={now} getIdToken={getIdToken} busy={busy} connectionRevision={connectionRevision} onConnect={invitationAccount === "default" ? onConnect : () => onReconnectAccount(invitationAccount)} onSchedule={value => { setDate(value); setTab("board"); }} onReviewFollowupMeeting={(request, startAt, endAt, timeZone) => setBooking({ start_at: startAt, end_at: endAt, accountId: invitationAccount, scope: "account", titleHint: request.title, timeZoneHint: timeZone, followupRequest: { id: request.id, revision: request.revision } })} /> : <p role="alert">Reconnect this account to see its invitations.</p>}
+        {scope === "all" && visibleAccounts.length > 1 ? <CalendarDateNavigation date={invitationDate} today={today} onChange={setInvitationDate} label="Invitation date" /> : null}
+        {visibleAccounts.map(account => account.connected ? <CalendarInvitationsBoard key={account.account_id} userId={userId}
+          accountId={account.account_id} accountEmail={account.google_email} zone={zone} now={now} getIdToken={getIdToken}
+          sharedDate={scope === "all" && visibleAccounts.length > 1 ? invitationDate : undefined}
+          busy={busy} connectionRevision={connectionRevision}
+          onReconnectAccount={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)}
+          onConnect={account.account_id === "default" ? onConnect : () => onReconnectAccount(account.account_id)}
+          onSchedule={value => { setDate(value); setTab("board"); }} onReviewFollowupMeeting={followupBooking.get(account.account_id)} /> : unavailableAccount(account))}
       </section> : <section className={styles.secondary} aria-label="Calendar insights">
         <CalendarInsightsActivity key={`${userId}:${scope}:${zone}`} userId={userId} accounts={status.accounts || []}
           scope={scope} today={today} zone={zone} now={now} revision={insightsRefreshRevision + (connectionRevision || 0)}
@@ -430,7 +468,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
           onReconnect={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)} onChanged={() => notifyCalendarChanged(userId)}
           initialFiles={Boolean(restored?.accountId === insightsAccount || followupIntent?.accountId === insightsAccount)}
           followupsAvailable={Boolean(onFollowupMailConnect)}
-          files={!privateOwner && selectedInsightsAccount?.connected ? (close, showFollowups) => <CalendarInsights embedded showFollowups={showFollowups} onClose={close}
+          files={!privateOwner && selectedInsightsAccount?.connected ? (close, showFollowups) => <CalendarInsights embedded webOnly showFollowups={showFollowups} onClose={close}
             key={`${userId}:${insightsAccount}:${zone}`} userId={userId} account={selectedInsightsAccount}
             today={today} zone={zone} connectionRevision={connectionRevision} refreshRevision={insightsRefreshRevision}
             refreshControl="external" initialLibrary={restored?.accountId === insightsAccount ? restored : null}
@@ -438,14 +476,11 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
             onAllowMeetingFiles={onAllowMeetingFiles} onFollowupMailConnect={onFollowupMailConnect}
             followupRequestId={followupIntent?.accountId === insightsAccount ? followupIntent.requestId : null}
             onFollowupIntentHandled={() => setFollowupIntent(null)}
-            onReviewFollowupMeeting={(request, startAt, endAt, timeZone) => setBooking({
-              start_at: startAt, end_at: endAt, accountId: insightsAccount, scope: "account", titleHint: request.title,
-              timeZoneHint: timeZone, followupRequest: { id: request.id, revision: request.revision },
-            })} /> : undefined} />
+            onReviewFollowupMeeting={followupBooking.get(insightsAccount)} /> : undefined} />
       </section>}
       </div>
       <div className={styles.footer}><Button onClick={() => onChat()} disabled={busy}>Try Calendar Agent with One</Button></div>
-      {booking ? <CalendarBookingDialog key={`${booking.start_at}:${booking.end_at}:${booking.accountId || "all"}:${booking.followupRequest?.id || ""}`} opening={booking} accounts={bookingAccounts} people={calendarPeople} accountPeople={people} userId={userId} token={token} getIdToken={getIdToken} timeZone={booking.timeZoneHint || zone} alternatives={board?.shared_free_windows || []} onClose={closeBooking} onConflict={() => setRevision(value => value + 1)} onRequireWrite={accountId => accountId === "default" ? onConnect("manage", true) : onReconnectAccount(accountId)} onConfirmed={async (result, startAt, accountId, accountEmail) => {
+      {booking ? <CalendarBookingDialog key={`${booking.start_at}:${booking.end_at}:${booking.accountId || "all"}:${booking.followupRequest?.id || ""}`} opening={booking} accounts={bookingAccounts} people={calendarPeople} accountPeople={people} userId={userId} token={token} getIdToken={getIdToken} timeZone={booking.timeZoneHint || zone} privateOwner={privateOwner} alternatives={board?.shared_free_windows || []} onClose={closeBooking} onConflict={() => setRevision(value => value + 1)} onRequireWrite={accountId => accountId === "default" ? onConnect("manage", true) : onReconnectAccount(accountId)} onConfirmed={async (result, startAt, accountId, accountEmail) => {
         const reservedTask = focusTask.current; focusTask.current = null;
         const created = result.event;
         // Remember which task this block is for, only now that Google has acknowledged the booking.
@@ -469,7 +504,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
             return;
           }
         }
-        morphyToast.success(result.event.conference_status === "pending" ? `Event created in ${accountEmail}. Google Meet link is still being prepared.` : `Event scheduled in ${accountEmail}.`, { className: presentationStyles.toast });
+        morphyToast.success(result.action === "cancel" ? "Meeting cancelled." : result.action === "reschedule" ? "Meeting moved." : result.event.conference_status === "pending" ? `Event created in ${accountEmail}. Google Meet link is still being prepared.` : `Event scheduled in ${accountEmail}.`, { className: presentationStyles.toast });
       }} /> : null}
       <Dialog modal open={Boolean(occasionAccount && occasionEvents.length)} onOpenChange={isOpen => { if (!isOpen) setOccasionAccountId(null); }}>
         <DialogContent className={`${styles.occasionDialog} ${presentationStyles.portal}`} data-one-type-scale="16-14-12" data-connect-type-scale="page">
@@ -539,23 +574,22 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     </AppPageContentRegion>
   </AppPageShell>;
   if (!nativeEnabled) return content;
-  const selectedPaneAccount = tab === "invitations" ? invitationAccount : insightsAccount;
-  const selectedPaneConnected = tab === "insights" || status.accounts?.find(account => account.account_id === selectedPaneAccount)?.connected;
+  const selectedPaneAccount = scope;
+  const selectedPaneConnected = visibleAccounts.some(account => account.connected);
   const base: CalendarNativeSection[] = [{ key: "calendar-controls", title: `${status.accounts?.length || accounts.length} of ${calendarAccountLimit(status)} Google accounts added`, layout: "toolbar", rows: [
     ...(coverageWarning ? [{ key: "coverage", label: coverageWarning }] : []),
     { key: "account-actions", label: "Calendar actions", inlineActions: [
       { key: "add-account", label: "Add account", tone: "primary", symbol: "plus", enabled: !busy && !actionBusy && (status.accounts?.length || 0) < calendarAccountLimit(status), web: true, run: onAddAccount },
+      ...(tab === "board" ? [{ key: "add-meeting", label: "Add meeting", tone: "primary" as const, symbol: "plus", web: true, enabled: !busy && !actionBusy, run: () => addMeeting(null) }] : []),
       { key: "refresh", label: "Refresh Calendar", tone: "ghost", symbol: "arrow.clockwise", enabled: !busy && !actionBusy, run: refreshCurrentView },
       { key: "ask-one", label: "Try Calendar Agent with One", tone: "ghost", placement: "menu", enabled: !busy, run: () => onChat() },
     ] },
   ] }];
-  if (tab !== "board") {
+  {
     const chosen = status.accounts?.find(account => account.account_id === selectedPaneAccount);
-    const choices = (status.accounts || []).map(account => ({ key: account.account_id, label: accountLabel(account.google_email), selected: (tab !== "insights" || scope !== "all") && selectedPaneAccount === account.account_id,
-      run: () => setScope(account.account_id) }));
-    if (tab === "insights" && choices.length > 1) choices.unshift({ key: "all", label: "All calendars", selected: scope === "all", run: () => setScope("all") });
-    if (chosen && choices.length) base.push({ key: "account-selection", rows: [{ key: "calendar-account", label: "Calendar account", detail: tab === "insights" && scope === "all" ? "All calendars" : accountLabel(chosen.google_email),
-      person: { name: accountLabel(chosen.google_email), photoUrl: verifiedCalendarAccountPhoto(chosen, chosen.google_email ?? "", people) },
+    const choices = [{ key: "all", label: "All calendars", selected: scope === "all", run: () => setScope("all") }, ...(status.accounts || []).map(account => ({ key: account.account_id, label: accountLabel(account.google_email), selected: scope === account.account_id, run: () => setScope(account.account_id) }))];
+    if (choices.length > 1) base.push({ key: "account-selection", rows: [{ key: "calendar-account", label: "Calendar account", detail: chosen ? accountLabel(chosen.google_email) : "All calendars",
+      ...(chosen ? { person: { name: accountLabel(chosen.google_email), photoUrl: verifiedCalendarAccountPhoto(chosen, chosen.google_email ?? "", people) } } : {}),
       ...(choices.length > 1 ? { choices } : {}),
     }] });
   }
@@ -567,7 +601,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     if (error) sections.push({ key: "error", rows: [{ key: "error", label: board ? `Latest refresh failed: ${error}. Times below were last checked ${checkedAt || "earlier"}.` : error }, { key: "retry", label: "Retry", run: () => setRevision(value => value + 1) }] });
     if (board) {
       sections.push({ key: "conflicts", rows: [{ key: "conflicts", label: board.conflicts_complete && !error ? `${board.conflicts.length} cross-account overlaps` : "Conflict check incomplete", detail: checkedAt ? `Checked ${checkedAt}` : "Checking" }] });
-      for (const account of accounts) {
+      for (const account of accounts.filter(item => scope === "all" || scope === item.account_id)) {
         const id = account.account_id, view = views[id] || "events";
         const [name, domain] = accountEmailParts(account.google_email);
         const verifiedAccount = status.accounts?.find(item => item.account_id === id);
@@ -613,6 +647,11 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
                   if (!href || isCalendarEventEnded(event, Date.now(), zone)) return;
                   await Browser.open({ url: href });
                 } });
+              if (!ended && event.status !== "cancelled" && event.id && event.start?.dateTime && event.end?.dateTime &&
+                  (event.can_manage ?? event.organizer?.self)) {
+                actions.push({ key: "move", label: "Move", symbol: "calendar", tone: "ghost", web: true, run: () => changeMeeting(event, "reschedule", null) });
+                actions.push({ key: "cancel", label: "Cancel", symbol: "xmark", tone: "ghost", web: true, run: () => changeMeeting(event, "cancel", null) });
+              }
               if (overlaps) actions.push({ key: `${id}:overlaps:${eventIdentity(event)}`, label: `Review ${overlaps} overlapping meeting${overlaps === 1 ? "" : "s"}`, symbol: "exclamationmark.triangle", tone: "ghost", web: true, run: () => open(event, null) });
               return { key: `${id}:event:${eventIdentity(event)}`, label: event.title,
                 detail: [eventTime(event, zone), provider || event.calendar_name || "Primary calendar", state, !isCountedBoardEvent(event) ? "Other calendar item" : null].filter(Boolean).join("\n"),
@@ -631,11 +670,11 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       const openings = sharedRows.slice(sharedPage * 12, (sharedPage + 1) * 12);
       if (sharedPage > 0) openings.push({ key: "shared-previous", label: "Previous openings", run: () => setNativeSharedPage({ key, page: sharedPage - 1 }) });
       if ((sharedPage + 1) * 12 < sharedRows.length) openings.push({ key: "shared-next", label: "More openings", run: () => setNativeSharedPage({ key, page: sharedPage + 1 }) });
-      sections.push({ key: "shared", title: "Free across all accounts", rows: openings.length ? openings : [{ key: "no-openings", label: "No shared opening on this day." }] });
+      if (scope === "all") sections.push({ key: "shared", title: "Free across all accounts", rows: openings.length ? openings : [{ key: "no-openings", label: "No shared opening on this day." }] });
     }
   } else if (!selectedPaneConnected) sections.push({ key: "reconnect", rows: [{ key: "reconnect-description", label: `Reconnect this account to see its ${tab}.` }, { key: "reconnect-account", label: "Reconnect account", web: true, enabled: !busy, run: () => onReconnectAccount(selectedPaneAccount) }] });
   return <NativeCalendarBoardScope tabs={{ label: "Calendar sections", options: (["board", "invitations", "insights"] as const).map(value => ({ key: value, label: value === "board" ? "Schedule" : value === "invitations" ? "Invitations" : "Insights", selected: tab === value, run: () => setTab(value) })) }} sections={base}
-    webChild={Boolean(tab === "insights" || selected && selectedEvent || booking || occasionAccount && occasionEvents.length || actionBusy)}>
+    webChild={Boolean(selected && selectedEvent || booking || occasionAccount && occasionEvents.length || actionBusy || tab === "insights" || tab === "invitations" && scope === "all" && visibleAccounts.length > 1)}>
     {content}
     <NativeCalendarLayer active={tab === "board" || !selectedPaneConnected} title="Calendar" sections={sections} calendarDate={tab === "board" ? { key: "board", label: "Calendar board date", value: date, timeZone: zone, enabled: !busy && !actionBusy, change: setDate } : undefined}
       fallback={null} />

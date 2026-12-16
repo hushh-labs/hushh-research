@@ -44,7 +44,7 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
   const usable = accounts.filter(account => account.connected);
   const lapsed = accounts.filter(account => !account.connected);
   const all = includeAll && accounts.length > 1 && value === ALL;
-  const chosen = usable.find(account => account.account_id === value) ?? (all ? null : usable[0] ?? null);
+  const chosen = accounts.find(account => account.account_id === value) ?? (all ? null : usable[0] ?? null);
   const label = all ? "All calendars" : chosen?.google_email || (accounts.length ? "Choose an account" : "Calendar");
   const limit = calendarMenuAccountLimit(status);
   const canAdd = accounts.length < limit;

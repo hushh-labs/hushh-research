@@ -14,10 +14,10 @@ export async function readCalendarActivity({
   accountId: string; accountEmail: string | null; today: string; timeZone: string;
   getIdToken: () => Promise<string>; mode: "activity" | "history"; offset?: number; signal: AbortSignal;
 }) {
-  const params = { date: today, time_zone: timeZone, account_id: accountId, mode, history_offset: offset };
+  const params = { date: today, time_zone: timeZone, account_id: accountId, mode: mode === "history" ? "archive" : mode, history_offset: offset };
   const value = await sessionUsesPrivateConnectorCustody()
     ? await privateScheduleRead<ActivityPage>("calendar/meetings/library", params, { signal })
-    : await CalendarInsightsService.read<ActivityPage>("meetings", params, await getIdToken(), signal, undefined, "activity");
+    : await CalendarInsightsService.read<ActivityPage>("meetings", params, await getIdToken(), signal);
   if (value?.account_id !== accountId || !Array.isArray(value.events) || typeof value.complete !== "boolean" ||
       !(value.next_offset === null || value.next_offset === offset + 1)) {
     throw new Error("This calendar returned incomplete information.");
@@ -45,8 +45,8 @@ export async function changeCalendarActivity(auth: ActionBase, change: Change) {
   if (change.kind === "focus") {
     const startAt = new Date(change.start).toISOString(), endAt = new Date(change.end).toISOString();
     terms = pod
-      ? { title: "Focus time", start_at: startAt, end_at: endAt, time_zone: zone, meeting_type: "in_person",
-          account_id: accountId, checked_account_ids: change.accountIds, focus_block: true }
+      ? { action: "create", title: "Focus time", start_at: startAt, end_at: endAt, time_zone: zone, meeting_type: "in_person",
+          account_id: accountId, focus_block: true }
       : { ...boardBookingPayload({
           userId, accountId, checkedAccountIds: change.accountIds, selectedDate: change.day, title: "Focus time",
           startAt, endAt, timeZone: zone, attendees: [], description: "", location: "", meetingType: "in_person", meetingLink: "",
@@ -54,7 +54,7 @@ export async function changeCalendarActivity(auth: ActionBase, change: Change) {
   } else {
     const event = change.event;
     terms = {
-      ...(pod ? { event_ref: event.id, date: change.day, action: "reschedule" }
+      ...(pod ? { event_ref: event.id, event_date: change.day, action: "reschedule" }
         : { user_id: userId, action: "reschedule", event_id: event.id, calendar_id: event.calendar_id, send_updates: true }),
       account_id: accountId, time_zone: zone, insights_action: change.kind, insights_revision: event.revision,
       ...(change.kind === "agenda" ? { description: change.text } : change.kind === "undo"
@@ -79,7 +79,7 @@ export async function changeCalendarActivity(auth: ActionBase, change: Change) {
   }
   return GoogleCalendarService.executeProposal({
     vaultOwnerToken: vault, userId, accountId, proposalId: review.proposal_id, isEffectCurrent: isCurrent,
-    ...(review.review_contract === 1 || review.plan?.review_contract === 1 ? { reviewContract: 1 } : {}),
+    ...(review.review_contract === 1 || (review.plan?.review_contract === 1 || review.plan?.review_contract === 2) ? { reviewContract: 1 } : {}),
   });
 }
 

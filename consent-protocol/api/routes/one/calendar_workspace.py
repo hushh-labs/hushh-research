@@ -478,7 +478,48 @@ async def meeting_library(
     response.headers["Cache-Control"] = "private, no-store"
     try:
         service = _insights(payload.account_id)
-        if payload.mode in {"activity", "history"}:
+        if payload.mode == "history":
+            from hushh_mcp.services.calendar_meeting_history import calendar_history
+
+            binding = await service.schedule._read_binding(firebase_uid)
+            reader = getattr(
+                getattr(service.calendar.connections, "owner", service.calendar.connections),
+                "read_calendar_grant_identity",
+                None,
+            )
+            grant = (
+                await reader(user_id=firebase_uid, account_id=payload.account_id)
+                if callable(reader)
+                else None
+            )
+            receipts_reader = getattr(service.calendar.proposals, "calendar_cancellations", None)
+            receipts = (
+                await receipts_reader(
+                    user_id=firebase_uid,
+                    account_id=payload.account_id,
+                    subject=grant.provider_subject,
+                )
+                if grant and grant.binding == binding and callable(receipts_reader)
+                else []
+            )
+            result = await calendar_history(
+                service.schedule,
+                owner=firebase_uid,
+                binding=binding,
+                day=payload.date,
+                zone=payload.time_zone,
+                query=payload.query,
+                offset=payload.history_offset,
+                receipts=receipts,
+                present=lambda event: {
+                    field: event.get(field)
+                    for field in ("id", "calendar_id", "title", "start", "end", "status")
+                },
+            )
+            await service.calendar._check_read_binding(firebase_uid, binding)
+            result["account_id"] = payload.account_id
+
+        elif payload.mode in {"activity", "archive"}:
             from hushh_mcp.services.calendar_insights_activity import activity_event, read_activity
 
             result = await read_activity(
@@ -486,7 +527,7 @@ async def meeting_library(
                 owner=firebase_uid,
                 day=payload.date,
                 zone=payload.time_zone,
-                mode=payload.mode,
+                mode="activity" if payload.mode == "activity" else "archive",
                 offset=payload.history_offset,
                 present=lambda event: activity_event(
                     event,

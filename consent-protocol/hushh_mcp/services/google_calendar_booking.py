@@ -41,6 +41,29 @@ def _account_status_error(message: str) -> GoogleConnectionError:
     return GoogleConnectionError(message, status_code=409, reason_code="calendar_accounts_changed")
 
 
+async def checked_accounts(calendar: GoogleCalendarService, user_id: str) -> list[str]:
+    """Read the authoritative account selection for a reviewed Calendar change."""
+    owner = getattr(calendar.connections, "owner", calendar.connections)
+    result = await owner.calendar_accounts_status(user_id=user_id, include_pictures=False)
+    return [item["account_id"] for item in result["accounts"]]
+
+
+async def board_alternatives(
+    calendar: GoogleCalendarService, user_id: str, plan: dict[str, Any]
+) -> list[dict[str, str]]:
+    from hushh_mcp.services.calendar_account_board_service import CalendarAccountBoardService
+
+    owner = getattr(calendar.connections, "owner", calendar.connections)
+    focus = {"start": {"dateTime": plan["start_at"]}, "end": {"dateTime": plan["end_at"]}}
+    try:
+        async with asyncio.timeout(5):
+            return await CalendarAccountBoardService(owner).shared_openings(
+                user_id=user_id, focus=focus, time_zone=plan["time_zone"], prefer_buffer=True
+            )
+    except (TimeoutError, GoogleConnectionError):
+        return []
+
+
 async def board_booking_state(
     calendar: GoogleCalendarService, *, user_id: str, plan: dict[str, Any]
 ) -> list[dict[str, Any]]:
@@ -110,19 +133,6 @@ async def board_booking_state(
     return conflicts
 
 
-def _board_schedule(account_id: str, owner: Any):
-    from hushh_mcp.services.calendar_account_board_service import account_schedule
-    from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
-    from hushh_mcp.services.pod_google_connections import PodGoogleConnections, pod_calendar_service
-
-    if isinstance(owner, PodGoogleConnections):
-        service = pod_calendar_service(account_id)
-        if service is None:
-            raise _account_status_error("Calendar account review is unavailable")
-        return CalendarScheduleService(calendar=service)
-    return account_schedule(account_id, owner)
-
-
 async def _account_snapshot(
     calendar: GoogleCalendarService,
     *,
@@ -134,8 +144,10 @@ async def _account_snapshot(
     start: datetime,
     end: datetime,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    from hushh_mcp.services.calendar_account_board_service import account_schedule
+
     account_id = account["account_id"]
-    schedule = _board_schedule(account_id, owner)
+    schedule = account_schedule(account_id, owner)
     binding = await schedule._read_binding(user_id)
     inventory = await schedule._included_calendars(user_id, binding=binding)
     selected, _options = schedule._availability_selection(inventory, override)
@@ -155,13 +167,59 @@ async def _account_snapshot(
         await schedule.calendar.connections.access_token(
             user_id=user_id, service="calendar", access_level="manage"
         )
-    busy = await schedule._busy_intervals(
-        user_id=user_id,
-        start=start,
-        end=end,
-        calendar_ids=calendar_ids,
-        binding=binding,
+    target = plan.get("calendar_id")
+    source = (
+        next(
+            (
+                item["id"]
+                for item in inventory
+                if item["id"] == target or target == "primary" and item.get("primary")
+            ),
+            None,
+        )
+        if account_id == plan["account_id"] and plan.get("event_id")
+        else None
     )
+    exact_source = []
+    if source:
+        exact_source = await schedule.calendar._find_conflicts(
+            user_id=user_id,
+            start_at=calendar._utc_iso(start),
+            end_at=calendar._utc_iso(end),
+            calendar_id=source,
+            exclude_event_id=plan["event_id"],
+            expected_binding=binding,
+            access="read",
+        )
+    other_ids = [item for item in calendar_ids if item != source]
+    busy = (
+        await schedule._busy_intervals(
+            user_id=user_id,
+            start=start,
+            end=end,
+            calendar_ids=other_ids,
+            binding=binding,
+        )
+        if other_ids
+        else []
+    )
+    names: list[dict[str, Any]] = []
+    if busy and plan.get("named_conflicts"):
+        reads = await asyncio.gather(
+            *(
+                schedule.calendar._find_conflicts(
+                    user_id=user_id,
+                    start_at=calendar._utc_iso(start),
+                    end_at=calendar._utc_iso(end),
+                    calendar_id=calendar_id,
+                    expected_binding=binding,
+                    access="read",
+                )
+                for calendar_id in other_ids
+            ),
+            return_exceptions=True,
+        )
+        names = [event for result in reads if isinstance(result, list) for event in result]
     await schedule.calendar._check_read_binding(user_id, binding)
     snapshot = {
         "account_id": account_id,
@@ -178,6 +236,34 @@ async def _account_snapshot(
         }
         for left, right in busy
     ]
+    from hushh_mcp.services.calendar_invitations import event_bounds
+
+    for event in [*names, *exact_source]:
+        if any(
+            person.get("self") and person.get("response_status") == "declined"
+            for person in event.get("attendees") or []
+        ):
+            continue
+        try:
+            left, right = event_bounds(event, plan["time_zone"])
+        except (AttributeError, KeyError, TypeError, ValueError):
+            if event in exact_source:
+                raise GoogleConnectionError(
+                    "Calendar overlap could not be checked", status_code=502
+                ) from None
+            continue
+        if left >= end or right <= start:
+            continue
+        conflicts.insert(
+            0,
+            {
+                "account_id": account_id,
+                "account_email": account["google_email"],
+                "start_at": calendar._utc_iso(left),
+                "end_at": calendar._utc_iso(right),
+                "title": str(event.get("title") or "Busy")[:200],
+            },
+        )
     return snapshot, conflicts
 
 
@@ -190,6 +276,8 @@ async def _verify_board_snapshot(
     snapshots: list[dict[str, Any]],
     reviewed: Any,
 ) -> None:
+    from hushh_mcp.services.calendar_account_board_service import account_schedule
+
     latest = await status_reader(user_id=user_id)
     if [
         (item.get("account_id"), item.get("google_email"), item.get("status"))
@@ -199,7 +287,7 @@ async def _verify_board_snapshot(
     ]:
         raise _account_status_error("Calendar accounts changed. Review the time again.")
     for item in snapshots:
-        current = await _board_schedule(item["account_id"], owner)._read_binding(user_id)
+        current = await account_schedule(item["account_id"], owner)._read_binding(user_id)
         if tuple(item["binding"]) != current:
             raise _account_status_error("Calendar account changed. Review the time again.")
     if reviewed is not None and snapshots != reviewed:
@@ -313,9 +401,18 @@ def validate_plan(
     if action in {"reschedule", "cancel"} and not event_id:
         raise GoogleConnectionError("Calendar event id is required", status_code=422)
     if action == "cancel":
+        reason = payload.get("cancel_reason")
+        if reason is not None and (
+            not isinstance(reason, str)
+            or not reason.strip()
+            or len(reason) > 240
+            or reason.splitlines() != [reason]
+        ):
+            raise options.invalid("Enter a one-line cancellation reason (up to 240 characters).")
         return {
             **target,
             "event_id": event_id,
+            **({"cancel_reason": reason.strip()} if reason is not None else {}),
             "send_updates": bool(payload.get("send_updates", True)),
         }
     if (action == "create" and not title) or len(title) > 512:
@@ -424,6 +521,15 @@ def validate_plan(
         raise options.invalid(
             "Weekly recurrence is available for a new series; select one occurrence to edit."
         )
+    if booking_source == "board":
+        plan.update(
+            {
+                "booking_source": "board",
+                "checked_account_ids": payload["checked_account_ids"],
+                "selected_date": str(payload["selected_date"]),
+                "named_conflicts": bool(payload.get("named_conflicts")),
+            }
+        )
     if action == "create":
         meeting_type = str(payload.get("meeting_type") or "google_meet")
         meeting_link = str(payload.get("meeting_link") or "").strip()
@@ -505,15 +611,27 @@ def validate_board_request(
     end: str,
     board_zone: str,
 ) -> None:
-    if action != "create":
-        raise GoogleConnectionError("Board booking must create one event", status_code=422)
+    if action not in {"create", "reschedule"}:
+        raise GoogleConnectionError("Choose a Calendar booking or move", status_code=422)
     start_at = datetime.fromisoformat(start.replace("Z", "+00:00"))
     end_at = datetime.fromisoformat(end.replace("Z", "+00:00"))
     if start_at <= datetime.now(UTC):
         raise GoogleConnectionError("Choose a future time before reviewing", status_code=422)
-    durations = {120} if payload.get("focus_block") is True else {15, 30, 60}
-    if end_at - start_at not in {timedelta(minutes=minutes) for minutes in durations}:
-        raise GoogleConnectionError("Choose a 15, 30 or 60 minute meeting", status_code=422)
+    if payload.get("focus_block") is True:
+        if action != "create" or end_at - start_at != timedelta(hours=2):
+            raise GoogleConnectionError("Choose an exact two-hour focus block", status_code=422)
+    elif (
+        action == "create"
+        and not payload.get("named_conflicts")
+        and end_at - start_at
+        not in {
+            timedelta(minutes=15),
+            timedelta(minutes=30),
+            timedelta(minutes=45),
+            timedelta(minutes=60),
+        }
+    ):
+        raise GoogleConnectionError("Choose a 15, 30, 45 or 60 minute meeting", status_code=422)
     try:
         zone = ZoneInfo(board_zone)
         selected_date = date.fromisoformat(str(payload.get("selected_date") or ""))
@@ -533,7 +651,7 @@ def validate_board_request(
 def validate_meeting_place(meeting_type: str, meeting_link: str, location: str) -> None:
     from hushh_mcp.services.google_calendar_service import _meeting_link
 
-    if meeting_type not in {"google_meet", "external_link", "in_person"}:
+    if meeting_type not in {"google_meet", "external_link", "in_person", "phone"}:
         raise GoogleConnectionError("Choose a meeting place", status_code=422)
     if meeting_type == "external_link" and not _meeting_link(meeting_link):
         raise GoogleConnectionError("Choose a valid existing meeting link", status_code=422)

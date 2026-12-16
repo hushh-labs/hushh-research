@@ -116,6 +116,7 @@ export function CalendarInsightsActivity({
   const failed = selected.filter(account => data[account.account_id]?.failed);
   const selectedEvents = useMemo(() => selected.flatMap(account => data[account.account_id]?.activity ?? []), [selected, data]);
   const verified = accountList.length > 0 && accounts.length <= 3 && accountList.every(account => data[account.account_id]?.complete);
+  const hasActivity = selectedEvents.length > 0 || selected.some(account => data[account.account_id]?.complete);
   const complete = selected.length > 0 && selected.every(account => data[account.account_id]?.complete);
   const focusDestination = (scope === "all" ? accountList : selected).find(account => account.connected && account.access_level === "manage");
   const week = useMemo(() => insightsWeek(selectedEvents, today, zone), [selectedEvents, today, zone]);
@@ -252,8 +253,8 @@ export function CalendarInsightsActivity({
       </div>}
       <div className={styles.tiles}>
         <div className={styles.tile}><Icon tone="blue"><Clock strokeWidth={1.75} /></Icon><div><p>Meeting time</p>
-          <strong>{loading ? "…" : hours(week.meetingMinutes)}</strong>
-          <small>{meetingCountLabel(week.meetingCount)}{complete ? ` · ${week.delta === 0 ? "Same as last week" : `${bookedLabel(Math.abs(week.delta))} ${week.delta < 0 ? "lighter" : "more"} than last week`}` : ""}</small></div>
+          <strong>{loading ? "…" : hasActivity ? hours(week.meetingMinutes) : "—"}</strong>
+          <small>{hasActivity ? meetingCountLabel(week.meetingCount) : "Calendar coverage unavailable"}{complete ? ` · ${week.delta === 0 ? "Same as last week" : `${bookedLabel(Math.abs(week.delta))} ${week.delta < 0 ? "lighter" : "more"} than last week`}` : ""}</small></div>
         </div>
         <div className={styles.tile}><Icon tone="teal"><Target strokeWidth={1.75} /></Icon><div><p>Deep focus</p>
           <strong>{complete ? hours(week.focusMinutes) : "—"}</strong><small>{complete ? `${count(week.focusCount, "block")} of ≥90m uninterrupted time` : "Waiting for calendar coverage"}</small></div>
@@ -281,7 +282,7 @@ export function CalendarInsightsActivity({
       </div>
       <div className={styles.daySummary} aria-live="polite">
         <strong>{civil(currentDay.date, { weekday: "short", day: "numeric", month: "short" })}{currentDay.date === today ? " (Today)" : ""}</strong>
-        {" · "}{bookedLabel(currentDay.meetingMinutes)} in {meetingCountLabel(currentDay.meetings)}
+        {" · "}{hasActivity ? `${bookedLabel(currentDay.meetingMinutes)} in ${meetingCountLabel(currentDay.meetings)}` : "Waiting for Calendar coverage"}
         {complete && <> · <b className={styles.focus}>{bookedLabel(currentDay.focusMinutes)} deep focus</b> across {count(currentDay.focus.length, "open block")}</>}
       </div>
     </section>

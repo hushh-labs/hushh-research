@@ -203,7 +203,7 @@ export async function openFixture(page: Page, width: number, locked = false, var
       return route.fulfill({ json: { model_ran: true, items: overlaps.length ? [{ kind: "overlap", headline: "Decide which meeting to keep", detail: "Both need you in the room.", meeting_refs: overlaps[0] }] : [] } });
     }
     if (boardMode && routePath.endsWith("/meetings/workspace")) return route.fulfill({ json: { event: {}, availability: null, discovery: "checked", complete: true, has_notes: false, occurrence_ref: null, earlier_dates: [], original: null, developments: null } });
-    if (boardMode && routePath.endsWith("/meetings") && (body.mode === "activity" || body.mode === "history")) {
+    if (boardMode && routePath.endsWith("/meetings") && (body.mode === "activity" || body.mode === "archive")) {
       return route.fulfill({ json: { account_id: body.account_id, events: [], complete: true, memory_complete: true, next_offset: null } });
     }
     if (boardMode && routePath.endsWith("/meetings")) return route.fulfill({ json: { complete: true, calendar_complete: true, next_cursor: null, date: body.date, time_zone: body.time_zone, account_id: body.account_id, limitations: [], checked_events: 0, meetings: [], meeting_file_access: "ready" } });
