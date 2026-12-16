@@ -29,6 +29,10 @@ async def endpoint(monkeypatch):
     monkeypatch.setenv("HUSSH_POD_MODE", "1")
     monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
     monkeypatch.setenv("HUSSH_SENTINEL_VERTEX_PROJECT", "hushh-pda-uat")
+    # The offline Protocol runner supplies a CI project, not this simulated Pod's project.
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "hushh-pda-uat")
+    for alias in ("APP_ENV", "ENVIRONMENT", "DEPLOY_ENV", "_DEPLOY_ENV"):
+        monkeypatch.delenv(alias, raising=False)
     monkeypatch.setenv("HUSSH_POD_IMAGE_TAG", IMAGE)
     monkeypatch.setenv("ACE_SANDBOX_ID", "sandbox-fixture")
     monkeypatch.setenv("ACE_SANDBOX_REVISION", IMAGE)
@@ -86,6 +90,11 @@ async def test_single_selection_receipt_binds_complete_reviewed_inputs(endpoint,
         ("HUSHH_DEPLOY_ENV", "dev"),
         ("HUSHH_DEPLOY_ENV", "production"),
         ("HUSSH_SENTINEL_VERTEX_PROJECT", "hushh-pda"),
+        ("GOOGLE_CLOUD_PROJECT", "hushh-ci-test"),
+        ("APP_ENV", "production"),
+        ("ENVIRONMENT", "dev"),
+        ("DEPLOY_ENV", "dev"),
+        ("_DEPLOY_ENV", "production"),
         ("HUSSH_POD_IMAGE_TAG", IMAGE.replace("uat-", "prod-")),
         ("HUSSH_POD_IMAGE_TAG", "uat-latest"),
         ("HUSSH_POD_IMAGE_TAG", f"uat-{'a' * 40}-12345-0"),
