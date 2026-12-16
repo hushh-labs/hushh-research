@@ -397,6 +397,13 @@ jobs:
             # Capture the existing selector's actual inventory for queue reuse.
             queue_selection:
               - '**'
+            plg_observations:
+              - 'hushh-webapp/lib/observability/events.ts'
+              - 'hushh-webapp/lib/observability/actions.ts'
+              - 'consent-protocol/scripts/generate_plg_observation_contract.py'
+              - 'contracts/plg/observability-actions.v1.json'
+              - 'consent-protocol/contracts/plg/observability-actions.v1.json'
+              - 'hushh-webapp/contracts/plg/observability-actions.v1.json'
             dependencies:
               - '**/go.mod'
               - '**/go.sum'
@@ -613,6 +620,10 @@ jobs:
               - 'hushh-webapp/android/**'
               - 'hushh-webapp/lib/capacitor/**'
               - 'hushh-webapp/scripts/native/**'
+              # Only these Xcode archive entry points are iOS-only. Shared
+              # build helpers and every new native script still select Gradle.
+              - '!hushh-webapp/scripts/native/prepare-ios-prod-archive.mjs'
+              - '!hushh-webapp/scripts/native/prepare-ios-uat-archive.mjs'
               - 'hushh-webapp/__tests__/fixtures/native/**'
               - 'hushh-webapp/capacitor.config.ts'
               - 'hushh-webapp/package.json'
@@ -836,6 +847,16 @@ jobs:
             fi
           fi
         if: always()
+
+      # A web-only edit can stale all three projections without selecting Protocol.
+      # Queued Protocol runs can also inherit stale mirrors from the base.
+      # Check incomplete inventories (skipped filters or truncated PRs) conservatively.
+      - name: Verify PLG observation mirrors
+        if: >-
+          steps.filter.outputs.plg_observations != 'false' ||
+          (github.event_name == 'merge_group' && steps.resolve.outputs.backend == 'true') ||
+          (github.event_name == 'pull_request' && (github.event.pull_request.changed_files || 3000) >= 3000)
+        run: python3 -I consent-protocol/scripts/generate_plg_observation_contract.py --check
 
   ui-contracts:
     name: "UI Contracts"

@@ -29,10 +29,16 @@ def test_android_filter_covers_native_contract_and_fixture_changes():
         "hushh-webapp/__tests__/fixtures/native/google-services.compile-only.json",
         "hushh-webapp/capacitor.config.ts",
         "hushh-webapp/package-lock.json",
-        ".github/workflows/ci.yml",
+        "hushh-webapp/package.json",
     ):
         assert (ROOT / path).is_file()
         assert spec.match_file(path), path
+    # Workflow changes go through dependency review in the mandatory preflight.
+    dependencies = yaml.safe_load(step["with"]["filters"])["dependencies"]
+    assert pathspec.PathSpec.from_lines("gitignore", dependencies).match_file(
+        ".github/workflows/ci.yml"
+    )
+    assert "needs.paths.outputs.dependencies" in str(jobs["preflight-gate"]["steps"])
     assert not spec.match_file("docs/unrelated.md")
     assert "steps.resolve.outputs.android" in jobs["paths"]["outputs"]["android"]
     assert "needs.paths.outputs.android" in jobs["preflight-gate"]["outputs"]["android"]
@@ -55,6 +61,6 @@ def test_android_is_a_required_compile_unit_lane_without_release_authority():
     assert "connectedAndroidTest" not in commands
     assert "android-native-check" in jobs["ci-status"]["needs"]
     gate = jobs["ci-status"]["steps"][0]["run"]
-    assert "needs.paths.outputs.android" in gate
+    assert "needs['preflight-gate'].outputs.android" in gate
     assert '[ "$ANDROID_NATIVE" != "success" ]' in gate
     assert '"$IOS_NATIVE" "$ANDROID_NATIVE"' in gate

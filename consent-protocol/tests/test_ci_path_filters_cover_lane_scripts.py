@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import subprocess
@@ -146,6 +147,52 @@ def _filter_patterns() -> dict[str, list[str]]:
 def _filters(patterns: dict[str, list[str]] | None = None) -> dict[str, _Filter]:
     source = _filter_patterns() if patterns is None else patterns
     return {name: _Filter(list(lines)) for name, lines in source.items()}
+
+
+def test_plg_observations_check_all_build_contexts_without_expanding_lanes(tmp_path):
+    mirror = "contracts/plg/observability-actions.v1.json"
+    generator = "consent-protocol/scripts/generate_plg_observation_contract.py"
+    routes = {
+        "hushh-webapp/lib/observability/events.ts": {"frontend"},
+        "hushh-webapp/lib/observability/actions.ts": {"frontend"},
+        generator: {"backend"},
+        mirror: set(),
+        f"consent-protocol/{mirror}": {"backend"},
+        f"hushh-webapp/{mirror}": {"frontend"},
+    }
+    filters = _filters()
+    assert set(_filter_patterns()["plg_observations"]) == set(routes)
+    lanes = ("frontend", "backend", "ios", "android", "document")
+    for path, expected in routes.items():
+        assert filters["plg_observations"].match_file(path)
+        assert {lane for lane in lanes if filters[lane].match_file(path)} == expected, path
+
+    # A Protocol queue candidate can inherit stale mirrors without editing PLG.
+    for path, backend in (
+        ("consent-protocol/hushh_mcp/services/one_location_circle_service.py", "true"),
+        ("hushh-webapp/app/login/page.tsx", "false"),
+        ("docs/guide.md", "false"),
+    ):
+        outputs = {name: str(owner.match_file(path)).lower() for name, owner in filters.items()}
+        assert outputs["plg_observations"] == "false"
+        resolved = _resolve_path_outputs("merge_group", outputs, tmp_path, override=False)
+        assert resolved["backend"] == backend, path
+
+    jobs = _workflow()["jobs"]
+    (step,) = [
+        s for s in jobs["paths"]["steps"] if s.get("name") == "Verify PLG observation mirrors"
+    ]
+    assert step["if"] == (
+        "steps.filter.outputs.plg_observations != 'false' || "
+        "(github.event_name == 'merge_group' && steps.resolve.outputs.backend == 'true') || "
+        "(github.event_name == 'pull_request' && (github.event.pull_request.changed_files || 3000) >= 3000)"
+    )
+    assert step["run"] == f"python3 -I {generator} --check"
+    assert not step.get("continue-on-error")
+    assert "paths" in jobs["preflight-gate"]["needs"]
+    assert "scripts/generate_plg_observation_contract.py --check" in _read(
+        "consent-protocol/scripts/ci/backend-check.sh"
+    )
 
 
 def test_dependency_review_filter_is_scoped_and_wired_to_preflight():
@@ -329,12 +376,74 @@ def test_negated_patterns_use_the_exclusion_aware_quantifier() -> None:
         )
 
 
+IOS_ARCHIVE_INPUTS = (
+    "hushh-webapp/scripts/native/prepare-ios-prod-archive.mjs",
+    "hushh-webapp/scripts/native/prepare-ios-uat-archive.mjs",
+)
+
+
+def test_android_excludes_only_isolated_ios_archive_entry_points():
+    filters = _filters()
+    assert set(filters["android"].excludes) == set(IOS_ARCHIVE_INPUTS)
+    scripts = json.loads((ROOT / "hushh-webapp/package.json").read_text())["scripts"]
+    android_ci = str(_workflow()["jobs"]["android-native-check"]["steps"])
+    android_ship = (ROOT / ".github/workflows/ship-android-playstore-v1.yml").read_text()
+    # Local builds can fall back to the iOS overlay. Android shipping rejects it.
+    assert "test ! -e .env.native.ios.local" in android_ship
+    shared_commands = [
+        body
+        for name, body in scripts.items()
+        if "android" in name or name in {"precap:build", "cap:build", "postinstall"}
+    ]
+    for path in IOS_ARCHIVE_INPUTS:
+        assert (ROOT / path).is_file()
+        entry = Path(path).name
+        command = "ios:prepare:" + entry.removeprefix("prepare-ios-").removesuffix("-archive.mjs")
+        assert {name for name, body in scripts.items() if entry in body} == {command}
+        for consumer in (android_ci, android_ship, *shared_commands):
+            assert entry not in consumer
+            assert command not in consumer
+        assert filters["frontend"].match_file(path)
+        assert filters["ios"].match_file(path)
+        assert not filters["android"].match_file(path)
+
+
+@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+@pytest.mark.parametrize(
+    "extra,android,dependencies",
+    [
+        (None, "false", "false"),
+        ("hushh-webapp/scripts/native/prepare-ios-beta-archive.mjs", "true", "false"),
+        ("hushh-webapp/scripts/native/with-ios-native-env.mjs", "true", "false"),
+        ("hushh-webapp/scripts/native/with-android-native-env.mjs", "true", "false"),
+        ("hushh-webapp/scripts/native/sync-native-firebase-configs.mjs", "true", "false"),
+        ("hushh-webapp/lib/capacitor/index.ts", "true", "false"),
+        ("hushh-webapp/capacitor.config.ts", "true", "false"),
+        ("hushh-webapp/android/app/build.gradle", "true", "true"),
+        ("hushh-webapp/package-lock.json", "true", "true"),
+    ],
+)
+def test_ios_archive_changes_preserve_other_inputs(event, extra, android, dependencies, tmp_path):
+    paths = (*IOS_ARCHIVE_INPUTS, extra) if extra else IOS_ARCHIVE_INPUTS
+    outputs, resolved = _auth_health_decision(paths, tmp_path, event=event)
+    assert outputs["dependencies"] == dependencies
+    assert resolved["frontend"] == resolved["ios"] == "true"
+    assert resolved["android"] == android
+
+
+def test_truncated_ios_archive_inventory_still_requires_android(monkeypatch, tmp_path):
+    monkeypatch.setenv("PR_CHANGED_FILES", "3000")
+    _, resolved = _auth_health_decision(IOS_ARCHIVE_INPUTS, tmp_path)
+    assert resolved["android"] == "true"
+
+
 @pytest.mark.parametrize(
     "path,ios,android",
     [
         ("hushh-webapp/app/login/page.tsx", "false", "false"),
         ("consent-protocol/config/email-auth/risk-manifest.json", "false", "false"),
         ("hushh-webapp/ios/App/App/AppDelegate.swift", "true", "false"),
+        *((script, "true", "false") for script in IOS_ARCHIVE_INPUTS),
         ("hushh-webapp/android/app/build.gradle", "false", "true"),
         ("hushh-webapp/lib/capacitor/index.ts", "true", "true"),
         ("hushh-webapp/package-lock.json", "true", "true"),
