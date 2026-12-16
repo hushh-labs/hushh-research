@@ -20,6 +20,7 @@
 
 import {
   buildOneSetupCapabilityRoute,
+  buildOneVaultRoute,
   KAI_MARKET_PATH,
   normalizeInternalRouteHref,
   resolveOnboardingCapabilityForRoute,
@@ -76,34 +77,45 @@ function titleizeSegment(segment: string): string {
     .join(" ");
 }
 
+const ONE_LOCATION_ACTION_LABELS: Record<string, string> = {
+  share: "Share location",
+  ask: "Ask for location",
+  invite: "Invite to Circle",
+  "temp-link": "Public link",
+  "check-in": "Check-In",
+  "places-visited": "Places you've been",
+  "private-check-in": "Private Check-In",
+  "active-shares": "Active shares",
+  "shared-with-me": "Shared with me",
+  "needs-review": "Needs review",
+  sos: "Save My Soul",
+  "sms-contacts": "Emergency contacts",
+  settings: "Settings",
+  privacy: "Settings",
+  "create-circle": "New circle",
+  "join-circle": "Join circle",
+  "circle-detail": "Circle",
+  "invite-circle": "Invite to circle",
+  "live-share-duration": "Live share duration",
+  ratings: "Ratings",
+};
+
+export function isKnownOneLocationAction(action: string): boolean {
+  const normalized = action.trim();
+  if (!normalized) return false;
+  return (
+    Object.prototype.hasOwnProperty.call(ONE_LOCATION_ACTION_LABELS, normalized) ||
+    normalized === "event-check-in"
+  );
+}
+
 /**
  * Human label for an open Location quick-action flow (the `?action=…` slug).
  * Used as the third breadcrumb crumb while the flow is open so the top-bar
  * reads "One › Location › Check-In" etc. Falls back to a titleized slug.
  */
 export function oneLocationActionLabel(action: string): string {
-  const labels: Record<string, string> = {
-    share: "Share location",
-    ask: "Ask for location",
-    invite: "Invite to Circle",
-    "temp-link": "Public link",
-    "check-in": "Check-In",
-    "places-visited": "Places you've been",
-    "private-check-in": "Private Check-In",
-    "active-shares": "Active shares",
-    "shared-with-me": "Shared with me",
-    "needs-review": "Needs review",
-    sos: "Save My Soul",
-    "sms-contacts": "Emergency contacts",
-    settings: "Settings",
-    privacy: "Settings",
-    "create-circle": "New circle",
-    "join-circle": "Join circle",
-    "circle-detail": "Circle",
-    "invite-circle": "Invite to circle",
-    ratings: "Ratings",
-  };
-  return labels[action] ?? titleizeSegment(action);
+  return ONE_LOCATION_ACTION_LABELS[action] ?? titleizeSegment(action);
 }
 
 /**
@@ -182,6 +194,7 @@ export function profileOriginCrumbLabel(backHref: string): string {
     [ROUTES.PKM]: "Memory",
     [ROUTES.PKM_RECENT]: "Recently learned",
     [ROUTES.PKM_LOGINS]: "Website logins",
+    [ROUTES.ONE_VAULT]: "Vault & Secrets",
     [ROUTES.PKM_LOCATION]: "Location",
     [ROUTES.PKM_LOCATION_DETAIL]: "Detail",
     [ROUTES.ONE_MARKETPLACE]: "Marketplace",
@@ -825,7 +838,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const fromProfile = originHref === ROUTES.PROFILE;
       const action = String(searchParams?.get("action") || "").trim();
 
-      if (action) {
+      if (action && isKnownOneLocationAction(action)) {
         const returnToNearbyCheckIn =
           action === "private-check-in" && searchParams?.get("source") === "nearby";
         const nearbyReturnToken =
@@ -939,12 +952,12 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     id: "one-feed",
     resolve: (pathname, searchParams) => {
       if (pathname !== ROUTES.ONE_FEED) return undefined;
-      const selectedRecord = ["funding_event", "statement_id", "institution_id", "analysis_id"].find(key => searchParams?.get(key) !== null && searchParams?.get(key) !== undefined);
+      const selectedRecord = ["funding_event", "statement_id", "institution_id", "analysis_id", "attention_case"].find(key => searchParams?.get(key) !== null && searchParams?.get(key) !== undefined);
       if (selectedRecord) return {
         backHref: ROUTES.ONE_FEED,
         width: "profile",
         align: "center",
-        items: [{ label: "Feed", href: ROUTES.ONE_FEED }, { label: selectedRecord === "analysis_id" ? "Analysis" : selectedRecord === "statement_id" ? "Statement" : selectedRecord === "institution_id" ? "Institution" : "Transfer" }],
+        items: [{ label: "Feed", href: ROUTES.ONE_FEED }, { label: selectedRecord === "attention_case" ? "Case" : selectedRecord === "analysis_id" ? "Analysis" : selectedRecord === "statement_id" ? "Statement" : selectedRecord === "institution_id" ? "Institution" : "Transfer" }],
       };
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       const fromProfile = originHref === ROUTES.PROFILE;
@@ -981,7 +994,9 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
       const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
       return {
         backHref: resolveCapabilitySetupBackHref(pathname, originHref) || ROUTES.ONE_HOME,
-        width: "profile",
+        // The page is an `agent` shell (880px). The top bar frame and its tab strip take their
+        // measure from this width, so "profile" left them 16px narrower than the Schedule cards.
+        width: "agent",
         align: "center",
         items: [{ label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Calendar" }],
       };
@@ -1062,11 +1077,28 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
     },
   },
   {
+    id: "one-vault",
+    resolve: (pathname, searchParams) => {
+      if (pathname !== ROUTES.ONE_VAULT) return undefined;
+      const originHref = normalizeInternalRouteHref(searchParams?.get("from"));
+      return {
+        backHref: originHref || ROUTES.PKM,
+        width: "profile",
+        align: "center",
+        suppressFallbackTitle: true,
+        items: [
+          { label: "Dashboard", href: ROUTES.ONE_HOME },
+          { label: "Vault & Secrets" },
+        ],
+      };
+    },
+  },
+  {
     id: "pkm-logins",
     resolve: (pathname) => {
       if (pathname !== ROUTES.PKM_LOGINS) return undefined;
-      return { backHref: ROUTES.PKM, width: "profile", align: "center", items: [
-        { label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Memory", href: ROUTES.PKM }, { label: "Website logins" },
+      return { backHref: buildOneVaultRoute("logins"), width: "profile", align: "center", items: [
+        { label: "Dashboard", href: ROUTES.ONE_HOME }, { label: "Vault & Secrets", href: ROUTES.ONE_VAULT }, { label: "Website logins" },
       ] };
     },
   },

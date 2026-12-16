@@ -12,6 +12,7 @@ from typing import Any
 
 from hushh_mcp.operons.agent_sandbox.tamper_evident_audit import TamperEvidentAuditLedger
 from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
+    ClaimDeletion,
     ClaimedSandboxEndpoint,
     SandboxClaimPort,
     SentinelControlClient,
@@ -185,6 +186,11 @@ class HubSandboxSessionRouter:
             units=0,
             preferred_instance_id=endpoint.sandbox_name,
         )
+        # Preserve the allocated identity on the existing tombstone, not the
+        # manager's provisional name or a live endpoint and quota snapshot.
+        lease.claim_name = endpoint.claim_name
+        lease.claim_namespace = endpoint.namespace
+        lease.claim_uid = endpoint.claim_uid
         self._sessions[lease.lease_id] = (lease, endpoint, quota)
         self._owner_leases[clean_owner] = lease.lease_id
         return self._build_session(lease, endpoint, quota)
@@ -194,6 +200,8 @@ class HubSandboxSessionRouter:
         if stored is None or stored[0].owner_id != owner_id:
             raise SandboxAdmissionError("SANDBOX_LEASE_NOT_FOUND", "Unknown lease", status=404)
         lease, endpoint, quota = stored
+        if lease.state != "CLAIMED_ACTIVE":
+            raise SandboxAdmissionError("SANDBOX_LEASE_NOT_FOUND", "Unknown lease", status=404)
         return self._build_session(lease, endpoint, quota)
 
     async def coordinate_browser_terminal_handoff(
@@ -251,14 +259,26 @@ class HubSandboxSessionRouter:
 
     def teardown_turn_sandbox(self, lease_id: str, *, owner_id: str) -> SanitizationReceipt:
         stored = self._sessions.get(lease_id)
-        if stored is None or stored[0].owner_id != owner_id:
+        if stored is None:
+            return self.lease_manager.cleanup_receipt(lease_id, owner_id=owner_id)
+        if stored[0].owner_id != owner_id:
             raise SandboxAdmissionError("SANDBOX_LEASE_NOT_FOUND", "Unknown lease", status=404)
-        _lease, endpoint, _quota = stored
-        if self.sentinel_control is not None:
-            self.sentinel_control.revoke_lease(lease_id)
-        self.claim_client.delete_claim(endpoint.claim_name)
-        receipt = self.lease_manager.release_and_destroy(lease_id, owner_id=owner_id)
-        self._sessions.pop(lease_id, None)
-        if self._owner_leases.get(owner_id) == lease_id:
-            self._owner_leases.pop(owner_id, None)
-        return receipt
+        lease, endpoint, _quota = stored
+        # Serialize only this lease. Pending ownership is process-local and
+        # cannot establish workload termination after a controller restart.
+        with lease.cleanup_lock:
+            receipt = self.lease_manager.release_and_destroy(lease_id, owner_id=owner_id)
+            if self._owner_leases.get(owner_id) == lease_id:
+                self._owner_leases.pop(owner_id, None)
+            if lease.deletion is not None:
+                return receipt
+            if self.sentinel_control is not None:
+                self.sentinel_control.revoke_lease(lease_id)
+            delete = getattr(self.claim_client, "delete_allocated_claim", None)
+            if callable(delete):
+                lease.deletion = delete(endpoint)
+            else:
+                self.claim_client.delete_claim(endpoint.claim_name)
+                lease.deletion = ClaimDeletion.UNKNOWN
+            self._sessions.pop(lease_id, None)
+            return self.lease_manager.cleanup_receipt(lease_id, owner_id=owner_id)

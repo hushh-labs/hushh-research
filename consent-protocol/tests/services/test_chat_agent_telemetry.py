@@ -8,10 +8,11 @@ import pathlib
 import re
 import sys
 import time
+from collections import Counter
 from collections.abc import AsyncGenerator
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from google.adk.models.base_llm import BaseLlm
@@ -258,6 +259,8 @@ async def test_product_activity_plugin_emits_granular_tool_for_one_and_collapses
     monkeypatch.setattr(sink, "observe", lambda *args: observations.append(args))
 
     plugin = sdk.ProductActivityPlugin("agent_one")
+    dispatch = Mock(wraps=plugin._observe_adk_event_async)
+    monkeypatch.setattr(plugin, "_observe_adk_event_async", dispatch)
     run = SimpleNamespace(
         user_id="owner",
         invocation_id="inv-1",
@@ -299,11 +302,16 @@ async def test_product_activity_plugin_emits_granular_tool_for_one_and_collapses
     )
     await plugin.flush()
 
-    assert [(row[2], row[3], row[4], row[5]) for row in observations] == [
+    # Dispatch is ordered. Independent worker threads may finish in either order.
+    expected = [
         ("tool:agent_one:ask_email_agent", "started", "execution_observed", "call-1"),
         ("tool:agent_one:ask_email_agent", "returned", "execution_observed", "call-1"),
         ("runtime-tool:agent_one", "returned", "execution_observed", "call-2"),
     ]
+    assert [(c.kwargs["operation"], c.kwargs["phase"]) for c in dispatch.call_args_list] == [
+        (operation, phase) for _, phase, _, operation in expected
+    ]
+    assert Counter(row[2:6] for row in observations) == Counter(expected)
     assert "PRIVATE_USER_PROMPT" not in repr(observations)
     assert "PRIVATE_EMAIL_CONTENT" not in repr(observations)
     assert "CUSTOMER_SECRET" not in repr(observations)
@@ -375,10 +383,12 @@ async def test_real_adk_specialists_emit_single_execution_observed_without_doubl
     )
     await _flush_all()
     loc_http = [(r[2], r[3], r[4], r[5]) for r in recorded]
-    assert [(a, p, s) for a, p, s, _ in loc_http] == [
-        ("agent:agent_location", "started", "execution_observed"),
-        ("agent:agent_location", "returned", "execution_observed"),
-    ]
+    assert Counter((a, p, s) for a, p, s, _ in loc_http) == Counter(
+        [
+            ("agent:agent_location", "started", "execution_observed"),
+            ("agent:agent_location", "returned", "execution_observed"),
+        ]
+    )
     assert loc_http[0][3] == loc_http[1][3]  # single operation_id, zero 2x double-count
 
     # 2. InformationChatService via /api/one/information/chat -> EXACT 1 pair.
@@ -396,10 +406,12 @@ async def test_real_adk_specialists_emit_single_execution_observed_without_doubl
     )
     await _flush_all()
     info_http = [(r[2], r[3], r[4], r[5]) for r in recorded]
-    assert [(a, p, s) for a, p, s, _ in info_http] == [
-        ("agent:agent_personal_information", "started", "execution_observed"),
-        ("agent:agent_personal_information", "returned", "execution_observed"),
-    ]
+    assert Counter((a, p, s) for a, p, s, _ in info_http) == Counter(
+        [
+            ("agent:agent_personal_information", "started", "execution_observed"),
+            ("agent:agent_personal_information", "returned", "execution_observed"),
+        ]
+    )
     assert info_http[0][3] == info_http[1][3]
 
     # 3. A2A dispatch for agent_location, agent_personal_information, agent_connections -> EXACT 1 each!
@@ -462,14 +474,16 @@ async def test_real_adk_specialists_emit_single_execution_observed_without_doubl
         await _flush_all()
 
         a2a_events = [(r[2], r[3], r[4]) for r in recorded]
-        assert a2a_events == [
-            ("agent:agent_location", "started", "execution_observed"),
-            ("agent:agent_location", "returned", "execution_observed"),
-            ("agent:agent_personal_information", "started", "execution_observed"),
-            ("agent:agent_personal_information", "returned", "execution_observed"),
-            ("agent:agent_connections", "started", "execution_observed"),
-            ("agent:agent_connections", "returned", "execution_observed"),
-        ]
+        assert Counter(a2a_events) == Counter(
+            [
+                ("agent:agent_location", "started", "execution_observed"),
+                ("agent:agent_location", "returned", "execution_observed"),
+                ("agent:agent_personal_information", "started", "execution_observed"),
+                ("agent:agent_personal_information", "returned", "execution_observed"),
+                ("agent:agent_connections", "started", "execution_observed"),
+                ("agent:agent_connections", "returned", "execution_observed"),
+            ]
+        )
     finally:
         dispatch_mod._REGISTRY.clear()
         dispatch_mod._REGISTRY.update(previous)
@@ -486,10 +500,12 @@ async def test_real_adk_specialists_emit_single_execution_observed_without_doubl
         message="review consents",
     )
     await _flush_all()
-    assert [(r[2], r[3], r[4]) for r in recorded] == [
-        ("agent:agent_nav", "started", "execution_observed"),
-        ("agent:agent_nav", "returned", "execution_observed"),
-    ]
+    assert Counter((r[2], r[3], r[4]) for r in recorded) == Counter(
+        [
+            ("agent:agent_nav", "started", "execution_observed"),
+            ("agent:agent_nav", "returned", "execution_observed"),
+        ]
+    )
 
 
 @pytest.mark.asyncio
@@ -959,10 +975,14 @@ async def test_surface_attribution_normalization_propagation_and_no_fabrication(
     await voice_plugin.before_agent_callback(agent=None, callback_context=cb_ctx)
     await voice_plugin.after_agent_callback(agent=None, callback_context=cb_ctx)
     await voice_plugin.flush()
-    assert [(args[2], args[3], kw.get("surface")) for args, kw in recorded_kwargs] == [
-        ("agent:agent_one", "started", "voice"),
-        ("agent:agent_one", "returned", "voice"),
-    ]
+    assert Counter(
+        (args[2], args[3], kw.get("surface")) for args, kw in recorded_kwargs
+    ) == Counter(
+        [
+            ("agent:agent_one", "started", "voice"),
+            ("agent:agent_one", "returned", "voice"),
+        ]
+    )
 
     # 6. dispatch.py must NEVER fabricate 'chat' when task.execution_surface is None,
     #    and must propagate 'typed_chat' -> 'chat' and 'voice' -> 'voice' to BOTH

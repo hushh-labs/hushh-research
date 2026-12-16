@@ -476,6 +476,8 @@ jobs:
 
       - name: Materialize UAT app configuration
         shell: bash
+        env:
+          PUPPY_ONE_ENABLED: "${{ vars.PUPPY_ONE_UAT_ENABLED == '1' && '1' || '0' }}"
         run: bash scripts/ci/materialize-ios-uat-build-contract.sh
 
       - name: Materialize protected TestFlight configuration

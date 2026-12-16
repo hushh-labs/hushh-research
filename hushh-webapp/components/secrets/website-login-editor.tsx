@@ -69,7 +69,7 @@ export function WebsiteLoginEditor({
         </div>
 
         <fieldset
-          disabled={busy || disabled}
+          disabled={disabled}
           className="flex flex-col gap-[var(--app-form-section-gap,16px)]"
         >
           <div className="flex flex-col gap-[var(--app-form-field-gap,6px)]">
@@ -189,7 +189,7 @@ export function WebsiteLoginEditor({
               id="website-login-stay-signed-in"
               checked={staySignedInEnabled}
               onCheckedChange={setStaySignedInEnabled}
-              disabled={busy || disabled}
+              disabled={disabled}
             />
           </div>
 

@@ -7,6 +7,7 @@ import types as py_types
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
 from google.genai import types as genai_types
 
 from hushh_mcp.one_adk import agent_tree, agui_factory, connector_chat_tools, history_projection
@@ -234,3 +235,40 @@ def test_capabilities_and_split_dynamic_context_prefix_cache():
     ]
     assert len(markers) == 1
     assert "plaid_institution_count=3" in markers[0]
+
+
+@pytest.mark.parametrize("provider", ["gmail", "calendar", "drive"])
+@pytest.mark.parametrize("tool", ["manage_connector", "discover_workspace_tools"])
+@pytest.mark.parametrize(
+    ("source", "status", "action"),
+    [
+        ("unavailable", "unavailable", "open_hub"),
+        ("permission_required", "permission_required", "open_hub"),
+        ("reconnect_required", "reconnect_required", "reconnect"),
+        ("connect_required", "connect_required", "connect"),
+        ("manage_available", "connected", "add_account"),
+    ],
+)
+def test_live_and_restored_connector_cards_preserve_grant_evidence(
+    provider, tool, source, status, action
+):
+    from hushh_mcp.one_adk.native_chat_output import (
+        project_durable_post_tool_a2ui_surfaces,
+        project_post_tool_a2ui_surfaces,
+    )
+
+    payload = {"provider": provider, "status": source, "message": "private-check-detail"}
+    if source in {"unavailable", "permission_required"}:
+        payload["connected"] = True  # A saved link cannot establish the current read.
+    for project in (project_post_tool_a2ui_surfaces, project_durable_post_tool_a2ui_surfaces):
+        (result,) = project(tool, payload)
+        surface = result["createSurface"]
+        assert surface["dataModel"]["status"] == status
+        intents = {
+            entry["intent"] for item in surface["components"] for entry in item.get("actions", [])
+        }
+        assert f"connector.{action}:{provider}" in intents
+        if action == "open_hub":
+            assert intents == {f"connector.open_hub:{provider}"}
+        if project is project_durable_post_tool_a2ui_surfaces:
+            assert "private-check-detail" not in str(result)

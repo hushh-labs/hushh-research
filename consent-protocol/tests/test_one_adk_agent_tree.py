@@ -1360,9 +1360,9 @@ class TestGmailEmailDraftDirective:
             "Never guess",
             "possibly out of date",
             # The block gives a conflicting record no value, and only the
-            # verified name; the Soul name is already in Soul.md.
+            # verified name. The other name comes from the supplied memory.
             "say they conflict and no value is chosen",
-            "show both names, the one in Soul.md and the verified profile name",
+            "show both names, the one in the supplied memory and the verified profile name",
             "do not pick",
             # The block reports a cutoff only when history was trimmed.
             "mention a history cutoff only when the block reports one",
@@ -4150,6 +4150,31 @@ class TestBackendDirectLocationReadTools:
         assert list_mock.call_args.kwargs == {"user_id": "user_1"}
 
     @pytest.mark.asyncio
+    async def test_list_my_location_circles_filters_by_script_aware_query(self):
+        state = self._authorized_state()
+        circles = [
+            {"id": "c1", "name": "Family", "memberCount": 4, "role": "owner"},
+            {"id": "c2", "name": "परिवार", "memberCount": 3, "role": "owner"},
+            {"id": "c3", "name": "Office", "memberCount": 6, "role": "member"},
+        ]
+        with (
+            self._auth_patch(),
+            patch.object(
+                OneLocationCircleService,
+                "list_circles",
+                autospec=True,
+                return_value=circles,
+            ),
+        ):
+            hindi_result = await list_my_location_circles(_tool_context(state), query="परिवार")
+            latin_result = await list_my_location_circles(_tool_context(state), query="FAMILY")
+        assert hindi_result["status"] == "ok"
+        assert [c["id"] for c in hindi_result["circles"]] == ["c2"]
+        assert hindi_result["totalCount"] == 3
+        assert [c["id"] for c in latin_result["circles"]] == ["c1"]
+        assert latin_result["totalCount"] == 3
+
+    @pytest.mark.asyncio
     async def test_list_my_location_circles_parks_a_circles_list_trace(self):
         state = self._authorized_state()
         with (
@@ -4836,7 +4861,8 @@ class TestReadMyPkmDomainSummary:
         with self._auth_patch(), self._pkm_patch(index) as service:
             result = await read_my_pkm_domain_summary("professional", _tool_context(state))
         assert result["status"] == "unavailable"
-        assert "Soul.md" in result["message"]
+        assert "memory.md" in result["message"]
+        assert "soul.md" not in result["message"].lower()
         assert "A legacy personal fact" not in str(result)
         service.return_value.get_index_v2.assert_not_awaited()
         assert f"{_STATE_PENDING_TOOL_TRACE}:read_my_pkm_domain_summary" not in state

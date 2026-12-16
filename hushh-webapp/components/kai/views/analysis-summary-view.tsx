@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   RefreshCw,
   Scale,
+  ShieldCheck,
   Target,
   TrendingDown,
   TrendingUp,
@@ -67,10 +68,23 @@ function isCommitteeBoilerplate(text: string): boolean {
   return COMMITTEE_BOILERPLATE_RE.test(text.trim());
 }
 
+function sanitizeInvestorProse(text: string): string {
+  return text
+    .replace(/\bRenaissance\s+investable\s+universe\b/gi, "screened stock list")
+    .replace(/\bRenaissance\s+screening\s+signals?\b/gi, "quantitative screening signals")
+    .replace(/\bRenaissance\s+screen(?:ing)?\b/gi, "quantitative screen")
+    .replace(/\bRenaissance\b/gi, "screened")
+    .replace(/\b(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier\s+STRONG[_ ]BUY\b/gi, "high-conviction Buy signal")
+    .replace(/\b(?:ACE|KING|QUEEN|JACK|CORE)[- ]tier\b/gi, "high-conviction")
+    .replace(/\bSTRONG[_ ]BUY\b/g, "Strong Buy")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 function pickCleanDetail(values: unknown[], fallback: string): string {
   for (const value of values) {
     if (typeof value === "string") {
-      const trimmed = value.trim();
+      const trimmed = sanitizeInvestorProse(value);
       if (trimmed && !isCommitteeBoilerplate(trimmed)) {
         return trimmed;
       }
@@ -84,7 +98,7 @@ function readStringArray(value: unknown, limit = 5): string[] {
   const out: string[] = [];
   for (const item of value) {
     if (typeof item !== "string") continue;
-    const trimmed = item.trim();
+    const trimmed = sanitizeInvestorProse(item);
     if (!trimmed || isCommitteeBoilerplate(trimmed)) continue;
     if (!out.includes(trimmed)) out.push(trimmed);
     if (out.length >= limit) break;
@@ -104,26 +118,23 @@ function formatTimestamp(value: string | undefined): string {
   });
 }
 
-function resolveOwnsPosition(entry: AnalysisHistoryEntry, userId?: string): boolean | null {
-  const rawCard = (entry.raw_card || {}) as Record<string, unknown>;
-  const directFlags = [rawCard.owns_position, rawCard.is_position_owned, rawCard.in_portfolio];
-  for (const flag of directFlags) {
-    if (typeof flag === "boolean") return flag;
-  }
-  if (Object.hasOwn(rawCard, "owns_position") || !userId) return null;
+interface OwnedHoldingSnapshot {
+  symbol: string;
+  price: number | null;
+  gainLoss: number | null;
+  gainLossPct: number | null;
+  statementDate: string | null;
+}
 
+function resolveOwnedHoldingSnapshot(entry: AnalysisHistoryEntry, userId?: string): OwnedHoldingSnapshot | null {
+  if (!userId) return null;
   const cache = CacheService.getInstance();
   const cachedPortfolio =
     cache.get<Record<string, unknown>>(CACHE_KEYS.PORTFOLIO_DATA(userId)) ??
     cache.get<Record<string, unknown>>(CACHE_KEYS.DOMAIN_DATA(userId, "financial"));
-  const holdingsRaw =
-    cachedPortfolio && Array.isArray(cachedPortfolio.holdings)
-      ? cachedPortfolio.holdings
-      : cachedPortfolio &&
-          isRecord(cachedPortfolio.portfolio) &&
-          Array.isArray(cachedPortfolio.portfolio.holdings)
-        ? cachedPortfolio.portfolio.holdings
-        : null;
+  const portfolioObj =
+    cachedPortfolio && isRecord(cachedPortfolio.portfolio) ? cachedPortfolio.portfolio : cachedPortfolio;
+  const holdingsRaw = portfolioObj && Array.isArray(portfolioObj.holdings) ? portfolioObj.holdings : null;
   if (!holdingsRaw) return null;
   const targetTicker = String(entry.ticker || "").trim().toUpperCase();
   if (!targetTicker) return null;
@@ -132,11 +143,35 @@ function resolveOwnsPosition(entry: AnalysisHistoryEntry, userId?: string): bool
     targetTicker.replace(/\./g, "-"),
     targetTicker.replace(/-/g, "."),
   ]);
-  return holdingsRaw.some((row) => {
-    if (!isRecord(row)) return false;
+  const accountInfo = portfolioObj && isRecord(portfolioObj.account_info) ? portfolioObj.account_info : {};
+  const statementDate =
+    typeof accountInfo.statement_period_end === "string" && accountInfo.statement_period_end.trim()
+      ? accountInfo.statement_period_end.trim()
+      : null;
+
+  for (const row of holdingsRaw) {
+    if (!isRecord(row)) continue;
     const symbol = String(row.symbol || "").trim().toUpperCase();
-    return targetVariants.has(symbol);
-  });
+    if (!targetVariants.has(symbol)) continue;
+    return {
+      symbol,
+      price: readNumber(row.price),
+      gainLoss: readNumber(row.unrealized_gain_loss),
+      gainLossPct: readNumber(row.unrealized_gain_loss_pct),
+      statementDate,
+    };
+  }
+  return null;
+}
+
+function resolveOwnsPosition(entry: AnalysisHistoryEntry, userId?: string): boolean | null {
+  const rawCard = (entry.raw_card || {}) as Record<string, unknown>;
+  const directFlags = [rawCard.owns_position, rawCard.is_position_owned, rawCard.in_portfolio];
+  for (const flag of directFlags) {
+    if (typeof flag === "boolean") return flag;
+  }
+  if (Object.hasOwn(rawCard, "owns_position") || !userId) return null;
+  return Boolean(resolveOwnedHoldingSnapshot(entry, userId));
 }
 
 function formatAgentVoteLabel(agent: string): string {
@@ -200,34 +235,70 @@ function resolvePriceTargets(rawCard: Record<string, unknown>): {
 function resolveKeyMetrics(
   rawCard: Record<string, unknown>,
   currency = "USD",
-): Array<{ label: string; value: string }> {
+): Array<{ label: string; value: string; helper: string }> {
   const snapshot = isRecord(rawCard.market_snapshot) ? rawCard.market_snapshot : {};
   const keyMetrics = isRecord(rawCard.key_metrics) ? rawCard.key_metrics : {};
   const valMetrics = isRecord(keyMetrics.valuation) ? keyMetrics.valuation : {};
   const fundMetrics = isRecord(keyMetrics.fundamental) ? keyMetrics.fundamental : {};
   const quantMetrics = isRecord(rawCard.quant_metrics) ? rawCard.quant_metrics : {};
 
-  const items: Array<{ label: string; value: string }> = [];
+  const items: Array<{ label: string; value: string; helper: string }> = [];
 
   const marketCap = readNumber(snapshot.market_cap ?? valMetrics.market_cap ?? fundMetrics.market_cap);
   if (marketCap !== null && marketCap > 0) {
-    items.push({ label: "Market Cap", value: formatNativeCompactNumber(marketCap, currency) });
+    const sizeTier =
+      marketCap >= 200_000_000_000
+        ? "Mega-cap company"
+        : marketCap >= 10_000_000_000
+          ? "Large-cap company"
+          : marketCap >= 2_000_000_000
+            ? "Mid-cap company"
+            : "Smaller company";
+    items.push({
+      label: "Market Cap",
+      value: formatNativeCompactNumber(marketCap, currency),
+      helper: sizeTier,
+    });
   }
 
   const peRatio = readNumber(snapshot.pe_ratio ?? valMetrics.pe_ratio ?? valMetrics.pe ?? fundMetrics.pe_ratio);
   if (peRatio !== null && peRatio >= 0.01 && peRatio < 500) {
-    items.push({ label: "P/E Ratio", value: `${peRatio.toFixed(1)}x` });
+    const peBand =
+      peRatio >= 45
+        ? "Price vs earnings · Very high"
+        : peRatio >= 25
+          ? "Price vs earnings · Above avg"
+          : peRatio >= 10
+            ? "Price vs earnings · Reasonable"
+            : "Price vs earnings · Low";
+    items.push({ label: "P/E Ratio", value: `${peRatio.toFixed(1)}x`, helper: peBand });
   }
 
   const pbRatio = readNumber(snapshot.pb_ratio ?? valMetrics.pb_ratio ?? valMetrics.pb);
   if (pbRatio !== null && pbRatio >= 0.01 && pbRatio < 200) {
-    items.push({ label: "P/B Ratio", value: `${pbRatio.toFixed(1)}x` });
+    items.push({
+      label: "P/B Ratio",
+      value: `${pbRatio.toFixed(1)}x`,
+      helper: "Price vs net assets",
+    });
   }
 
   const revCagr = readNumber(quantMetrics.revenue_cagr_3y);
   if (revCagr !== null) {
     const pct = revCagr * 100;
-    items.push({ label: "3Y Rev CAGR", value: `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%` });
+    const growthBand =
+      pct >= 15
+        ? "3-year sales growth · Fast"
+        : pct >= 5
+          ? "3-year sales growth · Steady"
+          : pct >= 0
+            ? "3-year sales growth · Slow"
+            : "3-year sales growth · Shrinking";
+    items.push({
+      label: "3Y Rev CAGR",
+      value: `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}%`,
+      helper: growthBand,
+    });
   }
 
   const fcfBillions = readNumber(fundMetrics.fcf_billions);
@@ -235,14 +306,22 @@ function resolveKeyMetrics(
     ? fcfBillions * 1_000_000_000
     : readNumber(quantMetrics.free_cash_flow ?? fundMetrics.free_cash_flow);
   if (fcf !== null && Number.isFinite(fcf)) {
-    items.push({ label: "Free Cash Flow", value: formatNativeCompactNumber(fcf, currency) });
+    items.push({
+      label: "Free Cash Flow",
+      value: formatNativeCompactNumber(fcf, currency),
+      helper: fcf >= 0 ? "Cash left after expenses" : "Cash burn after expenses",
+    });
   }
 
   const divYield = readNumber(snapshot.dividend_yield ?? valMetrics.dividend_yield ?? fundMetrics.dividend_yield);
   if (divYield !== null && divYield > 0) {
     const pct = divYield <= 0.25 ? divYield * 100 : divYield;
     if (pct > 0 && pct < 25) {
-      items.push({ label: "Div Yield", value: `${pct.toFixed(2)}%` });
+      items.push({
+        label: "Div Yield",
+        value: `${pct.toFixed(2)}%`,
+        helper: "Yearly cash payout",
+      });
     }
   }
 
@@ -254,21 +333,26 @@ function ScoreBar({
   description,
   value,
   valueLabel,
+  valueHint,
   tone,
 }: {
   label: string;
   description?: string;
   value: number | null;
   valueLabel?: string;
+  valueHint?: string;
   tone: "neutral" | "positive" | "warning" | "negative";
 }) {
   const clamped = value === null ? null : Math.max(0, Math.min(10, value));
   return (
     <div className={cn("space-y-2 border-t border-border", description ? "pt-4" : "pt-2.5")}>
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm font-semibold">{label}</p>
-        <p className="text-sm font-medium tabular-nums">
-          {valueLabel || (clamped === null ? "N/A" : `${clamped.toFixed(1)} / 10`)}
+        <p className="inline-flex items-center gap-1.5 text-sm font-medium tabular-nums">
+          <span>{valueLabel || (clamped === null ? "N/A" : `${clamped.toFixed(1)} / 10`)}</span>
+          {valueHint ? (
+            <span className="text-xs font-normal text-muted-foreground">· {valueHint}</span>
+          ) : null}
         </p>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-muted">
@@ -370,11 +454,63 @@ export function AnalysisSummaryView({
   const quoteCurrency = savedQuoteCurrency || "USD";
   const priceLabel = formatNativeCurrency(currentPrice, marketSnapshot?.currency ?? quoteCurrency);
 
+  const fundamentalInsight = isRecord(rawCard.fundamental_insight) ? rawCard.fundamental_insight : {};
+  const sentimentInsight = isRecord(rawCard.sentiment_insight) ? rawCard.sentiment_insight : {};
+  const valuationInsight = isRecord(rawCard.valuation_insight) ? rawCard.valuation_insight : {};
+
   const priceTargets = useMemo(() => resolvePriceTargets(rawCard), [rawCard]);
   const targetCurrency = priceTargets.currency || quoteCurrency;
   const hasCurrencyMismatch = Boolean(savedQuoteCurrency && priceTargets.currency && quoteCurrency !== targetCurrency);
-  const fairValueScore = hasCurrencyMismatch ? null : readNumber(rawCard.fair_value_score);
-  const fairValueLabel = hasCurrencyMismatch ? "Unavailable" : String(rawCard.fair_value_label || "Fair value unavailable");
+  const valuationVoteRaw = String(
+    valuationInsight.recommendation ??
+      (entry.agent_votes && typeof entry.agent_votes === "object"
+        ? entry.agent_votes.valuation
+        : "") ??
+      "",
+  )
+    .trim()
+    .toLowerCase()
+    .replace(/[-\s]+/g, "_");
+  const rawFairValueScore = hasCurrencyMismatch ? null : readNumber(rawCard.fair_value_score);
+  const rawFairValueLabel = hasCurrencyMismatch
+    ? "Unavailable"
+    : String(rawCard.fair_value_label || "Fair value unavailable");
+  const rawFairValueLower = rawFairValueLabel.toLowerCase();
+  // Reconcile Fair Value headline against the Valuation specialist's verdict so an
+  // overvalued (REDUCE) or fairly-valued (HOLD) stock never displays green "Undervalued".
+  const { fairValueLabel, fairValueScore } = useMemo(() => {
+    if (hasCurrencyMismatch || rawFairValueLower.includes("unavailable")) {
+      return { fairValueLabel: rawFairValueLabel, fairValueScore: rawFairValueScore };
+    }
+    if (
+      valuationVoteRaw === "overvalued" ||
+      valuationVoteRaw === "reduce" ||
+      valuationVoteRaw === "sell" ||
+      valuationVoteRaw === "bearish"
+    ) {
+      return {
+        fairValueLabel: "Overvalued",
+        fairValueScore:
+          rawFairValueScore !== null ? Math.min(rawFairValueScore, 3.6) : rawFairValueScore,
+      };
+    }
+    if (
+      (valuationVoteRaw === "hold" ||
+        valuationVoteRaw === "fair" ||
+        valuationVoteRaw === "fairly_valued" ||
+        valuationVoteRaw === "neutral") &&
+      rawFairValueLower.includes("under")
+    ) {
+      return {
+        fairValueLabel: "Fairly Valued",
+        fairValueScore:
+          rawFairValueScore !== null
+            ? Math.max(4.2, Math.min(rawFairValueScore, 5.8))
+            : rawFairValueScore,
+      };
+    }
+    return { fairValueLabel: rawFairValueLabel, fairValueScore: rawFairValueScore };
+  }, [hasCurrencyMismatch, rawFairValueLabel, rawFairValueLower, rawFairValueScore, valuationVoteRaw]);
   const fairValueGapPct = hasCurrencyMismatch ? null : readNumber(rawCard.fair_value_gap_pct);
   const analysisPrice = savedPrice !== null && savedPrice > 0 && quoteCurrency === targetCurrency ? savedPrice : null;
   const analysisPriceLabel = formatNativeCurrency(analysisPrice, quoteCurrency);
@@ -388,13 +524,23 @@ export function AnalysisSummaryView({
     ? null
     : (shownGapPct >= 0 ? "+" : "") + shownGapPct.toFixed(1) + "% vs "
       + (targetUpsidePct !== null ? "analyst target at analysis" : "fair value at analysis");
-
-  const fundamentalInsight = isRecord(rawCard.fundamental_insight) ? rawCard.fundamental_insight : {};
-  const sentimentInsight = isRecord(rawCard.sentiment_insight) ? rawCard.sentiment_insight : {};
-  const valuationInsight = isRecord(rawCard.valuation_insight) ? rawCard.valuation_insight : {};
+  const ownedHolding = useMemo(() => resolveOwnedHoldingSnapshot(entry, userId), [entry, userId]);
   const ownsPosition = resolveOwnsPosition(entry, userId);
   const degradedAgents = readStringArray(rawCard.degraded_agents, 8);
-  const decisionPresentation = toStockAnalysisDecisionLabel(entry.decision, ownsPosition, rawCard.degraded_agents);
+  // Enforce strict consistency: if 2+ non-degraded specialists voted HOLD, never display a contradictory BUY/REDUCE badge.
+  const reconciledDecision = useMemo(() => {
+    const rawDecision = String(entry.decision || "hold").trim().toLowerCase();
+    if (!entry.agent_votes || typeof entry.agent_votes !== "object") return rawDecision;
+    const activeVotes = Object.entries(entry.agent_votes)
+      .filter(([agent, vote]) => !degradedAgents.includes(agent) && typeof vote === "string" && vote.trim().length > 0)
+      .map(([, vote]) => normalizeVoteDisplay(vote).label.toLowerCase());
+    if (activeVotes.length >= 2) {
+      const holdCount = activeVotes.filter((v) => v === "hold" || v === "neutral").length;
+      if (holdCount > activeVotes.length / 2) return "hold";
+    }
+    return rawDecision;
+  }, [degradedAgents, entry.agent_votes, entry.decision]);
+  const decisionPresentation = toStockAnalysisDecisionLabel(reconciledDecision, ownsPosition, rawCard.degraded_agents);
   const llmSynthesis = !decisionPresentation.recommendationUnavailable && isRecord(rawCard.llm_synthesis)
     ? rawCard.llm_synthesis
     : {};
@@ -467,13 +613,17 @@ export function AnalysisSummaryView({
 
   const shortRecommendation = decisionPresentation.recommendationUnavailable
     ? ""
-    : String(rawCard.short_recommendation || entry.final_statement || "Recommendation unavailable.");
+    : sanitizeInvestorProse(
+        String(rawCard.short_recommendation || entry.final_statement || "Recommendation unavailable."),
+      );
   const thesisText = decisionPresentation.recommendationUnavailable
     ? ""
     : pickCleanDetail([llmSynthesis.thesis, rawCard.short_recommendation, entry.final_statement], "");
   const synthesisDrivers = readStringArray(llmSynthesis.key_drivers, 4);
   const bullCaseText =
-    typeof fundamentalInsight.bull_case === "string" ? fundamentalInsight.bull_case.trim() : "";
+    typeof fundamentalInsight.bull_case === "string"
+      ? sanitizeInvestorProse(fundamentalInsight.bull_case)
+      : "";
   const keyDrivers =
     synthesisDrivers.length > 0
       ? synthesisDrivers
@@ -483,7 +633,9 @@ export function AnalysisSummaryView({
 
   const synthesisRisks = readStringArray(llmSynthesis.key_risks, 4);
   const bearCaseText =
-    typeof fundamentalInsight.bear_case === "string" ? fundamentalInsight.bear_case.trim() : "";
+    typeof fundamentalInsight.bear_case === "string"
+      ? sanitizeInvestorProse(fundamentalInsight.bear_case)
+      : "";
   const keyRisks =
     synthesisRisks.length > 0
       ? synthesisRisks
@@ -495,18 +647,12 @@ export function AnalysisSummaryView({
   const watchlistTriggers = readStringArray(llmSynthesis.watchlist_triggers, 4);
   const horizonFit =
     typeof llmSynthesis.horizon_fit === "string" && llmSynthesis.horizon_fit.trim()
-      ? llmSynthesis.horizon_fit.trim()
+      ? sanitizeInvestorProse(llmSynthesis.horizon_fit)
       : null;
 
   const keyMetrics = resolveKeyMetrics(rawCard, quoteCurrency);
 
   const updatedAt = formatTimestamp(String(rawCard.analysis_updated_at || entry.timestamp || ""));
-
-  const confidenceRaw = readNumber(entry.confidence);
-  const confidencePct =
-    confidenceRaw !== null
-      ? Math.round(Math.max(0, Math.min(100, confidenceRaw > 1 ? confidenceRaw : confidenceRaw * 100)))
-      : null;
 
   const agentVotes =
     entry.agent_votes && typeof entry.agent_votes === "object"
@@ -561,6 +707,49 @@ export function AnalysisSummaryView({
           )
         )
       : null;
+
+  const confidencePct =
+    typeof entry.confidence === "number" && Number.isFinite(entry.confidence) && entry.confidence > 0
+      ? Math.round(entry.confidence * 100)
+      : null;
+
+  const companyStrengthDisplayLabel =
+    companyStrength === null
+      ? "Unavailable"
+      : companyStrength >= 7.5
+        ? `Strong business (${companyStrength.toFixed(1)}/10)`
+        : companyStrength >= 5.5
+          ? `Solid business (${companyStrength.toFixed(1)}/10)`
+          : companyStrength >= 4.0
+            ? `Mixed fundamentals (${companyStrength.toFixed(1)}/10)`
+            : `Weak fundamentals (${companyStrength.toFixed(1)}/10)`;
+
+  const marketTrendDisplayLabel =
+    marketTrendLower.includes("unavailable")
+      ? marketTrendLabel
+      : marketTrendTone === "positive"
+        ? "Positive momentum"
+        : marketTrendTone === "negative"
+          ? "Negative momentum"
+          : "Steady / mixed mood";
+
+  const fairValueHint =
+    fairValueLower.includes("unavailable")
+      ? undefined
+      : fairValueTone === "positive"
+        ? "Looks attractively priced"
+        : fairValueTone === "negative"
+          ? "Priced high vs fundamentals"
+          : "In line with targets";
+
+  const confidencePlainLabel =
+    confidencePct === null
+      ? null
+      : confidencePct >= 75
+        ? "Strong specialist agreement"
+        : confidencePct >= 55
+          ? "Moderate agreement"
+          : "Mixed signals · review carefully";
 
   return (
     <div
@@ -631,20 +820,47 @@ export function AnalysisSummaryView({
         </div>
       ) : null}
 
-      {/* Executive Verdict & 3-Pillar Scorecard */}
+      {/* Executive Plain-English Verdict First */}
       <SurfaceCard className={compact ? "!bg-transparent shadow-none" : undefined}>
         <SurfaceCardContent className={compact ? "space-y-2 p-0" : "space-y-4 p-4"}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            {compact ? null : <span className="text-sm font-semibold text-foreground">Analysis</span>}
+            {compact ? null : <span className="text-sm font-semibold text-foreground">Plain-English Verdict</span>}
             <div className="flex flex-wrap items-center gap-2">
-              {!decisionPresentation.recommendationUnavailable && confidencePct !== null && !compact ? (
-                <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
-                  {confidencePct}% conviction
+              {!decisionPresentation.recommendationUnavailable && confidencePct !== null ? (
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium tabular-nums text-muted-foreground">
+                  <span>{confidencePct}% conviction</span>
+                  {confidencePlainLabel ? (
+                    <span
+                      data-testid="confidence-plain-meaning"
+                      className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground/80"
+                    >
+                      {confidencePlainLabel}
+                    </span>
+                  ) : null}
                 </span>
               ) : null}
-              <span className="text-xs font-medium text-muted-foreground">At analysis · {updatedAt}</span>
+              <span className="text-xs font-medium text-muted-foreground">Analysis price as of {updatedAt}</span>
             </div>
           </div>
+
+          {!compact &&
+          ownedHolding &&
+          ownedHolding.price !== null &&
+          currentPrice !== null &&
+          ownedHolding.price > 0 &&
+          Math.abs(currentPrice - ownedHolding.price) / ownedHolding.price >= 0.015 ? (
+            <p
+              data-testid="analysis-price-reconciliation"
+              className="rounded-xl border border-border/70 bg-muted/40 px-3 py-2 text-xs leading-relaxed text-muted-foreground"
+            >
+              <span className="font-semibold text-foreground">Price comparison: </span>
+              This analysis uses the latest market price of{" "}
+              <strong className="text-foreground">{priceLabel}</strong> ({observedQuoteTime || updatedAt}),
+              while your saved statement values {entry.ticker} at{" "}
+              <strong className="text-foreground">{formatNativeCurrency(ownedHolding.price, quoteCurrency)}</strong>
+              {ownedHolding.statementDate ? ` (as of ${ownedHolding.statementDate})` : ""}.
+            </p>
+          ) : null}
 
           {rawCard.analysis_degraded ? (
             <p role="status" className="text-xs text-amber-700 dark:text-amber-300">
@@ -658,9 +874,9 @@ export function AnalysisSummaryView({
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="space-y-0.5">
-                <p className="text-xs font-medium text-muted-foreground">Overall Decision</p>
+                <p className="text-xs font-medium text-muted-foreground">What to do</p>
                 {compact ? null : (
-                  <p className="text-sm text-muted-foreground">{decisionPresentation.guidance}</p>
+                  <p className="text-sm font-medium text-foreground">{decisionPresentation.guidance}</p>
                 )}
               </div>
               <span
@@ -674,61 +890,111 @@ export function AnalysisSummaryView({
               </span>
             </div>
 
-            {!compact && thesisText && thesisText !== shortRecommendation ? (
+            {!compact && (thesisText || shortRecommendation) ? (
               <div className="rounded-xl border border-border/70 bg-muted/40 px-3.5 py-2.5">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Bottom Line
+                  Why, in plain words
                 </p>
-                <p className="mt-1 text-sm leading-relaxed text-foreground">{thesisText}</p>
-              </div>
-            ) : null}
-
-            {!compact && agentVotes.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5" aria-label="Committee votes">
-                {agentVotes.map((item) => (
-                  <span
-                    key={item.agent}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background px-2.5 py-0.5 text-[11px] font-medium text-foreground"
-                  >
-                    <span
-                      className={cn(
-                        "h-1.5 w-1.5 rounded-full",
-                        item.tone === "positive" && "bg-emerald-500",
-                        item.tone === "negative" && "bg-rose-500",
-                        item.tone === "neutral" && "bg-amber-500"
-                      )}
-                      aria-hidden="true"
-                    />
-                    <span className="text-muted-foreground">{item.agent}:</span>
-                    <span>{item.label}</span>
-                  </span>
-                ))}
+                <p className="mt-1 text-sm leading-relaxed text-foreground">
+                  {thesisText || shortRecommendation}
+                </p>
               </div>
             ) : null}
           </div>
 
-          <ScoreBar
-            label="Company Strength"
-            value={companyStrength}
-            tone="neutral"
-            description={compact ? undefined : companyStrengthDetail}
-          />
+          {!compact && agentVotes.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5" aria-label="Committee votes">
+              {agentVotes.map((item) => (
+                <span
+                  key={item.agent}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-background px-2.5 py-0.5 text-[11px] font-medium text-foreground"
+                >
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      item.tone === "positive" && "bg-emerald-500",
+                      item.tone === "negative" && "bg-rose-500",
+                      item.tone === "neutral" && "bg-amber-500"
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span className="text-muted-foreground">{item.agent}:</span>
+                  <span>{item.label}</span>
+                </span>
+              ))}
+            </div>
+          ) : null}
 
-          <ScoreBar
-            label="Market Trend"
-            value={marketTrendScore}
-            valueLabel={marketTrendLabel}
-            tone={marketTrendTone}
-            description={compact ? undefined : marketTrendDetail}
-          />
+          <div className="space-y-3 border-t border-border/60 pt-3">
+            <ScoreBar
+              label="Company Strength"
+              value={companyStrength}
+              valueLabel={companyStrengthDisplayLabel}
+              tone={
+                companyStrength === null
+                  ? "neutral"
+                  : companyStrength >= 7.5
+                    ? "positive"
+                    : companyStrength >= 5.0
+                      ? "warning"
+                      : "negative"
+              }
+              description={compact ? undefined : companyStrengthDetail}
+            />
+            <ScoreBar
+              label="Market Trend"
+              value={marketTrendScore}
+              valueLabel={marketTrendDisplayLabel}
+              tone={marketTrendTone}
+              description={compact ? undefined : marketTrendDetail}
+            />
+            <ScoreBar
+              label="Fair Value"
+              value={fairValueScore}
+              valueLabel={fairValueLabel}
+              valueHint={fairValueHint}
+              tone={fairValueTone}
+              description={compact ? undefined : fairValueDetail}
+            />
+          </div>
 
-          <ScoreBar
-            label="Fair Value"
-            value={fairValueScore}
-            valueLabel={fairValueLabel}
-            tone={fairValueTone}
-            description={compact ? undefined : fairValueDetail}
-          />
+          {!compact && keyMetrics.length > 0 ? (
+            <div className="border-t border-border pt-3">
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Financial metrics
+              </p>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+                {keyMetrics.map((metric) => (
+                  <div
+                    key={metric.label}
+                    className="rounded-lg border border-border/60 bg-muted/30 px-2.5 py-1.5"
+                  >
+                    <p className="text-[11px] font-medium text-muted-foreground">{metric.label}</p>
+                    <p className="mt-0.5 text-xs font-semibold tabular-nums text-foreground">
+                      {metric.value}
+                    </p>
+                    <p className="mt-0.5 text-[10px] leading-snug text-muted-foreground">
+                      {metric.helper}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {!compact && !embedded && onOpenDebate ? (
+            <details className="rounded-xl border border-border/60 bg-background/60 px-3.5 py-2">
+              <summary className="cursor-pointer select-none text-xs font-semibold text-muted-foreground hover:text-foreground">
+                Specialist transcripts &amp; debate log
+              </summary>
+              <div className="pt-2">
+                <Button type="button" variant="none" effect="fade" size="sm" onClick={onOpenDebate}>
+                  <Icon icon={Scale} size="sm" className="mr-1" aria-hidden="true" />
+                  Open Full Specialist Notes
+                </Button>
+              </div>
+            </details>
+          ) : null}
         </SurfaceCardContent>
       </SurfaceCard>
 
@@ -797,6 +1063,14 @@ export function AnalysisSummaryView({
               </div>
             ) : null}
 
+            {priceTargets.mean !== null && targetUpsidePct !== null ? (
+              <p className="text-xs leading-relaxed text-foreground/90">
+                Average Wall Street target (
+                <strong>{formatNativeCurrency(priceTargets.mean, targetCurrency)}</strong>) is{" "}
+                <strong>{Math.abs(targetUpsidePct).toFixed(1)}%</strong>{" "}
+                {targetUpsidePct >= 0 ? "above" : "below"} the analysis price ({analysisPriceLabel}).
+              </p>
+            ) : null}
             {priceTargets.source || priceTargets.retrievedAt ? (
               <p className="text-[11px] text-muted-foreground">
                 {[priceTargets.source, priceTargets.retrievedAt ? "Retrieved " + formatTimestamp(priceTargets.retrievedAt) : null].filter(Boolean).join(" · ")}
@@ -812,29 +1086,7 @@ export function AnalysisSummaryView({
         </SurfaceCard>
       ) : null}
 
-      {/* Observed Valuation & Fundamental Snapshot */}
-      {!compact && keyMetrics.length > 0 ? (
-        <SurfaceCard>
-          <SurfaceCardContent className="p-4">
-            <p className="mb-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              Key Valuation & Financials
-            </p>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              {keyMetrics.map((metric) => (
-                <div
-                  key={metric.label}
-                  className="rounded-xl border border-border/60 bg-muted/30 px-3 py-2"
-                >
-                  <p className="text-[11px] font-medium text-muted-foreground">{metric.label}</p>
-                  <p className="mt-0.5 text-sm font-semibold tabular-nums text-foreground">
-                    {metric.value}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </SurfaceCardContent>
-        </SurfaceCard>
-      ) : null}
+      {/* Observed Valuation metrics moved into collapsible details above so plain English stays first. */}
 
       {/* Bull Case vs Bear Case */}
       {!compact && (keyDrivers.length > 0 || keyRisks.length > 0) ? (
@@ -842,9 +1094,12 @@ export function AnalysisSummaryView({
           {keyDrivers.length > 0 ? (
             <SurfaceCard>
               <SurfaceCardContent className="space-y-2.5 p-4">
-                <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
-                  <Icon icon={TrendingUp} size="xs" aria-hidden="true" />
-                  <p className="text-xs font-semibold uppercase tracking-wide">Bull Case</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400">
+                    <Icon icon={TrendingUp} size="xs" aria-hidden="true" />
+                    <p className="text-xs font-semibold uppercase tracking-wide">Bull Case</p>
+                  </div>
+                  <span className="text-[11px] text-muted-foreground">Why it could grow</span>
                 </div>
                 <ul className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
                   {keyDrivers.map((item, idx) => (
@@ -860,9 +1115,12 @@ export function AnalysisSummaryView({
           {keyRisks.length > 0 ? (
             <SurfaceCard>
               <SurfaceCardContent className="space-y-2.5 p-4">
-                <div className="flex items-center gap-1.5 text-rose-700 dark:text-rose-400">
-                  <Icon icon={AlertTriangle} size="xs" aria-hidden="true" />
-                  <p className="text-xs font-semibold uppercase tracking-wide">Key Risks</p>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-rose-700 dark:text-rose-400">
+                    <Icon icon={AlertTriangle} size="xs" aria-hidden="true" />
+                    <p className="text-xs font-semibold uppercase tracking-wide">Key Risks</p>
+                  </div>
+                  <span className="text-[11px] text-muted-foreground">What could hurt returns</span>
                 </div>
                 <ul className="space-y-1.5 text-xs leading-relaxed text-muted-foreground">
                   {keyRisks.map((item, idx) => (
@@ -935,13 +1193,33 @@ export function AnalysisSummaryView({
                 <span className="font-semibold text-foreground">Horizon fit:</span> {horizonFit}
               </p>
             ) : null}
+          </SurfaceCardContent>
+        </SurfaceCard>
+      ) : null}
 
-            {!embedded && onOpenDebate ? (
-              <Button type="button" variant="none" effect="fade" size="sm" onClick={onOpenDebate}>
-                <Icon icon={Scale} size="sm" className="mr-1" aria-hidden="true" />
-                Open Detailed Debate
-              </Button>
-            ) : null}
+      {/* Proactive AI + Human Advisor Loop directly after analysis */}
+      {!compact ? (
+        <SurfaceCard data-testid="analysis-proactive-advisor-card">
+          <SurfaceCardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="min-w-0 flex-1 space-y-1">
+              <div className="flex items-center gap-1.5 text-foreground">
+                <Icon icon={ShieldCheck} size="xs" className="text-primary" aria-hidden="true" />
+                <p className="text-xs font-semibold uppercase tracking-wide">
+                  Want a human advisor to review {entry.ticker}?
+                </p>
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {ownedHolding && ownedHolding.gainLossPct !== null && ownedHolding.gainLossPct <= -5
+                  ? `Your ${entry.ticker} holding is down ${Math.abs(ownedHolding.gainLossPct).toFixed(1)}%. Match with a registered financial advisor who fits your risk profile, review their credentials and fees first, and decide whether to share your portfolio.`
+                  : `Pair this AI insight with a registered financial advisor matched to your goals, portfolio, and location. You always review credentials, fees, and what gets shared before sending any request.`}
+              </p>
+            </div>
+            <Button size="sm" asChild>
+              <Link href={`${ROUTES.KAI_PORTFOLIO_ANALYSIS}?focus=advisors&ticker=${encodeURIComponent(entry.ticker)}`}>
+                Find matching advisor
+                <Icon icon={ArrowRight} size="xs" className="ml-1.5" aria-hidden="true" />
+              </Link>
+            </Button>
           </SurfaceCardContent>
         </SurfaceCard>
       ) : null}

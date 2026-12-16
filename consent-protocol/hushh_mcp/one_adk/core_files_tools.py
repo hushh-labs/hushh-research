@@ -12,6 +12,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Literal, Protocol
+from weakref import WeakKeyDictionary
 
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import FunctionTool
@@ -74,8 +75,7 @@ _SECRET_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\b(?:\d[ -]*?){15,16}\b"),
 )
 
-# Per-owner Tier 3 Core Files cache and applied overrides (in-memory, owner-keyed).
-_CORE_FILES_CACHE: dict[str, dict[str, tuple[int, str, str]]] = {}
+# Never retain consented packets or rendered private content between turns.
 _CORE_FILES_OVERRIDES: dict[str, dict[str, str]] = {}
 _CORE_FILES_VERSIONS: dict[str, int] = {}
 
@@ -111,6 +111,11 @@ def active_core_files_port() -> PodCoreFilesPort | None:
     return _core_files_port.get()
 
 
+# One sealed snapshot per live log. Plaintext and the access callback belong
+# only to the admitted request. A different log object must prove its own chain.
+_core_file_snapshots: WeakKeyDictionary[Any, tuple[str, PodLogCursor, bytes]] = WeakKeyDictionary()
+
+
 class PodCommitLogCoreFilesStore:
     """PodCoreFilesPort persisted to the pod's encrypted hash-chained commit log."""
 
@@ -122,7 +127,6 @@ class PodCommitLogCoreFilesStore:
         self._log = log
         self._require_access = require_access
         self._lock = asyncio.Lock()
-        self._cursor: PodLogCursor | None = None
         self._overrides: dict[str, dict[str, str]] = {}
 
     async def _admit(self) -> None:
@@ -130,7 +134,8 @@ class PodCommitLogCoreFilesStore:
             await self._require_access()
         await self._log.require_open()
 
-    def _apply_record_locked(self, record: dict[str, Any]) -> None:
+    @staticmethod
+    def _collect_latest(record: dict[str, Any], owner: str, latest: dict[str, str]) -> None:
         if record.get("kind") != POD_CORE_FILES_EVENT_KIND:
             return
         payload = record.get("payload")
@@ -142,7 +147,7 @@ class PodCommitLogCoreFilesStore:
         doc_id = normalize_core_file_name(payload.get("file_name"))
         raw_content = payload.get("content")
         if (
-            not owner_id
+            owner_id != owner
             or doc_id not in _EDITABLE_CORE_FILES
             or not isinstance(raw_content, str)
             or not raw_content.strip()
@@ -151,15 +156,26 @@ class PodCommitLogCoreFilesStore:
             or contains_secret_span(raw_content)
         ):
             return
-        self._overrides.setdefault(owner_id, {})[doc_id] = raw_content.strip()
+        latest.setdefault(doc_id, raw_content.strip())
 
-    async def _sync_locked(self) -> None:
-        records, next_cursor = await self._log.replay_since(self._cursor)
-        for record in records:
-            if isinstance(record, dict):
-                self._apply_record_locked(record)
-        self._cursor = next_cursor
+    async def _sync_locked(self, owner: str) -> None:
+        snapshot = _core_file_snapshots.get(self._log)
+        if snapshot is not None and snapshot[0] != owner:
+            snapshot = None
+        anchor = snapshot[1] if snapshot else None
+        latest: dict[str, str] = {}
+        # fold_since visits newest first. Publish nothing until both ancestry
+        # and the owner's continued access have been verified.
+        cursor = await self._log.fold_since(
+            anchor, lambda record: self._collect_latest(record, owner, latest)
+        )
         await self._admit()
+        if snapshot:
+            latest = {**self._log._unseal(snapshot[2]), **latest}
+        current = _core_file_snapshots.get(self._log)
+        if cursor and (current is None or current[1].seq < cursor.seq):
+            _core_file_snapshots[self._log] = (owner, cursor, self._log._seal(latest))
+        self._overrides[owner] = latest
 
     def cached_overrides(self, owner_id: str) -> dict[str, str]:
         return dict(self._overrides.get(owner_id, {}))
@@ -171,7 +187,7 @@ class PodCommitLogCoreFilesStore:
             return None
         async with self._lock:
             await self._admit()
-            await self._sync_locked()
+            await self._sync_locked(clean_owner)
             return self._overrides.get(clean_owner, {}).get(canonical)
 
     async def list_overrides(self, owner_id: str) -> dict[str, str]:
@@ -180,7 +196,7 @@ class PodCommitLogCoreFilesStore:
             return {}
         async with self._lock:
             await self._admit()
-            await self._sync_locked()
+            await self._sync_locked(clean_owner)
             return dict(self._overrides.get(clean_owner, {}))
 
     async def put_override(self, owner_id: str, doc_id: str, content: str) -> dict[str, Any]:
@@ -202,7 +218,7 @@ class PodCommitLogCoreFilesStore:
 
         async with self._lock:
             await self._admit()
-            await self._sync_locked()
+            await self._sync_locked(clean_owner)
             updated_at_ms = int(time.time() * 1000)
             await self._log.append(
                 POD_CORE_FILES_EVENT_KIND,
@@ -215,7 +231,7 @@ class PodCommitLogCoreFilesStore:
                     "updated_at_ms": updated_at_ms,
                 },
             )
-            await self._sync_locked()
+            await self._sync_locked(clean_owner)
         new_version = invalidate_core_files_cache(clean_owner, canonical)
         return {
             "status": "ok",
@@ -260,12 +276,6 @@ def invalidate_core_files_cache(owner_id: str, doc_id: str | None = None) -> int
     clean_owner = str(owner_id or "").strip()
     if not clean_owner:
         return 0
-    if doc_id is None:
-        _CORE_FILES_CACHE.pop(clean_owner, None)
-    else:
-        owner_cache = _CORE_FILES_CACHE.get(clean_owner)
-        if owner_cache is not None:
-            owner_cache.pop(doc_id, None)
     next_version = _CORE_FILES_VERSIONS.get(clean_owner, 0) + 1
     _CORE_FILES_VERSIONS[clean_owner] = next_version
 
@@ -282,11 +292,9 @@ def invalidate_core_files_cache(owner_id: str, doc_id: str | None = None) -> int
 def clear_owner_core_files_state(owner_id: str | None = None) -> None:
     """Reset in-memory Core Files cache and overrides (used in tests or owner teardown)."""
     if owner_id is None:
-        _CORE_FILES_CACHE.clear()
         _CORE_FILES_OVERRIDES.clear()
         _CORE_FILES_VERSIONS.clear()
         return
-    _CORE_FILES_CACHE.pop(owner_id, None)
     _CORE_FILES_OVERRIDES.pop(owner_id, None)
     _CORE_FILES_VERSIONS.pop(owner_id, None)
 
@@ -476,7 +484,7 @@ async def read_core_file(
     if port_override is not None:
         source = "pod_commit_log"
         content = port_override
-    elif override is not None:
+    elif port is None and override is not None:
         source = "cached_override"
         content = override
     else:
@@ -489,21 +497,12 @@ async def read_core_file(
             source = "consented_turn"
             content = extracted
         else:
-            cached = _CORE_FILES_CACHE.get(owner, {}).get(doc_id)
-            if cached is not None and cached[0] == version and not style:
-                _, source, content = cached
-            else:
-                timezone_name = str(state.get("hussh:timezone") or "UTC")
-                source = (
-                    "owner_style"
-                    if (doc_id in {"soul.md", "style.md"} and style)
-                    else "default_template"
-                )
-                content = _default_core_file_markdown(
-                    doc_id, style=style, timezone_name=timezone_name
-                )
+            timezone_name = str(state.get("hussh:timezone") or "UTC")
+            source = (
+                "owner_style" if doc_id in {"soul.md", "style.md"} and style else "default_template"
+            )
+            content = _default_core_file_markdown(doc_id, style=style, timezone_name=timezone_name)
 
-    _CORE_FILES_CACHE.setdefault(owner, {})[doc_id] = (version, source, content)
     return {
         "status": "ok",
         "file_name": doc_id,
@@ -654,10 +653,12 @@ def render_tier3_core_files_tail(owner_id: str) -> str:
     clean_owner = str(owner_id or "").strip()
     if not clean_owner:
         return ""
-    overrides: dict[str, str] = dict(_CORE_FILES_OVERRIDES.get(clean_owner) or {})
     port = _core_files_port.get()
-    if port is not None:
-        overrides.update(port.cached_overrides(clean_owner))
+    overrides = (
+        port.cached_overrides(clean_owner)
+        if port is not None
+        else _CORE_FILES_OVERRIDES.get(clean_owner)
+    )
     if not overrides:
         return ""
     sections: list[str] = []

@@ -57,11 +57,10 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
   const waitingForFacts = factsLoading && !facts;
   const financialFacts = [
     ["Market cap", capDisplay],
-    ...(!marketMover ? [["List tier", row.tier || "Unavailable"]] : []),
     ["P/E (TTM)", positiveRatio(facts?.pe_ratio)],
     ["P/B", positiveRatio(facts?.pb_ratio)],
     ["Debt / equity", ratio(facts?.debt_to_equity)],
-    ...(!marketMover ? [["List free cash flow", typeof row.fcf_billions === "number" ? `$${row.fcf_billions.toFixed(1)}B` : "Unavailable"]] : []),
+    ...(!marketMover ? [["Free cash flow", typeof row.fcf_billions === "number" ? `$${row.fcf_billions.toFixed(1)}B` : "Unavailable"]] : []),
     ["Financial period end", facts?.financial_period_end || "Unavailable"],
   ];
   return <div className={cn(styles.detail, "space-y-6")}>
@@ -79,13 +78,13 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
       liveQuote={activeLiveQuote}
       enableLiveIntraday={Boolean(loadQuote)}
     />
-    <section aria-label="Company facts" aria-busy={waitingForFacts}>
+    <RenaissanceVerdictCard row={{ ...row, company_facts: facts }} loading={waitingForFacts} />
+    <section aria-label="Company facts" aria-busy={waitingForFacts} className="space-y-3">
       <SectionLabel role="heading" aria-level={3}>Company facts</SectionLabel>
       {waitingForFacts && <p role="status" className={styles.description}>Loading company facts…</p>}
       <dl className={styles.facts}>{financialFacts.filter(([, value]) => !waitingForFacts || value !== "Unavailable").map(([label, value]) => <div key={label} className={styles.fact}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-      {!waitingForFacts && <p className="mt-3 text-xs leading-[18px] text-muted-foreground">{facts?.source || "Financial source unavailable"}{facts?.retrieved_at ? ` · Retrieved ${asOf(facts.retrieved_at)}` : ""}{facts?.stale ? " · Cached" : ""}{facts?.ratio_basis ? ` · ${facts.ratio_basis}` : ""}</p>}
+      {!waitingForFacts && <p className="text-xs leading-[18px] text-muted-foreground">{facts?.source || "Financial source unavailable"}{facts?.retrieved_at ? ` · Retrieved ${asOf(facts.retrieved_at)}` : ""}{facts?.stale ? " · Cached" : ""}{facts?.ratio_basis ? ` · ${facts.ratio_basis}` : ""}</p>}
     </section>
-    <RenaissanceVerdictCard row={{ ...row, company_facts: facts }} loading={waitingForFacts} />
     <section aria-label="Company news" className="space-y-3">
       <SectionLabel role="heading" aria-level={3}>Company news</SectionLabel>
       {companyNews.length ? <div className="divide-y divide-border">{companyNews.map((item, index) => <button key={item.url} type="button"

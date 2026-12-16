@@ -2,6 +2,7 @@ import {
   readNativeAdkTurn,
   type NativeAdkTurnOutput,
 } from "@/lib/a2ui/native-adk-visual-stream";
+import type { MainLocationProposal } from "@/lib/agent/main-chat-location-contract";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { ApiService } from "./api-service";
 import { boundedAgentEvents } from "./agent-event-boundary";
@@ -36,10 +37,12 @@ export type PodChatRunEvent =
 export type PodChatMirrorHandlers = {
   onStart?: () => void;
   onText: (text: string) => void;
+  onTextEnd?: () => void;
   onToolStart?: (event: AgentChatToolEvent) => void;
   onToolResult?: (event: AgentChatToolEvent) => void;
   onThinkingSummary?: (chunk: string) => void;
   onNativeOutput?: (output: NativeAdkTurnOutput) => void;
+  onLocationProposal?: (proposal: MainLocationProposal) => void;
   onComplete?: () => void;
   onError?: (code?: string) => void;
 };
@@ -231,6 +234,8 @@ async function consumeMirroredAgUiStream(input: {
         if (type === "TEXT_MESSAGE_CONTENT" && typeof ev.delta === "string" && ev.delta.length > 0) {
           text += ev.delta;
           handlers.onText(text);
+        } else if (type === "TEXT_MESSAGE_END") {
+          handlers.onTextEnd?.();
         } else if (
           type === "TOOL_CALL_START" &&
           typeof ev.toolCallId === "string" &&
@@ -288,6 +293,7 @@ export async function attachPodChatLiveStream(input: {
   isCurrent: () => boolean;
   signal: AbortSignal;
   handlers: PodChatMirrorHandlers;
+  locationChatReview?: boolean;
 }): Promise<{ attached: boolean; completed: boolean }> {
   const { conversationId, vaultOwnerToken, isCurrent, signal, handlers } = input;
   const active = () => isCurrent() && !signal.aborted;
@@ -403,17 +409,30 @@ export async function attachPodChatLiveStream(input: {
     })();
   }
 
+  let lastLocationProposalId: string | undefined;
   try {
-    const result = await readNativeAdkTurn(visualResponse, (output) => {
-      if (!active()) return;
-      if (!started && output.sessionId) {
-        started = true;
-        handlers.onStart?.();
-      }
-      handlers.onNativeOutput?.(output);
-      const nextText = output.settledText + output.partialText;
-      if (nextText) handlers.onText(nextText);
-    });
+    const result = await readNativeAdkTurn(
+      visualResponse,
+      (output) => {
+        if (!active()) return;
+        if (!started && output.sessionId) {
+          started = true;
+          handlers.onStart?.();
+        }
+        if (
+          output.locationChatProposal &&
+          output.locationChatProposal.id !== lastLocationProposalId
+        ) {
+          lastLocationProposalId = output.locationChatProposal.id;
+          handlers.onLocationProposal?.(output.locationChatProposal);
+        }
+        handlers.onNativeOutput?.(output);
+        const nextText = output.settledText + output.partialText;
+        if (nextText && !handlers.onNativeOutput) handlers.onText(nextText);
+      },
+      undefined,
+      Boolean(input.locationChatReview),
+    );
     await activityObserver?.catch(() => undefined);
     if (!active()) return { attached: true, completed: false };
     if (result.status === "error") {

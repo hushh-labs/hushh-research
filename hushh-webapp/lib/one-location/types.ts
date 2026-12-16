@@ -230,6 +230,14 @@ export type OneLocationGrant = {
   calendarEventId?: string | null;
 };
 
+/** Terminal rows confirmed by the atomic private-share transaction. */
+export type OneLocationReplacedGrant = {
+  id: string;
+  status: "revoked";
+  revokedAt: string;
+  updatedAt: string;
+};
+
 export type OneLocationAccessRequest = {
   id: string;
   ownerUserId: string;

@@ -116,13 +116,28 @@ export type PrivateGoogleStatus = {
   capabilities: { read: boolean; manage: boolean; readOther?: boolean; calendarList?: boolean };
   /** The owner's own Google address. Reported for Calendar only, never for another connector. */
   accountEmail?: string;
+  unsupportedAccountCount?: number;
 };
 
-export type PrivateGoogleAccount = PrivateGoogleStatus & {
-  accountId: string; credentialId: string; email: string | null; provider: 'google'; isDefault: boolean; receiptSyncAvailable?: boolean;
+type AccountDetails = PrivateGoogleStatus & {
+  accountId: string; email: string | null; provider: 'google'; isDefault: boolean; receiptSyncAvailable?: boolean;
 };
 
-export type PrivateMailAccount = PrivateGoogleAccount;
+export type PrivateMailAccount = AccountDetails & { credentialId: string; custody?: 'pod' };
+export type PrivateGoogleAccount = PrivateMailAccount | (AccountDetails & { credentialId: null; custody: 'hub' });
+
+const POD_CREDENTIAL = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
+// Older agents returned broker references in the local credential field. Consume
+// only the known default grant shapes and never pass a reference to a mutation.
+function legacyHubGrant(connector: GoogleConnector, id: string, connected: boolean): boolean {
+  switch (connector) {
+    case 'calendar': return connected ? /^hub-calendar:default:[a-f0-9]{16}$/.test(id) : id === 'hub-calendar:default:reauth';
+    case 'gmail': return connected ? /^hub-gmail:(?:default:)?[a-f0-9]{16}$/.test(id) : id === 'hub-gmail:default:reauth';
+    case 'drive': return connected && /^hub-drive:[1-9][0-9]*$/.test(id);
+    default: return false;
+  }
+}
 
 export async function privateGoogleAccounts(
   connector: GoogleConnector,
@@ -134,17 +149,22 @@ export async function privateGoogleAccounts(
   const accounts = (value as { accounts?: unknown } | null)?.accounts;
   if (!Array.isArray(accounts) || accounts.length > 20) throw new Error('Unsupported account list.');
   const ids = new Set<string>();
-  return accounts.map((item: Omit<PrivateGoogleAccount, 'connectorId'>) => {
-    if (!item || !/^[a-f0-9]{32}$/.test(item.accountId) || ids.has(item.accountId) ||
-        !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(item.credentialId) ||
+  return accounts.map((item: Omit<PrivateGoogleAccount, 'connectorId'>): PrivateGoogleAccount => {
+    if (!item || typeof item.accountId !== 'string' || !/^[a-f0-9]{32}$/.test(item.accountId) || ids.has(item.accountId) ||
         item.provider !== 'google' || !['connected', 'needs_reauth'].includes(item.status) ||
         typeof item.isDefault !== 'boolean' || (item.email !== null && typeof item.email !== 'string'))
       throw new Error('Unsupported account list.');
     ids.add(item.accountId);
     const connected = item.status === 'connected';
-    return {
-      ...item,
-      connectorId: connector,
+    const id = item.credentialId;
+    const hosted = connector !== 'contacts' && accounts.length === 1 && item.isDefault && (
+      (item.custody === 'hub' && id === null) ||
+      (item.custody === undefined && typeof id === 'string' && legacyHubGrant(connector, id, connected))
+    );
+    const details: AccountDetails = {
+      accountId: item.accountId, isDefault: item.isDefault, email: item.email, provider: 'google',
+      status: item.status, connectorId: connector,
+      accessLevel: connected && (item.accessLevel === 'read' || item.accessLevel === 'manage') ? item.accessLevel : null,
       capabilities: {
         read: connected && item.capabilities?.read === true,
         manage: connected && item.capabilities?.manage === true,
@@ -152,11 +172,19 @@ export async function privateGoogleAccounts(
         ...(connector === 'calendar' && { calendarList: connected && item.capabilities?.calendarList === true }),
       },
     };
+    if (hosted) return { ...details, custody: 'hub', credentialId: null };
+    if ((item.custody !== undefined && item.custody !== 'pod') || typeof id !== 'string' || !POD_CREDENTIAL.test(id))
+      throw new Error('Unsupported account list.');
+    return { ...details, credentialId: id,
+      ...(connector === 'gmail' && { receiptSyncAvailable: connected && item.receiptSyncAvailable === true }) };
   });
 }
 
 export async function privateMailAccounts(signal?: AbortSignal): Promise<PrivateMailAccount[]> {
-  return privateGoogleAccounts('gmail', signal);
+  const accounts = await privateGoogleAccounts('gmail', signal);
+  if (!accounts.every((account): account is PrivateMailAccount => account.custody !== 'hub'))
+    throw new Error('Mailbox actions require a private agent connection.');
+  return accounts;
 }
 
 export async function disconnectPrivateGoogleAccount(
@@ -165,7 +193,7 @@ export async function disconnectPrivateGoogleAccount(
   credentialId: string,
 ): Promise<{ disconnected: boolean; providerRevoked: boolean | null }> {
   if (!/^[a-f0-9]{32}$/.test(accountId)) throw new Error('Unsupported account.');
-  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(credentialId)) throw new Error('Unsupported account connection.');
+  if (typeof credentialId !== 'string' || !POD_CREDENTIAL.test(credentialId)) throw new Error('Unsupported account connection.');
   const response = await ApiService.ownerPodRequest(`connectors/${connector}/accounts/${accountId}?credential_id=${credentialId}`, { method: 'DELETE' });
   if (!response.ok) throw new Error('Your private agent could not disconnect this account.');
   const value = await response.json() as { accountId?: string; status?: string; providerRevoked?: unknown };
@@ -191,6 +219,8 @@ export async function privateGoogleStatus(connector: GoogleConnector, signal?: A
   const connected = value.status === 'connected';
   return {
     connectorId: connector, status: value.status!,
+    ...(connector === 'calendar' && Number.isSafeInteger(value.unsupportedAccountCount) && value.unsupportedAccountCount! > 0
+      ? { unsupportedAccountCount: value.unsupportedAccountCount } : {}),
     accessLevel: connected && (value.accessLevel === 'read' || value.accessLevel === 'manage') ? value.accessLevel : null,
     capabilities: {
       read: connected && value.capabilities?.read === true,
@@ -209,16 +239,22 @@ export async function disconnectPrivateGoogle(connector: GoogleConnector): Promi
   notifyPrivateGoogleConnectorChanged(connector);
 }
 
-export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1): Promise<Record<string, unknown>> {
+export async function confirmPrivateGoogleAction(proposalId: string, kind: 'calendar' | 'gmail_mailbox', reviewContract?: 1, accountId?: string): Promise<Record<string, unknown>> {
   const prefix = kind === 'calendar' ? 'gcal' : 'gmod';
   if (!new RegExp(`^${prefix}_[A-Za-z0-9_-]{16,64}$`).test(proposalId)) throw new Error('This action belongs to a different agent. Ask your private agent again.');
   const response = await ApiService.ownerPodRequest(`actions/${proposalId}/confirm`, {
     method: 'POST',
-    ...(kind === 'calendar' && reviewContract === 1 ? {
+    ...(kind === 'calendar' && (reviewContract === 1 || accountId !== undefined) ? {
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ review_contract: 1 }),
+      body: JSON.stringify({ review_contract: reviewContract, account_id: accountId }),
     } : {}),
   });
+  if (kind === 'calendar' && response.status === 409) {
+    const code = (await response.json().catch(() => null))?.detail?.code;
+    if (code === 'calendar_cancelled_requires_review' || code === 'calendar_diverged_requires_review') {
+      throw Object.assign(new Error('The existing booking changed or was cancelled. Review it again.'), { reasonCode: code });
+    }
+  }
   if (!response.ok) throw new Error('Your private agent could not confirm this change. Check the provider before trying again.');
   const value = await response.json() as { proposalId?: string; kind?: string; result?: unknown };
   if (value.proposalId !== proposalId || value.kind !== kind || !value.result || typeof value.result !== 'object' || Array.isArray(value.result))

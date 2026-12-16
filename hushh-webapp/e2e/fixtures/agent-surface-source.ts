@@ -1,3 +1,9 @@
+import {
+  CHAT_COLUMN_CLASSNAME,
+  CHAT_MODEL_PICKER_CLASSNAME,
+  CHAT_TRANSCRIPT_CLASSNAME,
+  CHAT_WELCOME_COPY_CLASSNAME,
+} from "../../components/agent/chat-message-styles";
 import { read, fail, one, flatten, readPuppySurface } from "./agent-surface-extraction";
 export { evaluateShippedExpression } from "./agent-surface-extraction";
 export type { ExpressionScope } from "./agent-surface-extraction";
@@ -11,9 +17,11 @@ export type { ExpressionScope } from "./agent-surface-extraction";
  */
 
 const WORKSPACE_PATH = "components/agent/agent-chat-workspace.tsx";
+const BUBBLE_PATH = "components/agent/workspace/agent-bubble.tsx";
 const SEGMENTED_PATH = "lib/morphy-ux/ui/segmented-control.tsx";
 
 const workspace = read(WORKSPACE_PATH);
+const bubble = read(BUBBLE_PATH);
 
 /**
  * The header only. Anchored between its own class name and the comment that
@@ -67,18 +75,14 @@ const nameMatch = one(
 );
 
 /**
- * The subtitle is `ChatAgentSubtitle`, defined above the component, so its
- * class is read from the whole file. It also carries One's live status (the
- * running tool, or the stream's status text) in place of a separate status
- * slot. That half is runtime state no fixture can hold, so the fixture renders
- * the idle subtitle: the Puppy literal and One's resting fallback, both read
- * from the shipped ternary.
+ * The workspace renders the subtitle. Its rendering and idle projection are
+ * authored in the transcript module.
  */
 const subtitleClass = one(
-  workspace,
-  /function ChatAgentSubtitle[\s\S]*?<p aria-live="polite" className="([^"]+)">/,
+  bubble,
+  /function ChatAgentSubtitle[\s\S]*?<p aria-live="polite" data-testid="agent-chat-header-status" className="([^"]+)">/,
   "agent subtitle class",
-  WORKSPACE_PATH,
+  BUBBLE_PATH,
 )[1];
 
 // The header renders `chatHeaderSubtitle(...)`; its resting wording lives in
@@ -91,16 +95,16 @@ one(
   WORKSPACE_PATH,
 );
 const puppySubtitle = one(
-  workspace,
+  bubble,
   /export function chatHeaderSubtitle[\s\S]*?if \(input\.isPuppySurface\) return ("[^"]*");/,
   "Puppy subtitle literal",
-  WORKSPACE_PATH,
+  BUBBLE_PATH,
 )[1];
 const idleSubtitle = one(
-  workspace,
+  bubble,
   /export const IDLE_AGENT_SUBTITLE = ("[^"]*");/,
   "idle agent subtitle",
-  WORKSPACE_PATH,
+  BUBBLE_PATH,
 )[1];
 const subtitleExpression = `isPuppySurface ? ${puppySubtitle} : ${idleSubtitle}`;
 
@@ -199,9 +203,17 @@ const pickerGateMatch = one(
   WORKSPACE_PATH,
 );
 
+const providerIconPath = "components/agent/one-model-connection.tsx";
+const providerIconClass = one(
+  read(providerIconPath),
+  /const markClass = cn\(\s*"([^"]+)"/,
+  "provider mark geometry",
+  providerIconPath,
+)[1];
+
 const triggerMatch = one(
   header,
-  /<SelectTrigger\s+data-testid="([^"]+)"[\s\S]*?aria-label="([^"]+)"[\s\S]*?title=\{`([^`]+)`\}[\s\S]*?className="([^"]+)"/,
+  /<SelectTrigger\s+data-testid="([^"]+)"[\s\S]*?aria-label="([^"]+)"[\s\S]*?title=\{`([^`]+)`\}[\s\S]*?className=\{CHAT_MODEL_PICKER_CLASSNAME\}/,
   "the cloud picker trigger",
   WORKSPACE_PATH,
 );
@@ -231,37 +243,19 @@ const actionOrder = (
   Object.keys(actionAnchors) as Array<keyof typeof actionAnchors>
 ).sort((a, b) => actionAnchors[a] - actionAnchors[b]);
 
-/**
- * The two `hidden` guards below the header, read from the whole file because
- * they live under it: One's transcript and One's composer. `hidden` is
- * display:none, so the surface that is not on screen leaves the accessibility
- * tree and the tab order while staying mounted, which is what keeps a cloud
- * turn in flight alive through a glance at Puppy. Both halves are assertions
- * the spec makes, and both need this expression to be the real one.
- *
- * The class is CAPTURED, not required to be `hidden`. Swap it for an
- * `opacity-0` that leaves the composer in the tab order and the fixture
- * renders that instead, so the browser reports a reachable composer under a
- * header that says "Puppy One" -- which is the defect -- rather than this file
- * throwing about an anchor it could not find.
- */
-const oneHiddenMatches = [
-  ...workspace.matchAll(/^\s*(isPuppySurface && "([^"]*)"),$/gm),
-];
-if (oneHiddenMatches.length !== 2) {
-  fail(
-    "both of One's off-screen guards (transcript and composer)",
-    WORKSPACE_PATH,
-  );
-}
-if (oneHiddenMatches[0][2] !== oneHiddenMatches[1][2]) {
-  fail(
-    "one shared off-screen class for One's transcript and composer " +
-      `(found "${oneHiddenMatches[0][2]}" and "${oneHiddenMatches[1][2]}")`,
-    WORKSPACE_PATH,
-  );
-}
-const oneHiddenExpression = oneHiddenMatches[0][1];
+// The transcripts stay mounted during the cross-slide. The composer has its own guard.
+const oneComposerHiddenExpression = one(
+  workspace,
+  /^\s*(isPuppySurface && "[^"]*"),$/m,
+  "One's composer guard",
+  WORKSPACE_PATH,
+)[1];
+const oneTranscriptInactiveClass = one(
+  workspace,
+  /data-one-transcript-viewport="true"[\s\S]*?!isPuppySurface\s*\?\s*"[^"]+"\s*:\s*("[^"]+")/,
+  "One's off-screen transcript classes",
+  WORKSPACE_PATH,
+)[1];
 
 /**
  * One's own composer, named so the spec can ask the accessibility tree for it
@@ -274,9 +268,9 @@ const oneComposerMatch = one(
   WORKSPACE_PATH,
 );
 
-const puppyHiddenExpression = one(
+const puppyTranscriptInactiveClass = one(
   workspace,
-  /className=\{cn\((!isPuppySurface && "[^"]*")/,
+  /data-puppy-surface-layer="true"[\s\S]*?isPuppySurface\s*\?\s*"[^"]+"\s*:\s*("[^"]+")/,
   "Puppy One's off-screen guard",
   WORKSPACE_PATH,
 )[1];
@@ -305,7 +299,7 @@ const toggleClass = one(header, /<SegmentedControl[\s\S]*?\sclassName="([^"]+)"/
 // Follow the selected family, not every string in its conditional. Including
 // both compact and sliding sizing made this fixture measure a different tab.
 const segmentedGroupBase = one(segmented, /role="radiogroup"[\s\S]*?className=\{cn\(\s*"([^"]+)"/, "the segmented group base", SEGMENTED_PATH)[1];
-const segmentedSlidingGroup = one(segmented, /isSliding\s*\?\s*"([^"]+)"\s*:\s*"bg-black/, "the sliding group sizing", SEGMENTED_PATH)[1];
+const segmentedSlidingGroup = one(segmented, /isSliding\s*\?\s*"([^"]+)"\s*:\s*config\.container/, "the sliding group sizing", SEGMENTED_PATH)[1];
 
 const segmentedSegmentClasses = one(
   segmented,
@@ -315,26 +309,19 @@ const segmentedSegmentClasses = one(
 );
 const segmentedSegmentBase = segmentedSegmentClasses[1];
 const segmentedSlidingGap = one(segmented, /isSliding \? "(gap-[^"]+)" :/, "the sliding segment gap", SEGMENTED_PATH)[1];
-const segmentedSlidingSize = one(segmented, /isSliding \? "([^"]+)" : config\.segment/, "the sliding segment sizing", SEGMENTED_PATH)[1];
-const segmentedMinimum = one(segmented, /minWidth: options\.length \* (\d+) \+ (\d+)/, "the sliding minimum hit measure", SEGMENTED_PATH);
+const segmentedSlidingSize = one(segmented, /isSliding \? "([^"]+)" : cn\("overflow-hidden", config\.segment\)/, "the sliding segment sizing", SEGMENTED_PATH)[1];
 
 // Keep the empty-chat geometry tied to the shipped welcome and scroll column.
 const welcome = read("components/agent/agent-welcome-panel.tsx");
-const transcriptViewport = workspace.slice(workspace.indexOf("One's transcript region"), workspace.indexOf("ref={transcriptRef}"));
+const transcriptViewport = workspace.slice(workspace.indexOf('data-agent-surface-stage="true"'), workspace.indexOf("ref={transcriptRef}"));
 const transcript = workspace.slice(workspace.indexOf("ref={transcriptRef}"), workspace.indexOf("{visibleMessages.map"));
-const transcriptClasses = one(transcript, /className=\{cn\(\s*"([^"]+)",\s*"([^"]+)"/, "transcript scroll classes", WORKSPACE_PATH);
+one(transcript, /className=\{CHAT_TRANSCRIPT_CLASSNAME\}/, "shared transcript scroll classes", WORKSPACE_PATH);
+one(transcript, /className=\{CHAT_COLUMN_CLASSNAME\}/, "shared transcript reading column", WORKSPACE_PATH);
 const welcomeDescriptionLayout = one(
   welcome,
   /<p data-profile-role="header-description" className=\{cn\("([^"]+)",\s*CHAT_WELCOME_COPY_CLASSNAME\)\}/,
   "welcome description using shared chat typography",
   "components/agent/agent-welcome-panel.tsx",
-)[1];
-const chatStylesPath = "components/agent/chat-message-styles.tsx";
-const welcomeDescriptionTypography = one(
-  read(chatStylesPath),
-  /export const CHAT_WELCOME_COPY_CLASSNAME\s*=\s*"([^"]+)";/,
-  "shared welcome typography",
-  chatStylesPath,
 )[1];
 
 export const AGENT_SURFACE_SOURCE = {
@@ -343,9 +330,9 @@ export const AGENT_SURFACE_SOURCE = {
     sectionClass: one(welcome, /<section className="([^"]+)"/, "welcome section", "components/agent/agent-welcome-panel.tsx")[1],
     columnClass: one(welcome, /<div className="([^"]+)"/, "welcome reading column", "components/agent/agent-welcome-panel.tsx")[1],
     headingClass: one(welcome, /<h2 data-profile-role="identity-name" className="([^"]+)"/, "welcome heading", "components/agent/agent-welcome-panel.tsx")[1],
-    descriptionClass: `${welcomeDescriptionLayout} ${welcomeDescriptionTypography}`,
-    scrollClass: `${transcriptClasses[1]} ${transcriptClasses[2]}`,
-    transcriptColumnClass: one(transcript, /<div className="(mx-auto flex min-h-full [^"]+)"/, "transcript reading column", WORKSPACE_PATH)[1],
+    descriptionClass: `${welcomeDescriptionLayout} ${CHAT_WELCOME_COPY_CLASSNAME}`,
+    scrollClass: CHAT_TRANSCRIPT_CLASSNAME,
+    transcriptColumnClass: CHAT_COLUMN_CLASSNAME,
   },
   header: {
     historyClass,
@@ -373,13 +360,13 @@ export const AGENT_SURFACE_SOURCE = {
               "components/agent/one-presence-avatar.tsx",
             )[1] + one(
               header,
-              /<OnePresenceAvatar state=\{onePresenceState\} className="([^"]+)"/,
+              /<OnePresenceAvatar state=\{isPuppySurface \? "connected" : onePresenceState\} className="([^"]+)"/,
               "One presence sizing override",
               WORKSPACE_PATH,
             )[1],
             className: one(
               read("components/agent/one-presence-avatar.tsx"),
-              /unoptimized loading="eager" decoding="async"\s+className="([^"]+)"/,
+              /unoptimized\s+loading="eager" decoding="async"\s+className="([^"]+)"/,
               "One presence image sizing",
               "components/agent/one-presence-avatar.tsx",
             )[1],
@@ -433,7 +420,6 @@ export const AGENT_SURFACE_SOURCE = {
     ariaLabel: toggleAriaLabel,
     options: toggleOptions,
     frameClass: toggleFrameClass,
-    minimumWidth: toggleOptions.length * Number(segmentedMinimum[1]) + Number(segmentedMinimum[2]),
     containerClass: [segmentedGroupBase, segmentedSlidingGroup, toggleClass].join(" "),
     segmentClass: `${segmentedSegmentBase} ${segmentedSlidingGap} ${segmentedSlidingSize} flex-1`,
     iconClass: `${segmentedSm.icon} ${toggleIconClass}`,
@@ -444,12 +430,12 @@ export const AGENT_SURFACE_SOURCE = {
     gateExpression: flatten(pickerGateMatch[1]),
     testId: triggerMatch[1],
     ariaLabel: triggerMatch[2],
-    /** `Running ${modelPreference.effective_model}`, binding left in. */
+    /** Model picker title with the authored formatter expression. */
     titleTemplate: triggerMatch[3],
-    triggerClass: triggerMatch[4],
-    iconClass: one(
+    triggerClass: CHAT_MODEL_PICKER_CLASSNAME,
+    iconClass: providerIconClass + " " + one(
       header,
-      /<Cpu aria-hidden="true" className="([^"]+)"/,
+      /<OneModelProviderIcon[\s\S]*?className="([^"]+)"/,
       "phone model icon",
       WORKSPACE_PATH,
     )[1],
@@ -460,8 +446,9 @@ export const AGENT_SURFACE_SOURCE = {
     },
   },
   visibility: {
-    oneHiddenExpression,
-    puppyHiddenExpression,
+    oneComposerHiddenExpression,
+    oneTranscriptHiddenExpression: `isPuppySurface && ${oneTranscriptInactiveClass}`,
+    puppyHiddenExpression: `!isPuppySurface && ${puppyTranscriptInactiveClass}`,
     puppyMountedLazily,
   },
   oneComposer: {

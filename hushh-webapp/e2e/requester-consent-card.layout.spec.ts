@@ -1,7 +1,6 @@
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
 
 /**
@@ -45,8 +44,7 @@ test.beforeAll(async () => {
   const { Scanner } = await import("@tailwindcss/oxide");
   const scanner = new Scanner({});
   const candidates = new Set<string>();
-  const outDir = fs.mkdtempSync(path.join(os.tmpdir(), "requester-consent-card-"));
-  await build({
+  const result = await build({
     configFile: false,
     logLevel: "error",
     oxc: { jsx: { runtime: "automatic" } },
@@ -68,11 +66,14 @@ test.beforeAll(async () => {
     },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {
-      outDir, emptyOutDir: false,
-      lib: { entry: path.join(root, "e2e/fixtures/requester-consent-card.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js" },
+      write: false,
+      rolldownOptions: { output: { codeSplitting: false } },
+      lib: { entry: path.join(root, "e2e/fixtures/requester-consent-card.tsx"), name: "Fixture", formats: ["iife"] },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  const outputs = Array.isArray(result) ? result : [result];
+  script = outputs.flatMap((output) => "output" in output ? output.output : [])
+    .filter((chunk) => chunk.type === "chunk").map((chunk) => chunk.code).join("\n");
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs.readFileSync(path.join(root, "app/globals.css"), "utf8").replace(/^@source\s+[^;]+;\s*$/gm, ""),
@@ -102,6 +103,15 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const)
       const id = new URL(route.request().url()).pathname.split("/").pop()!;
       const body = BUNDLES[id];
       return body ? route.fulfill({ contentType: "application/json", body: JSON.stringify(body) }) : route.fulfill({ status: 404, body: "{}" });
+    });
+    // The real decoder must verify a quote for the current selection before Send is available.
+    await page.route("**/api/one/information-requests/price-preview", (route) => {
+      const { person_ref, scope_refs, duration_seconds } = route.request().postDataJSON();
+      return route.fulfill({ json: {
+        version: 1, personRef: person_ref, durationSeconds: duration_seconds, currency: "USD", coinsPerDollar: 100,
+        items: scope_refs.map((scopeRef: string) => ({ scopeRef, label: scopeRef, amountCoins: 0 })),
+        totalCoins: 0, availableCoins: 0, shortfallCoins: 0, binding: "a".repeat(64),
+      } });
     });
     await page.route(`**/api/one/people/${PERSON}/scope-catalog*`, (route) => {
       const query = new URL(route.request().url()).searchParams.get("query") ?? "";
@@ -139,6 +149,11 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const)
     await expect(ask.getByTestId("ask-reason")).toHaveText("To plan dinner together");
     await expect(ask.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
 
+    for (const action of ["Change", "Send"]) {
+      const button = ask.getByRole("button", { name: action, exact: true });
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    }
+
     // A2: the broad ask is one group over what it covers, tri-state, and the
     // summary follows the choice.
     const broad = page.locator("[data-state='broad-ask']");
@@ -162,7 +177,7 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const)
     expect(await details.textContent()).not.toMatch(/\bfood\b/);
 
     for (const state of STATES) {
-      const section = page.locator(`[data-state='${state}']`);
+      const section = page.getByRole("region", { name: state, exact: true });
       await section.scrollIntoViewIfNeeded();
       expect(await section.evaluate((node) => node.scrollWidth <= node.clientWidth + 1), `${state} overflows`).toBe(true);
     }
@@ -178,7 +193,7 @@ for (const [width, height] of [[393, 852], [1440, 900]] as const)
     if (shotDir) {
       fs.mkdirSync(shotDir, { recursive: true });
       for (const state of STATES) {
-        await page.locator(`[data-state='${state}']`).screenshot({ path: path.join(shotDir, `requester-card-${state}-${width}.png`), animations: "disabled" });
+        await page.getByRole("region", { name: state, exact: true }).screenshot({ path: path.join(shotDir, `requester-card-${state}-${width}.png`), animations: "disabled" });
       }
       await page.locator("[data-state='ask']").getByRole("button", { name: "Change" }).click();
       await expect(page.getByRole("button", { name: "Favorite restaurants" })).toBeVisible();

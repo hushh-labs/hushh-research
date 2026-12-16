@@ -91,18 +91,22 @@ def test_web_install_preserves_shared_dependencies() -> None:
         shared = owner / "node_modules"
         shared.mkdir(parents=True)
         checkout.mkdir()
-        for filename in ("package.json", "package-lock.json"):
-            for directory in (owner, checkout):
-                (directory / filename).write_text("{}")
+        subprocess.run(["git", "init", "--quiet", str(owner)], check=True)
+        lock = json.dumps({"packages": {"node_modules/example": {"version": "1"}}})
+        for directory in (owner, checkout):
+            (directory / "package.json").write_text("{}")
+            (directory / "package-lock.json").write_text(lock)
+        (shared / "example").mkdir()
         link = checkout / "node_modules"
         link.symlink_to(shared, target_is_directory=True)
         marker = shared / ".package-lock.json"
-        marker.write_text("{}")
+        marker.write_text(lock)
 
         def check(expected: int, **options: str) -> str:
             result = subprocess.run(
                 [_bash(), "-ec", """
                     source scripts/ci/web-common.sh
+                    web_ci_repo_root() { echo "$REPO"; }
                     web_ci_dir() { echo "$CHECKOUT"; }
                     npm() { echo "$*"; }
                     web_ci_install
@@ -110,7 +114,8 @@ def test_web_install_preserves_shared_dependencies() -> None:
                 """],
                 cwd=ROOT,
                 env={**os.environ, "CHECKOUT": str(checkout), "GITHUB_ACTIONS": "false",
-                     "WEB_CI_DEPS_INSTALLED": "0", "WEB_CI_CLEAN_INSTALL": "0", **options},
+                     "REPO": str(ROOT), "GIT_DIR": str(owner / ".git"), "GIT_WORK_TREE": str(checkout),
+                     "WEB_CI_DEPS_INSTALLED": "auto", "WEB_CI_CLEAN_INSTALL": "0", **options},
                 capture_output=True, text=True, check=False,
             )
             assert result.returncode == expected, (result.stdout, result.stderr)
@@ -118,12 +123,15 @@ def test_web_install_preserves_shared_dependencies() -> None:
             return result.stdout
 
         assert "run build:webpack" in check(0)
+        check(1, WEB_CI_DEPS_INSTALLED="0")
         check(1, WEB_CI_CLEAN_INSTALL="1")
         check(1, GITHUB_ACTIONS="true")
         for filename in ("package.json", "package-lock.json"):
             (checkout / filename).write_text("different")
             check(1, WEB_CI_DEPS_INSTALLED="1")
-            (checkout / filename).write_text("{}")
+            (checkout / filename).write_text((owner / filename).read_text())
+        (shared / "example").rmdir()
+        check(1, WEB_CI_DEPS_INSTALLED="1")
         marker.unlink()
         check(1)
         shared.rmdir()
@@ -165,10 +173,13 @@ def test_build_exports_explicit_and_default_backend_origins() -> None:
             env = dict(os.environ)
             for name in names:
                 env.pop(name, None)
-            env.update({"PATH": f"{stub_dir}{os.pathsep}{env['PATH']}", "NPM_STUB_LOG": str(log)})
+            # Exercise the ordinary build in a clean fixture. The linked checkout
+            # above separately verifies webpack, independent of this worktree.
+            env.update({"PATH": f"{stub_dir}{os.pathsep}{env['PATH']}",
+                        "NPM_STUB_LOG": str(log), "CHECKOUT": tmp})
             env.update(overrides)
             proc = subprocess.run(
-                [_bash(), "-c", "source scripts/ci/web-common.sh; web_ci_build"],
+                [_bash(), "-ec", 'source scripts/ci/web-common.sh; web_ci_dir() { echo "$CHECKOUT"; }; web_ci_build'],
                 cwd=ROOT, env=env, capture_output=True, text=True, timeout=15,
             )
             assert proc.returncode == 0, proc.stderr

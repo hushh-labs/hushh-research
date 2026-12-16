@@ -1645,7 +1645,13 @@ async def adopt_pooled_sandbox_route(
 ) -> PooledSandboxAdoptResponse:
     """Switch an owner (including stalled/expired BYOC or fenced setup) onto Pooled Personal Sandbox."""
     del request
-    from hushh_mcp.services.pooled_sandbox_cutover import adopt_pooled_sandbox_for_owner
+    from hushh_mcp.services.personal_agent_grant_service import (
+        PersonalAgentConsentLookupUnavailable,
+    )
+    from hushh_mcp.services.pooled_sandbox_cutover import (
+        PooledSandboxGrantRefused,
+        adopt_pooled_sandbox_for_owner,
+    )
 
     adopt_kwargs: dict[str, Any] = {
         "user_id": firebase_uid,
@@ -1656,6 +1662,10 @@ async def adopt_pooled_sandbox_route(
 
     try:
         verdict = await adopt_pooled_sandbox_for_owner(**adopt_kwargs)
+    except PersonalAgentConsentLookupUnavailable as exc:
+        raise HTTPException(503, detail={"code": "STANDING_READ_LOOKUP_UNAVAILABLE"}) from exc
+    except PooledSandboxGrantRefused as exc:
+        raise HTTPException(403, detail={"code": "STANDING_READ_NOT_AUTHORIZED"}) from exc
     except PermissionError as exc:
         raise HTTPException(
             status_code=404,

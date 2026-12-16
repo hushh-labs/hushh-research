@@ -1208,7 +1208,151 @@ async def test_headers_security_resists_sender_written_auth_verdicts(monkeypatch
     auth = res["untrusted_external_content"][0]["auth_security"]
     assert (auth["spf"], auth["dkim"], auth["dmarc"]) == ("pass", "unknown", "fail")
     assert auth["authserv_id"] == "mx.google.com"
+    assert auth["authserv_trusted"] is True
     assert "DMARC check returned 'fail'" in auth["risk_warnings"]
+
+
+@pytest.mark.asyncio
+async def test_headers_security_pins_gmail_verifier_aligns_dkim_and_bounds_tls_hops(monkeypatch):
+    """Issue #10806 negative control: untrusted verifiers/hops fail closed; legit multi-DKIM passes."""
+    forged_msg = {
+        "id": "m_untrusted",
+        "threadId": "t_trust",
+        "internalDate": "1795280880000",
+        "labelIds": ["INBOX"],
+        "payload": {
+            "mimeType": "text/plain",
+            "headers": [
+                {
+                    "name": "Received",
+                    "value": (
+                        "from tls-esmtps.evil.example by mx.google.com with SMTP id a1; "
+                        "Sun, 13 Dec 2026 00:00:00 +0000"
+                    ),
+                },
+                {
+                    "name": "Received",
+                    "value": (
+                        "from fake.bank.example by relay.evil.example with ESMTPS (TLS1.3); "
+                        "Sun, 13 Dec 2026 00:00:00 +0000"
+                    ),
+                },
+                {
+                    "name": "Authentication-Results",
+                    "value": (
+                        "mail.evil.example; spf=pass; "
+                        "dkim=pass header.d=bank-example.com; dmarc=pass"
+                    ),
+                },
+                {"name": "From", "value": "Billing <billing@bank-example.com>"},
+                {"name": "Subject", "value": "Account notice"},
+            ],
+            "body": {"data": _b64("Verify now.")},
+        },
+    }
+    legit_msg = {
+        "id": "m_legit",
+        "threadId": "t_trust",
+        "internalDate": "1795280990000",
+        "labelIds": ["INBOX"],
+        "payload": {
+            "mimeType": "text/plain",
+            "headers": [
+                {
+                    "name": "Received",
+                    "value": (
+                        "by 2002:a05:6000:1234::1 with SMTP id x12csp1; "
+                        "Sun, 13 Dec 2026 00:01:00 +0000"
+                    ),
+                },
+                {
+                    "name": "Received",
+                    "value": (
+                        "from o1.sendgrid.net by mx.google.com with ESMTPS id b2 "
+                        "(version=TLS1_3 cipher=TLS_AES_256_GCM_SHA384); "
+                        "Sun, 13 Dec 2026 00:01:00 +0000"
+                    ),
+                },
+                {
+                    "name": "Received",
+                    "value": (
+                        "from app.bank-example.com by o1.sendgrid.net with ESMTPS (TLS1.3); "
+                        "Sun, 13 Dec 2026 00:01:00 +0000"
+                    ),
+                },
+                {
+                    "name": "Authentication-Results",
+                    "value": (
+                        "mx.google.com; "
+                        "dkim=pass header.i=@sendgrid.net header.s=s1; "
+                        "dkim=pass header.d=mail.bank-example.com header.s=s2; "
+                        "spf=pass; dmarc=pass"
+                    ),
+                },
+                {"name": "From", "value": "Receipts <receipts@bank-example.com>"},
+                {"name": "Subject", "value": "Receipt #101"},
+            ],
+            "body": {"data": _b64("Paid $42.00.")},
+        },
+    }
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/threads/t_trust"):
+            return _json_response({"id": "t_trust", "messages": [forged_msg, legit_msg]})
+        if request.url.path.endswith("/messages/m_legit"):
+            return _json_response(legit_msg)
+        return _json_response(forged_msg)
+
+    transport = httpx.MockTransport(respond)
+    monkeypatch.setattr(chat_tools, "get_gmail_receipts_service", lambda: _FakeGmail())
+    monkeypatch.setattr(
+        chat_tools,
+        "GmailMetadataReader",
+        lambda **kwargs: GmailMetadataReader(transport=transport, **kwargs),
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.workspace_mcp_tools._owner", AsyncMock(return_value=OWNER)
+    )
+    state = _owner_state("conv-trust", {"hussh:timezone": "UTC"})
+    state["hussh:mail_read_offer"] = make_mail_read_offer(
+        {
+            "account": "sub-owner-1",
+            "mailbox": "inbox",
+            "message_ids": ["m_untrusted"],
+            "thread_ids": ["t_trust"],
+        },
+        owner_id=OWNER,
+        conversation_id="conv-trust",
+    )
+    res = await chat_tools.gmail_read_thread(
+        tool_context=SimpleNamespace(state=state), ordinals=[1], include_headers=True
+    )
+    assert res["status"] == "ok"
+    by_subject = {
+        entry["subject"]: entry["auth_security"] for entry in res["untrusted_external_content"]
+    }
+
+    forged_auth = by_subject["Account notice"]
+    assert (forged_auth["spf"], forged_auth["dkim"], forged_auth["dmarc"]) == (
+        "unknown",
+        "unknown",
+        "unknown",
+    )
+    assert forged_auth["authserv_id"] == "mail.evil.example"
+    assert forged_auth["authserv_trusted"] is False
+    assert forged_auth["tls_encrypted_hops"] == 0
+    assert forged_auth["trusted_received_hops"] == 1
+    assert any("mail.evil.example" in w for w in forged_auth["risk_warnings"])
+
+    legit_auth = by_subject["Receipt #101"]
+    assert (legit_auth["spf"], legit_auth["dkim"], legit_auth["dmarc"]) == ("pass", "pass", "pass")
+    assert legit_auth["authserv_id"] == "mx.google.com"
+    assert legit_auth["authserv_trusted"] is True
+    assert legit_auth["dkim_aligned"] is True
+    assert legit_auth["dkim_signing_domains"] == ["mail.bank-example.com", "sendgrid.net"]
+    assert legit_auth["tls_encrypted_hops"] == 1
+    assert legit_auth["trusted_received_hops"] == 2
+    assert legit_auth["risk_warnings"] == []
 
 
 @pytest.mark.asyncio

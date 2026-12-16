@@ -40,9 +40,9 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
   const { payload, loading, refreshing, error, activePickSource, handlePickSourceChange, loadInsights, loadCompanyNews } = useKaiMarketHome();
   const rows = useMemo(() => (payload?.renaissance_list ?? payload?.pick_rows ?? []).filter(row => Boolean(row?.symbol)), [payload]);
   const busy = loading || refreshing;
-  const loadCompanyFacts = useCallback((symbols: string[]) => {
+  const loadCompanyFacts = useCallback((symbols: string[], signal?: AbortSignal) => {
     if (!userId) return Promise.resolve({});
-    return ApiService.getKaiMarketCompanyFacts({ userId, symbols });
+    return ApiService.getKaiMarketCompanyFacts({ userId, symbols, signal });
   }, [userId]);
   const loadHistory = useStockHistoryLoader(active ? userId : null);
   const historyButton = history ? <ShellActionSurface variant="pill" className="h-12 text-xs sm:text-xs" onClick={() => setHistoryOpen(true)}><History className="h-4 w-4" />History</ShellActionSurface> : null;
@@ -65,7 +65,7 @@ export function KaiStocksView({ onAnalyze, onSelectedSymbolChange, history, brow
         {busy ? "Retrying…" : "Retry"}
       </ShellActionSurface> : null}
     </div> : null}
-    {browseStocks && payload ? <RiaPicksList rows={rows} sources={payload.pick_sources ?? []} news={payload.news_tape ?? []}
+    {browseStocks && payload ? <RiaPicksList userId={userId} rows={rows} sources={payload.pick_sources ?? []} news={payload.news_tape ?? []}
       nativeStatus={nativeStatus} onHistory={history ? () => setHistoryOpen(true) : undefined} historyOpen={isHistoryOpen}
       activeSourceId={activePickSource} onSourceChange={handlePickSourceChange}
       controlMode="adaptive-surface" loadCompanyFacts={active ? loadCompanyFacts : undefined}

@@ -1,13 +1,11 @@
 "use client";
 
 import type { PortfolioData } from "@/components/kai/views/portfolio-review-view";
-import { findHoldingValidationIssue } from "@/lib/kai/holding-validation";
 import { ApiService } from "@/lib/services/api-service";
 import { KAI_PORTFOLIO_IMPORT_IDLE_TIMEOUT_MS } from "@/lib/services/kai-import-stream-config";
 import { VaultService } from "@/lib/services/vault-service";
 import { consumeCanonicalKaiStream } from "@/lib/streaming/kai-stream-client";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { commitStatementPortfolio } from "./commit-statement-portfolio";
 import { MAX_STATEMENT_FILE_SIZE_MESSAGE, readStatementImportResult, statementFileError, statementImportForm } from "./statement-upload";
 
 type ImportPhase =
@@ -86,9 +84,17 @@ export function cancelChatStatementImport(userId: string, offerId: string): void
   }
 }
 
-export function markChatStatementSaved(userId: string, offerId: string): void {
+export function markChatStatementSaved(userId: string, offerId: string, holdingsCount?: number): void {
   if (state?.userId === userId && state.offerId === offerId && state.phase === "review") {
-    publish({ userId, offerId, phase: "saved" });
+    publish(
+      { userId, offerId, phase: "saved" },
+      {
+        userId,
+        offerId,
+        fileName: state.fileName,
+        holdingsCount: holdingsCount ?? state.portfolio.holdings?.length,
+      },
+    );
   }
 }
 
@@ -99,7 +105,7 @@ export function discardChatStatementReview(userId: string, offerId: string): voi
 }
 
 export async function startChatStatementImport(request: ImportRequest): Promise<boolean> {
-  const { userId, offerId, file, vaultKey } = request;
+  const { userId, offerId, file } = request;
   if (isChatStatementImportBusy()) return false;
   releaseEpoch?.();
   const epoch = snapshotVaultSessionEpoch();
@@ -133,7 +139,6 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
   request.onStarted?.();
   const deadline = setTimeout(() => controller.abort(), 6 * 60_000);
   let vaultOwnerToken = request.vaultOwnerToken;
-  const importedAt = new Date().toISOString();
   const formData = statementImportForm(file, userId);
   const extract = () => ApiService.importPortfolioStream({
     formData, vaultOwnerToken, signal: controller.signal,
@@ -178,19 +183,12 @@ export async function startChatStatementImport(request: ImportRequest): Promise<
     await requireCurrent();
     if (!portfolio?.holdings?.length) throw new Error("No holdings in statement");
 
-    const gate = portfolio.quality_report_v2?.quality_gate;
-    if (portfolio.parse_fallback || gate?.passed !== true || gate.severity !== "pass" ||
-        findHoldingValidationIssue(portfolio.holdings)) {
-      update({ phase: "review", portfolio, fileName: file.name }, { fileName: file.name });
-      return true;
-    }
-    failureMessage = "Couldn’t save this portfolio to your vault.";
-    update({ phase: "processing" }, { fileName: file.name, stageLabel: "Encrypting & saving portfolio to your vault…" });
-    await commitStatementPortfolio({
-      userId, vaultKey, vaultOwnerToken, portfolio: { ...portfolio }, fileName: file.name,
-      importedAt, beforeEffect: requireCurrent, mayPublish,
-    });
-    update({ phase: "saved" }, { fileName: file.name, holdingsCount: portfolio.holdings.length });
+    // Always present the same holdings review step in Chat as in the Finance tab
+    // so the user can inspect and edit any extracted number before saving to Vault.
+    update(
+      { phase: "review", portfolio, fileName: file.name },
+      { fileName: file.name, holdingsCount: portfolio.holdings.length },
+    );
     return true;
   } catch {
     if (isVaultSessionEpochCurrent(epoch) && !controller.signal.aborted) {

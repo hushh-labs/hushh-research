@@ -37,7 +37,8 @@ import {
 import { CONSENT_STATE_CHANGED_EVENT } from "@/lib/consent/consent-events";
 import { OneLocationService } from "@/lib/one-location/service";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
-import type { OneLocationGrant, OneLocationState } from "@/lib/one-location/types";
+import { CacheService } from "@/lib/services/cache-service";
+import type { OneLocationGrant, OneLocationReplacedGrant, OneLocationState } from "@/lib/one-location/types";
 import {
   FEED_STATE_CHANGED_EVENT,
   feedStateChangeReason,
@@ -63,7 +64,7 @@ export type SharedLocationLedgerValue = {
   error: string | null;
   ensureLoaded: () => Promise<void>;
   refresh: () => Promise<void>;
-  applyOwnerGrant: (grant: OneLocationGrant) => void;
+  applyOwnerGrant: (grant: OneLocationGrant, replacedGrants?: OneLocationReplacedGrant[]) => void;
 };
 
 type SharedLedgerContextValue = {
@@ -116,8 +117,43 @@ export function DirectMessageSharedLedgerProvider({
   const locationInFlightRef = useRef<Promise<void> | null>(null);
   const locationDemandedRef = useRef(false);
   const ownerScopeKey = `${userId ?? ""}|${vaultOwnerToken ?? ""}|${isVaultUnlocked}`;
+  const currentScopeRef = useRef(ownerScopeKey);
+  currentScopeRef.current = ownerScopeKey;
   const prevConsentScopeRef = useRef(ownerScopeKey);
   const prevLocationScopeRef = useRef(ownerScopeKey);
+
+  useEffect(() => {
+    currentScopeRef.current = ownerScopeKey;
+    return () => { currentScopeRef.current = ""; };
+  }, [ownerScopeKey]);
+
+  // Location and Messages read the same owner-scoped resource. Apply its
+  // confirmed mutation synchronously; a background read only reconciles it.
+  useEffect(() => {
+    if (!userId || !isVaultUnlocked || !vaultOwnerToken) return;
+    const key = OneLocationStateResource.key(userId);
+    return CacheService.getInstance().subscribe(event => {
+      if (currentScopeRef.current !== ownerScopeKey) return;
+      if (event.type === "set" && event.key === key) {
+        const snapshot = OneLocationStateResource.readPresentation(userId);
+        if (!snapshot) return;
+        locationGenerationRef.current += 1;
+        locationInFlightRef.current = null;
+        setLocationState(snapshot);
+        setLocationLoaded(true);
+        setLocationLoading(false);
+        setLocationError(null);
+      } else if (event.type === "clear" ||
+        (event.type === "invalidate_user" && event.userId === userId) ||
+        (event.type === "invalidate" && event.keys.includes(key) && !OneLocationStateResource.readPresentation(userId))) {
+        locationGenerationRef.current += 1;
+        locationInFlightRef.current = null;
+        setLocationState(null);
+        setLocationLoaded(false);
+        setLocationLoading(false);
+      }
+    });
+  }, [isVaultUnlocked, ownerScopeKey, userId, vaultOwnerToken]);
 
   // Reset owner-scoped caches only when auth or vault posture actually changes
   // (child effects run before parent effects on initial mount and must not be
@@ -394,18 +430,28 @@ export function DirectMessageSharedLedgerProvider({
   }, [loadLocation, userId]);
 
   const applyOwnerGrant = useCallback(
-    (grant: OneLocationGrant) => {
-      if (!userId) return;
+    (grant: OneLocationGrant, replacedGrants?: OneLocationReplacedGrant[]) => {
+      if (!userId || !isVaultUnlocked || !vaultOwnerToken || currentScopeRef.current !== ownerScopeKey) return;
       locationGenerationRef.current += 1;
       locationInFlightRef.current = null;
       setLocationLoading(false);
 
       const baseState =
-        locationState ?? OneLocationStateResource.readPresentation(userId);
+        OneLocationStateResource.readPresentation(userId) ?? locationState;
       if (!baseState) {
         OneLocationStateResource.invalidate(userId);
         setLocationLoaded(false);
         if (locationDemandedRef.current) {
+          void loadLocation({ force: true });
+        }
+        return;
+      }
+
+      if (replacedGrants !== undefined) {
+        if (OneLocationStateResource.applyCreatedOwnerGrant(userId, grant, replacedGrants, baseState)) {
+          setLocationState(OneLocationStateResource.readPresentation(userId));
+          setLocationLoaded(true);
+        } else {
           void loadLocation({ force: true });
         }
         return;
@@ -432,7 +478,7 @@ export function DirectMessageSharedLedgerProvider({
       setLocationState(nextState);
       setLocationLoaded(true);
     },
-    [loadLocation, locationState, userId],
+    [isVaultUnlocked, loadLocation, locationState, ownerScopeKey, userId, vaultOwnerToken],
   );
 
   // Single thread-level subscription for consent mutations (no per-card focus storm).
@@ -490,8 +536,8 @@ export function DirectMessageSharedLedgerProvider({
         invalidateOwnerBundle,
       },
       location: {
-        state: locationState,
-        loaded: locationLoaded,
+        state: prevLocationScopeRef.current === ownerScopeKey ? locationState : null,
+        loaded: prevLocationScopeRef.current === ownerScopeKey && locationLoaded,
         loading: locationLoading,
         error: locationError,
         ensureLoaded: ensureLocationLoaded,
@@ -515,6 +561,7 @@ export function DirectMessageSharedLedgerProvider({
       locationLoaded,
       locationLoading,
       locationState,
+      ownerScopeKey,
       refreshConsent,
       refreshLocation,
     ],

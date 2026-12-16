@@ -926,6 +926,10 @@ export function renderA2uiDisplayPrimitive(
         node.origin && !node.origin.includes("sandbox.local")
           ? humanizeA2uiCopy(node.origin) ?? node.origin
           : "Private session";
+      const root = surface.components.get("root");
+      const card = root?.component === "SurfaceCard" && root.children.includes(node.id) ? root : null;
+      const showOrigin = !card || humanizeA2uiCopy(readA2uiString(surface, card.subtitle)) !== originLabel;
+      const showTitle = !card || humanizeA2uiCopy(readA2uiString(surface, card.title)) !== title;
       const phaseRole = resolveSemanticRoleClasses(
         node.phase === "completed"
           ? "success"
@@ -953,19 +957,21 @@ export function renderA2uiDisplayPrimitive(
           >
             <div className="flex h-full w-full flex-col justify-between p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[color:var(--app-card-border-standard)] bg-background/80 px-2.5 py-0.5 text-[11px] text-muted-foreground">
-                  <Globe className="size-3 shrink-0" />
-                  <span className="truncate">{originLabel}</span>
-                </span>
+                {showOrigin ? (
+                  <span className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-[color:var(--app-card-border-standard)] bg-background/80 px-2.5 py-0.5 text-[11px] text-muted-foreground">
+                    <Globe className="size-3 shrink-0" />
+                    <span className="truncate">{originLabel}</span>
+                  </span>
+                ) : null}
                 <Badge
                   variant="outline"
-                  className={cn("shrink-0 text-[11px]", phaseRole.tile, phaseRole.border, phaseRole.glyph)}
+                  className={cn("ml-auto shrink-0 text-[11px]", phaseRole.tile, phaseRole.border, phaseRole.glyph)}
                 >
                   {phaseLabel}
                 </Badge>
               </div>
               <div className="space-y-1">
-                <RowLabel className="truncate">{title}</RowLabel>
+                {showTitle ? <RowLabel className="truncate">{title}</RowLabel> : null}
                 {statusText ? <RowDescription>{statusText}</RowDescription> : null}
               </div>
             </div>

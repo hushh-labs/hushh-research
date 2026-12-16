@@ -160,6 +160,8 @@ _BACKEND_RUNTIME_ENV_MAP: dict[str, str] = {
     "gmail_chat_reads": "GMAIL_CHAT_READS",
     "google_drive_chat_reads": "GOOGLE_DRIVE_CHAT_READS",
     "curated_mcp_connectors": "CURATED_MCP_CONNECTORS",
+    "one_finance_chat_semantic_brain": "ONE_FINANCE_CHAT_SEMANTIC_BRAIN",
+    "one_finance_cross_agent_flywheel": "ONE_FINANCE_CROSS_AGENT_FLYWHEEL",
     "connector_internal_owner_cohort": "CONNECTOR_INTERNAL_OWNER_COHORT",
     "connector_uat_all_users": "CONNECTOR_UAT_ALL_USERS",
     "connector_production_owner_cohort": "CONNECTOR_PRODUCTION_OWNER_COHORT",
@@ -1598,3 +1600,9 @@ def managed_live_model_override() -> str:
 one_business_directory_enabled = one_feature_settings.one_business_directory_enabled
 one_profile_research_enabled = one_feature_settings.one_profile_research_enabled
 one_todo_suggestions_enabled = one_feature_settings.one_todo_suggestions_enabled
+one_finance_chat_semantic_brain_enabled = (
+    one_feature_settings.one_finance_chat_semantic_brain_enabled
+)
+one_finance_cross_agent_flywheel_enabled = (
+    one_feature_settings.one_finance_cross_agent_flywheel_enabled
+)

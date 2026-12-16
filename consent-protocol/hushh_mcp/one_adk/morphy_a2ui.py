@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date as _dt_date
 from datetime import datetime as _dt_datetime
 from functools import lru_cache
@@ -1232,6 +1232,7 @@ def build_connector_status_surface(
     norm_status = (status or "connect_required").strip().lower()
     sid = surface_id or f"connector_{key}_{uuid4().hex[:12]}"
 
+    review_access = norm_status in {"unavailable", "permission_required"}
     is_connected = norm_status in {"connected", "ok", "api_available", "manage_available", "ready"}
     is_reconnect = norm_status in {"reconnect_required", "reconnect_needed", "expired"}
     is_owner_cloud_only = norm_status in {"owner_cloud_required", "unsupported_custody"}
@@ -1246,6 +1247,10 @@ def build_connector_status_surface(
         badge_label = "Owner cloud required"
         badge_role = "warning"
         card_title = f"{label} requires Deploy to Your Own Cloud"
+    elif review_access:
+        badge_label = "Check failed" if norm_status == "unavailable" else "Permission required"
+        badge_role = "warning"
+        card_title = f"Review {label} access"
     elif is_reconnect:
         badge_label = "Reconnect required"
         badge_role = "warning"
@@ -1355,10 +1360,10 @@ def build_connector_status_surface(
             }
         )
 
-    if is_owner_cloud_only:
+    if is_owner_cloud_only or review_access:
         actions = [
             {
-                "label": "Deployment settings",
+                "label": "Deployment settings" if is_owner_cloud_only else "Review access",
                 "intent": f"connector.open_hub:{key}",
                 "variant": "outline",
                 "density": "default",
@@ -1442,7 +1447,7 @@ def build_connector_status_surface(
         title=card_title,
         subtitle="One uses only what you allow, and your sign-in stays private to you.",
         capability_accent=accent,
-        semantic_role="warning" if (is_reconnect or is_owner_cloud_only) else None,
+        semantic_role="warning" if (is_reconnect or is_owner_cloud_only or review_access) else None,
         body_ids=body_ids,
         components=components,
         footer_actions=actions,
@@ -1786,6 +1791,11 @@ def build_stock_preview_surface(
     *,
     ticker: str,
     company_name: str | None = None,
+    price_label: str | None = None,
+    change_label: str | None = None,
+    as_of_label: str | None = None,
+    quality_badge: str | None = None,
+    price_points: list[dict[str, Any]] | None = None,
     surface_id: str | None = None,
 ) -> dict[str, Any]:
     """Compose the single-ticker Stock Preview A2UI v1.0 surface."""
@@ -1794,30 +1804,47 @@ def build_stock_preview_surface(
         raise ValueError(f"Invalid ticker for stock preview: {ticker!r}")
     intent_ticker = clean_ticker.lower()
     sid = surface_id or f"stock_{intent_ticker}_{uuid4().hex[:12]}"
-    return _compose_card_surface(
-        surface_id=sid,
-        title=f"{clean_ticker} research preview",
-        subtitle=(
-            company_name.strip()[:120]
-            if company_name and company_name.strip()
-            else "Confirm before starting multi-horizon Kai analysis."
-        ),
-        capability_accent="finance",
-        body_ids=["stock_metrics", "stock_chart"],
-        components=[
-            {
-                "id": "stock_metrics",
-                "component": "MetricStrip",
-                "items": [
-                    {"label": "Ticker", "value": clean_ticker},
-                    {
-                        "label": "Last price",
-                        "value": {"@path": "/stock/price"},
-                        "delta": {"@path": "/stock/change"},
-                    },
-                    {"label": "Your holding", "value": {"@path": "/stock/positionSummary"}},
-                ],
-            },
+    subtitle_parts: list[str] = []
+    if company_name and company_name.strip():
+        subtitle_parts.append(company_name.strip()[:80])
+    if quality_badge and quality_badge.strip():
+        subtitle_parts.append(quality_badge.strip()[:48])
+    if as_of_label and as_of_label.strip():
+        subtitle_parts.append(as_of_label.strip()[:40])
+    subtitle = (
+        " · ".join(subtitle_parts)[:140]
+        if subtitle_parts
+        else "Confirm before starting multi-horizon Kai analysis."
+    )
+    clean_price = str(price_label or "").strip()[:32] or "Loading..."
+    clean_change = str(change_label or "").strip()[:32] or "--"
+    clean_points = [
+        {"label": str(pt.get("label") or "")[:32], "value": float(pt["value"])}
+        for pt in (price_points or [])
+        if isinstance(pt, dict)
+        and isinstance(pt.get("value"), (int, float))
+        and not isinstance(pt.get("value"), bool)
+        and float(pt["value"]) > 0
+    ]
+    body_ids = ["stock_metrics"]
+    components: list[dict[str, Any]] = [
+        {
+            "id": "stock_metrics",
+            "component": "MetricStrip",
+            "items": [
+                {"label": "Ticker", "value": clean_ticker},
+                {
+                    "label": "Last price",
+                    "value": {"@path": "/stock/price"},
+                    "delta": {"@path": "/stock/change"},
+                },
+                {"label": "Your holding", "value": {"@path": "/stock/positionSummary"}},
+            ],
+        },
+    ]
+    if len(clean_points) >= 2:
+        body_ids.append("stock_chart")
+        components.append(
             {
                 "id": "stock_chart",
                 "component": "TimeSeriesChart",
@@ -1825,8 +1852,15 @@ def build_stock_preview_surface(
                 "unit": "USD",
                 "delayed": True,
                 "points": {"@path": "/stock/points"},
-            },
-        ],
+            }
+        )
+    return _compose_card_surface(
+        surface_id=sid,
+        title=f"{clean_ticker} research preview",
+        subtitle=subtitle,
+        capability_accent="finance",
+        body_ids=body_ids,
+        components=components,
         footer_actions=[
             {
                 "label": "Refresh quote",
@@ -1846,14 +1880,103 @@ def build_stock_preview_surface(
             "surfaceKind": "stock_preview",
             "ticker": clean_ticker,
             "stock": {
-                "price": "Loading...",
-                "change": "--",
+                "price": clean_price,
+                "change": clean_change,
                 "positionSummary": "Checking vault",
-                "points": [
-                    {"label": "Prior", "value": 100},
-                    {"label": "Latest", "value": 100},
-                ],
+                "points": clean_points,
             },
+        },
+    )
+
+
+def build_market_quotes_surface(
+    *,
+    quotes: list[dict[str, Any]],
+    unavailable: list[str] | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a public live-spot MarketSnapshot A2UI v1.0 surface for 1+ quoted tickers.
+
+    Contains strictly public market quotes (spot price, daily change, source, as-of date)
+    kept completely distinct from any saved brokerage statement figures.
+    """
+    valid_quotes = [q for q in quotes if isinstance(q, dict) and str(q.get("ticker") or "").strip()]
+    if not valid_quotes:
+        raise ValueError("build_market_quotes_surface requires at least one valid quote row")
+    sid = surface_id or f"market_quotes_{uuid4().hex[:12]}"
+    metric_items: list[dict[str, Any]] = []
+    rows: list[list[str]] = []
+    as_of_seen = ""
+    for row in valid_quotes[:10]:
+        sym = str(row.get("ticker") or "").strip().upper()[:16]
+        name = str(row.get("name") or sym).strip()[:64]
+        raw_price = row.get("price")
+        price_str = (
+            f"${float(raw_price):,.2f}"
+            if isinstance(raw_price, (int, float)) and raw_price > 0
+            else "N/A"
+        )
+        raw_chg = row.get("change_percent_today")
+        if isinstance(raw_chg, (int, float)):
+            chg_val = float(raw_chg)
+            chg_str = f"{'+' if chg_val > 0 else ''}{chg_val:.2f}%"
+            role = "success" if chg_val > 0 else "danger" if chg_val < 0 else None
+        else:
+            chg_str = "--"
+            role = None
+        source = str(row.get("source") or "live").strip()[:28]
+        as_of = str(row.get("as_of") or "").strip()[:32]
+        if as_of and not as_of_seen:
+            as_of_seen = as_of
+        rows.append([sym, name, price_str, chg_str, source])
+        if len(metric_items) < 3:
+            item: dict[str, Any] = {"label": sym, "value": price_str, "delta": chg_str}
+            if role:
+                item["semanticRole"] = role
+            metric_items.append(item)
+
+    unavail_clean = [
+        str(sym).strip().upper()[:16] for sym in (unavailable or []) if str(sym or "").strip()
+    ]
+    subtitle_bits = [f"Live spot quotes ({len(rows)} ticker{'s' if len(rows) != 1 else ''})"]
+    if as_of_seen:
+        subtitle_bits.append(f"As of {as_of_seen[:19]}")
+    if unavail_clean:
+        subtitle_bits.append(f"Unavailable: {', '.join(unavail_clean[:3])}")
+
+    return _compose_card_surface(
+        surface_id=sid,
+        title="Live market quotes",
+        subtitle=" · ".join(subtitle_bits)[:140],
+        capability_accent="finance",
+        body_ids=["quotes_metrics", "quotes_table"],
+        components=[
+            {
+                "id": "quotes_metrics",
+                "component": "MetricStrip",
+                "items": metric_items,
+            },
+            {
+                "id": "quotes_table",
+                "component": "DataTable",
+                "label": "Public live spot quotes",
+                "columns": ["Ticker", "Company", "Spot Price", "Today", "Source"],
+                "rows": rows,
+                "previewRows": 6,
+            },
+        ],
+        footer_actions=[
+            {
+                "label": "Refresh quotes",
+                "intent": "finance.refresh_market",
+                "variant": "outline",
+                "density": "default",
+            }
+        ],
+        data_model={
+            "surfaceKind": "market_quotes",
+            "quoteCount": len(rows),
+            "asOf": as_of_seen or None,
         },
     )
 
@@ -2003,6 +2126,94 @@ def build_finance_share_surface(
             "surfaceKind": "finance_share",
             "audience": audience,
             "portfolio": {"sourceLabel": "Encrypted vault portfolio"},
+        },
+    )
+
+
+def build_verified_advisors_surface(
+    *,
+    advisors: Sequence[Mapping[str, Any]],
+    query: str = "",
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a verified financial advisor directory A2UI v1.0 card with Form ADV fee honesty."""
+    rows: list[list[str]] = []
+    for adv in list(advisors)[:12]:
+        if not isinstance(adv, Mapping):
+            continue
+        name = _clamp_table_cell(adv.get("name") or adv.get("displayName") or "", max_len=80)
+        if not name:
+            continue
+        firm = str(adv.get("firm") or "").strip()
+        raw_specs = adv.get("specialties") or adv.get("services_offered") or []
+        specs = [str(s).strip() for s in raw_specs if str(s).strip()][:2]
+        firm_focus = " · ".join(part for part in (firm, ", ".join(specs)) if part) or "Verified RIA"
+        crd_raw = str(adv.get("crd") or adv.get("crdNumber") or adv.get("crd_number") or "").strip()
+        crd_label = f"CRD {crd_raw}" if crd_raw else "Verified"
+        raw_fee = adv.get("fee_structure") or adv.get("feeStructure")
+        if isinstance(raw_fee, list):
+            fee_str = ", ".join(str(x).strip() for x in raw_fee if str(x).strip())
+        else:
+            fee_str = str(raw_fee or "").strip()
+        if (
+            not fee_str
+            or fee_str in {"$0", "0", "$0.00"}
+            or "prior to engagement" in fee_str.lower()
+        ):
+            fee_str = "Form ADV"
+        rows.append(
+            [
+                _clamp_table_cell(name, max_len=28),
+                _clamp_table_cell(firm_focus, max_len=36),
+                _clamp_table_cell(crd_label, max_len=14),
+                _clamp_table_cell(fee_str, max_len=24),
+            ]
+        )
+    if not rows:
+        raise ValueError("build_verified_advisors_surface requires at least one named advisor")
+    sid = surface_id or f"finance_advisors_{uuid4().hex[:12]}"
+    clean_query = str(query or "").strip()[:60]
+    subtitle = (
+        f"Matched for '{clean_query}' · Verify independently on SEC IAPD or FINRA BrokerCheck."
+        if clean_query
+        else "SEC/FINRA registered advisors · Verify independently on SEC IAPD or FINRA BrokerCheck."
+    )
+    return _compose_card_surface(
+        surface_id=sid,
+        title="Verified financial advisors",
+        subtitle=subtitle,
+        capability_accent="ria",
+        body_ids=["advisor_metrics", "advisor_table"],
+        components=[
+            {
+                "id": "advisor_metrics",
+                "component": "MetricStrip",
+                "items": [
+                    {"label": "Matched advisors", "value": str(len(rows))},
+                    {"label": "Fee source", "value": "Form ADV Part 2A"},
+                ],
+            },
+            {
+                "id": "advisor_table",
+                "component": "DataTable",
+                "label": "Verified RIA directory",
+                "columns": ["Advisor", "Focus", "CRD", "Fees"],
+                "rows": rows,
+                "previewRows": 5,
+            },
+        ],
+        footer_actions=[
+            {
+                "label": "Choose advisor and scopes",
+                "intent": "finance.share_portfolio:verified_advisor",
+                "variant": "primary",
+                "semanticRole": "action",
+                "density": "default",
+            }
+        ],
+        data_model={
+            "surfaceKind": "verified_advisors",
+            "advisorCount": len(rows),
         },
     )
 
@@ -2879,3 +3090,102 @@ def build_compact_activity_receipt_surface(
         ],
         data_model={"surfaceKind": "compact_receipt"},
     )
+
+
+def build_portfolio_optimizer_surface(
+    *,
+    overall_score: int,
+    risk_profile: str = "balanced",
+    currency: str = "USD",
+    observation_date: str | None = None,
+    health_radar: Sequence[Mapping[str, Any]] = (),
+    losers: Sequence[Mapping[str, Any]] = (),
+    plans: Sequence[Mapping[str, Any]] = (),
+    advisor_brief: Mapping[str, Any] | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a zero-hop PortfolioOptimizerSurface Morphy-One A2UI v1.0 message."""
+    sid = surface_id or f"finance_optimizer_{uuid4().hex[:10]}"
+    safe_profile = (
+        risk_profile if risk_profile in {"conservative", "balanced", "growth"} else "balanced"
+    )
+    clean_currency = str(currency or "USD").strip().upper()[:8] or "USD"
+    message = {
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": sid,
+            "catalogId": ONE_A2UI_CATALOG_ID,
+            "components": [
+                {
+                    "id": "root",
+                    "component": "PortfolioOptimizerSurface",
+                    "riskProfile": safe_profile,
+                }
+            ],
+            "dataModel": {
+                "surfaceKind": "portfolio_optimizer",
+                "overallScore": max(0, min(100, int(overall_score))),
+                "riskProfile": safe_profile,
+                "currency": clean_currency,
+                "observationDate": str(observation_date or "").strip()[:32] or None,
+                "healthRadar": [dict(row) for row in list(health_radar)[:6]],
+                "losers": [dict(row) for row in list(losers)[:6]],
+                "plans": [dict(row) for row in list(plans)[:4]],
+                "advisorBrief": dict(advisor_brief) if isinstance(advisor_brief, Mapping) else None,
+            },
+        },
+    }
+    return validate_surface_message(message)
+
+
+def build_stock_decision_surface(
+    *,
+    ticker: str,
+    decision: str,
+    conviction: float = 0.65,
+    company_name: str | None = None,
+    price_label: str | None = None,
+    change_label: str | None = None,
+    as_of_label: str | None = None,
+    summary: str = "",
+    pillars: Sequence[Mapping[str, Any]] = (),
+    artifact_id: str | None = None,
+    surface_id: str | None = None,
+) -> dict[str, Any]:
+    """Compose a zero-hop FinanceStockDecision Morphy-One A2UI v1.0 message."""
+    clean_ticker = str(ticker or "").strip().upper()[:16]
+    if not clean_ticker or not re.fullmatch(r"^[A-Z0-9][A-Z0-9.-]{0,15}$", clean_ticker):
+        raise ValueError(f"Invalid ticker for FinanceStockDecision: {ticker!r}")
+    safe_decision = str(decision or "HOLD").strip().upper()
+    if safe_decision not in {"BUY", "HOLD", "REDUCE"}:
+        safe_decision = "HOLD"
+    sid = surface_id or f"finance_decision_{clean_ticker.lower()}_{uuid4().hex[:8]}"
+    message = {
+        "version": "1.0",
+        "createSurface": {
+            "surfaceId": sid,
+            "catalogId": ONE_A2UI_CATALOG_ID,
+            "components": [
+                {
+                    "id": "root",
+                    "component": "FinanceStockDecision",
+                    "ticker": clean_ticker,
+                    "decision": safe_decision,
+                }
+            ],
+            "dataModel": {
+                "surfaceKind": "stock_decision",
+                "ticker": clean_ticker,
+                "decision": safe_decision,
+                "conviction": max(0.0, min(1.0, float(conviction))),
+                "companyName": str(company_name or clean_ticker).strip()[:100],
+                "priceLabel": str(price_label or "").strip()[:32] or None,
+                "changeLabel": str(change_label or "").strip()[:32] or None,
+                "asOfLabel": str(as_of_label or "").strip()[:48] or None,
+                "summary": str(summary or "").strip()[:320],
+                "pillars": [dict(row) for row in list(pillars)[:4]],
+                "artifactId": str(artifact_id or "").strip()[:120] or None,
+            },
+        },
+    }
+    return validate_surface_message(message)

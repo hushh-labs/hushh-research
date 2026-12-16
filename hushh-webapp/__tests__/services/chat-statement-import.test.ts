@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import {
   isChatStatementImportBusy,
+  markChatStatementSaved,
   readChatStatementImport,
   startChatStatementImport,
   tryStartAttachedPortfolioImport,
@@ -35,16 +36,13 @@ afterEach(() => {
 });
 
 describe("chat statement import", () => {
-  it("reports saved only once the encrypted write succeeds", async () => {
+  it("pauses in review for user verification before marking saved", async () => {
     ports.extract.mockResolvedValue(completion("pass"));
-    let finish!: () => void;
-    ports.save.mockImplementation(() => new Promise<void>(resolve => { finish = resolve; }));
-    const task = startChatStatementImport(request());
-    await vi.waitFor(() => expect(ports.save).toHaveBeenCalledOnce());
+    await startChatStatementImport(request());
     expect(ports.extract.mock.calls[0]?.[0].formData.get("file").name).toBe("Statement.csv");
-    expect(readChatStatementImport()?.phase).toBe("processing");
-    finish();
-    await task;
+    expect(ports.save).not.toHaveBeenCalled();
+    expect(readChatStatementImport()?.phase).toBe("review");
+    markChatStatementSaved("owner", "offer", 1);
     expect(readChatStatementImport()).toEqual({ userId: "owner", offerId: "offer", phase: "saved" });
   });
 

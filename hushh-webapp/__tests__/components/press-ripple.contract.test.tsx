@@ -22,7 +22,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { hydrateRoot } from "react-dom/client";
+import { renderToString } from "react-dom/server";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { AgentFollowUpSuggestions } from "@/components/agent/agent-follow-up-suggestions";
@@ -277,6 +279,27 @@ describe("ripple on by default", () => {
 });
 
 describe("reduced motion", () => {
+  it("hydrates the server button before applying the browser motion preference", async () => {
+    stubMatchMedia(false);
+    const container = document.createElement("div");
+    const view = <StockButton>Continue</StockButton>;
+    container.innerHTML = renderToString(view);
+    const button = container.querySelector("button");
+    expect(button?.querySelector('[data-ripple-mode="material"]')).not.toBeNull();
+
+    stubMatchMedia(true);
+    const onRecoverableError = vi.fn();
+    const root = await act(async () => hydrateRoot(container, view, { onRecoverableError }));
+    try {
+      expect(onRecoverableError).not.toHaveBeenCalled();
+      expect(container.querySelector("button")).toBe(button);
+      expect(button?.querySelector("[data-ripple-flat]")).not.toBeNull();
+      expect(button?.querySelector("md-ripple")).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("swaps the growing ripple for an opacity-only press layer", async () => {
     stubMatchMedia(true);
     render(<StockButton>Reduced</StockButton>);
@@ -411,9 +434,14 @@ describe("agent chat", () => {
   });
 
   it("wires the ripple into the chat's message actions and Activity trigger", async () => {
+    const bubble = read("components/agent/workspace/agent-bubble.tsx");
+    for (const owner of [bubble, read("components/agent/puppy-chat-message.tsx")]) {
+      expect(owner).toContain("<ChatCopyButton");
+    }
     const workspace = [
       read("components/agent/agent-chat-workspace.tsx"),
-      read("components/agent/workspace/agent-bubble.tsx"),
+      bubble,
+      read("components/agent/chat-copy-button.tsx"),
     ].join("\n");
     for (const label of [
       "Copy response",

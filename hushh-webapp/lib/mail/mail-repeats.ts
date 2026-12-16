@@ -191,6 +191,8 @@ export function foldUpdateRepeats(updates: readonly UpdateItem[]): UpdateItem[] 
 // -- attention cards ----------------------------------------------------------------------------
 
 function sameAsk(a: AttentionItem, b: AttentionItem, cache: Map<AttentionItem, { title: Reading; all: Reading }>): boolean {
+  // Only the server has the complete body and distinct message proofs.
+  if (a.repeatsVerified || b.repeatsVerified) return false;
   // One request, still open. A card that lists several requests is never folded into another.
   if ((a.obligations ?? []).length > 1 || (b.obligations ?? []).length > 1 || !proofs(a).length || !proofs(b).length) return false;
   if (a.kind !== b.kind || originKey(a.origin) !== originKey(b.origin) || !samePerson(a, b)) return false;

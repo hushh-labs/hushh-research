@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { PlainLocationPoint } from "@/lib/one-location/types";
 
 const mockStatus = { current: "loading" as "loading" | "ready" | "error" };
@@ -392,6 +392,65 @@ describe("LiveMap", () => {
       );
       // No animation frame scheduled — the snap path returns early.
       expect(rafStub).not.toHaveBeenCalled();
+    });
+
+    it("stops auto-panning after the user drags the map and restores following on Recenter", () => {
+      let dragStartHandler: (() => void) | null = null;
+      const mapSetZoomSpy = vi.fn();
+      const MapWithDrag = vi.fn(function () {
+        return {
+          panTo: mapPanToSpy,
+          setZoom: mapSetZoomSpy,
+          addListener: vi.fn((event: string, cb: () => void) => {
+            if (event === "dragstart") dragStartHandler = cb;
+            return { remove: vi.fn() };
+          }),
+        };
+      });
+      // @ts-expect-error test global
+      globalThis.google.maps.Map = MapWithDrag;
+      const rafStub = vi.fn((cb: (time: number) => void) => {
+        cb(1200);
+        return 1;
+      });
+      vi.stubGlobal("requestAnimationFrame", rafStub);
+
+      const pointA: PlainLocationPoint = {
+        latitude: 12.9716,
+        longitude: 77.5946,
+        capturedAt: "2026-07-08T00:00:00.000Z",
+        sourcePlatform: "web",
+      };
+      const pointB: PlainLocationPoint = {
+        latitude: 12.9717,
+        longitude: 77.5947,
+        capturedAt: "2026-07-08T00:00:05.000Z",
+        sourcePlatform: "web",
+      };
+
+      const { rerender } = render(<LiveMap point={pointA} />);
+      expect(dragStartHandler).toBeTypeOf("function");
+      mapPanToSpy.mockClear();
+
+      // User manually drags the map to explore nearby streets.
+      act(() => {
+        dragStartHandler!();
+      });
+      expect(screen.getByTestId("live-map-recenter")).toBeInTheDocument();
+
+      // Next 5s GPS fix glides the marker without hijacking the camera.
+      rerender(<LiveMap point={pointB} />);
+      expect(markerSetPositionSpy).toHaveBeenCalled();
+      expect(mapPanToSpy).not.toHaveBeenCalled();
+
+      // Clicking Recenter snaps back to the live marker and hides the pill.
+      fireEvent.click(screen.getByTestId("live-map-recenter"));
+      expect(mapSetZoomSpy).toHaveBeenCalledWith(16);
+      expect(mapPanToSpy).toHaveBeenCalledWith({
+        lat: pointB.latitude,
+        lng: pointB.longitude,
+      });
+      expect(screen.queryByTestId("live-map-recenter")).toBeNull();
     });
   });
 });

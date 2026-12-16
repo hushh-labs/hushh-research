@@ -921,3 +921,65 @@ it("admits receipt resolve (POST) and sync-hint (GET) only with app pkm.read aut
   expect(missingHint.status).toBe(404);
   expect(pod.refreshEndpointFromHub).not.toHaveBeenCalled();
 });
+
+it("requires the exact Information Exchange POST path and an app read grant", async () => {
+  const fetch = vi.fn(async () => Response.json({ status: "ready" }));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
+    session: { session: "synthetic", role: "device", scopes: ["pkm.read"] } };
+  pod.currentPodConnection.mockResolvedValue(connection);
+  const path = "information-exchange/prepare";
+  const post = { method: "POST", body: JSON.stringify({ query: "statement" }) };
+  await expect(ownerPodRequest(path, post, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  connection.session.role = "app";
+  connection.session.scopes = [];
+  await expect(ownerPodRequest(path, post, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  connection.session.scopes = ["pkm.read"];
+  await expect(ownerPodRequest(path, { method: "GET" }, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  await expect(ownerPodRequest(path + "?other=1", post, ports)).rejects.toThrow("POD_EXCHANGE_REQUEST_REFUSED");
+  expect(fetch).not.toHaveBeenCalled();
+  await ownerPodRequest(path, post, ports);
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it.each(["calendar", "drive", "contacts", "gmail"])("binds %s account inventory and disconnect to distinct owner grants", async provider => {
+  const fetch = vi.fn(async (_url: string, _init: RequestInit) => Response.json({ accounts: [] }));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  const session = { session: "pst1_valid", role: "app", scopes: ["pod.status"] };
+  pod.currentPodConnection.mockResolvedValue({
+    endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app", endpointVersion: 1 },
+    session,
+  });
+  const list = `connectors/${provider}/accounts`;
+  const account = `${list}/${"a".repeat(32)}`;
+  const credential = "22222222-2222-4222-8222-222222222222";
+  const disconnect = `${account}?credential_id=${credential}`;
+  await ownerPodRequest(list, { method: "GET" }, ports);
+  expect(fetch).toHaveBeenCalledWith(`https://owner.a.run.app/api/one/pod/${list}`, expect.objectContaining({ method: "GET" }));
+  fetch.mockClear();
+  await expect(ownerPodRequest(disconnect, { method: "DELETE" }, ports)).rejects.toThrow("POD_CONNECTOR_REQUEST_REFUSED");
+  session.scopes = ["pod.config"];
+  await expect(ownerPodRequest(list, { method: "GET" }, ports)).rejects.toThrow("POD_CONNECTOR_REQUEST_REFUSED");
+  expect(fetch).not.toHaveBeenCalled();
+  await ownerPodRequest(disconnect, { method: "DELETE" }, ports);
+  expect(fetch).toHaveBeenCalledWith(`https://owner.a.run.app/api/one/pod/${disconnect}`, expect.objectContaining({ method: "DELETE" }));
+  fetch.mockClear();
+  session.scopes = ["pod.config", "pod.status", "pkm.read", "pod.act"];
+  for (const path of [account, `${account}?credential_id=hub-calendar:default:ref`,
+    `${account}?credential_id=${credential.replace("-4222-", "-1222-")}`,
+    `${disconnect}&credential_id=${credential}`, `${disconnect}&extra=1`, list]) {
+    await expect(ownerPodRequest(path, { method: "DELETE" }, ports)).rejects.toThrow("POD_CONNECTOR_REQUEST_REFUSED");
+  }
+  for (const [path, method, body] of [[list, "POST"], [list, "GET", "{}"], [list + "?extra=1", "GET"],
+    [disconnect, "GET"], [disconnect, "DELETE", "{}"]] as const) {
+    await expect(ownerPodRequest(path, { method, body }, ports)).rejects.toThrow("POD_CONNECTOR_REQUEST_REFUSED");
+  }
+  for (const path of ["connectors/unknown/accounts", `${list}/bad-id`, `${list}/`, `${account}/extra`,
+    ...(provider === "gmail" ? [] : [`${account}/receipts/resolve`, `${account}/state/tracking/read`])]) {
+    await expect(ownerPodRequest(path, { method: "POST" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+  }
+  session.role = "device";
+  await expect(ownerPodRequest(list, { method: "GET" }, ports)).rejects.toThrow("POD_CONNECTOR_REQUEST_REFUSED");
+  await expect(ownerPodRequest(disconnect, { method: "DELETE" }, ports)).rejects.toThrow("POD_CONNECTOR_REQUEST_REFUSED");
+  expect(fetch).not.toHaveBeenCalled();
+});

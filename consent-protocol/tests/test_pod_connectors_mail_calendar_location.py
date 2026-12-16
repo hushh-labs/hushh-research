@@ -221,15 +221,16 @@ async def test_manage_connector_gmail_recovers_connected_secondary_instead_of_fa
         "hushh_mcp.services.pod_owner_cloud.pod_owner_user_id",
         lambda: "owner-1",
     )
-    # Also force active_connector_credential to return stale_default once to prove
-    # connector_chat_tools itself recovers the connected secondary before returning reconnect_required.
-    monkeypatch.setattr(creds, "active_connector_credential", lambda *_a, **_kw: stale_default)
     ctx: Any = SimpleNamespace(
         state={"hussh:user_id": "owner-1", "temp:one_execution_surface": "typed_chat"}
     )
     res = await connector_chat_tools.manage_connector("gmail", ctx, operation="status")
     assert res["status"] == "manage_available", res
     assert res["connected"] is True
+    assert [a["status"] for a in res["accounts"]] == [
+        creds.STATUS_NEEDS_REAUTH,
+        creds.STATUS_CONNECTED,
+    ]
     assert any(a.get("email") == "active@hussh.si" for a in (res.get("accounts") or []))
 
 
@@ -537,29 +538,63 @@ def test_morphy_a2ui_mail_brief_surface_exposes_readable_context_and_open_mail_l
 
 
 @pytest.mark.asyncio
-async def test_pod_mail_accounts_inventory_unifies_hub_bridged_calendar_status(
+@pytest.mark.parametrize("connector", ["calendar", "gmail", "drive"])
+async def test_pod_mail_accounts_inventory_keeps_hub_grants_read_only(
     monkeypatch: pytest.MonkeyPatch,
+    connector: str,
 ) -> None:
     from api.routes.one import pod_mail_accounts
+    from hushh_mcp.services.pod_mail_accounts import ACCOUNT_ID
 
     bridged = _cred(
-        "calendar",
-        credential_id="33333333-3333-4333-8333-333333333333",
-        email="bridged@hussh.si",
-        scopes=("https://www.googleapis.com/auth/calendar.readonly",),
+        connector,
+        credential_id=f"hub-{connector}:default:0123456789abcdef",
+        email="bridged@example.test",
+        scopes=(f"https://www.googleapis.com/auth/{connector}.readonly",),
         client_profile=creds.HUB_BRIDGED_PROFILE,
         refresh_token="",
     )
-    monkeypatch.setattr(pod_mail_accounts, "admit_owner_local", AsyncMock(return_value=None))
+    admit = AsyncMock()
+    monkeypatch.setattr(pod_mail_accounts, "admit_owner_local", admit)
+    monkeypatch.setattr(pod_mail_accounts, "pod_key_is_durable", lambda: True)
     monkeypatch.setattr(
         creds,
         "_hub_bridged_credential",
-        lambda cid, **_kw: bridged if cid == "calendar" else None,
+        lambda cid, **_kw: bridged if cid == connector else None,
     )
-    inv = await pod_mail_accounts.account_inventory(consent_token="tok", connector_id="calendar")
-    assert len(inv["accounts"]) == 1
-    assert inv["accounts"][0]["email"] == "bridged@hussh.si"
-    assert inv["accounts"][0]["status"] == creds.STATUS_CONNECTED
+    inv = await pod_mail_accounts.account_inventory(consent_token="tok", connector_id=connector)
+    admit.assert_awaited_once_with(
+        "tok", verifier=None, session=None, scope=pod_mail_accounts.SCOPE_POD_STATUS
+    )
+    (row,) = inv["accounts"]
+    assert ACCOUNT_ID.fullmatch(row["accountId"])
+    assert row["email"] == bridged.account_email
+    assert row["status"] == creds.STATUS_CONNECTED
+    assert row["credentialId"] is None and row["custody"] == "hub"
+    assert bridged.credential_id not in str(inv)
+    if connector == "gmail":
+        assert row["capabilities"]["read"] is True
+        assert row["receiptSyncAvailable"] is False
+
+    # A default local login for the same subject retains its public account ID
+    # and its own disconnect handle, even when the bridge is available.
+    local = _cred(connector, scopes=bridged.granted_scopes)
+    creds.set_active_connector_credentials({connector: local})
+    local_inv = await pod_mail_accounts.account_inventory(
+        consent_token="tok", connector_id=connector
+    )
+    assert local_inv["accounts"] == [
+        {
+            "accountId": row["accountId"],
+            "credentialId": local.credential_id,
+            "email": local.account_email,
+            "provider": "google",
+            "status": creds.STATUS_CONNECTED,
+            "isDefault": True,
+            **({"receiptSyncAvailable": True} if connector == "gmail" else {}),
+            **creds.connector_permissions(local, connector_id=connector),
+        }
+    ]
 
 
 @pytest.mark.asyncio
@@ -973,3 +1008,45 @@ def test_location_chat_proposal_enabled_across_all_environments_and_canonical_ro
         )
         is False
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("case", "expected"),
+    [
+        ("unavailable", "unavailable"),
+        ("missing", "connect_required"),
+        ("insufficient", "permission_required"),
+        ("read", "manage_available"),
+        ("expired", "reconnect_required"),
+    ],
+)
+async def test_manage_connector_checks_one_grant_snapshot(monkeypatch, case, expected):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(
+        connector_chat_tools, "_admit_connector_owner", AsyncMock(return_value="owner-1")
+    )
+    monkeypatch.setattr(connector_chat_tools, "pod_mode", lambda: True)
+    monkeypatch.setattr("hushh_mcp.one_adk.pod_connector_tools.owner_cloud_agent", lambda: True)
+    monkeypatch.setattr(creds, "ensure_loaded", AsyncMock())
+    previous = Mock(return_value=_cred("gmail"))
+    monkeypatch.setattr(creds, "active_connector_credential", previous)
+    grants = Mock(return_value=(_cred("gmail"),))
+    if case == "unavailable":
+        grants.side_effect = creds.ConnectorCredentialsUnavailable("offline")
+    elif case == "missing":
+        grants.return_value = ()
+    elif case == "insufficient":
+        grants.return_value = (_cred("gmail", scopes=()),)
+    elif case == "expired":
+        grants.return_value = (_cred("gmail", status=creds.STATUS_NEEDS_REAUTH),)
+    monkeypatch.setattr(creds, "connector_account_credentials", grants)
+    ctx = SimpleNamespace(
+        state={"hussh:user_id": "owner-1", "temp:one_execution_surface": "typed_chat"}
+    )
+    result = await connector_chat_tools.manage_connector("gmail", ctx, operation="status")
+    assert result["status"] == expected
+    assert "synthetic-refresh-token" not in str(result)
+    previous.assert_not_called()
+    grants.assert_called_once_with("gmail", include_hub_bridge=True)

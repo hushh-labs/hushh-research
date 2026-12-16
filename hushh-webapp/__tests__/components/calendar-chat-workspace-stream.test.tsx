@@ -5,7 +5,7 @@ import { useVoiceSessionStore } from "@/lib/one-voice/session-store";
 import * as connections from "@/lib/connections/google-connect-in-place";
 import result from "../../../consent-protocol/tests/fixtures/calendar/chat_proposal_result.json";
 import { calendarChatStream as sse } from "../fixtures/calendar-chat-stream";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CalendarInvitationChat } from "@/components/calendar/calendar-invitation-chat";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
@@ -1137,7 +1137,7 @@ it("retries the meeting after initial permission denial, never the preceding ord
   await screen.findByRole("button", { name: "Add to Calendar" });
   act(() => { useOneConversationSession.getState().createHandoff({ reason: "user_requested", calendarRequest: { ownerId: "owner", request: "Summarize this meeting.", meeting: { calendar_id: "primary", event_id: "event", expected_account_email: "owner@example.com" } } }); });
   await screen.findByText(/Meeting access changed/);
-  fireEvent.click(screen.getAllByRole("button", { name: "Try again" }).at(-1)!);
+  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(stream).toHaveBeenCalledTimes(2));
   expect(JSON.parse(String(stream.mock.calls[1][1]?.body)).messages.at(-1).content).toContainEqual({ type: "text", text: "Summarize this meeting." });
@@ -1152,7 +1152,7 @@ it.each(["untouched", "edited-and-cleared", "edited-inflight", "owner-replaced",
   rememberInAppChat("owner", "same-conversation");
   clearAgentChatHistoryCache("owner");
   vi.mocked(ApiService.listAgentChatConversations).mockImplementation(async () => Response.json({ conversations: [{ id: "same-conversation", title: "Existing chat", status: "active", message_count: 1 }] }));
-  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () => Response.json({ messages: [{ id: "history-user", conversation_id: "same-conversation", role: "user", status: "complete", content: "Earlier conversation" }] }));
+  vi.mocked(ApiService.getAgentChatHistory).mockImplementation(async () => Response.json({ conversation_id: "same-conversation", messages: [{ id: "history-user", conversation_id: "same-conversation", role: "user", status: "complete", content: "Earlier conversation" }] }));
   const read = vi.spyOn(CalendarInsightsService, "read").mockResolvedValue({ title: "Review", sources: [{ title: "Notes", url: "https://docs.google.com/document/d/f", text: "Private recovery source" }] });
   const refusal = new Response(`data: ${JSON.stringify({ type: "RUN_ERROR", code: "CHAT_KEY_REQUIRED", message: "Unlock" })}\n\n`, { headers: { "Content-Type": "text/event-stream" } });
   let releaseRefusal!: (response: Response) => void;
@@ -1243,14 +1243,17 @@ it("does not retry a restored Calendar day search in the device time zone", asyn
   vi.mocked(ApiService.listAgentChatConversations).mockResolvedValue(Response.json({ conversations: [
     { id: "same-conversation", title: "Calendar chat", status: "active", message_count: 2 },
   ] }));
-  vi.mocked(ApiService.getAgentChatHistory).mockResolvedValue(Response.json({ messages: [
+  vi.mocked(ApiService.getAgentChatHistory).mockResolvedValue(Response.json({ conversation_id: "same-conversation", messages: [
     { id: "calendar-day-user", conversation_id: "same-conversation", role: "user", status: "complete", content: request },
     { id: "calendar-day-answer", conversation_id: "same-conversation", role: "assistant", status: "complete", content: "I found an opening." },
   ] }));
   const stream = vi.spyOn(ApiService, "apiFetchStream");
   workspace();
   await screen.findByText(request);
-  fireEvent.click((await screen.findAllByRole("button", { name: "Try again" })).at(-1)!);
+  const actions = await screen.findByTestId("agent-message-response-actions");
+  const regenerate = within(actions).getByRole("button", { name: "Regenerate response" });
+  expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  fireEvent.click(regenerate);
   expect(notice).toHaveBeenCalledWith("Open Calendar and choose the day again.");
   expect(stream).not.toHaveBeenCalled();
 }, 15_000);

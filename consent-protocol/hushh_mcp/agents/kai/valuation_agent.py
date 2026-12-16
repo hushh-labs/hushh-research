@@ -16,7 +16,6 @@ import math
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from hushh_mcp.agents.base_agent import HushhAgent
 from hushh_mcp.constants import GEMINI_MODEL
 from hushh_mcp.services.market_refresh_policy import MarketPriceRefreshPaused
 
@@ -40,12 +39,11 @@ class ValuationInsight:
     price_target_consensus: Dict[str, Any] | None = None
 
 
-class ValuationAgent(HushhAgent):
+class ValuationAgent:
     """
     Valuation Agent - Performs quantitative valuation analysis.
 
-    ADK-compliant implementation that uses tools with proper consent validation.
-
+    Lightweight orchestrator backing Kai's native ADK 2.15 stock committee.
     Calculates financial metrics, compares to peers, and determines
     whether the stock is overvalued, fairly valued, or undervalued.
     """
@@ -54,17 +52,13 @@ class ValuationAgent(HushhAgent):
         self.agent_id = "valuation"
         self.processing_mode = processing_mode
         self.color = "#10b981"
-
-        # Initialize with proper ADK parameters
-        super().__init__(
-            name="Valuation Agent",
-            model=GEMINI_MODEL,  # Standardized model
-            system_prompt="""
-            You are a Valuation Expert focused on fair value, multiples, and DCF analysis.
-            Your job is to calculate financial metrics, compare with peers, and determine if a stock is overvalued or undervalued.
-            """,
-            required_scopes=["agent.kai.valuation"],
+        self.name = "Valuation Agent"
+        self.model = GEMINI_MODEL
+        self.system_prompt = (
+            "You are a Valuation Expert focused on fair value, multiples, and DCF analysis. "
+            "Your job is to calculate financial metrics, compare with peers, and determine if a stock is overvalued or undervalued."
         )
+        self.required_scopes = ["agent.kai.valuation"]
 
     async def analyze(
         self,

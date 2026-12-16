@@ -6,6 +6,7 @@ import os
 import tempfile
 from collections.abc import Awaitable, Callable
 from contextlib import contextmanager, nullcontext
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -279,13 +280,17 @@ class PodChatContext:
             self.authority.local_token(self.claims),
         )
 
+    @cached_property
+    def _core_files(self):
+        # AG-UI prepares and runs the same request in separate runtime scopes.
+        from hushh_mcp.one_adk.core_files_tools import PodCommitLogCoreFilesStore
+
+        return PodCommitLogCoreFilesStore(self.log, self.require_access)
+
     @contextmanager
     def runtime_scope(self):
         from hushh_mcp.adk_bridge.dispatch import bind_specialist_runtime
-        from hushh_mcp.one_adk.core_files_tools import (
-            PodCommitLogCoreFilesStore,
-            pod_core_files_scope,
-        )
+        from hushh_mcp.one_adk.core_files_tools import pod_core_files_scope
         from hushh_mcp.one_adk.mcp_call_approval import bind_mcp_approval_port
         from hushh_mcp.one_adk.mcp_pending_call import private_pending_call_scope
         from hushh_mcp.one_adk.pod_chat_tools import (
@@ -316,9 +321,7 @@ class PodChatContext:
                 tasks_port=PodCommitLogTasksStore(self.log, self.require_access),
                 feed_port=OwnerFeedPodFeedPort(),
             ),
-            pod_core_files_scope(
-                PodCommitLogCoreFilesStore(self.log, self.require_access),
-            ),
+            pod_core_files_scope(self._core_files),
             files_access(self._files_access, manage=self._files_manage),
             self._browser_scope(),
             self._terminal_scope(),
@@ -382,6 +385,7 @@ class PodChatContext:
         )
         from hushh_mcp.one_adk.pod_chat_memory import build_memory_hooks
 
+        await self._core_files.list_overrides(self.owner)
         memory, prepare = await build_memory_hooks(
             self, owner_model=owner_model, provider=provider, model=model
         )
@@ -397,7 +401,17 @@ class PodChatContext:
                 include_client_receipt_tools=include_client_receipt_tools,
                 consent_bundle_lookup=PodConsentReadPort(self).lookup,
             )
-        return head, memory, prepare
+
+        async def prepare_chat(turn: Any) -> None:
+            from hushh_mcp.one_adk.conversation_identity import REQUEST_MAIN_CHAT
+
+            # Both transports prepare before their normal get-or-create.
+            # The per-request service applies this only on first creation.
+            if turn.state.pop(REQUEST_MAIN_CHAT, False) is True:
+                self.sessions.request_main_chat(user_id=self.owner, session_id=turn.thread_id)
+            await prepare(turn)
+
+        return head, memory, prepare_chat
 
     def stream_native(
         self, options: PodTurnRequest, turn: AdmittedNativePodTurn
@@ -407,7 +421,7 @@ class PodChatContext:
         from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
         from hushh_mcp.one_adk.native_pod_chat import run_native_pod_chat
 
-        self._active_conversation_id = str(getattr(turn, "session_id", "") or "").strip() or None
+        self._active_conversation_id = turn.thread_id
 
         async def prepare():
             from hushh_mcp.hushh_adk.product_activity import product_activity_plugins

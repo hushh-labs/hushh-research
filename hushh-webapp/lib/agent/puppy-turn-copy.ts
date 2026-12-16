@@ -112,6 +112,8 @@ const AGENT_REFUSALS: Readonly<Record<string, string>> = {
   POD_DIRECT_UNAVAILABLE: AGENT_DID_NOT_TAKE,
   POD_OWNER_CHANGED: "You switched accounts while Puppy was answering. Open the chat again to continue.",
   PUPPY_STREAM_INTERRUPTED: "The connection to Agent One dropped before the answer finished. Try again.",
+  PUPPY_THREAD_CHANGED: "This chat changed on another device. Reopen it before sending again.",
+  PUPPY_SAVE_FAILED: "Couldn’t confirm this reply was saved. Reopen the chat to check.",
   PUPPY_STREAM_INVALID: AGENT_UNREADABLE,
   PUPPY_STREAM_TOO_LARGE: AGENT_UNREADABLE,
   PUPPY_STREAM_FAILED: AGENT_UNREADABLE,
@@ -204,5 +206,5 @@ export function puppyCatalogMessage(problem: PuppyCatalogProblem, machine: strin
 
 /** Whether "Try again" makes sense: not after the owner chose to stop. */
 export function puppyFailureIsRetryable(reason: string, cancelled: boolean): boolean {
-  return !cancelled && reason !== "PUPPY_OWNER_APPROVAL_REQUIRED" && reason !== "PUPPY_REVOKED" && reason !== "PUPPY_REQUIRES_BYOC_POD";
+  return !cancelled && reason !== "PUPPY_THREAD_CHANGED" && reason !== "PUPPY_SAVE_FAILED" && reason !== "PUPPY_OWNER_APPROVAL_REQUIRED" && reason !== "PUPPY_REVOKED" && reason !== "PUPPY_REQUIRES_BYOC_POD";
 }

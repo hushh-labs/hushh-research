@@ -89,10 +89,12 @@ import { ApiService } from "@/lib/services/api-service";
 import type { ApiFetchOptions } from "@/lib/services/api-service";
 import * as turnLocation from "@/lib/agent/turn-location";
 import { publishValidatedAuthSessionOwner, publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
+import { PodSendUnconfirmedError, AgentWakeTimeoutError } from "@/lib/agent/owner-pod-wake";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { ChatKeyRefusalError, noteChatKeyAccepted } from "@/lib/vault/one-chat-key";
 import {
   AGENT_TURN_DETACH_REASON,
+  AGENT_TURN_STOP_SENT_REASON,
   clearWatchedAgentTurns,
   detachAttachedAgentTurns,
   isAgentTurnWatched,
@@ -121,6 +123,245 @@ describe("native Cloud chat", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
     publishValidatedAuthSessionOwner(null);
+  });
+
+  const stream = (frames: string) => new Response(frames, { headers: { "Content-Type": "text/event-stream" } });
+  const busy = 'event: error\ndata: {"code":"POD_CHAT_BUSY"}\n\n';
+  const start = 'event: start\ndata: {"sessionId":"native-thread"}\n\n';
+
+  it("measures native response text once, excluding startup, activity and whitespace", async () => {
+    const marks = vi.spyOn(performance, "mark");
+    const phases = () => marks.mock.calls.map(([name]) => name)
+      .filter(name => name.startsWith("hushh:agent-chat:"));
+    const prefix = ["hushh:agent-chat:wire-start", "hushh:agent-chat:response-headers"];
+    try {
+      vi.mocked(ApiService.ownerPodRequest).mockImplementationOnce(async () => {
+        expect(phases()).toEqual(prefix.slice(0, 1));
+        return stream(start +
+          'event: activity\ndata: {"label":"reasoning","phase":"thought","summary":"Checking"}\n\n' +
+          'data: {"author":"one","partial":true,"content":{"parts":[{"text":"  "}]}}\n\n' +
+          'data: {"author":"one","partial":true,"content":{"parts":[{"text":"Ready"}]}}\n\n' +
+          'event: done\ndata: {}\n\n');
+      });
+      const onNativeOutput = vi.fn(output => {
+        if (!output.partialText.trim() && !output.settledText.trim()) expect(phases()).toEqual(prefix);
+      });
+      await streamAgentChat({ ...input, handlers: { onNativeOutput } });
+      expect(onNativeOutput).toHaveBeenCalled();
+      expect(phases()).toEqual([...prefix, "hushh:agent-chat:first-text"]);
+    } finally {
+      marks.mockRestore();
+    }
+  });
+
+  it("keeps one native turn while a stopped predecessor releases the pod", async () => {
+    vi.useFakeTimers();
+    try {
+      const pod = vi.mocked(ApiService.ownerPodRequest)
+        .mockImplementationOnce(async (_route, _init, _streaming, admitted) => {
+          admitted?.("pod-a");
+          return stream(busy);
+        })
+        .mockResolvedValueOnce(stream(busy))
+        .mockResolvedValueOnce(stream(start + 'event: done\ndata: {}\n\n'));
+      const onNativeOutput = vi.fn();
+      const onStart = vi.fn();
+      const turn = streamAgentChat({ ...input, handlers: { onNativeOutput, onStart } });
+      const settled = expect(turn).resolves.toMatchObject({ conversationId: "native-thread" });
+      await vi.waitFor(() => expect(pod).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(10_000);
+      await settled;
+      const sends = pod.mock.calls.slice(1);
+      expect(sends).toHaveLength(3);
+      expect(new Set(sends.map(call => call[1]?.body)).size).toBe(1);
+      expect(sends.slice(1).map(call => call[4])).toEqual(["pod-a", "pod-a"]);
+      expect(onStart).toHaveBeenCalledTimes(1);
+      expect(onNativeOutput.mock.calls.map(([view]) => view.status)).toEqual(["streaming", "complete"]);
+      expect(mockTransport.runAgent).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never repeats a native request after start, even for a busy error in the same chunk", async () => {
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockImplementationOnce(async (_route, _init, _streaming, admitted) => {
+      admitted?.("pod-a");
+      return stream(start + busy);
+    });
+    const onNativeOutput = vi.fn();
+    await expect(streamAgentChat({ ...input, handlers: { onNativeOutput } })).rejects.toThrow(/finishing active work/);
+    expect(pod).toHaveBeenCalledTimes(2);
+    expect(onNativeOutput).toHaveBeenCalledWith(expect.objectContaining({ errorCode: "POD_CHAT_BUSY" }));
+  });
+
+  it.each(["exhausted", "aborted", "owner changed"] as const)("bounds native refusal retries when %s", async reason => {
+    vi.useFakeTimers();
+    try {
+      const pod = vi.mocked(ApiService.ownerPodRequest).mockImplementation(async (_route, _init, _streaming, admitted) => {
+        admitted?.("pod-a");
+        return stream(busy);
+      });
+      const onNativeOutput = vi.fn();
+      const controller = new AbortController();
+      const turn = streamAgentChat({ ...input, signal: controller.signal, handlers: { onNativeOutput } });
+      const failure = expect(turn).rejects.toThrow();
+      await vi.waitFor(() => expect(pod).toHaveBeenCalledTimes(2));
+      if (reason === "aborted") controller.abort();
+      if (reason === "owner changed") publishValidatedAuthSessionOwner(null);
+      await vi.advanceTimersByTimeAsync(12_000);
+      await failure;
+      expect(pod).toHaveBeenCalledTimes(reason === "exhausted" ? 5 : 2);
+      expect(onNativeOutput).toHaveBeenCalledTimes(reason === "exhausted" ? 1 : 0);
+      expect(mockTransport.runAgent).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries only the read when a cold pod explicitly says it is waking", async () => {
+    vi.useFakeTimers();
+    try {
+      const pod = vi.mocked(ApiService.ownerPodRequest).mockReset()
+        .mockResolvedValueOnce(Response.json({}, { status: 503, headers: { "X-Hussh-Pod-State": "waking" } }))
+        .mockResolvedValueOnce(Response.json({ nativeAdkChatVersion: 1 }))
+        .mockResolvedValueOnce(new Response('event: start\ndata: {"sessionId":"native-thread"}\n\nevent: done\ndata: {}\n\n',
+          { headers: { "Content-Type": "text/event-stream" } }));
+      let wake!: () => void;
+      const waking = new Promise<void>(resolve => { wake = resolve; });
+      const turn = streamAgentChat({ ...input, handlers: {
+        onNativeOutput: vi.fn(), onStreamHealth: state => { if (state.kind === "waking") wake(); },
+      } });
+      await waking;
+      await vi.advanceTimersByTimeAsync(2_000);
+      await turn;
+      expect(pod.mock.calls.map(([path]) => path)).toEqual(["agent-chat/capabilities", "agent-chat/capabilities", "agent-chat"]);
+      expect(mockTransport.runAgent).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds a stalled capability read without posting a turn on either transport", async () => {
+    vi.useFakeTimers();
+    try {
+      let reading!: () => void;
+      const started = new Promise<void>(resolve => { reading = resolve; });
+      const pod = vi.mocked(ApiService.ownerPodRequest).mockReset().mockImplementationOnce((_, init) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+          reading();
+        }));
+      const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } });
+      const result = expect(turn).rejects.toThrow(/your message was not sent/);
+      await started;
+      await vi.advanceTimersByTimeAsync(30_000);
+      await result;
+      expect(pod).toHaveBeenCalledTimes(1);
+      expect(mockTransport.runAgent).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not interpret service failure as an older compatible pod", async () => {
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockReset().mockResolvedValueOnce(
+      Response.json({ code: "SANDBOX_HYDRATION_FAILED" }, { status: 503, headers: { "X-Hussh-Pod-State": "unavailable" } }),
+    );
+    await expect(streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } }))
+      .rejects.toThrow(/your message was not sent/);
+    expect(pod).toHaveBeenCalledTimes(1);
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it("checks history on retry when native delivery is unconfirmed, without a second send", async () => {
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockRejectedValueOnce(new PodSendUnconfirmedError());
+    const onComplete = vi.fn();
+    await expect(streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn(), onComplete } }))
+      .rejects.toMatchObject({
+        name: "AgentChatStreamLostError", conversationId: input.conversationId,
+        message: expect.stringMatching(/may not have been sent/),
+      });
+    expect(pod.mock.calls.filter(([path]) => path === "agent-chat")).toHaveLength(1);
+    expect(onComplete).not.toHaveBeenCalled();
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes a confirmed pre-send wake timeout from unknown delivery", async () => {
+    vi.mocked(ApiService.ownerPodRequest).mockRejectedValueOnce(new AgentWakeTimeoutError());
+    await expect(streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } }))
+      .rejects.toThrow(/your message was not sent/);
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it.each(["background", "navigation", "owner", "vault", "stop", "complete", "review"] as const)(
+    "recovers only admitted unfinished native turns after %s", async reason => {
+      clearWatchedAgentTurns();
+      const abort = new AbortController();
+      const start = 'event: start\ndata: {"sessionId":"native-thread"}\n\n';
+      const terminal = reason === "complete" ? 'event: done\ndata: {}\n\n'
+        : reason === "review" ? 'event: review\ndata: {}\n\n' : "";
+      vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+        new Response(start + terminal, { headers: { "Content-Type": "text/event-stream" } }),
+      );
+      const onStart = vi.fn(() => {
+        if (reason === "complete" || reason === "review") return;
+        if (reason === "owner") publishValidatedAuthSessionOwner(null);
+        if (reason === "vault") advanceVaultSessionEpoch();
+        if (reason === "stop") abort.abort();
+        else if (reason === "navigation") abort.abort(AGENT_TURN_DETACH_REASON);
+        else detachAttachedAgentTurns();
+      });
+      const onNativeOutput = vi.fn(output => {
+        if (output.status === "complete" || output.status === "awaiting_review") detachAttachedAgentTurns();
+      });
+      try {
+        const turn = streamAgentChat({ ...input, signal: abort.signal, handlers: { onStart, onNativeOutput } });
+        if (reason === "stop") await expect(turn).rejects.toMatchObject({ name: "AbortError" });
+        else await expect(turn).resolves.toMatchObject({ detached: true });
+        expect(onStart).toHaveBeenCalledTimes(1);
+        if (reason === "complete") {
+          expect(onNativeOutput.mock.calls.filter(([output]) => output.status === "complete")).toHaveLength(1);
+        }
+        expect(isAgentTurnWatched(input.userId, input.conversationId))
+          .toBe(reason === "background" || reason === "navigation" || reason === "review");
+      } finally {
+        clearWatchedAgentTurns();
+      }
+    },
+  );
+
+  it("offers one review for private Mail follow-ups without dispatching an action", async () => {
+    const proposalId = "gmail_todo_" + "a".repeat(32);
+    const payload = {
+      type: "gmail.create_todos", proposalId, summary: "Add follow-ups for this email to your To-do list?",
+      messages: [{ subject: "Workshop", sender: "Taylor" }], confirmLabel: "Add to To-do list",
+      todos: [{ id: proposalId + ":1", title: "Follow up: Workshop" }],
+    };
+    const frame = (id: string, proposal: typeof payload) =>
+      "event: client_directive\ndata: " + JSON.stringify({ id, kind: "action", payload: proposal }) + "\n\n";
+    const review = frame("review", payload);
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(stream(
+      start + frame("wrong", { ...payload, todos: [{ id: "other:1", title: "Other" }] }) +
+      review + review + 'event: done\ndata: {}\n\n',
+    ));
+    const onSpecialistDirective = vi.fn();
+    const onToolWaiting = vi.fn();
+    await streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn(), onSpecialistDirective, onToolWaiting } });
+    expect(onSpecialistDirective).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      delegateAgentId: "agent_email", directive: { kind: "action", payload }, stateChanged: false,
+    }));
+    expect(onToolWaiting).not.toHaveBeenCalled();
+  });
+
+  it("refuses a native directive before the matching session starts", async () => {
+    const directive = 'event: client_directive\ndata: {"id":"dir-1","kind":"action","payload":{"actionId":"preferences.set_theme","theme":"dark"}}\n\n';
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      directive + 'event: done\ndata: {}\n\n', { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    const handlers = { onStart: vi.fn(), onToolWaiting: vi.fn() };
+    await expect(streamAgentChat({ ...input, handlers })).rejects.toThrow("POD_CHAT_REQUEST_INVALID");
+    expect(handlers.onStart).not.toHaveBeenCalled();
+    expect(handlers.onToolWaiting).not.toHaveBeenCalled();
   });
 
   it("delivers a named one-hour Location proposal alongside a native Browser receipt", async () => {
@@ -152,7 +393,8 @@ describe("native Cloud chat", () => {
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
-  it("delivers only the final validated draft when a turn adds choices after a lookup", async () => {
+  it("keeps the comparison chart and delivers only the final validated goal choices", async () => {
+    const { ONE_A2UI_CATALOG } = await import("@/lib/a2ui/surface-store");
     const approaches = [
       { label: "Write first", tradeoff: "Create a full agenda now.", steps: ["Draft agenda"] },
       { label: "Meet first", tradeoff: "Collect priorities early.", steps: ["Interview attendees"] },
@@ -160,12 +402,19 @@ describe("native Cloud chat", () => {
     const proposal = { status: "proposal_ready", type: "goals.plan", title: "Plan launch",
       outcome: "Agenda approved", category: null, steps: ["Draft agenda"],
       target_date: "2028-02-29", approaches, taskIds: ["untrusted"] };
-    const frame = (response: unknown) => `data: ${JSON.stringify({ author: "one", content: { parts: [
-      { functionResponse: { name: "propose_goal_plan", response } },
+    const bars = [{ label: "Write first", value: 30 }, { label: "Meet first", value: 45 }];
+    const surface = { version: "1.0", createSurface: { catalogId: ONE_A2UI_CATALOG, surfaceId: "paths",
+      components: [
+        { id: "root", component: "SectionStack", children: ["comparison"] },
+        { id: "comparison", component: "BarChart", label: "Preparation time", unit: "minutes", bars },
+      ] } };
+    const frame = (response: unknown, name = "propose_goal_plan") => `data: ${JSON.stringify({ author: "one", content: { parts: [
+      { functionResponse: { name, response } },
     ] } })}\n\n`;
     vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
       'event: start\ndata: {"sessionId":"native-thread"}\n\n' + frame({ ...proposal, steps: [""] }) +
       frame({ ...proposal, title: "Earlier draft", approaches: undefined }) + frame(proposal) +
+      frame({ validated_a2ui_json: [surface] }, "send_a2ui_json_to_client") +
       frame({ ...proposal, approaches: undefined, steps: [] }) +
       frame({ ...proposal, steps: [""] }) + 'event: done\ndata: {}\n\n',
       { headers: { "Content-Type": "text/event-stream" } },
@@ -177,6 +426,8 @@ describe("native Cloud chat", () => {
     expect(onGoalPlanProposal).toHaveBeenCalledExactlyOnceWith({ title: "Plan launch", outcome: "Agenda approved",
       category: null, steps: ["Draft agenda"], targetDate: "2028-02-29", approaches, taskIds: [] });
     expect(JSON.stringify(onNativeOutput.mock.calls)).not.toContain("Interview attendees");
+    expect(onNativeOutput.mock.lastCall?.[0].surfaces.get("paths").components.get("comparison"))
+      .toMatchObject({ component: "BarChart", unit: "minutes", bars });
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
@@ -1593,7 +1844,8 @@ describe("AG-UI Agent One client", () => {
     const specialist_read = { schema_version: "specialist_read.v1", connector: "mail", status: "ok",
       sources: [], truncated: false, metadata_only: true };
     vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({
-      messages: ["assistant", "user"].map((role) => ({ id: role, role, content: "Answer",
+      conversation_id: "c1",
+      messages: ["assistant", "user"].map((role) => ({ id: role, conversation_id: "c1", role, content: "Answer",
         metadata: { specialist_read, provider_subject: "PRIVATE" } })),
     })));
     const messages = await getAgentChatHistory({ vaultKey: TEST_VAULT_KEY, conversationId: "c1", vaultOwnerToken: "fixture" });
@@ -1636,7 +1888,8 @@ describe("AG-UI Agent One client", () => {
       content: { steps: [{ id: "call-1", tool: "discover_workspace_tools", status: "done", provider: "calendar" }] } };
     const receipt = { v: 1, kind: "browser_sign_in", state: "completed", task_id: "browser_" + "a".repeat(32), operation_id: "operation_123" };
     vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({
-      messages: ["assistant", "user"].map((role) => ({ id: role, role, content: "Answer", metadata: { turnActivity,
+      conversation_id: "c1",
+      messages: ["assistant", "user"].map((role) => ({ id: role, conversation_id: "c1", role, content: "Answer", metadata: { turnActivity,
         compactActivityReceipts: [receipt, { ...receipt, password: "PRIVATE" }] } })),
     })));
     const messages = await getAgentChatHistory({ vaultKey: TEST_VAULT_KEY, conversationId: "c1", vaultOwnerToken: "fixture" });
@@ -2145,8 +2398,9 @@ describe("AG-UI Agent One client", () => {
 
   it("projects legacy history before messages reach UI caches", async () => {
     vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(new Response(JSON.stringify({
+      conversation_id: "c1",
       messages: [
-        { id: "r1", role: "reasoning", content: "Private reasoning" },
+        { id: "r1", conversation_id: "c1", role: "reasoning", content: "Private reasoning" },
         { id: "a1", conversation_id: "c1", role: "assistant", status: "complete",
           content: "Public answer", thought: "Private reasoning", reasoning: "Private reasoning",
           metadata: { kind: "answer", thought: "Private reasoning" } },
@@ -2178,7 +2432,7 @@ describe("AG-UI Agent One client", () => {
     mockTransport.failWith = Object.assign(new Error("private transport detail"), {
       code: "ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY",
     });
-    const expected = "Agent One connection is not ready. Open Hosting in Settings to reconnect, then try again.";
+    const expected = "Agent One connection is not ready. Open Hosting in Profile to reconnect, then try again.";
     try {
       await expect(streamAgentChat({
         vaultKey: TEST_VAULT_KEY, userId: "user-1", message: "Hello",
@@ -2727,8 +2981,13 @@ describe("a turn the app stops reading keeps running server-side", () => {
     }
   });
 
-  it("leaving the chat detaches, while any other abort cancels", async () => {
-    for (const [reason, watched] of [[AGENT_TURN_DETACH_REASON, true], [undefined, false]] as const) {
+  it("only sends Stop when neither detaching nor closing a queue-cancelled stream", async () => {
+    for (const [reason, watched, stops] of [
+      [AGENT_TURN_DETACH_REASON, true, 0],
+      [AGENT_TURN_STOP_SENT_REASON, false, 0],
+      [undefined, false, 1],
+    ] as const) {
+      vi.mocked(ApiService.agentChatRequest).mockClear();
       clearWatchedAgentTurns();
       mockTransport.aborted = false;
       const controller = new AbortController();
@@ -2740,6 +2999,10 @@ describe("a turn the app stops reading keeps running server-side", () => {
         conversationId: "thread-left", vaultOwnerToken: "owner-token", signal: controller.signal });
       expect(result.detached).toBe(watched);
       expect(isAgentTurnWatched("user-1", "thread-left")).toBe(watched);
+      const requests = vi.mocked(ApiService.agentChatRequest).mock.calls.filter(
+        ([path]) => path === "/api/one/agent-chat/runs/thread-left/stop",
+      );
+      expect(requests).toHaveLength(stops);
     }
   });
 
@@ -3008,6 +3271,34 @@ describe("stream health for the slow-reply notice", () => {
     await run((signal) => signals.push(signal.kind));
     // Headers, then each chunk.
     expect(signals.filter((kind) => kind === "bytes")).toHaveLength(3);
+  });
+
+  describe("conversation history identity", () => {
+    const request = { vaultKey: TEST_VAULT_KEY, conversationId: "c1", vaultOwnerToken: "fixture" };
+    const row = { id: "m1", conversation_id: "c1", role: "user", content: "Hello" };
+
+    it.each([true, false])("accepts an empty owned transcript with pending=%s", async (pending) => {
+      vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(
+        Response.json({ conversation_id: "c1", messages: [], turn: { pending } }),
+      );
+      const messages = await getAgentChatHistory(request);
+      expect(messages).toEqual([]);
+      expect(messages._pageMeta).toEqual({ hasMore: false, oldestCursor: null });
+    });
+
+    it.each([
+      ["missing response identity", { messages: [] }],
+      ["wrong empty conversation", { conversation_id: "c2", messages: [] }],
+      ["wrong envelope", { conversation_id: "c2", messages: [row] }],
+      ["missing messages", { conversation_id: "c1" }],
+      ["non-array messages", { conversation_id: "c1", messages: {} }],
+      ["invalid row", { conversation_id: "c1", messages: [null] }],
+      ["missing row identity", { conversation_id: "c1", messages: [{ ...row, conversation_id: undefined }] }],
+      ["mixed rows", { conversation_id: "c1", messages: [row, { ...row, id: "m2", conversation_id: "c2" }] }],
+    ])("rejects %s before returning a cacheable page", async (_, payload) => {
+      vi.mocked(ApiService.getAgentChatHistory).mockResolvedValueOnce(Response.json(payload));
+      await expect(getAgentChatHistory(request)).rejects.toThrow("Invalid chat history response.");
+    });
   });
 
   it("tags status 404 on stale pre-cutover conversation history fetches", async () => {

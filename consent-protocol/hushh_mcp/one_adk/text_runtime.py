@@ -350,6 +350,10 @@ _SPECIALIST_TOOL_SOURCES: dict[str, tuple[str, str]] = {
     "calendar_events": ("agent_calendar", "Calendar"),
     "calendar_event_detail": ("agent_calendar", "Calendar"),
     "calendar_availability": ("agent_calendar", "Calendar"),
+    "calendar_schedules": ("agent_calendar", "Calendar"),
+    "calendar_booking_links": ("agent_calendar", "Calendar"),
+    "propose_calendar_schedule": ("agent_calendar", "Calendar"),
+    "propose_calendar_booking_link": ("agent_calendar", "Calendar"),
     "calendar_free_slots": ("agent_calendar", "Calendar"),
     "calendar_shared_free_slots": ("agent_calendar", "Calendar"),
     "calendar_opening_detail": ("agent_calendar", "Calendar"),
@@ -646,6 +650,7 @@ async def _stream_one_text_turn_once(
     puppy_device_id: str | None = None,
     puppy_catalog_version: str | None = None,
     puppy_context_tokens: int | None = None,
+    saved_puppy_history: bool = False,
     runtime_credential_transport: Literal["developer_api", "vertex_api_key"] = "developer_api",
     runtime_vertex_project: str | None = None,
     runtime_vertex_location: str | None = None,
@@ -752,10 +757,6 @@ async def _stream_one_text_turn_once(
         user_id=session_key,
         session_id=f"chat_{uuid.uuid4().hex}",
         state={
-            "temp:hussh:split_dynamic_context": True,
-            "temp:hussh:turn_started_at": turn_started_at
-            if turn_started_at is not None
-            else time.time(),
             STATE_MEMORY_AVAILABLE: (memory_service is not None) and not suppress_classic,
             STATE_MEMORY_DIGEST: memory_digest,
             **({STATE_WIKI_HOT_DIGEST: wiki_hot_digest} if wiki_hot_digest else {}),
@@ -778,7 +779,9 @@ async def _stream_one_text_turn_once(
         },
     )
 
-    for index, prior in enumerate(history[-20:]):
+    # Saved pairs have already been bounded on the pod, aligned to rolling
+    # horizon cut points. Untrusted legacy callers retain the 20-message cap.
+    for index, prior in enumerate(history if saved_puppy_history else history[-20:]):
         content = _history_content(prior)
         if content is None:
             continue
@@ -801,7 +804,16 @@ async def _stream_one_text_turn_once(
     emitted_visible_output = False
     started_at = time.perf_counter()
     first_visible_at: float | None = None
+    # ADK strips temp: state during session creation. Supply it at invocation
+    # so private grounding and the clock stay out of the reusable prefix.
+    invocation_state = {
+        "temp:hussh:split_dynamic_context": True,
+        "temp:hussh:turn_started_at": turn_started_at
+        if turn_started_at is not None
+        else time.time(),
+    }
     source = runner.run_async(
+        state_delta=invocation_state if runtime_provider == "puppy" else None,
         user_id=session_key,
         session_id=session.id,
         new_message=new_message,
@@ -1061,6 +1073,7 @@ async def stream_one_text_turn(
     puppy_device_id: str | None = None,
     puppy_catalog_version: str | None = None,
     puppy_context_tokens: int | None = None,
+    saved_puppy_history: bool = False,
     runtime_credential_transport: Literal["developer_api", "vertex_api_key"] = "developer_api",
     runtime_vertex_project: str | None = None,
     runtime_vertex_location: str | None = None,
@@ -1102,6 +1115,7 @@ async def stream_one_text_turn(
                 puppy_device_id=puppy_device_id,
                 puppy_catalog_version=puppy_catalog_version,
                 puppy_context_tokens=puppy_context_tokens,
+                saved_puppy_history=saved_puppy_history,
                 runtime_credential_transport=runtime_credential_transport,
                 runtime_vertex_project=runtime_vertex_project,
                 runtime_vertex_location=runtime_vertex_location,

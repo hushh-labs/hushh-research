@@ -16,12 +16,10 @@ import {
   ArrowLeft,
   ArrowRight,
   Code2,
-  Globe,
   Lock,
   Maximize2,
   Minimize2,
   MoreHorizontal,
-  Plus,
   RefreshCw,
   X,
 } from "@/components/icons";
@@ -39,7 +37,6 @@ import {
 import {
   isComputerUseActivelyStreaming,
   isComputerUseTerminal,
-  type BrowserTabInfo,
   type ComputerUseSnapshot,
 } from "@/lib/computer-use/contracts";
 import type { ComputerUseTaskController } from "@/lib/computer-use/task-controller";
@@ -65,9 +62,17 @@ export type WorkspacePaneRegistration = Readonly<{
   render: () => ReactNode;
 }>;
 
+type BrowserSession = Readonly<{
+  controller: ComputerUseTaskController;
+  setOpen: (open: boolean) => void;
+}>;
+const BrowserSessions = createContext<readonly BrowserSession[]>([]);
+export const useWorkspaceBrowsers = () => useContext(BrowserSessions);
+
 type WorkspaceSplitPaneActionsContextValue = Readonly<{
   setPane: (registration: WorkspacePaneRegistration) => void;
   clearPane: (id: string) => void;
+  registerBrowser: (session: BrowserSession) => () => void;
 }>;
 
 const WorkspaceSplitPaneActionsContext =
@@ -83,11 +88,17 @@ export function WorkspaceSplitPaneProvider({
   children: ReactNode;
 }) {
   const [pane, setPaneState] = useState<WorkspacePaneRegistration | null>(null);
+  const [browsers, setBrowsers] = useState<readonly BrowserSession[]>([]);
+  const registerBrowser = useCallback((session: BrowserSession) => {
+    setBrowsers((current) => [...current, session]);
+    return () => setBrowsers((current) => current.filter((item) => item !== session));
+  }, []);
   const [prevScopeKey, setPrevScopeKey] = useState<string | undefined>(scopeKey);
   if (scopeKey !== prevScopeKey) {
     const promotedFromDraft =
       prevScopeKey === "draft" && Boolean(scopeKey && scopeKey !== "draft");
     setPrevScopeKey(scopeKey);
+    if (!promotedFromDraft && browsers.length) setBrowsers([]);
     if (!promotedFromDraft && pane !== null) {
       setPaneState(null);
     }
@@ -109,11 +120,11 @@ export function WorkspaceSplitPaneProvider({
       delete document.documentElement.dataset.workspaceSplitOpen;
     };
   }, [pane]);
-  const actions = useMemo(() => ({ setPane, clearPane }), [setPane, clearPane]);
+  const actions = useMemo(() => ({ setPane, clearPane, registerBrowser }), [setPane, clearPane, registerBrowser]);
   return (
     <WorkspaceSplitPaneActionsContext.Provider value={actions}>
       <WorkspaceSplitPaneStateContext.Provider value={pane}>
-        {children}
+        <BrowserSessions.Provider value={browsers}>{children}</BrowserSessions.Provider>
       </WorkspaceSplitPaneStateContext.Provider>
     </WorkspaceSplitPaneActionsContext.Provider>
   );
@@ -162,22 +173,6 @@ export function extractVerifiedDomain(snapshot: ComputerUseSnapshot | null): str
     }
   }
   return null;
-}
-
-function browserTabLabel(tab: BrowserTabInfo): string {
-  const cleanTitle = tab.title.trim();
-  if (cleanTitle && cleanTitle.toLowerCase() !== "about:blank") {
-    return cleanTitle;
-  }
-  try {
-    const parsed = new URL(tab.url);
-    if ((parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.hostname) {
-      return parsed.hostname;
-    }
-  } catch {
-    // Fallback below.
-  }
-  return "New tab";
 }
 
 function activeBrowserTabUrl(snapshot: ComputerUseSnapshot | null): string | null {
@@ -284,7 +279,7 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
   const [menuOpen, setMenuOpen] = useState(false);
   const [devicePreset, setDevicePreset] = useState<BrowserDevicePreset>("auto");
   const domain = extractVerifiedDomain(snapshot);
-  const browserTabs = snapshot?.tabs ?? [];
+  const activePage = snapshot?.tabs?.find((page) => page.active)?.tabId;
   const activeTabUrl = activeBrowserTabUrl(snapshot);
   const [urlDraft, setUrlDraft] = useState<string>("");
   const stateLabel = humanStateLabel(snapshot);
@@ -296,8 +291,10 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
     snapshot?.controlOwner === "owner" &&
     !snapshot?.review;
   const ownerCanResize = ownerCanInteract && Boolean(snapshot?.viewport);
-  const supportsMultiTab = browserTabs.length > 0;
-  const canOpenNewTab = ownerCanInteract && browserTabs.length < 6;
+  useEffect(() => {
+    setUrlDraft("");
+    if (activePage) setActiveTab("browser");
+  }, [activePage]);
 
   useEffect(() => {
     if (!fullscreen || typeof document === "undefined") return;
@@ -362,43 +359,6 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
     [activeTabUrl, controller, domain, ownerCanInteract, urlDraft],
   );
 
-  const focusAddressBar = useCallback(() => {
-    if (typeof document === "undefined") return;
-    window.requestAnimationFrame(() => {
-      const input = document.querySelector<HTMLInputElement>('[data-testid="browser-address-input"]');
-      input?.focus();
-      input?.select();
-    });
-  }, []);
-
-  const handleOpenNewTab = useCallback(() => {
-    setActiveTab("browser");
-    setUrlDraft("");
-    if (supportsMultiTab && ownerCanInteract) {
-      void controller.input({ operation: "new_tab" }).catch(() => undefined);
-    }
-    focusAddressBar();
-  }, [controller, focusAddressBar, ownerCanInteract, supportsMultiTab]);
-
-  const handleSwitchBrowserTab = useCallback(
-    (tab: BrowserTabInfo) => {
-      setActiveTab("browser");
-      if (!tab.active && ownerCanInteract) {
-        setUrlDraft("");
-        void controller.input({ operation: "switch_tab", tab_id: tab.tabId }).catch(() => undefined);
-      }
-    },
-    [controller, ownerCanInteract],
-  );
-
-  const handleCloseBrowserTab = useCallback(
-    (tabId: string) => {
-      if (!ownerCanInteract) return;
-      void controller.input({ operation: "close_tab", tab_id: tabId }).catch(() => undefined);
-    },
-    [controller, ownerCanInteract],
-  );
-
   const matchingExtraTab = extraTabs.find((tab) => tab.id === activeTab);
 
   return (
@@ -407,97 +367,8 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
       data-testid={fullscreen ? "workspace-fullscreen-overlay" : "workspace-split-pane-surface"}
       data-workspace-fullscreen={fullscreen ? "true" : undefined}
     >
-      {/* Row 1: Antigravity-style Multi-Tab Browser Strip + unmistakable Control Ownership indicator */}
-      <div className="flex h-9 min-w-0 shrink-0 items-end justify-between gap-2 border-b border-[color:var(--app-separator)]/75 bg-foreground/[0.025] px-2 pt-1">
-        <div
-          role="tablist"
-          aria-label="Browser tabs"
-          className="flex min-w-0 items-end gap-1 overflow-x-auto"
-        >
-          {supportsMultiTab ? (
-            browserTabs.map((tab) => {
-              const selected = activeTab === "browser" && tab.active;
-              const label = browserTabLabel(tab);
-              return (
-                <div
-                  key={tab.tabId}
-                  className={`inline-flex h-7 max-w-[196px] min-w-0 shrink-0 items-center rounded-t-md transition-colors duration-[120ms] ${
-                    selected
-                      ? "border-x border-t border-[color:var(--app-separator)]/80 bg-background text-foreground"
-                      : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-label={browserTabs.length === 1 ? "Browser" : label}
-                    aria-selected={selected}
-                    title={tab.url && tab.url !== "about:blank" ? `${label} (${tab.url})` : label}
-                    onClick={() => handleSwitchBrowserTab(tab)}
-                    data-testid={tab.active ? "browser-tab-active" : `browser-tab-${tab.tabId}`}
-                    className="inline-flex h-full min-w-0 flex-1 items-center gap-1.5 px-2.5 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {tab.active ? (
-                      <span
-                        aria-hidden="true"
-                        className={`size-1.5 shrink-0 rounded-full ${statusDotClass(snapshot)}`}
-                      />
-                    ) : null}
-                    <Globe className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-                    <span className="truncate">{label}</span>
-                  </button>
-                  {browserTabs.length > 1 && ownerCanInteract ? (
-                    <button
-                      type="button"
-                      data-testid={`browser-tab-close-${tab.tabId}`}
-                      aria-label={`Close ${label}`}
-                      title={`Close ${label}`}
-                      onClick={() => handleCloseBrowserTab(tab.tabId)}
-                      className="mr-1 inline-flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-foreground/[0.08] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      <X className="size-2.5" aria-hidden />
-                    </button>
-                  ) : null}
-                </div>
-              );
-            })
-          ) : (
-            <button
-              type="button"
-              role="tab"
-              aria-label="Browser"
-              aria-selected={activeTab === "browser"}
-              onClick={() => setActiveTab("browser")}
-              data-testid="browser-tab-active"
-              className={`inline-flex h-7 max-w-[220px] min-w-0 items-center gap-1.5 rounded-t-md px-2.5 text-xs font-medium transition-colors duration-[120ms] ${
-                activeTab === "browser"
-                  ? "border-x border-t border-[color:var(--app-separator)]/80 bg-background text-foreground"
-                  : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <span
-                aria-hidden="true"
-                className={`size-1.5 shrink-0 rounded-full ${statusDotClass(snapshot)}`}
-              />
-              <Globe className="size-3 shrink-0 text-muted-foreground" aria-hidden />
-              <span className="truncate">{domain ?? "New tab"}</span>
-            </button>
-          )}
-
-          {ownerCanInteract ? (
-            <button
-              type="button"
-              data-testid="browser-new-tab-button"
-              aria-label="New tab"
-              title={browserTabs.length >= 6 ? "Maximum 6 tabs open" : "New tab"}
-              disabled={!canOpenNewTab}
-              onClick={handleOpenNewTab}
-              className="mb-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors duration-[120ms] hover:bg-foreground/[0.06] hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-35"
-            >
-              <Plus className="size-3.5" aria-hidden />
-            </button>
-          ) : null}
-
+      <div className="flex h-9 min-w-0 shrink-0 items-center justify-between gap-2 border-b border-[color:var(--app-separator)]/75 bg-foreground/[0.025] px-2">
+        <div className="flex min-w-0 items-center gap-1">
           {activeTab === "activity" ? (
             <div className="inline-flex h-7 items-center gap-1 rounded-t-md border-x border-t border-[color:var(--app-separator)]/80 bg-background px-2 text-xs font-medium text-foreground">
               <Activity className="size-3 shrink-0 text-muted-foreground" aria-hidden />
@@ -549,8 +420,7 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
           })}
         </div>
 
-        {/* Unmistakable Control Ownership Pill + primary controls */}
-        <div className="mb-1 flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {showMobileHeaderClose ? (
             <button
               type="button"
@@ -823,7 +693,7 @@ export const WorkspaceSplitPaneSurface = memo(function WorkspaceSplitPaneSurface
                 onSelect={() => setActiveTab("terminal")}
               >
                 <Code2 className="size-3.5" aria-hidden />
-                Sandbox terminal
+                Workspace terminal
               </DropdownMenuItem>
               {typeof window !== "undefined" &&
               (window.location.hostname === "localhost" ||

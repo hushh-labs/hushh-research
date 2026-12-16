@@ -151,9 +151,28 @@ def credentials_from_records(
 
 
 async def _snapshot(log: Any, *, hushh_id: str) -> tuple[dict, dict, int]:
-    records = await log.replay()
+    from hushh_mcp.services.pod_ai_selection import _same_owner_journal
+    from hushh_mcp.services.pod_recovery_projection import replay_owner_records_with_cursor
+    from hushh_mcp.services.pod_session_authority import active_session_authority
+
+    authority = active_session_authority()
+    authority_log = getattr(getattr(authority, "store", None), "_log", None)
+    shared = getattr(authority, "recovery_projection", None) is not None and _same_owner_journal(
+        log, authority_log, hushh_id
+    )
+    recovered = await replay_owner_records_with_cursor(log) if shared else None
+    if recovered is not None:
+        records, cursor = recovered
+        # Unrelated commits advance the CAS head even when no records were retained.
+        last_seq = cursor.seq if cursor else 0
+    else:
+        records = await log.replay()
+        if shared:
+            # The projection budget can force a long full replay after its lease check.
+            await authority.require_held()
+        last_seq = int(records[-1]["seq"]) if records else 0
     current, floors = credentials_from_records(records, hushh_id=hushh_id)
-    return current, floors, int(records[-1]["seq"]) if records else 0
+    return current, floors, last_seq
 
 
 async def read_connector_credentials(
@@ -161,7 +180,8 @@ async def read_connector_credentials(
 ) -> tuple[dict[str, ConnectorCredential], dict[str, int]]:
     if log is None:
         return {}, {}
-    return credentials_from_records(await log.replay(), hushh_id=hushh_id)
+    current, floors, _ = await _snapshot(log, hushh_id=hushh_id)
+    return current, floors
 
 
 Build = Callable[[dict, dict], tuple[Optional[str], Optional[dict], Any]]
@@ -252,6 +272,14 @@ async def record_connector_credential(
             raise ConnectorCredentialRefused(STALE_CREDENTIAL)
         try:
             account_id, previous = connection_slot(current, opened, account_subject)
+            if opened.connector_id == "calendar" and previous is None:
+                from hushh_mcp.services.google_calendar_account_status import MAX_CALENDAR_ACCOUNTS
+
+                if (
+                    sum(item.connector_id == "calendar" for item in current.values())
+                    >= MAX_CALENDAR_ACCOUNTS
+                ):
+                    raise ConnectorCredentialRefused("account_cap_exceeded")
         except ValueError as exc:
             if str(exc) == "MAIL_ACCOUNT_ALREADY_CONNECTED":
                 existing = next(
@@ -450,7 +478,7 @@ def _hub_bridged_credential(
             account_id=account_id or "default",
         )
     except PodHubUnavailable:
-        return None
+        raise ConnectorCredentialsUnavailable("Google connection lookup unavailable") from None
     status = str(body.get("status") or STATUS_ABSENT)
     if status not in {STATUS_CONNECTED, STATUS_NEEDS_REAUTH}:
         _HUB_GRANT_CACHE[slot] = (None, now + 5.0)
@@ -496,6 +524,8 @@ def active_connector_credential(
         for key, item in _ACTIVE.items()
         if item.connector_id == connector_id and key != connector_id
     ]
+    if connector_id == "calendar" and extras:
+        return local
     connected_extra = next((item for item in extras if item.status == STATUS_CONNECTED), None)
     if connected_extra is not None:
         return connected_extra

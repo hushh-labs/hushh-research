@@ -29,6 +29,7 @@ import {
 } from "@/lib/vault/session-epoch";
 import { useCoarseClock, usePeriodicTask } from "@/lib/perf/use-periodic-task";
 import { Button } from "@/lib/morphy-ux/button";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { cn } from "@/lib/utils";
 import {
   BodyText,
@@ -241,7 +242,7 @@ function OutcomeSummary({ counts, issues }: {
 function OriginalLink({ url, googleEmail }: { url: string; googleEmail: string | null }) {
   const target = new URL(url);
   if (googleEmail) target.searchParams.set("authuser", googleEmail);
-  return <Button data-consent-role="compact-action" asChild size="sm" variant="none" effect="fade" className="min-h-11">
+  return <Button data-consent-role="compact-action" asChild size="sm" variant="none" effect="fade">
     <a href={target.href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer" aria-label="Open in Google Drive">
       Open original <ExternalLink aria-hidden="true" className="ml-1.5 h-4 w-4" />
     </a>
@@ -2022,12 +2023,17 @@ function UnlockedDocumentReview({
                 <HelperText>The requester pays after you approve these files.</HelperText> : null}
               {bulkShare.status === "review_ready" && v1ManualReview && review.requestedAccessDays != null ? <div className="space-y-2">
                 <label htmlFor="owner-access-days" data-consent-role="form-label" className="block text-sm">Access period</label>
-                <select id="owner-access-days" data-consent-input="true" value={selectedAccessDays}
-                  onChange={event => setOwnerAccessDays(Number(event.target.value))}
+                <MorphyCombobox
+                  id="owner-access-days"
+                  data-consent-input="true"
+                  value={String(selectedAccessDays)}
+                  onValueChange={(next) => setOwnerAccessDays(Number(next))}
                   disabled={locked}
-                  className="block min-h-11 w-full cursor-pointer rounded-md border border-input bg-background px-3 text-sm font-normal">
-                  {accessDayChoices.map(days => <option key={days} value={days}>{days} days</option>)}
-                </select>
+                  options={accessDayChoices.map((days) => ({
+                    value: String(days),
+                    label: `${days} days`,
+                  }))}
+                />
               </div> : null}
               <div aria-label={bulkShare.status === "review_ready" ? "Files selected for sharing" : "Original file outcomes"} aria-busy={bulkPageLoading}>
                 <SettingsGroup embedded title="Original files" description="Originals stay in Drive. The recipient sees later edits." {...groupSurface}>
@@ -2408,7 +2414,6 @@ function UnlockedDocumentReview({
                         size="sm"
                         variant="none"
                         effect="fade"
-                        className="min-h-11"
                       >
                         <a
                           href={file.openUrl}

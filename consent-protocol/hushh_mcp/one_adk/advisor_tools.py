@@ -20,7 +20,7 @@ from typing import Any, Literal, Protocol
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import FunctionTool
 from google.adk.tools.base_tool import BaseTool
-from google.adk.tools.base_toolset import BaseToolset
+from google.adk.tools.base_toolset import BaseToolset, ToolPredicate
 from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
@@ -124,6 +124,11 @@ async def _load_advisors_state(owner_id: str) -> dict[str, Any]:
     port = _advisors_port.get()
     if port is not None:
         return await port.read_advisors(owner_id)
+    from hushh_mcp.one_adk.finance_accelerator_plugin import consume_active_finance_prefetch
+
+    prefetched = await consume_active_finance_prefetch("advisors_feed", expected_owner_id=owner_id)
+    if isinstance(prefetched, dict):
+        return dict(prefetched)
     if pod_mode():
         return await OwnerFeedAdvisorsPort().read_advisors(owner_id)
     from hushh_mcp.services.pod_data_door import _read_advisors, project_advisors_state
@@ -508,8 +513,8 @@ class AdvisorToolset(BaseToolset):
 
     name: str = "verified_advisors"
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, *, tool_filter: ToolPredicate | None = None) -> None:
+        super().__init__(tool_filter=tool_filter)
         self._tools: tuple[BaseTool, ...] = tuple(FunctionTool(fn) for fn in ADVISOR_TOOLS)
         self.declared_tools: tuple[BaseTool, ...] = self._tools
         self.declared_names: tuple[str, ...] = tuple(tool.name for tool in self._tools)
@@ -520,15 +525,13 @@ class AdvisorToolset(BaseToolset):
     ) -> list[BaseTool]:
         if not pod_mode():
             return []
-        if readonly_context is None:
-            return list(self._tools)
         state = getattr(readonly_context, "state", None)
         getter = getattr(state, "get", None)
         if callable(getter):
             surface = getter(STATE_EXECUTION_SURFACE)
             if surface is not None and surface != "typed_chat":
                 return []
-        return list(self._tools)
+        return [tool for tool in self._tools if self._is_tool_selected(tool, readonly_context)]
 
 
 __all__ = [

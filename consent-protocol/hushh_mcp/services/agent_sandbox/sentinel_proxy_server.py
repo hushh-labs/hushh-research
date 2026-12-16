@@ -636,7 +636,8 @@ class SentinelProxyRuntime:
         clean_lease = str(lease_id).strip()
         clean_ip = _normalize_client_ip(pod_ip)
         with self._lock:
-            self._revoked_leases.discard(clean_lease)
+            if clean_lease in self._revoked_leases:
+                raise SentinelEgressError("LEASE_RETIRED", "Lease already retired", status=409)
             current = dict(self._lease_policies.get(lease_id, {}))
             for host, mode in rules.items():
                 clean_host = str(host or "").strip().lower().rstrip(".")
@@ -775,7 +776,8 @@ class SentinelProxyRuntime:
         explicit_ip = _normalize_client_ip(pod_ip)
         reused_token: str | None = None
         with self._lock:
-            self._revoked_leases.discard(clean_lease)
+            if clean_lease in self._revoked_leases:
+                raise SentinelEgressError("LEASE_RETIRED", "Lease already retired", status=409)
             if clean_lease:
                 self._lease_surrogate_expiry_s[clean_lease] = max(
                     self._lease_surrogate_expiry_s.get(clean_lease, 0), expires_at_s
@@ -1397,7 +1399,13 @@ class SentinelProxyRuntime:
                     self._send_json(200, {"revoked": revoked})
                     return
                 if self.path == "/v1/policies/set":
-                    runtime.set_lease_policy(str(body["lease_id"]), body.get("domain_rules") or {})
+                    try:
+                        runtime.set_lease_policy(
+                            str(body["lease_id"]), body.get("domain_rules") or {}
+                        )
+                    except SentinelEgressError as exc:
+                        self._send_json(exc.status, {"code": exc.code, "detail": str(exc)})
+                        return
                     self._send_json(200, {"updated": True})
                     return
                 surrogate_match = _CONTROL_SURROGATE_PATH_RE.fullmatch(self.path.split("?", 1)[0])
@@ -1441,14 +1449,14 @@ class SentinelProxyRuntime:
                 surrogate_ttl_seconds = (
                     int(raw_surrogate_ttl) if raw_surrogate_ttl is not None else None
                 )
-                runtime.set_lease_policy(
-                    lease_id,
-                    domain_rules,
-                    owner_id=owner_id,
-                    pod_ip=pod_ip,
-                    surrogate_ttl_seconds=surrogate_ttl_seconds,
-                )
                 try:
+                    runtime.set_lease_policy(
+                        lease_id,
+                        domain_rules,
+                        owner_id=owner_id,
+                        pod_ip=pod_ip,
+                        surrogate_ttl_seconds=surrogate_ttl_seconds,
+                    )
                     runtime.audit_sink.append(
                         lease_id=lease_id,
                         owner_id=owner_id,

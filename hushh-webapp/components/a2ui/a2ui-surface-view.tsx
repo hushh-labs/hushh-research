@@ -138,6 +138,16 @@ const FinancePortfolioSwitchCard = dynamic(() =>
 const PlaidConnectorChatCard = dynamic(() =>
   import("@/components/agent/connector-read-receipt").then((module) => module.PlaidConnectorChatCard),
 );
+const FinancePortfolioOptimizerCard = dynamic(() =>
+  import("@/components/agent/finance-optimizer-and-decision-cards").then(
+    (module) => module.FinancePortfolioOptimizerCard,
+  ),
+);
+const FinanceStockDecisionCard = dynamic(() =>
+  import("@/components/agent/finance-optimizer-and-decision-cards").then(
+    (module) => module.FinanceStockDecisionCard,
+  ),
+);
 import {
   A2uiConnectorSurfaceCard,
   isConnectorStatusSurface,
@@ -581,6 +591,23 @@ function SurfaceNode({
         />
       ) : (
         <RowDescription>Saved portfolio requested.</RowDescription>
+      );
+    case "PortfolioOptimizerSurface":
+      return (
+        <FinancePortfolioOptimizerCard
+          riskProfile={node.riskProfile}
+          dataModel={surface.dataModel}
+          onFollowUpPrompt={inputCtx.triggerFollowUp}
+        />
+      );
+    case "FinanceStockDecision":
+      return (
+        <FinanceStockDecisionCard
+          ticker={node.ticker}
+          decision={node.decision}
+          dataModel={surface.dataModel}
+          onFollowUpPrompt={inputCtx.triggerFollowUp}
+        />
       );
     default:
       return null;

@@ -59,6 +59,7 @@
 
 /* The Portfolio home pairs a balance card with the saved review. */
 .portfolioHome, .portfolioLead, .portfolioLeadRight { display: grid; gap: 12px; min-width: 0; }
+.portfolioHome { padding-bottom: calc(var(--app-bottom-content-clearance, 148px) + 28px); }
 .portfolioHome .portfolioHero {
   position: relative;
   min-width: 0;
@@ -562,7 +563,7 @@ button.interactiveRow::before {
 }
 .reviewTable {
   width: 100%;
-  min-width: 0;
+  min-width: 36rem;
   table-layout: fixed;
   font-variant-numeric: tabular-nums;
 }
@@ -578,6 +579,7 @@ button.interactiveRow::before {
 .reviewTable :is(th, td):not(:first-child) { text-align: end; }
 .reviewTable td[colspan] { text-align: center; }
 @media (max-width: 639px) {
+  .reviewTable { min-width: 30rem; }
   .reviewTable th:nth-child(1) { width: 27%; }
   .reviewTable th:nth-child(2) { width: 18%; }
   .reviewTable th:nth-child(3) { width: 21%; }

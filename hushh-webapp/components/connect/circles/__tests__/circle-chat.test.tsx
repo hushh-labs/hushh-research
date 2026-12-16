@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/services/api-client";
+import { MAX_CHAT_TEXT } from "@/lib/circle-chat/crypto";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { CircleChat } from "../circle-chat";
 import { CircleChatMessageActionDialog } from "../circle-chat-message-action-dialog";
@@ -229,14 +230,14 @@ it("repairs a missed edit doorbell for an old sequence, without accepting a stal
   expect(api.resolve).toHaveBeenCalledWith(session, [old.id], expect.any(AbortSignal));
 });
 
-it("retains sealed edit retries, rejects empty drafts and prevents double submission", async () => {
+it.each([false, true])("retains sealed edit retries, rejects empty drafts and prevents double submission (Messages=%s)", async (messagesLane) => {
   const own = { ...message, senderUserId: "alice", content: { text: "Original" }, failed: false } as OpenChatMessage;
   const mutation = { ciphertext: "sealed", iv: "fresh", expectedRevision: 0 };
   api.sealMutation.mockResolvedValue(mutation);
   let finish!: (value: unknown) => void;
   api.edit.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; })).mockRejectedValueOnce(new ApiError("offline", 504)).mockResolvedValueOnce({ items: [] });
   const onResult = vi.fn(async () => {}), onClose = vi.fn();
-  render(<CircleChatMessageActionDialog session={session} message={own} action="edit" onResult={onResult} onClose={onClose} onAccessError={() => {}} />);
+  render(<CircleChatMessageActionDialog session={session} message={own} action="edit" messagesLane={messagesLane} onResult={onResult} onClose={onClose} onAccessError={() => {}} />);
   const save = screen.getByRole("button", { name: "Save changes" });
   const editor = screen.getByRole("textbox", { name: "Edit message text" });
   expect(save).toBeDisabled();
@@ -258,6 +259,92 @@ it("retains sealed edit retries, rejects empty drafts and prevents double submis
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
+function renderMessagesCircle() {
+  return render(<AgentDockProvider>
+    <AgentDockVoiceBoundary><AgentBarSurface><span>Talk to One</span></AgentBarSurface></AgentDockVoiceBoundary>
+    <CircleChat session={session} circleName="Family" initialOpen chatLane />
+  </AgentDockProvider>);
+}
+
+it("rejects a whole oversized Circle paste but accepts a fitting selection replacement and normalized line breaks", async () => {
+  renderMessagesCircle();
+  await screen.findByText("Incoming private message");
+  const editor = screen.getByRole("textbox", { name: "Message", exact: true }) as HTMLTextAreaElement;
+  const original = "a".repeat(MAX_CHAT_TEXT - 1);
+  fireEvent.change(editor, { target: { value: original } });
+  editor.setSelectionRange(original.length, original.length);
+  expect(fireEvent.paste(editor, { clipboardData: { getData: () => "xx" } })).toBe(false);
+  expect(editor).toHaveValue(original);
+  expect(screen.getByText(/Paste not added/)).toBeVisible();
+  editor.setSelectionRange(original.length - 2, original.length);
+  expect(fireEvent.paste(editor, { clipboardData: { getData: () => "x\r\ny" } })).toBe(true);
+  expect(api.prepare).not.toHaveBeenCalled();
+  expect(api.send).not.toHaveBeenCalled();
+});
+
+it("keeps the previous Circle draft when an oversized commit is rejected, then accepts IME text", async () => {
+  renderMessagesCircle();
+  await screen.findByText("Incoming private message");
+  const editor = screen.getByRole("textbox", { name: "Message", exact: true });
+  const full = "a".repeat(MAX_CHAT_TEXT);
+  fireEvent.change(editor, { target: { value: full } });
+  expect(screen.getByText(/Character limit reached/)).toBeVisible();
+  fireEvent.change(editor, { target: { value: `${full}b` } });
+  expect(editor).toHaveValue(full);
+  expect(screen.getByText(/Your text wasn’t changed/)).toBeVisible();
+  fireEvent.compositionStart(editor);
+  fireEvent.change(editor, { target: { value: "你好" } });
+  fireEvent.compositionEnd(editor, { data: "好" });
+  expect(editor).toHaveValue("你好");
+  expect(screen.queryByText(/Your text wasn’t changed/)).not.toBeInTheDocument();
+  expect(api.prepare).not.toHaveBeenCalled();
+});
+
+it.each([
+  { length: MAX_CHAT_TEXT - 2, replace: false, accepted: true },
+  { length: MAX_CHAT_TEXT - 1, replace: false, accepted: false },
+  { length: MAX_CHAT_TEXT, replace: true, accepted: true },
+])("keeps Circle emoji insertion within the UTF-16 limit ($length, replacement=$replace)", async ({ length, replace, accepted }) => {
+  renderMessagesCircle();
+  await screen.findByText("Incoming private message");
+  const editor = screen.getByRole("textbox", { name: "Message", exact: true }) as HTMLTextAreaElement;
+  const original = "a".repeat(length);
+  fireEvent.change(editor, { target: { value: original } });
+  editor.setSelectionRange(replace ? length - 2 : length, length);
+  fireEvent.click(screen.getByRole("button", { name: "Choose emoji" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Use 😀" })[0]!);
+  expect(editor).toHaveValue(accepted ? `${original.slice(0, replace ? -2 : original.length)}😀` : original);
+  if (!accepted) expect(screen.getByText(/Your text wasn’t changed/)).toBeVisible();
+  expect(api.prepare).not.toHaveBeenCalled();
+  if (!accepted) {
+    api.prepare.mockResolvedValue({ clientMessageId: "bounded-draft" });
+    api.send.mockResolvedValue({ ...message, id: "sent-bounded-draft", sequence: 2, senderUserId: session.userId });
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+    await waitFor(() => expect(editor).toHaveValue(""));
+    expect(screen.queryByText(/Your text wasn’t changed/)).not.toBeInTheDocument();
+    expect(api.send).toHaveBeenCalledOnce();
+  }
+});
+
+it("preserves the last valid Circle edit instead of truncating an oversized paste or committed value", async () => {
+  const own = { ...message, senderUserId: "alice", content: { text: "Original" }, failed: false } as OpenChatMessage;
+  api.sealMutation.mockResolvedValue({ ciphertext: "sealed", iv: "fresh", expectedRevision: 0 });
+  api.edit.mockResolvedValue({ items: [] });
+  render(<CircleChatMessageActionDialog session={session} message={own} action="edit" messagesLane
+    onResult={async () => {}} onClose={() => {}} onAccessError={() => {}} />);
+  const editor = screen.getByRole("textbox", { name: "Edit message text" }) as HTMLTextAreaElement;
+  const full = "a".repeat(MAX_CHAT_TEXT);
+  fireEvent.change(editor, { target: { value: full } });
+  editor.setSelectionRange(full.length, full.length);
+  expect(fireEvent.paste(editor, { clipboardData: { getData: () => "b" } })).toBe(false);
+  fireEvent.change(editor, { target: { value: `${full}b` } });
+  expect(editor).toHaveValue(full);
+  expect(screen.getByText(/Your text wasn’t changed/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(api.edit).toHaveBeenCalledOnce());
+  expect(api.sealMutation).toHaveBeenCalledWith(session, own, { text: full });
+});
+
 it("shows the transcript while its quoted message is still opening", async () => {
   const original = { ...message, id: "original" };
   const reply = { ...message, id: "reply", sequence: 2, replyToMessageId: original.id };
@@ -275,11 +362,11 @@ it("shows the transcript while its quoted message is still opening", async () =>
 });
 
 it("keeps the freshest original when jumping and can leave an empty deleted history window", async () => {
-  const target = { ...message, id: "original", sequence: 1, revision: 0 };
-  const child = { ...message, id: "child", sequence: 100, replyToMessageId: target.id };
+  const target = { ...message, id: "original", sequence: 1, revision: 0, senderUserId: "alice" };
+  const child = { ...message, id: "child", sequence: 100, replyToMessageId: target.id, senderUserId: "alice" };
   api.messages.mockImplementation(async (_session, cursor) => cursor.before
-    ? { items: [target], hasMore: false }
-    : { items: cursor.after ? [] : [child], replyTargets: [target], hasMore: false });
+    ? { items: [target], receipts: [{ id: target.id, recipientCount: 2, readCount: 2 }], hasMore: false }
+    : { items: cursor.after ? [] : [child], receipts: [{ id: child.id, recipientCount: 2, readCount: 1 }], replyTargets: [target], hasMore: false });
   api.open.mockImplementation(async (_session, row) => ({ text: row.id === child.id ? "Reply body" : row.revision === 1 ? "Corrected original" : "Original body" }));
   api.resolve.mockResolvedValue({ items: [{ ...target, revision: 1 }] });
   render(<CircleChat session={session} circleName="Family" initialOpen />);
@@ -288,6 +375,7 @@ it("keeps the freshest original when jumping and can leave an empty deleted hist
   fireEvent.click(quote);
   await screen.findByText("Corrected original");
   expect(screen.queryByText("Original body")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Seen by everyone")).toBeVisible();
   api.updates.mockResolvedValue({ states: [{ id: target.id, revision: 1, hidden: true, deletedForEveryoneAt: null }], unavailableIds: [] });
   act(() => window.dispatchEvent(new Event("online")));
   await waitFor(() => expect(screen.queryByText("Corrected original")).not.toBeInTheDocument());
@@ -295,6 +383,7 @@ it("keeps the freshest original when jumping and can leave an empty deleted hist
   fireEvent.click(latest);
   await screen.findByText("Reply body");
   expect(screen.getByText("Original message unavailable")).toBeInTheDocument();
+  expect(screen.getByLabelText("Sent · Read by 1 of 2")).toBeVisible();
 });
 
 it("ignores an obsolete decryption failure after private deletion so later reads can advance", async () => {
@@ -350,6 +439,42 @@ it("preserves Alerts after a failed save and recovers through Reconnect", async 
   await waitFor(() => expect(screen.getByRole("switch", { name: "Chat alerts" })).toHaveAttribute("aria-checked", "false"));
 });
 
+it("saves Circle alerts from the Messages header using the existing mute authority", async () => {
+  let finish!: (value: { muted: boolean }) => void;
+  api.mute.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const view = render(messagesPane());
+  const toggle = await screen.findByRole("switch", { name: "Chat alerts" });
+  const headerHost = view.container.querySelector("[data-circle-messages-alerts-host]");
+  expect(headerHost).toContainElement(toggle);
+  expect(toggle).toHaveAttribute("aria-checked", "true");
+  fireEvent.click(toggle);
+  expect(api.mute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    userId: "alice", circleId: "Family", vaultOwnerToken: "test-token",
+  }), true);
+  expect(toggle).toBeDisabled();
+  expect(toggle).toHaveAttribute("aria-checked", "true");
+  await act(async () => finish({ muted: true }));
+  expect(toggle).toHaveAttribute("aria-checked", "false");
+  expect(toggle).toBeEnabled();
+});
+
+it("keeps a pending Circle mute bound to its original chat when the visible circle changes", async () => {
+  let finish!: (value: { muted: boolean }) => void;
+  api.mute.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(messagesPane());
+  fireEvent.click(await screen.findByRole("switch", { name: "Chat alerts" }));
+  fireEvent.click(screen.getByRole("button", { name: "Work 2 members" }));
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Work" })).toBeVisible());
+  const current = await screen.findByRole("switch", { name: "Chat alerts" });
+  expect(current).toBeEnabled();
+  expect(current).toHaveAttribute("aria-checked", "true");
+  await act(async () => finish({ muted: true }));
+  expect(current).toHaveAttribute("aria-checked", "true");
+  expect(api.mute).toHaveBeenCalledOnce();
+  expect(api.mute.mock.calls[0]![0]).toMatchObject({ circleId: "Family", userId: "alice" });
+});
+
+
 it("offers photo, video, and document choices from the circle attachment action", async () => {
   render(<CircleChat session={session} circleName="Family" initialOpen />);
   await screen.findByText("Incoming private message");
@@ -365,6 +490,58 @@ it("offers photo, video, and document choices from the circle attachment action"
   const openDocument = vi.spyOn(screen.getByTestId("circle-attachment-document"), "click").mockImplementation(() => {});
   fireEvent.click(screen.getByRole("menuitem", { name: "Document" }));
   expect(openDocument).toHaveBeenCalledOnce();
+});
+
+it("keeps a valid document sendable when its replacement is rejected", async () => {
+  api.prepare.mockResolvedValue({ clientMessageId: "document" });
+  api.send.mockResolvedValue({ ...message, id: "sent-document", sequence: 2, senderUserId: "alice" });
+  render(<CircleChat session={session} circleName="Family" initialOpen />);
+  await screen.findByText("Incoming private message");
+  const bytes = new TextEncoder().encode("Keep this document");
+  const original = new File([bytes], "original.txt", { type: "text/plain" });
+  Object.defineProperty(original, "arrayBuffer", { value: async () => bytes.buffer });
+  const input = screen.getByTestId("circle-attachment-document");
+  fireEvent.change(input, { target: { files: [original] } });
+  await screen.findByText("original.txt");
+  const invalid = new File([bytes], "invalid.pdf", { type: "application/pdf" });
+  Object.defineProperty(invalid, "arrayBuffer", { value: async () => bytes.buffer });
+  fireEvent.change(input, { target: { files: [invalid] } });
+  await screen.findByRole("alert");
+  expect(screen.getByText("original.txt")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(api.prepare).toHaveBeenCalled());
+  expect(api.prepare.mock.calls[0]![2]).toBe(original);
+  await waitFor(() => expect(screen.queryByText("original.txt")).not.toBeInTheDocument());
+});
+
+it.each(["success", "failure"] as const)("discards a replacement that finishes with %s after sending the original document", async outcome => {
+  let finishPrepare!: (value: unknown) => void;
+  api.prepare.mockImplementationOnce(() => new Promise(resolve => { finishPrepare = resolve; }));
+  api.send.mockResolvedValue({ ...message, id: "sent-document", sequence: 2, senderUserId: "alice" });
+  render(<CircleChat session={session} circleName="Family" initialOpen />);
+  await screen.findByText("Incoming private message");
+  const bytes = new TextEncoder().encode("Keep this document");
+  const original = new File([bytes], "original.txt", { type: "text/plain" });
+  Object.defineProperty(original, "arrayBuffer", { value: async () => bytes.buffer });
+  const input = screen.getByTestId("circle-attachment-document");
+  fireEvent.change(input, { target: { files: [original] } });
+  await screen.findByText("original.txt");
+  let finishReplacement!: () => void;
+  const replacement = new File([bytes], "replacement.txt", { type: "text/plain" });
+  Object.defineProperty(replacement, "arrayBuffer", { value: () => new Promise<ArrayBuffer>((resolve, reject) => {
+    finishReplacement = () => outcome === "success" ? resolve(bytes.buffer) : reject(new Error("Read failed"));
+  }) });
+  fireEvent.change(input, { target: { files: [replacement] } });
+  fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+  await waitFor(() => expect(api.prepare).toHaveBeenCalled());
+  await act(async () => finishReplacement());
+  expect(api.prepare.mock.calls[0]![2]).toBe(original);
+  expect(screen.getByText("original.txt")).toBeVisible();
+  expect(screen.queryByText("replacement.txt")).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await act(async () => finishPrepare({ clientMessageId: "document" }));
+  await waitFor(() => expect(screen.queryByText("original.txt")).not.toBeInTheDocument());
 });
 
 it.each(["success", "failure"] as const)("keeps the newer attachment when an older picker read ends in %s", async (outcome) => {
@@ -884,13 +1061,14 @@ it("retires a mounted editor when the owner's Circle membership incarnation chan
   await waitFor(() => expect(screen.getByRole("textbox", { name: "Message", exact: true })).toHaveValue(""));
 });
 
-it("shows starter quick actions on an empty or newly initiated Circle chat and Back to circles on revocation", async () => {
+it.each([false, true])("shows starter actions with local details=%s and Back to circles on revocation", async (localDetails) => {
   api.messages.mockResolvedValueOnce({
     items: [],
     hasMore: false,
     events: [{ id: "created-1", kind: "member_joined", subjectName: "Bob", actorName: "Alice", createdAt: "2026-10-02T10:00:00Z" }],
   });
   const onBackToCircles = vi.fn();
+  const onOpenCircleDetails = localDetails ? vi.fn() : undefined;
   render(
     <AgentDockProvider>
       <AgentDockVoiceBoundary><AgentBarSurface><span>Talk to One</span></AgentBarSurface></AgentDockVoiceBoundary>
@@ -901,6 +1079,7 @@ it("shows starter quick actions on an empty or newly initiated Circle chat and B
         chatLane
         circleDetailsHref="/one/connect?tab=circles&action=circle-detail&circleId=circle"
         onBackToCircles={onBackToCircles}
+        onOpenCircleDetails={onOpenCircleDetails}
       />
     </AgentDockProvider>,
   );
@@ -912,10 +1091,15 @@ it("shows starter quick actions on an empty or newly initiated Circle chat and B
   fireEvent.click(screen.getByRole("button", { name: "Share document" }));
   expect(docSpy).toHaveBeenCalledOnce();
   expect(screen.getByRole("button", { name: "Share photo" })).toBeEnabled();
-  expect(screen.getByRole("link", { name: "Circle details" })).toHaveAttribute(
-    "href",
-    "/one/connect?tab=circles&action=circle-detail&circleId=circle",
-  );
+  if (localDetails) {
+    expect(screen.queryByRole("link", { name: "Circle details" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Circle details" }));
+    expect(onOpenCircleDetails).toHaveBeenCalledOnce();
+  } else {
+    expect(screen.getByRole("link", { name: "Circle details" })).toHaveAttribute(
+      "href", "/one/connect?tab=circles&action=circle-detail&circleId=circle",
+    );
+  }
 
   api.messages.mockRejectedValueOnce(new ApiError("Removed", 403));
   act(() => window.dispatchEvent(new CustomEvent("hushh:circle-chat-changed", { detail: { userId: session.userId, circleId: session.circleId } })));

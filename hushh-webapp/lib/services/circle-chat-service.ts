@@ -76,7 +76,8 @@ export const CircleChatService = {
   async prepare(session: CircleChatSession, text: string, file: File | null, imagePreview?: { clientMessageId?: string; thumbnail?: ChatImageThumbnail; replyToMessageId?: string }): Promise<SealedChatMessage> {
     const state = await CircleChatService.state(session);
     const sealed = await sealChatMessage({ ...session, ...imagePreview, text, file, members: state.members, rosterVersion: state.rosterVersion });
-    const preview = { sender: "", text: Array.from(text.trim()).slice(0, 160).join("") || "Photo" };
+    const attachmentLabel = file?.type.startsWith("video/") ? "Video" : file?.type.startsWith("image/") ? "Photo" : "Document";
+    const preview = { sender: "", text: Array.from(text.trim()).slice(0, 160).join("") || attachmentLabel };
     const entries = await Promise.all((state.notificationDevices ?? []).map(async device => {
       try { return [device.keyId, await sealNotificationPreview(device, `circle:${session.circleId}:${sealed.clientMessageId}`, preview)] as const; }
       catch { return null; } // An unavailable notification device must not prevent encrypted chat.

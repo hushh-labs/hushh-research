@@ -288,6 +288,20 @@ class LocationCommandBrain:
             or telemetry.should_add_content_to_legacy_spans
         ):
             raise ValueError("Command model content telemetry must be disabled.")
+        static_reference = json.dumps(
+            {
+                "capabilities": semantic_catalog(catalog),
+                "location_knowledge": knowledge or {},
+            },
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        static_instruction = (
+            f"{self.manifest.capabilities['command_instruction']}\n\n"
+            "Authoritative reference data (capabilities and location_knowledge):\n"
+            f"{static_reference}"
+        )
         agent = LlmAgent(
             name="location_command",
             mode="single_turn",
@@ -299,7 +313,11 @@ class LocationCommandBrain:
                     retry_options=types.HttpRetryOptions(attempts=1),
                 ),
             ),
-            instruction=self.manifest.capabilities["command_instruction"],
+            # Keep the deterministic capability catalog and knowledge in
+            # static_instruction (system_instruction) so Gemini implicit prefix
+            # caching can reuse the ~10k-token prefix across turns while
+            # avoiding ADK `{var}` session-state interpolation on JSON braces.
+            static_instruction=static_instruction,
             tools=read_tools or [],
             output_schema=SemanticAssessment.provider_schema(),
             output_key="location_assessment",
@@ -344,8 +362,6 @@ class LocationCommandBrain:
                         {
                             "request": query,
                             "current_state": context,
-                            "capabilities": semantic_catalog(catalog),
-                            "location_knowledge": knowledge or {},
                         },
                         ensure_ascii=False,
                     )

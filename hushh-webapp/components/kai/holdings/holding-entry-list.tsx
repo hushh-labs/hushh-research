@@ -1,11 +1,9 @@
 "use client";
 
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
-import { formatCurrency } from "@/lib/kai/market-value-format";
+import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
 import { HoldingGainLoss } from "./holding-gain-loss";
 import type { HoldingMobileCardViewModel } from "./holding-mobile-card";
-
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -20,16 +18,15 @@ function sortEntriesFifo(entries: HoldingMobileCardViewModel[]): HoldingMobileCa
   });
 }
 
-export function HoldingEntryList({ entries, editable, onEdit, onToggleDelete, onAdd, compact = false, formatAmount = formatCurrency }: {
+export function HoldingEntryList({ entries, editable, onEdit, onToggleDelete, onAdd, compact = false, formatAmount = formatSavedPortfolioMoney }: {
   entries: HoldingMobileCardViewModel[];
   editable: boolean;
   onEdit?: (id: string) => void;
   onToggleDelete?: (id: string) => void;
   onAdd?: () => void;
   compact?: boolean;
-  formatAmount?: typeof formatCurrency;
+  formatAmount?: (value: number, currency?: string) => string;
 }) {
-  useMarketCurrency();
   const orderedEntries = sortEntriesFifo(entries);
   return <section aria-label="Your entries" className="px-5 pb-8">
     <div className="flex min-h-11 items-center justify-between gap-3">
@@ -44,7 +41,7 @@ export function HoldingEntryList({ entries, editable, onEdit, onToggleDelete, on
           <div className="space-y-2">
             <div className="min-w-0 space-y-1 text-sm">
               <p className="font-medium">Entry {index + 1}{entry.pendingDelete ? " · Pending removal" : ""}</p>
-              <p className="text-muted-foreground">{entry.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })} shares · {formatAmount(entry.marketValue, entry.currency)} value</p>
+              <p className="text-muted-foreground">{entry.shares.toLocaleString("en-US", { maximumFractionDigits: 4 })} shares · {entry.marketValue === null ? "Value unavailable" : `${formatAmount(entry.marketValue, entry.currency)} value`}</p>
               {!compact ? <>
                 <p className="text-muted-foreground">
                   {entry.costBasis == null ? "Cost basis missing" : `Cost basis ${formatAmount(entry.costBasis, entry.currency)}`}

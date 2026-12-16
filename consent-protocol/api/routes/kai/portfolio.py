@@ -1088,7 +1088,7 @@ def _derive_account_metadata_from_filename(filename: str) -> dict[str, Any]:
     name = str(filename or "").strip()
     if not name:
         return {}
-    stem = re.sub(r"\.(pdf|csv)$", "", name, flags=re.IGNORECASE).strip()
+    stem = re.sub(r"\.(pdf|csv|xlsx)$", "", name, flags=re.IGNORECASE).strip()
     stem = stem.replace("_", " ").replace("  ", " ")
 
     inferred: dict[str, Any] = {}
@@ -2242,18 +2242,19 @@ async def get_dashboard_profile_picks(
 
         async def resolve_holding_sector(symbol: str) -> Optional[str]:
             symbol_key = symbol.strip().upper()
-            cached_sector = _HOLDING_SECTOR_CACHE.get(symbol_key)
-            if cached_sector and cached_sector.lower() != "unknown":
-                return cached_sector
+            if symbol_key in _HOLDING_SECTOR_CACHE:
+                cached_sector = _HOLDING_SECTOR_CACHE[symbol_key]
+                return (
+                    cached_sector if cached_sector and cached_sector.lower() != "unknown" else None
+                )
             async with sector_sem:
                 try:
                     quote = await fetch_market_data(symbol, user_id, consent_token)
-                    sector = str(quote.get("sector") or "").strip()
-                    if sector and sector.lower() != "unknown":
-                        # Persist last-known real sector so future calls stay fast and stable.
-                        _HOLDING_SECTOR_CACHE[symbol_key] = sector
-                        return sector
-                    return cached_sector
+                    sector = str(quote.get("sector") or "").strip() or "Unknown"
+                    if len(_HOLDING_SECTOR_CACHE) >= 2000:
+                        _HOLDING_SECTOR_CACHE.pop(next(iter(_HOLDING_SECTOR_CACHE)), None)
+                    _HOLDING_SECTOR_CACHE[symbol_key] = sector
+                    return sector if sector.lower() != "unknown" else None
                 except Exception as exc:
                     logger.warning(
                         "[Kai Picks] failed to resolve holding sector for %s (%s): %s",
@@ -2261,7 +2262,7 @@ async def get_dashboard_profile_picks(
                         user_id,
                         exc,
                     )
-                    return cached_sector
+                    return None
 
         # Resolve in a deterministic (sorted) order so Counter.most_common ties
         # break the same way every call.
@@ -2713,7 +2714,6 @@ async def _portfolio_import_stream_generator(
                     "message": "Processing uploaded file...",
                 },
             )
-            await asyncio.sleep(0.1)
 
             logger.info(
                 "SSE: Portfolio import model=%s strict_json=true adk_single_turn=true",
@@ -3390,17 +3390,29 @@ async def start_portfolio_import_run(
 
     filename_lower = file.filename.lower()
     content_type = (file.content_type or "").lower()
-    is_csv_upload = filename_lower.endswith(".csv") or "csv" in content_type
+    is_xlsx_upload = filename_lower.endswith(".xlsx") or "spreadsheetml.sheet" in content_type
+    is_csv_upload = filename_lower.endswith(".csv") or "csv" in content_type or is_xlsx_upload
     is_pdf_upload = filename_lower.endswith(".pdf") or "pdf" in content_type
     if not (is_pdf_upload or is_csv_upload):
         raise HTTPException(
             status_code=400,
-            detail="Invalid file type. Please upload a PDF or CSV statement.",
+            detail="Invalid file type. Please upload a PDF, CSV, or XLSX statement.",
         )
 
     content = await file.read()
     if len(content) > _MAX_IMPORT_FILE_BYTES:
         raise HTTPException(status_code=400, detail=_MAX_IMPORT_FILE_SIZE_MESSAGE)
+
+    if is_xlsx_upload:
+        from hushh_mcp.agents.portfolio_import.parsers.xlsx_converter import (
+            InvalidXlsxStatementError,
+            convert_xlsx_to_csv_bytes,
+        )
+
+        try:
+            content = convert_xlsx_to_csv_bytes(content)
+        except InvalidXlsxStatementError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     state, run = await _IMPORT_RUN_MANAGER.start_or_get_active(
         user_id=user_id,
@@ -3532,17 +3544,29 @@ async def import_portfolio_stream(
 
     filename_lower = file.filename.lower()
     content_type = (file.content_type or "").lower()
-    is_csv_upload = filename_lower.endswith(".csv") or "csv" in content_type
+    is_xlsx_upload = filename_lower.endswith(".xlsx") or "spreadsheetml.sheet" in content_type
+    is_csv_upload = filename_lower.endswith(".csv") or "csv" in content_type or is_xlsx_upload
     is_pdf_upload = filename_lower.endswith(".pdf") or "pdf" in content_type
     if not (is_pdf_upload or is_csv_upload):
         raise HTTPException(
             status_code=400,
-            detail="Invalid file type. Please upload a PDF or CSV statement.",
+            detail="Invalid file type. Please upload a PDF, CSV, or XLSX statement.",
         )
 
     content = await file.read()
     if len(content) > _MAX_IMPORT_FILE_BYTES:
         raise HTTPException(status_code=400, detail=_MAX_IMPORT_FILE_SIZE_MESSAGE)
+
+    if is_xlsx_upload:
+        from hushh_mcp.agents.portfolio_import.parsers.xlsx_converter import (
+            InvalidXlsxStatementError,
+            convert_xlsx_to_csv_bytes,
+        )
+
+        try:
+            content = convert_xlsx_to_csv_bytes(content)
+        except InvalidXlsxStatementError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     state, run = await _IMPORT_RUN_MANAGER.start_or_get_active(
         user_id=user_id,

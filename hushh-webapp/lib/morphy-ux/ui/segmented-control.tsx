@@ -199,9 +199,12 @@ export function SegmentedControl({
         <span
           aria-hidden="true"
           data-slot="segmented-selection"
-          className="pointer-events-none absolute inset-y-[3px] left-[3px] rounded-full bg-white shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)] will-change-transform transition-transform duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:bg-white/[0.17] dark:shadow-[0_1px_2.5px_rgba(0,0,0,0.38),inset_0_0.5px_0_rgba(255,255,255,0.12)]"
+          className={cn(
+            "pointer-events-none absolute rounded-full bg-white shadow-[0_1px_2.5px_rgba(0,0,0,0.10),0_0_0_0.5px_rgba(0,0,0,0.04)] will-change-transform transition-transform duration-[180ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none dark:bg-white/[0.17] dark:shadow-[0_1px_2.5px_rgba(0,0,0,0.38),inset_0_0.5px_0_rgba(255,255,255,0.12)]",
+            size === "lg" && !isSliding ? "inset-y-1 left-1" : "inset-y-[3px] left-[3px]",
+          )}
           style={{
-            width: `calc((100% - 6px) / ${options.length})`,
+            width: `calc((100% - ${size === "lg" && !isSliding ? "8px" : "6px"}) / ${options.length})`,
             transform: `translate3d(${activeIndex * 100}%, 0, 0)`,
           }}
         />
@@ -303,13 +306,15 @@ export function SegmentedControl({
               </span>
             )}
 
-            {/* Contained Silk Ripple — strictly clipped to the painted capsule */}
-            <MaterialRipple
-              variant="none"
-              effect="glass"
-              disableHover
-              className={isSliding ? "inset-x-[1px] inset-y-[7px] rounded-full" : undefined}
-            />
+            {/* Contained Silk Ripple — omitted on sliding-thumb controls so a
+                competing glass pulse never flashes over the sliding pill thumb */}
+            {!isSliding ? (
+              <MaterialRipple
+                variant="none"
+                effect="glass"
+                disableHover
+              />
+            ) : null}
           </button>
         );
       })}

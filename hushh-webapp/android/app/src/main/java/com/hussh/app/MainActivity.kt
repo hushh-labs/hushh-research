@@ -24,6 +24,9 @@ import android.widget.FrameLayout
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.getcapacitor.Bridge
 import com.getcapacitor.BridgeActivity
 import com.getcapacitor.BridgeWebViewClient
@@ -300,6 +303,7 @@ class MainActivity : BridgeActivity() {
         applyPerfProbeLaunchExtras(intent?.extras)
 
         super.onCreate(savedInstanceState)
+        configureEdgeToEdgeSystemBars()
         bridge?.webView?.settings?.mediaPlaybackRequiresUserGesture = false
         preferHighRefreshDisplayMode()
 
@@ -389,18 +393,105 @@ class MainActivity : BridgeActivity() {
         return if (isDark) "dark" else "light"
     }
 
+    private var lastEdgeToEdgeInsetsScript: String = ""
+
+    /**
+     * Enforces true edge-to-edge rendering (`y = 0` to `y = screenHeight`) behind
+     * transparent status and gesture navigation bars across Android 10-16+:
+     *   1. Disables system contrast scrims so scrolling content glides cleanly through
+     *      both top and bottom system bars without an opaque grey/black system band.
+     *   2. Overrides Capacitor SystemBars' Android 15+ fallback padding on the WebView
+     *      parent (`setPadding(0, 0, 0, imeBottom)`), preserving IME keyboard lift while
+     *      keeping top/bottom system-bar regions 100% full-bleed inside the WebView.
+     *   3. Publishes CSS safe-area variables in `dp` (`px / density`) so floating chrome
+     *      clears cutouts and gesture indicators while scroll stages span full screen.
+     */
+    private fun configureEdgeToEdgeSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val lp = window.attributes
+            lp.layoutInDisplayCutoutMode =
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            window.attributes = lp
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isStatusBarContrastEnforced = false
+            window.isNavigationBarContrastEnforced = false
+        }
+
+        val webView = bridge?.webView ?: return
+        val container = (webView.parent as? View) ?: webView
+        ViewCompat.setOnApplyWindowInsetsListener(container) { view, windowInsets ->
+            val barInsets = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val imeVisible = windowInsets.isVisible(WindowInsetsCompat.Type.ime())
+            val imeInsets = windowInsets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottomImePad = if (imeVisible) imeInsets.bottom else 0
+            if (view.paddingLeft != 0 || view.paddingTop != 0 || view.paddingRight != 0 || view.paddingBottom != bottomImePad) {
+                view.setPadding(0, 0, 0, bottomImePad)
+            }
+
+            val density = resources.displayMetrics.density.coerceAtLeast(1f)
+            val topDp = barInsets.top / density
+            val rightDp = barInsets.right / density
+            val bottomDp = (if (imeVisible) 0 else barInsets.bottom) / density
+            val leftDp = barInsets.left / density
+            lastEdgeToEdgeInsetsScript = """
+                (function() {
+                  try {
+                    var root = document.documentElement;
+                    if (!root) return;
+                    root.style.setProperty('--app-native-safe-area-top', '${"%.2f".format(java.util.Locale.US, topDp)}px');
+                    root.style.setProperty('--app-native-safe-area-bottom', '${"%.2f".format(java.util.Locale.US, bottomDp)}px');
+                    root.style.setProperty('--safe-area-inset-top', '${"%.2f".format(java.util.Locale.US, topDp)}px');
+                    root.style.setProperty('--safe-area-inset-right', '${"%.2f".format(java.util.Locale.US, rightDp)}px');
+                    root.style.setProperty('--safe-area-inset-bottom', '${"%.2f".format(java.util.Locale.US, bottomDp)}px');
+                    root.style.setProperty('--safe-area-inset-left', '${"%.2f".format(java.util.Locale.US, leftDp)}px');
+                  } catch (_) {}
+                })();
+            """.trimIndent()
+            publishEdgeToEdgeInsets(webView)
+            WindowInsetsCompat.CONSUMED
+        }
+        container.post { ViewCompat.requestApplyInsets(container) }
+    }
+
+    private fun publishEdgeToEdgeInsets(targetWebView: WebView? = bridge?.webView) {
+        val webView = targetWebView ?: return
+        val script = lastEdgeToEdgeInsetsScript
+        if (script.isEmpty()) return
+        runOnUiThread {
+            if (!isDestroyed) {
+                webView.evaluateJavascript(script, null)
+            }
+        }
+    }
+
     private fun installSystemAppearanceBridge() {
         val activeBridge = bridge ?: return
         activeBridge.addWebViewListener(object : WebViewListener() {
             override fun onPageCommitVisible(view: WebView, url: String) {
                 publishSystemAppearance(targetWebView = view)
+                publishEdgeToEdgeInsets(targetWebView = view)
             }
 
             override fun onPageLoaded(webView: WebView) {
                 publishSystemAppearance(targetWebView = webView)
+                publishEdgeToEdgeInsets(targetWebView = webView)
             }
         })
         publishSystemAppearance(targetWebView = activeBridge.webView)
+        publishEdgeToEdgeInsets(targetWebView = activeBridge.webView)
     }
 
     private fun publishSystemAppearance(

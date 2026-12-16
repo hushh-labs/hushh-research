@@ -87,6 +87,7 @@ from hushh_mcp.services.connector_feature_admission import connector_feature_ena
 from hushh_mcp.services.pod_owner_cloud import hosted_ace_runtime
 
 STATE_MODEL_FAMILY_HINT = "temp:hussh:model_name"
+STATE_FINANCE_LAYER3_PREWARM = "temp:one_finance_layer3_prewarm"
 
 # Model-agnostic execution kernel appended to Layer 1 static identity.
 # Kept ultra-crisp, byte-stable across turns, zero em/en dashes, and free of
@@ -125,19 +126,19 @@ SPENDING_GROUNDING_RULE: str = (
 
 LIVE_MIRROR_FACTS_RULE: str = (
     "\nLIVE MIRROR FACTS: when this packet includes that block, it lists the person's own "
-    "verified app records after Soul.md. When asked how you know one of them, name the "
+    "verified app records after the supplied memory. When asked how you know one of them, name the "
     "source, its revision and verified time. If a verified source lists none, say it is "
     "not recorded; if a source cannot be verified now, say you can't verify it right now. "
     "Never guess a missing value. Call a stale or update-pending fact possibly out of date. "
     "For conflicting records, say they conflict and no value is chosen. When the block "
-    "reports a name conflict, show both names, the one in Soul.md and the verified profile "
+    "reports a name conflict, show both names, the one in the supplied memory and the verified profile "
     "name, and do not pick. Describe only the changes the block lists, and mention a "
     "history cutoff only when the block reports one."
 )
 
 CORE_FILES_GROUNDING_RULE: str = (
     "\nCORE FILES AND PERSONAL WIKI: Four distinct Core files exist in Memory > Core files: "
-    "(1) memory.md holds saved Facts, Preferences, and Commitments (historically Soul.md; "
+    "(1) memory.md holds saved Facts, Preferences, and Commitments ("
     "'Recent activity in One today' is device activity, not saved memory.md); "
     "(2) identity.md holds Owner Profile, Context & Work, and Current Goals (shown under "
     "'## Identity (identity.md)' once customized); "
@@ -214,13 +215,14 @@ def _plaid_tools_ready(state_getter: Any) -> bool:
 def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
     if not typed_finance_chat or not callable(state_getter):
         return ""
+    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+
+    direct_finance = one_finance_chat_semantic_brain_enabled()
     parts: list[str] = [
         f"\n\nFINANCE AND MARKETS: Call {MARKET_QUOTES_TOOL_NAME} (tickers only), "
-        f"{TICKER_NEWS_TOOL_NAME}, and {STOCK_VERDICT_TOOL_NAME} directly for live prices, "
-        "news, and checks; cite quote source and time. Preserve exact categories, amounts, "
-        "percentages, currency, and totals from read_portfolio_context without estimating "
-        "missing values. Load skill 'finance-and-wallet' for portfolio, Apple/Google Pay "
-        "Wallet, stale-statement, and inline verified-advisor workflows."
+        f"{TICKER_NEWS_TOOL_NAME}, and {STOCK_VERDICT_TOOL_NAME} directly. Cite quote source "
+        "and time. Keep exact portfolio figures and units. Never estimate missing values. "
+        "Load skill 'finance-and-wallet' for portfolios, imports, Wallet, and advisors."
     ]
     if state_getter(STATE_NATIVE_VISUAL_CHAT) is True:
         parts.append(
@@ -232,10 +234,18 @@ def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
         if state_getter(STATE_DEV_FINANCE_VISUALS) is True:
             parts.append(" Pass the component name and only its required selection.")
         if state_getter(STATE_NATIVE_PORTFOLIO_READ) is True:
+            from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
+
+            mirrored = direct_finance and state_getter(STATE_IN_POD_PORTFOLIO_MIRROR)
             parts.append(
-                " For factual portfolio questions, call read_portfolio_context alone with "
-                "detail expanded (source active by default, last_card only for an earlier card)."
+                " For portfolio facts call read_portfolio_context"
+                + ("" if mirrored else " alone")
+                + " with detail expanded, source active (last_card only for an earlier card)."
             )
+            if mirrored:
+                parts.append(
+                    " You may batch it in parallel with independent market and advisor reads."
+                )
     else:
         parts.append(
             " Keep Finance in Chat via show_market_gainers, show_portfolio_upload, "
@@ -264,6 +274,22 @@ def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
             parts.append(
                 ' To switch the active portfolio, call show_portfolio_card with section "switch".'
             )
+    if direct_finance:
+        parts.append(
+            " Use available finance tools directly. Never expose PAN or CVV. "
+            "Cards appear below your text."
+        )
+    if connector_feature_enabled(
+        "one_finance_cross_agent_flywheel", str(state_getter(STATE_USER_ID) or "")
+    ):
+        parts.append(
+            " CROSS-AGENT MONEY FLYWHEEL: When the person asks about weekly cash obligations, "
+            "upcoming bills vs cash cushion, or preparing for advisor or earnings meetings, "
+            "synthesize only the sources already admitted and consented on this turn (saved "
+            "holdings/Plaid cash flow, Gmail receipts/bills when Mail reads are active, Drive "
+            "brokerage statements when Drive reads are active, and Calendar meetings when "
+            "Calendar is active). Never claim data from any unconnected or unconsented source."
+        )
     return "".join(parts)
 
 
@@ -769,6 +795,13 @@ def build_one_instruction_blocks(
             )
         )
 
+    raw_finance_prewarm = _get(STATE_FINANCE_LAYER3_PREWARM)
+    finance_prewarm_layer = (
+        f"\n\n{raw_finance_prewarm.strip()[:1600]}"
+        if isinstance(raw_finance_prewarm, str) and raw_finance_prewarm.strip()
+        else ""
+    )
+
     volatile_layer = (
         split_mail_clock
         + selected_drive_instruction
@@ -784,6 +817,7 @@ def build_one_instruction_blocks(
         + gmail_req_instruction
         + consent_continuation_block
         + pending_draft_instruction
+        + finance_prewarm_layer
         + voice_off_note
     )
 

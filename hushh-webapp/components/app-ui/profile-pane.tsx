@@ -409,6 +409,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
     const onPreview = (event: Event) => {
       const detail = (event as CustomEvent<ProfilePanePreview>).detail;
       if (!detail || !Number.isFinite(detail.distance) || detail.distance < 0) return;
+      if (detail.phase === "cancel" && (dragOrigin === null || committed)) return;
       window.clearTimeout(timer);
       const current = ++generation;
       const width = Math.max(1, panel.offsetWidth || Math.min(window.innerWidth, 430));
@@ -617,7 +618,16 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
             !nativeShellOverlayBlocked("profile-pane")) target.target.focus({ preventScroll: true });
       }}
     >
-      <ProfilePaneDrag open={open} presentationKey={JSON.stringify([owner, pathname, profilePaneLocationKey(location), isVaultUnlocked])} panelRef={panelRef} semanticRef={semanticRef} scrimRef={scrimRef} onClose={() => onOpenChange(false)} />
+      <ProfilePaneDrag
+        open={open}
+        canGoBack={canGoBack}
+        onBack={() => backProfilePane(pathname, searchParams)}
+        presentationKey={JSON.stringify([owner, pathname, profilePaneLocationKey(location), isVaultUnlocked])}
+        panelRef={panelRef}
+        semanticRef={semanticRef}
+        scrimRef={scrimRef}
+        onClose={() => onOpenChange(false)}
+      />
       <div
         data-slot="sheet-header"
         className={`profile-pane-header ${canGoBack ? "profile-pane-header--inner " : ""}flex shrink-0 flex-col gap-1.5 border-b border-border/60 pb-4 pl-[max(var(--page-inline-gutter-standard),calc(1rem+env(safe-area-inset-left)))] pr-[max(5rem,calc(var(--page-inline-gutter-standard)+4rem))] pt-[calc(1rem+env(safe-area-inset-top))] text-left`}

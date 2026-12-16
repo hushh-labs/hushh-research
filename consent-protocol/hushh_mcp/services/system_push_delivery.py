@@ -411,8 +411,13 @@ def _deliver(db, event: dict) -> str:
         table = "user_push_installations" if modern else "user_push_tokens"
         predicate = "" if modern else f"AND {LEGACY_REGISTRY_OWNER_FILTER}"
         stale = None
+        device_id = None
+        token = None
+        platform = None
+        sms_alarm_version = 0
+        # Short TX 1: fence account deletion/transfer, refresh lease, verify source
+        # and read device row, then release ALL DB locks BEFORE calling FCM over HTTP.
         with db.engine.begin() as conn:
-            # Match the registry's established account-deletion/transfer fence.
             owners = sorted(
                 {user, str(source.get("owner_user_id") or source.get("requester_user_id") or user)}
             )
@@ -437,7 +442,7 @@ def _deliver(db, event: dict) -> str:
                 conn.execute(
                     text(
                         # Two fixed internal variants; identity remains bound.
-                        f"SELECT l.* FROM {table} l WHERE id=:id AND user_id=:user {predicate} FOR UPDATE OF l"  # nosec B608
+                        f"SELECT l.* FROM {table} l WHERE id=:id AND user_id=:user {predicate}"  # nosec B608
                     ),
                     {"id": registration["id"], "user": user},
                 )
@@ -458,35 +463,46 @@ def _deliver(db, event: dict) -> str:
                 continue
             if not _source(conn, event):
                 return "suppressed"
-            message = build_push_message(
-                messaging,
-                token=row["token"],
-                platform=row["platform"],
-                data=data,
-                title=payload["title"],
-                body=payload["body"],
-                request_url=payload["request_url"],
-                notification_tag=payload["notification_tag"],
-                show_alert=True,
-                sms_alarm_version=int(row.get("sms_alarm_version") or 0),
+            device_id = row["device_id"]
+            token = row["token"]
+            platform = row["platform"]
+            sms_alarm_version = int(row.get("sms_alarm_version") or 0)
+
+        message = build_push_message(
+            messaging,
+            token=token,
+            platform=platform,
+            data=data,
+            title=payload["title"],
+            body=payload["body"],
+            request_url=payload["request_url"],
+            notification_tag=payload["notification_tag"],
+            show_alert=True,
+            sms_alarm_version=sms_alarm_version,
+        )
+        # Network I/O executes strictly outside any open DB transaction.
+        delivered_ok = False
+        try:
+            messaging.send(message)
+            delivered_ok = True
+        except (messaging.UnregisteredError, messaging.SenderIdMismatchError):
+            stale = token
+        except Exception as exc:
+            complete = False
+            logger.warning(
+                "system_push.device_failed kind=%s platform=%s error_type=%s",
+                event["source_kind"],
+                platform,
+                type(exc).__name__,
             )
-            try:
-                messaging.send(message)
+        # Short TX 2: durably record delivery or prune stale token.
+        if delivered_ok and device_id is not None:
+            with db.engine.begin() as conn:
                 conn.execute(
                     text(
                         "INSERT INTO system_push_device_deliveries(event_id,device_id) VALUES(:event,:device) ON CONFLICT DO NOTHING"
                     ),
-                    params,
-                )
-            except (messaging.UnregisteredError, messaging.SenderIdMismatchError):
-                stale = row["token"]
-            except Exception as exc:
-                complete = False
-                logger.warning(
-                    "system_push.device_failed kind=%s platform=%s error_type=%s",
-                    event["source_kind"],
-                    row["platform"],
-                    type(exc).__name__,
+                    {"event": event["id"], "device": device_id},
                 )
         if stale:
             remove_stale_push_token(db, user, stale)
@@ -524,24 +540,22 @@ def dispatch_system_pushes(db=None) -> int:
                 "UPDATE system_push_outbox SET status='failed' WHERE status IN ('pending','leased') AND (expires_at<=now() OR attempts>=12) AND due_at<=now()"
             )
         )
-    for _ in range(20):
-        with db.engine.begin() as conn:
-            event = (
-                conn.execute(
-                    text("""WITH due AS (SELECT id FROM system_push_outbox
-                WHERE status IN ('pending','leased') AND due_at<=now() AND expires_at>now() AND attempts<12
-                ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED)
-                UPDATE system_push_outbox o SET status='leased',attempts=attempts+1,
-                  lease_id=gen_random_uuid(),due_at=now()+interval '60 seconds'
-                FROM due WHERE o.id=due.id RETURNING o.*""")
-                )
-                .mappings()
-                .first()
+    with db.engine.begin() as conn:
+        claimed_rows = (
+            conn.execute(
+                text("""WITH due AS (SELECT id FROM system_push_outbox
+            WHERE status IN ('pending','leased') AND due_at<=now() AND expires_at>now() AND attempts<12
+            ORDER BY due_at LIMIT 20 FOR UPDATE SKIP LOCKED)
+            UPDATE system_push_outbox o SET status='leased',attempts=attempts+1,
+              lease_id=gen_random_uuid(),due_at=now()+interval '60 seconds'
+            FROM due WHERE o.id=due.id RETURNING o.*""")
             )
-        if not event:
-            break
+            .mappings()
+            .all()
+        )
+    for event_row in claimed_rows:
         processed += 1
-        event = dict(event)
+        event = dict(event_row)
         try:
             status = _deliver(db, event)
         except Exception as exc:

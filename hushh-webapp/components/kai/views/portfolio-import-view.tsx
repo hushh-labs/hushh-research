@@ -13,6 +13,7 @@ import { scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
 import { cn } from "@/lib/utils";
 import finance from "@/components/kai/shared/finance-workspace.module.css";
 import { FinanceSourcePicker } from "@/components/kai/onboarding/finance-onboarding";
+import { STATEMENT_FILE_ACCEPT } from "@/lib/kai/import/statement-upload";
 
 const PlaidIcon = ({ className, ...props }: React.SVGProps<SVGSVGElement>) => (
   <svg
@@ -82,18 +83,20 @@ export function PortfolioImportView({
       "application/pdf",
       "text/csv",
       "application/vnd.ms-excel",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ];
     return (
       validTypes.includes(file.type) ||
       file.name.toLowerCase().endsWith(".csv") ||
-      file.name.toLowerCase().endsWith(".pdf")
+      file.name.toLowerCase().endsWith(".pdf") ||
+      file.name.toLowerCase().endsWith(".xlsx")
     );
   }, []);
 
   const selectStatement = useCallback(
     (file: File) => {
       if (!isSupportedFile(file)) {
-        setSelectionError("Choose a PDF or CSV statement.");
+        setSelectionError("Choose a PDF, CSV, or XLSX statement.");
         return;
       }
       setSelectionError(null);
@@ -145,8 +148,8 @@ export function PortfolioImportView({
   if (presentation !== "list") {
     const isSetup = presentation === "onboarding";
     return <>
-      <input ref={fileInputRef} type="file" accept=".csv,.pdf" onChange={handleFileChange}
-        className="sr-only" disabled={isBusy} aria-label="Choose a PDF or CSV brokerage statement" />
+      <input ref={fileInputRef} type="file" accept={STATEMENT_FILE_ACCEPT} onChange={handleFileChange}
+        className="sr-only" disabled={isBusy} aria-label="Choose a PDF, CSV, or XLSX brokerage statement" />
       <FinanceSourcePicker onConnect={handleConnectPlaid} onStatement={() => fileInputRef.current?.click()}
         onSample={handlePreloadSchema} onSkip={isSetup ? onSkip : undefined}
         onBack={isSetup ? onSetupBack : undefined} embedded={!isSetup} busy={isBusy}
@@ -163,11 +166,11 @@ export function PortfolioImportView({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".csv,.pdf"
+          accept={STATEMENT_FILE_ACCEPT}
           onChange={handleFileChange}
           className="sr-only"
           disabled={isBusy}
-          aria-label="Choose a PDF or CSV brokerage statement"
+          aria-label="Choose a PDF, CSV, or XLSX brokerage statement"
         />
 
         <SettingsGroup
@@ -208,7 +211,7 @@ export function PortfolioImportView({
           icon={FileUp}
           iconTone="accent"
           title={isUploading ? "Importing statement" : "Upload a statement"}
-          description="PDF or CSV from your brokerage"
+          description="PDF, CSV, or XLSX from your brokerage"
           onClick={() => fileInputRef.current?.click()}
           disabled={isBusy}
           chevron={!isUploading}

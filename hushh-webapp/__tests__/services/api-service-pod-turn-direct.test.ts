@@ -510,14 +510,31 @@ describe("ApiService owner-direct pod path", () => {
     expect(mockFetch.mock.calls.every(([u]) => String(u).startsWith(POD_URL))).toBe(true);
   });
 
-  it("names a session that could not be opened", async () => {
+  it("does not start a wake when the owner changes while reading the pin", async () => {
+    ownerPodMocks.loadPinnedEndpoint.mockImplementationOnce(async () => {
+      publishValidatedAuthSessionPrincipal({ firebaseUid: "uid-other", ownerId: "uid-other", accountGeneration: 1 });
+      return PIN;
+    });
+    const activate = vi.spyOn(ApiService, "activatePuppyWhenIdle").mockResolvedValue(undefined);
+    await expect(ApiService.streamPuppyPodTurn({ ...PUPPY_INPUT, onToken: vi.fn() }))
+      .rejects.toThrow("POD_OWNER_CHANGED");
+    expect(activate).not.toHaveBeenCalled();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("releases the pending wake and names a session that could not be opened", async () => {
     ownerPodMocks.loadPinnedEndpoint.mockResolvedValue(PIN);
     ownerPodMocks.currentPodSession.mockRejectedValue(new Error("POD_ADMISSION_REFUSED:stale_version"));
-    vi.spyOn(ApiService, "activatePuppyWhenIdle").mockResolvedValue(undefined);
+    const wake = vi.spyOn(ApiService, "activatePuppyWhenIdle").mockImplementation(
+      (_device, _token, signal) => new Promise((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      }),
+    );
 
     await expect(ApiService.streamPuppyPodTurn({ ...PUPPY_INPUT, onToken: vi.fn() })).rejects.toThrow(
       "POD_DIRECT_UNAVAILABLE:POD_ADMISSION_REFUSED:stale_version",
     );
+    expect(wake.mock.calls[0][2]?.aborted).toBe(true);
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
