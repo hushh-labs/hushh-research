@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
+import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
   WalletCardAccessService,
@@ -39,6 +40,12 @@ const STATUS_COPY = {
   cancelled: "Request withdrawn",
   expired: "Request expired",
 };
+
+const CARD_REQUEST_DURATION_OPTIONS = [
+  { value: "15", label: "15 minutes" },
+  { value: "60", label: "1 hour" },
+  { value: "120", label: "2 hours" },
+] as const;
 
 export function WalletCardRequestReview({
   requestId,
@@ -368,20 +375,21 @@ export function WalletCardRequestReview({
                   Add a card to Wallet, then reopen this request to share it.
                 </p>
               ) : null}
-              <label className="flex flex-col gap-2 text-[15px] leading-[22px] font-[550]">
-                Access duration
-                <select
-                  className="min-h-11 rounded-[var(--app-input-radius)] border bg-background px-3 text-base leading-[22px] sm:text-sm"
-                  value={duration}
-                  onChange={(event) =>
-                    setDuration(Number(event.target.value) as 15 | 60 | 120)
+              <div className="flex flex-col gap-2 text-[15px] leading-[22px] font-[550]">
+                <label htmlFor="wallet-card-request-duration">
+                  Access duration
+                </label>
+                <MorphyCombobox
+                  id="wallet-card-request-duration"
+                  disabled={busy}
+                  value={String(duration)}
+                  onValueChange={(next) =>
+                    setDuration(Number(next) as 15 | 60 | 120)
                   }
-                >
-                  <option value={15}>15 minutes</option>
-                  <option value={60}>1 hour</option>
-                  <option value={120}>2 hours</option>
-                </select>
-              </label>
+                  options={CARD_REQUEST_DURATION_OPTIONS}
+                  className="font-normal"
+                />
+              </div>
             </fieldset>
             <p className="text-[13px] leading-[18px] text-[color:var(--app-secondary-label)]">
               Only {request.requesterName} will receive this card.

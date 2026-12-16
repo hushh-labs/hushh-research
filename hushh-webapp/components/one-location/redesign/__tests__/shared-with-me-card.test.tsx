@@ -186,3 +186,39 @@ describe("SharedWithMeCard view status", () => {
     expect(screen.queryByRole("button", { name: "Ask to refresh" })).toBeNull();
   });
 });
+
+describe("SharedWithMeCard live indicator", () => {
+  const base = {
+    name: "Trusted A",
+    statusLine: "Live until Jul 28, 11:19 PM",
+    onView: () => {},
+  };
+
+  it("marks the indicator active for an active unblocked share and inactive when revoked or blocked", () => {
+    const { rerender } = render(<SharedWithMeCard {...base} grantStatus="active" />);
+    const dot = screen.getByTestId("shared-with-me-status-dot");
+    expect(dot).toHaveAttribute("data-status", "active");
+    expect(dot.className).toContain("--app-success");
+
+    rerender(<SharedWithMeCard {...base} grantStatus="revoked" />);
+    expect(screen.getByTestId("shared-with-me-status-dot")).toHaveAttribute(
+      "data-status",
+      "inactive",
+    );
+    expect(screen.getByTestId("shared-with-me-status-dot").className).not.toContain(
+      "--app-success",
+    );
+
+    rerender(
+      <SharedWithMeCard
+        {...base}
+        grantStatus="active"
+        viewStatus={{ message: "Key changed.", tone: "blocked" }}
+      />,
+    );
+    expect(screen.getByTestId("shared-with-me-status-dot")).toHaveAttribute(
+      "data-status",
+      "inactive",
+    );
+  });
+});

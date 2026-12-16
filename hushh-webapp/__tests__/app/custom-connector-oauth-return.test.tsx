@@ -22,14 +22,14 @@ import Page from "@/app/one/profile/connectors/oauth/return/page";
 beforeEach(() => {
   vi.clearAllMocks(); mocks.current = true; mocks.locked = false; mocks.owner = "owner"; mocks.platform = "web"; mocks.returnTo = undefined;
   mocks.complete.mockResolvedValue({ privateSyntheticResult: true });
-  mocks.save.mockResolvedValue({});
+  mocks.save.mockResolvedValue({ connectorId: "custom_" + "a".repeat(32), revision: "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb" });
   mocks.refresh.mockResolvedValue([]);
   window.history.replaceState(null, "", "/one/profile/connectors/oauth/return?code=synthetic-code&state=synthetic-state&iss=https%3A%2F%2Fissuer.example");
 });
 
 it("exchanges once in StrictMode, strips callback URL and saves only through vault writer", async () => {
   render(<StrictMode><Page /></StrictMode>);
-  await screen.findByText(/Sign-in saved in your vault/);
+  await screen.findByText(/Sign-in complete/);
   expect(mocks.complete).toHaveBeenCalledTimes(1);
   expect(mocks.complete).toHaveBeenCalledWith(expect.objectContaining({ operation: "complete", payload: expect.objectContaining({ code: "synthetic-code", state: "synthetic-state", issuer: "https://issuer.example" }) }));
   expect(mocks.save).toHaveBeenCalledTimes(1);
@@ -68,7 +68,7 @@ it("returns Settings sign-in to Settings without arming Chat draft recovery", as
   mocks.save.mockResolvedValue({ connectorId: "custom_" + "a".repeat(32), revision: "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb" });
   mocks.refresh.mockResolvedValue([{ id: "mcp_" + "b".repeat(40), name: "search_files", revision: "rev1" }]);
   render(<Page />);
-  await screen.findByText(/Sign-in saved in your vault/);
+  await screen.findByText(/Sign-in complete/);
   await waitFor(() => expect(mocks.remember).toHaveBeenCalledWith(expect.objectContaining({
     ownerUserId: "owner", connectorId: "custom_" + "a".repeat(32),
     configurationRevision: "bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb",
@@ -89,8 +89,17 @@ it("does not replay completion after lock during refresh and preserves the saved
   expect(screen.getByText("Unlock vault")).toBeTruthy();
   mocks.locked = false; mocks.current = true;
   view.rerender(<Page />);
-  await screen.findByText("Sign-in saved in your vault. Refresh tools in Connectors.");
+  await screen.findByText("Sign-in complete. Refresh tools in Connectors.");
   settle();
   expect(mocks.complete).toHaveBeenCalledOnce();
   expect(mocks.save).toHaveBeenCalledOnce();
+});
+
+
+it("does not confirm a save for a different connector", async () => {
+  mocks.save.mockResolvedValue({ connectorId: "custom_" + "b".repeat(32), revision: "new-revision" });
+  render(<Page />);
+  await screen.findByText(/Could not save this connection/);
+  expect(screen.queryByText(/Sign-in complete/)).toBeNull();
+  expect(mocks.refresh).not.toHaveBeenCalled();
 });

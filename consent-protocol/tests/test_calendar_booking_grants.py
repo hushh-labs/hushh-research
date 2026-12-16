@@ -1,0 +1,162 @@
+"""A Pod login is evidence for guidance, never authority for hosted booking."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+
+from hushh_mcp.agents.calendar import booking_tools
+from hushh_mcp.one_adk import pod_connector_tools as pod
+from hushh_mcp.services import calendar_link_provider as provider
+from hushh_mcp.services import pod_connector_credentials as credentials
+from hushh_mcp.services.calendar_availability_rules import EventType
+from hushh_mcp.services.google_connection_contract import GoogleConnectionError
+from hushh_mcp.services.pod_google_connections import PodGoogleConnections
+from hushh_mcp.services.pod_hub_client import PodHubClient, PodHubUnavailable
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "row, reason",
+    [
+        (None, "calendar_no_eligible_account"),
+        ({"grant_generation": ""}, "coverage_incomplete"),
+        ({"access_level": None}, "coverage_incomplete"),
+        ({"access_level": "read"}, "calendar_permission_required"),
+    ],
+)
+async def test_booking_inventory_preserves_grant_diagnosis(monkeypatch, row, reason):
+    account = {
+        "account_id": "default",
+        "connected": True,
+        "status": "connected",
+        "grant_generation": "generation",
+        "access_level": "manage",
+    }
+    service = SimpleNamespace(
+        calendar_accounts_status=AsyncMock(
+            return_value={"accounts": [account | row] if row is not None else []}
+        )
+    )
+    monkeypatch.setattr(provider, "get_google_connection_service", lambda: service)
+    adapter = provider.GoogleLinkProvider()
+    monkeypatch.setattr(adapter, "admit", AsyncMock())
+    with pytest.raises(GoogleConnectionError) as denied:
+        provider.resolve(EventType(max_uses=1), await adapter.inventory("owner"))
+    assert denied.value.reason_code == reason
+
+
+@pytest.fixture
+def booking(monkeypatch):
+    ctx = SimpleNamespace(
+        state={"hussh:user_id": "owner", "temp:one_execution_surface": "typed_chat"},
+        invocation_id="turn",
+    )
+    monkeypatch.setattr(booking_tools, "calendar_turn_refusal", AsyncMock(return_value=None))
+    monkeypatch.setattr(booking_tools, "require_action", AsyncMock(return_value=None))
+    monkeypatch.setattr(pod, "private_pod_runtime", lambda: True)
+    monkeypatch.setattr(pod, "pod_owner_user_id", lambda: "owner")
+    monkeypatch.setattr(PodGoogleConnections, "_hosted_ace_brokered", staticmethod(lambda: True))
+    post = Mock()
+    monkeypatch.setattr(PodHubClient, "post", post)
+    monkeypatch.setattr(credentials, "ensure_loaded", AsyncMock(return_value=True))
+    local = Mock(return_value=())
+    monkeypatch.setattr(credentials, "connector_account_credentials", local)
+    return ctx, post, local
+
+
+def grant(level):
+    scope = "https://www.googleapis.com/auth/calendar."
+    return SimpleNamespace(
+        connector_id="calendar",
+        status="connected",
+        refresh_token=object(),
+        granted_scopes=(scope + level, scope + "freebusy"),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status, code, local_grants, expected",
+    [
+        (403, "calendar_permission_required", (), "calendar_permission_required"),
+        (403, "calendar_permission_required", ("events.readonly",), "calendar_permission_required"),
+        (
+            403,
+            "calendar_permission_required",
+            ("events.readonly", "events"),
+            "calendar_booking_unavailable",
+        ),
+        (409, "calendar_no_eligible_account", (), "calendar_no_eligible_account"),
+        (409, "calendar_no_eligible_account", ("events",), "calendar_booking_unavailable"),
+        (503, "calendar_permission_required", (), "calendar_booking_unavailable"),
+        (503, "coverage_incomplete", ("events",), "calendar_booking_unavailable"),
+        (403, "GOOGLE_POD_TOKEN_REFUSED", (), "calendar_booking_unavailable"),
+    ],
+)
+async def test_booking_guidance(booking, status, code, local_grants, expected):
+    ctx, post, local = booking
+    local.return_value = tuple(map(grant, local_grants))
+    post.return_value = SimpleNamespace(status_code=status, json=lambda: {"detail": {"code": code}})
+    result = await booking_tools.propose_calendar_booking_link(ctx, settings=EventType(max_uses=1))
+    assert result["status"] == "failed" and result["reason"] == expected
+    assert "directive" not in result
+    if expected != "calendar_permission_required":
+        assert "Do not retry" in result["next_step"]
+        assert "connect" not in result["message"].lower()
+        assert "permission" not in result["message"].lower()
+    if local.called:
+        local.assert_called_once_with("calendar", include_hub_bridge=False)
+    post.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_booking_unknown_local_inventory_is_not_missing_permission(booking):
+    ctx, post, local = booking
+    local.side_effect = credentials.ConnectorCredentialsUnavailable()
+    post.return_value = SimpleNamespace(
+        status_code=403, json=lambda: {"detail": {"code": "calendar_permission_required"}}
+    )
+    result = await booking_tools.propose_calendar_booking_link(ctx)
+    assert result["reason"] == "calendar_booking_unavailable"
+    post.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_booking_outage_never_replays_or_falls_back(booking):
+    ctx, post, local = booking
+    post.side_effect = PodHubUnavailable("synthetic outage")
+    result = await booking_tools.propose_calendar_booking_link(ctx)
+    assert result["reason"] == "calendar_booking_unavailable"
+    post.assert_called_once()
+    local.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_brokered_single_use_review(booking):
+    ctx, post, local = booking
+    data = {"id": "review", "event": {"max_uses": 1}}
+    post.return_value = SimpleNamespace(
+        status_code=200, json=lambda: {"status": "ok", "data": data}
+    )
+    result = await booking_tools.propose_calendar_booking_link(ctx, settings=EventType(max_uses=1))
+    post.assert_called_once()
+    request = post.call_args.kwargs["json"]["calendar_review"]
+    assert request["action"] == "review" and request["event"] == {"max_uses": 1}
+    assert result["directive"]["payload"] == {
+        "type": "calendar.review_booking",
+        "reviewId": "review",
+    }
+    assert result["event"]["max_uses"] == 1
+    local.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_private_only_booking_does_not_cross_custody(booking, monkeypatch):
+    ctx, post, local = booking
+    monkeypatch.setattr(PodGoogleConnections, "_hosted_ace_brokered", staticmethod(lambda: False))
+    result = await booking_tools.propose_calendar_booking_link(ctx)
+    assert result["reason"] == "calendar_booking_unavailable"
+    assert "directive" not in result
+    post.assert_not_called()
+    local.assert_not_called()

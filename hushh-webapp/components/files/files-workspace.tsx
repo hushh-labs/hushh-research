@@ -484,7 +484,7 @@ export function FilesWorkspace({
   };
 
   return (
-    <AppPageShell as="div" width="reading" fitContent>
+    <AppPageShell as="div" width="agent" fitContent>
       <AppPageHeaderRegion>
         <PageHeader title="Files" titleVisuallyHidden className="sr-only" />
       </AppPageHeaderRegion>
@@ -553,7 +553,7 @@ export function FilesWorkspace({
                   </div>
                 </div>
               ) : null}
-              <TopBarRouteExtension width="reading">
+              <TopBarRouteExtension width="agent">
               <div
                 data-testid="files-section-switcher"
                 data-top-chrome-collapse-consumer=""

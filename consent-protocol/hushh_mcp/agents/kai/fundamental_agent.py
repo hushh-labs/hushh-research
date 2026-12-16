@@ -142,10 +142,9 @@ class FundamentalAgent:
                 )
                 return None
 
-        sec_outcome, market_outcome, facts_outcome = await asyncio.gather(
+        sec_outcome, market_outcome = await asyncio.gather(
             fetch_sec_filings(ticker=ticker, user_id=user_id, consent_token=consent_token),
             _load_market_context(),
-            _load_company_facts(),
             return_exceptions=True,
         )
 
@@ -177,7 +176,13 @@ class FundamentalAgent:
         elif isinstance(market_outcome, PermissionError):
             raise market_outcome
 
-        # Enrich price-only quotes (which lack market_cap/P/E/P/B) with prefetched company facts.
+        needs_facts = market_data.get("market_cap") in (None, 0) or market_data.get("pe_ratio") in (
+            None,
+            0,
+        )
+        facts_outcome = await _load_company_facts() if needs_facts else None
+
+        # Enrich price-only quotes (which lack market_cap/P/E/P/B) with 24h-cached company facts.
         if isinstance(facts_outcome, dict):
             for field in (
                 "company_name",

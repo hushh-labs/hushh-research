@@ -84,6 +84,15 @@ def _resolve_owner_authority(tool_context: ToolContext) -> tuple[str | None, str
     return user_id, None
 
 
+def _coerce_string_list(raw: Any, *, limit: int) -> list[str]:
+    if isinstance(raw, str):
+        parts = [chunk.strip() for chunk in re.split(r"[,;·|]+", raw) if chunk and chunk.strip()]
+        return parts[:limit]
+    if isinstance(raw, (list, tuple, set)):
+        return [str(item).strip() for item in raw if str(item or "").strip()][:limit]
+    return []
+
+
 def _safe_float(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
@@ -306,6 +315,13 @@ async def _load_in_pod_financial_mirror(
         ephemeral = get_ephemeral_portfolio_mirror(owner_id, thread_id)
         if isinstance(ephemeral, dict):
             return _normalize_financial_mirror(ephemeral)
+
+    from hushh_mcp.one_adk.finance_accelerator_plugin import consume_active_finance_prefetch
+
+    for prefetch_key in ("pod_pkm_portfolio", "pod_pkm_plaid_nws"):
+        prefetched = await consume_active_finance_prefetch(prefetch_key, expected_owner_id=owner_id)
+        if isinstance(prefetched, dict):
+            return _normalize_financial_mirror(prefetched)
 
     try:
         from hushh_mcp.services.pod_pkm_resolver import resolve_pod_pkm_store
@@ -829,12 +845,14 @@ async def read_advisor_brochure_fees(
         "advisor_id": clean_id,
         "advisor_name": str(matched.get("displayName") or matched.get("name") or clean_id)[:120],
         "crd_number": str(matched.get("crdNumber") or matched.get("crd_number") or "")[:32] or None,
-        "services_offered": list(
-            matched.get("servicesOffered") or matched.get("specialties") or []
-        )[:12],
-        "fee_structure": list(matched.get("feeStructure") or matched.get("feeCategories") or [])[
-            :8
-        ],
+        "services_offered": _coerce_string_list(
+            matched.get("servicesOffered") or matched.get("specialties"),
+            limit=12,
+        ),
+        "fee_structure": _coerce_string_list(
+            matched.get("feeStructure") or matched.get("feeCategories"),
+            limit=8,
+        ),
         "min_engagement_amount": min_amount,
         "min_engagement_currency": "USD" if min_amount is not None else None,
         "fiduciary_note": "Form ADV Part 2A filing facts; confirm final fee schedule directly with the firm.",
@@ -1048,9 +1066,6 @@ class FinanceDomainToolset(BaseToolset):
         from hushh_mcp.runtime_settings import one_finance_cross_agent_flywheel_enabled
 
         owner_id = ""
-        thread_id = ""
-        device_bridge_enabled = False
-        has_live_mirror = False
         if readonly_context is not None:
             state = getattr(readonly_context, "state", None)
             getter = getattr(state, "get", None)
@@ -1058,30 +1073,13 @@ class FinanceDomainToolset(BaseToolset):
                 owner_id = str(
                     getter(_STATE_AUTHENTICATED_POD_OWNER) or getter(_STATE_USER_ID) or ""
                 ).strip()
-                thread_id = str(getter(STATE_PORTFOLIO_THREAD_ID) or "").strip()
-                device_bridge_enabled = bool(getter(STATE_PORTFOLIO_CONTEXT_ENABLED))
-                has_live_mirror = isinstance(getter(STATE_IN_POD_PORTFOLIO_MIRROR), dict)
         if not owner_id:
             env_owner = (os.getenv("HUSSH_ID") or "").strip()
             if env_owner and not env_owner.startswith("ha1_"):
                 owner_id = env_owner
-        if not has_live_mirror and owner_id and thread_id:
-            has_live_mirror = isinstance(get_ephemeral_portfolio_mirror(owner_id, thread_id), dict)
-        if device_bridge_enabled and not has_live_mirror:
-            # When no in-pod/ephemeral mirror exists yet on a device-bridge-enabled turn,
-            # route directly to read_portfolio_context alone so the unlocked browser vault
-            # decrypts holdings in 1 hop instead of bouncing through needs_portfolio_context
-            # or mistaking Plaid not_connected for an empty statement portfolio.
-            resolved = [
-                tool
-                for tool in resolved
-                if tool.name
-                not in {
-                    "read_portfolio_snapshot",
-                    "run_portfolio_optimizer",
-                    "read_plaid_financial_posture",
-                }
-            ]
+        # Keep tool declarations byte-stable across cold/warm turns so Vertex prompt prefix
+        # caching stays hot across Turn 1 -> Turn 2+. Cold snapshot/optimizer calls fail-safe
+        # with `needs_portfolio_context` inside tool execution per Principle 9.
         if one_finance_cross_agent_flywheel_enabled(owner_id):
             from hushh_mcp.one_adk.finance_flywheel import get_weekly_money_flywheel
 

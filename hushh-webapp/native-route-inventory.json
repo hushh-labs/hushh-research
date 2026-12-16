@@ -1,7 +1,7 @@
 {
   "generated_at": "2026-11-26",
-  "total_routes": 153,
-  "native_required_routes": 122,
+  "total_routes": 154,
+  "native_required_routes": 123,
   "excluded_routes": 31,
   "routes": [
     {
@@ -1380,6 +1380,20 @@
       "route": "/one/puppy",
       "classification": "excluded-web-only",
       "reason": "Puppy One requires a loopback connection to the Mac running the local model. A phone cannot reach 127.0.0.1 on another device, and the bridge key is host remote-code-execution, so forwarding it off-machine is refused by design. Needs the outbound rendezvous before this becomes buildable."
+    },
+    {
+      "route": "/one/vault",
+      "classification": "native-required-functional",
+      "initialRoute": "/login?redirect=%2Fone%2Fvault",
+      "expectedMarker": "native-route-one-vault",
+      "expectedRoute": "/one/vault",
+      "autoReviewerLogin": true,
+      "expectedAuth": "authenticated",
+      "allowedDataStates": [
+        "loaded",
+        "empty-valid",
+        "unavailable-valid"
+      ]
     },
     {
       "route": "/one/wallet-card",
