@@ -45,16 +45,49 @@ export function toAccountRecord(
   };
 }
 
+const CRYPTO_SYMBOLS = new Set([
+  "BTC",
+  "ETH",
+  "SOL",
+  "DOGE",
+  "ADA",
+  "XRP",
+  "LTC",
+  "AVAX",
+  "MATIC",
+  "DOT",
+  "LINK",
+  "BCH",
+]);
+
+function isCryptoSecurity(
+  ticker: string | null,
+  name: string | null,
+  type: string | null,
+  subtype: string | null,
+): boolean {
+  if (type === "cryptocurrency" || type === "crypto" || subtype === "cryptocurrency" || subtype === "crypto") {
+    return true;
+  }
+  if (ticker && CRYPTO_SYMBOLS.has(ticker)) return true;
+  if (name && /\b(bitcoin|ethereum|solana|dogecoin|cryptocurrency)\b/i.test(name)) return true;
+  return false;
+}
+
 export function toSecurityRecord(security: PlaidSecurity): SecurityRecord {
   const type = cleanText(security.type)?.toLowerCase() ?? null;
+  const subtype = cleanText(security.subtype)?.toLowerCase() ?? null;
+  const ticker = cleanText(security.ticker_symbol)?.toUpperCase() ?? null;
+  const name = cleanText(security.name);
+  const crypto = isCryptoSecurity(ticker, name, type, subtype);
   return {
     security_id: security.security_id,
-    ticker: cleanText(security.ticker_symbol)?.toUpperCase() ?? null,
-    name: cleanText(security.name),
-    type,
-    subtype: cleanText(security.subtype)?.toLowerCase() ?? null,
+    ticker,
+    name,
+    type: crypto ? "cryptocurrency" : type,
+    subtype,
     cusip: cleanText(security.cusip),
-    is_cash_equivalent: security.is_cash_equivalent === true || type === "cash",
+    is_cash_equivalent: !crypto && (security.is_cash_equivalent === true || type === "cash"),
     close_price: toNumber(security.close_price),
     sector: cleanText(security.sector),
     industry: cleanText(security.industry),

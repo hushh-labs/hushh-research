@@ -360,21 +360,12 @@ export function RiaPicksList({
   const visibleSymbolsKey = networkSymbols.join(",");
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
-  const preloadedSymbols = useMemo(
-    () =>
-      new Set(
-        rows
-          .map((row) => String(row.quote_symbol || row.symbol || "").trim().toUpperCase())
-          .filter(Boolean),
-      ),
-    [rows],
-  );
   const missingSearchedSymbols = useMemo(() => {
     if (!debouncedQuery || isTypingDebouncePending || selectedRow) return [];
     const out: string[] = [];
     for (const row of currentPageRows) {
       const sym = String(row.quote_symbol || row.symbol || "").trim().toUpperCase();
-      if (!sym || preloadedSymbols.has(sym)) continue;
+      if (!sym) continue;
       if (typeof row.price === "number" && Number.isFinite(row.price) && row.price > 0) continue;
       if (searchedQuotesBySymbol[sym]) continue;
       out.push(sym);
@@ -384,7 +375,6 @@ export function RiaPicksList({
     currentPageRows,
     debouncedQuery,
     isTypingDebouncePending,
-    preloadedSymbols,
     searchedQuotesBySymbol,
     selectedRow,
   ]);
