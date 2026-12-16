@@ -188,7 +188,14 @@ def prior_title_state(session: Session) -> dict:
     return state
 
 
-def _change_title(session: Session, title: str | None, undo_revision: str | None) -> None:
+def _unchanged_title_result(session: Session) -> Session:
+    # An earlier Undo still belongs to history, never to this no-op response.
+    state = dict(session.state)
+    state.pop(_RENAME, None)
+    return session.model_copy(update={"state": state})
+
+
+def _change_title(session: Session, title: str | None, undo_revision: str | None) -> bool:
     """Store a single reversible manual change. Restoring absence preserves automatic titles."""
     if main_chat_role(session) is not False:
         raise ConversationTitleConflict()
@@ -201,14 +208,16 @@ def _change_title(session: Session, title: str | None, undo_revision: str | None
         if not clean or len(clean) > 160 or not clean.isprintable():
             raise ConversationTitleConflict()
         previous = session.state.get(_TITLE)
-        if previous != clean:
-            session.state[_RENAME] = {
-                "revision": str(uuid.uuid4()),
-                "previous": previous,
-                "title": clean,
-            }
-            session.state[_TITLE] = clean
+        if previous == clean:
+            return False
+        session.state[_RENAME] = {
+            "revision": str(uuid.uuid4()),
+            "previous": previous,
+            "title": clean,
+        }
+        session.state[_TITLE] = clean
     session.last_update_time = time.time()
+    return True
 
 
 class EncryptedAdkSessionUnavailableError(RuntimeError):
@@ -1021,8 +1030,11 @@ class EncryptedAdkSessionService(BaseSessionService):
             if session is None:
                 return None
             revision = self._revision(session)
+            title_changed = False
             if pod and change:
-                _change_title(session, title, undo_title_revision)
+                title_changed = _change_title(session, title, undo_title_revision)
+                if not title_changed and not update_category:
+                    return _unchanged_title_result(session)
             elif title is not None:
                 session.state["hussh:thread_title"] = title.strip()[:160]
                 session.last_update_time = time.time()
@@ -1061,7 +1073,7 @@ class EncryptedAdkSessionService(BaseSessionService):
                     or verified.state.get(_RENAME) != session.state.get(_RENAME)
                 ):
                     raise ConversationTitleConflict()
-                return verified
+                return verified if title_changed else _unchanged_title_result(verified)
             if result.data:
                 self._set_revision(session, int(result.data[0]["revision"]))
                 return session
