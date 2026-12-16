@@ -256,9 +256,9 @@ export async function fetchActiveLocationCircleNameDirective(
 ): Promise<LocationCircleNameDirectiveV1 | null> {
   const response = await request(`${API_ROOT}/active`, { method: "GET" }, vaultOwnerToken);
   if (response.status === 204) return null;
-  if (!response.ok) throw new Error("Agent One could not resume the Circle request.");
+  if (!response.ok) throw new Error("One could not resume the Circle request.");
   const directive = parseLocationCircleNameDirective(await response.json());
-  if (!directive) throw new Error("Agent One returned an invalid Circle request.");
+  if (!directive) throw new Error("One returned an invalid Circle request.");
   return directive;
 }
 
@@ -288,10 +288,10 @@ export async function submitLocationCircleNameDirective(
     throw new Error(
       response.status === 409
         ? "That Circle request changed. Start it again."
-        : "Agent One could not save the Circle name. Try again.",
+        : "One could not save the Circle name. Try again.",
     );
   }
   const result = parseSubmitResult(await response.json());
-  if (!result) throw new Error("Agent One returned an invalid Circle result.");
+  if (!result) throw new Error("One returned an invalid Circle result.");
   return result;
 }

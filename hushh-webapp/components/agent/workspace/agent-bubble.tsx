@@ -516,7 +516,7 @@ export const AgentBubble = memo(function AgentBubble({
   );
   const isRedundantPendingConsentLead =
     canRenderPendingConsentRequest &&
-    /is asking for access\.(?:\s*Review the request here in Agent One\.)?$/i.test(
+    /is asking for access\.(?:\s*Review the request here in One\.)?$/i.test(
       assistantText.trim(),
     );
   const visibleAssistantText = isRedundantPendingConsentLead ? "" : assistantText;

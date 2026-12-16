@@ -7,7 +7,7 @@ import { formatCents } from "@/lib/services/slice-pricing-service";
 import type { PublishableSlice } from "@/lib/one-marketplace/service";
 
 /**
- * Agent One rendering of the Information Marketplace "publish for offers?" card
+ * One rendering of the Information Marketplace "publish for offers?" card
  * (the propose_publish directive delivered over A2A). Publishing itself needs the
  * vault on the marketplace surface, so the primary action hands the user off
  * there; the card is the in-conversation nudge.

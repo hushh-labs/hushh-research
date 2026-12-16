@@ -3117,7 +3117,7 @@ async function streamAgentChatAttempt(input: {
         args,
         resume: async (status: "resolved" | "cancelled", payload?: unknown) => {
           const interruptId = interruptsByToolCall.get(callId);
-          if (!interruptId) throw new Error("This Agent One action is no longer resumable.");
+          if (!interruptId) throw new Error("This One action is no longer resumable.");
           await runUntilTerminal({
             tools,
             context: [],

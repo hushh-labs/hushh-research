@@ -13,7 +13,7 @@
     },
     "voicePlaybook": {
       "playbookId": "route.chat.root",
-      "purpose": "Welcome anonymous visitors and provide the authenticated Agent One chat workspace.",
+      "purpose": "Welcome anonymous visitors and provide the authenticated One chat workspace.",
       "screen": "chat",
       "entryCue": "Ask One anything whenever you are ready.",
       "proactivity": "ambient",
@@ -2124,7 +2124,7 @@
     },
     "voicePlaybook": {
       "playbookId": "route.one.pkm",
-      "purpose": "Memory has Saved and Add tabs. Saved category rows open Sharing and price at the domain level. Review listing and exact section prices, or a whole-bundle price when owner discovery permits it. Chat opens the same review without changing listing or prices. Agent One memory remains private; editing and encrypted persistence retain their existing authority.",
+      "purpose": "Memory has Saved and Add tabs. Saved category rows open Sharing and price at the domain level. Review listing and exact section prices, or a whole-bundle price when owner discovery permits it. Chat opens the same review without changing listing or prices. One memory remains private; editing and encrypted persistence retain their existing authority.",
       "screen": "pkm",
       "entryCue": "You can say \u201cOpen Memory\u201d to use the primary control on this screen.",
       "proactivity": "on_entry",
@@ -2611,7 +2611,7 @@
         }
       ],
       "kind": "root",
-      "reason": "Agent One chat is an entry workspace."
+      "reason": "One chat is an entry workspace."
     }
   },
   {
@@ -4478,7 +4478,7 @@
       "playbookId": "route.one.setup.cloud",
       "purpose": "Choose verified hosting, then configure AI access in the same agent setup wizard.",
       "screen": "one_setup_cloud",
-      "entryCue": "Choose where Agent One lives, then choose its AI access.",
+      "entryCue": "Choose where One lives, then choose its AI access.",
       "proactivity": "on_entry",
       "primaryActionId": "setup.finish_cloud",
       "happyPathActionIds": [
@@ -4542,7 +4542,7 @@
     },
     "voicePlaybook": {
       "playbookId": "route.one.setup.cloud.azure.return",
-      "purpose": "Finish the Microsoft sign-in that sets up or updates the person's Agent One in their own Azure subscription, without exposing credentials.",
+      "purpose": "Finish the Microsoft sign-in that sets up or updates the person's One in their own Azure subscription, without exposing credentials.",
       "screen": "one_setup_cloud",
       "entryCue": "",
       "proactivity": "ambient",
@@ -4590,7 +4590,7 @@
     },
     "voicePlaybook": {
       "playbookId": "route.one.setup.connections",
-      "purpose": "Choose a supported AI connection for the selected hosting without exposing a credential to Agent One.",
+      "purpose": "Choose a supported AI connection for the selected hosting without exposing a credential to One.",
       "screen": "one_setup_connections",
       "entryCue": "Use the verified cloud connection, or validate a supported owner key.",
       "proactivity": "on_entry",
@@ -5059,7 +5059,7 @@
     },
     "voicePlaybook": {
       "playbookId": "route.one.kai.portfolio.analysis",
-      "purpose": "Review saved portfolio facts, request an Agent One analysis, or explicitly introduce a verified human advisor.",
+      "purpose": "Review saved portfolio facts, request a One analysis, or explicitly introduce a verified human advisor.",
       "screen": "kai_portfolio_analysis",
       "entryCue": "",
       "proactivity": "ambient",
@@ -5476,7 +5476,7 @@
       "completionBoundary": "Claim completion is shown only after the protected browser review confirms the selected information was added.",
       "nextRoute": null,
       "returnPolicy": "stay",
-      "outOfScopeBehavior": "Agent One may explain the screen; claim decisions require the person's protected review controls."
+      "outOfScopeBehavior": "One may explain the screen; claim decisions require the person's protected review controls."
     },
     "backVerification": {
       "kind": "surface-owned",
@@ -5737,7 +5737,7 @@
     },
     "voicePlaybook": {
       "playbookId": "route.profile.preferences.gemini",
-      "purpose": "Help the person manage the selected AI connection without exposing a credential to Agent One.",
+      "purpose": "Help the person manage the selected AI connection without exposing a credential to One.",
       "screen": "profile_preferences",
       "entryCue": "",
       "proactivity": "ambient",
@@ -6566,7 +6566,7 @@
     "exemptionReason": "Compatibility redirect into the Connectors section of the Profile pane (/one?profile_pane=1&profile_panel=connectors); Connectors is never a page of its own.",
     "voicePlaybook": {
       "playbookId": "route.profile.connectors",
-      "purpose": "Help the person view and manage available Google Workspace connectors and finance connections for Agent One.",
+      "purpose": "Help the person view and manage available Google Workspace connectors and finance connections for One.",
       "screen": "profile_connectors",
       "entryCue": "",
       "proactivity": "ambient",

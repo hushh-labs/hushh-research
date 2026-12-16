@@ -302,7 +302,7 @@ export class UnlockWarmOrchestrator {
 
   private static marketplaceDeliverySweptByUser = new Set<string>();
 
-  // Fulfil agent-driven approvals. Agent One (A2A) and the marketplace chat agent
+  // Fulfil agent-driven approvals. One (A2A) and the marketplace chat agent
   // can approve a request but cannot seal the encrypted slice (no browser). On
   // unlock the seller's device sweeps its approved-but-undelivered requests,
   // seals each on-device against the buyer's recipient key, and delivers

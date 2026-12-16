@@ -76,7 +76,7 @@ describe("Release notices", () => {
     view.rerender(<AgentReleaseNotifier />);
     await screen.findByRole("button", { name: "What’s new in One" });
     fireEvent.click(screen.getByRole("button"));
-    await screen.findByRole("button", { name: "Agent One is updated" });
+    await screen.findByRole("button", { name: "One is updated" });
     await waitFor(() => expect(state.seen).toEqual(new Set([
       `owner-a:${currentManagedAppRelease()!.id}`,
       `owner-a:${completedPodNotice(receipt)!.id}`,
@@ -139,7 +139,7 @@ describe("Release notices", () => {
     state.bootstrap.mockResolvedValue({ userId: "owner-a", setupCompleted: true, firstLoginAt: null });
     state.status.mockResolvedValue({ ...receipt, updateAvailable: true, updateVerified: false });
     render(<AgentReleaseNotifier />);
-    await screen.findByRole("button", { name: "Agent One is updated" });
+    await screen.findByRole("button", { name: "One is updated" });
     const notice = completedPodNotice(receipt)!;
     await waitFor(() => expect(state.seen.has(`owner-a:${notice.id}`)).toBe(true));
     fireEvent.click(screen.getByRole("button"));
@@ -154,7 +154,7 @@ describe("Release notices", () => {
     state.bootstrap.mockResolvedValue({ userId: "owner-a", setupCompleted: true, firstLoginAt: null });
     state.status.mockResolvedValue(receipt);
     render(<AgentReleaseNotifier />);
-    fireEvent.click(await screen.findByRole("button", { name: "Agent One is updated" }));
+    fireEvent.click(await screen.findByRole("button", { name: "One is updated" }));
     await waitFor(() => expect(screen.queryByRole("button")).toBeNull());
     await act(async () => publishPodUpdateObservation("owner-a", receipt));
     expect(state.seen.has(`owner-a:${completedPodNotice(receipt)!.id}`)).toBe(true);
@@ -168,7 +168,7 @@ describe("Release notices", () => {
     view.unmount();
     state.bootstrap.mockResolvedValue({ userId: "owner-a", setupCompleted: true, firstLoginAt: null });
     render(<AgentReleaseNotifier />);
-    await screen.findByRole("button", { name: "Agent One is updated" });
+    await screen.findByRole("button", { name: "One is updated" });
     expect(screen.getAllByRole("button")).toHaveLength(1);
   });
 

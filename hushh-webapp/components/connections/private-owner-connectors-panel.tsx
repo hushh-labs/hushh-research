@@ -315,7 +315,7 @@ export function PrivateOwnerConnectorsPanel(props: {
       message: google.message,
       notes: [
         ...(entry.accountsCheckedAt ? [`Accounts checked ${entry.accountsCheckedAt}`] : []),
-        "Connect Google directly to Agent One. Your agent asks you to confirm changes.",
+        "Connect Google directly to One. Your agent asks you to confirm changes.",
       ],
       busy: google.busy !== null || google.mailAccountBusyId !== null,
       background: entry.connected ? entry.backgroundPrep : null,

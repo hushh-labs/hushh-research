@@ -173,7 +173,7 @@ function WebWalletCardBrowser({ cards, selectedNumber, cardholderNames = {}, art
     {pendingCard}
     {mode === "all" ? <>
       <WalletAddCollection hintOwnerId={ownerId} cards={collection} selectedCardId={null} onSelect={choose} onOpen={choose} onAdd={() => { if (!addDisabled) onAdd(); }} onRemove={onRemove} busyCardId={busyCardId} disabled={disabled} demoProfile={demoProfile} renderCard={(card) => isAgentWalletCard(card.cardId) ? <WalletDemoCardFace summary={card} profile={demoProfile} /> : <WalletCardFace summary={card} artwork={artworks[card.cardId]} artworkPending={pendingArtworkIds?.has(card.cardId)} cardholderName={cardholderNames[card.cardId]} collection />} cardControlSummary={(card) => isAgentWalletCard(card.cardId) ? {
-        title: card.nickname || "Agent One",
+        title: card.nickname || "One",
         fields: [
           { label: "Name", value: walletCardImageFields(demoProfile).username },
           { label: "Member since", value: demoProfile?.memberSince && !Number.isNaN(Date.parse(demoProfile.memberSince)) ? String(new Date(demoProfile.memberSince).getFullYear()) : "—" },

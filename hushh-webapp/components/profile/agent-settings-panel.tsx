@@ -635,7 +635,7 @@ function AgentSettingsBody({
             <AlertDialogHeader>
               <AlertDialogTitle>Switch to Hussh Confidential Sandbox?</AlertDialogTitle>
               <AlertDialogDescription>
-                Move Agent One into an isolated Hussh Confidential Sandbox on Google Cloud with built-in AI. Your encrypted Vault stays intact.
+                Move One into an isolated Hussh Confidential Sandbox on Google Cloud with built-in AI. Your encrypted Vault stays intact.
               </AlertDialogDescription>
             </AlertDialogHeader>
             {mode === "byoc" ? (

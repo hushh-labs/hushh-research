@@ -2599,7 +2599,7 @@ function OwnerConnectorsPanel({
   }); };
   const driveBackgroundDescription = liveBackgroundChange === "saving" ? "Saving…" : liveBackground === null ?
     liveBackgroundError ? "Couldn’t check background access." : "Checking background access…" : liveBackgroundChange ?
-      `Couldn’t turn ${liveBackgroundChange}. Try again.` : liveBackground ? "Agent One works while you’re away." : "Paused while you’re away.";
+      `Couldn’t turn ${liveBackgroundChange}. Try again.` : liveBackground ? "One works while you’re away." : "Paused while you’re away.";
   const showGoogleClearanceNote = isProductionVisitorPostureEnabled();
   const driveDetail: Extract<ConnectorDetailPresentation, { kind: "drive" }> = {
     kind: "drive", account: drive?.accountLabel || "Search and read files",
@@ -2610,7 +2610,7 @@ function OwnerConnectorsPanel({
     notes: [
       ...(showGoogleClearanceNote ? [GOOGLE_APPS_CLEARANCE_NOTE] : []),
       ...(overview?.features.google_drive_live === true && (drive?.status !== "connected" || drive.profile !== "live") ? [overview.driveAgentPackagesEnabled === true ?
-        "Agent One prepares packets from your Drive automatically." : "Full Drive access lets One find and share matching files for approved document requests. You can turn background access off anytime."] : []),
+        "One prepares packets from your Drive automatically." : "Full Drive access lets One find and share matching files for approved document requests. You can turn background access off anytime."] : []),
       ...(canConnectDrive && driveConnectionProfile === "selected" && !hasDriveGrant ? ["You can choose files after connecting. One cannot search your entire Drive with this access."] : []),
       ...(drive?.profile === "live" && drive.status === "connected" ? ["Sharing a file requires your approval. One inspects matching Drive files on demand and delivers a sealed snapshot inside Hussh without changing your Google Drive sharing permissions."] : []),
       ...(statusChecked && !canConnectDrive && !hasDriveGrant ? ["Drive sign-in is not configured here. Try again later."] : []),
@@ -3279,7 +3279,7 @@ function OwnerConnectorsPanel({
                 (drive?.status !== "connected" || drive?.profile !== "live") && (
                 <p className="text-sm text-muted-foreground">
                   {overview?.driveAgentPackagesEnabled === true
-                    ? "Agent One prepares packets from your Drive automatically."
+                    ? "One prepares packets from your Drive automatically."
                     : "Full Drive access lets One find and share matching files for approved document requests. You can turn background access off anytime."}
                 </p>
               )}
@@ -3410,7 +3410,7 @@ function OwnerConnectorsPanel({
                           setAllowBackground(event.target.checked)
                         }
                       />
-                      <span>Agent One prepares these files while you’re away.</span>
+                      <span>One prepares these files while you’re away.</span>
                     </label>
                   )}
                   <div className="flex flex-wrap gap-2">
@@ -3474,7 +3474,7 @@ function OwnerConnectorsPanel({
                             disabled={driveBusy}
                             onChange={(event) => changeFileBackground(item, event.target.checked)}
                           />
-                          <span>Agent One prepares this file while you’re away.</span>
+                          <span>One prepares this file while you’re away.</span>
                         </label>
                       )}
                       {item.backgroundProcessing &&

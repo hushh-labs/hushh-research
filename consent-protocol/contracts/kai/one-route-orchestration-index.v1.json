@@ -15,7 +15,7 @@
       "context_policy": "minimal",
       "voice_playbook": {
         "playbook_id": "route.chat.root",
-        "purpose": "Welcome anonymous visitors and provide the authenticated Agent One chat workspace.",
+        "purpose": "Welcome anonymous visitors and provide the authenticated One chat workspace.",
         "screen": "chat",
         "entry_cue": "Ask One anything whenever you are ready.",
         "proactivity": "ambient",
@@ -3119,7 +3119,7 @@
       "context_policy": "minimal",
       "voice_playbook": {
         "playbook_id": "route.one.kai.portfolio.analysis",
-        "purpose": "Review saved portfolio facts, request an Agent One analysis, or explicitly introduce a verified human advisor.",
+        "purpose": "Review saved portfolio facts, request a One analysis, or explicitly introduce a verified human advisor.",
         "screen": "kai_portfolio_analysis",
         "entry_cue": "",
         "proactivity": "ambient",
@@ -3818,7 +3818,7 @@
       "context_policy": "publish",
       "voice_playbook": {
         "playbook_id": "route.one.pkm",
-        "purpose": "Memory has Saved and Add tabs. Saved category rows open Sharing and price at the domain level. Review listing and exact section prices, or a whole-bundle price when owner discovery permits it. Chat opens the same review without changing listing or prices. Agent One memory remains private; editing and encrypted persistence retain their existing authority.",
+        "purpose": "Memory has Saved and Add tabs. Saved category rows open Sharing and price at the domain level. Review listing and exact section prices, or a whole-bundle price when owner discovery permits it. Chat opens the same review without changing listing or prices. One memory remains private; editing and encrypted persistence retain their existing authority.",
         "screen": "pkm",
         "entry_cue": "You can say “Open Memory” to use the primary control on this screen.",
         "proactivity": "on_entry",
@@ -4404,7 +4404,7 @@
       "context_policy": "suppress",
       "voice_playbook": {
         "playbook_id": "route.profile.connectors",
-        "purpose": "Help the person view and manage available Google Workspace connectors and finance connections for Agent One.",
+        "purpose": "Help the person view and manage available Google Workspace connectors and finance connections for One.",
         "screen": "profile_connectors",
         "entry_cue": "",
         "proactivity": "ambient",
@@ -4508,7 +4508,7 @@
         "completion_boundary": "Claim completion is shown only after the protected browser review confirms the selected information was added.",
         "next_route": null,
         "return_policy": "stay",
-        "out_of_scope_behavior": "Agent One may explain the screen; claim decisions require the person's protected review controls."
+        "out_of_scope_behavior": "One may explain the screen; claim decisions require the person's protected review controls."
       },
       "interaction_layer_policy": {
         "allowed_families": []
@@ -5145,7 +5145,7 @@
       "context_policy": "minimal",
       "voice_playbook": {
         "playbook_id": "route.profile.preferences.gemini",
-        "purpose": "Help the person manage the selected AI connection without exposing a credential to Agent One.",
+        "purpose": "Help the person manage the selected AI connection without exposing a credential to One.",
         "screen": "profile_preferences",
         "entry_cue": "",
         "proactivity": "ambient",
@@ -6205,7 +6205,7 @@
         "playbook_id": "route.one.setup.cloud",
         "purpose": "Choose verified hosting, then configure AI access in the same agent setup wizard.",
         "screen": "one_setup_cloud",
-        "entry_cue": "Choose where Agent One lives, then choose its AI access.",
+        "entry_cue": "Choose where One lives, then choose its AI access.",
         "proactivity": "on_entry",
         "primary_action_id": "setup.finish_cloud",
         "happy_path_action_ids": [
@@ -6250,7 +6250,7 @@
       "context_policy": "minimal",
       "voice_playbook": {
         "playbook_id": "route.one.setup.cloud.azure.return",
-        "purpose": "Finish the Microsoft sign-in that sets up or updates the person's Agent One in their own Azure subscription, without exposing credentials.",
+        "purpose": "Finish the Microsoft sign-in that sets up or updates the person's One in their own Azure subscription, without exposing credentials.",
         "screen": "one_setup_cloud",
         "entry_cue": "",
         "proactivity": "ambient",
@@ -6344,7 +6344,7 @@
       "context_policy": "publish",
       "voice_playbook": {
         "playbook_id": "route.one.setup.connections",
-        "purpose": "Choose a supported AI connection for the selected hosting without exposing a credential to Agent One.",
+        "purpose": "Choose a supported AI connection for the selected hosting without exposing a credential to One.",
         "screen": "one_setup_connections",
         "entry_cue": "Use the verified cloud connection, or validate a supported owner key.",
         "proactivity": "on_entry",

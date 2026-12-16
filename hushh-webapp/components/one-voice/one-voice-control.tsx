@@ -305,7 +305,7 @@ export function OneVoiceControl({
           hasPanel ? (panelOpen ? "open" : "collapsed") : undefined
         }
         role="group"
-        aria-label="Agent One"
+        aria-label="One"
         className="transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none"
         onPointerDown={(event) => {
           // A launch replaces the idle button during the press. Its release

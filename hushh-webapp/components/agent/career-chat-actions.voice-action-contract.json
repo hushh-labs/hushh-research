@@ -1,7 +1,7 @@
 {
   "schema_version": "kai.local_action_contract.v1",
   "surface_id": "one_career_chat",
-  "surface_title": "Careers in Agent One chat",
+  "surface_title": "Careers in One chat",
   "docs_references": [
     "docs/architecture/one/one-agent-hierarchy.md"
   ],

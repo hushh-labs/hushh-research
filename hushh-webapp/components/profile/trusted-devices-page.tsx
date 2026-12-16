@@ -85,7 +85,7 @@ export default function TrustedDevicesPage({
           title="Trusted devices"
           // The pane's top bar already names this screen; one title per screen.
           titleVisuallyHidden
-          description={panePresentation ? undefined : "Computers and browser sessions connected to Agent One."}
+          description={panePresentation ? undefined : "Computers and browser sessions connected to One."}
           className={panePresentation ? "sr-only" : undefined}
           accent="neutral"
         />

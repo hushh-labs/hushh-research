@@ -26,7 +26,7 @@ describe("message reactions", () => {
     expect(attachMessageReaction(messages, "answer", reaction)).toBe(messages);
     expect(attachMessageReaction(messages, "missing", reaction)).toBe(messages);
     render(<AgentMessageReactionBadge reaction={reaction} />);
-    expect(screen.getByRole("img", { name: "Agent One reacted with yellow heart" }))
+    expect(screen.getByRole("img", { name: "One reacted with yellow heart" }))
       .not.toHaveAttribute("tabindex");
   });
 });

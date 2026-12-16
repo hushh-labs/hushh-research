@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
  * setup renders the matching disclosure directly above its final action.
  */
 export const PWM_RESEARCH_DISCLOSURE =
-  "Agent One will look up public information about you to prepare your Personal World Model, and email you when it's ready. You review everything before it's saved, and you can turn either off anytime in Personal World Model.";
+  "One will look up public information about you to prepare your Personal World Model, and email you when it's ready. You review everything before it's saved, and you can turn either off anytime in Personal World Model.";
 
 export const PWM_RESEARCH_DISCLOSURE_COMPACT =
   "One looks up public information about you and emails you when your Personal World Model is ready. Review before saving. Turn either off anytime.";

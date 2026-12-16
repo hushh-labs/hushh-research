@@ -117,10 +117,10 @@ export function ownerPacketStatus(packet: DrivePacket): OwnerPacketStatus {
   // A version that isn't ready is never current, so the server sends it as stale. Its own state says
   // more than "Checking", except for the stand-in, which is incomplete only while it is checked again.
   const checkedAgain = isCheckingPlaceholder(packet);
-  if (packet.state === "unable_to_verify" && !checkedAgain) return { word: "Couldn’t check", tone: "attention", order: 3, detail: "Agent One couldn’t confirm what’s in it." };
+  if (packet.state === "unable_to_verify" && !checkedAgain) return { word: "Couldn’t check", tone: "attention", order: 3, detail: "One couldn’t confirm what’s in it." };
   if (packet.state === "incomplete" && !checkedAgain && packetGaps(packet).length > 0) return { word: "Needs attention", tone: "attention", order: 3, detail: "It can’t be listed yet." };
   if (packet.freshness === "stale" || packet.state !== "ready") return { word: "Checking", tone: "waiting", order: 4,
-    detail: packet.listingEnabled ? "Agent One is checking its files. Buyers can’t buy it until then." : "Agent One is checking its files." };
+    detail: packet.listingEnabled ? "One is checking its files. Buyers can’t buy it until then." : "One is checking its files." };
   if (packet.listingEnabled) return { word: "Listed", tone: "listed", order: 1, detail: "Connections can see it and ask to buy. You approve each buyer." };
   if (!packet.canList) return { word: "Too large to list", tone: "attention", order: 3, detail: "A packet over 120 documents can’t be listed." };
   if (packet.listingRevision > 0) return { word: "Not listed", tone: "ready", order: 2, detail: "Only you can see it." };
@@ -191,7 +191,7 @@ export function ownerPacketPrice(packet: DrivePacket): number | null {
   return packet.state === "building" ? null : packet.listingEnabled || packet.canList ? packet.priceCents : null;
 }
 
-/** "Oct 13, 2026": when Agent One last checked a packet. */
+/** "Oct 13, 2026": when One last checked a packet. */
 export function checkedDate(value: string): string {
   return new Date(value).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }

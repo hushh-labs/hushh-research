@@ -42,7 +42,7 @@ describe("IntroStep", () => {
       expect(onLogin).not.toHaveBeenCalled();
       if (index < titles.length - 1) fireEvent.click(screen.getByRole("button", { name: "Next", exact: true }));
     }
-    const carousel = screen.getByRole("region", { name: "Meet Agent One" });
+    const carousel = screen.getByRole("region", { name: "Meet One" });
     fireEvent.keyDown(carousel, { key: "ArrowLeft" });
     expect(screen.getByRole("heading", { name: titles[2] })).toBeInTheDocument();
     fireEvent.keyDown(carousel, { key: "ArrowRight" });

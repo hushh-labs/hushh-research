@@ -92,14 +92,14 @@ function renderInConnectorsPane() {
             <SettingsGroup density="compact">
               <SettingsRow
                 title="Background Drive access"
-                description="Agent One works while you’re away."
+                description="One works while you’re away."
                 trailing={
                   <Switch size="ios" aria-label="Background Drive access" checked onCheckedChange={() => {}} />
                 }
               />
               <SettingsRow
                 title="Prepare packets"
-                description="Agent One won’t prepare new packets."
+                description="One won’t prepare new packets."
                 trailing={
                   <Switch size="ios" aria-label="Prepare packets" checked={false} onCheckedChange={() => {}} />
                 }

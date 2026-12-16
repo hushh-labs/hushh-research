@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * hussh careers, from Agent One chat.
+ * hussh careers, from One chat.
  *
- * There is no Career agent on the roster. When someone asks Agent One about
+ * There is no Career agent on the roster. When someone asks One about
  * jobs at hussh, it lists the open roles from careers.hushh.ai and, after the
  * owner taps the confirmation card, applies with the resume saved in their
  * PKM. Mounted app-wide (like global-consent-action-handlers) because chat is

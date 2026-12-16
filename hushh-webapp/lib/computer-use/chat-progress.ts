@@ -23,7 +23,7 @@ const BLOCKED_BROWSER_TASK_MESSAGES: Record<string, string> = {
   BROWSER_TASK_ACTIVE: "A browser session is already active.",
   BROWSER_DESTINATION_REFUSED: "That website isn’t allowed in this browser mode.",
   BROWSER_MODEL_RATE_LIMITED: "Browser AI is busy right now. Try again shortly.",
-  BROWSER_DRAINING: "Agent One is restarting. Try again in a moment.",
+  BROWSER_DRAINING: "One is restarting. Try again in a moment.",
   BROWSER_TASK_REQUEST_INVALID: "Browser request could not be prepared.",
 };
 
@@ -54,7 +54,7 @@ export function browserTaskProgress(content: unknown, ownerId: string) {
   const code = typeof record?.code === "string" ? record.code : "";
   const blockedMessage =
     BLOCKED_BROWSER_TASK_MESSAGES[code] ??
-    "Browser isn’t available on this Agent One yet.";
+    "Browser isn’t available on this One yet.";
   return {
     accepted,
     taskId: accepted ? (binding.task_id as string) : undefined,

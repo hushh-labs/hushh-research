@@ -99,7 +99,7 @@ describe("Navbar bottom chrome contract", () => {
     expect(bottomShell).toContain("items-center gap-1 ");
     expect(agentBar).toContain('data-agent-dock="one-agent-dock"');
     expect(agentBar).toContain('role="group"');
-    expect(agentBar).toContain('aria-label="Agent One"');
+    expect(agentBar).toContain('aria-label="One"');
     // Shared presentation is used by both text and voice, without taking authority.
     const dockSurface = read("components/agent/agent-bar-surface.tsx");
     expect(agentBar).toContain("<AgentBarSurface");

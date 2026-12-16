@@ -571,7 +571,7 @@ function OwnerBrowserTasks({
           <div className="space-y-0.5">
             <p className="text-[13px] font-semibold leading-[1.35] text-foreground">Browser needs review</p>
             <p className="text-xs leading-snug text-muted-foreground">
-              Agent One restarted. Check the website before starting
+              One restarted. Check the website before starting
               again; the last action won’t be repeated.
             </p>
           </div>

@@ -2573,7 +2573,7 @@ export function AgentChatWorkspace({
             ? latestStep.message || latestStep.label
             : uniqueDomains.length >= 2
               ? `${uniqueDomains.slice(0, 3).join(" · ")} · ${informative.length} steps`
-              : `${uniqueDomains[0] ?? "Agent One"} · ${informative.length} steps`;
+              : `${uniqueDomains[0] ?? "One"} · ${informative.length} steps`;
         const subtitle =
           informative.length === 1 ? latestStep.label : latestStep.message || undefined;
         recordAgentActionRun({
@@ -2608,7 +2608,7 @@ export function AgentChatWorkspace({
             id: directRunId,
             category: "chat",
             title: hasStructuredCard ? "Prepared interactive card" : "Reasoned reply",
-            subtitle: hasThought ? "Completed with thought trace" : "Agent One",
+            subtitle: hasThought ? "Completed with thought trace" : "One",
             icon: "action",
             status: "done",
             startedAtMs: msg.sentAtMs || nowMs,

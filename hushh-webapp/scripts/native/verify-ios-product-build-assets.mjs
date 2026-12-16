@@ -5,7 +5,7 @@
  * assets required by the private agent voice entrypoint.
  *
  * This is deliberately an asset/build check, not a second authority check.
- * Agent One's generated gateway, consent policy, directive ledger, and
+ * One's generated gateway, consent policy, directive ledger, and
  * verified settlement remain the only action authority and are verified by the
  * existing voice/plugin contracts before this script runs.
  *

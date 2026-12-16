@@ -6,9 +6,9 @@ Canonical visual owner: [Operations Index](README.md). Use that map for the top-
 
 ## Purpose
 
-This document defines the canonical brand, primary `.si` domain family, and compatibility-identifier contract for `hussh` (`Human Secure Socket Host`) and `One` (`🤫 One`, `Agent One`).
+This document defines the canonical brand, primary `.si` domain family, and compatibility-identifier contract for `hussh` (`Human Secure Socket Host`) and `One` (`🤫 One`).
 
-In brand and product prose, spell the company name lowercase **`hussh`** (preserving the structural `ssh` and glossy shushing mark) and always capitalize the product **`One`** (`One`, `Agent One`, `Kai`, `Nav`). Title-case `Hussh` remains accepted in legacy headings and technical diagram labels where sentence-start or historical prose requires it; never spell the public brand `Hushh` or lowercase `one` when naming the product.
+In brand and product prose, spell the company name lowercase **`hussh`** (preserving the structural `ssh` and glossy shushing mark) and always capitalize the product **`One`** (`One`, `Kai`, `Nav`). Do not write `Agent One`: the founder retired it as a product name on Dec 15, 2026 ([#11025](https://github.com/hushh-labs/hushh-research/issues/11025)). Title-case `Hussh` remains accepted in legacy headings and technical diagram labels where sentence-start or historical prose requires it; never spell the public brand `Hushh` or lowercase `one` when naming the product.
 
 **Information, not `data` (Vocabulary Standard):** Use **`information`** instead of `data` across all product, architecture, and founder prose (`Personal Information Agent`, `personal information`, `your information`, `owner information`). Preserve literal technical and compatibility identifiers (`hushh-pda`, `database`, `metadata`, API field names, SQL identifiers, and DOM attributes) unchanged so runtime and storage contracts never break.
 

@@ -146,7 +146,7 @@ const PuppyPlacement = memo(function PuppyPlacement({ ownerId, ...props }: Puppy
     : checking ? "Checking your agent…"
     : failed ? "Couldn’t check your agent."
     : status?.hostingMode === "hussh_pods" ? "Puppy is unavailable on this private pod."
-    : status?.hostingMode === "pending" ? "Finish setting up Agent One to connect Puppy."
+    : status?.hostingMode === "pending" ? "Finish setting up One to connect Puppy."
     : "Set up a private pod to connect Puppy.";
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col p-4", props.className)}

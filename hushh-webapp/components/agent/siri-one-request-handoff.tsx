@@ -20,7 +20,7 @@ const REQUEST_HANDOFF_TIMEOUT_MS = 150_000;
  * Thin foreground component that:
  * 1. Subscribes to the stable request runtime
  * 2. Waits for auth/owner readiness
- * 3. Hands off the claimed request text to the existing Agent One voice owner
+ * 3. Hands off the claimed request text to the existing One voice owner
  *
  * No microphone startup. No model execution inside cleanup.
  * The runtime owns the claim lifecycle; this component only orchestrates.
@@ -78,7 +78,7 @@ export function SiriOneRequestHandoff() {
           if (!(await oneSystemRequestRuntime.markAppOwned())) return;
           await oneSystemRequestRuntime.complete(
             "completed",
-            "Agent One is already handling your request.",
+            "One is already handling your request.",
           );
         })();
         return;
@@ -94,11 +94,11 @@ export function SiriOneRequestHandoff() {
           .getState()
           .setStatus(
             "error",
-            "Agent One could not open this command request. Open the app and try again.",
+            "One could not open this command request. Open the app and try again.",
           );
         void oneSystemRequestRuntime.complete(
           "handoff_timeout",
-          "Agent One could not open the command surface in time. Try again in the app.",
+          "One could not open the command surface in time. Try again in the app.",
         );
       }, Math.max(0, Math.min(REQUEST_HANDOFF_TIMEOUT_MS, state.invocation.handoffDeadlineAt - Date.now())));
     });
@@ -119,8 +119,8 @@ export function SiriOneRequestHandoff() {
         await oneSystemRequestRuntime.complete(
           outcome.outcome === "accepted" ? "completed" : "failed",
           outcome.outcome === "accepted"
-            ? "Agent One is handling your request."
-            : "Agent One could not open the command surface. Try again in the app.",
+            ? "One is handling your request."
+            : "One could not open the command surface. Try again in the app.",
         );
       })();
     };

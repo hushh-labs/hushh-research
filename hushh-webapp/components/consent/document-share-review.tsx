@@ -133,7 +133,7 @@ const OUTCOME_LABELS: Record<string, string> = {
   unknown: "Checking the outcome",
   succeeded: "Shared",
   preexisting: "Access already existed",
-  present_unattributed: "Access exists outside Agent One",
+  present_unattributed: "Access exists outside One",
   rejected: "Could not share",
   not_dispatched: "Not shared",
   needs_review: "Review needed",
@@ -174,7 +174,7 @@ const STAGE_LABELS: Record<PrepareStage, string> = {
   checking: "Checking coverage…",
 };
 const TRUST_DESCRIPTION =
-  "Agent One shares any Drive file they request, including future files, without asking. This can happen while you’re away if background preparation is on. You can stop future sharing anytime.";
+  "One shares any Drive file they request, including future files, without asking. This can happen while you’re away if background preparation is on. You can stop future sharing anytime.";
 const CHECKBOX_CLASS = "size-5 border-2 border-foreground/40";
 // A decision-grade success action needs a darker fill so white label text stays
 // legible in both colour schemes. The general success token is intentionally
@@ -1583,7 +1583,7 @@ function UnlockedDocumentReview({
               </li>)}
             </ul> : null}
             {(agentPackage.provisionalFiles?.length || agentPackage.selectedFiles?.length) ?
-              <HelperText>Scores are Agent One assessments, not measured accuracy.</HelperText> : null}
+              <HelperText>Scores are One's assessments, not measured accuracy.</HelperText> : null}
           </details> : null}
         {review.trustedAuto !== true && snapshot && UNDECIDED.has(snapshot.status.status) ? <Button data-consent-role="compact-action"
           size="standard" variant={denyConfirm.armed ? "destructive" : "none"}
@@ -1601,10 +1601,10 @@ function UnlockedDocumentReview({
         : review.preparationError === "payment_not_ready" ?
           <BodyText>Current access could not be verified. Checkout is paused.</BodyText>
         : review.preparationError === "background_preparation_required" ? <div className="space-y-3">
-          <BodyText>Turn on background access so Agent One can prepare this packet.</BodyText>
+          <BodyText>Turn on background access so One can prepare this packet.</BodyText>
           <Button data-consent-role="primary-action" size="prominent" disabled={locked} onClick={enableBackground}>Enable background Drive access</Button>
         </div> : <HelperText>{agentPackage.status === "preparing"
-          ? "Agent One is preparing this packet."
+          ? "One is preparing this packet."
           : agentPackage.status === "allowed"
             ? review.paymentRequired ? "The requester pays before this approved package is shared." : "Your approved package is being shared."
           : agentPackage.confidenceBasis === "provider_search" && agentPackage.status === "ready"
@@ -1615,10 +1615,10 @@ function UnlockedDocumentReview({
               : agentPackage.coverageStatus === "unknown" ? "Coverage could not be verified."
               : "This packet needs a fresh assessment before Allow."
           : agentPackage.status === "no_match"
-            ? "Agent One could not prepare a packet for this request."
+            ? "One could not prepare a packet for this request."
           : agentPackage.status === "stale"
             ? "This packet needs a fresh assessment."
-            : "Agent One couldn’t finish checking this request."}</HelperText>}
+            : "One couldn’t finish checking this request."}</HelperText>}
         <DocumentPackageActions review={review} agentPackage={agentPackage}
           undecided={!!snapshot && UNDECIDED.has(snapshot.status.status)} locked={locked}
           ownerDecision={ownerDecision} denyConfirm={denyConfirm} allowClass={ALLOW_CLASS}
@@ -1634,7 +1634,7 @@ function UnlockedDocumentReview({
           periodEnd={review.purpose.periodEnd}
           periodNote={ownerPeriodNote}
           paymentRequired={review.paymentRequired === true}
-          description={review.paymentRequired ? "Allow this exact package at your chosen price. Files are shared after the requester pays." : "Allow Agent One to share this exact package."}
+          description={review.paymentRequired ? "Allow this exact package at your chosen price. Files are shared after the requester pays." : "Allow One to share this exact package."}
           oneCopyRequested={review.oneCopyRequested === true}
           estimateCents={review.estimateCents ?? null}
           initialAmountCents={agentPackage.suggestedPriceCents ?? review.priceCents ?? null}
@@ -1663,11 +1663,11 @@ function UnlockedDocumentReview({
         {ownerPeriodNote ? <HelperText>{ownerPeriodNote}</HelperText> : null}
         <HelperText>{priceOnly ? "Set a price for this request. Files are shared after payment." : review.autoshare === true
           ? review.paymentRequired === true
-            ? "Allow and Agent One sends every matching file you can share once they pay."
-            : "Allow and Agent One sends every matching file you can share."
+            ? "Allow and One sends every matching file you can share once they pay."
+            : "Allow and One sends every matching file you can share."
           : review.paymentRequired === true
           ? "Allow to set a price and search Drive. You may need to choose the exact files before payment and sharing."
-          : "Allow Agent One to search Drive. You may need to choose the exact files before sharing."}</HelperText>
+          : "Allow One to search Drive. You may need to choose the exact files before sharing."}</HelperText>
         <FlowActionGroup
           primary={
             <Button data-consent-role="primary-action" size="prominent" variant="none" className={ALLOW_CLASS} disabled={locked}
@@ -1729,12 +1729,12 @@ function UnlockedDocumentReview({
         {review.preparationError === "date_range_required" ? (
           <BodyText>This request needs exact start and end dates. Ask the requester to send a new request with both dates.</BodyText>
         ) : review.preparationError === "background_preparation_required" ? <div className="space-y-3">
-          <BodyText>Turn on background access so Agent One can resume this request.</BodyText>
+          <BodyText>Turn on background access so One can resume this request.</BodyText>
           <Button data-consent-role="primary-action" size="prominent" disabled={locked} onClick={enableBackground}>Enable background Drive access</Button>
         </div> : <HelperText>
           {review.autoshare === true
-            ? `${review.paymentRequired === true ? "After payment, " : ""}Agent One sends every matching file you can share, in batches. You can close this.`
-            : "Agent One searches Drive and shares selected files. You can close this window; the requester sees each original only after Google Drive confirms access."}
+            ? `${review.paymentRequired === true ? "After payment, " : ""}One sends every matching file you can share, in batches. You can close this.`
+            : "One searches Drive and shares selected files. You can close this window; the requester sees each original only after Google Drive confirms access."}
         </HelperText>}
         {ownerPeriodNote ? <HelperText>{ownerPeriodNote}</HelperText> : null}
         {search && review.preparationError !== "date_range_required" ? <HelperText>{search.matched.toLocaleString()} file candidates{review.autoshare === true && search.status === "completed" ? "" : " so far"}
@@ -1828,7 +1828,7 @@ function UnlockedDocumentReview({
               {search.coverage.excludedByTopicCount?.toLocaleString()} files in matching folders were excluded because their names did not match this request. Review Drive if a document is missing.
             </HelperText> : null}
             {v1ManualReview ? <HelperText>
-              Only Agent One&apos;s verified matches can be selected.
+              Only One&apos;s verified matches can be selected.
             </HelperText> : ownerReviewRequired ? <HelperText>
               Dates inside files haven&apos;t been checked. Select the exact files before sharing.
             </HelperText> : search.coverage.dateBasis === "activity_union" ? <HelperText>

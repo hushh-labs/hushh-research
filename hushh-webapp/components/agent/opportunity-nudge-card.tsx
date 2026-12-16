@@ -32,13 +32,13 @@ function PaymentsComingSoonChip() {
 }
 
 /**
- * Proactive Information Marketplace flashcards on Agent One. Unlike the derived-
+ * Proactive Information Marketplace flashcards on One. Unlike the derived-
  * fresh nudges elsewhere (Gmail, Location), these are durable signals (migration
  * 077) with a persisted lifecycle: "Remind me later" snoozes to tomorrow, Dismiss
  * hides for good, and "Publish for offers" runs the real consent-first posture
  * flow then records the signal as published — all surviving reloads and days.
  *
- * The whole loop the Information Marketplace promises starts here: open Agent One
+ * The whole loop the Information Marketplace promises starts here: open One
  * → a card greets you → publish → buyers can reach you.
  */
 

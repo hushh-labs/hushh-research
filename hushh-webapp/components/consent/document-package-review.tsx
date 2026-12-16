@@ -46,7 +46,7 @@ export function DocumentPackageDetails({ review, agentPackage, hairlines: HAIRLI
           {agentPackage.confidenceScore !== null ? <Fact label="Agent assessment" value={`${agentPackage.confidenceScore}/100`} /> : null}
           {agentPackage.importanceScore !== null ? <Fact label="Importance" value={`${agentPackage.importanceScore}/500`} /> : null}
           </dl>
-        {agentPackage.confidenceScore !== null ? <HelperText>Agent One&apos;s assessment is not a measured probability of correctness.</HelperText> : null}
+        {agentPackage.confidenceScore !== null ? <HelperText>One&apos;s assessment is not a measured probability of correctness.</HelperText> : null}
         {agentPackage.priceReason ? <HelperText className="[overflow-wrap:anywhere]">{agentPackage.priceReason}</HelperText> : null}
         {agentPackage.selectedFiles?.length ? <div className="mt-3">
           <MediumRowLabel as="span">Included files</MediumRowLabel>

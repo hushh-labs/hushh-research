@@ -8,7 +8,7 @@ must use an API, command, schema or compatibility contract.
 | Name | Meaning and current boundary |
 | --- | --- |
 | Hussh | The platform, trust model and infrastructure. Its architectural expansion is Human Secure Socket Host. |
-| One / Agent One | The private agent and root ADK coordinator. It owns the relationship and delegates bounded work. |
+| One | The private agent and root ADK coordinator. It owns the relationship and delegates bounded work. The founder retired "Agent One" as a product name on Dec 15, 2026 ([#11025](https://github.com/hushh-labs/hushh-research/issues/11025)): say One. Identifiers such as `agent-one-*` and `AgentOne*` stay as literal compatibility names. The installed app name and the name Siri hears are copy-sensitive runtime strings and change only with their own release plan. |
 | Kai | One’s finance specialist. Existing Kai-named routes, generated action contracts and package symbols remain literal compatibility interfaces. |
 | Nav | The bounded privacy and consent specialist. It is not a separate security process that contains arbitrary agent code. |
 | KYC | The identity-workflow specialist under One, with its own admitted scopes. |

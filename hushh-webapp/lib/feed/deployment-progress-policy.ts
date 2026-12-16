@@ -194,24 +194,24 @@ export type DeploymentCopy = { title: string; description: string };
  */
 const DEPLOYMENT_COPY: Record<AgentDeploymentState, DeploymentCopy> = {
   reserved: {
-    title: "Setting up Agent One",
-    description: "Reserving Agent One's identity.",
+    title: "Setting up One",
+    description: "Reserving One's identity.",
   },
   provisioning: {
-    title: "Setting up Agent One",
+    title: "Setting up One",
     description: "Building a private space that only your agent can reach.",
   },
   connecting: {
-    title: "Setting up Agent One",
-    description: "Agent One is starting up and introducing itself.",
+    title: "Setting up One",
+    description: "One is starting up and introducing itself.",
   },
   active: {
-    title: "Agent One is ready",
+    title: "One is ready",
     description: "It is running in your own private space.",
   },
   failed: {
     title: "Setup did not finish",
-    description: "Agent One could not be set up. Nothing was lost.",
+    description: "One could not be set up. Nothing was lost.",
   },
 };
 

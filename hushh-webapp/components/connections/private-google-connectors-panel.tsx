@@ -227,7 +227,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       const updated = await setConnectorBackgroundPrep(connector, next, { isCurrent: current });
       if (current()) setBackgroundConfig(updated);
     } catch {
-      if (current()) setMessage('Agent One could not update background settings. Try again.');
+      if (current()) setMessage('One could not update background settings. Try again.');
     } finally {
       if (current()) setBackgroundBusy(null);
     }
@@ -263,7 +263,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         if (outcome.legacyCleanup === 'unconfirmed') setMessage('Google connected. The previous connection still needs verification.');
       }
       if (current()) await refresh({ force: true, includeAccounts: !disconnect, connector });
-    } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
+    } catch { if (current()) setMessage('One could not be reached. Try again.'); }
     finally { if (pending.current === operation) { pending.current = null; if (current()) setBusy(null); } }
   };
   const addConnectorAccount = async (connector: GoogleConnector = 'gmail') => {
@@ -285,7 +285,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         return;
       }
       if (current()) await refresh({ force: true, includeAccounts: true });
-    } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
+    } catch { if (current()) setMessage('One could not be reached. Try again.'); }
     finally { if (pending.current === operation) { pending.current = null; if (current()) setBusy(null); } }
   };
   const addMailAccount = () => addConnectorAccount('gmail');
@@ -308,7 +308,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         return;
       }
       if (current()) await refresh({ force: true, includeAccounts: true });
-    } catch { if (current()) setMessage('Agent One could not be reached. Try again.'); }
+    } catch { if (current()) setMessage('One could not be reached. Try again.'); }
     finally { if (pending.current === operation) { pending.current = null; if (current()) setMailAccountBusyId(null); } }
   };
   const reconnectMailAccount = (account: PrivateMailAccount) => reconnectConnectorAccount('gmail', account);
@@ -324,7 +324,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         await disconnectPrivateGoogleAccount(connector, account.accountId, account.credentialId);
       }
       if (current()) await refresh({ force: true, includeAccounts: true });
-    } catch { if (current()) setMessage(`Agent One could not disconnect that ${LABELS[connector]} account. Try again.`); }
+    } catch { if (current()) setMessage(`One could not disconnect that ${LABELS[connector]} account. Try again.`); }
     finally { if (pending.current === operation) { pending.current = null; if (current()) setMailAccountBusyId(null); } }
   };
   const disconnectMailAccount = (account: PrivateMailAccount) => disconnectConnectorAccount('gmail', account);
@@ -342,7 +342,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (check && !providerAccounts.length) return 'No accounts found. Refresh to check access.';
       if (providerAccounts.some(account => account.status === 'needs_reauth')) return 'Sign in again';
       if (!readable[connector] || (primary && !primary.capabilities.read)) return 'Read access not granted';
-      if (connector !== 'gmail' && connector !== 'calendar') return accountLead || 'Connected to Agent One';
+      if (connector !== 'gmail' && connector !== 'calendar') return accountLead || 'Connected to One';
       return managed[connector] && (!primary || primary.capabilities.manage)
         ? `${lead} · changes allowed after your confirmation`
         : `${lead} · reading only`;
@@ -388,7 +388,7 @@ function PrivateGoogleConnectorsView({ open, onBack, onClose, surface, showAcces
   const progressiveDisclosure = Boolean(onSelectConnector);
   return <section className="space-y-3" data-testid="private-google-connectors">
     {surface !== 'profile' && <Button variant="ghost" onClick={onClose ?? onBack}>Back</Button>}
-    {surface !== 'profile' ? <p className="text-sm text-muted-foreground">Connect Google directly to Agent One. Your agent asks you to confirm changes.</p> : null}
+    {surface !== 'profile' ? <p className="text-sm text-muted-foreground">Connect Google directly to One. Your agent asks you to confirm changes.</p> : null}
     {isProductionVisitorPostureEnabled() ? <p role="note" data-testid="connector-google-clearance-note" className="text-xs leading-5 text-muted-foreground">{GOOGLE_APPS_CLEARANCE_NOTE}</p> : null}
     {!enabled && <p role="status" className="px-1 text-xs text-muted-foreground">Sign in and unlock your vault to connect Google.</p>}
     <SettingsGroup title="Google Workspace" separatorInset>

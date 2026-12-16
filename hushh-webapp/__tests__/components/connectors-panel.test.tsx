@@ -1941,7 +1941,7 @@ describe("supported connector catalog", () => {
       await openDrive();
       const toggle = await screen.findByRole("switch", { name: "Background Drive access" });
       expect(toggle).toHaveAttribute("aria-checked", "true");
-      expect(screen.getByText("Agent One works while you’re away.")).toBeInTheDocument();
+      expect(screen.getByText("One works while you’re away.")).toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Retry Drive" })).not.toBeInTheDocument();
       expect(screen.getByText("Sharing and approval")).toBeInTheDocument();
       expect(screen.getByText(/Sharing a file requires your approval\. One inspects matching Drive files on demand/)).toBeInTheDocument();
@@ -2012,7 +2012,7 @@ describe("supported connector catalog", () => {
       state.liveBackground.mockResolvedValue(rebind);
       await act(async () => finish(rebind));
       await waitFor(() => expect(screen.getByRole("switch", { name: "Background Drive access" })).toHaveAttribute("aria-checked", String(rebind)));
-      expect(backgroundCaption()).toBe(rebind ? "Agent One works while you’re away." : "Paused while you’re away.");
+      expect(backgroundCaption()).toBe(rebind ? "One works while you’re away." : "Paused while you’re away.");
       expect(state.setLiveBackground).toHaveBeenCalledTimes(1);
       if (rebind) expect(state.liveBackground.mock.calls.length).toBeGreaterThan(1);
       if (mode === "renew") expect(state.liveBackground).toHaveBeenLastCalledWith("renewed-owner-token");
@@ -2035,7 +2035,7 @@ describe("supported connector catalog", () => {
       // Trying again and succeeding replaces the failure with the saved state.
       fireEvent.click(toggle);
       await waitFor(() => expect(toggle).toHaveAttribute("aria-checked", String(!saved)));
-      expect(backgroundCaption()).toBe(saved ? "Paused while you’re away." : "Agent One works while you’re away.");
+      expect(backgroundCaption()).toBe(saved ? "Paused while you’re away." : "One works while you’re away.");
     });
 
     it("shows an unknown state and offers retry when the current setting cannot be read", async () => {

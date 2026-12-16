@@ -74,7 +74,7 @@ export function useNativeAgentSettings(model: AgentSettingsController, active: b
     const canChooseHosted = canSwitchSandbox || (!hostedUnderMaintenance && status?.featureEnabled === true && ["pending", "unplaced"].includes(mode));
     const podsLabel = pooledSwitchAvailable ? "Hussh Confidential Sandbox" : "Hussh Pods";
     sections.push({ id: "hosting-choices-section", title: "Hosting choices", rows: [
-      { ...(canChoose ? action("hosting-own-cloud", "Bring your own cloud", onOpenOwnCloud, busy) : read("hosting-own-cloud", "Bring your own cloud")), detail: !byocSelectable && mode !== "byoc" ? "Run in your own Google Cloud or Microsoft Azure project." : status && !status.featureEnabled ? "New cloud setup is temporarily unavailable. Your existing setup is unchanged." : "Agent One and device relay. You approve updates.", ...(mode === "byoc" ? { trailing: "Current" } : !byocSelectable ? { trailing: "Coming soon" } : status && !status.featureEnabled ? { trailing: "Unavailable" } : mode === "pending" || mode === "hussh_pods" ? { trailing: "Continue" } : {}) },
+      { ...(canChoose ? action("hosting-own-cloud", "Bring your own cloud", onOpenOwnCloud, busy) : read("hosting-own-cloud", "Bring your own cloud")), detail: !byocSelectable && mode !== "byoc" ? "Run in your own Google Cloud or Microsoft Azure project." : status && !status.featureEnabled ? "New cloud setup is temporarily unavailable. Your existing setup is unchanged." : "One and device relay. You approve updates.", ...(mode === "byoc" ? { trailing: "Current" } : !byocSelectable ? { trailing: "Coming soon" } : status && !status.featureEnabled ? { trailing: "Unavailable" } : mode === "pending" || mode === "hussh_pods" ? { trailing: "Continue" } : {}) },
       {
         ...(canChooseHosted ? action("hosting-pods", podsLabel, canSwitchSandbox ? () => model.switchToPersonalSandbox() : model.chooseHosting, busy) : read("hosting-pods", podsLabel, isPersonalSandboxActive || pooledSwitchAvailable ? "Isolated Confidential Sandbox on Google Cloud." : mode === "hussh_pods" ? (activeHostedProvider ? `Dedicated pod on ${HOSTED_POD_PROVIDER_LABELS[activeHostedProvider]}. You approve updates.` : "Your dedicated Hussh-hosted pod. You approve updates.") : hostedUnderMaintenance ? "Dedicated hosting is unavailable for new setups." : "Dedicated pod on Google Cloud.")),
         detail: isPersonalSandboxActive || pooledSwitchAvailable
@@ -124,7 +124,7 @@ export function useNativeAgentSettings(model: AgentSettingsController, active: b
     sections.push({ id: "updates-actions-section", rows: actions });
     if (model.notice) sections.push({ id: "updates-outcome-section", rows: [read("updates-outcome", model.notice)] });
     if (mode === "byoc" && isOwnerCloudTarget(status?.deploymentTarget) && status?.browserActivationAvailable) sections.push({ id: "updates-browser-section", title: "Browser", rows: [
-      { ...action("updates-browser-review", "Review Browser setup", browser.inspect, browser.busy || busy || working), detail: "Research public pages with Agent One. Review access before enabling." },
+      { ...action("updates-browser-review", "Review Browser setup", browser.inspect, browser.busy || busy || working), detail: "Research public pages with One. Review access before enabling." },
       ...(!browser.review && browser.notice ? [read("updates-browser-outcome", browser.notice)] : []),
     ] });
     pages.push({ id: "software-updates", title: "Agent updates", sections });

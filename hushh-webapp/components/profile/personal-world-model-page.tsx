@@ -204,7 +204,7 @@ function statusCopy(input: {
       ? {
           kind: "outage",
           title: "Public search is paused right now",
-          body: `Agent One can’t reach its research service. ${line}`,
+          body: `One can’t reach its research service. ${line}`,
         }
       : { kind: "outage", title: "Research is taking a short break", body: line };
   }
@@ -231,7 +231,7 @@ function statusCopy(input: {
     return {
       kind: "off",
       title: "Public research is off",
-      body: "Turn it on and Agent One will look for public pages about you.",
+      body: "Turn it on and One will look for public pages about you.",
     };
   // Before the app-level reader attaches, or before its first read lands.
   if (!input.mounted || !result)

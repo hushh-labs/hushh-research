@@ -1108,7 +1108,7 @@ describe("One chat key transport", () => {
   });
 });
 
-describe("AG-UI Agent One client", () => {
+describe("AG-UI One client", () => {
   it("marks wire dispatch, response headers and first text without private timing details", async () => {
     publishValidatedAuthSessionOwner("user-1");
     mockTransport.readBody = true;
@@ -2429,7 +2429,7 @@ describe("AG-UI Agent One client", () => {
     mockTransport.failWith = Object.assign(new Error("private transport detail"), {
       code: "ENDPOINT_UNAVAILABLE:POD_DIRECT_NOT_READY",
     });
-    const expected = "Agent One connection is not ready. Open Hosting in Settings to reconnect, then try again.";
+    const expected = "One connection is not ready. Open Hosting in Settings to reconnect, then try again.";
     try {
       await expect(streamAgentChat({
         vaultKey: TEST_VAULT_KEY, userId: "user-1", message: "Hello",

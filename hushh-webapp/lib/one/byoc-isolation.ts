@@ -13,7 +13,7 @@ let inflightByocPromise: Promise<boolean> | null = null;
  * the standalone Finance / Kai workspace gate) must show their coming-soon gate.
  *
  * NEVER use this helper for Connector Custody (OAuth, Mail, Calendar, Drive,
- * Contacts, Plaid Vault, External MCP, Profile Connectors, or Agent One ADK).
+ * Contacts, Plaid Vault, External MCP, Profile Connectors, or One ADK).
  * All connector custody across both Confidential Sandbox (`hussh_pods`) and
  * External Private Cloud (`byoc`) is governed by `@/lib/one/connector-custody`.
  */

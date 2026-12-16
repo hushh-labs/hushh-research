@@ -62,7 +62,7 @@ export async function executeOneSystemActionThroughGateway(input: {
         label: action.label,
         routeBefore: input.getCurrentRoute().pathname,
         resultSummary:
-          "This action requires the secure Agent One runtime, which is not ready yet.",
+          "This action requires the secure One runtime, which is not ready yet.",
         reason: "server_direct_dispatch_unavailable",
       };
     }

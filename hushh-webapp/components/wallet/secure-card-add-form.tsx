@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Secure add-card form, shared by /one/wallet and the Agent One chat widget.
+ * Secure add-card form, shared by /one/wallet and the One chat widget.
  * Card secrets stay in this form until the wallet service encrypts them with
  * the owner's vault key. They never enter a chat message or a Server Action.
  */

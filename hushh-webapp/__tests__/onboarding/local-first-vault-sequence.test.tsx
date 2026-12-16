@@ -348,7 +348,7 @@ describe("flag ON — vault is the last step, after the migration", () => {
     await finishSetup();
 
     await waitFor(() => {
-      expect(screen.getByText("Agent One is ready")).toBeTruthy();
+      expect(screen.getByText("One is ready")).toBeTruthy();
     });
 
     CacheService.getInstance().invalidate(

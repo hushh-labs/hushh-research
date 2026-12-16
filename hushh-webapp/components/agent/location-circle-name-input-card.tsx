@@ -79,13 +79,13 @@ export function LocationCircleNameInputCard({
       } else if (result.status === "working") {
         setError("Creating your Circle. This request will update when it settles.");
       } else {
-        setError("Agent One could not create that Circle. Try again.");
+        setError("One could not create that Circle. Try again.");
       }
     } catch (caught) {
       setError(
         caught instanceof Error && caught.message
           ? caught.message
-          : "Agent One could not save the Circle name. Try again.",
+          : "One could not save the Circle name. Try again.",
       );
     } finally {
       setSubmitting(false);

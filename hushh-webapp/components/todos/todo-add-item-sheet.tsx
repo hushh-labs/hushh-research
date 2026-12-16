@@ -131,7 +131,7 @@ export function TodoAddItemSheet({
             Add item
           </SheetTitle>
           <SheetDescription className="sr-only">
-            This stays encrypted in Agent One.
+            This stays encrypted in One.
           </SheetDescription>
         </SheetHeader>
       )}

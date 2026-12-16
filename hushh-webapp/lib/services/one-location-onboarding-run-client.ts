@@ -888,7 +888,7 @@ async function fetchRunResult(
 ): Promise<LocationOnboardingRunResultV1> {
   const result = await fetchOptionalRunResult(path, options, auth, false);
   if (!result) {
-    throw new Error("Agent One returned an invalid Location task.");
+    throw new Error("One returned an invalid Location task.");
   }
   return result;
 }
@@ -927,12 +927,12 @@ async function fetchOptionalRunResult(
       throw new Error(
         response.status === 401
           ? "Sign in again to continue Location setup."
-          : "Agent One could not resume Location setup. Try again.",
+          : "One could not resume Location setup. Try again.",
       );
     }
     const parsed = parseLocationOnboardingRunResult(await response.json());
     if (!parsed) {
-      throw new Error("Agent One returned an invalid Location task.");
+      throw new Error("One returned an invalid Location task.");
     }
     // Keep only the monotonic receipt time and validated opaque identifiers;
     // the response body itself never enters the telemetry buffer.
@@ -1044,7 +1044,7 @@ export class OneLocationOnboardingRunClient {
       cancelled.run.revision <= refreshed.run.revision ||
       cancelled.directive !== null
     ) {
-      throw new Error("Agent One could not verify Location cancellation.");
+      throw new Error("One could not verify Location cancellation.");
     }
     return cancelled;
   }
