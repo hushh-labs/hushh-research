@@ -809,7 +809,8 @@ export function renderA2uiDisplayPrimitive(
                 <div
                   className={cn(
                     "mt-1.5 font-semibold leading-[1.2] tracking-[-0.025em] text-foreground tabular-nums",
-                    /^[$€£¥₹+\-−]?[\d,]+(?:\.\d+)?[%kKmMbB]?$/.test(val.trim())
+                    val.trim().length <= 10 &&
+                      /^[$€£¥₹+\-−]?[\d,]+(?:\.\d+)?[%kKmMbB]?$/.test(val.trim())
                       ? "whitespace-nowrap text-[17px] sm:text-[19px]"
                       : "break-words text-[18px] sm:text-[20px]",
                   )}
