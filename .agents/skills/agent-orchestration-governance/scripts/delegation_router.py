@@ -19,6 +19,24 @@ WORKFLOWS_DIR = Path(".agents/workflows")
 REPO_GLOBAL_AUTO_SPAWN_MARKER = "repo_global_auto_spawn"
 REPO_INTENT_LANE_MATCH_MARKER = "repo_intent_lane_match"
 
+# Guidance only. Phase text must never participate in intent or permission matching.
+PHASE_CHECKPOINTS = {
+    "start": "Confirm the user scope, source revision, ownership and available capacity before assigning work.",
+    "mid": "Check progress, blockers and retained paths. Follow up on overdue owners without releasing claims.",
+    "resume": (
+        "Before edits, reconcile the latest user boundaries, current host roster, retained paths "
+        "and live source revision. Resolve any mismatch first."
+    ),
+    "handoff": (
+        "Review evidence against the assignment. Verify cleanup and explicitly transfer or release "
+        "claims before reuse. Start cleared, authorized independent work immediately within verified capacity."
+    ),
+    "waiting": (
+        "While waiting for CI, continue authorized independent work. Keep blocked tasks queued "
+        "and recheck dependencies when CI reports a result."
+    ),
+}
+
 PR_GOVERNANCE_TRAIN_TERMS = (
     "async pr",
     "async train",
@@ -507,6 +525,7 @@ def route_delegation(
                          "Routed specialists are read-only. Only explicitly authorized isolated workers may edit disjoint files.",
         reasons=reasons,
         lanes=lanes,
+        checkpoint=PHASE_CHECKPOINTS[phase],
     )
 
 
@@ -519,6 +538,7 @@ def _text(payload: dict[str, Any]) -> str:
         f"Auto-spawn source: {payload['auto_spawn_source']}",
         f"Should delegate: {payload['should_delegate']}",
         f"Parent authority: {payload['parent_authority']}",
+        f"Checkpoint: {payload['checkpoint']}",
         "Reasons:",
     ]
     lines.extend(f"- {reason}" for reason in payload["reasons"])
@@ -537,7 +557,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Route prompt/path intent to repo-scoped evidence subagents.")
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--workflow", help="Workflow id, for example pr-governance-review.")
-    parser.add_argument("--phase", choices=("start", "mid"), default="start")
+    parser.add_argument("--phase", choices=tuple(PHASE_CHECKPOINTS), default="start")
     parser.add_argument("--prompt", default="")
     parser.add_argument("--paths", default="", help="Comma-separated changed or implicated paths.")
     parser.add_argument("--json", action="store_true")

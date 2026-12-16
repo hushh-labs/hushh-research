@@ -388,9 +388,47 @@ def _budget_checks(root: Path) -> list[str]:
     return errors
 
 
+def _phase_checks(root: Path) -> list[str]:
+    command = [sys.executable, str(ROUTER_PATH), "--root", str(root)]
+    markers = {
+        "start": ("scope", "ownership"),
+        "mid": ("progress", "overdue"),
+        "resume": ("Before edits", "user boundaries", "host roster", "retained paths", "live source"),
+        "handoff": ("Review evidence", "cleanup", "release claims", "Start cleared", "verified capacity"),
+        "waiting": ("waiting for CI", "continue authorized independent work", "dependencies"),
+    }
+    errors = []
+    for prompt, evidence in (("", False), ("git push", False), ("deploy production", True)):
+        args = command + ["--prompt", prompt]
+        baseline = json.loads(subprocess.check_output(args + ["--json"], text=True))
+        if baseline["phase"] != "start":
+            errors.append("default phase changed")
+        for phase, required in markers.items():
+            cli = args + ["--phase", phase]
+            result = json.loads(subprocess.check_output(cli + ["--json"], text=True))
+            checkpoint = result["checkpoint"]
+            if result["phase"] != phase or not all(term in checkpoint for term in required):
+                errors.append(f"missing {phase} checkpoint guidance")
+            if not prompt:
+                text = subprocess.check_output(cli + ["--text"], text=True)
+                if f"Checkpoint: {checkpoint}" not in text.splitlines():
+                    errors.append(f"{phase} JSON and text checkpoints differ")
+            for key in ("auto_spawn_authorized", "auto_spawn_source", "should_delegate", "parent_authority", "lanes"):
+                if result[key] != baseline[key]:
+                    errors.append(f"{phase} changed {key} for {prompt!r}")
+            if (result["should_delegate"] is not evidence or result["auto_spawn_authorized"] is not evidence
+                    or bool(result["lanes"]) != evidence
+                    or any(lane["sandbox_mode"] != "read-only" for lane in result["lanes"])):
+                errors.append(f"{phase} changed evidence-only routing for {prompt!r}")
+            if prompt and not any("parent-only action" in reason for reason in result["reasons"]):
+                errors.append(f"{phase} lost parent-only warning for {prompt!r}")
+    return errors
+
+
 def run(root: Path) -> list[str]:
     router = _load_router()
     errors = _budget_checks(root)
+    errors.extend(_phase_checks(root))
     for scenario in SCENARIOS:
         payload = router.route_delegation(
             root=root,
@@ -432,7 +470,7 @@ def main() -> int:
         for error in errors:
             print(f"ERROR: {error}")
         return 1
-    print(f"Agent router smoke passed: {len(SCENARIOS)} routing scenarios and budget checks")
+    print(f"Agent router smoke passed: {len(SCENARIOS)} routing scenarios, CLI phases and budget checks")
     return 0
 
 
