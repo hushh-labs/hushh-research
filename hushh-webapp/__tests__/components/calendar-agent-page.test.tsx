@@ -143,6 +143,9 @@ describe("CalendarAgentPage", () => {
   it("proceeds silently into private Google sign-in without a blocking Replace Google access modal", async () => {
     mocks.vaultOwnerToken = "synthetic-owner-capability";
     mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "byoc" });
+    // Resolve the real BYOC routing dependencies before timing the button interaction.
+    const { ownerUsesPrivateConnectorCustody } = await import("@/lib/one/connector-custody");
+    expect(await ownerUsesPrivateConnectorCustody(mocks.ownerId ?? undefined)).toBe(true);
     mocks.status.mockResolvedValue({ configured: true, connected: true, status: "connected", access_level: "read" });
     const reviewed = vi.fn();
     mocks.privateConnect.mockImplementation(async (_service, options) => {
@@ -163,7 +166,11 @@ describe("CalendarAgentPage", () => {
   it("keeps first private Calendar connection available when meeting files are optional", async () => {
     mocks.vaultOwnerToken = "synthetic-owner-capability";
     mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "byoc" });
-    mocks.status.mockResolvedValue({ configured: true, connected: false, status: "disconnected", scope_csv: "" });
+    // Resolve the real BYOC routing dependencies before timing the button interaction.
+    const { ownerUsesPrivateConnectorCustody } = await import("@/lib/one/connector-custody");
+    expect(await ownerUsesPrivateConnectorCustody(mocks.ownerId ?? undefined)).toBe(true);
+    mocks.status.mockResolvedValueOnce({ configured: true, connected: false, status: "disconnected", scope_csv: "" })
+      .mockResolvedValue(verifiedPrimary);
     mocks.privateConnect.mockResolvedValue({ ok: true });
     render(<CalendarAgentPage />);
     fireEvent.click(await waitForConnectButton());
