@@ -154,11 +154,13 @@ export function useProactiveAgentWake(input: {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
   }, []);
-  const reset = useCallback(() => {
+  const reset = useCallback((preserveUnknown = false) => {
     invalidate();
     setIsChecking(false);
     setEtaMs(0);
-    setLivePresence(null);
+    // A visibility change or a pending retry cannot verify an inconclusive probe.
+    // Owner and eligibility changes still clear the observation completely.
+    setLivePresence(previous => preserveUnknown && previous === "unknown" ? previous : null);
   }, [invalidate]);
 
   // Health changes update eligibility but must never start a keepalive.
@@ -178,7 +180,7 @@ export function useProactiveAgentWake(input: {
 
     const pending = issueWakeDeduped(userId, trigger);
     if (!pending) return;
-    reset();
+    reset(true);
     const request = generation.current;
     observing.current = true;
     timer.current = setTimeout(() => {
@@ -214,7 +216,7 @@ export function useProactiveAgentWake(input: {
       if (event) visibleEntry = document.visibilityState === "visible";
       if (document.visibilityState !== "visible" ||
           appInteractionCoordinator.getLifecycleSnapshot().state !== "active") {
-        reset();
+        reset(true);
         return;
       }
       // A lifecycle-only signal may rejoin a pending probe. Healthy pods still
