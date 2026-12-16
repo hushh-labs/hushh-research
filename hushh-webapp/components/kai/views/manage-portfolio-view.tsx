@@ -498,7 +498,7 @@ export function ManagePortfolioView() {
         {/* Summary Section */}
         <Card variant="none" effect="glass" showRipple={false}>
           <CardHeader>
-            <CardTitle className="text-base">Summary</CardTitle>
+            <CardTitle data-one-type-role="heading" className="text-one-heading">Summary</CardTitle>
           </CardHeader>
           <CardContent className="p-4 pt-0">
             <div className="grid grid-cols-2 gap-4">
@@ -542,7 +542,7 @@ export function ManagePortfolioView() {
         {/* Holdings Section */}
         <div>
           <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold">
+            <h2 data-one-type-role="heading" className="text-one-heading font-semibold">
               Holdings ({activeHoldings.length})
               {pendingDeleteCount > 0 ? (
                 <span className="ml-2 text-xs font-medium text-muted-foreground">
@@ -584,7 +584,7 @@ export function ManagePortfolioView() {
                               <div className="flex items-center gap-2">
                                 <span
                                   className={cn(
-                                    "font-bold text-lg",
+                                    "font-semibold text-one-heading",
                                     holding.pending_delete && "line-through text-muted-foreground"
                                   )}
                                 >

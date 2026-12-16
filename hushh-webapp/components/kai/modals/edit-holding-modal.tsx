@@ -396,6 +396,7 @@ export function EditHoldingModal({
       repositionInputs={false}
     >
       <DrawerContent
+        data-one-type-scale="16-14-12"
         className={cn(financeStyles.detail, financeStyles.holdingEditor)}
         onOpenAutoFocus={(event) => {
           if (validationIssue) {

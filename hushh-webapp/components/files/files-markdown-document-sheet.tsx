@@ -374,7 +374,7 @@ export function FilesMarkdownDocumentSheet({
       target.kind === "file" && !isMarkdownLikeFilename(target.entry.name);
 
     return (
-      <div className="flex min-h-0 flex-1 flex-col" onKeyDown={handleKeyDown}>
+      <div data-one-type-scale="16-14-12" className="flex min-h-0 flex-1 flex-col" onKeyDown={handleKeyDown}>
         <div className="shrink-0 space-y-2.5 border-b border-[color:var(--agent-md-rule)] px-4 pb-3 pt-3.5 sm:px-5 sm:pt-4">
           {/* Row 1: Full readable document title + single close action (zero duplicate X). */}
           <div className="flex items-start justify-between gap-3">
@@ -395,10 +395,16 @@ export function FilesMarkdownDocumentSheet({
                 <FileText className="size-4" />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="line-clamp-2 text-[15.5px] font-semibold leading-[21px] tracking-[-0.015em] text-foreground">
+                <p
+                  data-one-type-role="title"
+                  className="line-clamp-2 text-one-title font-semibold leading-[22px] tracking-[-0.015em] text-foreground"
+                >
                   {headerTitle}
                 </p>
-                <p className="mt-0.5 truncate text-[12px] leading-4 text-muted-foreground">
+                <p
+                  data-one-type-role="caption"
+                  className="mt-0.5 truncate text-one-caption leading-4 text-muted-foreground"
+                >
                   {headerSubtitle}
                 </p>
               </div>
@@ -601,7 +607,7 @@ export function FilesMarkdownDocumentSheet({
               {target.kind === "wiki" ? (
                 <>
                   <div className="space-y-1">
-                    <label htmlFor="wiki-note-title" className="text-xs font-medium">
+                    <label htmlFor="wiki-note-title" data-one-type-role="label" className="text-xs font-medium">
                       Title
                     </label>
                     <Input
@@ -613,7 +619,7 @@ export function FilesMarkdownDocumentSheet({
                     />
                   </div>
                   <div className="space-y-1">
-                    <label htmlFor="wiki-note-summary" className="text-xs font-medium">
+                    <label htmlFor="wiki-note-summary" data-one-type-role="label" className="text-xs font-medium">
                       TLDR
                     </label>
                     <Input
@@ -629,7 +635,7 @@ export function FilesMarkdownDocumentSheet({
               ) : null}
 
               <div className="flex items-center justify-between gap-2">
-                <label htmlFor="files-md-editor-body" className="text-xs font-medium">
+                <label htmlFor="files-md-editor-body" data-one-type-role="label" className="text-xs font-medium">
                   {target.kind === "wiki" ? "Details (Markdown)" : `${headerTitle} (Markdown)`}
                 </label>
                 <div className="flex items-center gap-2">
@@ -775,7 +781,7 @@ export function FilesMarkdownDocumentSheet({
             if (!nextOpen) setConfirmDiscardOpen(false);
           }}
         >
-          <AlertDialogContent>
+          <AlertDialogContent data-one-type-scale="16-14-12">
             <AlertDialogHeader>
               <AlertDialogTitle>Discard unsaved changes?</AlertDialogTitle>
               <AlertDialogDescription>
@@ -802,7 +808,7 @@ export function FilesMarkdownDocumentSheet({
             if (!nextOpen && !saving) setForgetTarget(null);
           }}
         >
-          <AlertDialogContent>
+          <AlertDialogContent data-one-type-scale="16-14-12">
             <AlertDialogHeader>
               <AlertDialogTitle>Forget this fact?</AlertDialogTitle>
               <AlertDialogDescription>
@@ -857,6 +863,7 @@ export function FilesMarkdownDocumentSheet({
       modal={isMobile}
     >
       <SheetContent
+        data-one-type-scale="16-14-12"
         side={isMobile ? "bottom" : "right"}
         showOverlay={isMobile}
         showCloseButton={false}

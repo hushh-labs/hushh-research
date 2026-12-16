@@ -841,19 +841,21 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
     vaultOwnerToken: "token", includeSos: false, includePublicLinks: true,
   }));
   expect(await screen.findByText(/Stopped 2 live shares/)).toBeTruthy();
-
   // Safety negative control: emergency_share (SMS / Save My Soul) must NOT auto-execute on mount.
   render(<LocationChatActionPanel proposal={{ id: "sms-emergency-1", action: "emergency_share", durationHours: 1 }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   expect(OneLocationService.startEmergencyOverride).not.toHaveBeenCalled();
   expect(await screen.findByRole("button", { name: "Start Save My Soul" })).toBeTruthy();
 
+  const finished = vi.fn();
   vi.mocked(pauseLocationUpdates).mockResolvedValueOnce(paused);
-  render(<LocationChatActionPanel proposal={{ id: "pause-2h", action: "pause_updates", durationHours: 2 }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  render(<LocationChatActionPanel onReviewFinished={finished} proposal={{ id: "pause-2h", action: "pause_updates", durationHours: 2 }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   expect(pauseLocationUpdates).not.toHaveBeenCalled();
   expect(screen.getByText(/Pause.*2 hours/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Pause updates" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Pause updates" }));
   await waitFor(() => expect(pauseLocationUpdates).toHaveBeenCalledWith("token", 2));
   const resume = await screen.findByRole("button", { name: "Resume now" });
+  expect(finished).toHaveBeenLastCalledWith("pause-2h", true);
+  expect(readOneLocationControlState("owner").paused).toBe(true);
   try {
     location.trusted = false;
     fireEvent.click(resume);
@@ -868,6 +870,32 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
   expect(await screen.findByText(/Location updates resumed/)).toBeTruthy();
   expect(pauseLocationUpdates).toHaveBeenCalledTimes(1);
   expect(resumeLocationUpdates).toHaveBeenCalledTimes(1);
+  expect(readOneLocationControlState("owner").paused).toBe(false);
+});
+
+test.each(["existing", "newer"])("resuming a timed pause preserves a separate device pause (%s)", async timing => {
+  const ownerId = "independent-pause";
+  const setPaused = (value: boolean) => updateOneLocationControlState(ownerId, current => ({ ...current, paused: value }));
+  setPaused(timing === "existing");
+  try {
+    vi.mocked(pauseLocationUpdates).mockResolvedValueOnce({ ...paused, user_id: ownerId });
+    vi.mocked(resumeLocationUpdates).mockResolvedValueOnce({
+      ...paused, user_id: ownerId, paused_until: null, pausedUntil: null, is_paused: false, isPaused: false,
+    });
+    render(<LocationChatActionPanel proposal={{ id: "timed", action: "pause_updates" }}
+      ownerId={ownerId} token="token" allowReview onUnlock={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Pause updates" }));
+    const resume = await screen.findByRole("button", { name: "Resume now" });
+    if (timing === "newer") {
+      setPaused(false);
+      setPaused(true);
+    }
+    fireEvent.click(resume);
+    expect(await screen.findByText(/still paused on this device/)).toBeTruthy();
+    expect(readOneLocationControlState(ownerId).paused).toBe(true);
+  } finally {
+    forgetOneLocationControlPreference(ownerId);
+  }
 });
 
 test.each([
@@ -1054,10 +1082,10 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   expect(parsedDep?.geofenceTrigger).toBe("check_in_on_departure");
   expect(parsedDep?.checkInMessage).toBe("Left office");
 
-  // LOC-056: Safe stop SOS
+  // LOC-056: Safe stop SOS (explicit confirmation required)
   render(<LocationChatActionPanel proposal={{ id: "sos-stop-1", action: "sos_stop" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   expect(OneLocationService.stopEmergencySos).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Stop Save My Soul" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop Save My Soul" }));
   await waitFor(() => expect(OneLocationService.stopEmergencySos).toHaveBeenCalledWith("token"));
   expect(await screen.findByText(/Trusted contacts notified you are safe/)).toBeTruthy();
 

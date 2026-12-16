@@ -171,7 +171,7 @@ function RiaBrochureSourceCaption({
 
   return (
     <p
-      className="px-[var(--settings-row-px)] py-[var(--settings-row-py)] text-[13px] text-muted-foreground"
+      className="px-[var(--settings-row-px)] py-[var(--settings-row-py)] text-one-caption text-muted-foreground"
       data-testid="ria-profile-brochure-source"
     >
       {href ? (
@@ -475,8 +475,8 @@ function RiaEmailVerifyCard({ onVerified }: { onVerified: () => Promise<void> })
       className="space-y-3 rounded-[22px] border border-[color:var(--border)] bg-[color:var(--card)] p-4 shadow-[0_8px_24px_rgba(62,48,30,0.05)]"
     >
       <div>
-        <p className="text-[15px] font-semibold">Verify with your work mail</p>
-        <p className="mt-0.5 text-[13px] text-muted-foreground">
+        <p data-one-type-role="heading" className="text-one-heading font-semibold">Verify with your work mail</p>
+        <p data-one-type-role="caption" className="mt-0.5 text-one-caption text-muted-foreground">
           We&apos;ll send a code.
         </p>
       </div>
@@ -528,9 +528,9 @@ function RiaEmailVerifyCard({ onVerified }: { onVerified: () => Promise<void> })
         </div>
       )}
       {sendFailed ? (
-        <p className="text-[13px] text-destructive">Couldn&apos;t send.</p>
+        <p className="text-one-caption text-destructive">Couldn&apos;t send.</p>
       ) : null}
-      {error ? <p className="text-[13px] text-destructive">{error}</p> : null}
+      {error ? <p className="text-one-caption text-destructive">{error}</p> : null}
     </div>
   );
 }
@@ -632,13 +632,13 @@ function RiaDossierCard() {
       {preparing ? (
         <div className="flex items-center gap-2">
           <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-          <p className="text-[15px] font-semibold">Preparing your dossier…</p>
+          <p data-one-type-role="heading" className="text-one-heading font-semibold">Preparing your dossier…</p>
         </div>
       ) : null}
       {ready ? (
         <>
           <div className="flex items-center justify-between gap-3">
-            <p className="text-[15px] font-semibold">Your dossier</p>
+            <p data-one-type-role="heading" className="text-one-heading font-semibold">Your dossier</p>
             <Button
               disabled={!dossier.markdown}
               onClick={() => setOpen((current) => !current)}
@@ -657,8 +657,8 @@ function RiaDossierCard() {
       {retryable || blocked ? (
         <div className="flex items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-[15px] font-semibold">Your dossier</p>
-            <p className="mt-0.5 text-[13px] text-destructive">
+            <p data-one-type-role="heading" className="text-one-heading font-semibold">Your dossier</p>
+            <p className="mt-0.5 text-one-caption text-destructive">
               {dossierFailureLabel(dossier.status)}
             </p>
           </div>
@@ -1019,7 +1019,7 @@ export function RiaProfileSection({
       <div className="space-y-4 rounded-[22px] border border-[color:var(--border)] bg-[color:var(--card)] p-5">
         <div>
           <p className="text-[16px] font-semibold">We couldn&apos;t load your profile</p>
-          <p className="mt-1 text-[13px] leading-relaxed text-muted-foreground">
+          <p className="mt-1 text-one-caption text-muted-foreground">
             Your adviser profile didn&apos;t come back. Try again, or set it up.
           </p>
         </div>
@@ -1056,8 +1056,8 @@ export function RiaProfileSection({
         data-testid="ria-profile-verification-row"
       >
         <div className="min-w-0">
-          <p className="text-[15px] font-semibold">Verification</p>
-          <p className="mt-0.5 text-[13px] text-muted-foreground">
+          <p data-one-type-role="heading" className="text-one-heading font-semibold">Verification</p>
+          <p data-one-type-role="caption" className="mt-0.5 text-one-caption text-muted-foreground">
             {verified ? "Your profile is verified." : "Verify to get your badge."}
           </p>
         </div>
@@ -1136,7 +1136,7 @@ export function RiaProfileSection({
         description="Update your services, fees, bio, and business location."
       >
         {draft ? (
-          <div className="space-y-6">
+          <div data-one-type-scale="16-14-12" className="space-y-6">
             <OnboardingStepServices
               servicesOffered={draft.servicesOffered}
               feeStructure={draft.feeStructure}
@@ -1170,7 +1170,8 @@ export function RiaProfileSection({
               isLoading={saving}
               onClick={handleSaveProfile}
               size="lg"
-              className="w-full text-[17px]"
+              data-one-type-role="action"
+              className="w-full text-one-caption"
             >
               Save changes
               <ArrowRight className="h-4 w-4" />
@@ -1180,7 +1181,7 @@ export function RiaProfileSection({
       </SettingsDetailPanel>
 
       <Dialog modal open={showLicense} onOpenChange={setShowLicense}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent data-one-type-scale="16-14-12" className="sm:max-w-lg">
           <DialogTitle>Update license data</DialogTitle>
           <DialogDescription>
             Refresh official regulator fields. Your bio, services, fees, mail,
@@ -1245,7 +1246,7 @@ export function RiaProfileSection({
           if (!open) setDeleteConfirmText("");
         }}
       >
-        <AlertDialogContent className="w-[calc(100%-1rem)] sm:max-w-lg">
+        <AlertDialogContent data-one-type-scale="16-14-12" className="w-[calc(100%-1rem)] sm:max-w-lg">
           <AlertDialogHeader>
             <AlertDialogTitle className="app-critical-title flex items-center gap-2">
               <AlertTriangle className="h-5 w-5" />

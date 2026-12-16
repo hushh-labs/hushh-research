@@ -43,7 +43,7 @@ export function BookingLinkDialog({ busy, error, canCreate, onSubmit, onClose }:
   };
 
   return <Dialog modal open onOpenChange={open => { if (!open && !busy) onClose(); }}>
-    <DialogContent className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-connect-type-scale="page"
+    <DialogContent className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page"
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
       <DialogHeader className={styles.header}><DialogTitle>New booking link</DialogTitle><DialogDescription>Guests pick a time that is free on your calendar.</DialogDescription></DialogHeader>
       <form className={styles.form} onSubmit={submit} aria-busy={busy}>
