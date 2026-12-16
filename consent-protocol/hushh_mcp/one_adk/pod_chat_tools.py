@@ -40,6 +40,7 @@ class PodChatSessionAccess:
     sessions: Any
     require_access: Callable[[], Awaitable[None]]
     main_conversation_id: str = ""
+    propose_task: Callable[..., Awaitable[dict]] | None = None
 
 
 _pod_chat_access: ContextVar[PodChatSessionAccess | None] = ContextVar(
@@ -360,13 +361,22 @@ async def rename_chat(
             "code": "MAIN_CHAT_RENAME_PROTECTED",
             "message": "Main Chat keeps its home title and cannot be renamed.",
         }
-    previous_title = _chat_tool_title(existing)
-    updated = await access.sessions.set_title(
-        app_name=_ONE_APP_NAME,
-        user_id=access.owner_id,
-        session_id=clean_id,
-        title=clean_title,
+    from hushh_mcp.one_adk.encrypted_session_service import (
+        ConversationTitleConflict,
+        prior_title_state,
+        title_revision,
     )
+
+    previous_title = _chat_tool_title(existing)
+    try:
+        updated = await access.sessions.set_title(
+            app_name=_ONE_APP_NAME,
+            user_id=access.owner_id,
+            session_id=clean_id,
+            title=clean_title,
+        )
+    except ConversationTitleConflict:
+        return {"status": "blocked", "code": "CHAT_TITLE_CHANGED"}
     if updated is None:
         return {
             "status": "not_found",
@@ -375,6 +385,11 @@ async def rename_chat(
         }
     await access.require_access()
     new_title = _chat_tool_title(updated)
+    revision = title_revision(updated)
+    if revision is not None:
+        previous_title = _chat_tool_title(
+            updated.model_copy(update={"state": prior_title_state(updated)})
+        )
     directive = {
         "kind": "action",
         "payload": {
@@ -383,7 +398,8 @@ async def rename_chat(
             "conversationId": clean_id,
             "title": new_title,
             "previousTitle": previous_title,
-            "undoable": False,
+            "titleRevision": revision,
+            "undoable": revision is not None,
         },
     }
     tool_context.state[f"{STATE_PENDING_DIRECTIVE}:chat_rename"] = directive
@@ -392,7 +408,7 @@ async def rename_chat(
         "conversation_id": clean_id,
         "title": new_title,
         "previous_title": previous_title,
-        "undoable": False,
+        "undoable": revision is not None,
         "directive": directive,
     }
 
@@ -572,6 +588,56 @@ async def propose_clear_or_delete_chat(
     }
 
 
+async def propose_chat_task(
+    request: str,
+    scope: Literal["read_chat", "save_note", "create_task"],
+    tool_context: ToolContext,
+    child_conversation_id: str | None = None,
+    child_title: str | None = None,
+) -> dict[str, Any]:
+    """Offer one task for owner review. Use an exact other chat ID or omit for a new chat.
+    Only give a child_title if the owner requested a name for a new chat.
+    Read only recent owner-local messages. Saving a Pod note or creating a personal task needs a second review.
+    This cannot authorize a run or an action. Ask the owner to review in Chat tasks.
+    """
+    from uuid import NAMESPACE_URL, uuid5
+
+    from hushh_mcp.one_adk import queued_input
+    from hushh_mcp.one_adk.external_read_boundary import external_read_active
+    from hushh_mcp.services.chat_key import request_has_chat_key
+
+    run = queued_input.current_run()
+    access, error = await _require_session_access(tool_context)
+    if (
+        error
+        or not access
+        or not access.propose_task
+        or not pod_mode()
+        or not run
+        or not run.run_id
+        or external_read_active(tool_context)
+        or run.owner_id != access.owner_id
+        or not request_has_chat_key(run.owner_id)
+        or run.conversation_id != tool_context.state.get("hussh:conversation_id")
+        or tool_context.session.app_name != _ONE_APP_NAME
+        or tool_context.session.id != run.conversation_id
+        or tool_context.session.user_id != run.owner_id
+    ):
+        return {"status": "blocked"}
+    try:
+        return await access.propose_task(
+            operation="propose",
+            request=request,
+            scope=scope,
+            conversation_id=run.conversation_id,
+            child_conversation_id=child_conversation_id,
+            child_title=child_title,
+            task_id=uuid5(NAMESPACE_URL, f"one:chat-task:{run.run_id}"),
+        )
+    except Exception:
+        return {"status": "unavailable"}
+
+
 CHAT_MANAGEMENT_TOOLS: tuple[Any, ...] = (
     list_chats,
     search_chats,
@@ -590,6 +656,10 @@ class ChatManagementToolset(BaseToolset):
     def __init__(self) -> None:
         super().__init__()
         self._tools: tuple[BaseTool, ...] = tuple(FunctionTool(fn) for fn in CHAT_MANAGEMENT_TOOLS)
+        from hushh_mcp.services.pod_chat_task_journal import enabled
+
+        if enabled():
+            self._tools += (FunctionTool(propose_chat_task),)
         self.declared_tools: tuple[BaseTool, ...] = self._tools
         self.declared_names: tuple[str, ...] = tuple(tool.name for tool in self._tools)
 
@@ -599,15 +669,18 @@ class ChatManagementToolset(BaseToolset):
     ) -> list[BaseTool]:
         if not pod_mode():
             return []
-        if readonly_context is None:
-            return list(self._tools)
         state = getattr(readonly_context, "state", None)
         getter = getattr(state, "get", None)
         if callable(getter):
             surface = getter(STATE_EXECUTION_SURFACE)
             if surface is not None and surface != "typed_chat":
                 return []
-        return list(self._tools)
+        return [
+            tool
+            for tool in self._tools
+            if tool.name != "propose_chat_task"
+            or (callable(getter) and getter(STATE_EXECUTION_SURFACE) == "typed_chat")
+        ]
 
 
 __all__ = [
