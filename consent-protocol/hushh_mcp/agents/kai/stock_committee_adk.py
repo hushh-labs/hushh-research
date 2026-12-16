@@ -499,7 +499,8 @@ async def fetch_shared_sec_facts(
 
         async def read_json(url: str) -> dict[str, Any]:
             import httpx
-            from hushh_mcp.services.http_clients import market_http_client
+
+            from hushh_mcp.market_data.http_pool import market_http_client
 
             async with market_http_client(
                 profile="sec_edgar",
