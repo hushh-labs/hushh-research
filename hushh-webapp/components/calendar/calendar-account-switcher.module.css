@@ -13,3 +13,4 @@
 .action { min-height: 44px; padding: 0 .1rem; border: 0; background: transparent; color: var(--app-accent); font: inherit; font-size: 16px; font-weight: 600; }
 .action:disabled { opacity: .55; }
 .foot { display: flex; justify-content: space-between; gap: 1rem; padding-top: .35rem; border-top: 1px solid color-mix(in srgb, var(--app-secondary-label) 26%, transparent); }
+.limit { margin: 0; color: var(--app-secondary-label); font-size: 14px; line-height: 20px; }

@@ -5,7 +5,7 @@ import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessor
 import { CheckCircle2, ChevronDown, Plus } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { calendarMenuAccountLimit } from "@/lib/calendar/calendar-account-status";
+import { MAX_CALENDAR_ACCOUNTS, calendarMenuAccountLimit } from "@/lib/calendar/calendar-account-status";
 import type { GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import styles from "@/components/gmail/mail-brief.module.css";
 import mailStyles from "@/components/gmail/mail-workspace.module.css";
@@ -44,7 +44,10 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
   const all = includeAll && usable.length > 1 && value === ALL;
   const chosen = usable.find(account => account.account_id === value) ?? (all ? null : usable[0] ?? null);
   const label = all ? `All ${usable.length} calendars` : chosen?.google_email || (accounts.length ? "Choose an account" : "Calendar");
-  const canAdd = accounts.length < calendarMenuAccountLimit(status);
+  const limit = calendarMenuAccountLimit(status);
+  const canAdd = accounts.length < limit;
+  // Said only for the real ceiling, never for an agent that has not listed its accounts.
+  const atLimit = accounts.length >= limit && limit >= MAX_CALENDAR_ACCOUNTS;
   const busy = disabled || manage.busy;
   const checked = <CheckCircle2 aria-label="Selected" className="size-5 text-[color:var(--app-accent)]" />;
   const accessory = (children: React.ReactNode) => <TopBarRouteAccessory>
@@ -93,7 +96,10 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
         <ul className={own.list}>
           {accounts.map(account => <li key={account.account_id} className={own.row}>
             <span className={own.badge} aria-hidden="true">{(calendarAccountKind(account.google_email).charAt(0) || "G").toUpperCase()}</span>
-            <span className={own.stack}><strong>{calendarAccountKind(account.google_email)}</strong><small>{account.google_email || "Google account"}</small></span>
+            <span className={own.stack}>
+              <strong>{calendarAccountKind(account.google_email)}{account.account_id === "default" ? " · Primary" : ""}</strong>
+              <small>{account.google_email || "Google account"}{account.connected ? "" : " · Sign in again"}</small>
+            </span>
             <span>
               {!account.connected ? <button type="button" className={own.action} disabled={busy} onClick={() => { setManaging(false); manage.onReconnect(account.account_id); }}>Sign in</button> : null}
               <button type="button" className={own.action} disabled={busy} aria-label={`Disconnect ${account.google_email || "account"}`} onClick={() => { setManaging(false); manage.onDisconnect(account.account_id); }}>Disconnect</button>
@@ -102,6 +108,8 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
         </ul>
         {canAdd ? <div className={own.foot}>
           <button type="button" className={own.action} disabled={busy} onClick={() => { setManaging(false); manage.onAddAccount(); }}>Add account</button>
+        </div> : atLimit ? <div className={own.foot}>
+          <p role="status" className={own.limit}>Calendar supports up to {limit} accounts. Disconnect one to add another.</p>
         </div> : null}
       </DialogContent>
     </Dialog>
