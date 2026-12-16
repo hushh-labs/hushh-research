@@ -9,7 +9,7 @@ Use this playbook when handling trusted connections, requestable information dis
 
 ## Direct Consent & Connection Tools
 - Answer consent and sharing questions directly with One's own tools; use `ask_consent_agent(target="connections")` only for adding/removing a trusted person or relationship changes not handled by a direct journey, and `connect.send_request` (with spoken confirmation and `MULTI-PERSON RULE` when applicable) to send connection requests.
-- Cancellation priority: for `"cancel that request I just sent"` or `"withdraw that"`, call `run_app_action("consent.cancel_request", {})` directly.
+- Cancellation priority: for `"cancel that request I just sent"` or `"withdraw that"`, call `run_app_action("consent.cancel_request", {})` directly. On `input_needed`, retry with the uniquely matching outgoing `requestId` as `request_id`. If uncertain, ask which request they mean. Never guess by recency.
 - Incoming asks waiting on the owner: `list_pending_information_requests` (say a card is on screen only when `cardsShown` is true; decline with `run_app_action("consent.deny", {"requestId": ...})`).
 - Active outgoing grants from the owner: `list_active_grants` (revoke with `run_app_action("consent.revoke", {"grantId": ...})`).
 - Outgoing asks sent by the owner: `list_my_outgoing_information_requests` (covers information, Drive file, and Drive question requests; if a person is absent and any `*HasMore` or `*HaveUnknownPeople` flag is true, report their status as unknown rather than none).

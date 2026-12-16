@@ -3574,8 +3574,6 @@ async def _list_outgoing_information_requests_only(
                 "sentAt": record.get("sentAt"),
             }
         )
-    # Keep the service's newest-first order for the unnamed "one I just sent"
-    # fallback, while each named handle remains keyed to its bundle identity.
     tool_context.state[_STATE_SENT_REQUEST_HANDLES] = handles
     return {
         "status": "ok",
@@ -5004,8 +5002,8 @@ def _resolved_directive_slots(
     is the whole property that makes doing this from chat safe, and the reason
     the handles exist rather than the real identifiers.
 
-    An unknown handle expands to nothing and the directive goes out as it came
-    in; the handler refuses it rather than guessing.
+    Cancellation returns no slots for an unresolved target so no directive
+    is parked. Other unresolved handles are refused by their browser handlers.
     """
     if action_id == "consent.request":
         proposal_id = str(slots.get("proposal_id") or slots.get("proposalId") or "").strip()
@@ -5049,20 +5047,18 @@ def _resolved_directive_slots(
         }
 
     if action_id == "consent.cancel_request":
-        handle = str(slots.get("request_id") or slots.get("requestId") or "").strip()
-        sent = tool_context.state.get(_STATE_SENT_REQUEST_HANDLES) or {}
-        if not isinstance(sent, dict) or not sent:
-            return slots
-        # "withdraw the one I just sent" is the usual case and names nothing.
-        # The listing parks its rows newest-first, so the first record is that
-        # request; named handles are keyed to the bundle and cannot retarget
-        # when a later listing changes order.
-        record = sent.get(handle) if handle else next(iter(sent.values()), None)
-        if not isinstance(record, dict):
-            return slots
+        # Only a single explicit handle can bind a cancellation. List position
+        # conveys no identity, even when just one request is visible.
+        handle = slots.get("request_id", slots.get("requestId"))
+        if not isinstance(handle, str) or slots.get("requestId", handle) != handle:
+            return {}
+        sent = tool_context.state.get(_STATE_SENT_REQUEST_HANDLES)
+        record = sent.get(handle.strip()) if isinstance(sent, dict) else None
+        if not isinstance(record, dict) or not record.get("bundleId"):
+            return {}
         return {
-            **slots,
-            "bundleId": record.get("bundleId"),
+            "request_id": handle.strip(),
+            "bundleId": record["bundleId"],
             "displayName": record.get("displayName"),
         }
 
@@ -5084,10 +5080,9 @@ async def run_app_action(
 ) -> dict[str, Any]:
     """Run a governed app action by its exact action id.
 
-    For the exact follow-up phrases "cancel that request I just sent", "cancel
-    the request I just sent", or "withdraw that", One calls
-    ``consent.cancel_request`` with an empty slot object; this tool resolves the
-    newest open request and parks one confirmation directive.
+    For consent.cancel_request, pass the matching outgoing requestId as
+    request_id. Empty slots return candidates. If the request is ambiguous,
+    ask the person which one they mean before staging app confirmation.
     Call list_app_actions first unless the person's own words are already a
     close match to a visible label -- do not decide this by how confident it
     feels. Pass required inputs in slots (e.g. {"symbol": "NVDA"}). The app
@@ -5259,29 +5254,6 @@ async def run_app_action(
                 "screen state."
             ),
         }
-
-    if clean_id == "consent.cancel_request" and not any(
-        clean_slots.get(key) for key in ("request_id", "requestId")
-    ):
-        # The generated action intentionally has no required input for the
-        # common phrase "cancel that request I just sent". Refresh the
-        # requester-owned projection here so the model does not need a
-        # separate listing turn before the app can stage its confirmation.
-        # The service still returns only safe handles to the model and the
-        # directive expands the newest handle server-side.
-        user_id, blocked = await _read_tool_user_id(tool_context)
-        if blocked is not None:
-            return blocked
-        if user_id is None:
-            raise AssertionError("_read_tool_user_id returned no user_id with blocked=None")
-        outgoing = await _list_outgoing_information_requests_only(tool_context, user_id=user_id)
-        if outgoing.get("status") != "ok":
-            return outgoing
-        if not outgoing.get("requests"):
-            return {
-                "status": "no_request_to_cancel",
-                "message": "There is no open information request from you to cancel.",
-            }
 
     onboarding = context.get("onboarding") if isinstance(context, dict) else {}
     onboarding = onboarding if isinstance(onboarding, dict) else {}
@@ -5514,10 +5486,42 @@ async def run_app_action(
         label = str(entry.get("label") or clean_id)
         return await _run_backend_direct_action(clean_id, clean_slots, tool_context, label=label)
 
+    outgoing = None
+    if clean_id == "consent.cancel_request":
+        # Recheck even a previously listed handle against this owner's open
+        # requests. A stale handle must never select a replacement.
+        user_id, blocked = await _information_read_user_id(tool_context)
+        if blocked is not None:
+            return blocked
+        if user_id is None:
+            raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+        outgoing = await _list_outgoing_information_requests_only(tool_context, user_id=user_id)
+        if outgoing["status"] != "ok":
+            return outgoing
+        if not outgoing["requests"] and not outgoing["hasMore"]:
+            return {
+                "status": "no_request_to_cancel",
+                "message": "There is no open information request from you to cancel.",
+            }
+
+    resolved_slots = _resolved_directive_slots(clean_id, clean_slots, tool_context)
+    if outgoing is not None and not resolved_slots:
+        return {
+            **outgoing,
+            "status": "input_needed",
+            "missing_slot": "request_id",
+            "message": "Which sent information request do you want to cancel?",
+            "next_step": (
+                "Use the matching requestId as request_id only if the person's request "
+                "identifies it. Otherwise ask which request they mean. Do not substitute "
+                "another request for a missing one."
+            ),
+        }
+
     # Resolve a parked proposal SERVER-SIDE before the directive leaves.
     directive_payload: dict[str, Any] = {
         "actionId": clean_id,
-        "slots": _resolved_directive_slots(clean_id, clean_slots, tool_context),
+        "slots": resolved_slots,
         "needsConfirmation": needs_confirmation,
         "trustedActivationRequired": trusted_activation,
     }
