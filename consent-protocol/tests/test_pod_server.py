@@ -92,6 +92,7 @@ def test_pod_surface_stays_within_reviewed_routes():
             "/api/one/a2a/card",
             "/api/one/a2a/message",
             "/api/one/agent-prompt",
+            "/api/one/pod/calendar/booking/{operation}",
             "/api/one/pod/files/worker",
             "/api/one/pod/gmail/push",
             "/api/one/pod/live",
@@ -444,6 +445,8 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/resolve",
         "/api/one/pod/connectors/gmail/accounts/{account_id}/receipts/sync-hint",
         "/api/one/pod/connectors/gmail/accounts/{account_id}/state/{state}/{operation}",
+        "/api/one/pod/calendar/booking/owner-grant",
+        "/api/one/pod/calendar/booking/owner-review",
         # Bounded To-do metadata; the routes still require an owner app session,
         # pkm.read and the current local Google grant (test_pod_todo_sources.py).
         "/api/one/pod/calendar/events",
@@ -610,6 +613,8 @@ def test_the_owner_reachable_surface_is_exactly_these_paths():
     # and static history seams independently of their ingress regex/shared prefix.
     owner_methods = {
         "/api/one/pod/information-exchange/prepare": {"POST"},
+        "/api/one/pod/calendar/booking/owner-grant": {"POST"},
+        "/api/one/pod/calendar/booking/owner-review": {"POST"},
         "/api/one/pod/browser/sessions/forget": {"POST"},
         "/api/one/pod/browser/tasks/{task_id}/events": {"GET"},
         "/api/one/pod/browser/tasks/{task_id}/credentials": {"GET"},
