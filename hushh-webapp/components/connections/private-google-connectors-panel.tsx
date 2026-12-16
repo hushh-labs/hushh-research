@@ -130,15 +130,14 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     clearReview();
     const sequence = ++reads.current;
     setCheckingDetail(activeDetailConnector);
-    if (activeDetailConnector || options?.connector || options?.includeAccounts) {
-      setAccountChecks(prev => {
-        if (options?.includeAccounts) return {};
-        const next = { ...prev };
-        if (activeDetailConnector) delete next[activeDetailConnector];
-        if (options?.connector) delete next[options.connector];
-        return next;
-      });
-    }
+    const overview = !activeDetailConnector;
+    setAccountChecks(prev => {
+      if (options?.includeAccounts) return {};
+      const next = { ...prev };
+      delete next[activeDetailConnector ?? "calendar"];
+      if (options?.connector) delete next[options.connector];
+      return next;
+    });
     const current = () => isOwnerCurrent() && reads.current === sequence;
     const target = options?.connector ?? activeDetailConnector;
     const refreshRow = async (connector: GoogleConnector) => {
@@ -153,7 +152,10 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       setManaged(prev => ({ ...prev, [connector]: snapshot.managed[connector] }));
       setReadable(prev => ({ ...prev, [connector]: snapshot.readable[connector] }));
       if (status === 'unavailable' || status === 'absent') return;
-      if (connector !== activeDetailConnector && connector !== options?.connector &&
+      // A cached connector summary cannot identify the current Calendar primary.
+      const verifyCalendar = overview && connector === "calendar" && status === "connected" &&
+        snapshot.managed.calendar && snapshot.readable.calendar;
+      if (!verifyCalendar && connector !== activeDetailConnector && connector !== options?.connector &&
           !(options?.includeAccounts && status === 'connected')) return;
       const accounts = await loadConnectorAccounts(connector);
       if (!current()) return;
@@ -210,7 +212,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   useEffect(() => {
     if (!enabled || !userId) return;
     const warm = peekPrivateGoogleConnectorStatuses(userId, vaultEpoch);
-    if (warm?.isFresh && !activeDetailConnector) {
+    if (warm?.isFresh && !activeDetailConnector && !warm.data.managed.calendar) {
       setStatuses(warm.data.statuses);
       setManaged(warm.data.managed);
       setReadable(warm.data.readable);
@@ -391,7 +393,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     const calendarAccess = connector === 'calendar' && connected && primary?.status === 'connected'
       ? { read: calendarRead, manage: calendarRead && !!managed[connector] && primary.capabilities.manage }
       : null;
-    const missingCheck = detail && connected && !primary;
+    const missingCheck = (detail || connector === "calendar") && connected && !primary;
     const accountLead = primary?.email ?? (providerAccounts.length === 1 ? providerAccounts[0]?.email : null);
     const lead = accountLead || (providerAccounts.length > 1 ? `${providerAccounts.length} accounts` : 'Connected');
     const status = (() => {
@@ -404,7 +406,10 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (providerAccounts.some(account => account.status === 'needs_reauth')) return 'Sign in again';
       if (!readable[connector] || (primary && !primary.capabilities.read)) return 'Read access not granted';
       if (connector !== 'gmail' && connector !== 'calendar') return accountLead || 'Connected to Agent One';
-      return managed[connector] && (!primary || primary.capabilities.manage)
+      if (connector === "calendar" && managed.calendar && !calendarAccess) return "Checking accounts…";
+      const changesAllowed = connector === "calendar" ? calendarAccess?.manage
+        : managed[connector] && (!primary || primary.capabilities.manage);
+      return changesAllowed
         ? `${lead} · changes allowed after your confirmation`
         : `${lead} · reading only`;
     })();
