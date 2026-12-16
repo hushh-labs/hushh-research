@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { verifyIosSimulatorKeychain } from "./ios-simulator-keychain.mjs";
 import fs from "node:fs";
 import { verifyPrebuiltNativeEnvironment, applyNativeAuditBuildEnvironment } from "./native-build-environment.mjs";
 import os from "node:os";
@@ -156,6 +157,9 @@ function buildApp() {
       destination,
       "-derivedDataPath",
       derivedDataPath,
+      "-sdk", "iphonesimulator",
+      "CODE_SIGNING_ALLOWED=YES",
+      "CODE_SIGN_IDENTITY=-",
       "build",
     ],
     {
@@ -425,6 +429,7 @@ function main() {
       buildApp();
     }
 
+    verifyIosSimulatorKeychain(appPath);
     ensureSimulatorBooted();
     launchUiInteractionAudit();
     const result = waitForUiInteractionReport();

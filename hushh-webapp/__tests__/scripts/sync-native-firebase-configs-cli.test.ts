@@ -78,7 +78,7 @@ it("stages UAT Auth and Analytics without a production identity, then preserves 
     const backend = "https://api.uat.hushh.ai";
     writeFileSync(path.join(appPath, "capacitor.config.json"), JSON.stringify({ plugins: { One: { backendUrl: backend } } }));
     const env = { APP_RUNTIME_PROFILE: "uat", NEXT_PUBLIC_BACKEND_URL: backend, NEXT_PUBLIC_FIREBASE_PROJECT_ID: "hushh-pda-uat" };
-    expect(() => verifyPrebuiltNativeEnvironment({ appPath, env })).not.toThrow();
+    expect(() => verifyPrebuiltNativeEnvironment({ appPath, env, appRoot })).not.toThrow();
 
     vi.stubEnv("APP_RUNTIME_PROFILE", "prod");
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
@@ -88,7 +88,7 @@ it("stages UAT Auth and Analytics without a production identity, then preserves 
     sync();
     expect(readFileSync(bundled, "utf8")).toBe(shared);
     expect(existsSync(bundledIdentity)).toBe(false);
-    expect(() => verifyPrebuiltNativeEnvironment({ appPath, env })).toThrow(/rebuild the app/);
+    expect(() => verifyPrebuiltNativeEnvironment({ appPath, env, appRoot })).toThrow(/rebuild the app/);
   } finally {
     vi.unstubAllEnvs();
     expect(root.startsWith(realpathSync(tmpdir()) + path.sep)).toBe(true);

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { verifyIosSimulatorKeychain } from "./ios-simulator-keychain.mjs";
 import fs from "node:fs";
 import { applyNativeAuditBuildEnvironment } from "./native-build-environment.mjs";
 import path from "node:path";
@@ -276,6 +277,9 @@ function buildApp() {
     destination,
     "-derivedDataPath",
     derivedDataPath,
+    "-sdk", "iphonesimulator",
+    "CODE_SIGNING_ALLOWED=YES",
+    "CODE_SIGN_IDENTITY=-",
     "build",
   ], {
     stdio: ["ignore", "pipe", "pipe"],
@@ -402,6 +406,7 @@ function runAudit() {
     verifyPrebuiltNativeEnvironment({ appPath, env: process.env });
     console.log("==> verified prebuilt native backend and Firebase identity");
   }
+  verifyIosSimulatorKeychain(appPath);
   ensureSimulatorBooted();
   tryRun("xcrun", ["simctl", "terminate", simulatorDevice, bundleId]);
   tryRun("xcrun", ["simctl", "uninstall", simulatorDevice, bundleId]);
