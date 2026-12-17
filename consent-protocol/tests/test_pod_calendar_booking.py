@@ -15,7 +15,7 @@ from api.routes.one import calendar_booking_links as hub_routes
 from api.routes.one import pod_calendar_booking as routes
 from hushh_mcp.agents.calendar import booking_tools
 from hushh_mcp.services.calendar_availability_rules import AvailabilitySchedule, EventType
-from hushh_mcp.services.calendar_booking_links import BookingLinks, OwnerRequest
+from hushh_mcp.services.calendar_booking_links import BookingLinks
 from hushh_mcp.services.calendar_link_provider import GoogleLinkProvider
 from hushh_mcp.services.calendar_pod_booking import (
     MACHINE_PATH,
@@ -335,28 +335,59 @@ async def test_public_booking_from_confirmed_owner_review(engine, booking, monke
     service = BookingLinks(engine.store, engine.provider, Relay())
     private_inventory = (POD, await pod.provider.inventory(OWNER))
 
-    async def brokertest(owner, query):
+    async def brokertest(owner, query, *, require_private=False):
+        assert owner == OWNER
         return await service.owner(owner, query, private_inventory=private_inventory)
+
+    async def owner_door(consent, authorization, *, scope, held):
+        assert scope == "pod.act" and held
+        if consent or authorization != "Bearer owner-app":
+            raise HTTPException(403)
+        return {}
+
+    monkeypatch.setattr(routes, "_service", lambda: pod)
+    monkeypatch.setattr(routes, "owner_local_door", owner_door)
+    monkeypatch.setattr(routes, "admit_owner_local", AsyncMock(return_value={"user_id": OWNER}))
+    monkeypatch.setattr(routes, "calendar_booking_request", brokertest)
+    app_pod = FastAPI()
+    app_pod.include_router(routes.router)
+    app_pod.add_middleware(PodIngressPolicy)
+    pod_headers = {"Authorization": "Bearer owner-app"}
 
     monkeypatch.setattr(hub_routes, "BookingLinks", lambda: service)
     app = FastAPI()
     app.include_router(hub_routes.router)
     app.dependency_overrides[hub_routes.hub_content_firebase] = lambda: OWNER
 
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="https://example.test"
-    ) as client:
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://example.test"
+        ) as client,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app_pod), base_url="https://pod.example.test"
+        ) as owner_pod,
+    ):
         if surface == "calendar":
+            workspace = await client.post("/booking/owner", json={"action": "workspace"})
+            assert workspace.json() == {"private_review_required": {"pod_id": POD}}
+            listed = await owner_pod.post(
+                f"{MACHINE_PATH}/owner-review", json={"action": "workspace"}, headers=pod_headers
+            )
+            assert listed.status_code == 200, listed.text
+            assert listed.json()["links"] == []
             response = await client.post(
                 "/booking/owner",
                 json={"action": "review", "event": {"max_uses": 1}, "time_zone": "UTC"},
             )
             assert response.status_code == 200, response.text
             assert response.json() == {"private_review_required": {"pod_id": POD}}
-            review = await brokertest(
-                OWNER, OwnerRequest(action="review", event=EventType(max_uses=1))
+            review = await owner_pod.post(
+                f"{MACHINE_PATH}/owner-review",
+                json={"action": "review", "event": {"max_uses": 1}, "time_zone": "UTC"},
+                headers=pod_headers,
             )
-            review_id = review["id"]
+            assert review.status_code == 200, review.text
+            review_id = review.json()["id"]
         else:
             monkeypatch.setattr(booking_tools, "calendar_booking_request", brokertest)
             monkeypatch.setattr(
@@ -386,7 +417,13 @@ async def test_public_booking_from_confirmed_owner_review(engine, booking, monke
             "/booking/owner", json={**confirm, "private_capability": "x" * 43}
         )
         assert forged.status_code == 403, forged.text
-        capability = await pod.approve(approval)
+        grant = await owner_pod.post(
+            f"{MACHINE_PATH}/owner-grant",
+            json=approval.model_dump(mode="json"),
+            headers=pod_headers,
+        )
+        assert grant.status_code == 200, grant.text
+        capability = grant.json()["capability"]
         confirmed = await client.post(
             "/booking/owner", json={**confirm, "private_capability": capability}
         )
