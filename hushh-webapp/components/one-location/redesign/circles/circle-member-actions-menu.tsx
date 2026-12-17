@@ -63,6 +63,8 @@ import { useState, useSyncExternalStore } from "react";
 import {
   MessageCircle,
   MoreVertical,
+  ShieldCheck,
+  ShieldOff,
   Trash2,
   UserRound,
 } from "@/components/icons";
@@ -227,10 +229,13 @@ export type CircleMemberActionsMenuProps = {
   messageHref?: string | null;
   canShare: boolean;
   canRemove: boolean;
+  canToggleAdmin?: boolean;
+  isAdmin?: boolean;
   /** A write is already in flight on this Circle. */
   busy: boolean;
   onShare: () => void;
   onRemove: () => Promise<void>;
+  onToggleAdmin?: () => Promise<void>;
 };
 
 /**
@@ -249,9 +254,12 @@ export function CircleMemberActionsMenu({
   secondaryLine,
   canShare,
   canRemove,
+  canToggleAdmin = false,
+  isAdmin = false,
   busy,
   onShare,
   onRemove,
+  onToggleAdmin,
   profileHref,
   messageHref,
 }: CircleMemberActionsMenuProps) {
@@ -266,7 +274,7 @@ export function CircleMemberActionsMenu({
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
 
-  const hasMenu = Boolean(messageHref) || canShare || canRemove;
+  const hasMenu = Boolean(messageHref) || canShare || canRemove || Boolean(canToggleAdmin && onToggleAdmin);
   const menuLabel = `Actions for ${displayName}`;
 
   if (!hasMenu) {
@@ -439,6 +447,26 @@ export function CircleMemberActionsMenu({
                     MEMBER_ACTIONS_SHEET_CTA_CLASSNAME,
                   )}
                 >
+                  {canToggleAdmin && onToggleAdmin ? (
+                    <Button
+                      type="button"
+                      variant="plain"
+                      size="prominent"
+                      disabled={busy}
+                      className="w-full justify-center text-foreground"
+                      onClick={() => {
+                        closeSheet();
+                        void onToggleAdmin();
+                      }}
+                    >
+                      {isAdmin ? (
+                        <ShieldOff className="mr-2 h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <ShieldCheck className="mr-2 h-4 w-4" aria-hidden="true" />
+                      )}
+                      {isAdmin ? "Remove admin" : "Make admin"}
+                    </Button>
+                  ) : null}
                   {canRemove ? (
                     <Button
                       type="button"
@@ -515,6 +543,22 @@ export function CircleMemberActionsMenu({
             >
               <ProfilePaneShareIcon className="h-4 w-4" />
               Share location
+            </DropdownMenuItem>
+          ) : null}
+          {canToggleAdmin && onToggleAdmin ? (
+            <DropdownMenuItem
+              className={MEMBER_ACTIONS_MENU_ITEM_CLASSNAME}
+              onSelect={() => {
+                setMenuOpen(false);
+                void onToggleAdmin();
+              }}
+            >
+              {isAdmin ? (
+                <ShieldOff className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              )}
+              {isAdmin ? "Remove admin" : "Make admin"}
             </DropdownMenuItem>
           ) : null}
           {canRemove ? (

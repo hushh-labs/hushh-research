@@ -1068,6 +1068,22 @@ export class OneLocationService {
     );
   }
 
+  static async setNamedCircleMemberRole(params: {
+    vaultOwnerToken: string;
+    circleId: string;
+    memberUserId: string;
+    role: "admin" | "member";
+  }): Promise<{ circleId: string; memberUserId: string; role: "admin" | "member" }> {
+    return apiJson(
+      `/api/one/location/circles/${encodeURIComponent(params.circleId)}/members/${encodeURIComponent(params.memberUserId)}/role`,
+      {
+        method: "PATCH",
+        headers: authHeaders(params.vaultOwnerToken),
+        body: JSON.stringify({ role: params.role }),
+      },
+    );
+  }
+
   static async removeNamedCircleMember(params: {
     vaultOwnerToken: string;
     circleId: string;
