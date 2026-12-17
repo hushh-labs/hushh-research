@@ -185,10 +185,10 @@ export function toInvestorDecisionLabel(
   }
   if (normalized === "reduce" || normalized === "sell") {
     const reduce = normalized === "reduce";
-    const action = reduce ? "reducing the position" : "exiting the position";
+    const action = reduce ? "trimming or selling part of the position" : "selling the position";
     const entryGuidance = "Review the risks before opening a position.";
     return {
-      label: reduce ? "REDUCE" : "SELL",
+      label: "SELL",
       tone: "negative",
       guidance:
         ownsPosition === true

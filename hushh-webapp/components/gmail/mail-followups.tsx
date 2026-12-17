@@ -3,7 +3,7 @@
 import type { BriefStage, MailBrief } from "@/lib/mail/mail-brief-client";
 import { briefStageLine, mailBriefFailureCopy } from "@/lib/mail/mail-overview-copy";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
-import type { VerifiedAddressPeople } from "@/lib/profile/verified-address-people";
+import type { MailboxPortrait } from "@/lib/mail/mail-avatar-identity";
 import { AttentionCard, scanLine, type DraftRequest } from "./mail-brief";
 import type { WhyTarget } from "./mail-brief-why";
 import styles from "./mail-brief.module.css";
@@ -15,9 +15,8 @@ import styles from "./mail-brief.module.css";
  */
 export function MailFollowups({
   brief,
-  ownerInitial,
   mailboxAddress,
-  people,
+  mailboxPortrait,
   draftBusy,
   draftFailure,
   onWhy,
@@ -30,9 +29,8 @@ export function MailFollowups({
   onUnlock,
 }: {
   brief: BriefPart<MailBrief>;
-  ownerInitial: string;
   mailboxAddress?: string | null;
-  people?: VerifiedAddressPeople;
+  mailboxPortrait?: MailboxPortrait | null;
   draftBusy: string | null;
   draftFailure: { key: string; message: string } | null;
   onWhy: (target: WhyTarget) => void;
@@ -90,9 +88,8 @@ export function MailFollowups({
               <AttentionCard
                 key={item.id}
                 item={item}
-                ownerInitial={ownerInitial}
                 mailboxAddress={mailboxAddress}
-                people={people}
+                mailboxPortrait={mailboxPortrait}
                 busy={draftBusy === item.id}
                 failure={draftFailure?.key === item.id ? draftFailure.message : null}
                 onWhy={onWhy}

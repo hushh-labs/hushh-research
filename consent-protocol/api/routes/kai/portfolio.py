@@ -2973,12 +2973,12 @@ async def _portfolio_import_stream_generator(
                         "progress",
                         {
                             "phase": "normalizing",
-                            "message": f"Confirmed {idx + 1} of {parsed_total} holdings",
+                            "message": f"{idx + 1} of {parsed_total} holdings read",
                             "holdings_extracted": idx + 1,
                             "holdings_total": parsed_total,
                             "holdings_raw_count": parsed_total,
                             "holdings_preview": _build_holdings_preview(
-                                _aggregate_holdings_by_symbol(normalized_holdings), max_items=40
+                                _aggregate_holdings_by_symbol(normalized_holdings), max_items=60
                             ),
                             "progress_pct": _phase_progress_bounds("normalizing")[0]
                             + min(

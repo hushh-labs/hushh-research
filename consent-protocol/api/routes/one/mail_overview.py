@@ -20,7 +20,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from hushh_mcp.services import mail_overview, mail_overview_brief
-from hushh_mcp.services.gmail_receipts_service import get_gmail_receipts_service
+from hushh_mcp.services.gmail_mailbox_portrait import MailboxPortrait, get_mailbox_portrait
+from hushh_mcp.services.gmail_receipts_service import GmailApiError, get_gmail_receipts_service
 from hushh_mcp.services.mail_overview import MailOverviewError
 from hushh_mcp.services.owner_placement_guard import hub_content_owner
 
@@ -35,6 +36,10 @@ _ExpectedAccount = Field(default=None, min_length=1, max_length=256)
 class _Request(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_account: str | None = _ExpectedAccount
+
+
+class MailboxPortraitRequest(_Request):
+    expected_account: str = Field(min_length=1, max_length=256)
 
 
 class BriefRequest(_Request):
@@ -77,6 +82,25 @@ def _no_store(response: Response) -> None:
     # Mail content: never cached by a proxy or a shared cache.
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Pragma"] = "no-cache"
+
+
+@router.post("/mailbox-portrait")
+async def mailbox_portrait(
+    payload: MailboxPortraitRequest,
+    response: Response,
+    token_data: dict[str, Any] = Depends(hub_content_owner),
+) -> MailboxPortrait | None:
+    """Read the connected Shared mailbox owner's display identity."""
+    _no_store(response)
+    try:
+        return await get_mailbox_portrait(
+            get_gmail_receipts_service(),
+            user_id=_owner(token_data),
+            expected_account=payload.expected_account,
+        )
+    except GmailApiError:
+        # Placement or grant changed while the optional portrait was loading.
+        return None
 
 
 @router.post("/brief")

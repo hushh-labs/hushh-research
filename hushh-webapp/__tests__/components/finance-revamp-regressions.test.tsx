@@ -49,15 +49,15 @@ import { marketNewsImageUrl } from "@/components/kai/cards/market-news-briefing"
 import { resolvePortfolioCurrency } from "@/lib/kai/market-value-format";
 
 describe("Finance revamp regressions", () => {
-  it("maps committee decisions to distinct buy, hold, reduce, and sell labels", () => {
+  it("maps committee decisions to plain Buy, Hold, and Sell labels (never bare REDUCE)", () => {
     expect(toInvestorDecisionLabel("buy", false).label).toBe("BUY");
     expect(toInvestorDecisionLabel("hold", false).label).toBe("HOLD");
     expect(toInvestorDecisionLabel("hold", null).label).toBe("HOLD");
     expect(toInvestorDecisionLabel("hold", true).label).toBe("HOLD");
-    expect(toInvestorDecisionLabel("reduce", true).label).toBe("REDUCE");
+    expect(toInvestorDecisionLabel("reduce", true).label).toBe("SELL");
     expect(toInvestorDecisionLabel("sell", false).label).toBe("SELL");
-    expect(toInvestorDecisionLabel("reduce", null).guidance).toMatch(/^If you own shares.*reducing/);
-    expect(toInvestorDecisionLabel("sell", null).guidance).toMatch(/^If you own shares.*exiting/);
+    expect(toInvestorDecisionLabel("reduce", null).guidance).toMatch(/^If you own shares.*trimming or selling/);
+    expect(toInvestorDecisionLabel("sell", null).guidance).toMatch(/^If you own shares.*selling/);
   });
 
   it("renders decisive verdict, targets, bull/bear cases, action plan, and strips committee boilerplate", () => {
