@@ -250,7 +250,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
 
     expect(screen.getByText("Your circle code")).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "Join with a code" }),
+      screen.getByRole("button", { name: "Join someone else’s circle" }),
     ).toHaveAttribute("aria-expanded", "false");
     expect(
       screen.getByRole("button", { name: "Find contacts" }),
@@ -278,7 +278,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
       onSyncOnboardingContacts: vi.fn(),
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Join with a code" }));
+    fireEvent.click(screen.getByRole("button", { name: "Join someone else’s circle" }));
     expect(screen.getByLabelText("Circle code")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     fireEvent.click(screen.getByRole("button", { name: "Find contacts" }));
@@ -594,7 +594,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
   it("previews and accepts a Circle code", async () => {
     const onAcceptCircleCode = vi.fn().mockResolvedValue(undefined);
     await renderReady({ onAcceptCircleCode });
-    fireEvent.click(screen.getByRole("button", { name: "Join with a code" }));
+    fireEvent.click(screen.getByRole("button", { name: "Join someone else’s circle" }));
     fireEvent.change(screen.getByLabelText("Circle code"), {
       target: { value: "ZXCVBNMASDFG" },
     });
@@ -613,7 +613,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
   it("rejects the owner's own invite code without a lookup", async () => {
     const onPreviewCircleCode = vi.fn();
     await renderReady({ onPreviewCircleCode });
-    fireEvent.click(screen.getByRole("button", { name: "Join with a code" }));
+    fireEvent.click(screen.getByRole("button", { name: "Join someone else’s circle" }));
     fireEvent.change(screen.getByLabelText("Circle code"), {
       target: { value: "ABCD-EFGH-JKLM" },
     });
@@ -665,7 +665,7 @@ describe("OneLocationOnboardingFlow combined Ready screen", () => {
   it("keeps the map claim honest", async () => {
     await renderReady({ mapPoint: null });
     expect(
-      screen.getByRole("heading", { name: "Find your circle" }),
+      screen.getByRole("heading", { name: "Build your circle" }),
     ).toBeTruthy();
     expect(screen.getByText("Turn on Location when you're ready.")).toBeTruthy();
   });
