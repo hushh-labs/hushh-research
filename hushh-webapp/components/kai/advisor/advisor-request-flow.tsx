@@ -23,6 +23,7 @@ import {
 import type { FinanceSource } from "@/lib/finance-sharing/contract";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import { AdvisorDiscovery } from "./advisor-discovery";
+import type { AdvisorPersonaKind, AdvisorPortfolioSignals } from "@/lib/advisor-review/persona-ranking";
 import { AdvisorSnapshotView } from "./advisor-snapshot";
 import finance from "@/components/kai/shared/finance-workspace.module.css";
 import styles from "./advisor-review.module.css";
@@ -57,11 +58,15 @@ export function applyAdvisorSnapshotSelection(
 export function AdvisorRequestFlow({
   context,
   source,
+  persona = null,
+  portfolioSignals,
   onClose,
   onSent,
 }: {
   context: FinanceShareContext;
   source: FinanceSource;
+  persona?: AdvisorPersonaKind | string | null;
+  portfolioSignals?: AdvisorPortfolioSignals;
   onClose: () => void;
   onSent: (id: string) => void;
 }) {
@@ -311,6 +316,8 @@ export function AdvisorRequestFlow({
       ) : (
         <AdvisorDiscovery
           context={context}
+          persona={persona}
+          portfolioSignals={portfolioSignals}
           onChoose={(person) => void choose(person)}
         />
       )}
