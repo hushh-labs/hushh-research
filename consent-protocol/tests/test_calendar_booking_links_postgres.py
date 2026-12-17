@@ -581,9 +581,21 @@ async def test_named_schedule_and_daily_limit(engine):
     review = await engine.owner(owner, OwnerRequest(action="review", schedule=schedule))
     await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
     token, slots = await setup(engine, schedule_id="india", daily_booking_limit=1)
-    await hold(engine, token, slots[0])
-    with pytest.raises(GoogleConnectionError):
-        await hold(engine, token, slots[1])
+    owner_zone = ZoneInfo(schedule.time_zone)
+    today = datetime.now(owner_zone).date()
+    slots_by_day = {}
+    for slot in slots:
+        day = datetime.fromisoformat(slot["start_at"]).astimezone(owner_zone).date()
+        if day > today:
+            slots_by_day.setdefault(day, []).append(slot)
+    first_day, next_day = list(slots_by_day.values())[:2]
+    first_slot, second_slot = first_day[:2]
+
+    await hold(engine, token, first_slot)
+    with pytest.raises(GoogleConnectionError) as conflict:
+        await hold(engine, token, second_slot)
+    assert (conflict.value.status_code, conflict.value.reason_code) == (409, "booking_conflict")
+    assert await hold(engine, token, next_day[0])
     with pytest.raises(GoogleConnectionError):
         await engine.page(token + "A", "UTC")
 
