@@ -61,15 +61,34 @@ async def _delete(library: FilesLibrary, key: str) -> int:
     return 1 if await library.store.delete(key) else 0
 
 
-async def _drain(library: FilesLibrary, prefix: str) -> int:
-    removed = 0
+async def _first_page(library: FilesLibrary, prefix: str, previous: list[str]) -> list[str]:
+    """The next keys still listed under a prefix, or ``[]`` once none remain.
+
+    Object stores may answer an empty page that still carries a cursor, so only
+    an empty page without one means the prefix is clear. Seeing the same page
+    again after deleting it means storage is not removing it: stop and let a
+    later try finish, instead of looping.
+    """
+    cursor = ""
     while True:
         await library.check()
-        keys, _ = await library.store.list_page(prefix, "", _PAGE)
-        if not keys:
-            return removed
+        keys, following = await library.store.list_page(prefix, cursor, _PAGE)
+        if keys:
+            if keys == previous:
+                raise FilesRefused("FILES_STORAGE_UNAVAILABLE", 503)
+            return keys
+        if not following or following == cursor:
+            return []
+        cursor = following
+
+
+async def _drain(library: FilesLibrary, prefix: str) -> int:
+    removed = 0
+    keys: list[str] = []
+    while keys := await _first_page(library, prefix, keys):
         for key in keys:
             removed += await _delete(library, key)
+    return removed
 
 
 async def _remove(
@@ -80,11 +99,8 @@ async def _remove(
     file_id = identifier(tomb["id"])
     if tomb["kind"] == "folder":
         prefix = f"folders/{file_id}"
-        while True:
-            await library.check()
-            keys, _ = await library.store.list_page(prefix, "", _PAGE)
-            if not keys:
-                break
+        keys: list[str] = []
+        while keys := await _first_page(library, prefix, keys):
             for key in keys:
                 child_id = key.rsplit("/", 1)[-1].removesuffix(".bin")
                 await _purge_child(library, file_id, child_id, depth, tally)
