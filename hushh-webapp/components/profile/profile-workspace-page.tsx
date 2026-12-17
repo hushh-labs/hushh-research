@@ -4825,6 +4825,7 @@ function ProfilePageContent({
     preferences: openPreferencesPanel,
     security: openSecurityPanel,
     devices: () => openVaultBackedPanel("security", "trusted-devices"),
+    consent: () => router.push(ROUTES.CONSENTS),
     connectors: () => openVaultBackedPanel("connectors"),
     invite: () => updateProfileView({ panel: "referrals", detail: null }, "push"),
     support: () => updateProfileView({ panel: "support", detail: null }, "push"),
