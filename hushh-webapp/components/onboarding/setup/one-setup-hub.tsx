@@ -1130,7 +1130,7 @@ export function OneSetupHub() {
           dismissible={false}
           enableGeneratedDefault
           title="Set a lock"
-          description="Only you can open what you save. Not even we can read it."
+          description="This password keeps your private information locked. Only you can open it. Not even we can read it."
           onSuccess={() => undefined}
         />
       ) : null}
