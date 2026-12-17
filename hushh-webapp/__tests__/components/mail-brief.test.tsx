@@ -180,9 +180,9 @@ describe("Needs your attention", () => {
     expect(within(cards[1]!).getByText("Maya Rao")).toBeVisible();
     expect(within(cards[2]!).getByTestId("attention-meta")).toHaveTextContent("30 to 45 days");
     expect(within(cards[2]!).getByRole("button", { name: "Draft reply" })).toBeVisible();
-    // The filled action is used for follow-ups.
+    // Overview exposes one filled primary across all visible cards.
     const classes = cards.map((card) => within(card).getByTestId("attention-action").className);
-    expect(classes.map((value) => value.includes("pillPrimary"))).toEqual([true, true, false]);
+    expect(classes.map((value) => value.includes("pillPrimary"))).toEqual([true, false, false]);
   });
 
   it("shows at most four and links to Follow-ups with the real count", () => {

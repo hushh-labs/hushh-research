@@ -395,7 +395,7 @@ for (const dark of [false, true]) {
           expect(action.surfaceFontSize).toBe("12px");
           expect(action.surfaceLineHeight).toBe("18px");
           expect(action.surfaceWeight).toBe("550");
-          expect(action.surfaceFontFamily).toContain("Plus Jakarta Sans");
+          expect(action.surfaceFontFamily).toContain("Google Sans Flex");
           expect(action.surfaceTracking).toBe("normal");
           expect(action.surfaceBorderWidth).toBe("0px");
           expect(action.background).toBe("rgba(0, 0, 0, 0)");

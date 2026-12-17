@@ -55,7 +55,7 @@ export function ReceiptsHeader({
 }) {
   const tabs = (
     <SegmentedTabs
-      variant={dockTabsInTopBar ? "agent-top" : "subordinate"}
+      variant={dockTabsInTopBar ? "filter" : "subordinate"}
       className={dockTabsInTopBar ? undefined : styles.viewTabs}
       value={view}
       onValueChange={(next) => onViewChange(next as typeof view)}
@@ -88,7 +88,7 @@ export function ReceiptsHeader({
         </button>
       </div>
       {dockTabsInTopBar ? (
-        <TopBarRouteExtension width="reading">
+        <TopBarRouteExtension width="agent">
           <div data-top-chrome-collapse-consumer="">
             {tabs}
           </div>

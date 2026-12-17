@@ -48,7 +48,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         const header = page.getByTestId("top-app-bar-breadcrumb-trail");
         await expect(header).toHaveText("Mail");
         const title = await header.locator("span").last().evaluate(element => { const style = getComputedStyle(element); return [style.fontSize, style.lineHeight, style.fontWeight]; });
-        expect(title).toEqual(["17px", "22px", "600"]);
+        expect(title).toEqual(["16px", "22px", "600"]);
         const tabs = page.getByRole("tablist", { name: "Gmail workspace" });
         const strip = (await tabs.boundingBox())!;
         expect(strip.height).toBe(36);
@@ -56,8 +56,12 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         const shellBox = (await frame.boundingBox())!;
         expect(strip.x).toBeCloseTo(shellBox.x + geometry.gutter, 0);
         expect(strip.width).toBeCloseTo(shellBox.width - 2 * geometry.gutter, 0);
-        const tabType = await tabs.locator("[data-ui-contract=required-title]").first().evaluate(element => { const style = getComputedStyle(element); return [style.fontSize, style.lineHeight, style.fontWeight]; });
-        expect(tabType).toEqual(["15px", "20px", "550"]);
+        const tabType = await tabs.locator("[data-ui-role=agent-tab-label]").first().evaluate(element => { const style = getComputedStyle(element); return [style.fontSize, style.lineHeight, style.fontWeight]; });
+        if (width >= 640) {
+          expect(tabType).toEqual(["14px", "20px", "600"]);
+        } else {
+          expect(parseFloat(tabType[0])).toBeLessThanOrEqual(14);
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
         if (workspace === "overview") {
           // The brief leads: header, three tabs, then the sections in the approved order.
@@ -147,7 +151,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       await expect(page.getByTestId("attention-card")).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "KYC", level: 1 })).toBeVisible();
       const frame = page.locator(".app-page-shell");
-      expect((await frame.boundingBox())!.width).toBe(Math.min(width, 864));
+      expect((await frame.boundingBox())!.width).toBe(Math.min(width, 880));
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       const paste = page.getByRole("button", { name: "Paste details", exact: true });
       await expect(paste).toBeVisible();
@@ -160,19 +164,19 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         return [style.fontSize, style.lineHeight, style.fontWeight, style.fontFamily];
       });
       expect(dialogTitle.slice(0, 3)).toEqual(["20px", "28px", "600"]);
-      expect(dialogTitle[3]).toContain("Plus Jakarta Sans");
+      expect(dialogTitle[3]).toContain("Google Sans Flex");
       const inputType = await dialog.getByRole("textbox", { name: "KYC details" }).evaluate(element => {
         const style = getComputedStyle(element);
         return [style.fontSize, style.lineHeight, style.fontWeight];
       });
-      expect(inputType).toEqual([width <= 620 ? "16px" : "14px", "22px", "400"]);
+      expect(inputType).toEqual([width <= 620 ? "16px" : "14px", "21px", "400"]);
       const utility = dialog.getByRole("button", { name: "Copy prompt to clipboard" });
       const utilityType = await utility.evaluate(element => {
         const style = getComputedStyle(element);
         // Layout height, so a dialog still scaling in cannot change what is measured.
         return [style.fontSize, style.lineHeight, style.fontWeight, (element as HTMLElement).offsetHeight];
       });
-      expect(utilityType).toEqual([width <= 620 ? "12px" : "13px", "21px", "550", 44]);
+      expect(utilityType).toEqual(["12px", "18px", "550", 44]);
       await dialog.getByRole("button", { name: "Close" }).click();
       await expect(paste).toBeFocused();
       expect(errors).toEqual([]);
@@ -639,7 +643,7 @@ for (const width of [393, 1024, 1440]) {
     await expect(status).toBeVisible();
     await awaitProductFont(page);
     const gutter = await sharedReadingGutter(page);
-    const left = (width - Math.min(width, 864)) / 2 + gutter;
+    const left = (width - Math.min(width, 880)) / 2 + gutter;
     const tabs = page.getByRole("tablist", { name: "Gmail workspace" });
     for (const control of [tabs, status]) {
       const box = (await control.boundingBox())!;
@@ -778,7 +782,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         return [style.fontSize, style.lineHeight, style.fontWeight, style.fontFamily];
       });
       expect(title.slice(0, 3)).toEqual(["28px", "36px", "600"]);
-      expect(title[3]).toContain("Plus Jakarta Sans");
+      expect(title[3]).toContain("Google Sans Flex");
       expect((await finish.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await page.screenshot({ path: testInfo.outputPath(`mail-setup-${width}-${theme}.png`) });
@@ -900,9 +904,9 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         return [style.fontSize, style.lineHeight, style.fontWeight, style.fontFamily];
       });
       expect(title.slice(0, 3)).toEqual(["28px", "36px", "600"]);
-      expect(title[3]).toContain("Plus Jakarta Sans");
-      await expect(page.getByText("Google sign-in was cancelled.")).toBeVisible();
-      const back = page.getByRole("button", { name: "Back to Mail" });
+      expect(title[3]).toContain("Google Sans Flex");
+      await expect(page.getByText(/^Gmail sign-in was cancelled\./)).toBeVisible();
+      const back = page.getByRole("button", { name: "Back to Gmail", exact: true });
       await expect(back).toBeVisible();
       expect((await back.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

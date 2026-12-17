@@ -16,8 +16,8 @@ describe("AppNotFoundPage", () => {
     expect(
       screen.getByText("The page you're looking for doesn't exist or may have been moved."),
     ).toBeTruthy();
-    expect(screen.getByRole("button", { name: /go back/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /go home/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /go back/i }).getAttribute("data-ui-action-size")).toBe("action");
+    expect(screen.getByRole("button", { name: /go home/i }).getAttribute("data-ui-action-size")).toBe("flow");
   });
 
   it("routes home through canonical internal navigation", () => {

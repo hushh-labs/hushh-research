@@ -371,6 +371,8 @@ function SecretsListBody({
     onSectionChange(next);
   };
 
+  const hasFilingAction = Boolean(model.filing && model.filing.state !== "filed");
+  const addKeyIsPrimary = section === "cards" || (section === "keys" && !hasFilingAction);
   const searchAndAddRow = (
     <div className="flex items-center gap-2">
       <label className="relative flex min-w-0 flex-1 items-center">
@@ -385,14 +387,16 @@ function SecretsListBody({
           placeholder="Search logins, cards, keys, or notes…"
           aria-label="Search Vault items"
           data-testid="vault-search-input"
-          className="h-9 w-full rounded-full border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-base sm:text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+          className="h-11 w-full rounded-[14px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-3 text-base sm:text-sm text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
         />
       </label>
       <Button
         type="button"
-        size="compact"
+        variant={addKeyIsPrimary ? "default" : "secondary"}
+        size="action"
         onClick={openAddSecret}
         data-testid="vault-add-secret-button"
+        data-ui-primary={addKeyIsPrimary ? "" : undefined}
         aria-label="Add key or note to Vault"
       >
         <Plus className="size-3.5" aria-hidden="true" />
@@ -507,7 +511,7 @@ function SecretsListBody({
   return (
     <div className="space-y-4" aria-label="Secrets vault" data-testid="unified-pkm-vault">
       {useTopBarExtension ? (
-        <TopBarRouteExtension width="reading">
+        <TopBarRouteExtension width="agent">
           <div
             data-testid="vault-section-switcher"
             data-top-chrome-collapse-consumer=""
@@ -561,7 +565,7 @@ function SecretsListBody({
         holdHeightDuringTransition={false}
       >
         <div className="space-y-4" data-testid="vault-tab-panel-all">
-          <WebsiteLoginsWorkspace searchQuery={searchQuery} />
+          <WebsiteLoginsWorkspace searchQuery={searchQuery} secondaryAddAction={hasFilingAction} />
           <VaultWalletCardsSection
             searchQuery={searchQuery}
             onCountChange={setWalletCount}

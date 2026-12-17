@@ -277,10 +277,7 @@ export function TodoRow({
             {time ? (
               <CaptionText
                 data-profile-role="description"
-                className={cn(
-                  "inline-flex items-center gap-1.5 tabular-nums !text-[color:var(--app-secondary-label)]",
-                  isOverdue(task) && "!text-destructive",
-                )}
+                className="inline-flex items-center gap-1.5 tabular-nums !text-[color:var(--app-secondary-label)]"
               >
                 <Clock className="size-3.5" aria-hidden="true" />
                 {time}

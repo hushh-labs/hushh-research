@@ -89,7 +89,7 @@ describe("top shell breadcrumbs", () => {
   it("titles the Connect root in the top bar, the same way Feed is", () => {
     const expected = {
       backHref: "/one",
-      width: "profile",
+      width: "agent",
       align: "center",
       hideBack: false,
       items: [{ label: "Dashboard", href: "/one" }, { label: "Connect" }],
@@ -109,7 +109,7 @@ describe("top shell breadcrumbs", () => {
     ).toEqual({
       backHref: "/one/connect?tab=circles",
       backLabel: "Back to Circles",
-      width: "profile",
+      width: "agent",
       align: "center",
       hideBack: false,
       items: [{ label: "Create a Circle" }],
@@ -123,7 +123,7 @@ describe("top shell breadcrumbs", () => {
     ).toEqual({
       backHref: "/one/connect?tab=circles",
       backLabel: "Back to Circles",
-      width: "profile",
+      width: "agent",
       align: "center",
       hideBack: false,
       items: [{ label: "Join a Circle" }],
@@ -174,7 +174,7 @@ describe("top shell breadcrumbs", () => {
   it("returns the One-owned consent workspace to One by default", () => {
     expect(resolveTopShellBreadcrumb("/one/consent")).toEqual({
       backHref: "/one",
-      width: "profile",
+      width: "agent",
       align: "center",
       items: [{ label: "Dashboard", href: "/one" }, { label: "Consent Center" }],
     });
@@ -186,7 +186,7 @@ describe("top shell breadcrumbs", () => {
 
     expect(resolveTopShellBreadcrumb("/one/consent", params)).toEqual({
       backHref: "/one/kai/analysis?tab=history",
-      width: "profile",
+      width: "agent",
       align: "center",
       items: [{ label: "Dashboard", href: "/one" }, { label: "Consent Center" }],
     });
@@ -316,7 +316,7 @@ describe("top shell breadcrumbs", () => {
   it("keeps the setup hub forward-only after phone verification", () => {
     expect(resolveTopShellBreadcrumb("/one/setup")).toEqual({
       backHref: "/",
-      width: "content",
+      width: "agent",
       align: "center",
       hideBack: true,
       items: [],
@@ -324,7 +324,7 @@ describe("top shell breadcrumbs", () => {
 
     expect(resolveTopShellBreadcrumb("/one/setup/")).toEqual({
       backHref: "/",
-      width: "content",
+      width: "agent",
       align: "center",
       hideBack: true,
       items: [],
@@ -1011,7 +1011,7 @@ describe("top shell breadcrumbs", () => {
     for (const [route, label] of expectedLabels) {
       expect(resolveTopShellBreadcrumb(route)).toEqual({
         backHref: "/one/kai?tab=portfolio",
-        width: "content",
+        width: "agent",
         align: "center",
         items: [
           { label: "Dashboard", href: "/one" },

@@ -220,7 +220,9 @@ export function WalletCardSetup({
               value: option.value,
               label: option.label,
             }))}
-            className="min-h-11 w-full"
+            size="sm"
+            className="w-full"
+            labelClassName="text-[13px] font-medium"
             mobileColumns={2}
           />
           <div data-wallet-grid-item="selected-contact-input">
@@ -298,7 +300,7 @@ export function WalletCardSetup({
       <div className="space-y-2 pt-1" data-wallet-grid-item="actions">
         <Button
           type="submit"
-          className={`${presentationStyles.profilePrimary} min-h-[52px] w-full rounded-2xl`}
+          className={`${presentationStyles.profilePrimary} min-h-[50px] w-full rounded-2xl`}
           loading={saving}
           disabled={saving}
         >

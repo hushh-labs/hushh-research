@@ -47,7 +47,7 @@ import {
   useCreateCircleFlow,
   JoinCircleFlow,
 } from "@/components/one-location/redesign/circles/named-circle-flows";
-import { createConnectCircleActions } from "@/components/connect/circles/connect-circle-actions";
+import { createConnectCircleActions, loadCircleDraftConnections } from "@/components/connect/circles/connect-circle-actions";
 import { CircleChat } from "@/components/connect/circles/circle-chat";
 import type { ConnectCirclesSnapshot } from "@/components/connect/circle-discovery";
 import { CONNECT_CIRCLE_GRID_CLASSNAME } from "@/components/connect/connect-living-layout";
@@ -681,6 +681,9 @@ export function ConnectCirclesTab({
     creationObservedByOwner: true,
     active: createActive, resetKey: listSession, busy, customTypes: allCustomGroups.map(group => group.label), customTypesSupported,
     pathname: ROUTES.CONNECT, backLayerQuery: createDialogOpen ? {} : { action: "create-circle" },
+    onLoadDraftPeople: options => loadCircleDraftConnections(
+      currentUserId, options, () => listSessionRef.current === listSession,
+    ),
     onLoadPeople: async (circleId, options) => {
       if (!actions) throw new Error("Unlock One to load your connections.");
       return actions.loadEligibleConnectionsPage(circleId, options);
@@ -829,8 +832,8 @@ export function ConnectCirclesTab({
     const peopleStep = creating && creation.step === "people";
     const addPeople = creation.people;
     const taskActions: import("../native-connect-workspace").NativeConnectAction[] = peopleStep ? [
-      { key: "people-add", label: `Add ${addPeople.selected.length || "people"}`, enabled: !addPeople.loading && !addPeople.saving && addPeople.selected.length > 0 && addPeople.selected.length <= addPeople.limit, run: () => addPeople.finish(true) },
-      { key: "people-later", label: "Add people later", enabled: !addPeople.saving, run: () => addPeople.finish(false) },
+      { key: "people-add", label: `Create Circle and add ${addPeople.selected.length || "people"}`, enabled: !addPeople.loading && !addPeople.saving && addPeople.selected.length > 0 && addPeople.selected.length <= addPeople.limit, run: () => addPeople.finish(true) },
+      { key: "people-later", label: "Create without people", enabled: !addPeople.saving, run: () => addPeople.finish(false) },
       ...(addPeople.failed ? [{ key: "people-retry", label: "Try again", run: addPeople.retry }] : []),
     ] : [];
     if (creating) {

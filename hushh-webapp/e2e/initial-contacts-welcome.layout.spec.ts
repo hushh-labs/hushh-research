@@ -98,7 +98,7 @@ for (const width of [320, 393, 1440]) {
     await expect(page.getByRole('heading', { name: 'Welcome to One, Aarav.' })).toBeVisible();
     await expect(page.getByLabel('Verified advisor')).toHaveCount(1);
     const font = await page.locator('.oc-root').evaluate((el) => getComputedStyle(el).fontFamily);
-    expect(font).toContain('Plus Jakarta Sans');
+    expect(font).toContain('Google Sans Flex');
     const poster = page.locator('.oc-art-mascot');
     await expect.poll(() => poster.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
     const proceed = page.getByRole('button', { name: 'Continue to One', exact: true });

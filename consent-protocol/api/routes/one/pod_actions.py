@@ -47,7 +47,7 @@ router = APIRouter(prefix="/api/one/pod", tags=["personal-agent"])
 _PROPOSAL_ID = re.compile(r"^(?:gcal|gmod|gdrv)_[A-Za-z0-9_-]{16,64}$")
 
 
-class GmailReplySelection(BaseModel):
+class GmailMessageSelection(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     account: str = Field(pattern=r"^[a-f0-9]{32}$")
@@ -55,6 +55,9 @@ class GmailReplySelection(BaseModel):
         pattern=r"^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
     )
     source: str = Field(pattern=r"^ms1\.[A-Za-z0-9_-]{16,2044}$")
+
+
+class GmailReplySelection(GmailMessageSelection):
     reply_all: bool = False
     # The owner answers the person waiting after someone handed the conversation over to them.
     hand_over: bool = False
@@ -63,9 +66,10 @@ class GmailReplySelection(BaseModel):
 class GmailProposalRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    action: Literal["save_draft", "send_email"]
+    action: Literal["save_draft", "send_email", "trash"]
     draft: dict[str, Any]
     reply: GmailReplySelection | None = None
+    message: GmailMessageSelection | None = None
 
 
 class GmailAttachmentUpload(BaseModel):
@@ -323,6 +327,27 @@ async def run_gmail_proposal(
     owner = str((await require_access())["user_id"])
     service: _GmailProposalPort = mailbox if mailbox is not None else PodGmailMailboxActions(owner)
     try:
+        if payload.action == "trash":
+            if (
+                mailbox is not None
+                or payload.message is None
+                or payload.reply is not None
+                or payload.draft
+            ):
+                raise _refused(422, "GMAIL_DELIVERY_INVALID")
+
+            async def require_message_access() -> None:
+                await _require_reply_runtime()
+                await require_access()
+
+            trash_proposal: dict[str, Any] = await PodGmailMailboxActions(
+                owner
+            ).propose_message_trash(
+                selection=payload.message, require_access=require_message_access
+            )
+            return trash_proposal
+        if payload.message is not None:
+            raise _refused(422, "GMAIL_DELIVERY_INVALID")
         if payload.reply is not None:
             if (
                 mailbox is not None

@@ -152,7 +152,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
         <p className={`text-one-caption ${secondary}`}>Share a link so guests can book a time</p>
       </div>
       {close ? <Button variant="outline" size="compact" onClick={close}>Close</Button> : null}
-      <Button size="compact" aria-haspopup="dialog" disabled={busy} onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}><Plus aria-hidden="true" />New link</Button>
+      <Button size="flow" aria-haspopup="dialog" disabled={busy} onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}><Plus aria-hidden="true" />New link</Button>
     </div>
     {loadError ? <div className={`flex flex-wrap items-center gap-2 border-t border-[color:var(--app-separator)] px-4 py-3 ${secondary}`}>
       <p role="alert" className="min-w-0 flex-1">{loadError}</p>

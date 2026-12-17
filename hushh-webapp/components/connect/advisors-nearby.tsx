@@ -223,6 +223,7 @@ export function AdvisorsNearby({
           <span data-connect-role="description" className="text-muted-foreground">Within</span>
           <div className="min-w-0 flex-1 md:w-64">
       <SegmentedTabs
+        variant="compact"
         value={String(radiusMi)}
         onValueChange={(value) => setRadiusMi(Number(value))}
         options={RADIUS_OPTIONS}
@@ -236,14 +237,12 @@ export function AdvisorsNearby({
         <p className="type-footnote text-muted-foreground">{narrowed}</p>
       ) : null}
 
-      {!error && cards.length > 0 ? (
-        <NearbyDirectorySearch
+      <NearbyDirectorySearch
           value={query}
           onChange={setQuery}
           placeholder="Search advisors or firms"
           testId="advisors-search"
         />
-      ) : null}
 
       {error && !blockingLoading ? (
         // A failed search must still offer the ZIP box. "Try again" only

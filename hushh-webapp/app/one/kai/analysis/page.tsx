@@ -1193,7 +1193,7 @@ export function KaiAnalysisPageContent() {
               }
           />
           <AppPageContentRegion className="min-w-0 max-w-full">
-            <div ref={workspaceTopRef} className="min-w-0 max-w-full">
+            <div ref={workspaceTopRef} className="min-w-0 max-w-full scroll-mt-[var(--app-top-content-offset)]">
               <SurfaceStack compact className="min-w-0 max-w-full">
             <SurfaceCard>
               <SurfaceCardContent className="px-4 py-3">

@@ -15,7 +15,7 @@ const TaskSurfaceContext = React.createContext(false);
 /** Lets a reusable form adopt task regions without changing its page variant. */
 export const useTaskSurfacePresentation = () => React.useContext(TaskSurfaceContext);
 
-type TaskSurfaceSize = "sm" | "md" | "lg";
+type TaskSurfaceSize = "sm" | "md" | "lg" | "confirm" | "form" | "detail";
 type TaskRegionProps = React.ComponentProps<"div">;
 
 /**
