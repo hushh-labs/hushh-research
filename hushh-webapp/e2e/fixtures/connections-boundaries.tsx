@@ -153,6 +153,16 @@ export const ApiService = {
     if (!privateConnectors() || (init?.method ?? "GET") !== "GET") {
       throw new Error("Unexpected private connector request");
     }
+    // Opt-in Calendar grant ("read" or "manage") for the permission screen.
+    const calendar = document.documentElement.dataset.privateCalendar;
+    const capabilities = { read: true, manage: calendar === "manage" };
+    if (calendar && path === "connectors/calendar") return Response.json({
+      connectorId: "calendar", status: "connected", capabilities, accessLevel: calendar,
+    });
+    if (calendar && path === "connectors/calendar/accounts") return Response.json({ accounts: [{
+      accountId: "a".repeat(32), credentialId: "12345678-1234-4abc-8abc-123456789abc", provider: "google",
+      status: "connected", isDefault: true, email: "calendar-owner@synthetic.invalid", capabilities,
+    }] });
     const connectorId = /^connectors\/(gmail|calendar|drive|contacts)$/.exec(path)?.[1];
     if (!connectorId) return new Response(null, { status: 404 });
     return Response.json({

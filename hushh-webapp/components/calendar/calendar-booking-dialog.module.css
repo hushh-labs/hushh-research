@@ -29,3 +29,7 @@
 .actions { flex: none; display: flex; justify-content: center; flex-wrap: wrap; gap: .5rem; padding-top: .5rem; background: var(--app-card-surface-default-solid); }
 .actions button { min-height: 44px; }
 @media (max-width: 480px) { .dialog { width: calc(100vw - 1rem); border-radius: 1rem; padding-bottom: max(1.2rem, env(safe-area-inset-bottom)); } .fields { gap: .85rem; } .timeGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; } .timeGrid label:first-child { grid-column: 1 / -1; } .actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* A live warning when the typed time overlaps a meeting on any connected calendar. */
+.clash { margin: 0; padding: 8px 10px; border: 1px solid #fde68a; border-radius: 10px; background: #fffbeb; color: #92400e; font-size: var(--one-type-caption-size, 12px); line-height: 1.4; }
+:global(.dark) .clash { border-color: #5c4a17; background: #33290f; color: #fcd34d; }

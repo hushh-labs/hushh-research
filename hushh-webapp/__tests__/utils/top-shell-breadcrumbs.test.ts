@@ -788,7 +788,7 @@ describe("top shell breadcrumbs", () => {
         align: "center",
         items: [
           { label: "Dashboard", href: "/one" },
-          { label: "Location", href: "/one/location" },
+          { label: "Location", href: "/one/location?view=now" },
           { label },
         ],
       });
@@ -809,7 +809,7 @@ describe("top shell breadcrumbs", () => {
       align: "center",
       items: [
         { label: "Dashboard", href: "/one" },
-        { label: "Location", href: "/one/location" },
+        { label: "Location", href: "/one/location?view=now" },
         { label: "Private Check-In" },
       ],
     });
@@ -834,7 +834,7 @@ describe("top shell breadcrumbs", () => {
       align: "center",
       items: [
         { label: "Profile", href: "/one/profile" },
-        { label: "Location", href: "/one/location" },
+        { label: "Location", href: "/one/location?view=now" },
         { label: "Check-In" },
       ],
     });

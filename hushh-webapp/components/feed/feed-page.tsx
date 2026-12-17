@@ -1191,13 +1191,19 @@ function FeedPageSession({
               : null}
 
             {pagination.nextCursor ? (
-              <div ref={loadMoreSentinelRef} className="flex min-h-11 flex-col items-center justify-center gap-1 pt-2">
+              <div
+                ref={loadMoreSentinelRef}
+                className={
+                  !automaticPaginationAvailable || loadMoreError
+                    ? "flex flex-col items-center justify-center gap-1 pt-2"
+                    : "h-2 w-full"
+                }
+              >
                 {loadMoreError ? (
                   <p data-profile-role="description" role="alert" className="text-muted-foreground">
                     {loadMoreError} Try again.
                   </p>
                 ) : null}
-                {loadingMore ? <p role="status" className="text-sm text-muted-foreground">Loading older activity…</p> : null}
                 {!automaticPaginationAvailable || loadMoreError ? <Button
                   data-profile-role="action"
                   type="button"

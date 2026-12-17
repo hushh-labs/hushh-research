@@ -23,8 +23,10 @@ class UncertainSave extends Error {
 }
 
 /** Booking links for the Invitations tab: one quiet row to make a link, then the links people can use. */
-export function BookingLinksCard({ getIdToken, status, preferredAccountId, close }: {
+export function BookingLinksCard({ getIdToken, status, preferredAccountId, close, variant = "card" }: {
   getIdToken: () => Promise<string>;
+  /** `pill` is the compact Booking control that sits beside the Invitations heading and opens everything in one dialog. */
+  variant?: "card" | "pill";
   status?: GoogleCalendarStatus;
   /** The account chosen in Calendar. A link books into it when it can be written to. */
   preferredAccountId?: string;
@@ -144,16 +146,8 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
     setSharingExisting(false);
   };
 
-  return <SurfaceCard className={BOOKING_CARD_CLASS} data-booking-links>
-    <div className="flex items-center gap-3 px-4 py-3.5">
-      <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"><Link2 className="size-5" /></span>
-      <div className="min-w-0 flex-1">
-        <h2 className="text-one-title font-semibold">Booking Links</h2>
-        <p className={`text-one-caption ${secondary}`}>Share a link so guests can book a time</p>
-      </div>
-      {close ? <Button variant="outline" size="compact" onClick={close}>Close</Button> : null}
-      <Button size="compact" aria-haspopup="dialog" disabled={busy} onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}><Plus aria-hidden="true" />New link</Button>
-    </div>
+  // Existing links, booking requests and the messages about them, shown in the card or inside the dialog.
+  const manageBody = <>
     {loadError ? <div className={`flex flex-wrap items-center gap-2 border-t border-[color:var(--app-separator)] px-4 py-3 ${secondary}`}>
       <p role="alert" className="min-w-0 flex-1">{loadError}</p>
       <Button variant="outline" size="compact" onClick={() => setRevision(value => value + 1)}>Try again</Button>
@@ -209,8 +203,34 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
     {rowError ? <p role="alert" className="border-t border-[color:var(--app-separator)] px-4 py-3 text-[color:var(--app-destructive)]">{rowError}</p> : null}
     {notice ? <p role="status" className={`border-t border-[color:var(--app-separator)] px-4 py-3 ${secondary}`}>{notice}</p> : null}
     <span className="sr-only" role="status">{copied ? "Link copied" : ""}</span>
-    {creating || readyLink ? <BookingLinkDialog busy={busy} error={formError} canCreate={canCreate}
-      unavailableMessage={unavailableMessage} link={readyLink} startSharing={sharingExisting}
-      onSubmit={fields => void submitNew(fields)} onClose={closeDialog} onRestoreFocus={() => trigger.current?.focus()} /> : null}
+  </>;
+  const dialog = (creating || readyLink) ? <BookingLinkDialog busy={busy} error={formError} canCreate={canCreate}
+    unavailableMessage={unavailableMessage} link={readyLink} startSharing={sharingExisting}
+    manage={variant === "pill" ? manageBody : undefined} manageCount={links.length + pending.length}
+    onSubmit={fields => void submitNew(fields)} onClose={closeDialog} onRestoreFocus={() => trigger.current?.focus()} /> : null;
+
+  if (variant === "pill") return <>
+    <button type="button" aria-haspopup="dialog" disabled={busy}
+      className="inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#bfdbfe] bg-[#eff6ff] px-3.5 text-[14px] font-semibold leading-5 text-[#0071e3] transition-colors duration-150 hover:bg-[#dbeafe] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0071e3] disabled:opacity-60 dark:border-[#2f8ff0]/40 dark:bg-[#2f8ff0]/15 dark:text-[#8ec5ff] dark:hover:bg-[#2f8ff0]/25"
+      onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}>
+      <Link2 aria-hidden="true" size={16} strokeWidth={1.75} />Booking
+      {pending.length ? <span className="ml-0.5 grid min-w-5 place-items-center rounded-full bg-[#0071e3] px-1.5 text-[12px] font-semibold leading-5 text-white" aria-label={`${pending.length} booking ${pending.length === 1 ? "request needs" : "requests need"} your approval`}>{pending.length}</span> : null}
+    </button>
+    <span className="sr-only" role="status">{copied ? "Link copied" : ""}</span>
+    {dialog}
+  </>;
+
+  return <SurfaceCard className={BOOKING_CARD_CLASS} data-booking-links>
+    <div className="flex items-center gap-3 px-4 py-3.5">
+      <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"><Link2 className="size-5" /></span>
+      <div className="min-w-0 flex-1">
+        <h2 className="text-one-title font-semibold">Booking Links</h2>
+        <p className={`text-one-caption ${secondary}`}>Share a link so guests can book a time</p>
+      </div>
+      {close ? <Button variant="outline" size="compact" onClick={close}>Close</Button> : null}
+      <Button size="compact" aria-haspopup="dialog" disabled={busy} onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}><Plus aria-hidden="true" />New link</Button>
+    </div>
+    {manageBody}
+    {dialog}
   </SurfaceCard>;
 }

@@ -31,8 +31,10 @@ import logging
 import re
 import time
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Literal
+from typing import Any, Awaitable, Callable, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.adk.models.llm_response import LlmResponse
@@ -139,6 +141,26 @@ from hushh_mcp.services.spoken_name_resolver import (
 )
 
 logger = logging.getLogger(__name__)
+
+_LIVE_VOICE_OWNER_SCOPE: ContextVar[tuple[str, str, Callable[[], Awaitable[None]]] | None] = (
+    ContextVar("one_live_voice_owner_scope", default=None)
+)
+
+
+@contextmanager
+def bind_live_voice_owner_scope(
+    *,
+    user_id: str,
+    session_id: str,
+    require_access: Callable[[], Awaitable[None]],
+):
+    """Bind a vault-verified pod live voice session for read-only Location/Connect tools."""
+    token = _LIVE_VOICE_OWNER_SCOPE.set((user_id.strip(), session_id.strip(), require_access))
+    try:
+        yield
+    finally:
+        _LIVE_VOICE_OWNER_SCOPE.reset(token)
+
 
 # Session state keys shared with agent_tree/adk_live (duplicated string to
 # avoid a circular import; guarded by a test asserting equality).
@@ -1734,12 +1756,32 @@ async def _information_read_user_id(
         )
     except (ExternalMcpError, HTTPException, PodSessionRefused):
         admitted = False
-    if not admitted:
-        return None, {
-            "status": "blocked",
-            "message": "Unlock your private agent, then try again.",
-        }
-    return tool_context.user_id, None
+    if admitted:
+        return tool_context.user_id, None
+
+    if tool_context.state.get("temp:one_execution_surface") == "voice":
+        voice_scope = _LIVE_VOICE_OWNER_SCOPE.get()
+        if voice_scope is not None:
+            owner_uid, bound_session_id, require_access = voice_scope
+            state_uid = str(tool_context.state.get(_STATE_USER_ID) or "").strip()
+            ctx_session_id = str(
+                getattr(getattr(tool_context, "session", None), "id", "") or ""
+            ).strip()
+            if (
+                owner_uid
+                and state_uid == owner_uid
+                and (not ctx_session_id or ctx_session_id == bound_session_id)
+            ):
+                try:
+                    await require_access()
+                    return owner_uid, None
+                except (ExternalMcpError, HTTPException, PodSessionRefused):
+                    pass
+
+    return None, {
+        "status": "blocked",
+        "message": "Unlock your private agent, then try again.",
+    }
 
 
 def _publish_tool_trace(

@@ -1307,12 +1307,16 @@ def _pick_quote_symbols(visible: list[dict[str, Any]]) -> list[str]:
     return sorted(symbols - {""} - set(shared_last_close.INDEX_SYMBOLS))
 
 
+_CORE_BENCHMARK_WARM_SYMBOLS: tuple[str, ...] = ("SPY", "VOO", "QQQ", "DIA", "IWM")
+
+
 async def _default_pick_symbols() -> list[str]:
-    """Quote symbols of the default pick list, the public list the warmer keeps fresh."""
+    """Quote symbols of the default pick list plus core US benchmark ETFs kept warm by the refresher."""
     rows, _sources, _resolved = await _resolve_pick_source_rows(
         "startup", DEFAULT_PICK_SOURCE_ID, ria_sources=[]
     )
-    return _pick_quote_symbols(_visible_pick_rows(rows)[0])
+    pick_syms = _pick_quote_symbols(_visible_pick_rows(rows)[0])
+    return list(dict.fromkeys([*pick_syms, *_CORE_BENCHMARK_WARM_SYMBOLS]))
 
 
 def _shared_quotes() -> shared_last_close.SharedLastClose:

@@ -351,6 +351,10 @@ jobs:
       auth_health: ${{ steps.filter.outputs.auth_health }}
       dependencies: ${{ steps.filter.outputs.dependencies }}
       queue_selection_files: ${{ steps.filter.outputs.queue_selection_files }}
+      # Only a pull request to dev that touches no database input may defer
+      # the Protocol Database shards; the merge queue always runs them.
+      database: ${{ github.event_name == 'pull_request' && steps.database.outputs.database || 'true' }}
+      database_reason: ${{ steps.database.outputs.database_reason }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -838,6 +842,20 @@ jobs:
           fi
         if: always()
 
+      # Guarded by scripts/ci/test_database_lane_selection.py.
+      - name: Select database contracts for this pull request
+        id: database
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          CHANGED_FILES: ${{ runner.temp }}/database-selection.json
+        run: |
+          cat > "$CHANGED_FILES" <<'HUSSH_DATABASE_SELECTION_JSON'
+          ${{ toJSON(steps.filter.outputs.queue_selection_files) }}
+          HUSSH_DATABASE_SELECTION_JSON
+          python3 scripts/ci/database_lane_selection.py --event pull_request \
+            --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" >> "$GITHUB_OUTPUT"
+
   ui-contracts:
     name: "UI Contracts"
     runs-on: ubuntu-24.04
@@ -909,6 +927,7 @@ jobs:
       android: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.android }}
       editor: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.editor }}
       document: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.document }}
+      database: ${{ needs.paths.outputs.database }}
     steps:
       - name: Validate cheap authority checks before expensive lanes
         shell: bash
@@ -1650,7 +1669,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.database != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -1721,7 +1741,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.database != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -1736,7 +1757,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.database != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -1751,7 +1773,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.database != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -2036,6 +2059,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
           SCOPE: ${{ inputs.scope }}
+          DATABASE_REASON: ${{ needs.paths.outputs.database_reason }}
         run: |
           UI_CONTRACTS="${{ needs['ui-contracts'].result }}"
           SECRET_SCAN="${{ needs['secret-scan'].result }}"
@@ -2065,6 +2089,14 @@ jobs:
           IOS_SELECTED="${{ needs['preflight-gate'].outputs.ios }}"
           ANDROID_SELECTED="${{ needs['preflight-gate'].outputs.android }}"
           EDITOR_SELECTED="${{ needs['preflight-gate'].outputs.editor }}"
+          DATABASE_SELECTED="${{ needs['preflight-gate'].outputs.database }}"
+          # Database contracts are required whenever backend is selected,
+          # except on a pull request to dev that touches no database input.
+          # The merge queue (and uat, main, dispatch) always requires them.
+          DATABASE_REQUIRED=false
+          if [ "$BACKEND_SELECTED" = "true" ] && [ "$DATABASE_SELECTED" != "false" ]; then
+            DATABASE_REQUIRED=true
+          fi
 
           printf 'secret-scan=%s\n' "$SECRET_SCAN"
           printf 'dco-check=%s\n' "$DCO"
@@ -2118,9 +2150,21 @@ jobs:
             echo "Changed backend sources require a successful protocol check."
             fail=1
           fi
-          if [ "${{ needs['preflight-gate'].outputs.backend }}" = "true" ] && [ "$PROTOCOL_DATABASE" != "success" ]; then
+          if [ "$DATABASE_REQUIRED" = "true" ] && [ "$PROTOCOL_DATABASE" != "success" ]; then
             echo "Changed backend sources require successful isolated serial database contracts."
             fail=1
+          fi
+          case "$DATABASE_SELECTED" in
+            true|false) ;;
+            *) echo "Database selection is '$DATABASE_SELECTED', not true or false."; fail=1 ;;
+          esac
+          if { [ "$EVENT_NAME" != "pull_request" ] || [ "$BASE_REF" != "dev" ]; } && [ "$DATABASE_SELECTED" != "true" ]; then
+            echo "Database contracts may be deferred only on a pull request to dev; this ${EVENT_NAME} run must run them."
+            fail=1
+          fi
+          if [ "$BACKEND_SELECTED" = "true" ] && [ "$DATABASE_SELECTED" = "false" ]; then
+            echo "Protocol Database contracts did not run on this pull request (${DATABASE_REASON:-no database input changed})."
+            echo "They run in the merge queue, which must pass before this PR can land. This run is not reusable as queue proof."
           fi
           if [ "${{ needs['preflight-gate'].outputs.backend }}" = "true" ] && [ "$MCP_PACKAGE" != "success" ]; then
             echo "Changed backend sources require a successful MCP package check."
@@ -2160,9 +2204,9 @@ jobs:
           if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
             if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_TWO" != success ]; then fail=1; fi
             if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_THREE" != success ]; then fail=1; fi
-            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_DATABASE_TWO" != success ]; then fail=1; fi
-            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_DATABASE_THREE" != success ]; then fail=1; fi
-            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_DATABASE_FOUR" != success ]; then fail=1; fi
+            if [ "$DATABASE_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_TWO" != success ]; then fail=1; fi
+            if [ "$DATABASE_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_THREE" != success ]; then fail=1; fi
+            if [ "$DATABASE_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_FOUR" != success ]; then fail=1; fi
           elif [[ "$SCOPE:$FRONTEND_SELECTED:$BACKEND_SELECTED:$DOCUMENT_SELECTED:$PROTOCOL_TWO:$PROTOCOL_THREE:$PROTOCOL_DATABASE_TWO:$PROTOCOL_DATABASE_THREE:$PROTOCOL_DATABASE_FOUR" != all:true:true:true:skipped:skipped:skipped:skipped:skipped ]]; then
             echo "Recovery requires full application checks and the complete historical database partition."
             fail=1
@@ -2223,11 +2267,11 @@ jobs:
             record_failure "Protocol (2/3)" "$PROTOCOL_TWO" "$BACKEND_SELECTED"
             record_failure "Protocol (3/3)" "$PROTOCOL_THREE" "$BACKEND_SELECTED"
           fi
-          record_failure "Protocol Database" "$PROTOCOL_DATABASE" "$BACKEND_SELECTED"
+          record_failure "Protocol Database" "$PROTOCOL_DATABASE" "$DATABASE_REQUIRED"
           if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
-            record_failure "Protocol Database (2/4)" "$PROTOCOL_DATABASE_TWO" "$BACKEND_SELECTED"
-            record_failure "Protocol Database (3/4)" "$PROTOCOL_DATABASE_THREE" "$BACKEND_SELECTED"
-            record_failure "Protocol Database (4/4)" "$PROTOCOL_DATABASE_FOUR" "$BACKEND_SELECTED"
+            record_failure "Protocol Database (2/4)" "$PROTOCOL_DATABASE_TWO" "$DATABASE_REQUIRED"
+            record_failure "Protocol Database (3/4)" "$PROTOCOL_DATABASE_THREE" "$DATABASE_REQUIRED"
+            record_failure "Protocol Database (4/4)" "$PROTOCOL_DATABASE_FOUR" "$DATABASE_REQUIRED"
           fi
           record_failure "MCP Package" "$MCP_PACKAGE" "$BACKEND_SELECTED"
           record_failure "Integration" "$INTEGRATION" "$INTEGRATION_REQUIRED"
@@ -2270,6 +2314,9 @@ jobs:
             echo "| --- | --- | --- |"
             echo "| Frontend | $(selection_state "$FRONTEND_SELECTED") | core=$WEB_CORE; targeted=$WEB_TARGETED; suite=$WEB_FULL_SUITE |"
             echo "| Backend | $(selection_state "$BACKEND_SELECTED") | protocol=$PROTOCOL; database=$PROTOCOL_DATABASE; MCP=$MCP_PACKAGE; integration=$INTEGRATION |"
+            if [ "$BACKEND_SELECTED" = "true" ] && [ "$DATABASE_SELECTED" = "false" ]; then
+              echo "| Database contracts | deferred to the merge queue | ${DATABASE_REASON:-no database input changed} |"
+            fi
             echo "| iOS | $(selection_state "$IOS_SELECTED") | native=$IOS_NATIVE |"
             echo "| Android | $(selection_state "$ANDROID_SELECTED") | native=$ANDROID_NATIVE |"
             echo "| Detailed presentation | local development | explicit Safari/performance commands |"
@@ -2329,6 +2376,8 @@ jobs:
         env:
           QUEUE_SELECTION_FILE: ${{ runner.temp }}/queue-selection.json
           QUEUE_AUTH_HEALTH_ONLY: ${{ needs.paths.outputs.auth_health_only }}
+          # Fail closed: only an explicit run or an unselected backend is complete.
+          QUEUE_DATABASE_DEFERRED: ${{ (needs['preflight-gate'].outputs.database == 'true' || needs['preflight-gate'].outputs.backend == 'false') && 'false' || 'true' }}
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
         # Serialize as a JSON string into a quoted heredoc, never shell code or
         # one large environment value (Linux limits each value to about 128 KiB).

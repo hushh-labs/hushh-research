@@ -31,6 +31,10 @@ class PodAdkSessionUnavailable(RuntimeError):
     """Stable refusal; no storage payload or credentials enter the error."""
 
 
+class PodAdkMainChatExists(PodAdkSessionUnavailable):
+    """This owner already has a Main chat, so no second one can claim the role."""
+
+
 class PodAdkSessionPayloadTooLarge(PodAdkSessionUnavailable):
     """Single sealed conversation snapshot exceeds `_MAX_SEALED_BYTES`."""
 
@@ -234,7 +238,7 @@ class PodAdkSessionRepository:
                 for (name, _), value in entries.items()
                 if name == app and not value.get("deleted")
             ):
-                raise PodAdkSessionUnavailable("Main chat already exists.")
+                raise PodAdkMainChatExists("Main chat already exists.")
             row = {
                 "session_id": session,
                 "revision": revision + 1,
