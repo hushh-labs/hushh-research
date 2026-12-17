@@ -36,8 +36,7 @@ export const TYPED_YES_ACTIONS: ReadonlySet<string> = new Set([
   "analysis.confirm_preview",
   "profile.gmail.sync_now",
   "profile.update_display_name",
-  // Location settings that only the owner sees, or that reduce what is shared.
-  "location.set_precision",
+  // Location settings that only the owner sees, or that end the owner's own check-in.
   "location.set_circle_kind",
   "location.rename_circle",
   "location.save_current_location",
@@ -103,6 +102,8 @@ export const TAP_ONLY_ACTIONS: ReadonlySet<string> = new Set([
   "location.change_share_duration",
   "location.set_auto_share",
   "location.set_sharing_enabled",
+  // "Exact" reveals more to everyone already sharing.
+  "location.set_precision",
   "location.add_to_circle",
   "location.remove_from_circle",
   "location.leave_circle",
