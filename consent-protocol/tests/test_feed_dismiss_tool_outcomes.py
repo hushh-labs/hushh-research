@@ -87,3 +87,21 @@ async def test_a_missing_item_is_still_reported_as_missing() -> None:
 
     assert result["code"] == "FEED_ITEM_NOT_FOUND"
     assert CARD_KEY not in state
+
+
+@pytest.mark.asyncio
+async def test_task_and_feed_tool_messages_name_no_arguments() -> None:
+    ctx = _ctx()
+    with tasks_feed_tools.pod_tasks_feed_scope(
+        tasks_port=tasks_feed_tools.InMemoryPodTasksStore(), feed_port=_Port({})
+    ):
+        results = [
+            await tasks_feed_tools.dismiss_feed_item("not-a-number", ctx),
+            await tasks_feed_tools.create_task("Plan", ctx, due_at="someday-ish"),
+            await tasks_feed_tools.complete_task("", ctx, completed=True),
+            await tasks_feed_tools.propose_remove_task("", ctx),
+        ]
+    for result in results:
+        assert result["status"] != "ok"
+        message = result["message"]
+        assert "_id" not in message and "due_at" not in message and "ISO" not in message

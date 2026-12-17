@@ -150,7 +150,7 @@ async def test_brokered_single_use_review(booking):
         "type": "calendar.review_booking",
         "reviewId": "review",
     }
-    assert result["event"]["max_uses"] == 1
+    assert result["link"]["Uses"] == "One booking, then the link closes"
     local.assert_not_called()
 
 
@@ -220,7 +220,7 @@ async def test_signed_chat_stages_private_review_only_after_custody_handshake(bo
     result = await booking_tools.propose_calendar_booking_link(ctx, settings=EventType(max_uses=1))
 
     assert result["directive"]["payload"]["reviewId"] == "pod-review"
-    assert result["event"]["max_uses"] == 1
+    assert result["link"]["Uses"] == "One booking, then the link closes"
     inventory.assert_awaited_once_with("owner")
     first, second = (call.kwargs["json"] for call in post.call_args_list)
     assert first["calendar_review"] == second["calendar_review"]

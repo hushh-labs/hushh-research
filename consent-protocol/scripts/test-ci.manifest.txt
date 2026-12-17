@@ -1884,3 +1884,6 @@ tests/test_chat_limit_reached.py
 
 # An empty first model step is asked once more; nothing that ran repeats.
 tests/test_empty_reply_retry.py
+
+# Booking link tools describe links in plain words.
+tests/test_booking_tool_plain_words.py
