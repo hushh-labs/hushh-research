@@ -12,10 +12,14 @@ from tests.test_pod_calendar_schedule import (
     HEADERS,
     LIST_SCOPE,
     OWNER_CALENDAR,
+    SECOND,
     TODAY,
     _event,
     _post,
     _serve,
+)
+from tests.test_pod_calendar_schedule import (
+    two_accounts as two_accounts,
 )
 
 LIBRARY = "/api/one/pod/calendar/meetings/library"
@@ -376,3 +380,56 @@ async def test_past_meetings_search_keeps_sealed_cancellations_when_google_drops
     )
     assert "gone-event" not in after.text
     assert h.query(served.google.calls("GET", path)[0])["showDeleted"] == ["true"]
+    from hushh_mcp.services.calendar_insights_memory import CalendarInsightsMemory
+
+    memory = CalendarInsightsMemory(h.OWNER_UID, "default", h.SUBJECT, True)
+    await memory.put(
+        "outcome", calendar_id="primary", event_id=event["id"], fields={"text": "Confirmed rollout"}
+    )
+    archive = _post(served, LIBRARY, {**request, "mode": "archive"})
+    assert archive.status_code == 200, archive.text
+    rows = archive.json()["events"]
+    assert any(row.get("cancel_reason") == reason for row in rows)
+    assert any(row.get("outcome") == "Confirmed rollout" for row in rows)
+
+
+def test_activity_selects_each_grant_and_requests_deleted_only_for_history(
+    two_accounts, monkeypatch
+):
+    two_accounts.client.app.include_router(pod_calendar_meetings.router)
+    monkeypatch.setenv("ONE_PRIVATE_MEETING_FILES_ENABLED", "false")
+    two_accounts.google.on(
+        "GET",
+        f"{h.CALENDAR}/calendars/{OWNER_CALENDAR}/events",
+        {
+            "items": [_event("owned"), {**_event("removed"), "status": "cancelled"}],
+            "timeZone": "UTC",
+        },
+    )
+    params = {"date": DAY, "time_zone": "UTC"}
+    first = _post(two_accounts, LIBRARY, {**params, "mode": "activity"})
+    other = _post(two_accounts, LIBRARY, {**params, "mode": "archive", "account_id": SECOND})
+    assert first.status_code == other.status_code == 200, (first.text, other.text)
+    assert other.json()["account_id"] == SECOND
+    assert first.json()["events"][0]["id"] != other.json()["events"][0]["id"]
+    assert "removed" not in other.text
+    assert any(event["status"] == "cancelled" for event in other.json()["events"])
+    assert SECOND in two_accounts.tokens.account_asks
+    calls = [
+        request for request in two_accounts.google.requests if request.url.path.endswith("/events")
+    ]
+    assert [request.url.params.get("showDeleted") for request in calls] == [None, "true"]
+
+
+@pytest.mark.parametrize(
+    ("account_id", "status"), [("7b" * 16, 409), ("../unheld", 422), ("all", 422)]
+)
+def test_activity_refuses_unheld_account_without_falling_back(two_accounts, account_id, status):
+    two_accounts.client.app.include_router(pod_calendar_meetings.router)
+    result = _post(
+        two_accounts,
+        LIBRARY,
+        {"date": DAY, "time_zone": "UTC", "account_id": account_id, "mode": "activity"},
+    )
+    assert result.status_code == status, result.text
+    assert not two_accounts.google.requests

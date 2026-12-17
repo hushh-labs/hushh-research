@@ -20,6 +20,9 @@ import { AdvisorWorkspace } from "./advisor-workspace";
 import { AdvisorRequestFlow } from "./advisor-request-flow";
 import { PortfolioAgentReview } from "./portfolio-agent-review";
 import { usePortfolioReview, type PortfolioReviewController } from "@/lib/finance-sharing/use-portfolio-review";
+import { getInvestingPersona, inferPortfolioBehaviorPersona } from "@/lib/finance/investing-persona";
+import type { KaiPreferences } from "@/lib/services/finance-profile-service";
+import type { AdvisorPortfolioSignals } from "@/lib/advisor-review/persona-ranking";
 import styles from "./advisor-review.module.css";
 
 const requestPaymentLabel = (payment: NonNullable<AdvisorReview["payment"]>) =>
@@ -58,6 +61,29 @@ export function AdvisorReviewHub({
     items: AdvisorReview[];
   } | null>(null);
   const localPortfolioReview = usePortfolioReview(portfolioReview || advisor ? null : context, source);
+  const activeReviewController = portfolioReview ?? localPortfolioReview;
+  const [savedPreferences, setSavedPreferences] = useState<KaiPreferences | null>(null);
+  const activePreferences = savedPreferences ?? activeReviewController.input?.preferences;
+  const activePortfolioModel = activeReviewController.input?.model ?? model;
+  const activePersona = useMemo(() => {
+    if (activePreferences) {
+      const explicit = getInvestingPersona(activePreferences).kind;
+      if (explicit !== "exploring" && explicit !== "mixed") return explicit;
+    }
+    return inferPortfolioBehaviorPersona(activePortfolioModel)?.kind ?? null;
+  }, [activePortfolioModel, activePreferences]);
+  const portfolioSignals = useMemo<AdvisorPortfolioSignals | undefined>(() => {
+    if (!activePortfolioModel) return undefined;
+    const behavior = inferPortfolioBehaviorPersona(activePortfolioModel);
+    const losingCount = activePortfolioModel.canonicalModel.positions.filter(
+      (p) => !p.isCashEquivalent && typeof p.gainLossPct === "number" && p.gainLossPct < -1,
+    ).length;
+    return {
+      equityPct: behavior?.equityPct ?? null,
+      largestWeightPct: behavior?.largestPositionPct ?? null,
+      losingCount,
+    };
+  }, [activePortfolioModel]);
   const [error, setError] = useState<string | null>(null);
   const router = useRouter();
   const pathname = usePathname();
@@ -207,7 +233,8 @@ export function AdvisorReviewHub({
           key={workspaceKey}
           context={context}
           initialModel={model}
-          controller={portfolioReview ?? localPortfolioReview}
+          controller={activeReviewController}
+          onPersonaSaved={setSavedPreferences}
           onConnectAdvisor={() => setCreating(true)}
         />
       ) : !advisor && source && model ? (
@@ -227,6 +254,8 @@ export function AdvisorReviewHub({
           key={workspaceKey}
           context={context}
           source={source}
+          persona={activePersona}
+          portfolioSignals={portfolioSignals}
           onClose={() => setCreating(false)}
           onSent={(value) => {
             setCreating(false);

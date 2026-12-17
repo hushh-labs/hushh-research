@@ -10,6 +10,8 @@ import { ApiService, type KaiDashboardProfilePick } from "@/lib/services/api-ser
 import { CacheService, CACHE_KEYS, CACHE_TTL } from "@/lib/services/cache-service";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { SymbolAvatar } from "@/components/finance/shared/symbol-avatar";
+import { resolveEquitySector } from "@/lib/finance/sector-classification";
 
 import {
   formatNativeCurrency,
@@ -170,14 +172,14 @@ export function ProfileBasedPicksList({
                 className="flex items-center justify-between gap-3 p-3"
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="grid h-9 w-9 place-items-center rounded-full border border-border/70 bg-muted text-one-action font-semibold">
-                    {pick.symbol}
-                  </div>
+                  <SymbolAvatar symbol={pick.symbol} name={pick.company_name} size="md" loading="eager" />
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium leading-tight">{pick.company_name}</p>
                     <p className="truncate text-xs font-medium text-muted-foreground">
-                      {(pick.tier || "Tier N/A").toUpperCase()}
-                      {pick.sector ? ` • ${pick.sector}` : ""}
+                      {pick.symbol}
+                      {resolveEquitySector({ symbol: pick.symbol, name: pick.company_name, holdingSector: pick.sector })
+                        ? ` • ${resolveEquitySector({ symbol: pick.symbol, name: pick.company_name, holdingSector: pick.sector })}`
+                        : ""}
                     </p>
                     <p className="text-one-caption text-muted-foreground">
                       {formatNativeCurrency(pick.price, inferListingCurrency(pick.symbol))}

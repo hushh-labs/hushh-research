@@ -59,7 +59,11 @@ function ReadOnlyFacts({ facts }: { facts: Record<string, string | number | null
 }
 
 export function ImportReviewPlaceholder({ rows = [], total, extraction }: { rows?: readonly LiveHoldingPreview[]; total?: number | null; extraction?: ImportExtractionProgress | null }) {
-  const sourceRows = useMemo<PortfolioImportExtractionRow[]>(() => extraction ? extractionPreviewRows(extraction) : rows.map((row, index) => ({ ...row, source_id: `legacy:${index}` })), [extraction, rows]);
+  const sourceRows = useMemo<PortfolioImportExtractionRow[]>(() => {
+    const extracted = extraction?.units ? extractionPreviewRows(extraction) : [];
+    if (extracted.length > 0) return extracted;
+    return rows.map((row, index) => ({ ...row, source_id: `legacy:${index}` }));
+  }, [extraction, rows]);
   const facts = extraction?.facts;
   const currency = facts?.currency || facts?.statement_details?.currency;
   const account = facts?.statement_details;
@@ -79,9 +83,11 @@ export function ImportReviewPlaceholder({ rows = [], total, extraction }: { rows
     </Accordion>
     <PortfolioReviewHoldingsPanel
       actions={
-        <span className="text-xs font-medium text-muted-foreground">
+        <span data-testid="import-holdings-read-count" className="text-xs font-medium text-muted-foreground">
           {sourceRows.length > 0
-            ? `${sourceRows.length} ${sourceRows.length === 1 ? "holding" : "holdings"} loaded`
+            ? typeof total === "number" && total >= sourceRows.length
+              ? `${sourceRows.length} of ${total} holdings read`
+              : `${sourceRows.length} ${sourceRows.length === 1 ? "holding" : "holdings"} read`
             : "Reading holdings…"}
         </span>
       }

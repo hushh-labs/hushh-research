@@ -50,13 +50,15 @@ def _grant_id(binding):
 
 
 class CalendarInsightsService:
-    def __init__(self, schedule=None, *, account_id="default"):
+    def __init__(self, schedule=None, *, account_id="default", read_grant=None):
         self.schedule = schedule or get_calendar_schedule_service()
         self.calendar = self.schedule.calendar
         self.account_id = account_id
+        self._read_grant = read_grant
 
     async def grant(self, user_id):
-        identity = await self.calendar.connections.read_calendar_grant_identity(user_id=user_id)
+        read = self._read_grant or self.calendar.connections.read_calendar_grant_identity
+        identity = await read(user_id=user_id)
         if not identity or identity.account_id != self.account_id:
             raise GoogleConnectionError("Reconnect the selected Calendar account.", status_code=403)
         return identity
@@ -65,7 +67,7 @@ class CalendarInsightsService:
         summary = event if summarized else self.calendar._event_summary(event)
         return _occurrence_id({**summary, "calendar_id": calendar_id})
 
-    async def events(self, *, user_id, start, end):
+    async def events(self, *, user_id, start, end, canonical_primary=False):
         binding = await self.schedule._read_binding(user_id)
         calendars = await self.schedule._included_calendars(user_id, binding=binding)
         events, complete = [], True
@@ -92,6 +94,11 @@ class CalendarInsightsService:
                 events.extend(
                     {
                         **event,
+                        **(
+                            {"calendar_id": "primary"}
+                            if canonical_primary and source.get("primary")
+                            else {}
+                        ),
                         "availability_default_included": source.get(
                             "availability_default_included", True
                         ),

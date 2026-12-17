@@ -440,6 +440,25 @@ test("AST import graph ignores comments and E2E-only dynamic fixtures", () => {
   assert.deepEqual(plan.relatedFiles, [changed]);
 });
 
+test("workspace history contract runs directly alongside related tests only for its workspace", () => {
+  const workspace = "components/agent/agent-chat-workspace.tsx";
+  const contract = "components/agent/__tests__/agent-chat-email-draft-layout.contract.test.ts";
+  const files = {
+    [`hushh-webapp/${workspace}`]: "export const history = true;\n",
+    [`hushh-webapp/${contract}`]: `import { readFileSync } from "node:fs"; readFileSync("${workspace}", "utf8");\n`,
+  };
+  for (const changed of [[workspace], [workspace, contract]]) {
+    const plan = buildImportGraphFixture(files, changed);
+    assert.equal(plan.effectiveLevel, "focused", plan.fallbackReason);
+    assert.deepEqual(plan.relatedFiles, [workspace]);
+    assert.deepEqual(plan.directFiles, [contract]);
+  }
+  const unrelated = buildImportGraphFixture(files, ["lib/fixture.ts"]);
+  assert.equal(unrelated.effectiveLevel, "focused", unrelated.fallbackReason);
+  assert.deepEqual(unrelated.relatedFiles, ["lib/fixture.ts"]);
+  assert.deepEqual(unrelated.directFiles, []);
+});
+
 test("computed unit-test imports select the importer when they resolve to changed input", () => {
   const contract = `contracts/kai/${["one-capability-graph", ".v1.json"].join("")}`;
   const testFile = "__tests__/contracts/graph-loader.test.ts";
@@ -759,6 +778,7 @@ test("ordinary related failures still run independent direct cases and remain fa
 test("unit concurrency preserves focused ownership and complete diagnostic fallback", () => {
   for (const level of ["focused", "release"]) {
     assert.deepEqual(unitShardMatrix({ effectiveLevel: level }), { shard: ["1/1"] });
+    assert.deepEqual(unitShardMatrix({ effectiveLevel: level, sharded: true }), { shard: ["1/3", "2/3", "3/3"] });
   }
   for (const plan of [undefined, null, {}, { effectiveLevel: "diagnostic" }, { effectiveLevel: "unknown" }]) {
     assert.deepEqual(unitShardMatrix(plan), { shard: ["1/3", "2/3", "3/3"] });
@@ -768,4 +788,44 @@ test("unit concurrency preserves focused ownership and complete diagnostic fallb
     { encoding: "utf8", env: { ...process.env, CI_VALIDATION_LEVEL: "unknown" } });
   assert.equal(result.status, 0, result.stderr);
   assert.deepEqual(JSON.parse(result.stdout), { shard: ["1/3", "2/3", "3/3"] });
+});
+
+test("broad focused and release selections shard related and explicit files across 1/3..3/3", () => {
+  const coreFiles = Array.from({ length: 6 }, (_, i) => `__tests__/core-${i + 1}.test.ts`);
+  const plan = {
+    effectiveLevel: "release",
+    sharded: true,
+    estimatedRelatedTests: 30,
+    relatedFiles: ["lib/services/agent-chat-client.ts"],
+    directFiles: [DIRECT_TEST],
+    coreFiles,
+    excludeFiles: [],
+  };
+  const relatedShards = [];
+  const explicitExecuted = [];
+  for (const shard of ["1/3", "2/3", "3/3"]) {
+    const status = executePlan(plan, {
+      shard,
+      runVitestCommand(args) {
+        if (args.includes("related")) {
+          const flag = args.find((arg) => arg.startsWith("--shard="));
+          relatedShards.push(flag);
+          const reportPath = args.find((arg) => arg.startsWith("--outputFile.json=")).slice("--outputFile.json=".length);
+          writeFileSync(reportPath, JSON.stringify({
+            testResults: [{ name: path.join(WEB_ROOT, shard === "1/3" ? DIRECT_TEST : "__tests__/other.test.ts") }],
+          }));
+        } else {
+          explicitExecuted.push(...args.slice(args.indexOf("--") + 1).filter((arg) => !arg.startsWith("--")));
+        }
+        return { status: 0 };
+      },
+    });
+    assert.equal(status, 0);
+  }
+  assert.deepEqual(relatedShards, ["--shard=1/3", "--shard=2/3", "--shard=3/3"]);
+  // Every core file ran on its owning shard without duplication; DIRECT_TEST
+  // was deduplicated if owned by shard 1/3 or executed on its owning shard.
+  for (const core of coreFiles) {
+    assert.equal(explicitExecuted.filter((file) => file === core).length, 1);
+  }
 });

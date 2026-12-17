@@ -2559,7 +2559,7 @@ describe("private dock event boundary", () => {
 });
 
 describe("private dock asynchronous submission boundary", () => {
-  function Feature({ blocked, onAction, onEdit, sendNowEnabled }: { blocked: boolean; onAction: NativeDockPort["onAction"]; onEdit?: (text: string) => void; sendNowEnabled?: boolean }) {
+  function Feature({ blocked, onAction, onEdit, sendNowEnabled, tasks }: { tasks?: boolean; blocked: boolean; onAction: NativeDockPort["onAction"]; onEdit?: (text: string) => void; sendNowEnabled?: boolean }) {
     const dock = useAgentDockState();
     const host = useRef<HTMLDivElement>(null);
     useNativeNavigationBlocked(blocked);
@@ -2568,7 +2568,7 @@ describe("private dock asynchronous submission boundary", () => {
     }, [dock]);
     useNativeDockPort("text", { projection: {
       context: "synthetic-conversation", mode: "text", text: "Synthetic draft", placeholder: "Message One",
-      expanded: false, editable: true, sendEnabled: true, sendNowEnabled, micEnabled: true, cancelEnabled: false,
+      expanded: false, editable: true, attachEnabled: true, chatTasksAvailable: tasks, sendEnabled: true, sendNowEnabled, micEnabled: true, cancelEnabled: false,
       recording: false, recordingReady: false, muted: false, supportsHold: false,
       attachments: [], attachmentRevision: 0, editorRevision: 0,
     }, onAction, onEdit });
@@ -2877,6 +2877,23 @@ describe("private dock asynchronous submission boundary", () => {
     expect(dockBridge.confirmEvent).toHaveBeenCalledWith(expect.objectContaining({ action }));
     expect(onAction).toHaveBeenCalledWith(expect.objectContaining({ action, text: "Synthetic draft" }));
   });
+  it.each([true, false])("opens Chat tasks once only when offered (%s) without consuming the draft", async tasks => {
+    const onAction = vi.fn();
+    render(<AgentDockProvider><Feature blocked={false} onAction={onAction} tasks={tasks} /></AgentDockProvider>);
+    await waitFor(() => expect(dockBridge.apply).toHaveBeenCalled());
+    const initial = dockBridge.apply.mock.calls.at(-1)![0] as DockState;
+    expect(initial.chatTasksAvailable).toBe(tasks);
+    const request = { ...send(initial), action: "open-chat-tasks" as const };
+    await act(async () => {
+      dockBridge.callbacks.get("input")?.(request);
+      dockBridge.callbacks.get("input")?.(request);
+    });
+    await waitFor(() => expect(dockBridge.confirmEvent).toHaveBeenCalledTimes(2));
+    expect(onAction).toHaveBeenCalledTimes(tasks ? 1 : 0);
+    expect(dockBridge.consumeDraft).not.toHaveBeenCalled();
+    expect(dockBridge.beginEditingTransition).not.toHaveBeenCalled();
+  });
+
   it("keeps a draft when the active projection does not offer Send now", async () => {
     const onAction = vi.fn();
     render(fixture(false, onAction));

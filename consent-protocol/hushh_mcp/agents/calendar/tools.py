@@ -2375,6 +2375,7 @@ async def _propose(
             user_id=user_id,
             action=action,
             payload=payload,
+            **({"agent_initiated": True} if action in {"reschedule", "cancel"} else {}),
             **({"expected_binding": source_binding} if source_binding else {}),
             **({"contact_selection": contact_selection} if contact_selection is not None else {}),
             **({"mail_grant": mail_grant} if mail_grant is not None else {}),

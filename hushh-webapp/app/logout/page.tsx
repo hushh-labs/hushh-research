@@ -24,6 +24,10 @@ import { useStepProgress } from "@/lib/progress/step-progress-context";
 import { lastAdmittedOwnerFor, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { ROUTES } from "@/lib/navigation/routes";
+import {
+  purgeLogoutIndexedDatabases,
+  RUNTIME_ENVIRONMENT_BOUNDARY_KEY,
+} from "@/lib/runtime/environment-boundary";
 import { OnboardingLocalService } from "@/lib/services/onboarding-local-service";
 import {
   setOnboardingFlowActiveCookie,
@@ -72,30 +76,61 @@ export default function LogoutPage() {
         "passkey_credential_id",
       ];
 
-      try {
-        // CRITICAL: Clear ALL vault-related data from localStorage
-        clearLocalStorageKeys(storageKeysToClear);
+      const owner = departingOwner();
+      const idToken =
+        typeof auth.currentUser?.getIdToken === "function"
+          ? await auth.currentUser.getIdToken().catch(() => null)
+          : null;
+      const envBoundary =
+        typeof window !== "undefined"
+          ? (() => {
+              try {
+                return window.localStorage.getItem(RUNTIME_ENVIRONMENT_BOUNDARY_KEY);
+              } catch {
+                return null;
+              }
+            })()
+          : null;
 
-        // Clear session cookie via API (httpOnly cookie)
+      try {
+        // Revoke Firebase refresh tokens & clear httpOnly session cookie server-side
+        // before discarding client credentials (CASA AL2 2.2.1).
         try {
-          await ApiService.deleteSession();
+          await ApiService.deleteSession(idToken);
         } catch (e) {
           console.warn("⚠️ Failed to clear session cookie:", e);
         }
 
-        // Clear session storage (platform-aware)
+        // Sign out from Firebase & native auth stores first so SDK cleanup completes
+        // before wiping browser storage (CASA AL2 6.6.1).
+        await AuthService.signOut(owner);
+        CacheSyncService.onAuthSignedOut(owner);
+
+        // Wipe ALL user/session data from localStorage, sessionStorage & IndexedDB.
+        clearLocalStorageKeys(storageKeysToClear);
+        clearLocalStorage();
+        if (envBoundary && typeof window !== "undefined") {
+          try {
+            window.localStorage.setItem(RUNTIME_ENVIRONMENT_BOUNDARY_KEY, envBoundary);
+          } catch {
+            // ignore restricted storage
+          }
+        }
         await clearSessionStorage();
+        await purgeLogoutIndexedDatabases();
 
         // Reset landing/onboarding entry markers so sign-out returns to Intro on "/".
         await OnboardingLocalService.clearMarketingSeen();
         await OnboardingLocalService.markForceIntroOnce();
         setOnboardingRequiredCookie(false);
         setOnboardingFlowActiveCookie(false);
-
-        // Sign out from Firebase
-        const owner = departingOwner();
-        await AuthService.signOut(owner);
-        CacheSyncService.onAuthSignedOut(owner);
+        if (typeof document !== "undefined") {
+          const secureAttr =
+            typeof window !== "undefined" && window.location?.protocol === "https:"
+              ? "; Secure"
+              : "";
+          document.cookie = `sidebar_state=; path=/; max-age=0; SameSite=Lax${secureAttr}`;
+        }
 
         // Step 1: Logout complete
         completeStep();
@@ -115,7 +150,8 @@ export default function LogoutPage() {
         // Still clear storage and redirect even if Firebase logout fails
         clearLocalStorage();
         clearSessionStorage();
-        CacheSyncService.onAuthSignedOut(departingOwner());
+        await purgeLogoutIndexedDatabases();
+        CacheSyncService.onAuthSignedOut(owner);
         replaceWithHome();
       }
     };

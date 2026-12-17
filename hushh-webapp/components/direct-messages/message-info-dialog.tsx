@@ -3,7 +3,7 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 type Receipt =
-  | { kind: "people"; delivered: boolean; readAt?: string | null }
+  | { kind: "people"; delivered: boolean; deliveredAt?: string | null; readAt?: string | null }
   | { kind: "circle"; recipientCount: number | null; readCount: number };
 
 function Timestamp({ value }: { value: string | null | undefined }) {
@@ -29,7 +29,7 @@ export function MessageInfoDialog({ open, onOpenChange, sentAt, editedAt, receip
     Number.isSafeInteger(receipt.readCount) && receipt.readCount >= 0 &&
     receipt.readCount <= receipt.recipientCount!;
   return <Dialog modal open={open} onOpenChange={onOpenChange}>
-    <DialogContent data-messages-type-scale className="sm:max-w-sm" srDescription="Server-confirmed message details."
+    <DialogContent data-one-type-scale="16-14-12" data-messages-type-scale className="sm:max-w-sm" srDescription="Server-confirmed message details."
       onCloseAutoFocus={onCloseAutoFocus}>
       <DialogHeader><DialogTitle>Message info</DialogTitle></DialogHeader>
       <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-6 gap-y-4 text-sm">
@@ -37,7 +37,8 @@ export function MessageInfoDialog({ open, onOpenChange, sentAt, editedAt, receip
         {editedAt ? <><dt className="text-muted-foreground">Edited</dt><dd className="m-0 text-end"><Timestamp value={editedAt} /></dd></> : null}
         {receipt?.kind === "people" ? <>
           <dt className="text-muted-foreground">Delivery</dt>
-          <dd className="m-0 text-end">{receipt.delivered || receipt.readAt ? "Confirmed" : "Awaiting receipt"}</dd>
+          <dd className="m-0 text-end">{receipt.deliveredAt ? <Timestamp value={receipt.deliveredAt} />
+            : receipt.delivered || receipt.readAt ? "Confirmed" : "Awaiting receipt"}</dd>
           <dt className="text-muted-foreground">Read</dt>
           <dd className="m-0 text-end">{receipt.readAt ? <Timestamp value={receipt.readAt} /> : "Not yet confirmed"}</dd>
         </> : null}

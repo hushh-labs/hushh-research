@@ -1,10 +1,11 @@
 "use client";
 
+import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { useVault } from '@/lib/vault/vault-context';
 import { snapshotVaultSessionEpoch } from '@/lib/vault/session-epoch';
 import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
-import { ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
-import { connectGoogleConnector, connectRefusalMessage } from '@/lib/one/google-native-connect';
+import { knownConnectorCustody, ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
+import { connectGoogleConnector, connectRefusalMessage, preloadHostedGoogleConnect } from '@/lib/one/google-native-connect';
 import { privateGoogleAccounts } from '@/lib/services/private-google-connections';
 import { requestGoogleConnectorPhoneHandoff } from '@/lib/one/google-connector-intent';
 
@@ -111,6 +112,8 @@ export function CalendarAgentPage({
 }: CalendarAgentPageProps) {
   const { user, userId, loading } = useAuth();
   const { vaultKey, vaultOwnerToken } = useVault();
+  const [unlockOwner, setUnlockOwner] = useState<ReturnType<typeof snapshotValidatedAuthSessionPrincipal>>(null);
+  const unlockActive = unlockOwner && unlockOwner.ownerId === userId && isValidatedAuthSessionOwnerCurrent(unlockOwner);
   const nativeFrame = useRef<HTMLDivElement | null>(null);
   const { confirmTransition, transitionDialog, transitionPending } = useGoogleConnectorTransitionReview(userId ?? undefined, snapshotVaultSessionEpoch());
   const renderedOwnerId = userId;
@@ -179,6 +182,7 @@ export function CalendarAgentPage({
     setBusy(false);
     setPopupWaiting(false);
     setDisconnectConfirmOpen(false);
+    setUnlockOwner(null);
     return () => {
       statusRequestRef.current += 1;
       popupCancelRef.current?.abort();
@@ -203,6 +207,7 @@ export function CalendarAgentPage({
       if (!isCurrent()) return null;
       const next = await GoogleCalendarService.status(idToken, operationOwnerId);
       if (!isCurrent()) return null;
+      if (next.private_agent_required || knownConnectorCustody(operationOwnerId) === true) preloadHostedGoogleConnect();
       setStatusSnapshot({ identity, value: next, error: null });
       return next;
     } catch (error) {
@@ -227,7 +232,6 @@ export function CalendarAgentPage({
       );
     });
   }, [refresh, identity]);
-
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -252,7 +256,7 @@ export function CalendarAgentPage({
   const connect = async (accessLevel: "read" | "manage" = "manage", includeCalendarList = false, additional = false,
     accountId?: string, includeMeetingFiles = false,
     { meetingReturn, mailAccess = false }: { meetingReturn?: CalendarMeetingReturnContext; mailAccess?: boolean } = {}) => {
-    if (!user || !userId || busyRef.current) return;
+    if (!user || !userId || busyRef.current || unlockActive) return;
     const targetAccountId = accountId || "default";
     const strictMeetingUpgrade = Boolean(meetingReturn);
     const meetingAccount = status?.accounts?.find(item => item.account_id === targetAccountId);
@@ -267,10 +271,37 @@ export function CalendarAgentPage({
       identityRef.current === identity &&
       statusRequestRef.current === request && activeOwnerIdRef.current === operationOwnerId &&
       latestOwnerIdRef.current === operationOwnerId;
+    // Status normally settled custody for this session. Keep the shared popup
+    // in the original gesture, but never reserve one for a locked private owner.
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const custodyCurrent = () => isCurrent() && snapshotVaultSessionEpoch() === vaultEpoch;
+    const offerUnlock = () => {
+      if (custodyCurrent()) setUnlockOwner(principal);
+    };
+    let checkedPrivate: boolean | undefined;
+    if ((!vaultKey || !vaultOwnerToken) && !strictMeetingUpgrade) {
+      const known = status?.private_agent_required === true || knownConnectorCustody(operationOwnerId);
+      if (known === undefined) {
+        setBusy(true);
+        try {
+          checkedPrivate = await ownerUsesPrivateConnectorCustody(operationOwnerId);
+        } catch {
+          if (custodyCurrent()) toast.error("Calendar connection couldn’t load. Try again.", { className: presentationStyles.toast });
+          return;
+        } finally {
+          if (identityRef.current === identity && activeOwnerIdRef.current === operationOwnerId) setBusy(false);
+        }
+        if (!custodyCurrent()) return;
+      }
+      if (known || checkedPrivate) {
+        offerUnlock();
+        return;
+      }
+    }
     const native = Capacitor.isNativePlatform();
-    // Open the consent window inside this click, before any await, so the
-    // browser keeps the gesture. A refused popup falls back to a new tab.
-    const attempt = native
+    const privateConnector = checkedPrivate === true || status?.private_agent_required === true || knownConnectorCustody(operationOwnerId) === true;
+    // Only Hub OAuth needs a placeholder window. Google's private flow opens its own.
+    const attempt = native || privateConnector
       ? null
       : createGoogleOAuthPopupAttempt("calendar", {
           ownerId: operationOwnerId,
@@ -327,7 +358,7 @@ export function CalendarAgentPage({
       }
       if (!vaultKey || !vaultOwnerToken) {
         activity.settled("blocked");
-        toast.error('Unlock your vault to connect Google.', { className: presentationStyles.toast });
+        offerUnlock();
         return;
       }
       // Adding or signing in again to one of the agent's other Calendar logins names that slot, exactly as the
@@ -352,7 +383,7 @@ export function CalendarAgentPage({
         confirmLegacyTransition: terms => confirmTransition(terms, 'calendar'),
         isCurrent,
       });
-      if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
+      if (!isCurrent()) return;
       if (!outcome.ok) {
         if (outcome.code === 'PHONE_HANDOFF_REQUIRED') requestGoogleConnectorPhoneHandoff('calendar');
         else toast.error(connectRefusalMessage(outcome.code, 'Calendar'), { className: presentationStyles.toast });
@@ -374,8 +405,8 @@ export function CalendarAgentPage({
       return;
     };
     try {
-      const privateAgent = status?.private_agent_required === true || await ownerUsesPrivateConnectorCustody(operationOwnerId);
-      if (!isCurrent()) { popup?.close(); return; }
+      const privateAgent = checkedPrivate ?? (privateConnector || await ownerUsesPrivateConnectorCustody(operationOwnerId));
+      if (!custodyCurrent()) { popup?.close(); return; }
       if (privateAgent) {
         popup?.close();
         await connectPrivately();
@@ -585,9 +616,10 @@ export function CalendarAgentPage({
       if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
       // The hub refused because this owner's Google now lives with their private agent.
       if (error instanceof GoogleCalendarError && error.reasonCode === "google_private_agent_required") {
-        rememberPrivateConnectorCustody(operationOwnerId);
         popup?.close();
         setPopupWaiting(false);
+        if (!custodyCurrent()) return;
+        rememberPrivateConnectorCustody(operationOwnerId);
         try { await connectPrivately(); }
         catch (privateError) {
           toast.error(privateError instanceof Error ? privateError.message : "Unable to connect Calendar.", { className: presentationStyles.toast });
@@ -706,6 +738,19 @@ export function CalendarAgentPage({
     </div>
   ) : null;
 
+  // Unlock changes the vault session. Never resume an OAuth request from the old click.
+  const closeUnlock = () => setUnlockOwner(current => current === unlockOwner ? null : current);
+  const unlockDialog = user && unlockActive ? (
+    <VaultUnlockDialog
+      user={user}
+      open
+      title="Unlock vault"
+      description="Unlock your vault, then start the Calendar connection again."
+      onOpenChange={open => { if (!open) closeUnlock(); }}
+      onSuccess={closeUnlock}
+    />
+  ) : null;
+
   const disconnectDialog = (
       <NativeCalendarReactOnly><AlertDialog
         open={disconnectConfirmOpen}
@@ -751,7 +796,7 @@ export function CalendarAgentPage({
   }] });
   // The illustrated connection hero owns both the permission disclosure and its Google action.
   const nativeModel = { owner: userId, onboarding: journeyVariant === "onboarding", rootOnly: !hasWorkspace && !showConnectHero, root: nativeRoot,
-    webChild: popupWaiting || transitionPending, confirmation: disconnectConfirmOpen ? {
+    webChild: popupWaiting || transitionPending || Boolean(unlockDialog), confirmation: disconnectConfirmOpen ? {
       title: "Disconnect Google Calendar?", description: `${disconnectReview?.email ? `${disconnectReview.email} will be disconnected. ` : "This disconnects the selected Calendar account. "}Your Mail connection and other Calendar accounts stay available.`,
       confirm: { key: "confirm-disconnect", label: "Disconnect", destructive: true, enabled: !busy, pending: busy, run: () => disconnect(disconnectAccountId, disconnectReview) },
       cancelLabel: "Cancel", cancel: () => setDisconnectConfirmOpen(false),
@@ -871,6 +916,7 @@ export function CalendarAgentPage({
         onFollowupMailConnect={connectSelectedFollowupMail}
         connectionNotice={popupWaitingNotice} getIdToken={() => user.getIdToken()} connectionRevision={statusRequestRef.current} />
       {disconnectDialog}
+      {unlockDialog}
       {transitionDialog}
     </NativeCalendarRoute>;
   }
@@ -899,6 +945,7 @@ export function CalendarAgentPage({
       }}
     >
       <AppPageContentRegion className={`${CALENDAR_SETUP_REGION_CLASSNAME} ${presentationStyles.setup}`} data-calendar-presentation>
+        {unlockDialog}
         {transitionDialog}
         {checkingConnection && !connected ? (
           <div role="status" aria-live="polite" className={`${presentationStyles.status} flex items-center justify-center gap-2 text-muted-foreground`}>

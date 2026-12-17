@@ -37,7 +37,10 @@ def _failure(exc: IdentityVerificationError) -> HTTPException:
 
 
 @router.get("/status", response_model=VerificationStatus)
-async def owner_status(response: Response, uid: str = Depends(require_firebase_auth_read_only)):
+@limiter.limit(RateLimits.IDENTITY_VERIFICATION_STATUS)
+async def owner_status(
+    request: Request, response: Response, uid: str = Depends(require_firebase_auth_read_only)
+):
     response.headers.update(_NO_STORE)
     try:
         return await verification_status(uid, await identity_config())
@@ -71,6 +74,8 @@ async def stripe_identity_webhook(
 ) -> Response:
     try:
         cfg = await identity_config()
+        if cfg.webhook_secret is None:
+            raise IdentityVerificationError("identity_unavailable", 404)
         if not stripe_signature:
             raise IdentityVerificationError("invalid_signature", 400)
         payload = bytearray()

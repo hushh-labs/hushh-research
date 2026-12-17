@@ -199,7 +199,13 @@ the archive can start, without pinning a single moving `uat` branch commit so
 ordinary web and backend UAT release trains do not invalidate TestFlight readiness.
 Changes to either Main or UAT native signing inputs require a fresh review.
 The archive uses the selected application SHA and the accepted CI graph verifier,
-then checks the serving revision again before export. This mode supports the
+then checks the serving revision again before export. The UAT workflow retains
+the exporter and both verifiers from the Main authority checkout. Before upload,
+it checks the archive and extracted distribution IPA against the approved UAT
+API origins, all eight native plugins, the WebView runtime contract, and app and
+extension versions. A dry run performs the same checks. Xcode may repackage
+the verified archive for upload, so use the Apple build and upload receipt for
+distribution identity. This mode supports the
 standard build with `require_hardware=false`.
 
 Exact UAT upload receipts record their source branch. Existing upload recovery

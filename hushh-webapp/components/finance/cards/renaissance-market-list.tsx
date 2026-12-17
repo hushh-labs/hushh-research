@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { NativeFinanceLayer, useNativeFinancePaneActive } from "@/components/finance/native-finance-workspace";
 import type { NativeWorkspaceSurfaceSection, NativeWorkspaceSurfaceRow } from "@/lib/capacitor/native-workspace-surface";
@@ -196,14 +196,24 @@ export function RiaPicksList({
     [activeSourceId, availableSources],
   );
 
+  const rowSector = useCallback(
+    (row: KaiHomeRenaissanceItem): string =>
+      resolveEquitySector({
+        symbol: row.quote_symbol || row.symbol,
+        name: row.company_name,
+        holdingSector: row.sector,
+      }) || String(row.sector || "").trim(),
+    [],
+  );
+
   const sectors = useMemo(
     () =>
       [
         ...new Set(
-          rows.map((row) => String(row.sector || "").trim()).filter(Boolean),
+          rows.map((row) => rowSector(row)).filter(Boolean),
         ),
       ].sort((a, b) => a.localeCompare(b)),
-    [rows],
+    [rowSector, rows],
   );
 
   const [tickerUniverse, setTickerUniverse] = useState(() => getTickerUniverseSnapshot() ?? []);
@@ -258,7 +268,7 @@ export function RiaPicksList({
           .toUpperCase() === tierFilter;
       const matchesSector =
         sectorFilter === ALL_FILTER ||
-        String(row.sector || "").trim() === sectorFilter;
+        rowSector(row) === sectorFilter;
       const matchesQuery =
         !normalizedQuery || rowSearchText(row).includes(normalizedQuery);
       return matchesTier && matchesSector && matchesQuery;
@@ -319,7 +329,7 @@ export function RiaPicksList({
     }
 
     return [...baseMatches, ...extras];
-  }, [portfolioSearchRows, query, rows, sectorFilter, tickerUniverse, tierFilter]);
+  }, [portfolioSearchRows, query, rowSector, rows, sectorFilter, tickerUniverse, tierFilter]);
 
   useEffect(() => {
     setVisibleCount(PICKS_BATCH_SIZE);
@@ -360,21 +370,12 @@ export function RiaPicksList({
   const visibleSymbolsKey = networkSymbols.join(",");
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
-  const preloadedSymbols = useMemo(
-    () =>
-      new Set(
-        rows
-          .map((row) => String(row.quote_symbol || row.symbol || "").trim().toUpperCase())
-          .filter(Boolean),
-      ),
-    [rows],
-  );
   const missingSearchedSymbols = useMemo(() => {
     if (!debouncedQuery || isTypingDebouncePending || selectedRow) return [];
     const out: string[] = [];
     for (const row of currentPageRows) {
       const sym = String(row.quote_symbol || row.symbol || "").trim().toUpperCase();
-      if (!sym || preloadedSymbols.has(sym)) continue;
+      if (!sym) continue;
       if (typeof row.price === "number" && Number.isFinite(row.price) && row.price > 0) continue;
       if (searchedQuotesBySymbol[sym]) continue;
       out.push(sym);
@@ -384,7 +385,6 @@ export function RiaPicksList({
     currentPageRows,
     debouncedQuery,
     isTypingDebouncePending,
-    preloadedSymbols,
     searchedQuotesBySymbol,
     selectedRow,
   ]);
@@ -522,13 +522,14 @@ export function RiaPicksList({
                       symbol={String(row.quote_symbol || row.symbol || "—")}
                       name={row.company_name}
                       size="md"
+                      loading={index < 15 ? "eager" : "lazy"}
                     />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p data-stock-name className="text-sm font-semibold text-foreground">{row.symbol}</p>
                     <p data-stock-meta className="mt-1 text-xs leading-[18px] text-muted-foreground">{row.company_name || row.symbol}</p>
                     <p data-stock-meta className="mt-1 flex flex-wrap gap-x-2 text-xs leading-[18px] text-muted-foreground">
-                      {row.sector ? <span>{row.sector}</span> : null}
+                      {rowSector(row) ? <span>{rowSector(row)}</span> : null}
                       {capLabel ? <span>{capLabel}</span> : null}
                       {row.degraded ? <span>Delayed</span> : null}
                     </p>
@@ -605,6 +606,7 @@ export function RiaPicksList({
               )}
               name={selectedRow.company_name}
               size="lg"
+              loading="eager"
             />
           ) : null
         }
@@ -615,7 +617,7 @@ export function RiaPicksList({
           selectedRow
             ? [
                 selectedRow.symbol,
-                selectedRow.sector,
+                rowSector(selectedRow),
                 activeSource?.label || "Advisor list",
               ]
                 .filter(Boolean)
@@ -649,7 +651,7 @@ export function RiaPicksList({
     const cap = factsBySymbol[row.quote_symbol || row.symbol]?.market_cap ?? row.company_facts?.market_cap ?? row.market_cap;
     const change = typeof row.change_pct === "number" && Number.isFinite(row.change_pct) ? row.change_pct : undefined;
     return { key: `company:${row.quote_symbol || row.symbol}:${index}`, label: row.symbol, finance: { kind: "security", symbol: row.quote_symbol || row.symbol, artwork: symbolAvatarFallback(row.quote_symbol || row.symbol),
-      price: formatNativeCurrency(row.price, rowCurrency), ...(change === undefined ? {} : { change }), metadata: [row.company_name || row.symbol, row.sector, typeof cap === "number" && cap > 0 ? `${formatNativeCompactNumber(cap, rowCurrency)} cap` : null, row.degraded ? "Delayed" : null].filter(Boolean).join(" · "),
+      price: formatNativeCurrency(row.price, rowCurrency), ...(change === undefined ? {} : { change }), metadata: [row.company_name || row.symbol, rowSector(row), typeof cap === "number" && cap > 0 ? `${formatNativeCompactNumber(cap, rowCurrency)} cap` : null, row.degraded ? "Delayed" : null].filter(Boolean).join(" · "),
       ...(change === undefined ? { note: "Change unavailable" } : {}) }, web: true, run: () => setSelectedRow(row) };
   });
   if (!companies.length) companies.push({ key: "no-stocks", label: rows.length ? "No stocks match the current filters." : `No stocks are available in ${activeSource?.label || "this list"}.` });

@@ -401,6 +401,7 @@ import {
   DEFAULT_AGENT_PKM_AUTO_SAVE_POLICY,
   AGENT_PKM_PRODUCT_DEFAULT_EFFECTIVE_AT,
 } from "@/lib/agent/agent-pkm-auto-save-policy";
+import { ChatEnrollmentRefusal } from "@/lib/agent/owner-pod-turn-errors";
 import { isChatKeyRefusal } from "@/lib/vault/one-chat-key";
 import { recoverMcpReviews } from "@/lib/agent/mcp-review-recovery";
 import {
@@ -1728,7 +1729,10 @@ export function AgentChatWorkspace({
   );
   const handoff = pendingSessionHandoff;
   const [calendarInvitationContext, setCalendarInvitationContext] = useState<{ selection: CalendarInvitationHandoff; conversationId: string | null; needsContext: boolean } | null>(null);
-  const [calendarSlot, setCalendarSlot] = useState<{ selection: CalendarSlotHandoff; conversationId: string | null; needsContext: boolean } | null>(null);
+  // Only the unsent selection travels with the draft. Once submitted, keep
+  // constraints local to the active proposal until confirmation or dismissal.
+  const { pendingSlot, setPendingSlot } = composerDraft;
+  const [calendarSlot, setCalendarSlot] = useState<{ selection: CalendarSlotHandoff; conversationId: string | null } | null>(null);
   const pendingEntryWelcome = useOneConversationSession((state) => state.pendingEntryWelcome);
   const postSetupWelcomeContext = useEntryWelcome({
     userId: applicationOwnerId ?? undefined, isVaultUnlocked, vaultKey, vaultOwnerToken,
@@ -4796,7 +4800,7 @@ export function AgentChatWorkspace({
     // Other handoff owners retain their existing new-chat behavior.
     if (handoff.calendarSlot || handoff.calendarInvitation || handoff.calendarRequest || handoff.calendarAttendance) {
       if ((handoff.calendarSlot || handoff.calendarInvitation || handoff.calendarRequest || handoff.calendarAttendance)?.ownerId !== applicationOwnerId) { consumeHandoff(handoff.id); return; }
-      if (!hasChatAccess || isChatLoading || isLoadingHistory || (!conversationIdRef.current && (!historyReadyForSlot || recoveryCheckedForUid !== applicationOwnerId))) return;
+      if (!composerDraft.ready || conversationId !== conversationIdRef.current || !hasChatAccess || isChatLoading || isLoadingHistory || (!conversationIdRef.current && (!historyReadyForSlot || recoveryCheckedForUid !== applicationOwnerId))) return;
     }
     consumedHandoffIdRef.current = handoff.id;
     // Every handoff is One speaking. Landing one behind the Puppy surface
@@ -4812,6 +4816,7 @@ export function AgentChatWorkspace({
     const nextMessages: AgentMessage[] = [];
     if (handoff.calendarRequest) {
       historyRestoreEpochRef.current += 1;
+      setPendingSlot(null);
       setCalendarSlot(null);
       setPendingSpecialistDirective(null);
       setCalendarInvitationContext(null);
@@ -4843,6 +4848,7 @@ export function AgentChatWorkspace({
     if (handoff.calendarInvitation) {
       historyRestoreEpochRef.current += 1;
       const invitation = handoff.calendarInvitation;
+      setPendingSlot(null);
       setCalendarSlot(null);
       if (invitation.request) {
         setPendingSpecialistDirective(null);
@@ -4868,7 +4874,8 @@ export function AgentChatWorkspace({
       setPendingSpecialistDirective(current => current?.delegateAgentId === "agent_calendar" ? null : current);
       const selection = handoff.calendarSlot;
       const valid = calendarSlotInstruction(selection);
-      setCalendarSlot(valid ? { selection, conversationId: conversationIdRef.current, needsContext: true } : null);
+      setCalendarSlot(null);
+      setPendingSlot(valid ? selection : null);
       setMessages(current => [...current, {
         id: `handoff-${handoff.id}-assistant`, role: "assistant", timestamp, sentAtMs,
         text: valid ? "Who should join?" : "That free window has passed. What time would work for you?",
@@ -5010,6 +5017,8 @@ export function AgentChatWorkspace({
   }, [
     applicationOwnerId,
     consumeHandoff,
+    composerDraft.ready,
+    setPendingSlot,
     handoff,
     isLoadingHistory,
     historyReadyForSlot,
@@ -7604,6 +7613,7 @@ export function AgentChatWorkspace({
   const runAgentTurn = async (
     textInput: string,
     options: AgentRunTurnOptions = { source: "typed" },
+    onSlotRefused?: () => void,
   ) => {
     const chatEpoch = chatSessionRef.current.value;
     const turnQueue = liveTurnQueueRef.current;
@@ -7663,14 +7673,24 @@ export function AgentChatWorkspace({
     const turnDraftContext = composerDraft.context;
     const turnDraftGeneration = composerEditGeneration.current;
     const meetingOrigin = options.calendarMeeting && applicationOwnerId ? { ownerId: applicationOwnerId, conversationId: conversationIdRef.current } : undefined;
-    const slotContext = !options.calendarMeeting && calendarSlot?.needsContext && calendarSlot.selection.ownerId === applicationOwnerId &&
-      calendarSlot.conversationId === conversationIdRef.current
-      ? calendarSlotInstruction(calendarSlot.selection) : null;
-    if (!options.calendarMeeting && calendarSlot?.needsContext && calendarSlot.selection.ownerId === applicationOwnerId &&
-        calendarSlot.conversationId === conversationIdRef.current && !slotContext) {
-      setCalendarSlot(null);
-      appendMessage({ id: `calendar-window-expired-${Date.now()}`, role: "assistant", text: "That free window has passed. What time would work for you?", ...stampNow(), status: "done", renderAsPlainAssistantMessage: true });
-      return;
+    let slotContext: string | null = null;
+    if (!options.calendarMeeting && pendingSlot) {
+      const selection = pendingSlot !== "expired" && isVaultSessionEpochCurrent(pendingSlot.epoch) &&
+        conversationId === conversationIdRef.current && pendingSlot.selection.ownerId === applicationOwnerId
+        ? pendingSlot.selection : null;
+      slotContext = selection && calendarSlotInstruction(selection);
+      setPendingSlot(null);
+      if (!selection || !slotContext) {
+        onSlotRefused?.();
+        appendMessage({
+          id: `calendar-window-expired-${Date.now()}`, role: "assistant", ...stampNow(),
+          text: selection ? "That free window has passed. What time would work for you?"
+            : "Choose a free time in Calendar again before sending the attendee details.",
+          status: "done", renderAsPlainAssistantMessage: true,
+        });
+        return;
+      }
+      setCalendarSlot({ selection, conversationId });
     }
     const invitationContext = !options.calendarMeeting && calendarInvitationContext?.needsContext && calendarInvitationContext.selection.ownerId === applicationOwnerId &&
       calendarInvitationContext.conversationId === conversationIdRef.current
@@ -9875,9 +9895,6 @@ export function AgentChatWorkspace({
             if (calendarDirective) {
               setPendingSpecialistDirective({ ...calendarDirective, sourceAssistantMessageId: assistantMessageId });
               if (calendarDirective.directive.payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
-              if (calendarDirective.directive.payload.type === "calendar.execute_proposal") {
-                setCalendarSlot(current => current ? { ...current, needsContext: false } : null);
-              }
             }
             const driveReview = getDriveReviewDirectiveFromToolResult(
               toolEvent.raw?.toolName,
@@ -9941,9 +9958,6 @@ export function AgentChatWorkspace({
             if (openPreparedGmailReview(directive, assistantMessageId)) return;
             setPendingSpecialistDirective({ ...directive, sourceAssistantMessageId: assistantMessageId });
             if (directive.delegateAgentId === "agent_calendar" && directive.directive.payload.type === "calendar.invitations") setCalendarInvitationContext(current => current ? { ...current, needsContext: false } : null);
-            if (directive.delegateAgentId === "agent_calendar" && directive.directive.payload.type === "calendar.execute_proposal") {
-              setCalendarSlot(current => current ? { ...current, needsContext: false } : null);
-            }
           },
           onMessageReaction: ({ reaction, clientMessageId }) => {
             if (streamAbortController.signal.aborted || !isTurnSessionActive() || latestVisibleTurnIdRef.current !== debugTurnId) return;
@@ -10259,14 +10273,16 @@ export function AgentChatWorkspace({
           composerEditGeneration.current === turnDraftGeneration &&
           (!currentDraftRef.current.input.trim() || currentDraftRef.current.input.trim() === text);
         if (unchangedIntent && !currentDraftRef.current.input.trim() && isWorkspaceMountedRef.current) setInput(text);
-        if (unchangedIntent && !options.calendarMeeting && attachments.length && !currentDraftRef.current.attachment && isWorkspaceMountedRef.current) {
+        // Preserve the person's paste, never a generated Calendar window across unlock.
+        const recoverable = slotContext ? options.attachments ?? [] : attachments;
+        if (unchangedIntent && !options.calendarMeeting && recoverable.length && !currentDraftRef.current.attachment && isWorkspaceMountedRef.current) {
           setLongPromptAttachment(
-            createPendingTextAttachment(attachments.map((item) => item.text).join("\n\n")),
+            createPendingTextAttachment(recoverable.map((item) => item.text).join("\n\n")),
           );
         }
         pendingChatKeyRetryRef.current = null;
         if (error.recovery === "unlock" && turnOwner && isValidatedAuthSessionOwnerCurrent(turnOwner) && isWorkspaceMountedRef.current) {
-          pendingChatKeyRetryRef.current = error.retrySafe && unchangedIntent ? {
+          pendingChatKeyRetryRef.current = error.retrySafe && unchangedIntent && !slotContext ? {
             text, options, owner: turnOwner,
             conversationId: meetingOrigin ? meetingOrigin.conversationId : conversationIdRef.current,
             draftContext: turnDraftContext,
@@ -10274,13 +10290,9 @@ export function AgentChatWorkspace({
           } : null;
           setVaultDialogOpen(true);
         }
-      } else {
-        // Ongoing turns in the canonical Main chat already updated local state and
-      // cache; skip hammering the single-worker pod with a forced conversation
-      // list reload on every turn.
-      if (!isMainChatTurn || turnStartedInOneStreamDraft) {
+      } else if (!(error instanceof ChatEnrollmentRefusal) && (!isMainChatTurn || turnStartedInOneStreamDraft)) {
+        // Refreshing history would repeat the same refused device enrollment.
         void loadConversationList(true).catch(() => undefined);
-      }
       }
       patchTurnSessionState({
         isChatLoading: false,
@@ -10400,15 +10412,16 @@ export function AgentChatWorkspace({
     }
     clearReceiptAnswers();
     const consentBundleId = extra.consentContinuation?.bundleId.toLowerCase();
-    // A consent follow-up another device already continued is refused by the
-    // server (409). That is a settled answer, not an error: the reply from the
-    // other device replaces this bubble, with no error shown.
+    const consentThreadId = conversationIdRef.current;
     let consentFailure: { reason: string; error?: unknown } | null = null;
     const settleConsentFailure = async (): Promise<FollowUpTurnResult> => {
       const failure = consentFailure;
       if (!failure || !consentBundleId) return "failed";
-      const threadId = conversationIdRef.current;
+      const threadId = consentThreadId;
       const key = vaultKeyRef.current;
+      const stillCurrent = () => ownsStream() && !streamAbortController.signal.aborted &&
+        conversationIdRef.current === threadId && vaultKeyRef.current === key;
+      if (!stillCurrent()) return "failed";
       const errStatus =
         typeof (failure.error as { status?: unknown } | undefined)?.status === "number"
           ? (failure.error as { status: number }).status
@@ -10428,13 +10441,15 @@ export function AgentChatWorkspace({
             : current,
         );
       };
-      if (threadId && key && await continuedElsewhere({
+      const continued = threadId && key && extra.consentContinuation && await continuedElsewhere({
         conversationId: threadId,
         bundleId: consentBundleId,
+        expectedOutcome: extra.consentContinuation.outcome,
         vaultOwnerToken: token,
         vaultKey: key,
-      })) {
-        if (!chatSessionRef.current.isCurrent(chatEpoch)) return "failed";
+      });
+      if (!stillCurrent()) return "failed";
+      if (continued && threadId) {
         dropOptimisticContinuationBubbles();
         clearAgentChatHistoryCache(userId, { includeDevice: false });
         dispatchAgentChatHistoryInvalidated(userId);
@@ -10444,15 +10459,10 @@ export function AgentChatWorkspace({
         }
         return "continued_elsewhere";
       }
-      // If a continuation was already settled or collided on the same
-      // conversation (HTTP 409), coalesce cleanly without leaving a stray red
-      // error bubble or re-arming a retry loop.
-      if (isConflict409) {
-        dropOptimisticContinuationBubbles();
-        return "continued_elsewhere";
-      }
       updateMessage(assistantMessageId, (current) =>
-        settleAssistantMessageError(current, failure.reason, failure.error),
+        isConflict409
+          ? settleAssistantMessageError(current, "One couldn’t verify this reply. Check the original request in this chat.")
+          : settleAssistantMessageError(current, failure.reason, failure.error),
       );
       return "failed";
     };
@@ -10694,8 +10704,12 @@ export function AgentChatWorkspace({
           error instanceof Error && error.message
             ? error.message
             : "Agent chat request failed.";
-        if (consentBundleId) {
-          consentFailure ??= { reason: message, error };
+        // A refused enrollment precedes dispatch. Neither consent history nor the
+        // conversation list can reconcile it without repeating the refused POST.
+        if (consentBundleId && !(error instanceof ChatEnrollmentRefusal)) {
+          // The stream callback carries only copy. Retain the rejection status for 409.
+          consentFailure ??= { reason: message };
+          consentFailure.error = error;
           result = await settleConsentFailure();
           if (!ownsStream()) return "failed";
         } else {
@@ -10704,7 +10718,9 @@ export function AgentChatWorkspace({
           );
         }
       }
-      void loadConversationList(true).catch(() => undefined);
+      if (!(error instanceof ChatEnrollmentRefusal)) {
+        void loadConversationList(true).catch(() => undefined);
+      }
       setIsChatLoading(false);
       setIsStreaming(false);
       return result;
@@ -11184,7 +11200,7 @@ export function AgentChatWorkspace({
     options: Pick<
       AgentRunTurnOptions,
       "deferPkmContext" | "driveSearchSelection" | "attachments" | "mediaAttachments" | "calendarMeeting" | "timeZoneOverride" | "directLocationComposer" | "locationShareSubmission" | "connectorContinuation"
-    > & { offerToLiveTurn?: boolean } = {},
+    > & { offerToLiveTurn?: boolean; onSlotRefused?: () => void } = {},
   ) => {
     const chatEpoch = chatSessionRef.current.value;
     const text = textInput.trim();
@@ -11244,7 +11260,7 @@ export function AgentChatWorkspace({
             connectorContinuation: current.connectorContinuation,
             gmailInformationRequestWorkflowId: options.calendarMeeting ? undefined : current.gmailInformationRequestWorkflowId,
             kycInformationSaveConfirmed: options.calendarMeeting ? false : current.kycInformationSaveConfirmed,
-          });
+          }, current.id === prompt.id && current.text === text ? options.onSlotRefused : undefined);
           return;
         }
         // The pre-vault intro tier has no attachment channel; it reads the
@@ -12104,6 +12120,7 @@ export function AgentChatWorkspace({
     setLongPromptAttachment(null);
     clearMediaAttachments(false);
     setComposerExpanded(false);
+    const clearedGeneration = composerEditGeneration.current;
     const guard = enqueueGuardedTurn({
       typedText,
       directLocationComposer: Boolean(submitOptions?.trustedComposer && !attachment && !driveSearchSelection && mediaToSend.length === 0),
@@ -12119,6 +12136,8 @@ export function AgentChatWorkspace({
       offerToLiveTurn: submitOptions?.offerToLiveTurn,
       // Nothing was sent: give the person their draft back, untouched.
       onRefused: () => {
+        // A queued Calendar turn may expire after the user has moved on.
+        if (pendingSlot && (!mediaEditorCurrent() || composerEditGeneration.current !== clearedGeneration)) return;
         setInput((current) => current || typedText);
         if (attachmentText?.trim()) {
           setLongPromptAttachment((current) => current ?? createPendingTextAttachment(attachmentText));
@@ -12277,6 +12296,8 @@ export function AgentChatWorkspace({
       attachments: submittedAttachments,
       mediaAttachments,
       offerToLiveTurn,
+      // Keep the composer callback local to this operation, never on the wire.
+      onSlotRefused: pendingSlot && !isSuggestionCurrent ? onRefused : undefined,
     });
     return true;
   };
@@ -12470,6 +12491,7 @@ export function AgentChatWorkspace({
     if (calendarConnectDirective) settleConnectorMessage(calendarConnectDirective);
     setPendingSpecialistDirective(null);
     setCalendarSlot(null);
+    setPendingSlot(null);
     toast.info("Calendar change cancelled. Nothing was changed.", { className: calendarType.toast });
   };
   const renderCalendarConnectCard = (directive: SpecialistDirectiveEvent) => {
@@ -12977,6 +12999,8 @@ export function AgentChatWorkspace({
   const latestTurnMessage = visibleMessages.findLast((message) => !message.ephemeral);
   const latestRetryableAssistantId =
     latestTurnMessage?.role === "assistant" && !latestTurnMessage.stopUnconfirmed &&
+    // A consent label cannot be replayed as a regular chat message.
+    !(latestTurnMessage.status === "error" && latestTurnMessage.consentBundleId) &&
     latestTurnMessage.status !== "streaming" && latestTurnMessage.text.trim()
       ? latestTurnMessage.id : null;
   const latestTranscriptMessageId = latestTurnMessage?.id;
@@ -14200,6 +14224,18 @@ export function AgentChatWorkspace({
     if (nativeEditor.current.purpose !== editorPurpose || nativeEditor.current.echo !== input) nativeEditor.current.revision++;
     nativeEditor.current.text = input; nativeEditor.current.purpose = editorPurpose; nativeEditor.current.echo = null;
   }
+  const taskChat = isCanonicalChatActive && !isPuppySurface && !sessionVerificationRequired && hasChatAccess &&
+    chatTasksAvailable() && conversationId && applicationOwnerId && vaultKey && vaultOwnerToken
+    ? {conversationId, ownerId: applicationOwnerId, vaultKey, vaultOwnerToken, epoch: vaultSessionEpoch} : null;
+  const openChatTasks = taskChat ? () => {
+    setTaskPanel({chat: taskChat.conversationId, owner: taskChat.ownerId, epoch: taskChat.epoch, open: true});
+    void loadConversationList(true);
+  } : undefined;
+  const taskOwner = openChatTasks ? snapshotValidatedAuthSessionOwner() : null;
+  const nativeTasksAvailable = Boolean(openChatTasks && taskOwner && taskOwner.userId === applicationOwnerId &&
+    !recoveryInspectionPending && !isVoiceConnecting && !voiceActive && !isHistoryDrawerOpen && !isLoadingHistory);
+  // Rotate native menu actions when authority changes without replacing the editor.
+  const taskScope = nativeTasksAvailable ? `${taskOwner?.generation}:${vaultSessionEpoch}:${conversationId}` : null;
   const nativeMediaDigest = pendingMediaAttachments
     .map((item) => `${item.localId}:${item.status}:${item.promoted ? 1 : 0}`)
     .join("|");
@@ -14207,17 +14243,20 @@ export function AgentChatWorkspace({
     paste: longPromptAttachment,
     drive: activeDriveSearchSelection,
     media: nativeMediaDigest,
+    taskScope,
     revision: 0,
   });
   if (
     nativeAttachments.current.paste !== longPromptAttachment ||
     nativeAttachments.current.drive !== activeDriveSearchSelection ||
+    nativeAttachments.current.taskScope !== taskScope ||
     nativeAttachments.current.media !== nativeMediaDigest
   ) {
     nativeAttachments.current = {
       paste: longPromptAttachment,
       drive: activeDriveSearchSelection,
       media: nativeMediaDigest,
+      taskScope,
       revision: nativeAttachments.current.revision + 1,
     };
   }
@@ -14230,6 +14269,7 @@ export function AgentChatWorkspace({
       expanded: composerExpanded,
       editable: !recoveryInspectionPending && !isVoiceConnecting && !isHistoryDrawerOpen,
       attachEnabled: !(recoveryInspectionPending || isVoiceConnecting || voiceActive),
+      chatTasksAvailable: nativeTasksAvailable,
       sendEnabled: canSend,
       sendNowEnabled: queueWhileReplying && canInterruptAndSend && canSend && !sendingImmediately,
       micEnabled: canToggleVoice && !voiceActive,
@@ -14259,7 +14299,15 @@ export function AgentChatWorkspace({
       nativeEditor.current.revision++;
       if (!captureComposerPaste(text, start, end)) setInput(mergePastedText({ currentText: input, pastedText: text, selectionStart: start, selectionEnd: end }));
     },
-    onAction: event => {
+    onAction: function handleDockAction(event) {
+      if (event.action === "open-chat-tasks") {
+        if (event.kind === "action" && nativeTasksAvailable && taskOwner && isValidatedAuthSessionOwnerCurrent(taskOwner) &&
+            nativeDockPorts?.get("text")?.onAction === handleDockAction && event.context === composerDraft.context &&
+            conversationIdRef.current === conversationId && mediaEditorCurrent() && chatTasksAvailable()) {
+          openChatTasks?.();
+        }
+        return;
+      }
       if (["attachment-edit", "attachment-remove", "collapse"].includes(event.action ?? "")) nativeEditor.current.revision++;
       if (
         (event.action === "attach" ||
@@ -14334,13 +14382,6 @@ export function AgentChatWorkspace({
       <AudioLines className="size-4" />
     </ShellActionSurface>
   ) : null;
-  const taskChat = isCanonicalChatActive && !isPuppySurface && !sessionVerificationRequired && hasChatAccess &&
-    chatTasksAvailable() && conversationId && applicationOwnerId && vaultKey && vaultOwnerToken
-    ? {conversationId, ownerId: applicationOwnerId, vaultKey, vaultOwnerToken, epoch: vaultSessionEpoch} : null;
-  const openChatTasks = taskChat ? () => {
-    setTaskPanel({chat: taskChat.conversationId, owner: taskChat.ownerId, epoch: taskChat.epoch, open: true});
-    void loadConversationList(true);
-  } : undefined;
   const composerActionRail = (
     <>
       {agentVoiceEnabled && !compactRootComposer ? (

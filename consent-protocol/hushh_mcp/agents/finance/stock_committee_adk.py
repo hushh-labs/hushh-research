@@ -269,8 +269,26 @@ def _coerce_state_dict(raw: Any) -> dict[str, Any]:
 
 def _scrub_user_prose(text: Any, *, max_len: int = 360) -> str:
     cleaned = " ".join(str(text or "").split())
-    cleaned = _INTERNAL_JARGON_RE.sub("quantitative screen", cleaned)
-    return cleaned[:max_len].strip()
+    cleaned = _INTERNAL_JARGON_RE.sub("quantitative screen", cleaned).strip()
+    if len(cleaned) <= max_len:
+        return cleaned
+    window = cleaned[:max_len]
+    # Prefer cutting at the last complete sentence boundary so investor-facing
+    # summaries never end mid-clause or mid-word (e.g. "fundamental and").
+    last_sentence_end = max(
+        window.rfind(". "),
+        window.rfind("! "),
+        window.rfind("? "),
+    )
+    if last_sentence_end >= int(max_len * 0.55):
+        return window[: last_sentence_end + 1].strip()
+    if window.endswith((".", "!", "?")):
+        return window.strip()
+    last_space = window.rfind(" ")
+    if last_space >= int(max_len * 0.5):
+        trimmed = window[:last_space].rstrip(" ,;:-")
+        return f"{trimmed}..." if trimmed else window.strip()
+    return f"{window.rstrip(' ,;:-')}..."
 
 
 def _is_etf_or_fund_ticker(ticker: str, quote: Mapping[str, Any] | None = None) -> bool:
@@ -2383,11 +2401,11 @@ async def run_kai_stock_committee(
 
     def _pillar_summary(desk: str, payload: Mapping[str, Any]) -> str:
         text = _scrub_user_prose(
-            payload.get("summary") or payload.get("business_moat") or "", max_len=260
+            payload.get("summary") or payload.get("business_moat") or "", max_len=480
         )
         return text or f"{desk.capitalize()} specialist assessment recorded."
 
-    def _scrub_list(values: Any, *, limit: int = 6, max_len: int = 200) -> list[str]:
+    def _scrub_list(values: Any, *, limit: int = 6, max_len: int = 240) -> list[str]:
         if not isinstance(values, Sequence) or isinstance(values, (str, bytes)):
             return []
         cleaned_items: list[str] = []
@@ -2403,16 +2421,16 @@ async def run_kai_stock_committee(
     if fundamental:
         scrubbed_fundamental = {
             **fundamental,
-            "summary": _scrub_user_prose(fundamental.get("summary") or "", max_len=360),
-            "business_moat": _scrub_user_prose(fundamental.get("business_moat") or "", max_len=300),
+            "summary": _scrub_user_prose(fundamental.get("summary") or "", max_len=720),
+            "business_moat": _scrub_user_prose(fundamental.get("business_moat") or "", max_len=480),
             "financial_resilience": _scrub_user_prose(
-                fundamental.get("financial_resilience") or "", max_len=300
+                fundamental.get("financial_resilience") or "", max_len=480
             ),
             "growth_efficiency": _scrub_user_prose(
-                fundamental.get("growth_efficiency") or "", max_len=300
+                fundamental.get("growth_efficiency") or "", max_len=480
             ),
-            "bull_case": _scrub_user_prose(fundamental.get("bull_case") or "", max_len=300),
-            "bear_case": _scrub_user_prose(fundamental.get("bear_case") or "", max_len=300),
+            "bull_case": _scrub_user_prose(fundamental.get("bull_case") or "", max_len=480),
+            "bear_case": _scrub_user_prose(fundamental.get("bear_case") or "", max_len=480),
         }
 
     scrubbed_sentiment: dict[str, Any] = {}
@@ -2424,12 +2442,12 @@ async def run_kai_stock_committee(
                 if isinstance(entry, Mapping):
                     clean_highlights.append(
                         {
-                            "title": _scrub_user_prose(entry.get("title") or "", max_len=180),
+                            "title": _scrub_user_prose(entry.get("title") or "", max_len=200),
                             "source": _scrub_user_prose(entry.get("source") or "", max_len=80),
                             **(
                                 {
                                     "impact": _scrub_user_prose(
-                                        entry.get("impact") or "", max_len=180
+                                        entry.get("impact") or "", max_len=220
                                     )
                                 }
                                 if entry.get("impact")
@@ -2439,11 +2457,11 @@ async def run_kai_stock_committee(
                     )
         scrubbed_sentiment = {
             **sentiment,
-            "summary": _scrub_user_prose(sentiment.get("summary") or "", max_len=360),
-            "key_catalysts": _scrub_list(sentiment.get("key_catalysts"), limit=6, max_len=180),
+            "summary": _scrub_user_prose(sentiment.get("summary") or "", max_len=720),
+            "key_catalysts": _scrub_list(sentiment.get("key_catalysts"), limit=6, max_len=220),
             "news_highlights": clean_highlights,
             "momentum_signal": _scrub_user_prose(
-                sentiment.get("momentum_signal") or "", max_len=240
+                sentiment.get("momentum_signal") or "", max_len=320
             ),
         }
 
@@ -2451,7 +2469,7 @@ async def run_kai_stock_committee(
     if valuation:
         scrubbed_valuation = {
             **valuation,
-            "summary": _scrub_user_prose(valuation.get("summary") or "", max_len=360),
+            "summary": _scrub_user_prose(valuation.get("summary") or "", max_len=720),
         }
 
     desk_payloads: dict[str, dict[str, Any]] = {
@@ -2495,13 +2513,13 @@ async def run_kai_stock_committee(
         or scrubbed_valuation.get("summary")
         or scrubbed_sentiment.get("summary")
         or f"AlphaAgents committee recommends {decision} for {clean_ticker}.",
-        max_len=360,
+        max_len=720,
     )
-    action_plan_list = _scrub_list(synthesis.get("action_plan"), limit=4, max_len=200)
-    key_drivers_list = _scrub_list(synthesis.get("key_drivers"), limit=4, max_len=180)
-    key_risks_list = _scrub_list(synthesis.get("key_risks"), limit=4, max_len=180)
-    watchlist_triggers_list = _scrub_list(synthesis.get("watchlist_triggers"), limit=5, max_len=200)
-    horizon_fit_text = _scrub_user_prose(synthesis.get("horizon_fit") or "", max_len=260) or None
+    action_plan_list = _scrub_list(synthesis.get("action_plan"), limit=4, max_len=260)
+    key_drivers_list = _scrub_list(synthesis.get("key_drivers"), limit=4, max_len=240)
+    key_risks_list = _scrub_list(synthesis.get("key_risks"), limit=4, max_len=240)
+    watchlist_triggers_list = _scrub_list(synthesis.get("watchlist_triggers"), limit=5, max_len=260)
+    horizon_fit_text = _scrub_user_prose(synthesis.get("horizon_fit") or "", max_len=360) or None
 
     rebuttals: dict[str, dict[str, Any]] = {}
     if not short_circuited:
@@ -2511,7 +2529,7 @@ async def run_kai_stock_committee(
                 rebuttals[desk] = {
                     **raw_reb,
                     "statement": _scrub_user_prose(
-                        raw_reb.get("statement") or raw_reb.get("summary") or "", max_len=360
+                        raw_reb.get("statement") or raw_reb.get("summary") or "", max_len=520
                     ),
                     "updated_recommendation": normalize_specialist_stance(
                         raw_reb.get("updated_recommendation")

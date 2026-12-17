@@ -255,20 +255,70 @@ export function coerceA2uiDateObjectToString(value: unknown): string | null {
   return null;
 }
 
-function surfaceHasStructuredRosterOrTable(surface: A2uiSurface): boolean {
+const FINANCE_COMPANION_SURFACE_KINDS = new Set([
+  "stock_preview",
+  "stock_verdict",
+  "market_quotes",
+  "advisor_directory",
+  "advisor_review_brief",
+  "portfolio_overview",
+  "portfolio_health",
+  "portfolio_optimizer",
+  "plaid_cashflow",
+  "finance_share",
+]);
+
+const FINANCE_COMPANION_COMPONENTS = new Set([
+  "SavedPortfolio",
+  "FinanceStockPreview",
+  "FinancePortfolioShare",
+  "FinanceHealthScore",
+]);
+
+const FINANCE_TABLE_COLUMN_RE = /\b(?:ticker|symbol|crd|advisor|fee|holding|shares|price|change|upside|verdict|p\/e)\b/i;
+
+function isFinanceCompanionSurface(surfaceId: string, surface: A2uiSurface): boolean {
+  const kind = typeof surface.dataModel?.surfaceKind === "string"
+    ? surface.dataModel.surfaceKind.trim().toLowerCase()
+    : "";
+  if (
+    FINANCE_COMPANION_SURFACE_KINDS.has(kind) ||
+    /^(?:finance|portfolio|stock|market|advisor|plaid|kai)[_-]/.test(kind) ||
+    /^(?:finance|portfolio|stock|market|advisor|plaid|kai)[_-]/i.test(surfaceId)
+  ) {
+    return true;
+  }
+  for (const comp of surface.components.values()) {
+    if (FINANCE_COMPANION_COMPONENTS.has(comp.component)) {
+      return true;
+    }
+    if (
+      comp.component === "DataTable" &&
+      Array.isArray(comp.columns) &&
+      comp.columns.some((col) => typeof col === "string" && FINANCE_TABLE_COLUMN_RE.test(col))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function surfaceHasStructuredRosterOrTable(surfaceId: string, surface: A2uiSurface): boolean {
+  if (isFinanceCompanionSurface(surfaceId, surface)) {
+    return false;
+  }
   const kind = typeof surface.dataModel?.surfaceKind === "string"
     ? surface.dataModel.surfaceKind
     : "";
   if (
     kind === "connector_status" ||
     kind === "calendar_schedule" ||
-    kind === "mail_brief" ||
-    kind === "plaid_cashflow"
+    kind === "mail_brief"
   ) {
     return true;
   }
   for (const comp of surface.components.values()) {
-    if (comp.component === "DataTable" || comp.component === "SavedPortfolio") {
+    if (comp.component === "DataTable") {
       return true;
     }
   }
@@ -281,6 +331,11 @@ function surfaceHasStructuredRosterOrTable(surface: A2uiSurface): boolean {
  * duplicate Markdown table or >=3-bullet itemized dump of the same rows, keeps the
  * calm lead takeaway (plus any "Action items" / "Heads up" sections) without
  * repeating the itemized table/list twice on screen.
+ *
+ * Finance companion cards (SavedPortfolio, stock previews, market quotes,
+ * advisor directory, advisor review briefs) are intentionally exempt so full
+ * decisive verdicts, side-by-side stock comparisons, pullback levels, and
+ * clickable SEC IAPD / FINRA BrokerCheck links are never truncated.
  */
 export function compactRedundantA2uiProse(
   rawText: string,
@@ -288,10 +343,12 @@ export function compactRedundantA2uiProse(
 ): string {
   if (!rawText || !surfaces || surfaces.size === 0) return rawText;
   let hasTableSurface = false;
-  for (const surface of surfaces.values()) {
-    if (surfaceHasStructuredRosterOrTable(surface)) {
+  for (const [surfaceId, surface] of surfaces.entries()) {
+    if (isFinanceCompanionSurface(surfaceId, surface)) {
+      return humanizeA2uiCopy(rawText) ?? rawText;
+    }
+    if (surfaceHasStructuredRosterOrTable(surfaceId, surface)) {
       hasTableSurface = true;
-      break;
     }
   }
   if (!hasTableSurface) {
