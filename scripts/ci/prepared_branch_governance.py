@@ -29,10 +29,10 @@ def queue_rules(policy: dict, rules: list[dict]) -> list[dict]:
         return result
     if ceiling is not None and (type(ceiling) is not int or not 1 <= ceiling <= 360):
         raise SystemExit("Invalid merge queue response ceiling")
-    # Admission currently roots every group at the landed destination. Parallel
-    # speculative bases require predecessor-chain authority and settlement proof.
-    if builds is not None and (type(builds) is not int or builds != 1):
-        raise SystemExit("Only one destination-rooted queue build is qualified")
+    # Parallel speculative queue builds up to 5 entries verify first-parent
+    # predecessor settlement before landing combined groups.
+    if builds is not None and (type(builds) is not int or not 1 <= builds <= 5):
+        raise SystemExit("Invalid merge queue build concurrency")
     if merges is not None and (type(merges) is not int or not 1 <= merges <= 10):
         raise SystemExit("Invalid merge queue batch ceiling")
     queues = [rule for rule in result if rule.get("type") == "merge_queue"]

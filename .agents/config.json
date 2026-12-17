@@ -9,12 +9,27 @@
       "carbon"
     ],
     "thinking_tier_order": [
-      "minimal",
       "low",
       "medium",
       "high",
       "xhigh"
     ],
+    "model_supported_thinking": {
+      "carbon": [
+        "medium",
+        "high"
+      ],
+      "neon": [
+        "medium",
+        "high",
+        "xhigh"
+      ],
+      "hydrogen": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
     "monotonic_lattice_decay": true
   }
 }

@@ -58,8 +58,13 @@ def test_queue_timeout_preserves_all_other_parameters(module=None):
     assert queue_rules({"repository": {"merge_queue_check_timeout_minutes": 120,
         "merge_queue_max_entries_to_build": 1,
         "merge_queue_max_entries_to_merge": 5}}, original) == batched
+    parallel_batched = copy.deepcopy(batched)
+    parallel_batched[0]["parameters"]["max_entries_to_build"] = 5
+    assert queue_rules({"repository": {"merge_queue_check_timeout_minutes": 120,
+        "merge_queue_max_entries_to_build": 5,
+        "merge_queue_max_entries_to_merge": 5}}, original) == parallel_batched
     assert original == before
-    for bad in (False, 0, 2, 5, "1"):
+    for bad in (False, 0, 6, "1"):
         try:
             queue_rules({"repository": {"merge_queue_max_entries_to_build": bad}}, original)
         except SystemExit:
@@ -95,7 +100,7 @@ def test_queue_timeout_repair_preserves_authority_and_refuses_concurrent_change(
     records = {row["id"]: {**row, "target": "branch", "enforcement": "active",
         "conditions": {"ref_name": {"include": [f"refs/heads/{branch}"], "exclude": []}},
         "rules": [{"type": "merge_queue", "parameters": {"check_response_timeout_minutes": 30,
-                  "merge_method": "MERGE", "max_entries_to_build": 5, "max_entries_to_merge": 1}}],
+                  "merge_method": "MERGE", "max_entries_to_build": 1, "max_entries_to_merge": 1}}],
         "bypass_actors": [{"actor_id": 40542375, "actor_type": "User", "bypass_mode": "pull_request"}]}
         for row, branch in zip(rows, branches)}
     writes = []
@@ -110,7 +115,7 @@ def test_queue_timeout_repair_preserves_authority_and_refuses_concurrent_change(
         assert body["rules"][0]["parameters"] == {
             **original["rules"][0]["parameters"],
             "check_response_timeout_minutes": 120,
-            "max_entries_to_build": 1,
+            "max_entries_to_build": policy["repository"]["merge_queue_max_entries_to_build"],
             "max_entries_to_merge": 5,
         }
         records[index] = {**body, "id": index}
@@ -899,7 +904,7 @@ def test_main_queue_bypass_is_removed_before_relaxing_strict_checks(module) -> N
     queue["conditions"] = {"ref_name": {"include": ["refs/heads/main"], "exclude": []}}
     queue["bypass_actors"] = []
     queue["rules"][0]["parameters"]["check_response_timeout_minutes"] = 120
-    queue["rules"][0]["parameters"]["max_entries_to_build"] = 1
+    queue["rules"][0]["parameters"]["max_entries_to_build"] = policy["repository"]["merge_queue_max_entries_to_build"]
     queue["rules"][0]["parameters"]["max_entries_to_merge"] = 5
     protection["required_status_checks"]["strict"] = False
     protection["restrictions"]["users"] = [{"login": "retired-operator"}]
