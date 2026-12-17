@@ -30,7 +30,7 @@ from hushh_mcp.agents.portfolio_import.runtime import (
     _HOLDINGS_SCHEMA,
     run_portfolio_gene,
 )
-from hushh_mcp.kai_import.prompt_v2 import build_statement_extract_prompt_v2
+from hushh_mcp.finance_import.prompt_v2 import build_statement_extract_prompt_v2
 
 _EXTRACTED = {
     "statement_details": {"institution_name": "Example Brokerage"},
@@ -127,7 +127,7 @@ async def test_extraction_runs_with_multiple_configured_vertex_locations(monkeyp
     )
 
     assert payload["detailed_holdings"][0]["symbol"] == "AAPL"
-    from hushh_mcp.kai_import.strict_json import parse_statement_extraction
+    from hushh_mcp.finance_import.strict_json import parse_statement_extraction
 
     assert (
         parse_statement_extraction(payload)["historical_values"] == _EXTRACTED["historical_values"]

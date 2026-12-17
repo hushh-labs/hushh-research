@@ -126,21 +126,21 @@ Notes:
 ### `/one/kai/import`
 - UI: `hushh-webapp/components/kai/kai-flow.tsx`
 - API service: `hushh-webapp/lib/services/api-service.ts`
-- Backend route: `consent-protocol/api/routes/kai/portfolio.py`
+- Backend route: `consent-protocol/api/routes/finance/portfolio.py`
 - PKM persistence: PKM service layer
 - Cache sync: `hushh-webapp/lib/cache/cache-sync-service.ts`
 
 ### `/one/kai`
 - UI: `hushh-webapp/components/kai/views/kai-market-preview-view.tsx`
 - Token guard: `hushh-webapp/lib/services/kai-token-guard.ts`
-- Backend route: `consent-protocol/api/routes/kai/market_insights.py`
+- Backend route: `consent-protocol/api/routes/finance/market_insights.py`
 - Backend cache: `consent-protocol/hushh_mcp/services/market_insights_cache.py`
 - Backend L2 cache: `consent-protocol/hushh_mcp/services/market_cache_store.py`
 
 ### `/one/kai/news`
 - UI: `hushh-webapp/components/kai/kai-market-news-page.tsx`
 - Resource/cache: `hushh-webapp/lib/kai/kai-market-news-resource.ts`
-- Backend route: `consent-protocol/api/routes/kai/market_insights.py`
+- Backend route: `consent-protocol/api/routes/finance/market_insights.py`
 - Cursor contract: opaque server snapshot; UI never derives a page from an Analysis route
 
 ### `/one/kai/portfolio`
@@ -150,12 +150,12 @@ Notes:
 - Domain consumption: `hushh-webapp/lib/utils/portfolio-normalize.ts` (`financial.portfolio` + `financial.analytics`)
 - Picks cache hydration: `hushh-webapp/components/kai/cards/profile-based-picks-list.tsx`
 - Source domain: encrypted `financial` + index summary
-- Profile picks API: `consent-protocol/api/routes/kai/portfolio.py` (`/api/kai/dashboard/profile-picks/{user_id}`)
+- Profile picks API: `consent-protocol/api/routes/finance/portfolio.py` (`/api/kai/dashboard/profile-picks/{user_id}`)
 
 ### `/one/kai/plaid/oauth/return`
 - UI: `hushh-webapp/app/kai/plaid/oauth/return/page.tsx`
 - Session helper: `hushh-webapp/lib/kai/brokerage/plaid-oauth-session.ts`
-- Backend route: `consent-protocol/api/routes/kai/plaid_vault.py` (the route handles request
+- Backend route: `consent-protocol/api/routes/finance/plaid_vault.py` (the route handles request
   information transiently and does not persist vault-path payloads; previous server-held routes and
   services are removed on the current branch, see
   [plaid-vault-passthrough.md](./plaid-vault-passthrough.md))
@@ -166,8 +166,8 @@ Notes:
 - UI stream consumer: `hushh-webapp/components/kai/debate-stream-view.tsx`
 - Route contract: `hushh-webapp/app/kai/analysis/page.tsx` (`debate_id=<stream_id>`)
 - Decision card: `hushh-webapp/components/kai/views/decision-card.tsx`
-- Backend stream: `consent-protocol/api/routes/kai/stream.py`
-- Debate engine: `consent-protocol/hushh_mcp/agents/kai/debate_engine.py`
+- Backend stream: `consent-protocol/api/routes/finance/stream.py`
+- Debate engine: `consent-protocol/hushh_mcp/agents/finance/debate_engine.py`
 
 ## Blast Radius Matrix
 

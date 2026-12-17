@@ -37,11 +37,11 @@ from typing import Annotated, Any
 import httpx
 from fastapi import APIRouter, HTTPException, Path, Query, Response
 
-from api.routes.kai._market_presentation import quote_observation_fields
-from api.routes.kai.market_insights import _get_or_refresh_public_module
+from api.routes.finance._market_presentation import quote_observation_fields
+from api.routes.finance.market_insights import _get_or_refresh_public_module
 from hushh_mcp.market_data.http_pool import market_http_client
 from hushh_mcp.market_data.ports import MarketDataRequest
-from hushh_mcp.operons.kai.fetchers import fetch_market_data_batch
+from hushh_mcp.operons.finance.fetchers import fetch_market_data_batch
 from hushh_mcp.services.market_cache_store import get_market_cache_store_service
 from hushh_mcp.services.market_insights_cache import market_insights_cache
 from hushh_mcp.services.market_provider_cache import _resolve_closed_shared_quote_fallback

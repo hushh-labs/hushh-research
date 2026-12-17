@@ -429,7 +429,7 @@ authority-ingress-only. Connections is reached through Nav; its separate legacy
 mutation adapter retains its full information/action authority gate. There is no
 separate Gmail specialist roster entry.
 
-Kai has a dedicated A2A server in `adk_bridge/kai_agent.py`. KYC is manifest/service-backed through One Email KYC and approved disclosure formatting; it is scope-gated but not an in-process dispatch handler today.
+Finance has a dedicated A2A server in `adk_bridge/finance_agent.py`. KYC is manifest/service-backed through One Email KYC and approved disclosure formatting; it is scope-gated but not an in-process dispatch handler today.
 
 The external scope map and in-process dispatch registry intentionally contain
 different agents. A listed A2A scope does not prove that the agent is registered
@@ -547,4 +547,4 @@ Rollback deliberately refuses nonempty request history.
 - [One Voice Kai Compatibility Runtime](./one-voice-kai-compatibility-runtime.md)
 - [Agent Delegation Boundary](../identity/agent-delegation-boundary.md)
 - [Agent Development](../../../consent-protocol/docs/reference/agent-development.md)
-- [Kai Agents](../../../consent-protocol/docs/reference/kai-agents.md)
+- [Kai Agents](../../../consent-protocol/docs/reference/finance-agents.md)

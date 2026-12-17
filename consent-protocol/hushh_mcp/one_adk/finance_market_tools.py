@@ -23,7 +23,7 @@ import math
 import re
 from typing import Any, Literal
 
-from hushh_mcp.operons.kai.fetchers import (
+from hushh_mcp.operons.finance.fetchers import (
     _fetch_hub_public_quotes,
     fetch_market_company_facts,
     fetch_market_data,
@@ -231,7 +231,7 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
 
     remaining = [sym for sym in symbols if sym not in prefetched_by_sym]
     fetched_by_sym: dict[str, dict[str, Any]] = {}
-    live_fetcher_active = fetch_market_data.__module__ == "hushh_mcp.operons.kai.fetchers"
+    live_fetcher_active = fetch_market_data.__module__ == "hushh_mcp.operons.finance.fetchers"
     if remaining:
         # Only use batched fast path when fetch_market_data hasn't been monkeypatched by unit tests.
         if live_fetcher_active:
@@ -328,7 +328,7 @@ async def _load_market_movers_inner(
 
     if not pod_mode():
         try:
-            from api.routes.kai.market_insights import _load_us_movers
+            from api.routes.finance.market_insights import _load_us_movers
 
             loaded = await asyncio.wait_for(
                 _load_us_movers("one_chat_movers", wait_for_refresh=False),

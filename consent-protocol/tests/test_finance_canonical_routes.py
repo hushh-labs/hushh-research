@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 from fastapi.routing import APIRoute
 
-from api.routes.kai import finance_router, kai_router
+from api.routes.finance import finance_router, kai_router
 from hushh_mcp.one_adk.legacy_navigation import APP_ROUTES
 from hushh_mcp.services import advisor_payment_checkout as checkout
 

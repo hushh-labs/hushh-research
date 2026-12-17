@@ -23,7 +23,7 @@ remain until the per-environment retirement procedure and migration are complete
 
 ## Contract
 
-Router: `consent-protocol/api/routes/kai/plaid_vault.py`, mounted under the Kai router at
+Router: `consent-protocol/api/routes/finance/plaid_vault.py`, mounted under the Kai router at
 `/api/kai/plaid/vault`. All bodies are JSON, validated with Pydantic (`extra="forbid"`,
 bounded lengths, opaque-token character set).
 

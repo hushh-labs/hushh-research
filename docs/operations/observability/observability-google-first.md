@@ -298,8 +298,8 @@ One feature-outcome policy:
 - server wiring:
   - `consent-protocol/server.py`
 - SSE lifecycle logging:
-  - `consent-protocol/api/routes/kai/stream.py`
-  - `consent-protocol/api/routes/kai/portfolio.py`
+  - `consent-protocol/api/routes/finance/stream.py`
+  - `consent-protocol/api/routes/finance/portfolio.py`
 - information health checks:
   - `consent-protocol/scripts/observability/db_data_health.py`
 
