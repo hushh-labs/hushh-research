@@ -3,7 +3,7 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 type Receipt =
-  | { kind: "people"; delivered: boolean; readAt?: string | null }
+  | { kind: "people"; delivered: boolean; deliveredAt?: string | null; readAt?: string | null }
   | { kind: "circle"; recipientCount: number | null; readCount: number };
 
 function Timestamp({ value }: { value: string | null | undefined }) {
@@ -37,7 +37,8 @@ export function MessageInfoDialog({ open, onOpenChange, sentAt, editedAt, receip
         {editedAt ? <><dt className="text-muted-foreground">Edited</dt><dd className="m-0 text-end"><Timestamp value={editedAt} /></dd></> : null}
         {receipt?.kind === "people" ? <>
           <dt className="text-muted-foreground">Delivery</dt>
-          <dd className="m-0 text-end">{receipt.delivered || receipt.readAt ? "Confirmed" : "Awaiting receipt"}</dd>
+          <dd className="m-0 text-end">{receipt.deliveredAt ? <Timestamp value={receipt.deliveredAt} />
+            : receipt.delivered || receipt.readAt ? "Confirmed" : "Awaiting receipt"}</dd>
           <dt className="text-muted-foreground">Read</dt>
           <dd className="m-0 text-end">{receipt.readAt ? <Timestamp value={receipt.readAt} /> : "Not yet confirmed"}</dd>
         </> : null}

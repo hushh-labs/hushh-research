@@ -58,8 +58,22 @@ import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
 import { DirectMessageVoiceRecorder } from "./direct-message-voice-recorder";
 import { DirectMessageVoicePlayer } from "./direct-message-voice-player";
 import { DirectMessageInboxRow } from "./direct-message-inbox-row";
+import { MessageMuteMenuItem } from "./message-mute-menu-item";
 import { MessageInfoDialog } from "./message-info-dialog";
 import { DirectMessageForwardDialog } from "./direct-message-forward-dialog";
+import {
+  DirectMessageMediaGalleryDialog,
+  type DirectMessageGalleryTab,
+} from "./direct-message-media-gallery-dialog";
+import { DirectMessagePinnedBanner } from "./direct-message-pinned-banner";
+import {
+  EMPTY_CONVERSATION_BOOKMARKS,
+  loadConversationBookmarks,
+  saveConversationBookmarks,
+  togglePinnedMessage,
+  toggleStarredMessage,
+  type ConversationBookmarks,
+} from "@/lib/direct-messages/message-bookmarks";
 import { shareFile } from "@/lib/share/share-file";
 import { isShareCancellationError } from "@/lib/share/share-link";
 import { CircleMessagesPane } from "@/components/connect/circles/circle-messages-pane";
@@ -94,11 +108,13 @@ import {
   ChevronUp,
   Pencil,
   Pin,
+  PinOff,
   Play,
   RefreshCw,
   Search,
   Send,
   Smile,
+  Star,
   DesktopIcon,
   MoonIcon,
   SunIcon,
@@ -646,6 +662,76 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const displayThread = isCurrentRead || hasPresentation ? storedThread : EMPTY_THREAD;
   const currentThread = useRef(thread); currentThread.current = thread;
   const activeConversationId = thread.conversation?.id ?? null;
+  const [bookmarks, setBookmarks] = useState<ConversationBookmarks>(EMPTY_CONVERSATION_BOOKMARKS);
+  const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
+  const [mediaGalleryTab, setMediaGalleryTab] = useState<DirectMessageGalleryTab>("media");
+  const vaultKey = vault?.vaultKey ?? null;
+  const bookmarksScopeRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const scopeKey = userId && activeConversationId ? `${userId}:${activeConversationId}` : null;
+    bookmarksScopeRef.current = scopeKey;
+    if (!scopeKey || !userId || !activeConversationId) {
+      setBookmarks(EMPTY_CONVERSATION_BOOKMARKS);
+      return;
+    }
+    let active = true;
+    void loadConversationBookmarks({
+      ownerId: userId,
+      conversationId: activeConversationId,
+      vaultKey,
+      isCurrent: () => active && bookmarksScopeRef.current === scopeKey,
+    }).then((loaded) => {
+      if (active && bookmarksScopeRef.current === scopeKey) {
+        setBookmarks(loaded);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeConversationId, userId, vaultKey]);
+
+  const persistBookmarks = useCallback(
+    (next: ConversationBookmarks) => {
+      if (!userId || !activeConversationId) return;
+      const scopeKey = `${userId}:${activeConversationId}`;
+      void saveConversationBookmarks({
+        ownerId: userId,
+        conversationId: activeConversationId,
+        vaultKey,
+        bookmarks: next,
+        isCurrent: () => bookmarksScopeRef.current === scopeKey,
+      });
+    },
+    [activeConversationId, userId, vaultKey],
+  );
+
+  const toggleStarMessage = useCallback(
+    (messageId: string) => {
+      setBookmarks((current) => {
+        const next = toggleStarredMessage(current, messageId);
+        persistBookmarks(next);
+        return next;
+      });
+    },
+    [persistBookmarks],
+  );
+
+  const togglePinMessage = useCallback(
+    (messageId: string) => {
+      setBookmarks((current) => {
+        const next = togglePinnedMessage(current, messageId);
+        persistBookmarks(next);
+        return next;
+      });
+    },
+    [persistBookmarks],
+  );
+
+  const starredMessageSet = useMemo(
+    () => new Set(bookmarks.starredMessageIds),
+    [bookmarks.starredMessageIds],
+  );
   const settleReadScope = useCallback((scope: string | null) => {
     const scopes = scope ? [scope] : [];
     loadedReadScopes.current = scopes;
@@ -671,6 +757,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setMessageSearchOpen(false);
     setMessageSearchQuery("");
     setMessageSearchTarget(null);
+    setMediaGalleryOpen(false);
+    setBookmarks(EMPTY_CONVERSATION_BOOKMARKS);
     return invalidateOperations;
   }, [invalidateOperations, readScope, setMessageSearchOpen]);
 
@@ -1459,6 +1547,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     ? buildPersonProfileRoute(thread.peerPersonRef, { from: ROUTES.ONE_MESSAGES })
     : null;
   const admittedMessages = isCurrentRead ? messages : [];
+  const pinnedMessage = bookmarks.pinnedMessageId
+    ? admittedMessages.find(
+        (message) =>
+          message.id === bookmarks.pinnedMessageId && !message.deletedForEveryoneAt,
+      ) ?? null
+    : null;
   const normalizedMessageSearch = messageSearchOpen && isCurrentRead ? messageSearchQuery.trim() : "";
   // The inbox is already an authenticated latest-message snapshot. Show it
   // while the full history refreshes, without making it a pagination boundary
@@ -2482,6 +2576,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   archived={Boolean(conversation.archivedAt)}
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
                   onOpen={() => openConversation(conversation)}
+                  actions={user && userId ? <MessageMuteMenuItem key={`${userId}:${conversation.id}`}
+                    ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()} /> : undefined}
                   onTogglePin={() => void updateChatPreference(conversation, { pinned: !conversation.pinnedAt })}
                   onToggleArchive={() => void updateChatPreference(conversation, { archived: !conversation.archivedAt })}
                   onDelete={() => {
@@ -2650,6 +2746,19 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     <button
                       type="button"
                       className={styles.headerAction}
+                      aria-label="Media, links, and docs"
+                      title="Media, links, and docs"
+                      disabled={pendingSelection}
+                      onClick={() => {
+                        setMediaGalleryTab("media");
+                        setMediaGalleryOpen(true);
+                      }}
+                    >
+                      <ImageIcon className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.headerAction}
                       aria-label="Search messages"
                       disabled={pendingSelection}
                       onClick={() => setMessageSearchOpen(true)}
@@ -2660,6 +2769,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   </div>
                 </div>
               </header>
+
+              {pinnedMessage ? (
+                <DirectMessagePinnedBanner
+                  message={pinnedMessage}
+                  peerLabel={selectedLabel}
+                  onJump={(messageId) => void jumpToOriginal(messageId)}
+                  onUnpin={togglePinMessage}
+                />
+              ) : null}
 
               {messageSearchSummary ? (
                 <div className={styles.threadSearchResults} role="group" aria-label="Message search results">
@@ -2900,6 +3018,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                   </>
                                 )}
                                   <div className={styles.messageBubbleMeta}>
+                                    {!message.deletedForEveryoneAt && starredMessageSet.has(message.id) ? (
+                                      <Star
+                                        weight="fill"
+                                        className="h-3 w-3 shrink-0 text-[color:var(--app-accent)]"
+                                        aria-label="Starred"
+                                      />
+                                    ) : null}
                                     {message.editedAt && !message.deletedForEveryoneAt ? <span>Edited</span> : null}
                                     <span className={styles.messageTimestamp}>
                                       <time
@@ -3024,6 +3149,26 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                       <DropdownMenuItem disabled={!isCurrentRead || pendingSelection || blockingLayer} onSelect={() => startForwarding(message)}>
                                         <Share2 className="h-3.5 w-3.5" aria-hidden="true" />
                                         Forward
+                                      </DropdownMenuItem>
+                                    ) : null}
+                                    {!message.deletedForEveryoneAt ? (
+                                      <DropdownMenuItem onSelect={() => toggleStarMessage(message.id)}>
+                                        <Star
+                                          weight={starredMessageSet.has(message.id) ? "fill" : "regular"}
+                                          className="h-3.5 w-3.5"
+                                          aria-hidden="true"
+                                        />
+                                        {starredMessageSet.has(message.id) ? "Unstar" : "Star"}
+                                      </DropdownMenuItem>
+                                    ) : null}
+                                    {!message.deletedForEveryoneAt ? (
+                                      <DropdownMenuItem onSelect={() => togglePinMessage(message.id)}>
+                                        {bookmarks.pinnedMessageId === message.id ? (
+                                          <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
+                                        ) : (
+                                          <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                                        )}
+                                        {bookmarks.pinnedMessageId === message.id ? "Unpin" : "Pin"}
                                       </DropdownMenuItem>
                                     ) : null}
                                     {message.senderIsViewer && !message.deletedForEveryoneAt && !isWalletCardShare(message.content) ? (
@@ -3303,7 +3448,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   </AgentDockPortal> : null}
               <MessageInfoDialog open={Boolean(infoMessage)} onOpenChange={open => { if (!open) setInfoSelection(null); }}
                 sentAt={infoMessage?.createdAt} editedAt={infoMessage?.editedAt}
-                receipt={infoMessage?.senderIsViewer ? { kind: "people", delivered: Boolean(infoMessage.deliveredAt), readAt: infoMessage.readAt } : undefined}
+                receipt={infoMessage?.senderIsViewer ? { kind: "people", delivered: Boolean(infoMessage.deliveredAt), deliveredAt: infoMessage.deliveryAcknowledgedAt, readAt: infoMessage.readAt } : undefined}
                 onCloseAutoFocus={event => {
                   event.preventDefault();
                   const focus = infoFocus.current;
@@ -3447,6 +3592,16 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           </div>
         </DialogContent>
       </Dialog>
+      <DirectMessageMediaGalleryDialog
+        open={mediaGalleryOpen}
+        initialTab={mediaGalleryTab}
+        onOpenChange={setMediaGalleryOpen}
+        peerLabel={selectedLabel}
+        messages={admittedMessages}
+        starredMessageIds={bookmarks.starredMessageIds}
+        onJumpToMessage={(messageId) => void jumpToOriginal(messageId)}
+        onToggleStar={toggleStarMessage}
+      />
       {forwardRequest && user && userId === forwardRequest.ownerId && forwardIsCurrent() ? (
         <DirectMessageForwardDialog message={forwardRequest.message} ownerId={forwardRequest.ownerId} user={user} vaultKey={vault?.vaultKey ?? null}
           isCurrent={forwardIsCurrent} onClose={() => setForwardRequest(null)} onBusyChange={busy => {
