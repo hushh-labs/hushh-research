@@ -165,8 +165,8 @@ _TIME_ACTIONS = frozenset(
 _LOCATION_REVIEW_TOOL = (
     "Use propose_location_action for every Location request in this Chat instead of "
     "older share tools, delegation, or navigation. Never transfer or delegate to "
-    "ask_location_agent. For a one-time static position or snapshot for another person "
-    "without live tracking, propose action='share_live' with share_mode='static_pin' "
+    "ask_location_agent. To send the current location once ('send my current location "
+    "to X') without live tracking, propose action='share_live' with share_mode='static_pin' "
     "and the named recipient (never pass action='share_pin'). 'Where am I?' uses view_self. "
 )
 
