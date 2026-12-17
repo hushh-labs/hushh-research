@@ -28,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 # Every fold checkpoint slot is listed here so erasure closes it.
 FEEDBACK_KEY = "projections/feedback-v1.bin"
+CORE_FILES_KEY = "projections/core-files-v1.bin"
 
 
 @dataclass(frozen=True)
@@ -62,7 +63,8 @@ async def load(
         return empty
     try:
         blob, generation = await reader(key, max_bytes=max_bytes)
-    except ObjectReadTooLarge:
+    except (ObjectReadTooLarge, ValueError):
+        # The S3 and prefix-token stores report an oversized object as ValueError.
         logger.warning("pod.fold_checkpoint_ignored reason=too_large")
         return empty
     if blob is None:
@@ -130,4 +132,4 @@ async def save(
     return written
 
 
-__all__ = ["FEEDBACK_KEY", "LoadedCheckpoint", "load", "save"]
+__all__ = ["CORE_FILES_KEY", "FEEDBACK_KEY", "LoadedCheckpoint", "load", "save"]

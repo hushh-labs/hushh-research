@@ -13,13 +13,18 @@ from typing import Optional
 
 import pytest
 
-from hushh_mcp.services import pod_message_feedback
+from hushh_mcp.one_adk import core_files_tools
+from hushh_mcp.one_adk.core_files_tools import PodCommitLogCoreFilesStore
+from hushh_mcp.services import pod_fold_checkpoint, pod_message_feedback
 from hushh_mcp.services.pod_commit_log import (
     LocalObjectStore,
     PodCommitLog,
     PodLogCursor,
+    PodLogFenced,
     PodLogTampered,
 )
+from hushh_mcp.services.pod_memory_service import build_pod_memory_service
+from hushh_mcp.services.pod_recovery_projection import OwnerRecoveryProjection
 
 KEY = b"H" * 32
 HUSHH_ID = "synthetic-pod"
@@ -282,3 +287,233 @@ async def test_two_writers_never_replace_a_newer_checkpoint(tmp_path, monkeypatc
     ratings = await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
     assert ratings["msg-a"] == "up" and ratings["msg-b"] == "down"
     assert store.record_reads == 1
+
+
+# -- first chat message after a start: Core Files, then memory ----------------------
+
+MEMORY_KEY = b"M" * 32
+CORE_FILES_SLOT = pod_fold_checkpoint.CORE_FILES_KEY
+
+
+def _open(store: CountingStore) -> PodCommitLog:
+    """A handle as a new process would hold it: no cached bytes, no snapshot."""
+    return PodCommitLog(store, KEY, owner_id=HUSHH_ID)
+
+
+def _files(log: PodCommitLog) -> PodCommitLogCoreFilesStore:
+    return PodCommitLogCoreFilesStore(log)
+
+
+async def _core_file_history(store: CountingStore, *, records: int = 40) -> PodCommitLog:
+    log = _open(store)
+    await _files(log).put_override(OWNER, "soul", "Old soul")
+    await _files(log).put_override(OWNER, "style", "Lead with dates.")
+    await _files(log).put_override(OWNER, "soul", "New soul")
+    for index in range(records - 3):
+        await log.append("conversation_fixture", {"index": index, "body": BODY})
+    await store.delete(CORE_FILES_SLOT)  # saved history from before this checkpoint
+    store.reset()
+    return log
+
+
+CORE_FILES = {"soul.md": "New soul", "style.md": "Lead with dates."}
+
+
+def _memory(log: PodCommitLog, projection=None):
+    return build_pod_memory_service(
+        hushh_id=HUSHH_ID, pod_key=MEMORY_KEY, log=log, replay_projection=projection
+    )
+
+
+async def _first_message(store: CountingStore):
+    """Boot recovery, then the two history readers of the first message, in order."""
+    projection = OwnerRecoveryProjection(owner=HUSHH_ID)
+    log = _open(store)
+    await projection.recover(log)
+    store.reset()
+    files = await _files(log).list_overrides(OWNER)
+    core_file_reads = store.record_reads
+    memory = _memory(_open(store), projection)
+    status = await memory.memory_status()
+    return files, memory, status, core_file_reads
+
+
+async def test_first_message_after_a_start_reads_only_new_records(tmp_path):
+    store = CountingStore(str(tmp_path))
+    writer = _open(store)
+    memory = _memory(writer)
+    await memory.set_provider_consent(True)
+    await _files(writer).put_override(OWNER, "soul", "New soul")
+    kept = await memory.remember("The synthetic owner likes green tea")
+    stale = await memory.remember("The synthetic owner lives in Springfield")
+    gone = await memory.remember("The synthetic owner owns a red bicycle")
+    for index in range(1_290):
+        if index % 5 == 0:
+            await memory.remember(f"Synthetic fact number {index}")
+        else:
+            await writer.append("conversation_fixture", {"index": index, "body": BODY})
+    moved = await memory.supersede(stale, "The synthetic owner lives in Shelbyville")
+    await memory.revoke([gone])
+    await memory.record_review_checkpoint(
+        through_seq=900, ops={}, provider="p", model="m", outcome="ok"
+    )
+    head_seq = memory.last_seq
+    assert head_seq >= 1_290
+    await store.delete(CORE_FILES_SLOT)
+
+    _, _, before, _ = await _first_message(store)  # no checkpoint: today's cost, once
+    full_reads, full_bytes = store.record_reads, store.record_bytes
+    assert full_reads == head_seq
+
+    await writer.append("conversation_fixture", {"index": "new"})
+    files, restarted, after, core_file_reads = await _first_message(store)
+    print(f"first message reads {full_reads} -> {store.record_reads}", end=" ")
+    print(f"bytes {full_bytes} -> {store.record_bytes}")
+    assert core_file_reads == 1  # the one newer record
+    assert store.record_reads <= 2
+    assert store.record_bytes * 500 < full_bytes
+
+    # Nothing about memory moved: tombstones, consent and the review mark all hold.
+    assert files == {"soul.md": "New soul"}
+    assert after == before
+    assert after["facts"] == 260 and after["tombstones"] == 2
+    assert after["reviewedThroughSeq"] == 900
+    assert after["provider"]["consent"] == "granted"
+    assert {kept, moved} <= set(restarted.store._by_id)
+    assert restarted.store.is_dead(gone) and restarted.store.is_dead(stale)
+    digest = await restarted.digest(100_000)
+    assert "Shelbyville" in digest and "Springfield" not in digest and "bicycle" not in digest
+
+
+async def test_core_file_edit_after_the_checkpoint_wins(tmp_path):
+    store = CountingStore(str(tmp_path))
+    writer = await _core_file_history(store)
+    assert await _files(_open(store)).list_overrides(OWNER) == CORE_FILES
+    await _files(writer).put_override(OWNER, "soul", "Newest soul")
+    assert await _files(_open(store)).list_overrides(OWNER) == {
+        **CORE_FILES,
+        "soul.md": "Newest soul",
+    }
+
+
+@pytest.mark.parametrize(
+    "damage", ["missing", "corrupt", "oversized", "oversized_value_error", "foreign", "bad_state"]
+)
+async def test_unusable_core_files_checkpoint_costs_one_full_verified_read(
+    tmp_path, monkeypatch, damage
+):
+    store = CountingStore(str(tmp_path))
+    writer = await _core_file_history(store)
+    assert await _files(_open(store)).list_overrides(OWNER) == CORE_FILES
+    good, generation = await store.get_with_generation(CORE_FILES_SLOT)
+    value = writer._unseal(good)
+    if damage == "missing":
+        await store.delete(CORE_FILES_SLOT)
+    elif damage == "corrupt":
+        await store.put_if_generation(CORE_FILES_SLOT, good[:-1] + b"\0\0", generation)
+    elif damage == "oversized":
+        monkeypatch.setattr(core_files_tools, "_CHECKPOINT_MAX_BYTES", 16)
+    elif damage == "oversized_value_error":  # how the hosted stores report it
+
+        async def refuse(key, *, max_bytes):
+            raise ValueError("pod object exceeds max_bytes")
+
+        monkeypatch.setattr(store, "get_bounded_with_generation", refuse)
+    elif damage == "foreign":
+        value.update(owner="owner-b", state={"soul.md": "Someone else"})
+        await store.put_if_generation(CORE_FILES_SLOT, writer._seal(value), generation)
+    else:
+        value["state"]["memory.md"] = "not an editable file"
+        await store.put_if_generation(CORE_FILES_SLOT, writer._seal(value), generation)
+    store.reset()
+
+    assert await _files(_open(store)).list_overrides(OWNER) == CORE_FILES
+    assert store.record_reads == 40
+
+
+async def test_core_files_refuse_a_rolled_back_or_divergent_log(tmp_path):
+    store = CountingStore(str(tmp_path))
+    writer = await _core_file_history(store)
+    old_head = await store.get(PodCommitLog.HEAD)
+    await _files(writer).put_override(OWNER, "soul", "Newest soul")
+    await _files(_open(store)).list_overrides(OWNER)  # checkpoint at the newest head
+    _, generation = await store.get_with_generation(PodCommitLog.HEAD)
+    await store.put_if_generation(PodCommitLog.HEAD, old_head, generation)
+    with pytest.raises(PodLogTampered):
+        await _files(_open(store)).list_overrides(OWNER)
+
+    # A fork that regrows past the anchor still does not meet it.
+    fork = _open(store)
+    for index in range(3):
+        await fork.append("conversation_fixture", {"index": f"fork-{index}"})
+    with pytest.raises(PodLogTampered):
+        await _files(_open(store)).list_overrides(OWNER)
+
+
+async def test_changed_record_after_the_core_files_checkpoint_is_refused(tmp_path):
+    store = CountingStore(str(tmp_path))
+    writer = await _core_file_history(store)
+    await _files(_open(store)).list_overrides(OWNER)
+    await writer.append("conversation_fixture", {"index": "a"})
+    await writer.append("conversation_fixture", {"index": "b"})
+    victim = next((tmp_path / "records").glob(f"{41:012d}-*.bin"))
+    blob = bytearray(victim.read_bytes())
+    blob[-1] ^= 1
+    victim.write_bytes(bytes(blob))
+    with pytest.raises(PodLogTampered):
+        await _files(_open(store)).list_overrides(OWNER)
+
+
+async def test_erasure_closes_the_core_files_checkpoint(tmp_path):
+    from hushh_mcp.services.pod_crypto_erase import ERASED_PROJECTION, _close_fences
+
+    store = CountingStore(str(tmp_path))
+    await _core_file_history(store)
+    log = _open(store)
+    assert await _files(log).list_overrides(OWNER) == CORE_FILES
+    _, generation = await store.get_with_generation(CORE_FILES_SLOT)
+    cursor = core_files_tools._core_file_snapshots[log][1]
+    await log.fence_for_erasure(owner_id=HUSHH_ID, attempt_id="erase-1")
+    await _close_fences(store)
+    for handle in (log, _open(store)):
+        with pytest.raises(PodLogFenced):
+            await _files(handle).list_overrides(OWNER)
+        with pytest.raises(PodLogFenced):
+            await core_files_tools.pod_fold_checkpoint.save(
+                handle,
+                key=CORE_FILES_SLOT,
+                owner=OWNER,
+                hushh_id=HUSHH_ID,
+                cursor=cursor,
+                state=CORE_FILES,
+                generation=generation,
+                max_bytes=1 << 20,
+            )
+    assert await store.get(CORE_FILES_SLOT) == ERASED_PROJECTION
+
+
+async def test_stale_process_never_replaces_a_newer_core_files_checkpoint(tmp_path, monkeypatch):
+    monkeypatch.setattr(core_files_tools, "CHECKPOINT_INTERVAL", 1)
+    store = CountingStore(str(tmp_path))
+    writer = await _core_file_history(store)
+    first, second = _open(store), _open(store)
+    await _files(first).list_overrides(OWNER)
+    await _files(second).list_overrides(OWNER)  # both hold the same generation
+    await _files(writer).put_override(OWNER, "soul", "From first")
+    await _files(first).list_overrides(OWNER)
+    winner = await store.get(CORE_FILES_SLOT)
+    await _files(writer).put_override(OWNER, "soul", "From second")
+    assert (await _files(second).list_overrides(OWNER))["soul.md"] == "From second"
+    assert await store.get(CORE_FILES_SLOT) == winner
+    assert (await _files(_open(store)).list_overrides(OWNER))["soul.md"] == "From second"
+
+
+async def test_failed_checkpoint_write_never_fails_the_read(tmp_path, monkeypatch):
+    store = CountingStore(str(tmp_path))
+    await _core_file_history(store)
+
+    async def unavailable(key, data, expected):
+        raise RuntimeError("synthetic outage")
+
+    monkeypatch.setattr(store, "put_if_generation", unavailable)
+    assert await _files(_open(store)).list_overrides(OWNER) == CORE_FILES
