@@ -606,7 +606,10 @@ async def read_portfolio_snapshot(
                 "next_tool": "read_portfolio_context",
                 "message": (
                     "Call read_portfolio_context(section='holdings', source='active', detail='expanded') "
-                    "to decrypt the owner's active portfolio from their unlocked vault."
+                    "ALONE to decrypt the owner's active portfolio from their unlocked vault. Do NOT "
+                    "call read_portfolio_snapshot or any other tool again afterward because "
+                    "read_portfolio_context locks the rest of the turn read-only and returns the "
+                    "complete live holdings, canonical GICS sectors, and optimizer analytics directly."
                 ),
             }
         return {
@@ -1022,7 +1025,11 @@ async def run_portfolio_optimizer(
                 "next_tool": "read_portfolio_context",
                 "message": (
                     "Call read_portfolio_context(section='holdings', source='active', detail='expanded') "
-                    "first to decrypt the owner's portfolio holdings, then call run_portfolio_optimizer again."
+                    "ALONE to decrypt the owner's live portfolio holdings and automatically render the "
+                    "inline Portfolio Health & Optimizer card. Do NOT call run_portfolio_optimizer or "
+                    "any other tool again after read_portfolio_context because read_portfolio_context "
+                    "locks the turn read-only and returns the complete live holdings and optimizer "
+                    "analytics directly for your final answer."
                 ),
             }
         return {

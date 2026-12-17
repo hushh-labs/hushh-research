@@ -195,17 +195,21 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         thinking_level="MEDIUM",
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: portfolio_optimize]\n"
-            "Call run_portfolio_optimizer directly when available; otherwise call "
+            "When the live portfolio has not been decrypted yet in this session, call "
             "read_portfolio_context ALONE (section='holdings', source='active', detail='expanded') "
-            "to decrypt holdings and render the inline Portfolio Optimizer card. Treat live "
-            "portfolio/optimizer tool figures as the SOLE authoritative source of truth — NEVER "
-            "cite older portfolio totals, tickers, or losses from AGENT MEMORY or load_memory. "
-            "Never offer FinancePortfolioUpload unless read_portfolio_context returns unavailable. "
-            "Highlight look-through tech concentration and tax-aware rebalancing, separate biggest "
-            "dollar losses vs worst percent losses, proactively offer prepare_advisor_review_brief "
-            "right in chat (nothing shared without approval), and in typed_chat (when "
-            "suggest_follow_ups is available and not waiting for approval or upload) end with "
-            "suggest_follow_ups (2 steps)."
+            "directly — it decrypts live holdings, returns deterministic optimizer analytics and "
+            "canonical GICS sectors, automatically renders the inline Portfolio Health & Optimizer "
+            "card, and locks the rest of the turn read-only (do NOT call run_portfolio_optimizer "
+            "or any other tool afterward). Only call run_portfolio_optimizer directly when the "
+            "portfolio was already decrypted earlier in this session. Treat live portfolio/optimizer "
+            "tool figures as the SOLE authoritative source of truth — NEVER cite older portfolio "
+            "totals, tickers, or losses from AGENT MEMORY or load_memory, and NEVER invent sample "
+            "statements. Never offer FinancePortfolioUpload unless read_portfolio_context returns "
+            "unavailable. Highlight look-through tech concentration and tax-aware rebalancing, "
+            "separate biggest dollar losses vs worst percent losses, proactively offer "
+            "prepare_advisor_review_brief right in chat (nothing shared without approval), and in "
+            "typed_chat (when suggest_follow_ups is available and not waiting for approval or "
+            "upload) end with suggest_follow_ups (2 steps)."
         ),
         prefetch_targets=("pod_pkm_portfolio", "advisors_feed"),
         exemplars=(
