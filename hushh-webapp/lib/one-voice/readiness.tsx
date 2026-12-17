@@ -160,6 +160,11 @@ async function resolveRemotePodLiveReadiness(
   }
 }
 
+/** A private agent that said voice is ready is not asked again for this long. */
+const POD_READY_REUSE_MS = 5 * 60_000;
+/** One that was asleep or unavailable is asked again soon, but not on every focus and Feed event. */
+const POD_UNREADY_REUSE_MS = 10_000;
+
 const OneVoiceReadinessContext = createContext<OneVoiceReadiness>(UNKNOWN);
 
 export function OneVoiceReadinessProvider({
@@ -182,6 +187,33 @@ export function OneVoiceReadinessProvider({
     if (!uid || !captured || captured.userId !== uid) return;
     let cancelled = false;
     let request = 0;
+    // Returning to the app fires focus and visibility together, and Feed events repeat. They share one
+    // answer for as long as hosting still names the same agent; hosting itself is read every time.
+    let pod: {
+      key: string;
+      reuseUntil: number;
+      ready: boolean;
+      read: ReturnType<typeof resolveRemotePodLiveReadiness>;
+    } | null = null;
+    const readPod = (
+      key: string,
+      apiService: typeof import("@/lib/services/api-service").ApiService,
+    ) => {
+      if (pod?.key === key && Date.now() < pod.reuseUntil) return pod.read;
+      const entry = {
+        key,
+        reuseUntil: Number.POSITIVE_INFINITY,
+        ready: false,
+        read: resolveRemotePodLiveReadiness(uid, apiService),
+      };
+      pod = entry;
+      void entry.read.then((result) => {
+        entry.ready = result?.enabled === true;
+        entry.reuseUntil =
+          Date.now() + (entry.ready ? POD_READY_REUSE_MS : POD_UNREADY_REUSE_MS);
+      });
+      return entry.read;
+    };
 
     const refresh = async () => {
       const revision = ++request;
@@ -238,7 +270,10 @@ export function OneVoiceReadinessProvider({
           }
 
           // 2. Real remote owner pod ADK Live Voice readiness (zero legacy fallback).
-          const remotePod = await resolveRemotePodLiveReadiness(uid, ApiService);
+          const remotePod = await readPod(
+            JSON.stringify([hostingMode, deploymentTarget, hosting.hushhId]),
+            ApiService,
+          );
           if (!current()) return;
 
           if (remotePod && remotePod.enabled && remotePod.podBaseUrl) {
@@ -319,7 +354,11 @@ export function OneVoiceReadinessProvider({
       if (document.visibilityState === "visible") void refresh();
     };
     const onHostingChange = (event: Event) => {
-      if (feedStateChangeReason(event) !== "read") void refresh();
+      const reason = feedStateChangeReason(event);
+      if (reason === "read") return;
+      // An agent that just finished starting says so here, so a "not ready" answer is not reused for it.
+      if (reason === "action" && pod && !pod.ready) pod = null;
+      void refresh();
     };
     window.addEventListener(FEED_STATE_CHANGED_EVENT, onHostingChange);
     window.addEventListener("focus", refresh);

@@ -365,7 +365,12 @@ def test_p2_bug2_sos_dry_run_counts_only_configured_emergency_contacts(monkeypat
         svc,
         "list_verified_recipients",
         lambda *, owner_user_id: [
-            {"userId": "u-conn", "displayName": "Neelesh Meena", "keyId": "k-1", "canReceiveLocation": True},
+            {
+                "userId": "u-conn",
+                "displayName": "Neelesh Meena",
+                "keyId": "k-1",
+                "canReceiveLocation": True,
+            },
         ],
     )
     monkeypatch.setattr(svc, "list_sms_contact_ids", lambda *, owner_user_id: [])
@@ -487,6 +492,12 @@ def test_p2_tool_scoping_triggers_location_pack_on_sos_checkin_and_places():
     from hushh_mcp.one_adk.tool_scoping import _PACK_KEYWORDS
 
     location_keywords = next(kws for name, _tools, kws in _PACK_KEYWORDS if name == "location")
-    for expected in ("sos", "save my soul", "emergency contact", "check in", "geofence", "saved place"):
+    for expected in (
+        "sos",
+        "save my soul",
+        "emergency contact",
+        "check in",
+        "geofence",
+        "saved place",
+    ):
         assert expected in location_keywords
-

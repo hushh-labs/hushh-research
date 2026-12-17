@@ -7165,9 +7165,7 @@ class OneLocationAgentService:
                 new_grant_id=str(grant.get("id") or ""),
                 is_sos_lane=_is_sos_lane(resolved_kind),
             )
-            if reason != "request_approved" and (
-                resolved_kind != "sos" or notify_without_location
-            ):
+            if reason != "request_approved" and (resolved_kind != "sos" or notify_without_location):
                 self._send_location_share_created_notification(
                     grant=grant,
                     owner_user_id=owner_user_id,
