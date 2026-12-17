@@ -5615,6 +5615,7 @@
         "messages.ask_question",
         "messages.copy_text",
         "messages.edit_circle_description",
+        "messages.people_mute_chat",
         "messages.request_card",
         "messages.retry_shared_card",
         "messages.start_voice_call",
@@ -11918,5 +11919,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "7b985dd63f3f145f96ab4141d438dbb5a1f806581a8e16c04ccfa6bfee704d02"
+  "content_sha256": "0eb81e75cdf6c82353caf368cc06b0c658ef6edaa40811d0ae63abf07fc10a05"
 }
