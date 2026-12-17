@@ -10,10 +10,10 @@ let calendarCss: string;
 
 test.beforeAll(async () => {
   const root = process.cwd();
-  const profile = fs.readFileSync(path.join(root, "components/app-ui/profile-pane.tsx"), "utf8");
+  const profile = fs.readFileSync(path.join(root, "components/app-ui/side-pane-surface.ts"), "utf8");
   const sheet = fs.readFileSync(path.join(root, "components/ui/sheet.tsx"), "utf8");
   profileClass = [
-    profile.match(/className="(profile-pane-sheet[^"]+)"/)![1],
+    profile.match(/SIDE_PANE_SHEET_SURFACE_CLASSNAME\s*=\s*"(profile-pane-sheet[^"]+)"/)![1],
     sheet.match(/"(data-\[state=open\]:animate-in data-\[state=closed\]:animate-out fixed[^"]+)"/)![1],
     sheet.match(/side === "right" &&\s*"([^"]+)"/)![1],
   ].join(" ");

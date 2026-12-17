@@ -20,6 +20,14 @@ const mocks = vi.hoisted(() => ({ ownerId: "viewer", listCircles: vi.fn(), start
 }));
 
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { uid: mocks.ownerId }, userId: mocks.ownerId }) }));
+vi.mock("@/lib/services/auth-service", () => ({
+  AuthService: { getIdTokenWithRetry: async () => "fixture-token" },
+}));
+vi.mock("@/lib/services/connections-service", () => ({
+  ConnectionsService: {
+    listConnectionsPage: async () => ({ items: [], page: 1, hasMore: false, totalCount: 0 }),
+  },
+}));
 vi.mock("next/navigation", () => ({
   useRouter: () => mocks.router,
   useSearchParams: () => new URLSearchParams(),
@@ -337,7 +345,8 @@ describe("CircleMessagesPane saved selection", () => {
     fireEvent.change(within(create).getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
     mocks.listCircles.mockRejectedValue(new Error("synthetic directory failure"));
     fireEvent.click(within(create).getByRole("button", { name: "Create circle", exact: true }));
-    fireEvent.click(await within(create).findByRole("button", { name: "Add people later" }));
+    expect(mocks.create).not.toHaveBeenCalled();
+    fireEvent.click(await within(create).findByRole("button", { name: "Create without people" }));
     expect(await within(create).findByRole("alert")).toHaveTextContent("Your circle was saved");
     expect(mocks.create).toHaveBeenCalledExactlyOnceWith({ vaultOwnerToken: "vault-token", name: "Roommates", kind: "family" });
     expect(screen.queryByTestId("circle-chat")).not.toBeInTheDocument();
@@ -350,7 +359,7 @@ describe("CircleMessagesPane saved selection", () => {
     expect(mocks.router.push).not.toHaveBeenCalled();
   });
 
-  it("uses Messages Back for the create people step before dismissing the saved draft", async () => {
+  it("uses Messages Back for the create people step and dismisses the unsaved draft", async () => {
     mocks.listCircles.mockResolvedValue([circle("room")]);
     render(<CircleMessagesPane active />);
     await screen.findByRole("button", { name: "room 2 members" });
@@ -358,13 +367,13 @@ describe("CircleMessagesPane saved selection", () => {
     const create = await screen.findByRole("dialog", { name: "Create circle", exact: true });
     fireEvent.change(within(create).getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
     fireEvent.click(within(create).getByRole("button", { name: "Create circle", exact: true }));
-    await within(create).findByRole("button", { name: "Add people later" });
+    await within(create).findByRole("button", { name: "Create without people" });
     act(() => { expect(unwindBackLayer(ROUTES.ONE_MESSAGES, new URLSearchParams())).toBe(true); });
     expect(within(create).getByRole("textbox", { name: "Circle name" })).toHaveValue("Roommates");
-    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.create).not.toHaveBeenCalled();
     act(() => { expect(unwindBackLayer(ROUTES.ONE_MESSAGES, new URLSearchParams())).toBe(true); });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(mocks.create).toHaveBeenCalledOnce();
+    expect(mocks.create).not.toHaveBeenCalled();
     expect(mocks.router.push).not.toHaveBeenCalled();
   });
 
@@ -401,11 +410,13 @@ describe("CircleMessagesPane saved selection", () => {
     const create = await screen.findByRole("dialog", { name: "Create circle", exact: true });
     fireEvent.change(within(create).getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
     fireEvent.click(within(create).getByRole("button", { name: "Create circle", exact: true }));
-    await within(create).findByRole("button", { name: "Add people later" });
-    await waitFor(() => expect(mocks.listCircles).toHaveBeenCalledTimes(2));
+    const save = await within(create).findByRole("button", { name: "Create without people" });
+    expect(mocks.create).not.toHaveBeenCalled();
     let finish!: (items: OneLocationCircleSummary[]) => void;
-    mocks.listCircles.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    fireEvent.click(within(create).getByRole("button", { name: "Add people later" }));
+    mocks.listCircles
+      .mockResolvedValueOnce([circle("room"), saved])
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(save);
     await waitFor(() => expect(finish).toBeDefined());
     if (change === "auth") act(() => publishValidatedAuthSessionOwner(null));
     else view.rerender(<CircleMessagesPane active={false} />);

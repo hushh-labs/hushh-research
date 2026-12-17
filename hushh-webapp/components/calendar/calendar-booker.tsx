@@ -1,6 +1,9 @@
 "use client";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import { ROUTES } from "@/lib/navigation/routes";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import {
   bookingUrl,
@@ -22,10 +25,10 @@ declare global {
   }
 }
 const pill =
-  "rounded-full border px-4 py-2 text-sm font-medium hover:bg-muted disabled:opacity-40";
+  "inline-flex min-h-11 items-center rounded-full border px-4 py-2 text-sm font-medium hover:bg-muted disabled:opacity-40";
 const primary =
-  "rounded-full bg-primary text-primary-foreground px-5 py-3 font-medium disabled:opacity-50";
-const field = "block w-full rounded-xl border bg-background px-3 py-2 mt-1";
+  "inline-flex min-h-[50px] items-center rounded-full bg-primary text-primary-foreground px-5 py-3 font-semibold disabled:opacity-50";
+const field = "block min-h-11 w-full rounded-[14px] border bg-background px-3 py-2 mt-1";
 function calendarUrl(r: Receipt) {
   const stamp = (s: string) =>
     new Date(s).toISOString().replace(/[-:]/g, "").split(".")[0] + "Z";
@@ -174,10 +177,11 @@ export function CalendarBooker() {
   const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
   const meet = receipt?.meet && safeMeetingUrl(receipt.meet);
   return (
-    <AppPageShell width="reading" fitContent className="py-6" data-one-type-scale="16-14-12">
-      <SurfaceCard className="mx-auto w-full max-w-2xl space-y-5 p-5 sm:p-7">
+    <AppPageShell width="agent" fitContent className="py-6">
+      <SurfaceCard className="mx-auto w-full space-y-5 p-[18px]">
+        {!token ? <Button asChild size="flow"><Link href={ROUTES.HOME}>Back to One</Link></Button> : null}
         {error && (
-          <p role="alert" className="text-destructive">
+          <p role="alert" className="text-muted-foreground">
             {error}{" "}
             {token && !busy && !confirmationPending && (
               <button
@@ -195,7 +199,7 @@ export function CalendarBooker() {
         )}
         {receipt ? (
           <section className="space-y-4" aria-live="polite">
-            <h1 className="text-one-title font-semibold">
+            <h1 className="ui-text-page-title">
               {receipt.status === "confirmed"
                 ? "Meeting confirmed"
                 : receipt.status === "pending"
@@ -292,7 +296,7 @@ export function CalendarBooker() {
                   ? "Google Meet"
                   : page.location_kind.replace("_", " ")}
               </p>
-              <h1 className="text-one-title font-semibold">{page.event.title}</h1>
+              <h1 className="ui-text-page-title">{page.event.title}</h1>
               {page.event.description && <p>{page.event.description}</p>}
               {page.event.requires_owner_confirmation && (
                 <p>Each request needs host approval.</p>

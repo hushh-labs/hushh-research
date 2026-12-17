@@ -102,6 +102,7 @@ function openIntent(hint: ((sourceId: string) => void) | undefined, sourceId: st
 
 export function AttentionCard({
   item,
+  primary = false,
   mailboxAddress,
   mailboxPortrait,
   now,
@@ -114,6 +115,7 @@ export function AttentionCard({
   onMore,
 }: {
   item: AttentionItem;
+  primary?: boolean;
   mailboxAddress?: string | null;
   mailboxPortrait?: MailboxPortrait | null;
   now?: Date;
@@ -192,7 +194,7 @@ export function AttentionCard({
   const draftButton = (
     <button
       type="button"
-      className={`${styles.pill} ${followup ? styles.pillPrimary : ""}`}
+      className={`${styles.pill} ${primary || detailOpen ? styles.pillPrimary : ""}`}
       disabled={busy}
       aria-busy={busy}
       aria-describedby={!detailOpen ? mailboxDescription : undefined}
@@ -659,9 +661,10 @@ export function MailBriefSections(props: MailBriefSectionsProps) {
         ) : null}
         {brief.data && shown.length ? (
           <MailAttentionRail>
-            {shown.map((item) => (
+            {shown.map((item, index) => (
               <AttentionCard
                 key={`${item.origin?.account ?? ""}/${item.id}`}
+                primary={index === 0}
                 item={item}
                 mailboxAddress={props.mailboxAddress}
                 mailboxPortrait={props.mailboxPortrait}

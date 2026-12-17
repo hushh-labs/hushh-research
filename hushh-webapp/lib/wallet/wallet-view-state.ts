@@ -63,7 +63,7 @@ export function walletViewReducer(
     case "vault_unavailable":
       return { kind: "locked" };
     case "load_started":
-      return { kind: "loading" };
+      return state.kind === "error" ? state : { kind: "loading" };
     case "load_failed":
       return { kind: "error", message: event.message };
     case "load_succeeded": {

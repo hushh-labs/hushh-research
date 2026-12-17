@@ -1208,6 +1208,7 @@ function OneProfileContent({
             </TabsTrigger>
             <TabsTrigger
               value="approvals"
+              data-approvals-tab=""
               className={styles.tabTrigger}
               onPointerDown={(event) => {
                 if (isPrimarySidePanePointerDown(event) && tab !== "approvals") {

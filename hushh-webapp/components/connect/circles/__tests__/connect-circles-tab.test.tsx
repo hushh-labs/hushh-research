@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ConnectionPage } from "@/lib/services/connections-service";
 import * as observability from "@/lib/observability/client";
 
 afterEach(() => vi.restoreAllMocks());
@@ -18,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   routerPush: vi.fn(),
   routerReplace: vi.fn(),
   createNamedCircle: vi.fn(),
+  listDraftConnections: vi.fn(async (): Promise<ConnectionPage> => ({ items: [], page: 1, hasMore: false, totalCount: 0, audience: "all" })),
   getCircle: vi.fn(),
   listCircleMembersPage: vi.fn(),
   toastError: vi.fn(),
@@ -27,6 +29,13 @@ const mocks = vi.hoisted(() => ({
   leaveCircle: vi.fn(),
   searchParams: new URLSearchParams("tab=circles"),
   vaultOwnerToken: "vault-token" as string | null,
+}));
+
+vi.mock("@/lib/services/auth-service", () => ({
+  AuthService: { getIdTokenWithRetry: vi.fn(async () => "reviewer-id-token") },
+}));
+vi.mock("@/lib/services/connections-service", () => ({
+  ConnectionsService: { listConnectionsPage: mocks.listDraftConnections },
 }));
 
 vi.mock("sonner", () => ({
@@ -654,8 +663,10 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
         fireEvent.click(await within(dialog).findByRole("radio", { name: typeLabel, exact: true }));
       }
       fireEvent.click(within(dialog).getByRole("button", { name: "Create circle" }));
+      const create = await within(dialog).findByRole("button", { name: "Create without people" });
+      expect(saved).toHaveLength(name === "US" ? 1 : 2);
+      fireEvent.click(create);
       await waitFor(() => expect(mocks.createNamedCircle).toHaveBeenLastCalledWith({ vaultOwnerToken: "vault-token", name, kind: "other", customTypeLabel: typeLabel }));
-      fireEvent.click(await within(dialog).findByRole("button", { name: "Add people later" }));
       await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
       view.unmount();
       const list = render(<ConnectCirclesTab currentUserId="owner-user" />);
@@ -681,11 +692,12 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
     fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "Roommates" } });
     fireEvent.click(within(dialog).getByRole("radio", { name: "Friends" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Create circle" }));
-    await waitFor(() => expect(mocks.createNamedCircle).toHaveBeenCalledWith({ vaultOwnerToken: "vault-token", name: "Roommates", kind: "friends" }));
+    expect(mocks.createNamedCircle).not.toHaveBeenCalled();
     await within(dialog).findByRole("heading", { name: "Add people" });
     expect(onOpenChange).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Add people later" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create without people" }));
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    expect(mocks.createNamedCircle).toHaveBeenCalledWith({ vaultOwnerToken: "vault-token", name: "Roommates", kind: "friends" });
     expect(String(mocks.routerPush.mock.calls[0][0])).toContain("circleId=new-circle");
     expect(new URL(String(mocks.routerPush.mock.calls[0][0]), "http://localhost").searchParams.get("circleSetup")).toBeNull();
     expect(event.mock.calls.filter(([name]) => name === "one_location_circle_created")).toEqual([
@@ -713,9 +725,8 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
   });
 
   it("clears the creation picker when the vault session changes and ignores its late roster", async () => {
-    const { OneLocationService } = await import("@/lib/one-location/service");
-    let resolvePeople!: (value: unknown) => void;
-    vi.mocked(OneLocationService.listNamedCircleEligibleConnectionsPage).mockImplementationOnce(() => new Promise((resolve) => { resolvePeople = resolve; }));
+    let resolvePeople!: (value: ConnectionPage) => void;
+    mocks.listDraftConnections.mockImplementationOnce(() => new Promise((resolve) => { resolvePeople = resolve; }));
     const { rerender } = render(<ConnectCirclesTab createDialogOpen currentUserId="owner" />);
     fireEvent.change(await screen.findByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
     fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
@@ -724,7 +735,7 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
     mocks.vaultOwnerToken = "next-vault-session";
     rerender(<ConnectCirclesTab createDialogOpen currentUserId="owner" />);
     expect(screen.getByRole("textbox", { name: "Circle name" })).toHaveValue("");
-    await act(async () => resolvePeople({ eligibleConnections: [{ connectionId: "old", userId: "old-person", displayName: "Previous owner contact", isRia: false }], pendingInvites: [], remainingCapacity: 99, page: 1, hasMore: false, totalCount: 1 }));
+    await act(async () => resolvePeople({ items: [{ connectionId: "old", userId: "old-person", displayName: "Previous owner contact", photoUrl: null, createdAt: null }], page: 1, hasMore: false, totalCount: 1, audience: "all" }));
     expect(screen.queryByText("Previous owner contact")).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Add people" })).not.toBeInTheDocument();
   });
@@ -740,7 +751,7 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
     expect(onOpenChange).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await screen.findByRole("heading", { name: "Add people" });
-    expect(mocks.createNamedCircle).toHaveBeenCalledTimes(1);
+    expect(mocks.createNamedCircle).not.toHaveBeenCalled();
   });
 
   it("renders Create a circle in place when ?action=create-circle", async () => {
@@ -765,7 +776,7 @@ describe("the flows are hosted on Connect, not linked away to Location", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await screen.findByRole("heading", { name: "Add people" });
     expect(mocks.routerReplace).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Add people later" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create without people" }));
     await waitFor(() => expect(mocks.routerReplace).toHaveBeenCalled());
     const params = new URL(String(mocks.routerReplace.mock.calls[0][0]), "http://localhost").searchParams;
     expect(params.get("circleId")).toBe("new-circle");

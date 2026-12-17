@@ -625,8 +625,9 @@ export function RiaPicksList({
             : undefined
         }
         surfaceClassName={styles.detail}
+        desktopMaxWidthClassName="sm:!max-w-[720px]"
         headerTextOverflow="wrap"
-        footer={selectedRow && onAnalyze ? <div className="flex w-full justify-center"><Button size="standard" data-voice-control-id="analysis_stock_details_preview" onClick={() => {
+        footer={selectedRow && onAnalyze ? <div className="flex w-full justify-center"><Button size="flow" data-voice-control-id="analysis_stock_details_preview" onClick={() => {
           const symbol = selectedRow.symbol;
           setSelectedRow(null);
           onAnalyze(symbol);

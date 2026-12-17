@@ -123,6 +123,8 @@ type SheetContentProps =
     /** Opt-in side frame: chrome stays stationary while its authored body moves. */
     stationaryChrome?: boolean
     showCloseButton?: boolean
+    /** Override only the close button when the host screen owns its exit. */
+    onCloseButtonClick?: () => void
     /**
      * Enables the native-style downward drag dismissal used by mobile bottom
      * sheets. Bottom sheets opt in by default; other sides are unaffected.
@@ -163,6 +165,7 @@ type SheetContentProps =
      * stays both readable and operable.
      */
     showOverlay?: boolean
+    portalContainer?: HTMLElement | null
   }
 
 function SheetContent(
@@ -171,7 +174,9 @@ function SheetContent(
     children,
     side = "right",
     showCloseButton = true,
+    onCloseButtonClick,
     showOverlay = true,
+    portalContainer,
     dragDismiss = true,
     contentDragDismiss = true,
     showDragHandle,
@@ -224,7 +229,7 @@ function SheetContent(
   )
 
   return (
-    <SheetPortal>
+    <SheetPortal container={portalContainer}>
       {showOverlay ? <SheetOverlay ref={overlayRef} className={overlayClassName} nativeLayer={nativeLayer} /> : null}
       <SheetPrimitive.Content
         ref={nativeContentRef}
@@ -316,6 +321,10 @@ function SheetContent(
         {showCloseButton && (
           <SheetPrimitive.Close
             data-slot="sheet-close"
+            onClick={onCloseButtonClick ? (event) => {
+              event.preventDefault()
+              onCloseButtonClick()
+            } : undefined}
             className={cn(
               "ring-offset-background focus-visible:ring-ring absolute right-4 z-10 rounded-full border border-transparent bg-foreground/[0.06] p-2 text-[color:var(--app-secondary-label)] transition-[background-color,color] duration-150 after:absolute after:-inset-1.5 after:content-[''] hover:bg-foreground/[0.11] hover:text-[color:var(--app-label)] focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-hidden disabled:pointer-events-none dark:bg-white/[0.09] dark:hover:bg-white/[0.14]",
               // Absolute against the sheet's box, so the padding above does
