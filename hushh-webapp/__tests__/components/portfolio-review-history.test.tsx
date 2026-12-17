@@ -151,13 +151,13 @@ it.each([8245, 0])("targets filtered invalid entries and keeps the new stock dra
   expect(screen.getByRole("dialog")).toHaveAttribute("data-state", "closed");
   fireEvent.change(screen.getByLabelText("Search holdings"), { target: { value: "GOOG" } });
   expect(within(screen.getByTestId("portfolio-holdings-mobile-list")).queryByText("AAPL")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Save holdings changes", exact: true, hidden: true }));
+  fireEvent.click(screen.getByTestId("holdings-top-save-btn"));
   if (initialCash === 0) {
     await waitFor(() => expect(screen.getByLabelText("Cash balance")).toHaveFocus());
     expect(saved.domain).toBeNull();
     fireEvent.change(screen.getByLabelText("Cash balance"), { target: { value: "8000" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Changes", exact: true }));
-    fireEvent.click(screen.getByRole("button", { name: "Save holdings changes", exact: true, hidden: true }));
+    fireEvent.click(screen.getByTestId("holdings-top-save-btn"));
   }
   await waitFor(() => expect(screen.getByLabelText(/^Price/)).toHaveFocus());
   expect(screen.getByLabelText(/^Symbol/)).toHaveValue("AAPL");
@@ -166,7 +166,7 @@ it.each([8245, 0])("targets filtered invalid entries and keeps the new stock dra
   fireEvent.change(screen.getByLabelText(/^Price/), { target: { value: "100" } });
   fireEvent.click(screen.getByRole("button", { name: "Save Changes", exact: true }));
   expect(screen.getByRole("dialog")).toHaveAttribute("data-state", "closed");
-  fireEvent.click(screen.getByRole("button", { name: "Save holdings changes", exact: true, hidden: true }));
+  fireEvent.click(screen.getByTestId("holdings-top-save-btn"));
   const cash = initialCash || 8000;
   await waitFor(() => expect(saved.domain?.portfolio).toMatchObject({ total_value: 17000 + cash,
     cash_balance: cash, account_summary: { ending_value: 17000 + cash, cash_balance: cash, equities_value: 17000 },

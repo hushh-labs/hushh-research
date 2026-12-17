@@ -42,6 +42,7 @@ type SetupCompletionFooterProps = {
   variant?: ColorVariant;
   /** Flat controls use the shared fade state layer in both themes. */
   effect?: ComponentEffect;
+  size?: "standard" | "prominent";
 };
 
 /**
@@ -70,6 +71,7 @@ export function SetupCompletionFooter({
   insetBottom = true,
   variant = "blue",
   effect = "fill",
+  size = "prominent",
 }: SetupCompletionFooterProps) {
   // A pending setup is deliberately secondary, but it must retain the same
   // Foundation accent and tactile feedback as the Agent Bar. Keeping callers
@@ -122,7 +124,7 @@ export function SetupCompletionFooter({
             loading={busy}
             variant={visualVariant}
             effect={effect}
-            size="prominent"
+            size={size}
             fullWidth
             className={cn(
               isQuietSetupAction &&

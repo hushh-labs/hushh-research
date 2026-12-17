@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
@@ -5,8 +6,8 @@ import { awaitProductFont } from "./fixtures/product-font";
 import { buildPersonProfileBrowserFixture, type PersonProfileBrowserFixture } from "./fixtures/person-profile-browser";
 
 let css: string;
-let script: string;
-let requestScript: string;
+let script: BrowserFixtureModule | undefined;
+let requestScript: BrowserFixtureModule | undefined;
 let fixture: PersonProfileBrowserFixture | undefined;
 
 /** Real profile presentation, optimized app CSS and shipped font.
@@ -27,7 +28,7 @@ test.afterAll(() => fixture?.dispose());
 async function openFixture(page: Page, width: number, theme = "light") {
   await page.setViewportSize({ width, height: 900 });
   await setFixtureContent(page, `<html class="${theme}"><head><style>${css}</style></head><body><div id="root"></div></body></html>`);
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script!);
   await expect(page.getByRole("heading", { name: "Aarav Sharma" })).toBeVisible();
   await awaitProductFont(page);
 }
@@ -244,7 +245,7 @@ async function openRequests(page: Page, width: number, height: number, theme = "
     body: `<html class="${theme}"><head><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><style>${css}</style></head><body><div id="root"></div></body></html>`,
   }));
   await page.goto(`https://profile-fixture.test/?perf=${probe ? "1" : "0"}`);
-  await page.addScriptTag({ content: requestScript });
+  await mountBrowserFixtureModule(page, requestScript!);
   await expect(page.getByRole("button", { name: "Request files", exact: true })).toBeVisible();
   await awaitProductFont(page);
 }
@@ -418,7 +419,7 @@ test.describe("Connected profile preview and network return", () => {
       await page.setViewportSize({ width, height: 900 });
       await page.route("http://localhost:41839/**", route => route.fulfill({ contentType: "text/html", body: `<html><head><title>Connected profile return verification</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>` }));
       await page.goto("http://localhost:41839/one/location?action=share&step=people");
-      await page.addScriptTag({ content: fixture.previewScript! });
+      await mountBrowserFixtureModule(page, fixture.previewScript!);
       const source = page.getByRole("dialog", { name: "Add people to circle", exact: true });
       await expect(source).toBeVisible();
       await source.getByRole("textbox", { name: "Search connections" }).fill("Aar");
@@ -479,7 +480,7 @@ test.describe("Connected profile preview and network return", () => {
       await page.setViewportSize({ width, height: 900 });
       await page.route("http://localhost:41839/**", route => route.fulfill({ contentType: "text/html", body: `<html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>` }));
       await page.goto("http://localhost:41839/one/location?action=share&step=people");
-      await page.addScriptTag({ content: fixture.previewScript! });
+      await mountBrowserFixtureModule(page, fixture.previewScript!);
       const source = page.getByRole("dialog", { name: "Add people to circle", exact: true });
       await source.getByRole("textbox", { name: "Search connections" }).fill("Aar");
       await source.getByRole("button", { name: "Select Aarav for circle" }).click();
@@ -605,7 +606,7 @@ test.describe("Connected profile preview and network return", () => {
       await page.setViewportSize({ width, height: width < 480 ? 780 : 900 });
       await page.route("http://localhost:41839/**", route => route.fulfill({ contentType: "text/html", body: `<html><head><title>Extended network discovery</title><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>` }));
       await page.goto("http://localhost:41839/one/connect?newNetwork=1");
-      await page.addScriptTag({ content: fixture.previewScript! });
+      await mountBrowserFixtureModule(page, fixture.previewScript!);
       await expect(page).toHaveTitle("Extended network discovery");
       const explore = page.getByRole("button", { name: "Explore the network", exact: true });
       await explore.click();

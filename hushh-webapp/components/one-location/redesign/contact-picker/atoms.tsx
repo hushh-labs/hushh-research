@@ -27,7 +27,7 @@ export const CONTACT_AVATAR_TONE = cn(
 );
 
 /** The row height every list here is measured and virtualized against. */
-export const CONTACT_ROW_HEIGHT_PX = 58;
+export const CONTACT_ROW_HEIGHT_PX = 60;
 
 export function initials(value: string): string {
   const parts = value.trim().split(/\s+/).filter(Boolean);

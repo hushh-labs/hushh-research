@@ -130,8 +130,8 @@ import { ProfileAvatarEditor } from "@/components/profile/profile-avatar-editor"
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
+  DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -208,6 +208,8 @@ import {
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { Icon } from "@/lib/morphy-ux/ui";
 import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { Button as ActionButton } from "@/components/ui/button";
+import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
 import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
 import { getProvider, ProviderIcon } from "@/components/profile/provider-identity";
 import { EmailIdentityMark } from "@/components/app-ui/email-identity-mark";
@@ -3820,7 +3822,7 @@ function ProfilePageContent({
         <SettingsRow
           icon={PROFILE_ICONS.reset}
           iconTone="capability"
-          className="profile-account-reset-row"
+          tone="destructive"
           title="Reset account"
           description={resetRowDescription}
           chevron
@@ -4247,8 +4249,12 @@ function ProfilePageContent({
         />
       </SettingsGroup>
       {gmail.statusError ? (
-        <SurfaceInset className="px-3.5 py-3.5 text-sm text-destructive sm:px-4 sm:py-4">
-          {gmail.statusError}
+        <SurfaceInset className="space-y-2 px-3.5 py-3.5 text-sm text-muted-foreground sm:px-4 sm:py-4">
+          <p>{gmail.statusError}</p>
+          <ActionButton type="button" variant="secondary" size="action" disabled={gmail.loadingStatus}
+            onClick={() => void gmail.refreshStatus({ force: true })}>
+            Try again
+          </ActionButton>
         </SurfaceInset>
       ) : null}
     </div>
@@ -4771,6 +4777,7 @@ function ProfilePageContent({
               icon={PROFILE_ICONS.signOut}
               iconTone="capability"
               title="Sign out"
+              tone="destructive"
               description="Sign out on this device."
               onClick={() => void handleSignOut()}
               chevron
@@ -4931,14 +4938,16 @@ function ProfilePageContent({
         open={passphraseDialogOpen && (!vaultNativeActive || nativeVaultPasswordFallback)}
         onOpenChange={(open) => { if (!open) vaultMethods.closePassword(); }}
       >
-        <DialogContent className="w-[calc(100%-1rem)] max-h-[calc(100svh-1rem)] overflow-y-auto sm:max-w-md">
-          <DialogTitle>Change password</DialogTitle>
-          <DialogDescription>
-            Set a new password for Vault unlock. Your passkey and biometric
-            methods stay active.
-          </DialogDescription>
-          <div className="space-y-3 pt-2">
+        <TaskDialogContent size="form">
+          <DialogHeader>
+            <DialogTitle>Change password</DialogTitle>
+            <DialogDescription>
+              Set a new password for Vault unlock. Your passkey and biometric methods stay active.
+            </DialogDescription>
+          </DialogHeader>
+          <TaskSurfaceBody className="space-y-3">
             <Input
+              className="h-11"
               type="password"
               placeholder="New password (min 8 characters)"
               autoComplete="new-password"
@@ -4946,6 +4955,7 @@ function ProfilePageContent({
               onChange={(event) => vaultMethods.editPassword("password", event.target.value)}
             />
             <Input
+              className="h-11"
               type="password"
               placeholder="Confirm password"
               autoComplete="new-password"
@@ -4953,18 +4963,17 @@ function ProfilePageContent({
               onChange={(event) => vaultMethods.editPassword("confirmation", event.target.value)}
             />
             <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:items-center sm:justify-end">
-              <Button
-                variant="none"
-                effect="fade"
-                size="default"
+              <ActionButton
+                variant="secondary"
+                size="action"
                 className="w-full sm:w-auto"
                 onClick={vaultMethods.closePassword}
                 disabled={switchingVaultMethod}
               >
                 Cancel
-              </Button>
-              <Button
-                size="default"
+              </ActionButton>
+              <ActionButton
+                size="flow"
                 className="w-full sm:w-auto"
                 disabled={
                   switchingVaultMethod ||
@@ -4974,10 +4983,10 @@ function ProfilePageContent({
                 onClick={() => void vaultMethods.savePassword()}
               >
                 {switchingVaultMethod ? "Saving..." : "Save new password"}
-              </Button>
+              </ActionButton>
             </div>
-          </div>
-        </DialogContent>
+          </TaskSurfaceBody>
+        </TaskDialogContent>
       </Dialog>
 
       <AlertDialog
@@ -5146,20 +5155,14 @@ function ProfilePageContent({
       {presentation !== "native-page" ? vaultOverlays : null}
 
       <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-        <AlertDialogContent
-          className={cn(
-            "w-[calc(100%-1rem)] sm:max-w-lg",
-            cloudCleanupRequired && "max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain",
-            !cloudCleanupRequired && accountStyles.accountDialogCompact,
-            !cloudCleanupRequired && isPanePresentation && accountStyles.accountDialog,
-            !cloudCleanupRequired && isPanePresentation && accountStyles.dangerDialog,
-          )}
+        <TaskAlertDialogContent taskSize={cloudCleanupRequired ? "form" : "confirm"}
+          className={cloudCleanupRequired ? "overflow-y-auto overscroll-contain" : undefined}
           overlayClassName={
             !cloudCleanupRequired && isPanePresentation ? accountStyles.accountDialogOverlay : undefined
           }
         >
           <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2 text-[color:var(--app-destructive)]">
+            <AlertDialogTitle className="flex items-center gap-2">
               <Icon icon={AlertTriangle} size="md" />
               {deleteDialogTitle}
             </AlertDialogTitle>
@@ -5174,14 +5177,14 @@ function ProfilePageContent({
             onFinish={handleDeleteAccount} onLeave={handleSignOut} /> : null}
           <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
             <AlertDialogCancel
-              className="w-full sm:w-auto"
+              size="action"
               disabled={isDeleting}
             >
               {cloudCleanupRequired ? "Close" : "Cancel"}
             </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              className="min-h-10 w-full px-4 py-2 text-center leading-tight sm:w-auto sm:min-w-[10rem]"
+              size="flow"
               onClick={(event) => {
                 event.preventDefault();
                 void handleDeleteAccount();
@@ -5192,16 +5195,11 @@ function ProfilePageContent({
               {isDeleting ? "Deleting..." : "Delete account"}
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
 
       <AlertDialog open={showResetConfirm} onOpenChange={setShowResetConfirm}>
-        <AlertDialogContent
-          className={cn(
-            "w-[calc(100%-1rem)] sm:max-w-lg",
-            accountStyles.accountDialogCompact,
-            isPanePresentation && accountStyles.accountDialog,
-          )}
+        <TaskAlertDialogContent taskSize="confirm"
           overlayClassName={
             isPanePresentation ? accountStyles.accountDialogOverlay : undefined
           }
@@ -5217,14 +5215,14 @@ function ProfilePageContent({
           </AlertDialogHeader>
           <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
             <AlertDialogCancel
-              className="w-full sm:w-auto"
+              size="action"
               disabled={isResetting}
             >
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
-              variant="default"
-              className="min-h-10 w-full px-4 py-2 text-center leading-tight sm:w-auto sm:min-w-[10rem]"
+              variant="destructive"
+              size="flow"
               onClick={(event) => {
                 event.preventDefault();
                 void handleResetAccount();
@@ -5234,7 +5232,7 @@ function ProfilePageContent({
               {isResetting ? "Resetting..." : "Reset account"}
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
     </AppPageShell>
   );

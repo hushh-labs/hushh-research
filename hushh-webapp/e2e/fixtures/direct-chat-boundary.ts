@@ -8,6 +8,7 @@ export class DirectMessagesServiceRequestError extends Error { status = 503; }
 const rows = new Map<string, DirectMessage[]>();
 const overflowingInbox = new URLSearchParams(location.search).has("overflowInbox");
 const paginatedInbox = new URLSearchParams(location.search).has("paginatedInbox");
+const emptyInbox = new URLSearchParams(location.search).has("emptyInbox");
 const inboxPages: (string | null)[] = [];
 const attachments = new Map<string, Blob>();
 const pendingPhotos = new Map<string, { wait: Promise<void>; release: () => void; started: boolean }>();
@@ -161,6 +162,7 @@ export class DirectMessagesService {
   static async listConversations(input?: { cursor?: string }) {
     inboxPages.push(input?.cursor ?? null);
     if (delayInbox) await new Promise<void>((resolve) => { settleInbox = resolve; });
+    if (emptyInbox) return { items: [], unreadCount: 0, nextCursor: null };
     if (paginatedInbox) {
       const entries = Array.from({ length: 101 }, (_, index) => ({ ...conversation("arjun"),
         id: `paginated-${index}`, peerDisplayName: index === 100 ? "Oldest unread connection" : `Paged connection ${index + 1}`,

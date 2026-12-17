@@ -216,7 +216,8 @@ describe("One setup hub terminal action contract", () => {
       "utf8",
     );
 
-    expect(source).toContain('size="prominent"');
+    expect(source).toContain('size = "prominent"');
+    expect(source).toContain('size={size}');
     expect(source).toContain("disabled={disabled}");
     expect(source).toContain("aria-disabled={isBlockedTappableAction || undefined}");
   });

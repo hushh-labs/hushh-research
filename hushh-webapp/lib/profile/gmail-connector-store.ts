@@ -17,6 +17,7 @@ import {
   sanitizeGmailUserMessage,
 } from "@/lib/profile/mail-flow";
 import { clearCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
+import { OwnerPodError } from "@/lib/services/owner-pod-crypto";
 import { knownConnectorCustody } from "@/lib/one/connector-custody";
 
 const STORAGE_KEY = "kai_gmail_connector_cache_v1";
@@ -715,10 +716,11 @@ async function fetchStatusFromNetwork(params: {
 
       if (!requestIsCurrent()) return null;
 
-      console.error(
-        "[gmail-connector-store] Failed to refresh Gmail status:",
-        error,
-      );
+      if (error instanceof OwnerPodError && error.code === "POD_ENROLLMENT_REQUIRES_OWNER_SESSION") {
+        console.warn("[gmail-connector-store] Mail status requires an owner session.");
+      } else {
+        console.error("[gmail-connector-store] Failed to refresh Gmail status:", error);
+      }
       const nextError = statusErrorMessage(
         error,
         "We couldn't check your Mail connection right now. Please try again in a moment.",

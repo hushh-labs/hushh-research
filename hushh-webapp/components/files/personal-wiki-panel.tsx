@@ -1,5 +1,6 @@
 "use client";
 
+import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FilesMarkdownDocumentSheet,
@@ -134,6 +135,7 @@ export function PersonalWikiPanel({
   );
   const [loadError, setLoadError] = useState("");
   const [confirmRollback, setConfirmRollback] = useState(false);
+  const [confirmOptimize, setConfirmOptimize] = useState(false);
   const [filterQuery, setFilterQuery] = useState("");
   const [collapsedFolders, setCollapsedFolders] = useState<
     Record<string, boolean>
@@ -199,6 +201,8 @@ export function PersonalWikiPanel({
       setDocTarget((prev) => (prev?.kind === "core" ? prev : null));
     }
     setConfirmRollback(false);
+    setConfirmOptimize(false);
+    setOptimizing(false);
     if (!ownerId) {
       setOverview(null);
       hasRenderedOverviewRef.current = false;
@@ -564,24 +568,7 @@ export function PersonalWikiPanel({
                 size="compact"
                 data-testid="wiki-optimize-memory-button"
                 disabled={disabled || optimizing}
-                onClick={() => {
-                  const activeSignal = getActiveSignal();
-                  setOptimizing(true);
-                  void act(
-                    async () => {
-                      try {
-                        const result = await FilesService.wikiOptimize(activeSignal);
-                        activeSignal.throwIfAborted();
-                        setOptimizationReceipt(result);
-                        await loadOverview(activeSignal);
-                      } finally {
-                        setOptimizing(false);
-                      }
-                    },
-                    "Memory optimized",
-                    false,
-                  );
-                }}
+                onClick={() => setConfirmOptimize(true)}
               >
                 <RefreshCw
                   className={`mr-1.5 size-3.5 ${optimizing ? "animate-spin" : ""}`}
@@ -1245,6 +1232,34 @@ export function PersonalWikiPanel({
           );
         }}
       />
+
+      <AlertDialog open={confirmOptimize} onOpenChange={setConfirmOptimize}>
+        <TaskAlertDialogContent taskSize="confirm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Optimize memory?</AlertDialogTitle>
+            <AlertDialogDescription>
+              One will review your wiki, merge duplicate facts, and retire outdated details.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="action">Cancel</AlertDialogCancel>
+            <AlertDialogAction size="flow" disabled={disabled || optimizing} onClick={() => {
+              const activeSignal = getActiveSignal();
+              setOptimizing(true);
+              void act(async () => {
+                try {
+                  const result = await FilesService.wikiOptimize(activeSignal);
+                  activeSignal.throwIfAborted();
+                  setOptimizationReceipt(result);
+                  await loadOverview(activeSignal);
+                } finally {
+                  if (!activeSignal.aborted) setOptimizing(false);
+                }
+              }, "Memory optimized", false);
+            }}>Optimize</AlertDialogAction>
+          </AlertDialogFooter>
+        </TaskAlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog
         open={confirmRollback}

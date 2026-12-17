@@ -3337,7 +3337,7 @@ export default function ConnectPageClient() {
       // Connect owns its role scale; Profile typography stays scoped to Profile.
       data-connect-type-scale="page"
       fitContent
-      width="reading"
+      width="agent"
       className={cn("relative isolate", styles.workspace)}
       nativeTest={{
         routeId: "/one/connect",
@@ -3658,29 +3658,31 @@ export default function ConnectPageClient() {
                                     : undefined
                                 }
                                 trailing={
-                                  <span className="flex shrink-0 items-center justify-end gap-0 whitespace-nowrap">
+                                  <span className="flex shrink-0 items-center justify-end gap-0 whitespace-nowrap [&_button>.morphy-ripple-host]:inset-1.5">
                                     {connection.publicPersonRef ? (
                                       <Button
                                         type="button"
                                         variant="plain"
                                         size="icon-touch"
+                                      className="size-11"
                                         aria-label={`Message ${connectionName}`}
                                         onClick={() => {
                                           void navigateDirectMessage(router, { personRef: connection.publicPersonRef });
                                         }}
                                       >
-                                        <ProfilePaneMessageIcon size={22} strokeWidth={1.65} className="translate-x-1.5" />
+                                        <ProfilePaneMessageIcon size={22} strokeWidth={1.65} />
                                       </Button>
                                     ) : <span className="size-11 shrink-0" aria-hidden="true" />}
                                     <Button
                                       type="button"
                                       variant="plain"
                                       size="icon-touch"
+                                      className="size-11"
                                       aria-label={`Options for ${connectionName}`}
                                       aria-haspopup="dialog"
                                       onClick={() => setPendingRemoveTarget(userId ? { ownerId: userId, generation: batchDraftGenerationRef.current, connection } : null)}
                                     >
-                                      <MoreHorizontal aria-hidden="true" className="size-5 -translate-x-1.5" />
+                                      <MoreHorizontal aria-hidden="true" className="size-5" />
                                     </Button>
                                   </span>
                                 }

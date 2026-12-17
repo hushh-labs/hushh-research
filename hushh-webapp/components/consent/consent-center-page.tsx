@@ -191,6 +191,7 @@ import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { useFeedPendingConsentRefresh } from "@/lib/feed/use-feed-live-refresh";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { Button } from "@/lib/morphy-ux/button";
+import { Button as ActionButton } from "@/components/ui/button";
 import { useArmedAction } from "@/lib/ui/use-armed-action";
 import { buildRiaClientWorkspaceRoute, ROUTES } from "@/lib/navigation/routes";
 import {
@@ -812,7 +813,7 @@ function ConsentEntryRow({
               <Button
                 type="button"
                 variant="plain"
-                size="sm"
+                size="standard"
                 disabled={stopBusy}
                 data-testid="consent-active-row-stop"
                 title={`Stop sharing with ${resolveCounterpartLabel(entry)}`}
@@ -820,7 +821,7 @@ function ConsentEntryRow({
                   event.stopPropagation();
                   onStop(entry);
                 }}
-                className="h-7 rounded-full border border-rose-500/30 px-2.5 text-[12px] font-medium text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
+                className="min-h-11 rounded-full border border-[color:var(--app-destructive-border)] px-2.5 text-[color:var(--app-destructive-deep)] hover:bg-[color:var(--app-destructive-tint)] dark:text-[color:var(--app-destructive-bright)]"
               >
                 {stopBusy ? "Stopping…" : "Stop"}
               </Button>
@@ -931,7 +932,7 @@ function ConsentActiveRequestRow({
               <Button
                 type="button"
                 variant="plain"
-                size="sm"
+                size="standard"
                 disabled={groupStopBusy}
                 data-testid="consent-active-row-stop"
                 title={`Stop sharing with ${resolveCounterpartLabel(head)}`}
@@ -945,7 +946,7 @@ function ConsentActiveRequestRow({
                     onStopEntry(member);
                   }
                 }}
-                className="h-7 rounded-full border border-rose-500/30 px-2.5 text-[12px] font-medium text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
+                className="min-h-11 rounded-full border border-[color:var(--app-destructive-border)] px-2.5 text-[color:var(--app-destructive-deep)] hover:bg-[color:var(--app-destructive-tint)] dark:text-[color:var(--app-destructive-bright)]"
               >
                 {groupStopBusy ? "Stopping…" : "Stop"}
               </Button>
@@ -979,7 +980,7 @@ function ConsentActiveRequestRow({
                     <Button
                       type="button"
                       variant="plain"
-                      size="sm"
+                      size="standard"
                       disabled={memberBusy}
                       data-testid="consent-active-item-stop"
                       title={`Stop sharing ${consentEntryInformationLabel(member)}`}
@@ -987,7 +988,7 @@ function ConsentActiveRequestRow({
                         event.stopPropagation();
                         onStopEntry(member);
                       }}
-                      className="h-7 rounded-full border border-rose-500/30 px-2.5 text-[12px] font-medium text-rose-700 hover:bg-rose-500/10 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200"
+                      className="min-h-11 rounded-full border border-[color:var(--app-destructive-border)] px-2.5 text-[color:var(--app-destructive-deep)] hover:bg-[color:var(--app-destructive-tint)] dark:text-[color:var(--app-destructive-bright)]"
                     >
                       {memberBusy ? "Stopping…" : "Stop"}
                     </Button>
@@ -1068,19 +1069,13 @@ function ConsentHistoryLifecycleDetails({
           statusLabel: formatStatus(status),
           statusTone: status,
           actions: canRevoke ? (
-            <Button
-              data-consent-role="compact-action"
-              type="button"
-              variant="none"
-              effect="fade"
-              size="sm"
-              disabled={revokeBusy}
+            <ActionButton type="button" variant="danger" size="action" disabled={revokeBusy}
               onClick={() => onRevokeScope(String(trail.scope))}
             >
               {revokeBusy && activeAction?.kind === "revoke"
                 ? "Stopping..."
                 : "Stop active access"}
-            </Button>
+            </ActionButton>
           ) : null,
           events: buildConsentTrailEventItems(events, String(trailIndex)),
         };
@@ -1923,17 +1918,14 @@ function ConsentEntryDetail({
         // row, button) around two blurbs. The confirmation below carries the
         // consequence, so the sheet only needs the action.
         <SettingsGroup embedded>
-          <Button data-consent-role="task-action" data-one-type-role="action"
-            variant="none"
-            effect="fade"
-            size="sm"
+          <ActionButton variant="destructive" size="flow"
             disabled={revokeBusy}
             onClick={() => setRevokeDialogOpen(true)}
-            className="h-12 w-full justify-start rounded-none px-4 text-one-action font-medium text-[color:var(--app-destructive)]"
+            className="w-full"
             data-voice-control-id="consent_revoke"
           >
             {revokeBusy ? "Stopping..." : "Stop sharing"}
-          </Button>
+          </ActionButton>
           <ConsentSharingRevokeDialog
             open={revokeDialogOpen}
             onOpenChange={setRevokeDialogOpen}
@@ -1980,11 +1972,10 @@ function ConsentEntryDetail({
               <p className="text-xs leading-5 text-muted-foreground">
                 Automatic agent check-ins are non-binding diagnostics and can be cleared without affecting your consent records.
               </p>
-              <Button
+              <ActionButton
                 type="button"
-                variant="none"
-                effect="fade"
-                size="sm"
+                variant="danger"
+                size="action"
                 onClick={async () => {
                   try {
                     const idToken = await authUser?.getIdToken?.();
@@ -2000,7 +1991,7 @@ function ConsentEntryDetail({
                 }}
               >
                 Clear system logs
-              </Button>
+              </ActionButton>
             </div>
           ) : null}
           <ConsentHistoryLifecycleDetails
@@ -2224,6 +2215,7 @@ function ConsentSurfaceListSection({
       {pagination ? (
         <div className="shrink-0">
           <PaginatedListFooter
+            buttonSize="action"
             page={pagination.page}
             limit={pagination.limit}
             total={pagination.total}
@@ -4140,7 +4132,7 @@ export function ConsentCenterPage() {
                       }}
                       aria-label={searchPlaceholder}
                       placeholder={searchPlaceholder}
-                      className="pl-9"
+                      className="h-11 rounded-[14px] pl-9"
                       data-consent-input="true"
                       data-voice-control-id="consent_search"
                     />
@@ -4253,11 +4245,10 @@ export function ConsentCenterPage() {
                         <div
                           role="group"
                           aria-label="Request direction"
-                          className="mb-3 flex flex-wrap gap-2 px-3"
+                          className="mb-3 mx-3 flex w-fit rounded-[10px] bg-[var(--app-neutral-fill)] p-0.5"
                         >
-                          <Button data-consent-role="row-title"
-                            size="standard"
-                            variant="none"
+                          <button type="button"
+                            className="h-7 rounded-lg px-3 text-[13px] font-medium text-muted-foreground aria-pressed:bg-[var(--app-card-surface-default-solid)] aria-pressed:text-foreground"
                             aria-pressed={!sentDocumentRequests}
                             onClick={() =>
                               setParam({
@@ -4270,10 +4261,9 @@ export function ConsentCenterPage() {
                             }
                           >
                             Received
-                          </Button>
-                          <Button data-consent-role="row-title"
-                            size="standard"
-                            variant="none"
+                          </button>
+                          <button type="button"
+                            className="h-7 rounded-lg px-3 text-[13px] font-medium text-muted-foreground aria-pressed:bg-[var(--app-card-surface-default-solid)] aria-pressed:text-foreground"
                             aria-pressed={sentDocumentRequests}
                             onClick={() =>
                               setParam({
@@ -4286,7 +4276,7 @@ export function ConsentCenterPage() {
                             }
                           >
                             Sent documents
-                          </Button>
+                          </button>
                         </div>
                       ) : null}
                       <ConsentSurfaceListSection
@@ -4381,27 +4371,26 @@ export function ConsentCenterPage() {
         </AppPageContentRegion>
 
         <SettingsDetailPanel
+          taskSize="detail"
           open={isPanelOpen}
           onOpenChange={(open) => {
             if (!open) {
               closeDetailPanel();
             }
           }}
-          title={
+          title={isAnswerSelection ? "Request scope" : (
             <span className="contents" data-one-type-scale="16-14-12">
               <span data-one-type-role="title">
-                {isAnswerSelection
-                  ? "Request scope"
-                  : isQuerySelection
-                    ? "Drive question"
-                    : isDocumentSelection
-                      ? "Document request"
-                      : selectedEntry
-                        ? resolveCounterpartLabel(selectedEntry)
-                        : "Consent details"}
+                {isQuerySelection
+                  ? "Drive question"
+                  : isDocumentSelection
+                    ? "Document request"
+                    : selectedEntry
+                      ? resolveCounterpartLabel(selectedEntry)
+                      : "Consent details"}
               </span>
             </span>
-          }
+          )}
           description={
             <span className="contents" data-one-type-scale="16-14-12">
               <span data-one-type-role="caption">
@@ -4429,7 +4418,7 @@ export function ConsentCenterPage() {
                               : selectedEntry.status === "pending"
                                 ? "Request awaiting your decision"
                                 : `${formatStatus(selectedEntry.status)} request`
-                        : selectedId
+                        : selectedRequestResolving
                           ? "Resolving the selected consent request."
                           : "Choose a consent entry from the list to review details and next actions."}
               </span>
@@ -4483,6 +4472,7 @@ export function ConsentCenterPage() {
               <AnswerRequestCard
                 key={`${userId}:${selectedAnswerRequestId}`}
                 requestId={selectedAnswerRequestId}
+                onClose={closeDetailPanel}
               />
             ) : (
               <SettingsRow
@@ -4519,7 +4509,6 @@ export function ConsentCenterPage() {
             <SettingsGroup
               embedded
               title="Request status"
-              description="We’re loading the consent request from this link."
             >
               {selectedRequestResolving ? (
                 <SettingsRow
