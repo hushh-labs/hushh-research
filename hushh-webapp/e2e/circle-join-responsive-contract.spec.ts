@@ -23,6 +23,8 @@ const VIEWPORTS = [
 
 test.beforeEach(async ({ page, baseURL }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
+  // This guest fixture has no email sign-in backend. Preserve all console checks.
+  await page.route("**/api/auth/email/capabilities", route => route.fulfill({ json: { enabled: false } }));
   // Firebase checks public domain metadata even before sign-in. The QA build
   // uses a fixture API key; keep this guest-flow contract independent of Google.
   await page.route("https://www.googleapis.com/identitytoolkit/v3/relyingparty/getProjectConfig?*", (route) =>
@@ -63,7 +65,11 @@ test("the public root stays reachable and preserves an explicit One invite throu
   const preview = page.getByTestId("guest-preview");
   await expect(preview).toHaveAttribute("data-preview-step", "1");
   await advanceToFinalStory(preview);
-  await preview.getByRole("button", { name: "Get started", exact: true }).click();
+  // Wait for the sign-in mount effect before testing the React Back handler.
+  await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/email/capabilities" && response.ok()),
+    preview.getByRole("button", { name: "Get started", exact: true }).click(),
+  ]);
   await expect(page).toHaveURL((url) => url.pathname === "/login" && url.searchParams.get("redirect") === "/?invite=one");
   await expect(page.getByTestId("auth-step-primary")).toBeVisible();
   await page.getByRole("button", { name: "Go back", exact: true }).click();
@@ -186,7 +192,11 @@ test("the account action preserves the invite through sign-in and cancellation",
   await page.goto(ROUTE);
   const preview = page.getByTestId("guest-preview");
   await advanceToFinalStory(preview);
-  await preview.getByRole("button", { name: "Join this Circle", exact: true }).click();
+  // Wait for the sign-in mount effect before testing the React Back handler.
+  await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/email/capabilities" && response.ok()),
+    preview.getByRole("button", { name: "Join this Circle", exact: true }).click(),
+  ]);
   await page.waitForURL(
     (url) =>
       url.pathname === "/login" && url.searchParams.get("redirect") === ROUTE,
@@ -243,7 +253,11 @@ for (const { name, destination } of [
     await advanceToFinalStory(preview);
     await expect(preview.getByRole("button", { name: "Accept invitation", exact: true })).toBeEnabled();
     await expect(preview.getByText("Invited by Alex")).toBeVisible();
-    await preview.getByRole("button", { name: "Accept invitation" }).click();
+    // Wait for the sign-in mount effect before testing the React Back handler.
+    await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === "/api/auth/email/capabilities" && response.ok()),
+      preview.getByRole("button", { name: "Accept invitation" }).click(),
+    ]);
     await page.waitForURL((url) => url.pathname === "/login" && url.searchParams.get("redirect") === destination);
     await expect(page.getByTestId("auth-step-primary")).toBeVisible();
     await page.getByRole("button", { name: "Go back", exact: true }).click();

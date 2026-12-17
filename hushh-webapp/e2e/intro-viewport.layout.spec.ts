@@ -1,4 +1,14 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator } from "@playwright/test";
+
+async function expectProductFont(locator: Locator) {
+  const expected = await locator.evaluate((element) =>
+    getComputedStyle(element).getPropertyValue("--font-family-product").trim(),
+  );
+  expect(expected).not.toBe("");
+  await expect.poll(() => locator.evaluate((element) =>
+    getComputedStyle(element).fontFamily.split(",")[0]?.trim(),
+  )).toBe(expected.split(",")[0]?.trim());
+}
 
 // Exercise the actual public entry route, including its scroll-root ancestors.
 const viewports = [
@@ -36,7 +46,7 @@ for (const dark of [false, true]) {
         if (step === 1) {
           const heading = preview.getByRole("heading", { name: "Your private AI agent for everyday life." });
           await expect(heading).toBeVisible();
-          await expect(heading).toHaveCSS("font-family", /Plus Jakarta Sans/);
+          await expectProductFont(heading);
           await expect(heading).toHaveCSS("font-weight", "600");
           if (viewport.width === 393 || viewport.width === 1440) {
             const size = await heading.evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
@@ -105,19 +115,19 @@ for (const theme of ["light", "dark"]) {
       await expect(heading).toHaveCSS("font-size", "30px");
       await expect(heading).toHaveCSS("font-weight", "600");
       await expect(heading).toHaveCSS("line-height", "36px");
-      await expect(heading).toHaveCSS("font-family", /Plus Jakarta Sans/);
+      await expectProductFont(heading);
       for (const provider of ["Apple", "Google"]) {
         const button = screen.getByRole("button", { name: `Continue with ${provider}`, exact: true });
         await expect(button).toBeVisible();
         await expect(button).toHaveCSS("border-top-width", "1px");
         await expect(button).toHaveCSS("border-top-style", "solid");
-        await expect(button).toHaveCSS("font-family", /Plus Jakarta Sans/);
+        await expectProductFont(button);
         expect((await button.boundingBox())?.height).toBeGreaterThanOrEqual(52);
       }
       const footer = screen.locator("[data-auth-supporting-content]");
       await expect(footer.locator("p")).toHaveCSS("font-size", "13px");
       await expect(footer.locator("p")).toHaveCSS("line-height", "18px");
-      await expect(footer.locator("p")).toHaveCSS("font-family", /Plus Jakarta Sans/);
+      await expectProductFont(footer.locator("p"));
       if (viewport.width === 400) {
         await expect(footer).toBeInViewport();
         expect(await screen.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
@@ -125,7 +135,14 @@ for (const theme of ["light", "dark"]) {
       await footer.scrollIntoViewIfNeeded();
       await expect(footer).toBeInViewport();
       if (viewport.width === 320) {
-        expect(await screen.evaluate((element) => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
+        // Compact layouts may fit without scrolling. Both legal links must
+        // be reachable and unobscured, including when the footer overflows.
+        for (const name of ["Terms", "Privacy Policy"]) {
+          const link = footer.getByRole("link", { name, exact: true });
+          await link.scrollIntoViewIfNeeded();
+          await link.click({ trial: true });
+          await expect(link).toBeInViewport({ ratio: 1 });
+        }
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
       await page.screenshot({ path: testInfo.outputPath("sign-in.png") });
