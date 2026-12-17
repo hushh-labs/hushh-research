@@ -10,12 +10,13 @@ vi.mock("sonner", () => ({
 }));
 
 describe("ContactSyncResultsSheet", () => {
-  it("uses Invite contacts as the only results footer action", () => {
+  it("keeps Done always visible and makes inviting optional", () => {
     const onInvite = vi.fn();
+    const onOpenChange = vi.fn();
     render(
       <ContactSyncResultsSheet
         open
-        onOpenChange={vi.fn()}
+        onOpenChange={onOpenChange}
         result={result({ inviteCandidateCount: 1 })}
         syncing={false}
         onSyncAgain={vi.fn()}
@@ -26,10 +27,52 @@ describe("ContactSyncResultsSheet", () => {
 
     const invite = screen.getByRole("button", { name: "Invite contacts" });
     expect(invite).toHaveClass("min-h-11", "w-full", "max-w-[244px]");
-    expect(invite.parentElement).toHaveClass("justify-center");
+    expect(invite.parentElement).toHaveClass("items-center");
     expect(screen.queryByRole("link", { name: "Proceed to connections" })).toBeNull();
     fireEvent.click(invite);
     expect(onInvite).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it("offers only Done when nobody is left to invite", () => {
+    render(
+      <ContactSyncResultsSheet
+        open
+        onOpenChange={vi.fn()}
+        result={result({ unmatchedContactCount: 0, inviteCandidateCount: 0, checkedContactCount: 1, readContactCount: 1 })}
+        syncing={false}
+        onSyncAgain={vi.fn()}
+        onInvite={vi.fn()}
+        onRequestConnection={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Invite contacts" })).toBeNull();
+  });
+
+  it("explains a contact that was read but not checked so the numbers agree", () => {
+    render(
+      <ContactSyncResultsSheet
+        open
+        onOpenChange={vi.fn()}
+        result={result({
+          sourcePlatform: "google",
+          readContactCount: 40,
+          checkedContactCount: 39,
+          unmatchedContactCount: 33,
+          excludedSelfContactCount: 1,
+          inviteCandidateCount: 33,
+        })}
+        syncing={false}
+        onSyncAgain={vi.fn()}
+        onInvite={vi.fn()}
+        onRequestConnection={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("contact-sync-skipped")).toHaveTextContent(
+      "Checked 39 of 40 contacts. Your own contact card was skipped.",
+    );
   });
 
   it("keeps the launcher inert, traps focus, and still dismisses with Escape", async () => {
@@ -191,9 +234,8 @@ describe("ContactSyncResultsSheet", () => {
     );
 
     expect(screen.getByText("Asha Rao")).toBeInTheDocument();
-    expect(screen.getByText("1199")).toBeInTheDocument();
     expect(screen.queryByText(/raw phone numbers/i)).toBeNull();
-    expect(screen.getByText("No match")).toBeInTheDocument();
+    expect(screen.getByText(/1199 contacts are not on One yet/)).toBeInTheDocument();
     expect(screen.queryByText("Not on Hushh")).toBeNull();
     expect(screen.queryByText(/Local contact/i)).not.toBeInTheDocument();
   });
@@ -524,8 +566,12 @@ describe("ContactSyncResultsSheet", () => {
       />,
     );
 
-    expect(screen.getByText("Matched").parentElement).toHaveTextContent("9Matched");
-    expect(screen.getByText("Connected").parentElement).toHaveTextContent("6Connected");
+    // Lead with who is on One (unique people, like the list), then who is connected.
+    const summary = screen.getByTestId("contact-sync-summary");
+    expect(summary).toHaveTextContent("9 of your contacts are on One.");
+    expect(summary).toHaveTextContent("You’re connected with 6 of them.");
+    // Not a Google read: no read-versus-checked line is needed.
+    expect(screen.queryByTestId("contact-sync-skipped")).toBeNull();
     expect(screen.getAllByRole("listitem")).toHaveLength(9);
     expect(screen.getAllByRole("button", { name: /send a connection request to/i })).toHaveLength(3);
     expect(screen.queryByText(/containing your own number/i)).not.toBeInTheDocument();

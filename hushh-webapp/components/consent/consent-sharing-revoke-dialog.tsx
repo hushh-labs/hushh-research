@@ -4,11 +4,17 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescripti
 
 import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
 
-/** Consent revocation confirmation; shows refund and processing-cost details only for paid access. */
+/**
+ * The one stop-sharing confirmation for every path (Active row, grant detail,
+ * History, Profile). It says who loses access, what they lose, that it stops
+ * at once and that past use stays in History. Refund and processing-cost
+ * details appear only for paid access.
+ */
 export function ConsentSharingRevokeDialog({
   open,
   onOpenChange,
   counterpartLabel,
+  informationLabel = null,
   isPaid = false,
   isPaidCalendar = false,
   onConfirm,
@@ -16,6 +22,8 @@ export function ConsentSharingRevokeDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   counterpartLabel: string;
+  /** What they lose, in plain words ("Everything in your memory"). */
+  informationLabel?: string | null;
   isPaid?: boolean;
   isPaidCalendar?: boolean;
   onConfirm: () => void;
@@ -31,8 +39,9 @@ export function ConsentSharingRevokeDialog({
                   Stop sharing with {counterpartLabel}?
                 </AlertDialogTitle>
                 <AlertDialogDescription>
-                  They lose this access right away. The change stays visible in
-                  History.
+                  {informationLabel?.trim()
+                    ? `${informationLabel.trim()} stops being shared with them right away. Past use stays in History.`
+                    : "They lose this access right away. Past use stays in History."}
                   {isPaid && isPaidCalendar ? (
                     <>
                       {" "}
@@ -65,3 +74,4 @@ export function ConsentSharingRevokeDialog({
           </AlertDialog>
   );
 }
+
