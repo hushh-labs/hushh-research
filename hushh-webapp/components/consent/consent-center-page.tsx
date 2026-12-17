@@ -154,6 +154,7 @@ import {
 import { isConnectionRequestEntry } from "@/components/consent/connection-request-entry";
 import {
   consentEntryInformationLabel,
+  consentListEmptyMessage,
   countItems,
   formatConsentDuration,
   formatDecideBy,
@@ -3904,17 +3905,22 @@ export function ConsentCenterPage() {
         : tab === "history"
           ? "Search history"
           : "Search connections";
-  const emptyListMessage = deferredQuery
-    ? `No ${tab === "active" ? "active access" : tab} matches “${deferredQuery}”.`
-    : tab === "requests"
-      ? sentDocumentRequests
-        ? "No document requests are waiting for a response."
-        : "No requests need your review."
-      : tab === "active"
-        ? "No one currently has active access."
-        : tab === "history"
-          ? "No consent activity has been recorded yet."
-          : "No connections are available yet.";
+  // Each pane names its own empty state from the same search words the
+  // lists are read with, so a swiped-to pane never says "nothing yet" while a
+  // search is filtering it.
+  const emptyMessageFor = (
+    surface: "requests" | "active" | "history" | "connections",
+  ) =>
+    consentListEmptyMessage({
+      surface,
+      query: deferredQuery,
+      sentDocumentRequests: surface === "requests" && sentDocumentRequests,
+    });
+  const emptyListMessage = emptyMessageFor(
+    tab === "requests" || tab === "active" || tab === "history"
+      ? tab
+      : "connections",
+  );
 
   // Pagination stays URL-backed for whichever surface is the active tab (so
   // links/back-forward keep working exactly as today); a swiped-to-but-not-
@@ -4235,11 +4241,7 @@ export function ConsentCenterPage() {
                       ) : null}
                       <ConsentSurfaceListSection
                         loading={pendingResource.loading}
-                        emptyMessage={
-                          tab === "requests"
-                            ? emptyListMessage
-                            : "No requests need your review."
-                        }
+                        emptyMessage={emptyMessageFor("requests")}
                         items={pendingItems}
                         selectedEntry={selectedEntry}
                         selectedId={selectedId}
@@ -4257,11 +4259,7 @@ export function ConsentCenterPage() {
                     </div>
                     <ConsentSurfaceListSection
                       loading={activeResource.loading}
-                      emptyMessage={
-                        tab === "active"
-                          ? emptyListMessage
-                          : "No one currently has active access."
-                      }
+                      emptyMessage={emptyMessageFor("active")}
                       items={activeSurfaceItems}
                       selectedEntry={selectedEntry}
                       selectedId={selectedId}
@@ -4316,11 +4314,7 @@ export function ConsentCenterPage() {
                     />
                     <ConsentSurfaceListSection
                       loading={previousResource.loading}
-                      emptyMessage={
-                        tab === "history"
-                          ? emptyListMessage
-                          : "No consent activity has been recorded yet."
-                      }
+                      emptyMessage={emptyMessageFor("history")}
                       items={previousItems}
                       selectedEntry={selectedEntry}
                       selectedId={selectedId}
