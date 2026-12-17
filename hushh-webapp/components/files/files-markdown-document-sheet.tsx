@@ -39,6 +39,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
+import { formatFileDetails } from "@/lib/files/file-details";
 import { Textarea } from "@/components/ui/textarea";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
@@ -369,7 +370,13 @@ export function FilesMarkdownDocumentSheet({
         ? target.page.statusAsOf
           ? `Personal wiki · Updated ${target.page.statusAsOf}`
           : "Personal wiki note"
-        : formatLineAndWordSummary(draftBody);
+        : target
+          ? formatFileDetails({
+              type: isMarkdownLikeFilename(target.entry.name) ? "Markdown" : "Text",
+              size: target.entry.size,
+              updatedAt: target.entry.updatedAt,
+            })
+          : "";
 
   const activeClaims =
     target?.kind === "wiki"
