@@ -227,6 +227,8 @@ def test_manual_branch_changed_files_use_the_frozen_head_and_default_merge_base(
             GITHUB_SHA=head, CI_IMPACT_HEAD_SHA=head, CI_IMPACT_BASE_SHA="",
             GITHUB_REF="refs/heads/New_memory_architecutre", GITHUB_ENV=str(output),
             RUNNER_TEMP=str(temp / "runner"),
+            # CI sets this for the whole workflow; each case below states its own.
+            CI_UNIT_SELECTION="wide",
         )
 
         def run(**overrides: str) -> subprocess.CompletedProcess:
