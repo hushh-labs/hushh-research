@@ -10,6 +10,9 @@ const MESSAGES: Record<string, string> = {
   SERVER_RESTARTING: "One was interrupted because the service restarted. Please send that again.",
   TEXT_AUTHORITY_ENDED: "Chat access changed. Please check your access before trying again.",
   TEXT_CONTENT_FILTERED: "This response was filtered. Try rephrasing your message.",
+  // The step may already have taken effect, so this never invites a blind resend.
+  AGENT_RUNTIME_UNFINISHED_WORK:
+    "One started a step that didn't finish. Check whether it went through before you try again.",
 };
 
 export function managedChatRunErrorMessage(code?: string): string | undefined {
