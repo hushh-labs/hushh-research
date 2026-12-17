@@ -180,6 +180,31 @@ class RepositoryTest(unittest.TestCase):
     def test_unreadable_list_runs_everything(self):
         self.assertEqual(self.run_main("")["mode"], "all")
 
+    def test_manifest_additions_select_the_new_tests_and_any_other_edit_selects_all(self):
+        head = (ROOT / selection.MANIFEST).read_text(encoding="utf-8")
+        entries = [x for x in head.splitlines() if x.strip() and not x.startswith("#")]
+        base = "\n".join(x for x in head.splitlines() if x != entries[3])
+        self.assertEqual(selection.added_manifest_tests(base, head), [entries[3]])
+        for other in (None, "", head + "\ntests/test_removed.py", "\n".join(reversed(entries))):
+            self.assertIsNone(selection.added_manifest_tests(other, head))
+        def pick(base_text):
+            return selection.select("pull_request", "dev", [selection.MANIFEST], base_manifest=base_text)
+        added = pick(base)
+        self.assertEqual(added.mode, "selected")
+        self.assertIn(entries[3], added.parallel + added.database)
+        self.assertEqual(pick(None).mode, "all")
+
+    def test_lane_outputs_name_files_only_for_a_small_selection(self):
+        def outputs(parallel, database, lane="true", mode="selected"):
+            return selection.lane_outputs(selection.Selection(mode, "", parallel, database), lane)
+        self.assertEqual(outputs(("a", "b"), ("p",)), {
+            "backend_tests": "affected", "backend_test_files": "a b p", "database": "true"})
+        self.assertEqual(outputs(("a",), ("p",), "false"), {
+            "backend_tests": "affected", "backend_test_files": "a", "database": "false"})
+        self.assertEqual(outputs(("a",), ())["database"], "false")
+        for large in (outputs(("a",) * 401, ()), outputs((), ("p",) * 61), outputs(("a",), ("p",), mode="all")):
+            self.assertEqual(large, {"backend_tests": "all", "backend_test_files": "", "database": "true"})
+
 
 if __name__ == "__main__":
     unittest.main()

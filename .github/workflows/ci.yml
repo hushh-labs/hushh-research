@@ -353,7 +353,11 @@ jobs:
       queue_selection_files: ${{ steps.filter.outputs.queue_selection_files }}
       # Only a pull request to dev that touches no database input may defer
       # the Protocol Database shards; the merge queue always runs them.
-      database: ${{ github.event_name == 'pull_request' && steps.database.outputs.database || 'true' }}
+      database: ${{ github.event_name == 'pull_request' && (steps.backend-tests.outputs.database || steps.database.outputs.database) || 'true' }}
+      # `affected` only on a pull request to dev: one job per kind runs the
+      # named files. The merge queue, uat, main and dispatch always run `all`.
+      backend_tests: ${{ steps.backend-tests.outputs.backend_tests || 'all' }}
+      backend_test_files: ${{ steps.backend-tests.outputs.backend_test_files }}
       database_reason: ${{ steps.database.outputs.database_reason }}
       # `false` only on a pull request to dev that changes none of the lane's
       # own inputs. The merge queue, uat, main and dispatch always run both.
@@ -915,6 +919,26 @@ jobs:
           python3 scripts/ci/database_lane_selection.py --event pull_request \
             --base-ref "$BASE_REF" --changed-files "$CHANGED_FILES" >> "$GITHUB_OUTPUT"
 
+      # Guarded by scripts/ci/test_backend_test_selection.py. The base manifest
+      # is optional: without it, any manifest edit runs every test.
+      - name: Select backend tests for this pull request
+        id: backend-tests
+        if: >-
+          github.event_name == 'pull_request' && github.base_ref == 'dev' &&
+          steps.resolve.outputs.backend == 'true' && !github.event.pull_request.draft
+        env:
+          CHANGED_FILES: ${{ runner.temp }}/database-selection.json
+          BASE_MANIFEST: ${{ runner.temp }}/base-manifest.txt
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DATABASE_LANE: ${{ steps.database.outputs.database }}
+        run: |
+          if git fetch --quiet --no-tags --depth=1 origin "$BASE_SHA"; then
+            git show "$BASE_SHA:consent-protocol/scripts/test-ci.manifest.txt" > "$BASE_MANIFEST" || rm -f "$BASE_MANIFEST"
+          fi
+          python3 scripts/ci/backend_test_selection.py --event pull_request --base-ref dev \
+            --changed-files "$CHANGED_FILES" --base-manifest "$BASE_MANIFEST" \
+            --database-lane "$DATABASE_LANE" >> "$GITHUB_OUTPUT"
+
   ui-contracts:
     name: "UI Contracts"
     runs-on: ubuntu-24.04
@@ -987,6 +1011,8 @@ jobs:
       editor: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.editor }}
       document: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.document }}
       database: ${{ needs.paths.outputs.database }}
+      backend_tests: ${{ needs.paths.outputs.backend_tests }}
+      backend_test_files: ${{ needs.paths.outputs.backend_test_files }}
       integration_lane: ${{ needs.paths.outputs.integration_lane }}
       mcp_lane: ${{ needs.paths.outputs.mcp_lane }}
     steps:
@@ -1782,6 +1808,8 @@ jobs:
         env:
           PYTEST_ADDOPTS: "--durations=20 --durations-min=1"
           PROTOCOL_TEST_PARTITION: parallel
+          PROTOCOL_TEST_SCOPE: ${{ needs['preflight-gate'].outputs.backend_tests }}
+          PROTOCOL_SELECTED_TESTS: ${{ needs['preflight-gate'].outputs.backend_test_files }}
           PROTOCOL_PARALLEL_SHARD_COUNT: "3"
           PROTOCOL_PARALLEL_SHARD_INDEX: "${{ env.CI_PROTOCOL_SHARD }}"
           CAPABILITY_GRAPH_BASE_REF: *application_capability_graph_base
@@ -1795,7 +1823,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     services: *protocol_services
@@ -1808,7 +1837,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     services: *protocol_services
@@ -1882,6 +1912,8 @@ jobs:
         env:
           PYTEST_ADDOPTS: "--durations=20 --durations-min=1"
           PROTOCOL_TEST_PARTITION: database
+          PROTOCOL_TEST_SCOPE: ${{ needs['preflight-gate'].outputs.backend_tests }}
+          PROTOCOL_SELECTED_TESTS: ${{ needs['preflight-gate'].outputs.backend_test_files }}
           # The pinned recovery runner predates sharding and runs this entire partition.
           PROTOCOL_DATABASE_SHARD_COUNT: "4"
           PROTOCOL_DATABASE_SHARD_INDEX: "${{ env.CI_DATABASE_SHARD }}"
@@ -1897,7 +1929,8 @@ jobs:
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.backend == 'true') &&
-      needs['preflight-gate'].outputs.database != 'false'
+      needs['preflight-gate'].outputs.database != 'false' &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -1913,7 +1946,8 @@ jobs:
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.backend == 'true') &&
-      needs['preflight-gate'].outputs.database != 'false'
+      needs['preflight-gate'].outputs.database != 'false' &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -1929,7 +1963,8 @@ jobs:
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.backend == 'true') &&
-      needs['preflight-gate'].outputs.database != 'false'
+      needs['preflight-gate'].outputs.database != 'false' &&
+      needs['preflight-gate'].outputs.backend_tests != 'affected'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -2258,6 +2293,14 @@ jobs:
           if [ "$BACKEND_SELECTED" = "true" ] && [ "$DATABASE_SELECTED" != "false" ]; then
             DATABASE_REQUIRED=true
           fi
+          # Affected backend tests fit one job per kind; a full run needs every shard.
+          BACKEND_TESTS="${{ needs['preflight-gate'].outputs.backend_tests }}"
+          PROTOCOL_SHARDS_REQUIRED="$BACKEND_SELECTED"
+          DATABASE_SHARDS_REQUIRED="$DATABASE_REQUIRED"
+          if [ "$BACKEND_TESTS" = "affected" ]; then
+            PROTOCOL_SHARDS_REQUIRED=false
+            DATABASE_SHARDS_REQUIRED=false
+          fi
           # The same rule for the MCP package and integration lanes.
           MCP_LANE="${{ needs['preflight-gate'].outputs.mcp_lane }}"
           INTEGRATION_LANE="${{ needs['preflight-gate'].outputs.integration_lane }}"
@@ -2347,6 +2390,16 @@ jobs:
             echo "Protocol Database contracts did not run on this pull request (${DATABASE_REASON:-no database input changed})."
             echo "They run in the merge queue, which must pass before this PR can land. This run is not reusable as queue proof."
           fi
+          case "$BACKEND_TESTS" in
+            all) ;;
+            affected)
+              if [ "$EVENT_NAME" != "pull_request" ] || [ "$BASE_REF" != "dev" ]; then
+                echo "Affected backend tests may run only on a pull request to dev; this ${EVENT_NAME} run must run all."
+                fail=1
+              fi
+              ;;
+            *) echo "Backend test selection is '$BACKEND_TESTS', not all or affected."; fail=1 ;;
+          esac
           for lane in "mcp_lane=$MCP_LANE" "integration_lane=$INTEGRATION_LANE"; do
             case "${lane#*=}" in
               true) ;;
@@ -2395,11 +2448,11 @@ jobs:
             fail=1
           fi
           if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
-            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_TWO" != success ]; then fail=1; fi
-            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_THREE" != success ]; then fail=1; fi
-            if [ "$DATABASE_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_TWO" != success ]; then fail=1; fi
-            if [ "$DATABASE_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_THREE" != success ]; then fail=1; fi
-            if [ "$DATABASE_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_FOUR" != success ]; then fail=1; fi
+            if [ "$PROTOCOL_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_TWO" != success ]; then fail=1; fi
+            if [ "$PROTOCOL_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_THREE" != success ]; then fail=1; fi
+            if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_TWO" != success ]; then fail=1; fi
+            if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_THREE" != success ]; then fail=1; fi
+            if [ "$DATABASE_SHARDS_REQUIRED" = true ] && [ "$PROTOCOL_DATABASE_FOUR" != success ]; then fail=1; fi
           elif [[ "$SCOPE:$FRONTEND_SELECTED:$BACKEND_SELECTED:$DOCUMENT_SELECTED:$PROTOCOL_TWO:$PROTOCOL_THREE:$PROTOCOL_DATABASE_TWO:$PROTOCOL_DATABASE_THREE:$PROTOCOL_DATABASE_FOUR" != all:true:true:true:skipped:skipped:skipped:skipped:skipped ]]; then
             echo "Recovery requires full application checks and the complete historical database partition."
             fail=1
@@ -2454,14 +2507,14 @@ jobs:
           record_failure "Android Native" "$ANDROID_NATIVE" "$ANDROID_SELECTED"
           record_failure "Protocol" "$PROTOCOL" "$BACKEND_SELECTED"
           if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
-            record_failure "Protocol (2/3)" "$PROTOCOL_TWO" "$BACKEND_SELECTED"
-            record_failure "Protocol (3/3)" "$PROTOCOL_THREE" "$BACKEND_SELECTED"
+            record_failure "Protocol (2/3)" "$PROTOCOL_TWO" "$PROTOCOL_SHARDS_REQUIRED"
+            record_failure "Protocol (3/3)" "$PROTOCOL_THREE" "$PROTOCOL_SHARDS_REQUIRED"
           fi
           record_failure "Protocol Database" "$PROTOCOL_DATABASE" "$DATABASE_REQUIRED"
           if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
-            record_failure "Protocol Database (2/4)" "$PROTOCOL_DATABASE_TWO" "$DATABASE_REQUIRED"
-            record_failure "Protocol Database (3/4)" "$PROTOCOL_DATABASE_THREE" "$DATABASE_REQUIRED"
-            record_failure "Protocol Database (4/4)" "$PROTOCOL_DATABASE_FOUR" "$DATABASE_REQUIRED"
+            record_failure "Protocol Database (2/4)" "$PROTOCOL_DATABASE_TWO" "$DATABASE_SHARDS_REQUIRED"
+            record_failure "Protocol Database (3/4)" "$PROTOCOL_DATABASE_THREE" "$DATABASE_SHARDS_REQUIRED"
+            record_failure "Protocol Database (4/4)" "$PROTOCOL_DATABASE_FOUR" "$DATABASE_SHARDS_REQUIRED"
           fi
           record_failure "MCP Package" "$MCP_PACKAGE" "$MCP_REQUIRED"
           record_failure "Integration" "$INTEGRATION" "$INTEGRATION_REQUIRED"
@@ -2504,6 +2557,9 @@ jobs:
             echo "| --- | --- | --- |"
             echo "| Frontend | $(selection_state "$FRONTEND_SELECTED") | core=$WEB_CORE; targeted=$WEB_TARGETED; suite=$WEB_FULL_SUITE |"
             echo "| Backend | $(selection_state "$BACKEND_SELECTED") | protocol=$PROTOCOL; database=$PROTOCOL_DATABASE; MCP=$MCP_PACKAGE; integration=$INTEGRATION |"
+            if [ "$BACKEND_SELECTED" = "true" ] && [ "$BACKEND_TESTS" = "affected" ]; then
+              echo "| Backend tests | affected by this change | the merge queue runs all of them |"
+            fi
             if [ "$BACKEND_SELECTED" = "true" ] && [ "$DATABASE_SELECTED" = "false" ]; then
               echo "| Database contracts | deferred to the merge queue | ${DATABASE_REASON:-no database input changed} |"
             fi
@@ -2575,7 +2631,8 @@ jobs:
           # Fail closed: a lane is complete only when it ran or nothing selected it.
           QUEUE_LANES_DEFERRED: >-
             ${{ (needs['preflight-gate'].outputs.backend == 'false' ||
-                 needs['preflight-gate'].outputs.database == 'true' && needs['preflight-gate'].outputs.mcp_lane == 'true') &&
+                 needs['preflight-gate'].outputs.database == 'true' && needs['preflight-gate'].outputs.backend_tests == 'all' &&
+                 needs['preflight-gate'].outputs.mcp_lane == 'true') &&
                 (needs['preflight-gate'].outputs.integration_lane == 'true' ||
                  needs['preflight-gate'].outputs.frontend == 'false' && needs['preflight-gate'].outputs.backend == 'false' && needs['preflight-gate'].outputs.document == 'false') &&
                 'false' || 'true' }}
