@@ -855,7 +855,7 @@ export function DirectMessageLocationShareDialog({
       open={open}
       onOpenChange={(next) => !submitting && onOpenChange(next)}
     >
-      <TaskDialogContent className="consent-presentation-surface">
+      <TaskDialogContent data-one-type-scale="16-14-12" data-messages-type-scale className="consent-presentation-surface">
         <TaskSurfaceHeader>
           <DialogTitle>Share live location with {peerDisplayName}</DialogTitle>
           <DialogDescription>
@@ -1158,7 +1158,7 @@ export function DirectMessageWalletShareDialog({
         if (!submitting) onOpenChange(next);
       }}
     >
-      <TaskDialogContent className="consent-presentation-surface">
+      <TaskDialogContent data-one-type-scale="16-14-12" data-messages-type-scale className="consent-presentation-surface">
         <TaskSurfaceHeader>
           <DialogTitle>{setupMode ? "Set up card sharing" : `Share a Wallet card with ${peerDisplayName}`}</DialogTitle>
           <DialogDescription>
@@ -1195,8 +1195,8 @@ export function DirectMessageWalletShareDialog({
                   ? "Your cards are private by default. Allow sharing for a card in your vault to send it here."
                   : "Add a card to your wallet before sharing it here."}
               </p>
-              {error ? <Button ref={setupTrigger} type="button" variant="none" onClick={() => setCardRevision(value => value + 1)}>Retry loading cards</Button>
-                : <Button ref={setupTrigger} type="button" variant="none" disabled={!userId || !vaultKey || !vaultOwnerToken}
+              {error ? <Button ref={setupTrigger} type="button" variant="outline" size="compact" onClick={() => setCardRevision(value => value + 1)}>Retry loading cards</Button>
+                : <Button ref={setupTrigger} type="button" variant="outline" size="compact" disabled={!userId || !vaultKey || !vaultOwnerToken}
                   onClick={() => {
                     setSetup({ visit: walletVisit, mode: totalCardCount ? "configure" : "add" });
                   }}>
