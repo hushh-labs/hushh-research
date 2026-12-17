@@ -1,7 +1,7 @@
 {
   "contract_name": "dev_minimum_schema",
-  "expected_migration_version": 494,
-  "expected_schema_head": 494,
+  "expected_migration_version": 495,
+  "expected_schema_head": 495,
   "migration_version_policy": "minimum",
   "required_functions": [
     "account_cleanup_effective_inventory",
@@ -292,6 +292,7 @@
     "retire_superseded_pod_signing_key",
     "rollback_pkm_domain_revision_v1",
     "rotate_followup_read_generation",
+    "clear_stale_gmail_mailbox_portrait",
     "settle_legacy_account_generation",
     "stamp_account_generation_retirement",
     "stamp_drive_owner_payout_held_at",
@@ -2693,7 +2694,9 @@
       "send_grant_generation",
       "status",
       "user_id",
-      "followup_read_generation"
+      "followup_read_generation",
+      "mailbox_portrait",
+      "mailbox_portrait_refresh_after"
     ],
     "live_memory_connector_events": [
       "event_id",
