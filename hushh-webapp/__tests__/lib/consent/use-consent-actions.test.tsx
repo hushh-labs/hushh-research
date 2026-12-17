@@ -775,6 +775,26 @@ describe("useConsentActions quiet rejections", () => {
     expect(mocks.onConsentMutated).toHaveBeenCalledWith("user-1");
   });
 
+  it("cannot confirm the stop when the scope is still live under another id", async () => {
+    mocks.revokeConsent.mockResolvedValueOnce(notFound());
+    mocks.listEntries.mockResolvedValueOnce(
+      activePage([{ scope: "attr.profile.city", request_id: "req_x", counterpart_id: "riya" }]),
+    );
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+
+    const error = await rejection(() =>
+      result.current.handleRevoke("attr.profile.city", "req_old", {
+        quiet: true,
+        counterpartId: "sam",
+      }),
+    );
+
+    expect(error.message).toBe(
+      "We could not confirm whether sharing stopped. Check Active, then try again.",
+    );
+    expect(mocks.revokeConsent).toHaveBeenCalledTimes(1);
+  });
+
   it("stops the renewed grant of the same person once, by its own request id", async () => {
     mocks.revokeConsent
       .mockResolvedValueOnce(notFound())

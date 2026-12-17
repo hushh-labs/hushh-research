@@ -226,11 +226,12 @@ async function readLiveGrants(
       force: true,
     });
     if (page.has_more) return null;
-    return page.items.filter(
-      (entry) =>
-        entry.scope === scope &&
-        (!counterpartId || entry.counterpart_id === counterpartId),
-    );
+    const holders = page.items.filter((entry) => entry.scope === scope);
+    if (!counterpartId) return holders;
+    const theirs = holders.filter((entry) => entry.counterpart_id === counterpartId);
+    // Someone still holds this access but not under the id we were given. That
+    // is not proof this person's access ended, so it stays unconfirmed.
+    return theirs.length === 0 && holders.length > 0 ? null : theirs;
   } catch {
     return null;
   }
