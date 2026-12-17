@@ -8,7 +8,7 @@
   --insight-green: #10b981;
   --insight-amber: #d97706;
   --insight-indigo: #4f46e5;
-  --insight-rose: #e11d48;
+  --insight-rose: #c81e3a;
   display: grid;
   gap: 1.25rem;
   background: var(--insight-canvas);
@@ -47,12 +47,15 @@
 }
 .header { justify-content: space-between; }
 .header h2 {
+  --foundation-title2-size: var(--one-type-title-size, 16px); --foundation-title2-line: 22px; --foundation-title2-weight: 700; --foundation-title2-tracking: 0;
+  --foundation-title3-size: var(--one-type-title-size, 16px); --foundation-title3-line: 22px; --foundation-title3-weight: 700; --foundation-title3-tracking: 0;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: .55rem;
-  font-size: var(--one-type-title-size, 1rem);
-  font-weight: 650;
+  font-size: var(--one-type-title-size, 16px);
+  line-height: 22px;
+  font-weight: 700;
   margin: 0;
 }
 .header p, .tile p, .tile small, .row p, .legend small, .empty {
@@ -85,10 +88,10 @@
 }
 .icon svg { width: 1rem; height: 1rem; }
 .stack [data-tone="blue"], .protect { --tone-text: var(--insight-blue); --tone-bg: #eff6ff; --tone-border: #bfdbfe; }
-.stack [data-tone="teal"], .outcome { --tone-text: var(--insight-teal); --tone-bg: #ecfdf5; --tone-border: #a7f3d0; }
+.stack [data-tone="teal"] { --tone-text: var(--insight-teal); --tone-bg: #ecfdf5; --tone-border: #a7f3d0; }
 .stack [data-tone="amber"], .banner, .healthBadge { --tone-text: var(--insight-amber); --tone-bg: #fffbeb; --tone-border: #fde68a; }
-.stack [data-tone="indigo"], .auditBadge { --tone-text: var(--insight-indigo); --tone-bg: #eef2ff; --tone-border: #c7d2fe; }
-.cancelBadge { --tone-text: var(--insight-rose); --tone-bg: #fff1f2; --tone-border: #fecdd3; }
+.stack [data-tone="indigo"], .auditBadge, .outcome { --tone-text: var(--insight-indigo); --tone-bg: #eef2ff; --tone-border: #c7d2fe; }
+.cancelBadge { --tone-text: var(--insight-rose); --tone-bg: #feecee; --tone-border: #fecdd3; }
 :global(.dark) .stack [data-tone], :global(.dark) .stack :is(.protect, .outcome, .banner, .healthBadge, .auditBadge, .cancelBadge) {
   --tone-bg: color-mix(in srgb, var(--tone-text) 12%, var(--insight-card));
   --tone-border: color-mix(in srgb, var(--tone-text) 35%, var(--insight-card));
@@ -169,3 +172,12 @@
   .legend small { display: none; }
   .row { flex-wrap: wrap; gap: .5rem; }
 }
+
+/* Undo is the one solid indigo action in the list, as the reference draws it. */
+.undo { border-color: var(--insight-indigo); background: var(--insight-indigo); color: #fff; }
+:global(.dark) .undo { color: #1e1b4b; }
+/* A saved outcome ends in an underlined Edit, inline with its text. */
+.editOutcome { display: inline; min-height: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.editOutcome:disabled { opacity: .55; cursor: default; }
+.date { background: var(--insight-inset); width: 42px; min-height: 42px; }
+.date span { letter-spacing: .04em; }
