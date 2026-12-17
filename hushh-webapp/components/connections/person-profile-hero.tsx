@@ -7,6 +7,11 @@ import { ConnectionStatusBadges } from "./connection-status-badges";
 import styles from "./person-profile-page.module.css";
 
 import type { PublicAdvisorDetails } from "@/lib/services/person-profile-service";
+import {
+  buildAdvisorPersonaFitLine,
+  formatAdvisorNumericFee,
+  formatAdvisorRatingState,
+} from "@/lib/advisor-review/persona-ranking";
 
 function isNotCurrentlyRegisteredAdvisor(
   firmName?: string | null,
@@ -50,14 +55,13 @@ export function PersonProfileHero({
             : `${adv.regulator || "SEC / FINRA"} verified`,
         adv.firmName || null,
         adv.locality || null,
-        adv.feeSummary || "Fee schedule per Form ADV",
-        typeof adv.rating === "number" && (adv.reviewCount ?? 0) > 0
-          ? `★ ${adv.rating.toFixed(1)} (${adv.reviewCount})`
-          : advNotCurrentlyRegistered
-            ? "No reviews yet"
-            : "Verified · No reviews yet",
+        formatAdvisorNumericFee({ ...adv, name: profile.displayName }),
+        formatAdvisorRatingState(adv, advNotCurrentlyRegistered),
       ].filter(Boolean)
     : [];
+  const advPersonaFitLine = adv
+    ? buildAdvisorPersonaFitLine({ ...adv, name: profile.displayName })
+    : null;
 
   return (
     <SectionCard className={styles.hero}>
@@ -91,6 +95,11 @@ export function PersonProfileHero({
                 <div className="mt-2 space-y-1.5 text-xs text-muted-foreground" data-testid="advisor-profile-trust-summary">
                   {advTrustFacts.length > 0 ? (
                     <p className="font-medium text-foreground/85">{advTrustFacts.join(" · ")}</p>
+                  ) : null}
+                  {advPersonaFitLine ? (
+                    <p className="font-medium text-primary/90" data-testid="advisor-profile-fit-line">
+                      {advPersonaFitLine}
+                    </p>
                   ) : null}
                   {adv.servicesOffered && adv.servicesOffered.length > 0 ? (
                     <p>Focus: {adv.servicesOffered.join(", ")}</p>

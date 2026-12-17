@@ -25,6 +25,7 @@ export function DirectMessageInboxRow({
   onToggleArchive,
   onDelete,
   children,
+  actions,
 }: {
   label: string;
   active: boolean;
@@ -36,6 +37,7 @@ export function DirectMessageInboxRow({
   onToggleArchive?: () => void;
   onDelete: () => void;
   children: ReactNode;
+  actions?: ReactNode;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const held = useRef(false);
@@ -64,6 +66,7 @@ export function DirectMessageInboxRow({
       </DropdownMenuTrigger>
     </div>
     <DropdownMenuContent align="end" data-one-type-scale="16-14-12" data-messages-type-scale>
+      {actions}
       {onTogglePin && !archived ? (
         <DropdownMenuItem disabled={disabled} onSelect={onTogglePin}>
           {pinned ? (
