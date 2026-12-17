@@ -12532,22 +12532,23 @@ html.native-android [data-agent-settled-row="true"] {
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  --chat-header-dim: 0.38;
+  /* App surface rule 30: the chat's own base stays opaque from y = 0 through
+   * the status-bar safe area and the header row, then dissolves over the
+   * 44px window (lower half of the controls plus the 22px skirt). A dim-only
+   * veil let scrolled messages show through the header and status icons. */
   background: linear-gradient(
     to bottom,
-    rgb(0 0 0 / var(--chat-header-dim)) 0%,
-    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.82)) 42%,
-    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.42)) 76%,
-    rgb(0 0 0 / 0) 100%
+    var(--one-chat-canvas, var(--app-layout-surface)) 0,
+    var(--one-chat-canvas, var(--app-layout-surface))
+      max(var(--agent-chat-header-safe-top, 0px), calc(100% - var(--one-chat-top-fade-span, 44px))),
+    color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) 72%, transparent)
+      calc(100% - var(--one-chat-top-fade-skirt, 22px)),
+    transparent 100%
   );
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="puppy"] > .agent-chat-header::before {
   opacity: var(--infinity-puppy-top-edge, 0);
-}
-
-.dark [data-one-chat-split-section="true"] > .agent-chat-header::before {
-  --chat-header-dim: 0.92;
 }
 
 [data-one-chat-split-section="true"] > .agent-chat-header > :first-child,
