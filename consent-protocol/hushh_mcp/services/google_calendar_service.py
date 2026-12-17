@@ -1299,7 +1299,7 @@ class GoogleCalendarService:
             range_start=range_start,
             range_end=range_end,
         )
-        from hushh_mcp.services.calendar_opening_selection import opening_options
+        from hushh_mcp.services.calendar_opening_selection import upcoming_opening_options
         from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService
 
         return {
@@ -1308,10 +1308,11 @@ class GoogleCalendarService:
             "time_zone": availability.get("time_zone"),
             "duration_minutes": duration,
             "coverage_complete": True,
-            **opening_options(
+            **upcoming_opening_options(
                 CalendarScheduleService._free_gaps(range_start, range_end, busy),
                 duration,
                 max_slots,
+                window_start=range_start,
             ),
         }
 
