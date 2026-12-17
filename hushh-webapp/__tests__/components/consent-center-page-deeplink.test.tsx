@@ -1666,8 +1666,37 @@ describe("ConsentCenterPage requestId deep links", () => {
 
     render(<ConsentCenterPage />);
 
-    const row = await screen.findByRole("button", { name: /Gautam Ahuja/ });
+    const row = await screen.findByRole("button", { name: /^Gautam Ahuja/ });
     expect(row.className).not.toContain("border-accent-border");
+  });
+
+  it("leads with who can see the information and what needs a decision", async () => {
+    mocks.search = "tab=requests";
+    mocks.getSummary.mockResolvedValue({
+      user_id: "user_123",
+      actor: "investor",
+      counts: { pending: 2, active: 0, previous: 0 },
+    });
+    mocks.listEntries.mockResolvedValue({
+      user_id: "user_123",
+      actor: "investor",
+      surface: "pending",
+      query: "",
+      page: 1,
+      limit: 20,
+      total: 0,
+      has_more: false,
+      items: [],
+    });
+
+    render(<ConsentCenterPage />);
+
+    expect(await screen.findByTestId("consent-overview-active")).toHaveTextContent(
+      "No one can see your information right now.",
+    );
+    expect(screen.getByTestId("consent-overview-requests")).toHaveTextContent(
+      "2 requests need your decision.",
+    );
   });
 
   it("does not render a duplicate Consent timeline / history trail for an active_grant entry", async () => {
@@ -2139,7 +2168,7 @@ describe("ConsentCenterPage requestId deep links", () => {
       expect(mocks.handleRevoke).toHaveBeenCalledWith(
         "attr.financial.*",
         "req_active_1",
-        { quiet: true },
+        { quiet: true, counterpartId: "developer:app_kushaltrivedi" },
       ),
     );
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
