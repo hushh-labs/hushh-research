@@ -421,7 +421,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       const changesAllowed = connector === "calendar" ? calendarAccess?.manage
         : managed[connector] && (!primary || primary.capabilities.manage);
       return changesAllowed
-        ? `${lead} · changes allowed after your confirmation`
+        ? `${lead} · can make changes you approve`
         : `${lead} · reading only`;
     })();
     const lockedDown = backgroundConfig.sessionOnlyLockdown;
@@ -443,8 +443,8 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         description: lockedDown
           ? 'Paused while Session-only lockdown is on in Hosting.'
           : bgEnabled
-            ? 'On · Quietly prepares drafts and durable takeaways while you are away.'
-            : 'Off · Used only when you ask in chat.',
+            ? 'Prepares drafts and saves useful information while you’re away.'
+            : 'Used only when you ask in chat.',
         change: (next: boolean) => { void changeBackgroundPrep(connector, next); },
       } };
   });
