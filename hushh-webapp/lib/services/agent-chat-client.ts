@@ -1,4 +1,5 @@
 import { compactActivityReceipts } from "@/lib/agent/compact-activity-receipt";
+import { OWNER_REQUESTED_CHAT_ACTIONS } from "@/lib/agent/chat-navigation";
 import { parseConsentAccess, type AgentChatConsentAccess } from "@/lib/agent/chat-consent-access";
 export { parseConsentAccess, type AgentChatConsentAccess } from "@/lib/agent/chat-consent-access";
 import { loadAgentTurnFinancialProjection } from "@/lib/kai/plaid-vault/agent-turn-nws";
@@ -542,8 +543,6 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
 };
 
 const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
-  "chat.start_new",
-  "chat.switch_conversation",
   "chat.clear_main",
   "chat.delete_conversation",
   "chat.clear_conversation",
@@ -556,6 +555,16 @@ const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
   "earnings.update_request_pricing",
   "finance.commit_portfolio_artifact",
 ]);
+
+/**
+ * Switching or starting a chat is one tap and one tap back. The server clears
+ * the card only for the owner's own typed request with no outside text read
+ * in that turn; anything else, including an older server, keeps the card.
+ */
+function localClientActionNeedsCard(actionId: string, payload: Record<string, unknown> | null): boolean {
+  if (CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS.has(actionId)) return true;
+  return OWNER_REQUESTED_CHAT_ACTIONS.has(actionId) && payload?.needsConfirmation !== false;
+}
 
 export function parseNativeClientDirectiveToToolEvent(
   directive: { id: string; kind: "action" | "confirm_action" | "navigate"; payload: Record<string, unknown> },
@@ -577,7 +586,7 @@ export function parseNativeClientDirectiveToToolEvent(
     directive.kind === "confirm_action" ||
     directive.kind === "navigate" ||
     payload.needsConfirmation === true ||
-    CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS.has(actionId) ||
+    localClientActionNeedsCard(actionId, payload) ||
     action?.execution_policy === "confirm_required";
   const trustedActivationRequired =
     payload.trustedActivationRequired === true ||
@@ -636,7 +645,7 @@ export function parseStateActionDirective(
 
   const needsConfirmation =
     payload?.needsConfirmation === true ||
-    CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS.has(actionId) ||
+    localClientActionNeedsCard(actionId, payload) ||
     action?.execution_policy === "confirm_required";
   const trustedActivationRequired =
     payload?.trustedActivationRequired === true ||

@@ -274,6 +274,30 @@ def untrusted_external_read_active(context: Any) -> bool:
     )
 
 
+def owner_typed_turn_untainted(context: Any) -> bool:
+    """True only in the owner's own typed turn before any outside text was read.
+
+    This is the signal that a reversible in-app step (open a screen, switch or
+    start a chat) is the person's request. The invocation was started by the
+    authenticated owner's typed message, and nothing in it has yet returned
+    text the owner did not write: mail, documents, calendar fields, other
+    chats, a connector probe or a receipt hand-back. Voice, scheduled runs and
+    an unidentifiable invocation never qualify, so they keep the tap card.
+    """
+    invocation = getattr(context, "invocation_id", None)
+    if not isinstance(invocation, str) or not invocation:
+        return False
+    state = context.state
+    return bool(
+        state.get(STATE_EXECUTION_SURFACE) == "typed_chat"
+        and not external_read_active(context)
+        and not calendar_untrusted_read(context)
+        and state.get(STATE_PROBE_UNTRUSTED) != invocation
+        and state.get(STATE_CHAT_INSPECTION) != invocation
+        and state.get(STATE_RECEIPT_HANDBACK) != invocation
+    )
+
+
 def _calendar_review_epoch(context: Any) -> int:
     record = context.state.get(STATE_CALENDAR_REVIEW_EPOCH)
     if isinstance(record, Mapping) and record.get("invocation") == getattr(
