@@ -80,9 +80,9 @@ on:
         required: false
         type: string
       preserve_paused_drive_worker:
-        description: "Preserve all three operator-paused UAT Drive jobs and the current private worker"
+        description: "Only while standalone UAT Drive workers exist and are paused; refused once they are retired"
         required: false
-        default: true
+        default: false
         type: boolean
       skip_managed_vertex_probe_once:
         description: "One-time UAT Vertex probe exception for a8e36651; verify runtime after release"
@@ -381,6 +381,17 @@ jobs:
           print("true" if workers.isdisjoint(names) else "false")
           ')"
           echo "retired=$retired" >> "$GITHUB_OUTPUT"
+
+      # Fail here, before the capacity wait and the deployment lock, not minutes
+      # into the release: with both workers retired there is no pause to preserve.
+      - name: Refuse preserving a pause on retired Drive workers
+        if: inputs.preserve_paused_drive_worker == true && steps.detect-drive-workers.outputs.retired == 'true'
+        shell: bash
+        run: |
+          message="UAT has no standalone Drive workers, so there is no pause to preserve. Run the deploy again with preserve_paused_drive_worker=false."
+          echo "::error title=Turn off preserve_paused_drive_worker::$message"
+          echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          exit 1
 
       - name: Wait for scope-aware UAT capacity
         id: admission
