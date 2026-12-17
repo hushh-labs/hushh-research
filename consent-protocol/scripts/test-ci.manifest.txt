@@ -671,6 +671,7 @@ tests/test_location_audience_authority.py
 tests/services/test_location_public_link_command_postgres.py
 tests/services/test_location_circle_command_postgres.py
 tests/services/test_location_nearby_visit_command_postgres.py
+tests/services/test_location_chat_plans_postgres.py
 
 # Agent Chat measurement instruments: AG-UI turn timing, the first-tool harness
 # and latency driver (offline math only), ADK EvalSet shape, conformance replay.
