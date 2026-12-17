@@ -208,7 +208,7 @@ it("lets only the owner's app session with pod.act change an invitation, an offe
   expect(fetch).toHaveBeenCalledTimes(routes.length);
 });
 
-it("delivers a Plaid result only to the admitted Dev Chat Pod with the original app scope", async () => {
+it("delivers a Plaid result only to the admitted Dev/UAT Chat Pod with the original app scope", async () => {
   const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
   const ports = { transport: async () => ({}), fetch, isCurrent: () => true } as Parameters<typeof ownerPodRequest>[2];
   const route = "agent-chat/plaid-context";
@@ -220,7 +220,7 @@ it("delivers a Plaid result only to the admitted Dev Chat Pod with the original 
   };
   pod.currentPodConnection.mockResolvedValue({ endpoint, session });
   try {
-    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
     await expect(ownerPodRequest(route, request, ports, endpoint.hushhId)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
     await expect(ownerPodRequest(route + "/other", request, ports, endpoint.hushhId)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
@@ -240,6 +240,10 @@ it("delivers a Plaid result only to the admitted Dev Chat Pod with the original 
       endpoint.url + "/api/one/pod/" + route,
       expect.objectContaining({ ...request, cache: "no-store", credentials: "omit" }),
     );
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    const uatResponse = await ownerPodRequest(route, request, ports, endpoint.hushhId);
+    expect(uatResponse.status).toBe(204);
+    expect(fetch).toHaveBeenCalledTimes(2);
   } finally {
     vi.unstubAllEnvs();
   }
