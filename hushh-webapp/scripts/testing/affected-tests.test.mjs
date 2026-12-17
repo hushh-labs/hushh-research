@@ -921,6 +921,8 @@ test("a dev pull request still runs everything for global or unowned inputs", ()
     "hushh-webapp/lib/unread.json": "{}\n",
     "hushh-webapp/unknown.config.ts": "export {};\n",
     "hushh-webapp/public/picture.png": "",
+    "hushh-webapp/components/look/look.module.css": "",
+    "hushh-webapp/app/look/page.voice-action-contract.json": "{}\n",
     "hushh-webapp/__tests__/named.test.ts":
       "import { readFileSync } from \"node:fs\";\nreadFileSync(\"public/named.json\");\n",
     "hushh-webapp/public/named.json": "{}\n",
@@ -934,6 +936,8 @@ test("a dev pull request still runs everything for global or unowned inputs", ()
     assert.equal(select(file).fallbackFile, file);
   }
   assert.equal(select("lib/absent.ts").fallbackReason, "missing_changed_source");
-  assert.equal(select("public/picture.png").noUnitImpact, true);
+  for (const file of ["public/picture.png", "components/look/look.module.css", "app/look/page.voice-action-contract.json"]) {
+    assert.equal(select(file).noUnitImpact, true, file);
+  }
   assert.deepEqual(select("public/named.json").directFiles, ["__tests__/named.test.ts"]);
 });
