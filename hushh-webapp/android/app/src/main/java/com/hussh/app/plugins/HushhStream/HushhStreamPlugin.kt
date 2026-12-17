@@ -7,26 +7,29 @@ import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.hussh.app.plugins.shared.BackendUrl
+import com.hussh.app.plugins.shared.HushhSharedHttpClient
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * HushhStream: a generic streaming HTTP transport for the WebView.
  *
  * The app routes native calls through CapacitorHttp, which returns whole
  * bodies, so a server-sent event stream reaches the page only when it has
- * ended. This plugin performs the request with OkHttp on a worker thread and
- * forwards the raw response bytes as they arrive (`hushhStreamEvent`,
- * `type: "chunk"`, base64), then one `end` event. Bytes only: no SSE
- * parsing, no JSON, no retry. Several streams may run at once, each
- * addressed by the caller's `streamId`. Port of the iOS HushhStreamPlugin;
- * the OkHttp pattern is KaiPlugin's.
+ * ended. This plugin performs the request with a shared HTTP/2 OkHttp pool on
+ * a bounded worker executor and forwards the raw response bytes as they arrive
+ * (`hushhStreamEvent`, `type: "chunk"`, base64), then strictly one `end` event.
+ * Bytes only: no SSE parsing, no JSON, no retry; multi-byte UTF-8 sequences
+ * split across TCP frames reassemble byte-exact on the JS streaming decoder.
+ * Several streams may run at once, each addressed by the caller's `streamId`.
  */
 @CapacitorPlugin(name = "HushhStream")
 class HushhStreamPlugin : Plugin() {
@@ -41,31 +44,56 @@ class HushhStreamPlugin : Plugin() {
     private class StreamState(val streamId: String) {
         @Volatile var call: Call? = null
         @Volatile var cancelled = false
+        val settledOpen = AtomicBoolean(false)
+        val ended = AtomicBoolean(false)
     }
 
     private val streams = ConcurrentHashMap<String, StreamState>()
+    private val destroyed = AtomicBoolean(false)
 
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(180, TimeUnit.SECONDS)
-        // A stream can legitimately run longer than a fixed wall clock budget.
-        .callTimeout(0, TimeUnit.MILLISECONDS)
-        .build()
+    private val httpClient: OkHttpClient = HushhSharedHttpClient.streamClient(readTimeoutSeconds = 180)
 
-    private fun emit(payload: JSObject) {
-        activity.runOnUiThread { notifyListeners(EVENT_NAME, payload) }
+    private fun runOnUiThreadSafe(action: () -> Unit) {
+        if (destroyed.get()) return
+        val host = activity ?: return
+        if (host.isDestroyed) return
+        host.runOnUiThread {
+            if (!destroyed.get() && !host.isDestroyed) {
+                action()
+            }
+        }
     }
 
-    private fun emitEnd(state: StreamState, error: String?, code: String?) {
+    private fun emit(payload: JSObject) {
+        if (destroyed.get()) return
+        runOnUiThreadSafe { notifyListeners(EVENT_NAME, payload) }
+    }
+
+    private fun emitEndOnce(state: StreamState, error: String?, code: String?) {
+        if (!state.ended.compareAndSet(false, true)) return
         val payload = JSObject().put("streamId", state.streamId).put("type", "end")
         if (error != null) payload.put("error", error)
         if (code != null) payload.put("code", code)
         emit(payload)
     }
 
+    override fun handleOnDestroy() {
+        destroyed.set(true)
+        val snapshot = ArrayList(streams.values)
+        streams.clear()
+        for (state in snapshot) {
+            state.cancelled = true
+            state.call?.cancel()
+        }
+        super.handleOnDestroy()
+    }
+
     @PluginMethod
     fun open(call: PluginCall) {
+        if (destroyed.get()) {
+            call.reject("Stream plugin is destroyed", "CANCELLED")
+            return
+        }
         val streamId = call.getString("streamId")?.trim().orEmpty()
         if (streamId.isEmpty()) {
             call.reject("Missing streamId")
@@ -74,10 +102,6 @@ class HushhStreamPlugin : Plugin() {
         val path = call.getString("path").orEmpty()
         if (path.isEmpty()) {
             call.reject("Missing path")
-            return
-        }
-        if (streams.containsKey(streamId)) {
-            call.reject("A stream with this id is already open", "HUSHH_STREAM_BUSY")
             return
         }
 
@@ -93,72 +117,113 @@ class HushhStreamPlugin : Plugin() {
         }
 
         val method = (call.getString("method") ?: "GET").uppercase()
-        val builder = Request.Builder().url(url)
-        var contentType = "application/json"
-        call.getObject("headers")?.let { headers ->
-            val keys = headers.keys()
-            while (keys.hasNext()) {
-                val key = keys.next()
-                val value = headers.optString(key, "")
-                if (value.isNotEmpty()) {
-                    builder.addHeader(key, value)
-                    if (key.equals("Content-Type", ignoreCase = true)) contentType = value
+        val request = try {
+            val builder = Request.Builder().url(url)
+            var contentType = "application/json"
+            var hasCacheControl = false
+            var hasAcceptEncoding = false
+            call.getObject("headers")?.let { headers ->
+                val keys = headers.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val value = headers.optString(key, "")
+                    if (value.isNotEmpty()) {
+                        builder.addHeader(key, value)
+                        if (key.equals("Content-Type", ignoreCase = true)) contentType = value
+                        if (key.equals("Cache-Control", ignoreCase = true)) hasCacheControl = true
+                        if (key.equals("Accept-Encoding", ignoreCase = true)) hasAcceptEncoding = true
+                    }
                 }
             }
-        }
-        val body = call.getString("body")
-        if (method == "GET") {
-            builder.get()
-        } else {
-            builder.method(method, (body ?: "").toRequestBody(contentType.toMediaType()))
+            if (!hasCacheControl) {
+                builder.addHeader("Cache-Control", "no-cache")
+            }
+            if (!hasAcceptEncoding) {
+                // Avoid gzip buffering on long-lived SSE streams so chunks flush immediately.
+                builder.addHeader("Accept-Encoding", "identity")
+            }
+            val body = call.getString("body")
+            if (method == "GET") {
+                builder.get()
+            } else {
+                builder.method(method, (body ?: "").toRequestBody(contentType.toMediaType()))
+            }
+            builder.build()
+        } catch (e: IllegalArgumentException) {
+            call.reject(e.message ?: "Invalid stream request", "HUSHH_STREAM_INVALID_REQUEST")
+            return
         }
 
         val state = StreamState(streamId)
-        val httpCall = httpClient.newCall(builder.build())
+        val httpCall = httpClient.newCall(request)
         state.call = httpCall
-        streams[streamId] = state
+        if (streams.putIfAbsent(streamId, state) != null) {
+            call.reject("A stream with this id is already open", "HUSHH_STREAM_BUSY")
+            return
+        }
 
-        Thread {
-            var settledOpen = false
-            try {
-                httpCall.execute().use { response ->
-                    val headers = JSObject()
-                    for (name in response.headers.names()) {
-                        headers.put(name.lowercase(), response.headers[name] ?: "")
-                    }
-                    val opened = JSObject().put("status", response.code).put("headers", headers)
-                    settledOpen = true
-                    activity.runOnUiThread { call.resolve(opened) }
+        try {
+            HushhSharedHttpClient.streamExecutor.execute {
+                try {
+                    httpCall.execute().use { response ->
+                        val headers = JSObject()
+                        for (name in response.headers.names()) {
+                            headers.put(name.lowercase(), response.headers.values(name).joinToString(", "))
+                        }
+                        val opened = JSObject().put("status", response.code).put("headers", headers)
+                        if (state.settledOpen.compareAndSet(false, true)) {
+                            runOnUiThreadSafe { call.resolve(opened) }
+                        }
 
-                    val stream = response.body?.byteStream()
-                    if (stream != null) {
-                        val buffer = ByteArray(CHUNK_BYTES)
-                        while (!state.cancelled) {
-                            val read = stream.read(buffer)
-                            if (read < 0) break
-                            if (read == 0) continue
-                            val encoded = Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP)
-                            emit(JSObject().put("streamId", streamId).put("type", "chunk").put("base64", encoded))
+                        val stream = response.body?.byteStream()
+                        if (stream != null) {
+                            val buffer = ByteArray(CHUNK_BYTES)
+                            while (!state.cancelled && !destroyed.get()) {
+                                val read = stream.read(buffer)
+                                if (read < 0) break
+                                if (read == 0) continue
+                                val encoded = Base64.encodeToString(buffer, 0, read, Base64.NO_WRAP)
+                                emit(
+                                    JSObject()
+                                        .put("streamId", streamId)
+                                        .put("type", "chunk")
+                                        .put("base64", encoded)
+                                )
+                            }
                         }
                     }
+                    if (state.cancelled || destroyed.get()) {
+                        emitEndOnce(state, "Cancelled", "CANCELLED")
+                    } else {
+                        emitEndOnce(state, null, null)
+                    }
+                } catch (e: IOException) {
+                    val code = when {
+                        state.cancelled || destroyed.get() || httpCall.isCanceled() -> "CANCELLED"
+                        e is SocketTimeoutException -> "TIMEOUT"
+                        else -> "NETWORK"
+                    }
+                    val message = if (code == "CANCELLED") "Cancelled" else (e.message ?: "Stream request failed")
+                    if (state.settledOpen.compareAndSet(false, true)) {
+                        runOnUiThreadSafe { call.reject(message, code) }
+                    }
+                    emitEndOnce(state, message, code)
+                } catch (e: Exception) {
+                    android.util.Log.e(TAG, "open error: ${e.javaClass.simpleName}")
+                    val message = e.message ?: "Stream request failed"
+                    if (state.settledOpen.compareAndSet(false, true)) {
+                        runOnUiThreadSafe { call.reject(message, "NETWORK") }
+                    }
+                    emitEndOnce(state, message, "NETWORK")
+                } finally {
+                    streams.remove(streamId, state)
                 }
-                if (state.cancelled) emitEnd(state, "Cancelled", "CANCELLED") else emitEnd(state, null, null)
-            } catch (e: IOException) {
-                val code = if (state.cancelled) "CANCELLED" else if (e is java.net.SocketTimeoutException) "TIMEOUT" else "NETWORK"
-                if (!settledOpen) {
-                    activity.runOnUiThread { call.reject(e.message ?: "Stream request failed", code) }
-                }
-                emitEnd(state, e.message ?: "Stream failed", code)
-            } catch (e: Exception) {
-                android.util.Log.e(TAG, "open error", e)
-                if (!settledOpen) {
-                    activity.runOnUiThread { call.reject(e.message ?: "Stream request failed", "NETWORK") }
-                }
-                emitEnd(state, e.message ?: "Stream failed", "NETWORK")
-            } finally {
-                streams.remove(streamId)
             }
-        }.start()
+        } catch (_: RejectedExecutionException) {
+            state.cancelled = true
+            streams.remove(streamId, state)
+            call.reject("Too many concurrent streams are open", "HUSHH_STREAM_BUSY")
+        }
     }
 
     @PluginMethod

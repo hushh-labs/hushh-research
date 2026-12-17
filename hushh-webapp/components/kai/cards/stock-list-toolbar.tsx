@@ -14,11 +14,13 @@ function OptionField({ label, value, options, onChange }: {
     <SelectContent>{options.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent></Select>;
 }
 
-export function StockListToolbar({ query, setQuery, tier, setTier, sector, setSector, sectors, sources, activeSource, onSourceChange, actions }: {
-  query: string; setQuery: (query: string) => void; tier: string; setTier: (tier: string) => void;
+export function StockListToolbar({ query, setQuery, tier: _tier, setTier: _setTier, sector, setSector, sectors, sources, activeSource, onSourceChange, actions }: {
+  query: string; setQuery: (query: string) => void; tier?: string; setTier?: (tier: string) => void;
   sector: string; setSector: (sector: string) => void; sectors: string[];
   sources: KaiHomePickSource[]; activeSource: string; onSourceChange?: (source: string) => void; actions?: ReactNode;
 }) {
+  void _tier;
+  void _setTier;
   return <div className="space-y-3 pb-1" data-no-route-swipe>
     <div className={styles.toolbar}>
       <div className="relative min-w-0 flex-1">
@@ -27,10 +29,9 @@ export function StockListToolbar({ query, setQuery, tier, setTier, sector, setSe
       </div>
       {actions}
     </div>
-    {sources.length > 1 ? <OptionField label="List source" value={activeSource} onChange={value => onSourceChange?.(value)} options={sources.map(source => ({ value: source.id, label: `${source.label}${source.state === "ready" ? "" : ` · ${source.state}`}` }))} /> : null}
-    <div className="grid grid-cols-2 gap-2">
-      <OptionField label="Tier" value={tier} onChange={setTier} options={[{ value: "all", label: "All tiers" }, ...["ACE", "KING", "QUEEN", "JACK"].map(value => ({ value, label: value }))]} />
-      <OptionField label="Sector" value={sector} onChange={setSector} options={[{ value: "all", label: "All sectors" }, ...sectors.map(value => ({ value, label: value }))]} />
+    <div className={sources.length > 1 && sectors.length > 0 ? "grid grid-cols-1 gap-2 sm:grid-cols-2" : "grid grid-cols-1 gap-2"}>
+      {sources.length > 1 ? <OptionField label="List source" value={activeSource} onChange={value => onSourceChange?.(value)} options={sources.map(source => ({ value: source.id, label: `${source.label}${source.state === "ready" ? "" : ` · ${source.state}`}` }))} /> : null}
+      {sectors.length > 0 ? <OptionField label="Sector" value={sector} onChange={setSector} options={[{ value: "all", label: "All sectors" }, ...sectors.map(value => ({ value, label: value }))]} /> : null}
     </div>
   </div>;
 }
