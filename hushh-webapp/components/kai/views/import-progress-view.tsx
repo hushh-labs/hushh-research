@@ -9,6 +9,7 @@ import type { LiveHoldingPreview } from "@/lib/kai/import/live-holdings-preview"
 import type { ImportExtractionProgress } from "@/lib/kai/import/extraction-progress";
 import { ImportReviewPlaceholder } from "./import-review-placeholder";
 import { AppStreamProgressMeter } from "@/components/app-ui/stream-progress-panel";
+import { STATEMENT_FILE_ACCEPT } from "@/lib/kai/import/statement-upload";
 
 const stageLabels = {
   idle: "Preparing your statement",
@@ -178,9 +179,9 @@ export function ImportProgressView({ stage, errorMessage, fileName, fileSize, li
         <input
           ref={fileInputRef}
           type="file"
-          accept=".csv,.pdf"
+          accept={STATEMENT_FILE_ACCEPT}
           className="sr-only"
-          aria-label="Choose another PDF or CSV brokerage statement"
+          aria-label="Choose another PDF, CSV, or XLSX brokerage statement"
           onChange={(event) => {
             const nextFile = event.target.files?.[0];
             event.currentTarget.value = "";

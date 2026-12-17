@@ -9,8 +9,8 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import asdict, dataclass
+from typing import Any, cast
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,19 @@ def parse_case(raw: Any, position: int) -> Case:
         screen=screen or None,
         runtime_context=runtime_context,
     )
+
+
+def prompt_with_screen(case: Case) -> str:
+    if not case.screen:
+        return case.prompt
+    return f"[App route context] Current screen: {case.screen}\n\n{case.prompt}"
+
+
+def case_inputs_sha256(cases: Sequence[Case]) -> str:
+    """Hash selected, parsed cases in probe order, including the screen-prefixed prompt."""
+    inputs = [{**asdict(case), "probe_prompt": prompt_with_screen(case)} for case in cases]
+    canonical = json.dumps(inputs, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def compose_instruction(tree: Any, runtime_context: str = "empty") -> str:
@@ -159,6 +172,7 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
     from hushh_mcp.one_adk.location_chat_proposal import legacy_location_chat_action
     from hushh_mcp.one_adk.mcp_turn_scope import mcp_turn_scope
     from hushh_mcp.one_adk.native_chat_output import STATE_NATIVE_VISUAL_CHAT
+    from hushh_mcp.one_adk.pod_agui_context import PodChatContext
     from hushh_mcp.one_adk.workspace_toolsets import STATE_CONNECTED_WORKSPACE_PROVIDERS
     from hushh_mcp.runtime_providers.adk_model import ProviderAdkModel
 
@@ -171,7 +185,7 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
     )
     rows = []
     rosters = {}
-    previous = {}
+    previous: dict[str, dict[str, Any]] = {}
     workspace = ("calendar", "gmail", "drive")
     profiles = [
         ("disconnected", "gemini", model_name, (), None),
@@ -241,7 +255,10 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
             plugins=[FinanceSemanticAcceleratorPlugin(prefetchers={})],
         )
         sessions = InMemorySessionService()
-        agent.before_model_callback = [*agent.before_model_callback, snapshot]
+        callbacks = agent.before_model_callback
+        if not isinstance(callbacks, list) or not callbacks:
+            raise RuntimeError("Missing native request callbacks")
+        agent.before_model_callback = [*callbacks, snapshot]
         async with Runner(app=app, session_service=sessions) as runner:
             for index, case in enumerate(cases):
                 thread = f"audit-{index}"
@@ -261,7 +278,7 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
                         calendarReviewContract=1,
                         emailReadReceiptContract=2,
                     ),
-                    owner,
+                    cast(PodChatContext, owner),
                 )
                 state.update(
                     {

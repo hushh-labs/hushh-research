@@ -219,7 +219,7 @@ export function HistoryDetailView({
             
             <div className="flex items-center gap-2">
                  <span
-                className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider ${getDecisionColor(
+                className={`px-2.5 py-1 rounded-full text-one-caption font-bold uppercase tracking-wider ${getDecisionColor(
                   decision.label
                 )} bg-white/5 border border-white/10`}
               >
@@ -254,7 +254,7 @@ export function HistoryDetailView({
                       <span className="text-xs text-muted-foreground">Today's status unavailable</span>
                     )}
                   </div>
-                  <div className="mt-1 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <div className="mt-1 flex items-center gap-1.5 text-one-caption text-muted-foreground">
                     <Icon icon={Clock} size={12} className="shrink-0" />
                     <span>{formatTimestamp(entry.timestamp)}</span>
                   </div>

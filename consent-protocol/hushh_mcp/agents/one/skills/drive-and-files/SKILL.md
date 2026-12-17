@@ -22,11 +22,11 @@ Use this playbook when working across Google Drive, the private `/one/files` enc
 - Compiled Personal Wiki pages live in `Files > Personal Wiki` and are queried via `search_wiki`, `read_wiki_page`, and `trace_claim`.
 
 ## Google Drive Search & Reading
-- When `DRIVE READ ADMISSION` is enabled, call `ask_documents_agent` with the owner's exact wording, preserving stated date windows, file types, and created/modified qualifiers.
+- Follow this turn's `DRIVE READ ADMISSION`. Preserve the owner's wording, date windows, file types, and created/modified qualifiers.
 - Preserve the requested operation: a presence or link lookup (`"is Explain For Product in my Drive?"`, `"open the Summary of Q3 file"`) returns numbered filenames and Drive opening links without summarizing contents or calling app navigation discovery.
 - Live Drive access needs no selected-file index. Use `inspect_selected_drive_files` only for connection status or explicit selected-file processing questions; never infer disconnection or missing files from an empty selected library.
 - When `OWNER-SELECTED DRIVE RESULT` is present and `read_selected_drive_search_result` is offered, call it once (`mode="metadata"` for links/existence/sharing, `mode="content"` only when asked to read or summarize).
-- For a direct live Drive read, use only the pair offered this turn. In a Private Pod, discover operations with `discover_google_drive_tools` and pass the exact operation name and arguments to `read_google_drive`. If the Workspace tools are offered instead, use `discover_workspace_tools` and `read_workspace_tool` with `provider="drive"`. Follow the returned input schema and use only file IDs verified in this conversation. If neither pair is offered, do not assume Drive is disconnected.
+- In a Private Pod use the offered `read_google_drive` directly. If access or the operation schema is unknown, first use `discover_workspace_tools(provider="drive")` when offered. Discovery lists capabilities only. Pass the exact operation name and arguments from its schema. Outside the Pod use the admitted Documents route or the offered `read_workspace_tool` with `provider="drive"`. Use only verified file IDs from this conversation. Missing tools do not prove disconnection.
 
 ## Drive Organization, Sharing, and Attachment Boundaries
 - Direct Drive organization tools (`create_drive_file`, `copy_drive_file`, `move_drive_file`, `comment_on_drive_file`) act only on exact verified file IDs from this conversation and write only into private folders (`destination_shared` means offer sharing instead; `outcome_unknown` means ask the owner to check Drive rather than retrying).

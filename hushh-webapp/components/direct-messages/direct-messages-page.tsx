@@ -13,6 +13,10 @@ import { useConnectedPeopleSearch } from "@/lib/direct-messages/use-connected-pe
 import { guardMessagePaste, guardMessageTyping, messageLengthLabel, messageLimitFeedback } from "@/lib/direct-messages/message-length";
 import { MessagesDraftService, MessageDraftSessionExpiredError } from "@/lib/services/messages-draft-service";
 import { writeLastMessagesSelection, type LastMessagesSelection } from "@/lib/direct-messages/last-selection";
+import {
+  applyConversationPreferenceUpdate,
+  partitionAndSortInboxConversations,
+} from "@/lib/direct-messages/inbox-organization";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -77,6 +81,7 @@ import {
 import { Button } from "@/lib/morphy-ux/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
+  Archive,
   ArrowBendUpLeft,
   ArrowLeft,
   Info,
@@ -87,6 +92,7 @@ import {
   ChevronDown,
   ChevronUp,
   Pencil,
+  Pin,
   Play,
   RefreshCw,
   Search,
@@ -338,7 +344,7 @@ function MessageAttachment({ message, getIdToken, onPhotoLoad, isCurrentVisit, a
         ) : opening ? <Loader2 className="h-6 w-6 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <ImageIcon className="h-6 w-6" aria-hidden="true" />}
       </button>
       <Dialog modal open={photoOpen && isCurrent()} onOpenChange={setPhotoOpen}>
-        <DialogContent className={styles.photoDialog} data-messages-type-scale srDescription="Photo shared in this conversation.">
+        <DialogContent className={styles.photoDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Photo shared in this conversation.">
           <DialogTitle className="sr-only">Photo</DialogTitle>
           {/* Encrypted bytes remain in the current conversation's blob URL. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -492,6 +498,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const inboxPageLease = useRef<object | null>(null);
   const inboxCursors = useRef(new Set<string>());
   const [inboxSearch, setInboxSearch] = useState("");
+  const [showArchivedChats, setShowArchivedChats] = useState(false);
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [newChatQuery, setNewChatQuery] = useState("");
   const [newChatPage, setNewChatPage] = useState(1);
@@ -1503,14 +1510,93 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       void loadInboxPage();
     }
   }, [lane, normalizedInboxSearch, nextInboxCursor, loadingInbox, refreshingInbox, loadingInboxPage, inboxPageError, loadInboxPage]);
+  const organizedInbox = useMemo(
+    () =>
+      partitionAndSortInboxConversations(inboxItems, {
+        showArchived: showArchivedChats,
+        searching: Boolean(normalizedInboxSearch),
+      }),
+    [inboxItems, normalizedInboxSearch, showArchivedChats],
+  );
+  const archivedChatCount = organizedInbox.archivedCount;
   const visibleConversations = normalizedInboxSearch
-    ? inboxItems.filter((conversation) =>
+    ? organizedInbox.visible.filter((conversation) =>
         [conversationLabel(conversation), conversationPreview(conversation), conversation.latestMessage && !conversation.latestMessage.deletedForEveryoneAt ? walletMessagePreview(conversation.latestMessage.content) : ""]
           .join(" ")
           .toLocaleLowerCase()
           .includes(normalizedInboxSearch),
       )
-    : inboxItems;
+    : organizedInbox.visible;
+
+  const updateChatPreference = useCallback(
+    async (
+      conversation: DirectMessageConversation,
+      change: { pinned?: boolean; archived?: boolean },
+    ) => {
+      if (!user || !userId || ownerRef.current !== userId) return;
+      const previousPinnedAt = conversation.pinnedAt ?? null;
+      const previousArchivedAt = conversation.archivedAt ?? null;
+      const optimisticNow = new Date().toISOString();
+      const optimisticPatch = {
+        ...(typeof change.pinned === "boolean"
+          ? { pinnedAt: change.pinned ? optimisticNow : null }
+          : {}),
+        ...(typeof change.archived === "boolean"
+          ? { archivedAt: change.archived ? optimisticNow : null }
+          : {}),
+      };
+      setInbox((current) =>
+        current && current.ownerId === userId
+          ? {
+              ...current,
+              items: applyConversationPreferenceUpdate(
+                current.items,
+                conversation.id,
+                optimisticPatch,
+              ),
+            }
+          : current,
+      );
+      try {
+        const idToken = await user.getIdToken();
+        if (ownerRef.current !== userId) return;
+        const saved = await DirectMessagesService.updateConversationPreferences({
+          idToken,
+          conversationId: conversation.id,
+          ...change,
+        });
+        if (ownerRef.current !== userId) return;
+        setInbox((current) =>
+          current && current.ownerId === userId
+            ? {
+                ...current,
+                items: applyConversationPreferenceUpdate(current.items, conversation.id, {
+                  pinnedAt: saved.pinnedAt,
+                  archivedAt: saved.archivedAt,
+                }),
+              }
+            : current,
+        );
+      } catch (error) {
+        if (ownerRef.current !== userId) return;
+        setInbox((current) =>
+          current && current.ownerId === userId
+            ? {
+                ...current,
+                items: applyConversationPreferenceUpdate(current.items, conversation.id, {
+                  pinnedAt: previousPinnedAt,
+                  archivedAt: previousArchivedAt,
+                }),
+              }
+            : current,
+        );
+        morphyToast.error(
+          error instanceof Error ? error.message : "Could not update chat setting.",
+        );
+      }
+    },
+    [user, userId],
+  );
   const chatPeople = new Set(inboxItems.map(chat => chat.peerPersonRef));
   const connectedPeople = connectedSearch.items.filter(person => !person.publicPersonRef || !chatPeople.has(person.publicPersonRef));
   const connectionEmails = new Map(connectedSearch.items.filter(person => person.publicPersonRef && person.email?.trim()).map(person => [person.publicPersonRef!, person.email!.trim()] as const));
@@ -2184,7 +2270,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   if (!user && !authLoading) {
     return (
       <AppPageShell width="agent" fitContent nativeTest={nativeTest}>
-        <section className={styles.unauthenticated}>
+        <section className={styles.unauthenticated} data-one-type-scale="16-14-12">
           <MessageCircle className="h-7 w-7" aria-hidden="true" />
           <h1>Messages</h1>
           <p>Sign in to see conversations with your connections.</p>
@@ -2255,6 +2341,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       <section
         ref={bindPage}
         className={styles.page}
+        data-one-type-scale="16-14-12"
         data-one-chat-surface
         data-direct-message-page="true"
         data-theme={isDark ? "dark" : "light"}
@@ -2299,6 +2386,25 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           </div>
           {laneSwitcher}
           <nav className={styles.conversationList} aria-label="Conversation list">
+            {!normalizedInboxSearch && (archivedChatCount > 0 || showArchivedChats) ? (
+              <div className="px-3 pb-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setShowArchivedChats((value) => !value)}
+                  className="flex w-full items-center justify-between rounded-[12px] px-3 py-2 text-[13px] font-medium text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Archive className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+                    <span>{showArchivedChats ? "Back to active chats" : "Archived"}</span>
+                  </span>
+                  {!showArchivedChats ? (
+                    <span className="text-[12px] tabular-nums text-muted-foreground">
+                      {archivedChatCount}
+                    </span>
+                  ) : null}
+                </button>
+              </div>
+            ) : null}
             {loadingInbox && !inboxError && inboxItems.length === 0 ? (
               <p className={styles.loading}>Loading conversations…</p>
             ) : null}
@@ -2340,8 +2446,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   key={conversation.id}
                   label={`${conversationLabel(conversation)}${email ? `, ${email}` : ""}`}
                   active={active}
+                  pinned={Boolean(conversation.pinnedAt)}
+                  archived={Boolean(conversation.archivedAt)}
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
                   onOpen={() => openConversation(conversation)}
+                  onTogglePin={() => void updateChatPreference(conversation, { pinned: !conversation.pinnedAt })}
+                  onToggleArchive={() => void updateChatPreference(conversation, { archived: !conversation.archivedAt })}
                   onDelete={() => {
                     if (!userId) return;
                     const scopes = [JSON.stringify([userId, "conversation", conversation.id]),
@@ -2373,6 +2483,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     <time dateTime={lastMessageAt || undefined}>
                       {formatConversationTime(lastMessageAt)}
                     </time>
+                    {conversation.pinnedAt && !conversation.archivedAt ? (
+                      <Pin
+                        weight="fill"
+                        className="h-3 w-3 text-muted-foreground"
+                        aria-label="Pinned chat"
+                      />
+                    ) : null}
                     {conversation.unreadCount > 0 ? (
                       <span className={styles.unreadCount} aria-label={`${conversation.unreadCount} unread`}>
                         {conversation.unreadCount > 99 ? "99+" : conversation.unreadCount}
@@ -2798,6 +2915,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                     </button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent
+                                    data-one-type-scale="16-14-12"
                                     data-messages-type-scale
                                     key={opening?.sequence ?? 0}
                                     side="top"
@@ -2954,6 +3072,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     suppressed={!hasRouteSelection}>
                   <form
                     className={styles.composer}
+                    data-one-type-scale="16-14-12"
                     data-messages-type-scale
                     data-direct-message-inbox-composer={!hasRouteSelection || undefined}
                     onSubmit={(event) => void sendDraft(event)}
@@ -3005,7 +3124,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           {attachmentPickerBusy ? <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <Plus className="h-5 w-5" aria-hidden="true" />}
                         </button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="start" side="top" className={styles.attachmentMenu} data-messages-type-scale>
+                      <DropdownMenuContent align="start" side="top" className={styles.attachmentMenu} data-one-type-scale="16-14-12" data-messages-type-scale>
                         <DropdownMenuItem onSelect={() => void openAttachmentPicker("photo")}>
                           <ImageIcon className="h-4 w-4" aria-hidden="true" /> Photo
                         </DropdownMenuItem>
@@ -3154,7 +3273,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               <Dialog modal open={Boolean(editingMessage)} onOpenChange={(open) => {
                 if (!open) { editDraftGeneration.current += 1; setEditingMessage(null); setEditingContent(""); setEditLimitError(null); }
               }}>
-                <DialogContent className={styles.editDialog} data-messages-type-scale srDescription="Update the text of your message."
+                <DialogContent className={styles.editDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Update the text of your message."
                   onOpenAutoFocus={(event) => {
                     event.preventDefault();
                     const input = editingInputRef.current;
@@ -3201,7 +3320,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   if (!open) setDeleteRequest(null);
                 }}
               >
-                <AlertDialogContent size="sm" data-messages-type-scale>
+                <AlertDialogContent size="sm" data-one-type-scale="16-14-12" data-messages-type-scale>
                   <AlertDialogHeader>
                     <AlertDialogTitle>
                       {deleteRequest?.scope === "everyone"
@@ -3230,7 +3349,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       </section>
       <AlertDialog open={Boolean(chatDeleteRequest && chatDeleteRequest.ownerId === userId)}
         onOpenChange={open => { if (!open && !deletingChat) setChatDeleteRequest(null); }}>
-        <AlertDialogContent size="sm" data-messages-type-scale>
+        <AlertDialogContent size="sm" data-one-type-scale="16-14-12" data-messages-type-scale>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete chat with {chatDeleteRequest ? conversationLabel(chatDeleteRequest.conversation) : "this person"} for you only?</AlertDialogTitle>
             <AlertDialogDescription className="sr-only">Deletes this chat for you only.</AlertDialogDescription>
@@ -3244,7 +3363,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         </AlertDialogContent>
       </AlertDialog>
       <Dialog modal open={newChatOpen} onOpenChange={setNewChatOpen}>
-        <DialogContent aria-modal="true" className={styles.newChatDialog} data-messages-type-scale srDescription="Choose a connection to message.">
+        <DialogContent aria-modal="true" className={styles.newChatDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Choose a connection to message.">
           <DialogHeader><DialogTitle>New chat</DialogTitle></DialogHeader>
           <input type="search" aria-label="Search connections" placeholder="Search connections"
             className={styles.newChatSearch} value={newChatQuery} onChange={(event) => {

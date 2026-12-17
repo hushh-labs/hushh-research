@@ -45,10 +45,20 @@ def account_schedule(
         if expected_email is not None
         else owner.for_calendar_account(account_id)
     )
-    return CalendarScheduleService(
-        calendar=GoogleCalendarService(db=owner.db, connections=account),
-        db=owner.db,
+    from hushh_mcp.services.pod_google_connections import (
+        PodCalendarProposalStore,
+        PodCalendarService,
+        PodGoogleConnections,
     )
+
+    calendar = (
+        PodCalendarService(
+            connections=account, proposals=PodCalendarProposalStore(connections=account)
+        )
+        if isinstance(account, PodGoogleConnections)
+        else GoogleCalendarService(db=owner.db, connections=account)
+    )
+    return CalendarScheduleService(calendar=calendar, db=owner.db)
 
 
 def _window_intersection(
@@ -516,12 +526,14 @@ class CalendarAccountBoardService:
         time_zone: str,
         days: int = 7,
         limit: int = 3,
+        prefer_buffer: bool = False,
     ) -> list[dict[str, str]]:
         """Earliest full-duration openings free on every connected account, else none."""
         from hushh_mcp.services.calendar_opening_selection import opening_options
 
         start, end = event_bounds(focus, time_zone)
-        minutes = int((end - start).total_seconds() // 60)
+        seconds = (end - start).total_seconds()
+        minutes = int((seconds + (59 if prefer_buffer else 0)) // 60)
         if not 1 <= minutes <= 1440:
             return []
         status = await self.connections.calendar_accounts_status(
@@ -574,6 +586,26 @@ class CalendarAccountBoardService:
                 ],
             )
         ]
+        if prefer_buffer:
+            # Editable time fields show minutes. A suggested instant must never
+            # round down into the busy interval preceding it.
+            rounded = []
+            for left, right in gaps:
+                minute = left.replace(second=0, microsecond=0)
+                if minute < left:
+                    minute += timedelta(minutes=1)
+                if right - minute >= timedelta(minutes=minutes):
+                    rounded.append((minute, right))
+            gaps = rounded
+            buffer = timedelta(minutes=5)
+            buffered = [
+                (left + buffer, right - buffer)
+                for left, right in gaps
+                if right - left >= end - start + 2 * buffer
+            ]
+            preferred = opening_options(buffered, minutes, limit)["openings"]
+            if preferred:
+                return preferred
         return opening_options(gaps, minutes, limit)["openings"]
 
     async def _account_busy(

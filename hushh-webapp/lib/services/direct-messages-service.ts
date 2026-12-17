@@ -56,8 +56,19 @@ export type DirectMessageConversation = {
   peerPhotoUrl: string | null;
   createdAt: string | null;
   lastMessageAt: string | null;
+  pinnedAt?: string | null;
+  archivedAt?: string | null;
   latestMessage: DirectMessage | null;
   unreadCount: number;
+};
+
+export type DirectMessageConversationPreferences = {
+  conversationId: string;
+  muted: boolean;
+  favorite: boolean;
+  pinnedAt: string | null;
+  archivedAt: string | null;
+  updatedAt: string | null;
 };
 
 export type DirectMessageInbox = {
@@ -232,6 +243,8 @@ function parseConversation(value: unknown): DirectMessageConversation | null {
     peerPhotoUrl: asTrimmedString(source.peerPhotoUrl),
     createdAt: asTrimmedString(source.createdAt),
     lastMessageAt: asTrimmedString(source.lastMessageAt),
+    pinnedAt: asTrimmedString(source.pinnedAt),
+    archivedAt: asTrimmedString(source.archivedAt),
     latestMessage: parseMessage(source.latestMessage),
     unreadCount: asNonNegativeInt(source.unreadCount),
   };
@@ -656,6 +669,50 @@ export class DirectMessagesService {
     return {
       readCount: payload.readCount,
       readAt: payload.readAt,
+    };
+  }
+
+  static async updateConversationPreferences(input: {
+    idToken: string;
+    conversationId: string;
+    muted?: boolean;
+    favorite?: boolean;
+    pinned?: boolean;
+    archived?: boolean;
+  }): Promise<DirectMessageConversationPreferences> {
+    const conversationId = input.conversationId.trim();
+    if (!conversationId) {
+      throw new DirectMessagesServiceRequestError(422, "Select a conversation first.", {
+        preflight: true,
+      });
+    }
+    const body: Record<string, boolean> = {};
+    if (typeof input.muted === "boolean") body.muted = input.muted;
+    if (typeof input.favorite === "boolean") body.favorite = input.favorite;
+    if (typeof input.pinned === "boolean") body.pinned = input.pinned;
+    if (typeof input.archived === "boolean") body.archived = input.archived;
+    if (!Object.keys(body).length) {
+      throw new DirectMessagesServiceRequestError(422, "Choose a chat setting to update.", {
+        preflight: true,
+      });
+    }
+    const response = await ApiService.apiFetch(
+      `/api/one/messages/conversations/${encodeURIComponent(conversationId)}/preferences`,
+      {
+        method: "PATCH",
+        cache: "no-store",
+        headers: authHeaders(input.idToken),
+        body: JSON.stringify(body),
+      },
+    );
+    const payload = await jsonOrThrow<Record<string, unknown>>(response);
+    return {
+      conversationId: asTrimmedString(payload.conversationId) ?? conversationId,
+      muted: payload.muted === true,
+      favorite: payload.favorite === true,
+      pinnedAt: asTrimmedString(payload.pinnedAt),
+      archivedAt: asTrimmedString(payload.archivedAt),
+      updatedAt: asTrimmedString(payload.updatedAt),
     };
   }
 

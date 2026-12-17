@@ -44,9 +44,11 @@ export function isFreshOneUseLink(link: Link) {
   return isOneUse(link.event) && link.event.is_active === true && link.uses === 0;
 }
 
-/** A link guests can still use: active, and not a spent single-use link. */
+/** A link guests can still use: active, within its expiration and use limit. */
 export function linkIsShareable(link: Link) {
-  return Boolean(link.event.is_active) && (!link.event.max_uses || !link.uses);
+  return Boolean(link.event.is_active)
+    && (!link.event.expires_at || Date.parse(link.event.expires_at) > Date.now())
+    && (!link.event.max_uses || link.uses < link.event.max_uses);
 }
 
 export function linkAddress(link: Link) {
@@ -57,8 +59,9 @@ export function linkAddress(link: Link) {
  * The writable account a new link books into: the one chosen in Calendar when it can be written to.
  * Anything else is left to the server, which picks the primary writable account.
  */
-export function chosenDestination(accounts: Account[], preferred?: string) {
-  return accounts.find((account) => account.writable && account.id === preferred)?.id;
+export function chosenDestination(accounts: Account[], preferred?: string, email?: string | null) {
+  return accounts.find((account) => account.writable && account.id === preferred
+    && (!email || (account.email ?? account.label).toLowerCase() === email.toLowerCase()));
 }
 
 /** The healthy connected accounts Calendar already knows, before the server has answered. */
@@ -66,9 +69,9 @@ export function statusAccounts(status?: GoogleCalendarStatus): Account[] {
   if (status?.accounts)
     return status.accounts
       .filter((account) => account.connected && account.status === "connected")
-      .map((account) => ({ id: account.account_id, label: account.google_email || account.account_id, writable: account.access_level === "manage" }));
+      .map((account) => ({ id: account.account_id, label: account.google_email || account.account_id, email: account.google_email, writable: account.access_level === "manage" }));
   if (status?.connected)
-    return [{ id: "default", label: status.google_email ? `Primary · ${status.google_email}` : "Primary", writable: status.access_level === "manage" }];
+    return [{ id: "default", label: status.google_email ? `Primary · ${status.google_email}` : "Primary", email: status.google_email, writable: status.access_level === "manage" }];
   return [];
 }
 

@@ -102,7 +102,7 @@ Use `running`, `idle`, `stalled`, `cleanup-failed` or `unclosed`. Record the las
 ## Bounded defaults
 
 1. Keep `agents.max_threads = 6` unless a later review proves a different cap is necessary.
-2. Keep `agents.max_depth = 1` unless a later review proves recursive delegation is worth the cost and predictability risk.
+2. Keep `agents.max_depth = 6` and `agents.max_warm_specialists = 2` governed by N-level lexicographic monotonic 2D lattice decay (`Carbon: medium, high` -> `Neon: medium, high, xhigh` -> `Hydrogen: low, medium, high`): at every hop `Model(child) <= Model(parent)` with thinking strictly within each model's supported window, cross-tier model step-downs (`Model(child) < Model(parent)`, including `Carbon(high) -> Neon(xhigh)`) satisfy strict capability decay across any supported child thinking tier, same-tier sub-orchestration hops obey `Thinking(child) <= Thinking(parent)` at `L1` and strict `Thinking(child) < Thinking(parent)` at `depth >= 2`, and `Hydrogen` (`low/medium/high`) serves strictly as a fast read-only terminal leaf without subagent spawn rights. Keep warm reusable domain specialists (`Carbon` / `Neon`, capped at `<= 2` retained idle sessions) on a byte-stable system-prompt prefix (sending wave updates as append-only tail messages via `send_message` or resume so prefix cache stays hot), sequentially close one-shot terminal leaves immediately after verified handoff, drain warm specialists at wave completion so child sessions and branched/shared workspaces never accumulate in memory or disk, and never spawn duplicate `node_modules`, `.venv`, or `.next` trees per subagent.
 3. The effective-spawn budget is the lesser of verified host slots and the repository cap, less reserved slots and all open children, floored at zero. Always reserve one thread for parent synthesis and recovery. Three total slots leave room for two children at most.
 4. Run `subagent_budget.py --host-slots 3 --open-agents 0 --requested-lanes 2 --max-new-lanes 2` with actual counts before dispatch. The fallback of two read-only evidence lanes is an estimate. Without verified capacity, continue locally. Replace `--open-agents` with one `--child-state` per retained child to account for stalled or unresolved cleanup. Count each child once.
 5. For authorized edits pass `--write-path` once per assigned repository-relative file per owner across existing and proposed work. Resolve duplicate claims before dispatch. Recheck dependencies and shared outputs separately. At handoff verify owned workers, descendants and temporary resources, then close sessions through supported controls. If unavailable, report it and never claim a thread or its memory was released.
@@ -200,7 +200,7 @@ Every delegated result should include:
 18. `site_reliability_engineer`: runtime reliability, recovery and operating evidence.
 19. `validation_simulation_engineer`: bounded qualification and failure simulation review.
 
-The verified 19-lane catalog is separate from execution capacity: keep 8–19 definitions, six threads and depth one. Catalog changes require the fleet audit and a recurring need; its `MAX_AGENT_COUNT` enforces the definition bound.
+The verified 19-lane catalog is separate from execution capacity: keep 8-19 definitions, six threads (`max_threads = 6`), and monotonic lattice ceiling six (`max_depth = 6`). Catalog changes require the fleet audit and a recurring need; its `MAX_AGENT_COUNT` enforces the definition bound.
 
 ## One portable framework
 
@@ -212,7 +212,7 @@ per-host adapters, startup hooks or generated Markdown copies of those lanes.
 2. Use active host controls; repo files do not register tools on hosts that do not
    load them. Check state: `send_message` reaches running agents; use supported
    follow-up or resume for idle or completed agents, then verify they are running.
-3. Keep lanes read-only and return file changes to the parent; inherit the parent's model unless the canonical lane gives a reviewed reason.
+3. Keep lanes read-only by default (unless explicit disjoint worker edits are authorized) and return file changes to the parent; select child model and thinking coordinates monotonically (`Carbon -> Neon -> Hydrogen`, defaulting domain workers to `Neon` and straightforward read-only leaf probes to `Hydrogen` when orchestrating from `Carbon`).
 
 Verify child terminal state, cleanup and supported closure before reclaiming capacity;
 if closure is unavailable, report it. Preserve the close freeze circuit breaker.

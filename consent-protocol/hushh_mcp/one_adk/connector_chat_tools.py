@@ -439,9 +439,12 @@ async def manage_connector(
             contact_creds = await asyncio.to_thread(
                 credentials.connector_account_credentials, "contacts"
             )
-            cred = next(
-                (c for c in contact_creds if c.status == credentials.STATUS_CONNECTED),
-                contact_creds[0] if contact_creds else None,
+            contact_statuses = [
+                (c, credentials.effective_credential_status(c)) for c in contact_creds
+            ]
+            cred, cred_status = next(
+                ((c, st) for c, st in contact_statuses if st == credentials.STATUS_CONNECTED),
+                contact_statuses[0] if contact_statuses else (None, credentials.STATUS_ABSENT),
             )
         except credentials.ConnectorCredentialsUnavailable:
             return {
@@ -458,13 +461,16 @@ async def manage_connector(
                     or getattr(item, "account_id", None)
                     or f"Contacts account {idx + 1}"
                 )[:80],
-                "status": str(getattr(item, "status", "connected")),
+                "status": str(item_status),
                 "primary": not bool(getattr(item, "account_id", "")),
             }
-            for idx, item in enumerate(contact_creds)
+            for idx, (item, item_status) in enumerate(contact_statuses)
         ]
-        connected = bool(cred is not None and cred.status == credentials.STATUS_CONNECTED)
-        needs_reauth = bool(cred is not None and cred.status == credentials.STATUS_NEEDS_REAUTH)
+        connected = bool(cred is not None and cred_status == credentials.STATUS_CONNECTED)
+        needs_reauth = bool(
+            not connected
+            and any(st == credentials.STATUS_NEEDS_REAUTH for _, st in contact_statuses)
+        )
         return _finish(
             {
                 "status": (
@@ -482,7 +488,11 @@ async def manage_connector(
                 "message": (
                     "Google Contacts is connected and ready."
                     if connected
-                    else "Connect Google Contacts in the card here to look up directory recipients."
+                    else (
+                        "Google Contacts needs reconnection. Use the card here to refresh access."
+                        if needs_reauth
+                        else "Connect Google Contacts in the card here to look up directory recipients."
+                    )
                 ),
             }
         )
@@ -528,17 +538,22 @@ async def manage_connector(
                     "message": f"Could not inspect {label} connection status right now.",
                 }
             # Status, permissions and the displayed roster must describe the same lookup.
+            provider_statuses = [
+                (cred, credentials.effective_credential_status(cred)) for cred in provider_creds
+            ]
             accounts_roster = [
                 {
                     "email": (cred.account_email or f"{label} account {index}")[:80],
-                    "status": cred.status,
+                    "status": eff_status,
                     "primary": not cred.account_id,
                 }
-                for index, cred in enumerate(provider_creds, start=1)
+                for index, (cred, eff_status) in enumerate(provider_statuses, start=1)
             ]
-            connected = any(cred.status == credentials.STATUS_CONNECTED for cred in provider_creds)
+            connected = any(
+                eff_status == credentials.STATUS_CONNECTED for _, eff_status in provider_statuses
+            )
             needs_reauth = any(
-                cred.status == credentials.STATUS_NEEDS_REAUTH for cred in provider_creds
+                eff_status == credentials.STATUS_NEEDS_REAUTH for _, eff_status in provider_statuses
             )
             if connected:
                 readable = any(

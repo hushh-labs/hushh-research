@@ -285,7 +285,7 @@ export function AdvisorWorkspace({
         <p role="status">Checking this request…</p>
       )}
       <AlertDialog open={endAction !== null} onOpenChange={(open) => { if (!open) setEndAction(null); }}>
-        <AlertDialogContent>
+        <AlertDialogContent data-one-type-scale="16-14-12">
           <AlertDialogHeader>
             <AlertDialogTitle>{endAction === "stop" ? "Cancel advisor review?" : "Cancel advisor request?"}</AlertDialogTitle>
             <AlertDialogDescription>
