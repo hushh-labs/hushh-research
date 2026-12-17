@@ -24,8 +24,8 @@ application source must be an exact SHA in protected `uat` history. A
 Main-only SHA is not a normal UAT source.
 
 For a direct UAT candidate, inspect prerequisites from `main` first. In Actions,
-select **Deploy to UAT → Run workflow → main → operation=inspect** and uncheck
-`preserve_paused_drive_worker`. Leave the remaining inputs at their defaults.
+select **Deploy to UAT → Run workflow → main → operation=inspect** and leave
+`preserve_paused_drive_worker` off. Leave the remaining inputs at their defaults.
 
 ```bash
 gh workflow run deploy-uat.yml --ref main -f operation=inspect -f preserve_paused_drive_worker=false
@@ -65,10 +65,12 @@ command, check the current hosted document configuration, serving drain mode,
 standalone worker inventory and scheduler state in the verified UAT region.
 Treat a failed inventory read as unknown. Keep operator-paused jobs paused.
 
-- The default `preserve_paused_drive_worker=true` refuses configured hosted
-  copies. When normal maintenance is active and no pause needs preserving,
-  verify the runtime scheduler grant and explicitly pass
-  `-f preserve_paused_drive_worker=false`.
+- The default is `preserve_paused_drive_worker=false`. Pass `true` only when a
+  standalone worker still exists and its jobs are paused on purpose. The
+  workflow refuses `true` before the deployment lock when both workers are
+  retired, and later when hosted copies are configured.
+- When a standalone worker exists and normal maintenance is active, verify the
+  runtime scheduler grant before dispatch.
 - For a backend change with normal maintenance, isolated UAT or
   `verify_candidate_before_promotion=true` requires a serving
   `consent-protocol-drive-worker` revision and processor compatibility.
