@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { files, session } from "../fixtures/files-workspace";
 
@@ -130,8 +130,15 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
       ),
     );
 
-    // 2. Confirm pending candidate update
-    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    // 2. Review the pending update in full before it is saved
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    const review = await screen.findByTestId("pending-memory-review");
+    expect(review.textContent).toContain("Prefers aisle seats");
+    expect(review.textContent).toContain("Goes to Travel.");
+    expect(review.textContent).toContain("Only you can see this.");
+    expect(files.wikiConfirmCandidate).not.toHaveBeenCalled();
+    fireEvent.click(within(review).getByRole("button", { name: "Confirm" }));
     await waitFor(() =>
       expect(files.wikiConfirmCandidate).toHaveBeenCalledWith(
         "wpr_aaaa1111bbbb2222",
