@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from api.routes.one.pod_session import verified_session
@@ -84,6 +84,18 @@ async def list_files(owner: Owner, parent: str = "root", cursor: str = "", trash
     try:
         async with operation() as library:
             return await library.list_folder(parent, cursor, trash=trash)
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc
+
+
+@router.get("/search")
+async def search_files(owner: Owner, q: Annotated[str, Query(max_length=200)] = ""):
+    """Owner search across names and the words inside small text files."""
+    from hushh_mcp.one_adk.files_tools import owner_search
+
+    try:
+        async with operation() as library:
+            return {"entries": await owner_search(library, q)}
     except (FilesRefused, PodMultiCloudStorageError) as exc:
         raise refusal(exc) from exc
 

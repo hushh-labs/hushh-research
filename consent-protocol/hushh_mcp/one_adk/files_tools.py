@@ -699,6 +699,31 @@ def _preview_card_for_entry(
     }
 
 
+async def owner_search(library: Any, query: str, *, limit: int = 30) -> list[dict[str, Any]]:
+    """Files-screen search for the owner: names first, then the same content
+    scanner chat uses, with the matching line. Honours per-file exclusions."""
+    clean = str(query or "").strip()
+    if not clean:
+        return []
+    settings = await library.settings()
+    collected = await _collect_entries(library, parent="root", recursive=True, settings=settings)
+    named = sorted(
+        (
+            (score, entry, rel_path)
+            for entry, rel_path in collected
+            if (score := _match_score(clean, entry, rel_path)) > 0
+        ),
+        key=lambda item: item[0],
+        reverse=True,
+    )
+    results = [{**entry, "path": rel_path, "match": "name"} for _, entry, rel_path in named]
+    seen = {str(item.get("id")) for item in results}
+    unmatched = [(e, p) for e, p in collected if str(e.get("id")) not in seen]
+    for entry, rel_path, line in await _content_matches(library, clean, unmatched):
+        results.append({**entry, "path": rel_path, "match": "content", "matchedLine": line})
+    return results[: max(1, min(int(limit), 50))]
+
+
 async def search_files(
     query: str,
     limit: int = 20,

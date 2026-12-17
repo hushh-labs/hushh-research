@@ -43,6 +43,8 @@ import { PersonalWikiPanel } from "./personal-wiki-panel";
 import { FilesLinkNotice } from "./files-link-notice";
 import { FilesEmptyTrash } from "./files-delete-forever";
 import { useFileTextSave } from "@/lib/files/use-file-text-save";
+import { useFilesContentSearch } from "@/lib/files/use-files-content-search";
+import { FilesSearchResults } from "./files-search-results";
 import {
   classifyFileLinkFailure,
   isFileLinkId,
@@ -174,6 +176,13 @@ export function FilesWorkspace({
       )
       .slice(0, 5);
   }, [inWikiFolder, trash, trimmedQuery, userId]);
+  const contentHits = useFilesContentSearch({
+    query,
+    hosting,
+    owner: userId,
+    entries,
+    enabled: available && !trash && !inWikiFolder,
+  });
   const switchFilesSection = useCallback((value: "files" | "wiki") => {
     setSelectMode(false);
     setSelectedIds(new Set());
@@ -1042,6 +1051,11 @@ export function FilesWorkspace({
                     onCancel={() => setEdit(null)}
                   />
                 ) : null}
+                <FilesSearchResults
+                  hits={contentHits}
+                  shownIds={new Set(visibleEntries.map((item) => item.id))}
+                  onOpen={(hit) => openEntryRef.current(hit)}
+                />
                 {wikiSearchHits.length > 0 ? (
                   <div className="bg-foreground/[0.015]" data-testid="files-wiki-search-hits">
                     <div className="px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground sm:px-4">
@@ -1175,7 +1189,7 @@ export function FilesWorkspace({
                     signal={work.current.signal}
                   />
                 ) : null}
-                {!visibleEntries.length && !wikiSearchHits.length && !message && !loading ? (
+                {!visibleEntries.length && !wikiSearchHits.length && !contentHits.length && !message && !loading ? (
                   <p className="p-6 text-sm text-muted-foreground">
                     {query
                       ? "No matching files or wiki notes found."
