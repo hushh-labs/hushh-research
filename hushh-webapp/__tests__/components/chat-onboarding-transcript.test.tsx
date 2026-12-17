@@ -147,7 +147,7 @@ afterEach(() => {
 });
 
 describe("first onboarding message & generative reveal", () => {
-  it("progressively reveals the concise lowercase hussh welcome and mounts the Beat 1 A2UI name card", async () => {
+  it("progressively reveals the plain welcome and mounts the Beat 1 A2UI name card", async () => {
     setReducedMotion(false);
     render(<Harness />);
 
@@ -161,7 +161,7 @@ describe("first onboarding message & generative reveal", () => {
 
     await waitFor(() =>
       expect(bubble.textContent).toContain(
-        "Welcome, Kushal. I am One, your private agent on hussh. Two quick touches to make this space yours.",
+        "Hi Kushal, I'm One. I do your daily work for you, with a team of agents: mail, meetings, money, files.",
       ),
     );
     await waitFor(() => expect(bubble.getAttribute("data-message-status")).toBe("done"));
@@ -172,9 +172,12 @@ describe("first onboarding message & generative reveal", () => {
     expect(welcomeStatuses.at(-1)).toBe("done");
 
     await waitFor(() => expect(screen.getByTestId("chat-onboarding-name-card")).toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "One" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "One" })).toBeNull();
     expect(screen.getByRole("button", { name: "Jack" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Max" })).toBeInTheDocument();
+    // A conversation, not a survey: no step counter and no skip explanation.
+    expect(screen.queryByText(/Step \d of \d/)).toBeNull();
+    expect(screen.queryByText(/rename your private agent anytime/i)).toBeNull();
   });
 
   it("shows full text and Beat 1 card immediately under reduced motion", async () => {
@@ -216,7 +219,7 @@ describe("2-beat A2UI onboarding conversation", () => {
 
     for (let step = 0; step < 2; step += 1) {
       expect(screen.getByTestId("onboarding-resolved")).toHaveTextContent("false");
-      await screen.findByText(`Step ${step + 1} of 2`);
+      await screen.findByTestId(step === 0 ? "chat-onboarding-name-card" : "chat-onboarding-tone-card");
       expect(screen.queryByRole("group", { name: "Start a conversation" })).toBeNull();
       fireEvent.click(await screen.findByRole("button", { name: "Skip" }));
     }
@@ -313,11 +316,9 @@ describe("2-beat A2UI onboarding conversation", () => {
   it("moves between Beat 1 controls with arrow keys", async () => {
     setReducedMotion(true);
     render(<Harness />);
-    const first = await screen.findByRole("button", { name: "One" });
+    const first = await screen.findByRole("button", { name: "Jack" });
     first.focus();
     fireEvent.keyDown(first, { key: "ArrowRight" });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Jack" }));
-    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Max" }));
   });
 });
