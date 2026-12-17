@@ -303,9 +303,7 @@ def is_plaid_fast_unconnected(state: Any) -> bool:
     auth_connected = state.get(STATE_PLAID_AUTHORITATIVE_CONNECTED)
     if auth_connected is True:
         return False
-    posture_text = resolve_request_secret(
-        state.get(STATE_PLAID_POSTURE), preserve_whitespace=True
-    )
+    posture_text = resolve_request_secret(state.get(STATE_PLAID_POSTURE), preserve_whitespace=True)
     if isinstance(posture_text, str) and posture_text.strip():
         return False
     voice_ctx = state.get("hussh:voice_context")

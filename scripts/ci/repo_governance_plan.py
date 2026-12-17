@@ -20,6 +20,14 @@ MAX_CHANGED_PATHS = 16384
 MAX_PATH_BYTES = 2048
 REGRESSION_GROUPS = ("controller", "retention", "agent")
 VALID_LEVELS = ("focused", "release", "diagnostic")
+ACCOUNT_DELETION_TESTS = (
+    "scripts/ci/test_stranded_recovery.py",
+    "scripts/ci/test_dark_lifecycle_review.py",
+    "scripts/ci/test_verify_dark_schema.py",
+    "scripts/ci/test_verify_dark_inventory.py",
+    "scripts/ci/test_qualify_dark_lifecycle.py",
+    "consent-protocol/tests/test_account_deletion_release_workflow.py",
+)
 RELEASE_CONTROLLER_TESTS = (
     "consent-protocol/tests/test_secret_metadata_inventory.py",
     "consent-protocol/tests/test_managed_provider_collection.py",
@@ -239,8 +247,7 @@ RiskSnapshot.load(str(manifest))
         "account-deletion-release-workflow",
         "uv", "run", "--frozen", "--project", "consent-protocol",
         "python", "-m", "pytest", "-q",
-        "scripts/ci/test_stranded_recovery.py",
-        "consent-protocol/tests/test_account_deletion_release_workflow.py",
+        *ACCOUNT_DELETION_TESTS,
         groups=("controller",),
     ),
     _check("passkey-domain-associations", "python3", "scripts/ci/test_verify_passkey_domain_associations.py", groups=("controller",)),
@@ -404,6 +411,10 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
     if path in {
         "scripts/ci/verify_stranded_recovery.py",
         "scripts/ci/reconcile_stranded_recovery.py",
+        "scripts/ci/review_dark_lifecycle.py",
+        "scripts/ci/verify_dark_schema.py",
+        "scripts/ci/verify_dark_inventory.py",
+        "scripts/ci/qualify_dark_lifecycle.py",
         "consent-protocol/tests/helpers/drive_worker_gcloud.py",
         "consent-protocol/config/email-auth/disposable-domains.txt",
         "consent-protocol/config/email-auth/risk-manifest.json",
@@ -414,8 +425,7 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
         "consent-protocol/tests/test_production_emergency.py",
         "consent-protocol/tests/test_uat_deploy_parallelism.py",
         "consent-protocol/tests/helpers/document_delivery_ci.py",
-        "scripts/ci/test_stranded_recovery.py",
-        "consent-protocol/tests/test_account_deletion_release_workflow.py",
+        *ACCOUNT_DELETION_TESTS,
         *RESTORATION_FIXTURE_INPUTS,
         *RELEASE_CONTROLLER_TESTS,
         "scripts/ci/capture_managed_provider_receipt.py",
