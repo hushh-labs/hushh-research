@@ -134,7 +134,7 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     // one path that recovers a device whose provider cannot produce a NEW fix.
     const LAST_RESORT_RESERVE_MS = 4_000;
 
-    const overallDeadlineAt = Date.now() + timeoutMs + OVERALL_GRACE_MS;
+    let overallDeadlineAt = Date.now() + timeoutMs + OVERALL_GRACE_MS;
     const remainingMs = () => Math.max(0, overallDeadlineAt - Date.now());
 
     // Always an Error (never a bare `{ code: 3 }` literal): downstream
@@ -352,6 +352,32 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
           if (best) finish(best);
           else finish(null, timeoutError());
         }, budgetMs);
+
+        // If a real browser Permissions API confirms the geolocation prompt is
+        // currently awaiting user approval ("prompt"), extend the deadline so
+        // reading and clicking "Allow" never fails attempt 1 prematurely.
+        if (
+          !options?.knownGranted &&
+          typeof navigator !== "undefined" &&
+          "permissions" in navigator &&
+          typeof navigator.permissions?.query === "function"
+        ) {
+          void navigator.permissions
+            .query({ name: "geolocation" as PermissionName })
+            .then((status) => {
+              if (status.state === "prompt" && !settled && !best && timer !== null) {
+                clearTimeout(timer);
+                overallDeadlineAt = Math.max(overallDeadlineAt, Date.now() + 26_000);
+                timer = setTimeout(() => {
+                  if (best) finish(best);
+                  else finish(null, timeoutError());
+                }, Math.max(budgetMs, 20_000));
+              }
+            })
+            .catch(() => {
+              // Permissions API unavailable or unsupported; keep standard budget.
+            });
+        }
       });
 
     const attempt = (enableHighAccuracy: boolean) => {

@@ -143,26 +143,30 @@ export function SavedLocationDetailFields({
 
       {categoryPicker}
 
-      {category === "other" ? (
-        <div className="[animation:saveLocFadeIn_.2s_ease-out_both]">
-          <label data-location-type-role="form-label"
-            htmlFor="onboarding-saved-location-name"
-            className={controlLabelClassName}
-          >
-            Name it
-          </label>
-          <input data-location-type-role="input"
-            id="onboarding-saved-location-name"
-            type="text"
-            value={customLabel}
-            onChange={(event) => setCustomLabel(event.target.value)}
-            disabled={interactionBusy}
-            maxLength={40}
-            placeholder="Gym, parents' house"
-            className={controlInputClassName}
-          />
-        </div>
-      ) : null}
+      <div className="[animation:saveLocFadeIn_.2s_ease-out_both]">
+        <label data-location-type-role="form-label"
+          htmlFor="onboarding-saved-location-name"
+          className={controlLabelClassName}
+        >
+          Name it
+        </label>
+        <input data-location-type-role="input"
+          id="onboarding-saved-location-name"
+          type="text"
+          value={customLabel}
+          onChange={(event) => setCustomLabel(event.target.value)}
+          disabled={interactionBusy}
+          maxLength={40}
+          placeholder={
+            category === "home"
+              ? "Home"
+              : category === "work"
+                ? "Work"
+                : "Gym, parents' house"
+          }
+          className={controlInputClassName}
+        />
+      </div>
 
     </section>
   );
