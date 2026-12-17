@@ -938,12 +938,74 @@ def test_superseded_queue_cancellation_preserves_legacy_parallel_groups():
     workflow = yaml.safe_load((root / ".github/workflows/queue-validation.yml").read_text())
     concurrency = workflow["concurrency"]
     assert concurrency["cancel-in-progress"] is True
-    assert concurrency["group"] == (
-        'queue-${{ contains(fromJSON(\'["refs/heads/main","refs/heads/dev","refs/heads/uat"]\'), '
-        'github.event.merge_group.base_ref) && github.event.merge_group.base_ref || github.ref }}')
+    assert concurrency["group"] == "queue-${{ github.ref }}"
+    for job_name in ("admission", "ci-status"):
+        authority_step = next(
+            step for step in workflow["jobs"][job_name]["steps"]
+            if step.get("with", {}).get("path") == ".queue-authority"
+        )
+        assert authority_step["with"]["ref"] == "${{ github.event.merge_group.base_sha }}"
     policy = json.loads((root / "config/ci-governance.json").read_text())
-    assert policy["repository"]["merge_queue_max_entries_to_build"] == 1
+    assert policy["repository"]["merge_queue_max_entries_to_build"] == 5
     assert policy["repository"]["merge_queue_max_entries_to_merge"] == 5
+
+
+def test_queue_merge_chain_supports_speculative_stacked_and_batched_settlement():
+    # Speculative pos >= 2 at admission: live_base=BASE precedes group_base=FIRST.
+    assert queue.queue_merge_chain(BASE, FIRST, SECOND, parents) == [BASE, FIRST, SECOND]
+    # Speculative pos >= 2 after pos 1 settles: live_base=FIRST == group_base.
+    assert queue.queue_merge_chain(FIRST, FIRST, SECOND, parents) == [FIRST, SECOND]
+    # Multi-PR batch after pos 1 settles: group_base=BASE precedes live_base=FIRST.
+    assert queue.queue_merge_chain(FIRST, BASE, SECOND, parents) == [BASE, FIRST, SECOND]
+    # Out-of-chain destination advance fails closed with Destination advanced.
+    def strict_parents(*args):
+        commit = args[-1]
+        if commit in {FIRST, SECOND}:
+            return parents(*args)
+        return "0" * 40  # non-merge base commit reached before divergent live_base
+
+    with pytest.raises(queue.Refused, match="Destination advanced"):
+        queue.queue_merge_chain("9" * 40, FIRST, SECOND, strict_parents)
+
+
+def test_parallel_speculative_queue_settles_exact_first_parent_predecessor_prefix(tmp_path, monkeypatch):
+    policy = {"main": {"restrict_writes_to_merge_users": True,
+                       "merge_users": ["merger"], "protected_pipeline_edit_users": ["owner"]},
+              "pr_train": {"review_bypass_users": ["maintainer"]}}
+    fingerprint = queue.policy_fingerprint(policy, "dev")
+    m1 = {"entry": "e1", "number": 101, "head": HEAD1, "combined": FIRST,
+          "requester": "maintainer", "protected_approvals": []}
+    m2 = {"entry": "e2", "number": 102, "head": HEAD2, "combined": SECOND,
+          "requester": "maintainer", "protected_approvals": []}
+    recorded = {"repository": "hushh-labs/hushh-research", "branch": "dev",
+                "base": BASE, "head": SECOND, "tree": "f" * 40,
+                "members": [m1, m2], "policy_revision": HEAD1,
+                "policy_fingerprint": fingerprint}
+    observed = {**recorded, "base": FIRST, "members": [m2]}
+    v1 = {"number": 101, "head": HEAD1, "run": 11, "attempt": 1}
+    v2 = {"number": 102, "head": HEAD2, "run": 12, "attempt": 1}
+    receipt = tmp_path / "queue.json"
+    receipt.write_text(json.dumps({"state": recorded, "validations": [v1, v2], "reuse": False}))
+    monkeypatch.setenv("COMBINED_RESULT", "success")
+    with patch.object(sys, "argv", ["queue_combined_result.py", "finish", "--receipt", str(receipt)]), \
+         patch.object(queue, "snapshot", return_value=observed), \
+         patch.object(queue, "current_validations", return_value=[v2]):
+        queue.main()
+
+    # Negative control 1: unrelated destination commit outside predecessor chain is refused.
+    unrelated = {**observed, "base": "9" * 40}
+    with patch.object(sys, "argv", ["queue_combined_result.py", "finish", "--receipt", str(receipt)]), \
+         patch.object(queue, "snapshot", return_value=unrelated), \
+         patch.object(queue, "current_validations", return_value=[v2]):
+        with pytest.raises(queue.Refused, match="changed"):
+            queue.main()
+
+    # Negative control 2: remaining PR validation attempt mutation is refused.
+    with patch.object(sys, "argv", ["queue_combined_result.py", "finish", "--receipt", str(receipt)]), \
+         patch.object(queue, "snapshot", return_value=observed), \
+         patch.object(queue, "current_validations", return_value=[{**v2, "attempt": 2}]):
+        with pytest.raises(queue.Refused, match="validation run or attempt changed"):
+            queue.main()
 
 
 def test_api_truncated_release_train_reuses_only_complete_green_matrix():
