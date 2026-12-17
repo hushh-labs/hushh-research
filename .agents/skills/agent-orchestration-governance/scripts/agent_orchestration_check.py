@@ -152,8 +152,29 @@ def validate_config(root: Path, errors: list[str]) -> None:
         return
     if agents.get("max_threads") != 6:
         errors.append(f"{config_path}: agents.max_threads must equal 6")
-    if agents.get("max_depth") != 1:
-        errors.append(f"{config_path}: agents.max_depth must equal 1")
+    if agents.get("max_depth") != 6:
+        errors.append(f"{config_path}: agents.max_depth must equal 6")
+    if agents.get("max_warm_specialists") != 2:
+        errors.append(f"{config_path}: agents.max_warm_specialists must equal 2")
+    if agents.get("model_tier_order") != ["hydrogen", "neon", "carbon"]:
+        errors.append(
+            f"{config_path}: agents.model_tier_order must equal ['hydrogen', 'neon', 'carbon']"
+        )
+    if agents.get("thinking_tier_order") != ["low", "medium", "high", "xhigh"]:
+        errors.append(
+            f"{config_path}: agents.thinking_tier_order must equal ['low', 'medium', 'high', 'xhigh']"
+        )
+    expected_supported = {
+        "carbon": ["medium", "high"],
+        "neon": ["medium", "high", "xhigh"],
+        "hydrogen": ["low", "medium", "high"],
+    }
+    if agents.get("model_supported_thinking") != expected_supported:
+        errors.append(
+            f"{config_path}: agents.model_supported_thinking must equal {expected_supported}"
+        )
+    if agents.get("monotonic_lattice_decay") is not True:
+        errors.append(f"{config_path}: agents.monotonic_lattice_decay must equal true")
 
 
 def validate_delegation_router(root: Path, errors: list[str]) -> None:
@@ -166,6 +187,8 @@ def validate_delegation_router(root: Path, errors: list[str]) -> None:
         "auto_spawn_authorized",
         "parent_authority",
         "default_reasoning_effort",
+        "recommended_model_tier",
+        "lattice_policy",
         "repo_global_auto_spawn",
         "repo_intent_lane_match",
         "phase",
@@ -206,7 +229,12 @@ def validate_subagent_budget_policy(root: Path, errors: list[str]) -> None:
         "DEFAULT_RECOVERY_SLOT = 1",
         "DEFAULT_MAX_NEW_LANES = 2",
         "EXPECTED_MAX_THREADS = 6",
-        "EXPECTED_MAX_DEPTH = 1",
+        "EXPECTED_MAX_DEPTH = 6",
+        "EXPECTED_MAX_WARM_SPECIALISTS = 2",
+        "MODEL_TIER_ORDER = (\"hydrogen\", \"neon\", \"carbon\")",
+        "THINKING_TIER_ORDER = (\"low\", \"medium\", \"high\", \"xhigh\")",
+        "MODEL_SUPPORTED_THINKING",
+        "validate_monotonic_delegation",
         "live host state is not exposed",
         "close_hung",
     ]
@@ -475,7 +503,7 @@ def run_self_test() -> list[str]:
         root = Path(temporary)
         (root / ".agents").mkdir()
         external = root / "external.json"
-        external.write_text('{"agents": {"max_threads": 6, "max_depth": 1}}')
+        external.write_text('{"agents": {"max_threads": 6, "max_depth": 6}}')
         (root / ".agents/config.json").symlink_to(external)
         errors = []
         boundary["validate_source_confinement"](root, errors)
@@ -543,6 +571,30 @@ def run_self_test() -> list[str]:
             pass
         else:
             failures.append("a root entrypoint bypass must be rejected")
+    budget_mod = runpy.run_path(str(Path(__file__).with_name("subagent_budget.py")))
+    check_lattice = budget_mod["validate_monotonic_delegation"]
+    if check_lattice("carbon", "high", "neon", "xhigh", depth=1, child_can_delegate=True):
+        failures.append("Carbon(high) -> Neon(xhigh) cross-tier step-down at depth 1 must pass")
+    if check_lattice("neon", "xhigh", "neon", "high", depth=2, child_can_delegate=True):
+        failures.append("Neon(xhigh) -> Neon(high) at depth 2 must pass strict step-down validation")
+    if check_lattice("neon", "medium", "hydrogen", "low", depth=3, child_can_delegate=False):
+        failures.append("Neon(medium) -> Hydrogen(low) terminal leaf at depth 3 must pass")
+    if check_lattice("neon", "medium", "hydrogen", "high", depth=3, child_can_delegate=False):
+        failures.append("Neon(medium) -> Hydrogen(high) cross-tier terminal leaf at depth 3 must pass")
+    if not check_lattice("carbon", "xhigh", "neon", "high", depth=1):
+        failures.append("Carbon(xhigh) must fail because Carbon supports medium and high only")
+    if not check_lattice("neon", "high", "neon", "low", depth=2):
+        failures.append("Neon(low) must fail because Neon supports medium, high, and xhigh only")
+    if not check_lattice("neon", "medium", "hydrogen", "xhigh", depth=2):
+        failures.append("Hydrogen(xhigh) must fail because Hydrogen supports low, medium, and high only")
+    if not check_lattice("neon", "medium", "carbon", "medium", depth=1):
+        failures.append("Neon -> Carbon upward model escalation must fail")
+    if not check_lattice("neon", "medium", "neon", "high", depth=1):
+        failures.append("Neon(medium) -> Neon(high) upward thinking escalation must fail")
+    if not check_lattice("neon", "medium", "neon", "medium", depth=2):
+        failures.append("non-decaying equal coordinate at depth >= 2 must fail")
+    if not check_lattice("neon", "medium", "hydrogen", "low", depth=2, child_can_delegate=True):
+        failures.append("Hydrogen with subagent delegation enabled must fail terminal-leaf check")
     return failures
 
 

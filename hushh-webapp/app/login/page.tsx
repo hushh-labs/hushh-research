@@ -15,6 +15,7 @@ import {
   loginRouteWithoutAuthSessionNotice,
   readAuthSessionLandingNotice,
 } from "@/lib/auth/session-invalidation";
+import { normalizeInternalRouteHref } from "@/lib/navigation/routes";
 
 function useSafeAuth() {
   try {
@@ -53,8 +54,9 @@ function LoginContent() {
   const searchParamsString = searchParams.toString();
   // Empty means an organic sign-in. Do not manufacture `/` as a redirect:
   // it is the public welcome route and must never participate in private
-  // capability/persona routing after authentication.
-  const redirectPath = searchParams.get("redirect") || "";
+  // capability/persona routing after authentication. Reject external URLs
+  // at the login entry boundary (CASA AL2 5.1.2).
+  const redirectPath = normalizeInternalRouteHref(searchParams.get("redirect")) ?? "";
 
   useEffect(() => {
     const rawNotice = searchParams.get(AUTH_SESSION_NOTICE_QUERY_PARAM);

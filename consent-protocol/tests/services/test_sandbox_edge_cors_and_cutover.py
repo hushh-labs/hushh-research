@@ -254,3 +254,40 @@ def test_edge_gateway_fails_fast_with_unavailable_on_terminal_hydration_error(
     assert resp.headers.get("access-control-allow-origin") == "https://dev.one.hussh.ai"
     assert resp.json()["detail"]["code"] == SANDBOX_HYDRATION_FAILED_CODE
     assert resp.json()["detail"]["phase"] == "unlocking"
+
+
+def test_edge_gateway_hides_docs_in_production_and_attaches_security_headers(monkeypatch):
+    monkeypatch.delenv("ENABLE_PROD_API_DOCS", raising=False)
+    prod_manager = SandboxEdgeGatewayManager(
+        claim_client=_StubClaimClient(),
+        master_seed=b"m" * 32,
+        deploy_env="production",
+    )
+    prod_app = create_sandbox_edge_gateway_app(prod_manager, enable_reaper=False)
+    with TestClient(prod_app) as client:
+        health = client.get("/health")
+        assert health.status_code == 200
+        assert health.headers.get("x-content-type-options") == "nosniff"
+        assert health.headers.get("x-frame-options") == "DENY"
+        assert health.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+        assert "usb=()" in (health.headers.get("permissions-policy") or "")
+        assert (
+            health.headers.get("content-security-policy")
+            == "default-src 'none'; frame-ancestors 'none'"
+        )
+        assert (
+            health.headers.get("strict-transport-security") == "max-age=31536000; includeSubDomains"
+        )
+        for doc_path in ("/docs", "/redoc", "/openapi.json"):
+            assert client.get(doc_path).status_code == 404, doc_path
+
+    # Negative control: dev edge gateway keeps docs reachable.
+    dev_manager = SandboxEdgeGatewayManager(
+        claim_client=_StubClaimClient(),
+        master_seed=b"m" * 32,
+        deploy_env="dev",
+    )
+    dev_app = create_sandbox_edge_gateway_app(dev_manager, enable_reaper=False)
+    with TestClient(dev_app) as client:
+        assert client.get("/docs").status_code == 200
+        assert client.get("/docs").headers.get("content-security-policy") is None
