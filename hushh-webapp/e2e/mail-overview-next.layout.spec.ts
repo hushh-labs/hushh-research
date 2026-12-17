@@ -25,7 +25,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => disposeFixture?.());
 
-async function open(page: Page, width: number, theme: "light" | "dark", scenario: string, brokenAvatar = false) {
+async function open(page: Page, width: number, theme: "light" | "dark", scenario: string) {
   await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
   await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
   const errors: string[] = [];
@@ -33,7 +33,7 @@ async function open(page: Page, width: number, theme: "light" | "dark", scenario
   await page.route("http://localhost/fixture.js", (route) => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
   await page.route("http://localhost/overview", (route) => route.fulfill({
     contentType: "text/html; charset=utf-8",
-    body: `<!doctype html><html class="${theme}" data-scenario="${scenario}" ${brokenAvatar ? 'data-avatar="broken"' : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+    body: `<!doctype html><html class="${theme}" data-scenario="${scenario}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
   }));
   await page.goto("http://localhost/overview");
   await awaitProductFont(page);
@@ -306,8 +306,7 @@ test("One card on its own is one column, never stretched across two", async ({ p
 for (const width of [360, 393, 768, 1440]) {
   for (const theme of ["light", "dark"] as const) {
     test(`All Mail ${theme} at ${width}px shows source in details and keeps sender lines clear`, async ({ page }, testInfo) => {
-      const brokenAvatar = width === 360;
-      const errors = await open(page, width, theme, "allmail", brokenAvatar);
+      const errors = await open(page, width, theme, "allmail");
       await expect(page.getByTestId("mail-brief")).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
@@ -332,22 +331,16 @@ for (const width of [360, 393, 768, 1440]) {
         await expect(sender).not.toContainText(/neha@hushh\.ai|neha\.personal@example\.com/);
         const senderAvatar = card.getByTestId("attention-sender-avatar");
         const mailboxAvatar = card.getByTestId("attention-mailbox-avatar");
-        if (brokenAvatar) {
-          await expect(senderAvatar.locator('[data-slot="avatar-fallback"]')).toHaveText("PS");
-          await expect(mailboxAvatar.locator('[data-slot="avatar-fallback"]')).toHaveText("N");
-          await expect(card.getByTestId("attention-people").locator('[data-slot="avatar-image"]')).toHaveCount(0);
-        } else {
-          await expect(senderAvatar.locator("img")).toHaveAttribute("src", /navy/);
-          await expect(mailboxAvatar.locator("img")).toBeVisible();
-        }
+        await expect(senderAvatar.locator('[data-slot="avatar-fallback"]')).toHaveText("PS");
+        await expect(card.getByTestId("attention-people").locator("img")).toHaveCount(0);
+        const mailboxInitials = await mailboxAvatar.innerText();
         await card.getByTestId("attention-open").click();
         const origin = page.getByTestId("attention-detail").getByTestId("mail-origin");
         await expect(origin.getByText("Mailbox", { exact: true })).toBeVisible();
         const mailbox = (await origin.innerText()).replace(/^Mailbox\s*/, "").trim();
-        if (!brokenAvatar) {
-          await expect(page.getByTestId("attention-detail").getByTestId("attention-mailbox-avatar").locator("img"))
-            .toHaveAttribute("src", mailbox === "neha@hushh.ai" ? /purple/ : /teal/);
-        }
+        expect(mailboxInitials).toBe(mailbox === "neha@hushh.ai" ? "NE" : "NP");
+        await expect(page.getByTestId("attention-detail").getByTestId("attention-mailbox-avatar")).toHaveText(mailboxInitials);
+        await expect(page.getByTestId("attention-detail").getByRole("button", { name: new RegExp(mailbox.replaceAll(".", "\\.")) })).toBeVisible();
         firstTwo.push(mailbox);
         await page.keyboard.press("Escape");
         await expect(page.getByTestId("attention-detail")).toHaveCount(0);

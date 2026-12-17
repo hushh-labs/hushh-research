@@ -309,6 +309,7 @@ DELETE,POST /api/one/location/circles/{circle_id}/invite-code
 GET /api/one/location/circles/{circle_id}/members
 DELETE /api/one/location/circles/{circle_id}/members/me
 DELETE /api/one/location/circles/{circle_id}/members/{member_user_id}
+PATCH /api/one/location/circles/{circle_id}/members/{member_user_id}/role
 GET /api/one/location/circles/{circle_id}/overview
 POST /api/one/location/grants
 POST /api/one/location/grants/revoke-all

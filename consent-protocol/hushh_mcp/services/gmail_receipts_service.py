@@ -1878,6 +1878,11 @@ class GmailReceiptsService:
             "status": status_text,
             "google_email": (_clean_text(row.get("google_email")) or None) if row else None,
             "google_sub": (_clean_text(row.get("google_sub")) or None) if row else None,
+            "mailbox_grant_revision": (
+                str(row["followup_read_generation"])
+                if connected and row and row.get("followup_read_generation")
+                else None
+            ),
             "scope_csv": _clean_text(row.get("scope_csv")) if row else "",
             "compose_permission_granted": connected
             and _GMAIL_COMPOSE_SCOPE in self._granted_scopes(row),
@@ -3818,6 +3823,7 @@ class GmailReceiptsService:
                             connection.revoked,
                             connection.google_email,
                             connection.google_sub,
+                            connection.followup_read_generation,
                             connection.scope_csv,
                             connection.send_enabled,
                             connection.last_sync_at,
@@ -3889,6 +3895,7 @@ class GmailReceiptsService:
             "revoked",
             "google_email",
             "google_sub",
+            "followup_read_generation",
             "scope_csv",
             "send_enabled",
             "last_sync_at",
