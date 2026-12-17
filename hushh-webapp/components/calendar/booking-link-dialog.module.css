@@ -30,12 +30,12 @@
 .shareActions button { min-inline-size: 6.25rem; min-block-size: 2.75rem; }
 .tray { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; padding-block: .75rem 0; border-top: 1px solid var(--app-separator); animation: link-enter 180ms ease-out; }
 .shareApp { display: grid; min-inline-size: 3.25rem; justify-items: center; gap: .3rem; border-radius: .65rem; color: var(--app-label); font-size: .72rem; line-height: 1.2; }
-.shareTile { display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; border-radius: 28%; background: var(--app-neutral-fill); transition: transform 120ms ease, filter 120ms ease; }
+.shareTile { display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; border-radius: 28%; background: var(--app-neutral-fill); transition: opacity 120ms ease, filter 120ms ease; }
 .shareTile[data-app="WhatsApp"] { color: white; background: #087f5b; }
 .shareTile[data-app="LinkedIn"] { color: white; background: #0a66c2; }
 .shareTile[data-app="X"] { color: white; background: #161616; }
 .shareTile[data-app="Email"] { color: var(--app-accent); background: var(--app-accent-tint); }
 .shareApp:hover .shareTile { filter: brightness(1.12); }
-.shareApp:active .shareTile { transform: scale(.94); }
+.shareApp:active .shareTile { opacity: .82; }
 @keyframes link-enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .ready, .tray { animation: none; } .shareTile { transition: none; } }
