@@ -1001,6 +1001,9 @@ class DirectMessagesService:
             "createdAt": _iso(row.get("created_at")),
             "readAt": _iso(row.get("read_at")),
             "deliveredAt": _iso(row.get("delivered_at") or row.get("read_at")),
+            # Keep the legacy status fallback while exposing a real recorded
+            # acknowledgement separately for participant-authorized details.
+            "deliveryAcknowledgedAt": _iso(row.get("delivered_at")),
             "editedAt": _iso(row.get("edited_at")),
             "deletedForEveryoneAt": deleted_for_everyone_at,
             "replyTo": reply_to,
