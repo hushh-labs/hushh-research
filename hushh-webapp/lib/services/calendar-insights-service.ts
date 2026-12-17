@@ -204,7 +204,7 @@ export class CalendarInsightsService {
       );
     }
     const value: unknown = await response.json();
-    if ((path === "meetings" && (!record(body) || body.mode !== "history") && !validLibrary(value)) || (path === "meetings/detail" && !validDetail(value))) {
+    if ((path === "meetings" && (!record(body) || !["activity", "archive", "history"].includes(String(body.mode))) && !validLibrary(value)) || (path === "meetings/detail" && !validDetail(value))) {
       throw new Error("Meeting information was incomplete. Refresh and try again.");
     }
     return value as T;

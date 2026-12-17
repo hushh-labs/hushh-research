@@ -319,7 +319,13 @@ def _build_mail_calendar_cue(
         and (providers is None or "calendar" in providers)
     ):
         contacts = providers is None or "contacts" in providers
-        cue += "\n\nCALENDAR: Use calendar_free_slots, slot_ordinal, event_attendee_ordinals"
+        cue += (
+            "\n\nCALENDAR: Read-only requests stay read-only. For explicit booking link creation, "
+            "call propose_calendar_booking_link with owner settings before event or guest reads "
+            "(single-use: settings.max_uses=1). For date limits first verify exact bounds via "
+            "calendar_schedules and pass settings.schedule_id, else explain and withhold the proposal. "
+            "Use calendar_free_slots, slot_ordinal, event_attendee_ordinals"
+        )
         if mail_admitted and direct_mail:
             cue += ", mail_sender_ordinal"
         if contacts:
