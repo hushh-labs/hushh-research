@@ -487,6 +487,13 @@ function stoppedGrantKey(scope: string, requestId?: string | null) {
   return requestId?.trim() || scope;
 }
 
+function connectionName(entry: ConsentCenterEntry) {
+  return requesterShortName(
+    resolveCounterpartLabel(entry),
+    entry.counterpart_type === "person",
+  );
+}
+
 function filterConsentSurfaceEntries(
   source: ConsentCenterEntry[],
   surface: "pending" | "active" | "previous" | "connections",
@@ -1202,7 +1209,7 @@ function ConsentEntryDetail({
   onApprove,
   onApproveBundle,
   onDeny,
-  onDenyBundle,
+  onDeclineWithUndo,
   onDecideBundle,
   onRevoke,
   onRevokeScope,
@@ -1225,7 +1232,8 @@ function ConsentEntryDetail({
     modelProcessingAllowed?: boolean,
     negativeNetAcknowledgements?: Record<string, NegativeNetAcknowledgement>,
   ) => void;
-  onDenyBundle?: (members: ConsentCenterEntry[]) => void;
+  /** Set when this request can be declined with the shared 5 s Undo. */
+  onDeclineWithUndo?: () => void;
   /**
    * Allow the chosen items of a grouped request and decline the rest. Absent,
    * the sheet decides the whole request only.
@@ -1318,8 +1326,9 @@ function ConsentEntryDetail({
     .map((proposal) => proposal.scopeHandle)
     .sort()
     .join("|");
-  // Don't allow / Decline is irreversible, so it takes a confirming second tap
-  // (the button reads "Sure?" while armed). Stop sharing confirms through the
+  // An information request declines with the same Undo as its row. The rest are
+  // sent at once, so they take a confirming second tap (the button reads
+  // "Sure?" while armed). Stop sharing confirms through the
   // stock alert dialog instead. Both reset when a different item is selected.
   const denyConfirm = useArmedAction();
   const disarmDeny = denyConfirm.disarm;
@@ -1530,7 +1539,7 @@ function ConsentEntryDetail({
     isPendingDecision &&
     !isConnectionDecision &&
     bundleMembers.length > 1 &&
-    Boolean(onApproveBundle && onDenyBundle);
+    Boolean(onApproveBundle && onDeclineWithUndo);
   // One verb per action across Consent: Allow, Decline, Stop sharing.
   const denyRestingLabel = "Decline";
   // R5: a grouped request is chosen item by item when the page can decide part of it.
@@ -1935,9 +1944,9 @@ function ConsentEntryDetail({
                 : undefined
             }
             onClick={() =>
-              denyConfirm.activate(() =>
-                isBundleDecision ? onDenyBundle!(bundleMembers) : onDeny(entry),
-              )
+              onDeclineWithUndo
+                ? onDeclineWithUndo()
+                : denyConfirm.activate(() => onDeny(entry))
             }
             data-voice-control-id="consent_deny"
           >
@@ -2582,7 +2591,6 @@ export function ConsentCenterPage() {
     handleApproveBundle,
     handleDecideBundle,
     handleDeny,
-    handleDenyBundle,
     handleRevoke,
     activeAction: genericActiveAction,
     isRequestBusy: isGenericRequestBusy,
@@ -2732,6 +2740,7 @@ export function ConsentCenterPage() {
             });
             CacheSyncService.onConnectionGraphMutated(userId);
             markConnectionRequestHandled(requestId);
+            toast.success(`You're connected with ${connectionName(entry)}.`);
           } catch (error) {
             console.error(
               "[ConsentCenter] Couldn't accept the connection request:",
@@ -2783,6 +2792,7 @@ export function ConsentCenterPage() {
             });
             CacheSyncService.onConnectionCapabilityMutated(userId);
             markConnectionRequestHandled(requestId);
+            toast.success(`Declined ${connectionName(entry)}'s connection request.`);
           } catch (error) {
             console.error(
               "[ConsentCenter] Couldn't decline the connection request:",
@@ -2875,18 +2885,6 @@ export function ConsentCenterPage() {
       });
     },
     [handleApproveBundle, recordApprovalInFlight],
-  );
-  const denyBundleEntries = useCallback(
-    (members: ConsentCenterEntry[]) => {
-      if (!members.length) return;
-      void handleDenyBundle(
-        members.map((member) => member.request_id || member.id),
-        {
-          bundleId: String(members[0]!.metadata?.bundle_id || "") || undefined,
-        },
-      ).catch(() => undefined);
-    },
-    [handleDenyBundle],
   );
   // Part of a request: the owner's chosen items are allowed, the rest declined.
   const decideBundleEntries = useCallback(
@@ -3616,20 +3614,37 @@ export function ConsentCenterPage() {
   // The rest of the request the selected item arrived in, so the sheet can
   // decide the whole question at once. Only pending, inline-decidable items;
   // a request still arriving decides nothing.
-  const selectedBundleMembers = useMemo(() => {
-    if (!selectedEntry || selectedEntry.kind !== "incoming_request") return [];
+  const selectedRequest = useMemo(() => {
+    if (!selectedEntry || selectedEntry.kind !== "incoming_request") return null;
     const requestId = selectedEntry.request_id || selectedEntry.id;
-    const request = groupPendingConsentRequests(pendingItems).find(
-      (candidate) =>
+    const request =
+      groupPendingConsentRequests(pendingItems).find((candidate) =>
         candidate.members.some(
           (member) => (member.request_id || member.id) === requestId,
         ),
-    );
-    if (!request || !request.complete) return [];
-    return request.members.filter(
+      ) ?? groupPendingConsentRequests([selectedEntry])[0];
+    if (!request?.complete) return null;
+    const members = request.members.filter(
       (member) => !locallyHandledRequestIds.has(member.request_id || member.id),
     );
+    return members.length ? { ...request, members } : null;
   }, [locallyHandledRequestIds, pendingItems, selectedEntry]);
+  // The same Undo the row's ✗ gives, for every row this request occupies.
+  const declineSelectedRequest = () => {
+    if (!selectedRequest) return;
+    const rowIds = pendingItems
+      .filter(
+        (row) =>
+          groupPendingConsentRequests([row])[0]?.key === selectedRequest.key,
+      )
+      .map((row) => row.id);
+    const setDecided = (decided: boolean) =>
+      rowIds.forEach((rowId) => setRowDecided(rowId, decided));
+    void declineRowRequest(selectedRequest, {
+      onHide: () => setDecided(true),
+      onRestore: () => setDecided(false),
+    });
+  };
   const isPanelOpen =
     Boolean(selectedId || selectedEntry) && !panelCloseRequested;
   const isQuerySelection =
@@ -4655,15 +4670,19 @@ export function ConsentCenterPage() {
             <ConsentEntryDetail
               actor={actor}
               entry={selectedEntry}
-              bundleMembers={selectedBundleMembers}
+              bundleMembers={selectedRequest?.members}
               onApproveBundle={(members, durationHours, modelProcessingAllowed, negativeNetAcknowledgements) => {
                 closeDetailPanel();
                 approveBundleEntries(members, durationHours, modelProcessingAllowed, negativeNetAcknowledgements);
               }}
-              onDenyBundle={(members) => {
-                closeDetailPanel();
-                denyBundleEntries(members);
-              }}
+              onDeclineWithUndo={
+                selectedRequest
+                  ? () => {
+                      closeDetailPanel();
+                      declineSelectedRequest();
+                    }
+                  : undefined
+              }
               onDecideBundle={(allow, decline, durationHours, modelProcessingAllowed, negativeNetAcknowledgements) => {
                 closeDetailPanel();
                 decideBundleEntries(allow, decline, durationHours, modelProcessingAllowed, negativeNetAcknowledgements);
