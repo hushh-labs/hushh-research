@@ -542,6 +542,9 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "finance.commit_portfolio_artifact": "Save imported portfolio to vault",
 };
 
+/** Every chat-local action id; each one can arrive as a review card. */
+export const LOCAL_CHAT_CLIENT_ACTION_IDS: readonly string[] = Object.keys(LOCAL_CHAT_CLIENT_ACTION_LABELS);
+
 const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
   "chat.clear_main",
   "chat.delete_conversation",

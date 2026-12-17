@@ -175,10 +175,25 @@ describe("typed yes on a waiting card", () => {
   it("asks which card with two or more, keeps restricted cards tap only, and repeats the first result", () => {
     expect(handler).toContain("typedYesDecision(cards)");
     expect(handler).toContain('decision.kind === "ask_which"');
-    expect(handler).toContain("appActionNeedsTap(");
+    expect(handler).toContain("typedYesAllowed(");
+    expect(handler).toContain("readVoicePreferences(applicationOwnerId).requireTapConfirmation");
     expect(handler).toContain("calendarProposalNeedsTap(calendarPayload)");
-    expect(handler).toContain("repeatedConfirmation(lastTypedConfirmationRef.current, conversation, Date.now())");
+    expect(handler).toContain("repeatedConfirmation(last, conversation, Date.now())");
     // Connector approvals are never confirmed by text; they only count toward "which one".
     expect(handler).not.toMatch(/confirmMcpCall|setPendingMcpReviews|resume\(/);
+  });
+});
+
+describe("the repeat window for a typed yes", () => {
+  it("ends on every new turn source, chat change, new message and new card", () => {
+    const turn = source.slice(source.indexOf("const runAgentTurn = async ("), source.indexOf("runAgentTurnRef.current = runAgentTurn"));
+    expect(turn.indexOf('noteChatActivity({ kind: "turn" })')).toBeGreaterThan(turn.indexOf("interceptBareReviewReply(text)"));
+    const followUp = source.slice(source.indexOf("const sendFollowUpTurn ="), source.indexOf("const runIntroTurn ="));
+    expect(followUp).toContain('noteChatActivity({ kind: "turn" })');
+    const intro = source.slice(source.indexOf("const runIntroTurn ="));
+    expect(intro.slice(0, 200)).toContain('noteChatActivity({ kind: "turn" })');
+    expect(source).toContain('useEffect(() => { forgetTypedConfirmationOn({ kind: "chat" }); }, [conversationId]);');
+    expect(source).toContain('forgetTypedConfirmationOn({ kind: "message", id: latestChatMessageId })');
+    expect(source).toContain('forgetTypedConfirmationOn({ kind: "card" })');
   });
 });
