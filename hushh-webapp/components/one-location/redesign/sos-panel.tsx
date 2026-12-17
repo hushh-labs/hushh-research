@@ -695,7 +695,7 @@ export function SosPanel({
                 }}
                 onBlur={interruptPendingSend}
                 onContextMenu={(event) => event.preventDefault()}
-                className="ui-text-compact-button-label relative flex h-11 min-w-[72px] touch-none select-none items-center justify-center overflow-hidden rounded-[calc(var(--app-input-radius)-6px)] bg-[color:var(--app-destructive)] px-3 text-[color:var(--app-destructive-fg)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:bg-[color:var(--sos-control-surface-hover)] disabled:text-[color:var(--sos-label)]"
+                className="ui-text-compact-button-label relative flex h-11 min-w-[72px] touch-none select-none items-center justify-center overflow-hidden rounded-[calc(var(--app-input-radius)-6px)] bg-[color:var(--sos-control-surface-hover)] px-3 text-[color:var(--sos-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:bg-[color:var(--sos-control-surface-hover)] disabled:text-[color:var(--sos-label)]"
               >
                 <SosHoldProgress variant="composer" progress={composerIsHolding ? progress : 0} />
                 {tapCountdownActive
@@ -711,7 +711,7 @@ export function SosPanel({
                   id="sos-short-message-error"
                   as="p"
                   role="alert"
-                  className="text-[color:var(--app-destructive)]"
+                  className="text-[color:var(--sos-label)]"
                 >
                   Message is too long
                 </HelperText>
@@ -763,7 +763,7 @@ export function SosPanel({
                   disabled && "cursor-not-allowed opacity-65",
                 )}
               >
-                <span data-location-type-role="sms-display" className="font-[family-name:var(--font-app-body)] text-[42px] font-semibold leading-none tracking-normal">
+                <span data-location-type-role="sms-display" className="font-[family-name:var(--font-app-body)] text-[28px] font-semibold leading-9 tracking-normal">
                   SMS
                 </span>
               </button>

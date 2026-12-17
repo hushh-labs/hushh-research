@@ -179,10 +179,17 @@ async function settle(page: Page, _width: number) {
     .toBe(0);
 }
 
+async function showFindPeople(page: Page) {
+  const tab = page.getByRole("tab", { name: "Find people", exact: true });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+}
+
 test("Connect preloads Explore before opening and keeps warmed tabs ready", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await open(page, 393, false);
+  await showFindPeople(page);
   const source = page.getByRole("button", { name: "Explore your network", exact: true });
   const html = page.locator("html");
   await expect.poll(async () => ({ reads: await html.getAttribute("data-network-list-reads"), errors })).toEqual({ reads: "4", errors: [] });
@@ -213,7 +220,10 @@ for (const destination of ["mutual-list", "discovery"] as const) {
     await page.getByRole("button", { name: "Open mutual connection Hussh member's profile", exact: true }).click();
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.singleMutualPending)).toBe("1");
     if (destination === "mutual-list") await page.getByRole("button", { name: "View all 2 mutual connections with Avery Stone" }).click();
-    else await page.getByRole("button", { name: "Explore your network", exact: true }).click();
+    else {
+      await showFindPeople(page);
+      await page.getByRole("button", { name: "Explore your network", exact: true }).click();
+    }
     await page.evaluate(() => window.dispatchEvent(new Event("fixture-resolve-single-mutual")));
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.singleMutualSettled)).toBe("1");
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -331,6 +341,8 @@ for (const width of [393, 1440]) {
     expect(await page.getByTestId("mutual-connections-list").getByRole("button", { name: /Open Mutual Person/ }).count()).toBe(25);
     if (process.env.MUTUAL_EVIDENCE_DIR) await page.screenshot({ path: path.join(process.env.MUTUAL_EVIDENCE_DIR, `mutual-list-${width}.png`) });
     await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.getByRole("tab", { name: "Connections", exact: true })).toHaveAttribute("aria-selected", "true");
+    await showFindPeople(page);
     await expect(page.getByLabel("Search people", { exact: true })).toBeVisible();
     expect(errors).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -344,12 +356,13 @@ for (const dark of [false, true]) {
       page.on("pageerror", (error) => errors.push(error.message));
       await open(page, width, dark);
       await settle(page, width);
+      await showFindPeople(page);
       const directory = page.getByTestId("connect-directory-group");
       const explore = directory.getByRole("button", { name: "Explore your network", exact: true });
       await expect(explore).toBeVisible();
       await expect(page.getByRole("tablist", { name: "Connection views" }).getByText("Explore your network")).toHaveCount(0);
       const [searchBox, exploreBox, firstResult] = await Promise.all([
-        directory.getByRole("textbox", { name: "Search people" }).boundingBox(),
+        page.getByRole("textbox", { name: "Search people" }).boundingBox(),
         explore.boundingBox(),
         directory.getByText("Avery Stone", { exact: true }).boundingBox(),
       ]);
@@ -360,9 +373,9 @@ for (const dark of [false, true]) {
       expect(exploreBox!.x + exploreBox!.width).toBeLessThanOrEqual(searchBox!.x + searchBox!.width + 1);
       const workspaceBox = await page.locator("[data-connect-page]").boundingBox();
       expect(workspaceBox).not.toBeNull();
-      expect(workspaceBox!.width).toBeLessThanOrEqual(728);
-      if (width >= 768) expect(workspaceBox!.width).toBe(728);
-      await page.getByRole("tab", { name: /My connections/ }).click();
+      expect(workspaceBox!.width).toBeLessThanOrEqual(Math.min(880, width));
+      if (width >= 900) expect(workspaceBox!.width).toBe(880);
+      await page.getByRole("tab", { name: "Connections", exact: true }).click();
       await expect(explore).toBeHidden();
       const connectionGroup = page.getByTestId("connect-my-connections-group");
       await expect(connectionGroup.getByRole("heading", { name: "From contacts", exact: true })).toHaveCount(0);
@@ -471,7 +484,7 @@ for (const dark of [false, true]) {
       // Circle creation moved to its named flow; Connect cards no longer own
       // the retired discovery-card dialog (also asserted by the page unit contract).
       await expect(page.getByRole("button", { name: "Create your own circle" })).toHaveCount(0);
-      await page.getByRole("tab", { name: /My connections/ }).click();
+      await page.getByRole("tab", { name: "Connections", exact: true }).click();
       const messageButtons = page.getByRole("button", { name: /^Message / });
       await expect(messageButtons).toHaveCount(6);
       const alexMessage = page.getByRole("button", { name: "Message Alex Chen", exact: true });
@@ -492,11 +505,11 @@ for (const dark of [false, true]) {
       // its mutual-connections line.
       expect(geometry[1].top).toBeGreaterThan(geometry[0].top);
       expect(geometry.every((r) => Math.abs(r.width - geometry[0].width) <= 1)).toBe(true);
-      await page.getByRole("tab", { name: /My connections/ }).click();
+      await page.getByRole("tab", { name: "Connections", exact: true }).click();
       await assertConnectionRemoveDialog(page, "Alex Chen", width);
       await page.getByRole("tab", { name: "Find people", exact: true }).click();
       await expect(page.locator("#connect-my-connections-panel")).toBeHidden();
-      await page.getByRole("tab", { name: /My connections/ }).click();
+      await page.getByRole("tab", { name: "Connections", exact: true }).click();
       await expect(page.locator("#connect-my-connections-panel")).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
       expect(errors).toEqual([]);
@@ -517,7 +530,7 @@ for (const width of [320, 1440]) {
   test(`keeps a long connection name clear of actions at ${width}px`, async ({ page }) => {
     await open(page, width, false, undefined, () => { document.documentElement.dataset.longConnectionName = "1"; });
     await settle(page, width);
-    await page.getByRole("tab", { name: /My connections/ }).click();
+    await page.getByRole("tab", { name: "Connections", exact: true }).click();
     const row = page.getByTestId("connect-my-connections-group").getByTestId("connect-person-row").filter({ hasText: "24E2100221 Mayank Featherstonehaugh-Rajendran" });
     await expect(row).toHaveCount(1);
     // The name wraps in its column and the row grows; nothing is cut off or
@@ -551,6 +564,7 @@ for (const width of [320, 393, 1440]) {
     await expect(page.locator("nextjs-portal, vite-error-overlay")).toHaveCount(0);
 
     const query = "avery.with.a.very.long.identity@international-research.example.com";
+    await showFindPeople(page);
     const search = page.getByRole("textbox", { name: "Search people" });
     await search.fill(query);
     await search.press("Enter");
@@ -670,8 +684,9 @@ for (const width of [393, 1440]) {
         await field.blur();
         await expect(field).toHaveCSS("border-top-color", color);
       };
+      await showFindPeople(page);
       await check(page.getByRole("textbox", { name: "Search people", exact: true }));
-      await page.getByRole("tab", { name: /My connections/ }).click();
+      await page.getByRole("tab", { name: "Connections", exact: true }).click();
       await check(page.getByRole("searchbox", { name: "Search my connections by name, email or phone" }));
       await page.evaluate(() => { document.documentElement.dataset.realCircles = "1"; });
       await page.getByRole("tab", { name: "Circles", exact: true }).click();
@@ -724,7 +739,7 @@ for (const width of [320, 393, 768]) {
     await open(page, width, false);
     await settle(page, width);
     const shell = await read(page, '[data-testid="top-app-bar-breadcrumb-trail"]');
-    await page.getByRole("tab", { name: /My connections/ }).click();
+    await page.getByRole("tab", { name: "Connections", exact: true }).click();
     const row = '[data-testid="connect-my-connections-group"] [data-testid="connect-person-row"]';
     expect(await read(page, `${row} [data-slot="settings-row-title"]`)).toMatchObject({ size: "14px", weight: "550", line: "21px" });
     expect(await read(page, `${row} [data-slot="settings-row-description"]`)).toMatchObject({ size: "12px", weight: "400", line: "18px" });
@@ -749,7 +764,7 @@ for (const width of [320, 393, 768]) {
     });
     await expect(page.getByTestId("connect-my-connections-group").getByTestId("connect-person-row")).toHaveCount(24, { timeout: 30_000 });
     await expect(page.getByTestId("directory-person-row")).toHaveCount(3);
-    await page.getByRole("tab", { name: /My connections/ }).click();
+    await page.getByRole("tab", { name: "Connections", exact: true }).click();
     const root = page.locator("[data-app-scroll-root]");
     const list = page.locator("#connect-my-connections-panel");
     const rows = page.getByTestId("connect-my-connections-group").getByTestId("connect-person-row");
@@ -828,9 +843,9 @@ for (const width of [160, 196]) {
     await expect(page.getByTestId("connect-my-connections-group").getByTestId("connect-person-row")).toHaveCount(6, { timeout: 30_000 });
     await expect(page.getByTestId("directory-person-row")).toHaveCount(3);
     const fits: boolean[] = [];
-    for (const view of [/My connections/, /^Find people$/]) {
+    for (const view of [/^Connections$/, /^Find people$/]) {
       await page.getByRole("tab", { name: view }).click();
-      const rows = page.locator(view.source.includes("My connections") ? '[data-testid="connect-person-row"]' : '[data-testid="directory-person-row"]');
+      const rows = page.locator(view.source === "^Connections$" ? '[data-testid="connect-person-row"]' : '[data-testid="directory-person-row"]');
       fits.push(...await rows.evaluateAll((nodes, viewport) => nodes.map((row) => {
       const box = row.getBoundingClientRect();
       const text = row.querySelector<HTMLElement>('[data-slot="settings-row-title"]')!.getBoundingClientRect();
@@ -852,7 +867,7 @@ for (const width of [393, 1440]) {
       await open(page, width, dark);
       await settle(page, width);
       const tabs = page.getByRole("tablist", { name: "Connection views" });
-      const mine = tabs.getByRole("tab", { name: /My connections/ });
+      const mine = tabs.getByRole("tab", { name: "Connections", exact: true });
       const count = mine.locator("span").filter({ hasText: /^\d+$/ }).last();
       // Check the inactive state too: the old undefined fill token was
       // transparent, and an active-only check could never catch that defect.
@@ -919,7 +934,7 @@ for (const width of [393, 1440]) {
     await open(page, width, false);
     await settle(page, width);
     const tabs = page.getByRole("tablist", { name: "Connection views" });
-    const mine = tabs.getByRole("tab", { name: /My connections/ });
+    const mine = tabs.getByRole("tab", { name: "Connections", exact: true });
     await mine.click();
     const discover = tabs.getByRole("tab", { name: "Find people" });
     const refresh = page.getByRole("button", { name: "Refresh contacts" });
@@ -944,12 +959,11 @@ for (const width of [393, 1440]) {
   test(`Connection icons and their feedback stay centered in 44px targets at ${width}px`, async ({ page }) => {
     await open(page, width, false);
     await settle(page, width);
-    await page.getByRole("tab", { name: /My connections/ }).click();
+    await page.getByRole("tab", { name: "Connections", exact: true }).click();
     const row = page.getByTestId("connect-person-row").filter({ has: page.getByRole("button", { name: "Message Jordan Lee", exact: true }) });
     for (const label of ["Message Jordan Lee", "Options for Jordan Lee"]) {
       const action = row.getByRole("button", { name: label, exact: true });
-      await action.hover();
-      await expect(action.locator("md-ripple")).not.toHaveCSS("--md-ripple-hover-opacity", "0");
+      await expect(action.locator("md-ripple")).not.toHaveCSS("--md-ripple-pressed-opacity", "0");
       const geometry = await action.evaluate(node => {
         const target = node.getBoundingClientRect();
         const icon = node.querySelector("svg")!.getBoundingClientRect();
@@ -1010,7 +1024,8 @@ for (const width of [393, 1440]) {
         width: node.getBoundingClientRect().width, height: node.getBoundingClientRect().height,
         font: style.fontSize, weight: style.fontWeight, radius: style.borderRadius };
     };
-    const expected = await page.locator('[data-slot="connect-row-action-pill"]').first().evaluate(pillStyle);
+    await showFindPeople(page);
+    const expected = await page.getByTestId("connect-directory-group").locator('[data-slot="connect-row-action-pill"]').first().evaluate(pillStyle);
     await page.getByRole("button", { name: "Explore your network", exact: true }).click();
     const button = page.getByRole("button", { name: "Connect with Avery Stone", exact: true });
     await expect(button).toBeVisible();
