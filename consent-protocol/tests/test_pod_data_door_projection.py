@@ -22,6 +22,50 @@ import pytest
 from hushh_mcp.services import pod_data_door as door
 
 
+@pytest.mark.parametrize("reason", ["circles", "members", "count", "missing"])
+def test_circle_roster_incompleteness_survives_signed_reprojection(reason: str) -> None:
+    member = {"displayName": "Member", "personRef": "person-1"}
+    circle = {"circleId": "one", "members": [member]}
+    if reason == "members":
+        circle["members"] = [member] * 101
+    elif reason == "count":
+        circle["memberCount"] = 2
+    elif reason == "missing":
+        del circle["members"]
+    raw = {"circles": [circle] * (41 if reason == "circles" else 1)}
+    projected = door.project_circle_chat_state(raw)
+    assert projected["rosterIncomplete"] is True
+    assert door.project_circle_chat_state(projected) == projected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failed", ["detail", "metadata", "truncated", "hidden"])
+async def test_circle_reader_distinguishes_roster_loss_from_optional_chat_metadata(
+    monkeypatch: pytest.MonkeyPatch, failed: str
+) -> None:
+    from hushh_mcp.services import circle_chat_service, one_location_circle_service
+
+    class Circles:
+        def list_circles(self, *, user_id):
+            return [{"id": str(i)} for i in range(41 if failed == "truncated" else 1)]
+
+        def get_circle(self, *, user_id, circle_id):
+            if failed == "detail":
+                raise RuntimeError("private-detail")
+            return {"memberCount": 2 if failed == "hidden" else 1, "members": [{"userId": user_id}]}
+
+    class Chat:
+        def state(self, *args, **kwargs):
+            raise RuntimeError("private-metadata")
+
+    monkeypatch.setattr(one_location_circle_service, "OneLocationCircleService", Circles)
+    monkeypatch.setattr(circle_chat_service, "CircleChatService", Chat)
+    projected = door.project_circle_chat_state(await door._read_circle_chat("private-owner"))
+    assert projected.get("rosterIncomplete", False) is (failed != "metadata")
+    assert "private-" not in repr(projected)
+    assert door.project_circle_chat_state(projected) == projected
+
+
 def _full_list_state() -> dict:
     """A list_state payload with every sensitive field the real service emits,
     so the projection is tested against what it must actually drop."""

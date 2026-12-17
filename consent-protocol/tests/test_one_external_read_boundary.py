@@ -1935,3 +1935,79 @@ async def test_mail_connection_detour_with_pkm_memory_answers_memory_without_jso
         assert "without raw status field names or JSON keys" in model._user_texts[1]
     finally:
         await runner.close()
+
+
+async def test_pod_drive_discovery_chains_from_calendar_into_native_read(monkeypatch):
+    from hushh_mcp.agents.calendar.tools import calendar_events
+    from hushh_mcp.one_adk import external_read_boundary as boundary
+    from hushh_mcp.one_adk.workspace_mcp_tools import POD_DRIVE_DISCOVERY_TOOL
+    from hushh_mcp.one_adk.workspace_toolsets import DriveToolset
+    from hushh_mcp.services import pod_connector_credentials as credentials
+
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    monkeypatch.setenv("HUSSH_SANDBOX_PROFILE", "virgin_pool_v1")
+    monkeypatch.setenv("HUSSH_LEASE_ID", "test-lease")
+    monkeypatch.setenv("HUSSH_ID", "test-sandbox")
+    monkeypatch.setattr(
+        credentials, "connector_states", lambda: {"drive": credentials.STATUS_CONNECTED}
+    )
+    ctx = SimpleNamespace(
+        invocation_id="turn", state={STATE_EXECUTION_SURFACE: "typed_chat"}, user_id="owner"
+    )
+    roster = agent_tree._one_roster_tools()
+    (drive,) = [tool for tool in roster if isinstance(tool, DriveToolset)]
+    offered = {tool.name: tool for tool in await drive.get_tools(ctx)}
+    discovery = offered["discover_workspace_tools"]
+    assert discovery is POD_DRIVE_DISCOVERY_TOOL
+    calendar = FunctionTool(calendar_events)
+    assert before_external_read_tool(calendar, {}, ctx) is None
+    boundary.after_external_read_tool(calendar, {}, ctx, {"status": "ok", "events": []})
+    assert ctx.state[STATE_EXTERNAL_READ] == "turn"
+    args = {"provider": "drive"}
+    assert before_external_read_tool(discovery, args, ctx) is None
+    boundary.after_external_read_tool(discovery, args, ctx, {"status": "ok", "provider": "drive"})
+    lookup = {"tool_name": "search_files", "arguments": {"query": "notes"}}
+    assert before_external_read_tool(offered["read_google_drive"], lookup, ctx) is None
+    assert ctx.state[boundary.STATE_CHAINED_READ_COUNT] == {"invocation": "turn", "count": 2}
+    assert ctx.state[STATE_EXTERNAL_READ] == "turn"
+
+
+def test_pod_drive_discovery_requires_exact_singleton_provider_and_read_budget(monkeypatch):
+    from copy import copy
+
+    from hushh_mcp.one_adk import external_read_boundary as boundary
+    from hushh_mcp.one_adk.workspace_mcp_tools import (
+        POD_DRIVE_DISCOVERY_TOOL,
+        discover_workspace_tools,
+    )
+
+    monkeypatch.setenv("HUSSH_POD_MODE", "1")
+    ctx = SimpleNamespace(
+        invocation_id="turn",
+        state={STATE_EXECUTION_SURFACE: "typed_chat", STATE_EXTERNAL_READ: "turn"},
+    )
+    tool = POD_DRIVE_DISCOVERY_TOOL
+    args = {"provider": "drive"}
+
+    def refused(candidate, params):
+        result = before_external_read_tool(candidate, params, ctx)
+        assert result and result["reason"] == "connector_read_complete"
+
+    refused(copy(tool), args)
+    refused(FunctionTool(discover_workspace_tools), args)
+    for params in ({}, {"provider": "gmail"}, {"provider": "calendar"}, {**args, "owner": "x"}):
+        refused(tool, params)
+    for barrier in (boundary.STATE_PROBE_UNTRUSTED, boundary.STATE_RECEIPT_HANDBACK):
+        ctx.state[barrier] = "turn"
+        refused(tool, args)
+        del ctx.state[barrier]
+    assert boundary.STATE_CHAINED_READ_COUNT not in ctx.state
+    ctx.state[boundary.STATE_CHAINED_READ_COUNT] = {"invocation": "turn", "count": 23}
+    assert before_external_read_tool(tool, args, ctx) is None
+    refused(tool, args)
+    assert ctx.state[boundary.STATE_CHAINED_READ_COUNT]["count"] == 24
+
+    monkeypatch.setenv("HUSSH_POD_MODE", "0")
+    del ctx.state[boundary.STATE_CHAINED_READ_COUNT]
+    refused(tool, args)
+    assert before_external_read_tool(FunctionTool(discover_workspace_tools), args, ctx) is None

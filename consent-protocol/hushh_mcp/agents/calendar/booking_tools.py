@@ -44,10 +44,17 @@ async def _request(context: ToolContext, *, view: str | None = None, **kwargs) -
             }
         if calendar_untrusted_read(context):
             return {"status": "failed", "reason": "external_read"}
+        event = result.get("event")
+        if query.event and query.event.max_uses == 1 and (not event or event.get("max_uses") != 1):
+            return {
+                "status": "failed",
+                "reason": "calendar_booking_limit_unverified",
+                "message": "The review did not verify a single use. No booking link was created.",
+            }
         return {
             "status": "success",
             "message": "Review in Calendar. Confirmation is required.",
-            "event": result.get("event"),
+            "event": event,
             "directive": {
                 "kind": "action",
                 "payload": {"type": "calendar.review_booking", "reviewId": result["id"]},
@@ -59,9 +66,11 @@ async def _request(context: ToolContext, *, view: str | None = None, **kwargs) -
             "calendar_booking_unavailable",
             "calendar_no_eligible_account",
             "coverage_incomplete",
+            "calendar_booking_coverage_required",
+            "calendar_booking_custody_unavailable",
         }:
             failure["next_step"] = (
-                "Report the booking limitation. Do not retry or ask for another Calendar grant."
+                "Report the booking limitation. Do not retry, infer a disconnect, or ask for another grant."
             )
         return failure
     except ValueError:

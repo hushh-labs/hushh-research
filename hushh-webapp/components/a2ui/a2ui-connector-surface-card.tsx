@@ -201,8 +201,14 @@ function useAccountCheck(provider: GoogleConnector | null, status: string) {
       if (signal.aborted) return;
       try {
         const accounts = await privateGoogleAccounts(provider, signal);
-        if (!signal.aborted) {
-          setResult({ scope, accounts: mapLiveGoogleAccounts(accounts), checkedAt: new Date(), grantChanged });
+        if (signal.aborted) return;
+        const rows = mapLiveGoogleAccounts(accounts);
+        setResult({ scope, accounts: rows, checkedAt: new Date(), grantChanged });
+        // A delivery snapshot can contain only the previously connected
+        // primary. Only an owner-bound completion can request the extra read.
+        if (provider === "calendar" &&
+            (grantChanged || !rows.length || rows.some(row => row.status !== "connected" || !row.canManage))) {
+          return { grantChanged };
         }
         return;
       } catch {
@@ -213,19 +219,20 @@ function useAccountCheck(provider: GoogleConnector | null, status: string) {
     };
     let inventory = check();
     // Delivery can trigger a read before Calendar verifies the completed connection.
-    // Repair only that failed read. Completion itself grants no account permissions.
-    const retryFailedCalendarRead = async (ownerId: string | null) => {
+    // Completion identifies the owner only. Recheck stale inventory once per
+    // delivery and let the fresh account rows establish permissions.
+    const retryCalendarRead = async (ownerId: string | null) => {
       if (!ownerId) return;
       const current = inventory;
-      const failure = await current;
-      if (!failure || current !== inventory || active?.signal.aborted) return;
+      const stale = await current;
+      if (!stale || current !== inventory || active?.signal.aborted) return;
       const principal = snapshotValidatedAuthSessionPrincipal();
       if (principal?.ownerId !== ownerId || principal.generation !== scope.generation ||
           snapshotVaultSessionEpoch() !== scope.epoch) return;
-      inventory = check(failure.grantChanged);
+      inventory = check(stale.grantChanged).then(() => undefined);
     };
     const unsubscribe = provider === "calendar"
-      ? subscribeCalendarConnectionChanged(retryFailedCalendarRead)
+      ? subscribeCalendarConnectionChanged(retryCalendarRead)
       : undefined;
     const onGoogleChanged = (event: Event) => {
       const detail = (event as CustomEvent<PrivateGoogleConnectorChangedDetail | undefined>).detail;
@@ -525,6 +532,13 @@ export function A2uiConnectorSurfaceCard({
           >
             {accounts.map((acct) => {
               const initial = (acct.identifier[0] ?? "•").toUpperCase();
+              const rowNeedsReauth =
+                acct.status !== "connected" ||
+                (effectiveStatus === "needs_reauth" && !hasReauth);
+              const rowDetail =
+                acct.status === "connected" && rowNeedsReauth
+                  ? `${acct.isPrimary ? "Primary · " : ""}Sign in again`
+                  : acct.detail;
               return (
                 <div
                   key={acct.key}
@@ -544,13 +558,13 @@ export function A2uiConnectorSurfaceCard({
                       <p
                         className={cn(
                           "text-[11.5px] leading-[1.3]",
-                          acct.status !== "connected"
+                          rowNeedsReauth
                             ? "font-medium text-amber-600 dark:text-amber-400"
                             : "text-muted-foreground",
                         )}
                       >
                         {effectiveStatus === "unverified" && acct.status === "connected" ? "Granted · " : null}
-                        {acct.detail}
+                        {rowDetail}
                       </p>
                     </div>
                   </div>
@@ -559,7 +573,7 @@ export function A2uiConnectorSurfaceCard({
                     aria-hidden="true"
                     className={cn(
                       "size-2 shrink-0 rounded-full",
-                      acct.status !== "connected" ? "bg-amber-500"
+                      rowNeedsReauth ? "bg-amber-500"
                         : effectiveStatus === "connected" ? "bg-emerald-500/90" : "bg-muted-foreground/55",
                     )}
                   />

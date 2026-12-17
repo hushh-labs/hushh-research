@@ -1842,7 +1842,10 @@ async def _pod_circle_chat_state(user_id: str) -> dict[str, Any] | None:
     client = owner_feed_client()
     if client is None:
         raise OwnerFeedUnavailable("circle roster authority unavailable")
-    return await asyncio.to_thread(client.read, "circle_chat", user_id)
+    state = await asyncio.to_thread(client.read, "circle_chat", user_id)
+    if not isinstance(state, dict):
+        raise OwnerFeedUnavailable("circle roster unavailable")
+    return state
 
 
 def _parse_iso_utc(raw: Any) -> datetime | None:
@@ -2056,19 +2059,40 @@ async def get_location_sharing_history(
         raw_hist = pod_summary.get("sharingHistory") or {}
         entries = _filter_by_days(list(raw_hist.get("entries") or []), days=bounded_days)
         active_count = sum(1 for row in entries if row.get("status") == "active")
+        raw_incoming = pod_summary.get("incomingShares") or {}
+        incoming_expired = _filter_by_days(
+            list(raw_incoming.get("expiredShares") or []), days=bounded_days
+        )
         return {
             "status": "ok",
             "days": bounded_days,
             "totalCount": len(entries),
             "activeCount": active_count,
             "entries": entries,
+            "incomingExpiredCount": len(incoming_expired),
+            "incomingExpiredShares": incoming_expired,
         }
     try:
-        summary = await asyncio.to_thread(
-            lambda: OneLocationAgentService().get_owner_sharing_history_summary(
+
+        def _load_history() -> dict[str, Any]:
+            svc = OneLocationAgentService()
+            outgoing = svc.get_owner_sharing_history_summary(
                 owner_user_id=user_id, days=bounded_days
             )
-        )
+            incoming = svc.list_incoming_shares_summary(
+                recipient_user_id=user_id,
+                include_expired=True,
+                days=bounded_days,
+                read_only=True,
+            )
+            expired_in = list(incoming.get("expiredShares") or [])
+            return {
+                **outgoing,
+                "incomingExpiredCount": len(expired_in),
+                "incomingExpiredShares": expired_in,
+            }
+
+        summary = await asyncio.to_thread(_load_history)
     except Exception:  # noqa: BLE001
         logger.exception("get_location_sharing_history failed")
         return {
@@ -4900,8 +4924,12 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
         return blocked
     if user_id is None:
         raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    from hushh_mcp.one_adk.messages_circle_tools import verified_circle_rosters
+
     try:
         pod_circles_state = await _pod_circle_chat_state(user_id)
+        if pod_circles_state is not None:
+            all_circles = verified_circle_rosters(pod_circles_state)
     except Exception:  # noqa: BLE001
         logger.warning("get_location_circle_members pod_feed_unavailable")
         return {
@@ -4910,7 +4938,6 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
             "message": "Could not check who is in that circle right now. Try again in a moment.",
         }
     if pod_circles_state is not None:
-        all_circles = list(pod_circles_state.get("circles") or [])
         needle = " ".join(str(circle or "").strip().lower().split())
         matched = [
             row for row in all_circles if str(row.get("name") or "").strip().lower() == needle
@@ -4943,6 +4970,7 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
                 return dict(circle_detail)
 
             detail = await asyncio.to_thread(_load_circle_detail)
+            verified_circle_rosters({"circles": [detail]})
         except OneLocationCircleError as exc:
             return {"status": "not_found", "message": str(exc)}
         except Exception:  # noqa: BLE001 - the model must be told something failed, not why internally

@@ -448,8 +448,9 @@ export function DueReceiptRow({ receipt }: { receipt: DueReceiptItem }) {
               </MediumRowLabel>
               <span
                 data-profile-role="description"
+                data-one-type-role="caption"
                 className={cn(
-                  "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium",
+                  "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-one-action font-medium",
                   receipt.status === "overdue" ||
                     receipt.status === "payment_failed"
                     ? "bg-destructive/10 text-destructive"

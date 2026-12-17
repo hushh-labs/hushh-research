@@ -129,11 +129,11 @@ export function TodoAddItemSheet({
     >
       {presentation === "pane" ? (
         <header className={styles.paneHeader}>
-          <h3 id={titleId} className={styles.paneTitle}>Add item</h3>
+          <h3 id={titleId} data-one-type-role="title" className={styles.paneTitle}>Add item</h3>
         </header>
       ) : (
         <SheetHeader className="px-5 pb-3 pt-2 text-left">
-          <SheetTitle className="text-xl tracking-[-0.02em]">
+          <SheetTitle className="text-one-title tracking-[-0.02em]">
             Add item
           </SheetTitle>
           <SheetDescription className="sr-only">
@@ -158,7 +158,7 @@ export function TodoAddItemSheet({
         </div>
         <div className={styles.schedule}>
           <div className="min-w-0 space-y-1.5">
-            <Label htmlFor={`${id}-date`}>Due date</Label>
+            <Label htmlFor={`${id}-date`} data-one-type-role="label">Due date</Label>
             <Input
               id={`${id}-date`}
               type="date"
@@ -169,7 +169,7 @@ export function TodoAddItemSheet({
             />
           </div>
           <div className="min-w-0 space-y-1.5">
-            <Label htmlFor={`${id}-time`}>Due time</Label>
+            <Label htmlFor={`${id}-time`} data-one-type-role="label">Due time</Label>
             <Input
               id={`${id}-time`}
               type="time"
@@ -180,10 +180,10 @@ export function TodoAddItemSheet({
             />
           </div>
         </div>
-        <p className="text-sm text-muted-foreground">A due date does not send a reminder or run work automatically.</p>
+        <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">A due date does not send a reminder or run work automatically.</p>
         {notesOpen ? (
           <div className="space-y-1.5">
-            <Label htmlFor={`${id}-notes`}>Notes</Label>
+            <Label htmlFor={`${id}-notes`} data-one-type-role="label">Notes</Label>
             <Textarea
               id={`${id}-notes`}
               autoFocus
@@ -210,7 +210,7 @@ export function TodoAddItemSheet({
         )}
       </div>
       {error || validationError ? (
-        <p role="alert" className="shrink-0 px-4 pt-3 text-sm text-destructive">
+        <p role="alert" data-one-type-role="caption" className="shrink-0 px-4 pt-3 text-one-caption text-destructive">
           {error || validationError}
         </p>
       ) : null}
@@ -254,6 +254,7 @@ export function TodoAddItemSheet({
           aria-labelledby={titleId}
           data-state="open"
           data-todo-editor-pane
+          data-one-type-scale="16-14-12"
           className={styles.pane}
           onKeyDown={(event) => {
             if (event.key === "Escape" && !event.defaultPrevented) {
@@ -278,6 +279,7 @@ export function TodoAddItemSheet({
       }}
     >
       <SheetContent
+        data-one-type-scale="16-14-12"
         side="bottom"
         className="mx-auto max-w-none gap-0 rounded-t-[var(--app-card-radius-feature)] border-0 bg-[color:var(--app-card-surface-default-solid)] p-0 sm:bottom-6 sm:max-w-lg sm:rounded-[var(--app-card-radius-feature)]"
         showCloseButton={!saving}

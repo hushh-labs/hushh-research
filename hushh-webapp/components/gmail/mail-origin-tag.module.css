@@ -8,3 +8,11 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+
+.tag.wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.label { display: block; font-weight: 600; }

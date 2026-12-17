@@ -20,7 +20,7 @@ function activeLink(state: OneLocationState, ownerId: string) {
     Boolean(entry.expiresAt && Date.parse(entry.expiresAt) > Date.now())) ?? null;
 }
 
-export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours, loadState, capture, renderPoint, messageForError, onChanged, onBack, onDurationChange, onConversationText, onConversationReply }: {
+export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours, loadState, capture, renderPoint, messageForError, onChanged, onBack, onFinished, onDurationChange, onConversationText, onConversationReply }: {
   sendHost?: HTMLElement | null;
   token: string;
   ownerId: string;
@@ -31,6 +31,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours
   messageForError: (error: unknown) => string;
   onChanged: () => void;
   onBack: () => void;
+  onFinished?: (finished: boolean) => void;
   onDurationChange?: (minutes: number) => void;
 } & LocationConversationProps) {
   const now = useCoarseClock(15_000);
@@ -110,10 +111,13 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours
     setInvite({ ...created.invite, publicUrl: created.publicUrl });
     setPoint(null);
   }
-  const hours = minutes === undefined ? initialHours : minutes / 60;
+  const hours = minutes === undefined ? (initialHours !== undefined ? Math.min(2, Math.max(0.25, initialHours)) : undefined) : minutes / 60;
   const validHours = hours !== undefined && hours >= 0.25 && hours <= 2;
+  useEffect(() => {
+    onFinished?.(Boolean(active || cancelled));
+  }, [active, cancelled, onFinished]);
   const text = cancelled ? "Cancelled." : active ? "Your public location link is active. Anyone with the link can see your location until it expires."
-    : error ? error : busy ? "Preparing your public location link…" : !loaded ? "Checking your public links…"
+    : error ? `${error}${validHours ? " Reply yes or tap Try again to retry." : ""}` : busy ? "Preparing your public location link…" : !loaded ? "Checking your public links…"
       : validHours ? `Create a public link to your location for ${formatLocationDurationLabel(hours)}? Anyone who has it can see your location. Reply yes to create it.`
         : "How long should the public link last? Choose between 15 minutes and 2 hours.";
   useLocationConversationTurn({ onConversationReply, onConversationText }, text, (reply) => {
@@ -127,7 +131,7 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours
       setError(undefined);
       return true;
     }
-    if (!validHours || decision !== "confirm" || error) return false;
+    if (!validHours || decision !== "confirm") return false;
     void run(async (current) => publish(await capture(), hours * 60, current));
     return true;
   });
@@ -135,14 +139,15 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours
     // A public bearer link belongs on the unlocked device, outside transcript and model memory.
     const url = active && invite?.publicUrl ? publicInviteUrlLabel(invite.publicUrl) : "";
     return <>
-      {!active && !cancelled && loaded && validHours && !error ? (
+      {!active && !cancelled && loaded && validHours ? (
         <LocationChatSend
           host={sendHost}
-          label="Create public link"
+          label={error ? "Try again" : "Create public link"}
           busy={busy}
           onSend={() => {
             void run(async (current) => publish(await capture(), hours * 60, current));
           }}
+          onCancel={() => setCancelled(true)}
         />
       ) : null}
       {url ? <a className="text-sm text-primary underline" href={url} target="_blank" rel="noreferrer">Open your location link</a> : null}

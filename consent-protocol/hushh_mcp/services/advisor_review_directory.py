@@ -301,6 +301,7 @@ def candidates(viewer, *, query="", crds=None, connected=False, page=1, service=
             ]
             candidate = {
                 "userId": uid,
+                "riaProfileId": str(row["ria_profile_id"] or "").strip() or None,
                 "personRef": person_ref,
                 "name": row["display_name"],
                 "bio": (row["bio"] or "")[:250],
