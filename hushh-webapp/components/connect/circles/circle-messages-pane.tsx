@@ -345,10 +345,8 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
       if (selectedId === target.id) {
         closeThread();
       }
-      dispatchOneLocationStateChanged({
-        userId: ownerId,
-        domains: ["circles"],
-        reason: isOwner ? "location_circle_deleted" : "location_circle_member_removed",
+      dispatchOneLocationStateChanged(ownerId, ["circles"], {
+        notificationType: isOwner ? "location_circle_deleted" : "location_circle_member_removed",
         circleId: target.id,
       });
       setRetireRequest(null);
