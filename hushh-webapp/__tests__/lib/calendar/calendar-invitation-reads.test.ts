@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ shared: vi.fn(), privateRead: vi.fn() }));
+const mocks = vi.hoisted(() => ({ shared: vi.fn(), privateRead: vi.fn(), privateCustody: vi.fn() }));
+vi.mock("@/lib/one/connector-custody", () => ({ sessionUsesPrivateConnectorCustody: mocks.privateCustody }));
 vi.mock("@/lib/services/google-calendar-transport", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/services/google-calendar-transport")>(),
   scheduleRead: mocks.shared,
@@ -10,7 +11,8 @@ vi.mock("@/lib/services/google-calendar-service", async importOriginal => ({
   privateScheduleRead: mocks.privateRead,
 }));
 
-import { readInvitationDayView, readInvitationOpenings } from "@/lib/calendar/calendar-invitation-reads";
+import { readInvitationDayView, readInvitationOpenings, readInvitations } from "@/lib/calendar/calendar-invitation-reads";
+import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 
 const event = { id: "evt", calendar_id: "primary", title: "Design review", start: { dateTime: "2030-10-14T10:00:00Z" }, end: { dateTime: "2030-10-14T10:30:00Z" }, response_status: "needsAction", can_respond: true, conflicts: [] } as unknown as CalendarInvitation;
@@ -29,6 +31,24 @@ const wire = (over: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => { vi.clearAllMocks(); });
+
+it("keeps a secondary invitation request bound to its own account on an older agent", async () => {
+  const accountId = "a".repeat(32);
+  mocks.privateCustody.mockResolvedValue(true);
+  mocks.privateRead
+    .mockResolvedValueOnce({ events: [{ ...event, id: "d".repeat(64) }], account_email: "primary@example.test", unreadable_calendars: [] })
+    .mockRejectedValueOnce(new GoogleCalendarError("Invalid window", "calendar_window_invalid", 422));
+
+  await expect(readInvitations({ ...base, accountId: "default" })).resolves.toMatchObject({
+    account_email: "primary@example.test", custody: "private",
+  });
+  await expect(readInvitations({ ...base, accountId, accountEmail: "secondary@example.test" }))
+    .rejects.toThrow("after the agent updates");
+  const window = { time_zone: "UTC", start_at: base.startAt, end_at: base.endAt };
+  expect(mocks.privateRead).toHaveBeenNthCalledWith(1, "calendar/invitations", window, expect.anything());
+  expect(mocks.privateRead).toHaveBeenNthCalledWith(2, "calendar/invitations", { ...window, account_id: accountId }, expect.anything());
+  expect(mocks.privateRead).toHaveBeenCalledTimes(2);
+});
 
 describe("the day for proposing a new time", () => {
   it("asks the hub by event and the pod by digest, for the one day, and nothing else", async () => {

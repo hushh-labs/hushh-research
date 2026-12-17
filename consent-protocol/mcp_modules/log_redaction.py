@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 from collections.abc import Mapping, Sequence
+from pathlib import Path
+from types import TracebackType
 from typing import Any
 
 REDACTED = "[REDACTED]"
@@ -260,6 +263,33 @@ def _sdk_failure_status(error: BaseException | None) -> str:
     return suffix
 
 
+_OWN_CODE_ROOT = str(Path(__file__).resolve().parents[1]) + os.sep
+
+
+def _frame_label(filename: str, line: int) -> str:
+    """``module.name:line``, dotted so the identifier redactor leaves it readable."""
+    stem = re.sub(r"[^A-Za-z0-9]+", ".", Path(filename).stem).strip(".")
+    return f"{stem or 'unknown'}:{line}"
+
+
+def _sdk_failure_location(trace: TracebackType | None) -> str:
+    """Return where an SDK failure was raised, never what it said.
+
+    ``at`` is the raising line. ``via`` is the last line of this service that led
+    there, when a library raised. Both are file names and line numbers only.
+    """
+    raised = own = ""
+    while trace is not None:
+        filename = trace.tb_frame.f_code.co_filename
+        raised = _frame_label(filename, trace.tb_lineno or 0)
+        if filename.startswith(_OWN_CODE_ROOT) and "site-packages" not in filename:
+            own = raised
+        trace = trace.tb_next
+    if not raised:
+        return ""
+    return f" at={raised}" + (f" via={own}" if own and own != raised else "")
+
+
 class SensitiveLogFilter(logging.Filter):
     """Redact secrets from runtime log records before handler formatting."""
 
@@ -278,6 +308,7 @@ class SensitiveLogFilter(logging.Filter):
                 "SDK failure type="
                 + getattr(record.exc_info[0], "__name__", "Exception")
                 + _sdk_failure_status(record.exc_info[1])
+                + _sdk_failure_location(record.exc_info[2])
             )
             record.args = ()
             record.exc_info = None
