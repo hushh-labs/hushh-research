@@ -18,7 +18,7 @@ import {
   createContext,
   useContext,
   useEffect,
-  useState,
+  useSyncExternalStore,
   type ReactNode,
 } from "react";
 
@@ -30,6 +30,7 @@ import {
 import {
   isValidatedAuthSessionOwnerCurrent,
   snapshotValidatedAuthSessionOwner,
+  type AuthSessionOwnerSnapshot,
 } from "@/lib/auth/session-owner";
 import { probeLocalFlociPodReadiness } from "@/lib/one-voice/local-floci-pod";
 
@@ -81,6 +82,9 @@ const UNKNOWN: OneVoiceReadiness = {
 const CACHE_PREFIX = "one_voice_readiness_v1:";
 
 export function clearOneVoiceReadinessCache(uid: string) {
+  if (answer?.uid === uid) answer = null;
+  if (inFlight?.uid === uid) inFlight = null;
+  notify();
   try {
     window.sessionStorage.removeItem(`${CACHE_PREFIX}${uid}`);
   } catch {
@@ -160,6 +164,216 @@ async function resolveRemotePodLiveReadiness(
   }
 }
 
+/**
+ * One shared readiness answer for the whole app. Every check asks the owner's private agent
+ * (and resets its idle timer), so the answer is reused for a few minutes and only asked again
+ * when it has expired, when the person is about to use voice, or after a change they made.
+ */
+export const ONE_VOICE_READINESS_TTL_MS = 5 * 60_000;
+
+type Answer = {
+  uid: string;
+  generation: number;
+  value: OneVoiceReadiness;
+  at: number;
+};
+
+let answer: Answer | null = null;
+let inFlight: {
+  uid: string;
+  generation: number;
+  promise: Promise<OneVoiceReadiness>;
+} | null = null;
+const listeners = new Set<() => void>();
+
+function notify() {
+  for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function snapshot(): Answer | null {
+  return answer;
+}
+
+function answerFor(owner: AuthSessionOwnerSnapshot): Answer | null {
+  return answer?.uid === owner.userId && answer.generation === owner.generation
+    ? answer
+    : null;
+}
+
+/** A check that could not finish is asked again sooner than an answer the agent gave. */
+export const ONE_VOICE_READINESS_FAILED_TTL_MS = 30_000;
+
+function isFresh(held: Answer | null): held is Answer {
+  if (!held) return false;
+  const ttl =
+    held.value.status === "resolved"
+      ? ONE_VOICE_READINESS_TTL_MS
+      : ONE_VOICE_READINESS_FAILED_TTL_MS;
+  return Date.now() - held.at < ttl;
+}
+
+/** Ask the hub for placement and, for a pod, the pod for Live Voice readiness. */
+async function resolveReadiness(
+  uid: string,
+  current: () => boolean,
+): Promise<OneVoiceReadiness | null> {
+  try {
+    const { ApiService } = await import("@/lib/services/api-service");
+    if (!current()) return null;
+
+    const hosting = await ApiService.getPersonalAgentStatus();
+    if (!current()) return null;
+
+    const hostingMode = hosting.hostingMode ?? null;
+    const deploymentTarget = hosting.deploymentTarget ?? null;
+
+    const podLivePlacement =
+      (hostingMode === "byoc" && deploymentTarget === "user_gcp") ||
+      (hostingMode === "hussh_pods" &&
+        (deploymentTarget === "ace" || deploymentTarget === "gcp"));
+
+    if (podLivePlacement) {
+      // 1. Strictly local-only Floci slim pod when developing on localhost.
+      const localFloci = await probeLocalFlociPodReadiness({
+        uid,
+        hushhId: hosting.hushhId,
+      });
+      if (!current()) return null;
+
+      if (localFloci) {
+        const ready =
+          localFloci.data.enabled && localFloci.data.status === "ready";
+        return {
+          status: "resolved",
+          liveEnabled: ready,
+          serverStatus: toReadinessStatus(localFloci.data.status),
+          model: localFloci.data.model,
+          location: localFloci.data.location,
+          wsPath: localFloci.data.ws_path,
+          microphoneOwner: ready ? "pod_live" : "none",
+          hostingMode,
+          deploymentTarget,
+          podBaseUrl: localFloci.podBaseUrl,
+          localFlociPod: true,
+          transport: "adk_live",
+        };
+      }
+
+      // 2. Real remote owner pod ADK Live Voice readiness (zero legacy fallback).
+      const remotePod = await resolveRemotePodLiveReadiness(uid, ApiService);
+      if (!current()) return null;
+
+      if (remotePod && remotePod.enabled && remotePod.podBaseUrl) {
+        return {
+          status: "resolved",
+          liveEnabled: true,
+          serverStatus: "ready",
+          model: remotePod.model,
+          location: remotePod.location,
+          wsPath: remotePod.wsPath,
+          microphoneOwner: "pod_live",
+          hostingMode,
+          deploymentTarget,
+          podBaseUrl: remotePod.podBaseUrl,
+          localFlociPod: false,
+          transport: "adk_live",
+        };
+      }
+
+      return {
+        status: "resolved",
+        liveEnabled: false,
+        serverStatus: remotePod?.serverStatus ?? "provider_unavailable",
+        model: remotePod?.model ?? null,
+        location: remotePod?.location ?? null,
+        wsPath: "/api/one/pod/live/ws",
+        microphoneOwner: "none",
+        hostingMode,
+        deploymentTarget,
+        podBaseUrl: remotePod?.podBaseUrl ?? null,
+        localFlociPod: false,
+        transport: "adk_live",
+      };
+    }
+
+    // Azure BYOC, pending, unknown, or unplaced: honestly disabled (no fallback).
+    return {
+      status: "resolved",
+      liveEnabled: false,
+      serverStatus: "disabled",
+      model: null,
+      location: null,
+      wsPath: "/api/one/pod/live/ws",
+      microphoneOwner: "none",
+      hostingMode,
+      deploymentTarget,
+      podBaseUrl: null,
+      localFlociPod: false,
+      transport: null,
+    };
+  } catch {
+    return current() ? { ...UNKNOWN, microphoneOwner: "none" } : null;
+  }
+}
+
+/**
+ * The current owner's readiness, asked for only when the held answer has expired (or `force`).
+ * Concurrent callers share one request. An answer for another owner or sign-in is never returned.
+ */
+function checkReadiness(
+  owner: AuthSessionOwnerSnapshot,
+  force = false,
+): Promise<OneVoiceReadiness> {
+  const held = answerFor(owner);
+  if (!force && isFresh(held)) return Promise.resolve(held.value);
+  if (inFlight?.uid === owner.userId && inFlight.generation === owner.generation) {
+    return inFlight.promise;
+  }
+  const current = () => isValidatedAuthSessionOwnerCurrent(owner);
+  const promise = resolveReadiness(owner.userId, current).then((value) => {
+    if (inFlight?.promise === promise) inFlight = null;
+    if (!value || !current()) return { ...UNKNOWN, microphoneOwner: "none" as const };
+    answer = { uid: owner.userId, generation: owner.generation, value, at: Date.now() };
+    notify();
+    return value;
+  });
+  inFlight = { uid: owner.userId, generation: owner.generation, promise };
+  return promise;
+}
+
+/**
+ * Use right before voice starts: returns an answer that has not expired, asking again if it has,
+ * so voice is never started from a stale "ready".
+ */
+export function confirmOneVoiceReadiness(): Promise<OneVoiceReadiness> {
+  const owner = snapshotValidatedAuthSessionOwner();
+  if (!owner) return Promise.resolve({ ...UNKNOWN, microphoneOwner: "none" });
+  const held = answerFor(owner);
+  // Opening voice is the person's own ask: anything but a current "ready" is checked again.
+  const reusable =
+    isFresh(held) && held.value.status === "resolved" && held.value.liveEnabled;
+  return checkReadiness(owner, !reusable);
+}
+
+/** Voice failed for the person: the next use asks again instead of trusting the held answer. */
+export function expireOneVoiceReadiness(): void {
+  if (answer) answer = { ...answer, at: 0 };
+}
+
+/** Test seam: forget every held answer. */
+export function resetOneVoiceReadinessForTests(): void {
+  answer = null;
+  inFlight = null;
+  notify();
+}
+
 const OneVoiceReadinessContext = createContext<OneVoiceReadiness>(UNKNOWN);
 
 export function OneVoiceReadinessProvider({
@@ -171,173 +385,46 @@ export function OneVoiceReadinessProvider({
   const uid = userId || null;
   const owner = snapshotValidatedAuthSessionOwner();
   const generation = owner?.generation;
-  const [observation, setObservation] = useState<{
-    uid: string;
-    generation: number;
-    value: OneVoiceReadiness;
-  } | null>(null);
+  const held = useSyncExternalStore(subscribe, snapshot, snapshot);
 
   useEffect(() => {
     const captured = snapshotValidatedAuthSessionOwner();
     if (!uid || !captured || captured.userId !== uid) return;
-    let cancelled = false;
-    let request = 0;
-
-    const refresh = async () => {
-      const revision = ++request;
-      const current = () =>
-        !cancelled &&
-        revision === request &&
-        isValidatedAuthSessionOwnerCurrent(captured);
-
-      try {
-        const { ApiService } = await import("@/lib/services/api-service");
-        if (!current()) return;
-
-        const hosting = await ApiService.getPersonalAgentStatus();
-        if (!current()) return;
-
-        const hostingMode = hosting.hostingMode ?? null;
-        const deploymentTarget = hosting.deploymentTarget ?? null;
-
-        const podLivePlacement =
-          (hostingMode === "byoc" && deploymentTarget === "user_gcp") ||
-          (hostingMode === "hussh_pods" &&
-            (deploymentTarget === "ace" || deploymentTarget === "gcp"));
-
-        if (podLivePlacement) {
-          // 1. Strictly local-only Floci slim pod when developing on localhost.
-          const localFloci = await probeLocalFlociPodReadiness({
-            uid,
-            hushhId: hosting.hushhId,
-          });
-          if (!current()) return;
-
-          if (localFloci) {
-            const ready =
-              localFloci.data.enabled && localFloci.data.status === "ready";
-            setObservation({
-              uid,
-              generation: captured.generation,
-              value: {
-                status: "resolved",
-                liveEnabled: ready,
-                serverStatus: toReadinessStatus(localFloci.data.status),
-                model: localFloci.data.model,
-                location: localFloci.data.location,
-                wsPath: localFloci.data.ws_path,
-                microphoneOwner: ready ? "pod_live" : "none",
-                hostingMode,
-                deploymentTarget,
-                podBaseUrl: localFloci.podBaseUrl,
-                localFlociPod: true,
-                transport: "adk_live",
-              },
-            });
-            return;
-          }
-
-          // 2. Real remote owner pod ADK Live Voice readiness (zero legacy fallback).
-          const remotePod = await resolveRemotePodLiveReadiness(uid, ApiService);
-          if (!current()) return;
-
-          if (remotePod && remotePod.enabled && remotePod.podBaseUrl) {
-            setObservation({
-              uid,
-              generation: captured.generation,
-              value: {
-                status: "resolved",
-                liveEnabled: true,
-                serverStatus: "ready",
-                model: remotePod.model,
-                location: remotePod.location,
-                wsPath: remotePod.wsPath,
-                microphoneOwner: "pod_live",
-                hostingMode,
-                deploymentTarget,
-                podBaseUrl: remotePod.podBaseUrl,
-                localFlociPod: false,
-                transport: "adk_live",
-              },
-            });
-            return;
-          }
-
-          setObservation({
-            uid,
-            generation: captured.generation,
-            value: {
-              status: "resolved",
-              liveEnabled: false,
-              serverStatus: remotePod?.serverStatus ?? "provider_unavailable",
-              model: remotePod?.model ?? null,
-              location: remotePod?.location ?? null,
-              wsPath: "/api/one/pod/live/ws",
-              microphoneOwner: "none",
-              hostingMode,
-              deploymentTarget,
-              podBaseUrl: remotePod?.podBaseUrl ?? null,
-              localFlociPod: false,
-              transport: "adk_live",
-            },
-          });
-          return;
-        }
-
-        // Azure BYOC, pending, unknown, or unplaced: honestly disabled (no fallback).
-        setObservation({
-          uid,
-          generation: captured.generation,
-          value: {
-            status: "resolved",
-            liveEnabled: false,
-            serverStatus: "disabled",
-            model: null,
-            location: null,
-            wsPath: "/api/one/pod/live/ws",
-            microphoneOwner: "none",
-            hostingMode,
-            deploymentTarget,
-            podBaseUrl: null,
-            localFlociPod: false,
-            transport: null,
-          },
-        });
-      } catch {
-        if (current()) {
-          setObservation({
-            uid,
-            generation: captured.generation,
-            value: { ...UNKNOWN, microphoneOwner: "none" },
-          });
-        }
-      }
-    };
-
-    void refresh();
+    // Reuses a held answer for this owner when it has not expired.
+    void checkReadiness(captured);
     const onVisible = () => {
-      if (document.visibilityState === "visible") void refresh();
+      if (document.visibilityState === "visible") void checkReadiness(captured);
     };
+    const onFocus = () => {
+      void checkReadiness(captured);
+    };
+    // Only something the person did can change placement; a push or a read does not.
+    // A held "ready" is confirmed again when voice is next opened, so it is only expired here.
     const onHostingChange = (event: Event) => {
-      if (feedStateChangeReason(event) !== "read") void refresh();
+      if (feedStateChangeReason(event) !== "action") return;
+      const current = answerFor(captured);
+      if (current?.value.status === "resolved" && current.value.liveEnabled) {
+        expireOneVoiceReadiness();
+        return;
+      }
+      void checkReadiness(captured, true);
     };
     window.addEventListener(FEED_STATE_CHANGED_EVENT, onHostingChange);
-    window.addEventListener("focus", refresh);
+    window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
-      cancelled = true;
       window.removeEventListener(FEED_STATE_CHANGED_EVENT, onHostingChange);
-      window.removeEventListener("focus", refresh);
+      window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [uid, generation]);
 
   const value =
     owner &&
-    observation?.uid === uid &&
-    observation.generation === generation &&
+    held?.uid === uid &&
+    held.generation === generation &&
     isValidatedAuthSessionOwnerCurrent(owner)
-      ? observation.value
+      ? held.value
       : UNKNOWN;
 
   return (
