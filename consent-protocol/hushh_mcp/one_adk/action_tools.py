@@ -161,6 +161,7 @@ def bind_live_voice_owner_scope(
     finally:
         _LIVE_VOICE_OWNER_SCOPE.reset(token)
 
+
 # Session state keys shared with agent_tree/adk_live (duplicated string to
 # avoid a circular import; guarded by a test asserting equality).
 _STATE_PENDING_DIRECTIVE = "hussh:pending_directive"

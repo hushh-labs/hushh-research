@@ -24,7 +24,9 @@ def test_tool_scoping_matches_report3_location_queries_on_turn_1() -> None:
         "Test my Save My Soul SOS setup",
     )
     location_keywords = next(
-        keywords for pack_id, _tools, keywords in tool_scoping._PACK_KEYWORDS if pack_id == "location"
+        keywords
+        for pack_id, _tools, keywords in tool_scoping._PACK_KEYWORDS
+        if pack_id == "location"
     )
     for query in queries:
         lowered = query.lower()
@@ -120,7 +122,9 @@ def test_write_public_link_sets_bounded_lock_timeout() -> None:
         owner="owner-1",
         action="location.revoke_public_link",
         invite_id="11111111-1111-4111-8111-111111111111",
-        effect=lambda: {"invite": {"id": "11111111-1111-4111-8111-111111111111", "status": "revoked"}},
+        effect=lambda: {
+            "invite": {"id": "11111111-1111-4111-8111-111111111111", "status": "revoked"}
+        },
     )
     assert out["invite"]["status"] == "revoked"
     assert any("SET LOCAL lock_timeout" in sql for sql in executed_sql)
