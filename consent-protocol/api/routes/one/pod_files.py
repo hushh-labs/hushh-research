@@ -1115,10 +1115,38 @@ async def complete_chat_staged_file(body: EntryRequest, owner: Owner):
 
 @router.get("/chat-staging/content")
 async def read_chat_staged_content(owner: Owner, file_id: str, download: bool = False):
+    from hushh_mcp.one_adk.multimodal_attachments import (
+        is_hussh_reference_uri,
+        resolve_hussh_reference_attachment,
+    )
     from hushh_mcp.services.pod_files.chat_staging import (
         normalize_mime_type,
         read_attachment_bytes,
     )
+
+    if is_hussh_reference_uri(file_id):
+        try:
+            owner_id = str(getattr(owner, "owner", "") or getattr(owner, "user_id", "") or "")
+            entry, raw = await resolve_hussh_reference_attachment(file_id, owner_id=owner_id)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=400, detail={"code": "INVALID_ATTACHMENT_REFERENCE"}
+            ) from exc
+        except LookupError as exc:
+            raise HTTPException(
+                status_code=404, detail={"code": "ATTACHMENT_REFERENCE_NOT_FOUND"}
+            ) from exc
+        safe_filename = str(entry.get("name") or "attachment.md").replace('"', "_")
+        disposition = "attachment" if download else "inline"
+        return Response(
+            raw,
+            media_type="text/markdown",
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Disposition": f'{disposition}; filename="{safe_filename}"',
+            },
+        )
 
     try:
         async with operation() as library:

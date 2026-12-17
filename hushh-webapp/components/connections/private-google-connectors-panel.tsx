@@ -25,6 +25,7 @@ import {
 } from '@/lib/agent/production-visitor-posture';
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from '@/lib/auth/session-owner';
 import { calendarPermissionRows } from '@/lib/calendar/calendar-permissions';
+import { MAX_CALENDAR_ACCOUNTS } from '@/lib/calendar/calendar-account-status';
 import {
   DEFAULT_POD_BACKGROUND_CONFIG,
   readPodBackgroundConfig,
@@ -425,7 +426,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       accountsCheckedAt: check?.checkedAt,
       canConnect: enabled && checkingDetail !== connector && (statuses[connector] === 'absent' || statuses[connector] === 'needs_reauth'),
       canDisconnect: connected && !hosted && providerAccounts.length === 1 && primary?.status === 'connected',
-      canAddAccount: connected && !hosted && !missingCheck && providerAccounts.length < MAX_PRIVATE_MAIL_ACCOUNTS,
+      canAddAccount: connected && !hosted && !missingCheck && providerAccounts.length < (connector === 'calendar' ? MAX_CALENDAR_ACCOUNTS : MAX_PRIVATE_MAIL_ACCOUNTS),
       permissions: calendarAccess ? calendarPermissionRows(calendarAccess) : [],
       allowChanges: calendarDetail ? !!calendarAccess && !calendarAccess.manage
         : connected && !missingCheck && (connector === 'gmail' || connector === 'calendar') && !managed[connector],

@@ -383,16 +383,12 @@ describe("Location tab transition — the viewport never clips a leaving panel",
     // Most of the way there, with the outgoing panel still partly on screen.
     scrollTo(0.9);
     expect(root.style.height).toBe("1400px");
-    expect(root).not.toHaveAttribute("data-swipe-views-height-settling");
 
-    // Arrived: the outgoing panel has left, so the box may now come down --
-    // and only now does it get a transition, because growing has to be
-    // instant or the INCOMING panel is the one that gets clipped.
+    // Arrived: the outgoing panel has left, so the box releases cleanly in one
+    // layout commit without running a per-frame `transition-[height]` animation.
     scrollTo(1);
     expect(root.style.height).toBe("520px");
-    expect(root).toHaveAttribute("data-swipe-views-height-settling", "true");
-    expect(root.className).toContain("transition-[height]");
-    expect(root.className).toContain("motion-reduce:transition-none");
+    expect(root.className).not.toContain("transition-[height]");
   });
 
   it("grows immediately when the incoming panel is the taller one", () => {
@@ -407,7 +403,7 @@ describe("Location tab transition — the viewport never clips a leaving panel",
     expect(root.style.height).toBe("1400px");
   });
 
-  it("never lets a settling height transition survive into the next switch", () => {
+  it("holds the settled height as the floor for the next switch", () => {
     const view = render(<LocationPager activeValue="now" />);
     const root = pagerRoot(view.container);
 
@@ -415,12 +411,10 @@ describe("Location tab transition — the viewport never clips a leaving panel",
       view.rerender(<LocationPager activeValue="people" />);
     });
     scrollTo(1);
-    expect(root).toHaveAttribute("data-swipe-views-height-settling", "true");
 
     act(() => {
       view.rerender(<LocationPager activeValue="links" />);
     });
-    expect(root).not.toHaveAttribute("data-swipe-views-height-settling");
     expect(root.style.height).toBe("520px");
   });
 
@@ -442,7 +436,6 @@ describe("Location tab transition — the viewport never clips a leaving panel",
     });
 
     expect(root.style.height).toBe("520px");
-    expect(root).toHaveAttribute("data-swipe-views-height-settling", "true");
     expect(swipeVariable("location")).toBe("1");
   });
 
@@ -457,7 +450,6 @@ describe("Location tab transition — the viewport never clips a leaving panel",
     });
 
     expect(root.style.height).toBe("1400px");
-    expect(root).not.toHaveAttribute("data-swipe-views-height-settling");
   });
 
   it("lets short route-backed workspaces opt out of holding a stale tall panel height", () => {
@@ -480,7 +472,6 @@ describe("Location tab transition — the viewport never clips a leaving panel",
     });
 
     expect(root.style.height).toBe("520px");
-    expect(root).not.toHaveAttribute("data-swipe-views-height-settling");
     expect(panels(view.container)[0]?.style.maxHeight).toBe("520px");
     expect(panels(view.container)[0]?.style.overflow).toBe("hidden");
   });

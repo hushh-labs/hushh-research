@@ -6,6 +6,11 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { BOTTOM_CHROME_COLUMN_CLASSNAME } from "@/components/app-ui/bottom-chrome-column";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { useAgentDockHost } from "@/components/agent/agent-dock";
+import {
+  buildPuppyTurnPromptWithAttachments,
+  dismissVirtualKeyboardOnSubmit,
+  type AgentMediaAttachment,
+} from "@/lib/agent/chat-attachments";
 import { useNativeDockPort } from "@/components/agent/native-dock-port";
 
 /** Stays above the transcript, directly below the shared app bar. */
@@ -37,7 +42,18 @@ export const PuppyMachineTrigger = forwardRef<HTMLButtonElement, ComponentProps<
 );
 
 /** Uses One's composer geometry; the existing relay hook retains send authority. */
-export function PuppyComposer({ busy, stopping, disabled, onSend, onStop, embedded = false, active = true }: {
+export function PuppyComposer({
+  busy,
+  stopping,
+  disabled,
+  onSend,
+  onStop,
+  embedded = false,
+  active = true,
+  referenceAttachments = [],
+  onClearReferenceAttachments,
+  leadingControls,
+}: {
   busy: boolean;
   stopping: boolean;
   disabled: boolean;
@@ -45,12 +61,16 @@ export function PuppyComposer({ busy, stopping, disabled, onSend, onStop, embedd
   onStop: () => void;
   embedded?: boolean;
   active?: boolean;
+  referenceAttachments?: readonly AgentMediaAttachment[];
+  onClearReferenceAttachments?: () => void;
+  leadingControls?: ReactNode;
 }) {
   const [editorState, setEditorState] = useState({ text: "", revision: 0 });
   const draft = editorState.text;
   const setDraft = (text: string) => setEditorState(previous => ({ text, revision: previous.revision + 1 }));
   const editor = useRef<HTMLTextAreaElement>(null);
   const dockHost = useAgentDockHost();
+  const hasReferences = referenceAttachments.length > 0;
   useLayoutEffect(() => {
     const field = editor.current;
     if (!field) return;
@@ -59,15 +79,19 @@ export function PuppyComposer({ busy, stopping, disabled, onSend, onStop, embedd
     field.style.height = `${Math.max(44, Math.min(field.scrollHeight, Number.isFinite(ceiling) ? ceiling : 160))}px`;
   }, [draft, dockHost]);
   const submit = (text = draft) => {
-    if (!active || disabled || busy || !text.trim()) return;
-    onSend(text);
+    if (!active || disabled || busy || (!text.trim() && !hasReferences)) return;
+    const outbound = buildPuppyTurnPromptWithAttachments(text, referenceAttachments);
+    if (!outbound) return;
+    dismissVirtualKeyboardOnSubmit(editor.current);
+    onSend(outbound);
     setDraft("");
+    if (hasReferences) onClearReferenceAttachments?.();
   };
   const context = useId();
   useNativeDockPort("text", embedded && active ? {
     projection: { context: `puppy-relay-${context}`, mode: "text", text: draft,
       placeholder: "Message Puppy One", editorLabel: "Message Puppy",
-      expanded: false, editable: !disabled, sendEnabled: !disabled && !busy && !!draft.trim(),
+      expanded: false, editable: !disabled, sendEnabled: !disabled && !busy && (!!draft.trim() || hasReferences),
       micEnabled: false, cancelEnabled: busy && !stopping, recording: false, recordingReady: false,
       supportsHold: false, muted: false, attachmentRevision: 0, editorRevision: editorState.revision, attachments: [] },
     // Native edits retain their revision; app/web changes replace the editor.
@@ -90,7 +114,8 @@ export function PuppyComposer({ busy, stopping, disabled, onSend, onStop, embedd
           rows={1} placeholder="Message Puppy One" aria-label="Message Puppy One"
           className="agent-chat-composer-field min-w-0 flex-1 resize-none overflow-y-auto overscroll-contain border-0 bg-transparent text-[16px] text-foreground outline-none placeholder:text-muted-foreground/70 disabled:cursor-not-allowed disabled:opacity-60 [overflow-wrap:anywhere]"
         />
-        <div className="agent-chat-composer-actions flex shrink-0 items-center">
+        <div className="agent-chat-composer-actions flex shrink-0 items-center gap-0.5">
+          {leadingControls}
           {busy ? (
             <ShellActionSurface type="button" data-agent-composer-action="stop" onClick={onStop}
               disabled={stopping} aria-label="Stop" title="Stop"
@@ -99,7 +124,7 @@ export function PuppyComposer({ busy, stopping, disabled, onSend, onStop, embedd
             </ShellActionSurface>
           ) : (
             <ShellActionSurface type="button" data-agent-composer-action="send" onClick={() => submit(editor.current?.value ?? draft)}
-              disabled={disabled || !draft.trim()} aria-label="Send to Puppy One" title="Send"
+              disabled={disabled || (!draft.trim() && !hasReferences)} aria-label="Send to Puppy One" title="Send"
               className="text-[color:var(--app-accent-fg)] disabled:text-muted-foreground">
               <Send className="size-4" aria-hidden />
             </ShellActionSurface>

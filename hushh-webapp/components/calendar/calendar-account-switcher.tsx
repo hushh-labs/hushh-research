@@ -5,11 +5,13 @@ import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessor
 import { CheckCircle2, ChevronDown, Plus } from "@/components/icons";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { calendarMenuAccountLimit } from "@/lib/calendar/calendar-account-status";
+import { MAX_CALENDAR_ACCOUNTS, calendarMenuAccountLimit } from "@/lib/calendar/calendar-account-status";
 import type { GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import styles from "@/components/gmail/mail-brief.module.css";
 import mailStyles from "@/components/gmail/mail-workspace.module.css";
 import own from "./calendar-account-switcher.module.css";
+import { CalendarPersonAvatar } from "./calendar-person-avatar";
+import { verifiedCalendarAccountPhoto, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 
 const ALL = "all";
 const ROW = `${styles.accountRow} min-h-14 rounded-[16px] px-3.5 text-[16px]`;
@@ -33,18 +35,21 @@ type Manage = { onAddAccount: () => void; onDisconnect: (accountId: string) => v
  * opens "Your calendars" to disconnect an account. A lapsed account is listed, and choosing it signs it in
  * again. Mail's header is not changed: this reuses its presentation only.
  */
-export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll, status, disabled, manage }: {
+export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll, status, disabled, manage, people }: {
   accounts: GoogleCalendarAccount[]; value: string; onSelect: (accountId: string) => void;
   /** The Schedule can show every connected calendar at once; a screen that needs one account cannot. */
-  includeAll: boolean; status: GoogleCalendarStatus; disabled: boolean; manage: Manage;
+  includeAll: boolean; status: GoogleCalendarStatus; disabled: boolean; manage: Manage; people?: CalendarHusshPeople;
 }) {
   const [managing, setManaging] = useState(false);
   const usable = accounts.filter(account => account.connected);
   const lapsed = accounts.filter(account => !account.connected);
-  const all = includeAll && usable.length > 1 && value === ALL;
-  const chosen = usable.find(account => account.account_id === value) ?? (all ? null : usable[0] ?? null);
-  const label = all ? `All ${usable.length} calendars` : chosen?.google_email || (accounts.length ? "Choose an account" : "Calendar");
-  const canAdd = accounts.length < calendarMenuAccountLimit(status);
+  const all = includeAll && accounts.length > 1 && value === ALL;
+  const chosen = accounts.find(account => account.account_id === value) ?? (all ? null : usable[0] ?? null);
+  const label = all ? "All calendars" : chosen?.google_email || (accounts.length ? "Choose an account" : "Calendar");
+  const limit = calendarMenuAccountLimit(status);
+  const canAdd = accounts.length < limit;
+  // Said only for the real ceiling, never for an agent that has not listed its accounts.
+  const atLimit = accounts.length >= limit && limit >= MAX_CALENDAR_ACCOUNTS;
   const busy = disabled || manage.busy;
   const checked = <CheckCircle2 aria-label="Selected" className="size-5 text-[color:var(--app-accent)]" />;
   const accessory = (children: React.ReactNode) => <TopBarRouteAccessory>
@@ -60,14 +65,16 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
           <ChevronDown aria-hidden="true" className={`size-4 shrink-0 ${styles.chevron}`} />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={10} collisionPadding={16} className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu}`}>
+      <DropdownMenuContent align="end" sideOffset={10} collisionPadding={16} className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu}`} data-one-type-scale="16-14-12">
         <DropdownMenuLabel className={own.menuLabel}>{includeAll ? "Show schedule for" : "Calendar account"}</DropdownMenuLabel>
         <DropdownMenuRadioGroup aria-label="Calendars" value={all ? ALL : chosen?.account_id ?? ""} onValueChange={onSelect}>
-          {includeAll && usable.length > 1 ? <DropdownMenuRadioItem value={ALL} disabled={busy} className={RADIO}>
-            <span className={own.stack}><strong>All connected calendars</strong><small>{usable.length} accounts</small></span>
+          {includeAll && accounts.length > 1 ? <DropdownMenuRadioItem value={ALL} disabled={busy} className={RADIO}>
+            <span className={own.stack}><strong>All calendars</strong><small>{usable.length} accounts</small></span>
             <span className={styles.accountMeta}>{all ? checked : null}</span>
           </DropdownMenuRadioItem> : null}
           {usable.map(account => <DropdownMenuRadioItem key={account.account_id} value={account.account_id} disabled={busy} className={RADIO}>
+            <CalendarPersonAvatar name={account.google_email || "Google account"} size="sm" source="hussh"
+              photoUrl={people ? verifiedCalendarAccountPhoto(account, account.google_email || "", people) : null} />
             <span className={own.stack}><strong>{account.google_email || "Google account"}</strong><small>{calendarAccountKind(account.google_email)}</small></span>
             <span className={styles.accountMeta}>{!all && account.account_id === chosen?.account_id ? checked : null}</span>
           </DropdownMenuRadioItem>)}
@@ -85,7 +92,7 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
       </DropdownMenuContent>
     </DropdownMenu>)}
     <Dialog modal open={managing} onOpenChange={setManaging}>
-      <DialogContent className={`${own.dialog} ${mailStyles.typography} ${mailStyles.portal}`} data-connect-type-scale="page">
+      <DialogContent className={`${own.dialog} ${mailStyles.typography} ${mailStyles.portal}`} data-one-type-scale="16-14-12" data-connect-type-scale="page">
         <DialogHeader className={own.dialogHead}>
           <DialogTitle>Your calendars</DialogTitle>
           <DialogDescription className="sr-only">Calendars connected to your account. Disconnect one to stop using it.</DialogDescription>
@@ -93,7 +100,10 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
         <ul className={own.list}>
           {accounts.map(account => <li key={account.account_id} className={own.row}>
             <span className={own.badge} aria-hidden="true">{(calendarAccountKind(account.google_email).charAt(0) || "G").toUpperCase()}</span>
-            <span className={own.stack}><strong>{calendarAccountKind(account.google_email)}</strong><small>{account.google_email || "Google account"}</small></span>
+            <span className={own.stack}>
+              <strong>{calendarAccountKind(account.google_email)}{account.account_id === "default" ? " · Primary" : ""}</strong>
+              <small>{account.google_email || "Google account"}{account.connected ? "" : " · Sign in again"}</small>
+            </span>
             <span>
               {!account.connected ? <button type="button" className={own.action} disabled={busy} onClick={() => { setManaging(false); manage.onReconnect(account.account_id); }}>Sign in</button> : null}
               <button type="button" className={own.action} disabled={busy} aria-label={`Disconnect ${account.google_email || "account"}`} onClick={() => { setManaging(false); manage.onDisconnect(account.account_id); }}>Disconnect</button>
@@ -102,6 +112,8 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
         </ul>
         {canAdd ? <div className={own.foot}>
           <button type="button" className={own.action} disabled={busy} onClick={() => { setManaging(false); manage.onAddAccount(); }}>Add account</button>
+        </div> : atLimit ? <div className={own.foot}>
+          <p role="status" className={own.limit}>Calendar supports up to {limit} accounts. Disconnect one to add another.</p>
         </div> : null}
       </DialogContent>
     </Dialog>

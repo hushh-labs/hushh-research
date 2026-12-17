@@ -74,7 +74,7 @@ export function OnboardingShell({
   useEffect(() => setNative(isNative()), []);
   useScrollReset(currentStepIndex, { enabled: true });
   return (
-    <div data-native={native || undefined} className={cn(styles.shell, "mx-auto flex w-full max-w-[54rem] flex-col px-5 pb-[calc(var(--app-bottom-inset)+6rem)] sm:px-6")}>
+    <div data-one-type-scale="16-14-12" data-native={native || undefined} className={cn(styles.shell, "mx-auto flex w-full max-w-[54rem] flex-col px-5 pb-[calc(var(--app-bottom-inset)+6rem)] sm:px-6")}>
       <div className="flex w-full flex-col">
         {/* Progress + step counter share one row (design has no back arrow —
             back/forward is by swipe within the pinned chrome). */}
@@ -115,7 +115,7 @@ export function OnboardingShell({
 
           <span
             aria-label={`Step ${currentStepIndex + 1} of ${totalSteps}`}
-            className="flex h-7 items-center justify-center rounded-full bg-muted/20 px-3 text-[13px] font-medium tabular-nums tracking-wide text-muted-foreground"
+            className="flex h-7 items-center justify-center rounded-full bg-muted/20 px-3 text-one-action font-medium tabular-nums tracking-wide text-muted-foreground"
           >
             {currentStepIndex + 1} / {totalSteps}
           </span>
@@ -199,23 +199,25 @@ export function OnboardingShell({
           ) : null}
           <p className={cn(styles.eyebrow, "ui-text-section-label mb-2 block")}>{eyebrow}</p>
           <h1
+            data-one-type-role="title"
             className={cn(
               "ria-screen-title",
               styles.title,
               isHero && "ria-screen-title--hero",
               isAccent ? (wideTitle ? "max-w-[190px]" : "max-w-[212px]") : "max-w-[18ch]",
-              "text-3xl font-bold tracking-tight text-foreground sm:text-4xl"
+              "text-one-title font-semibold tracking-tight text-foreground"
             )}
           >
             {title}
           </h1>
           <p
+            data-one-type-role="caption"
             className={cn(
-              "text-[16px] leading-[1.5] text-muted-foreground",
+              "text-one-caption text-muted-foreground",
               styles.description,
               isAccent
                 ? wideTitle ? "max-w-[190px]" : "max-w-[232px]"
-                : "max-w-[34rem] text-[17px]"
+                : "max-w-[34rem]"
             )}
           >
             {description}
@@ -236,7 +238,8 @@ export function OnboardingShell({
                 effect="fill"
                 size="lg"
                 fullWidth
-                className="h-12 text-base"
+                className="h-12 text-one-caption"
+                data-one-type-role="action"
                 data-voice-control-id="ria-onboarding-continue"
                 data-voice-label="Continue"
                 data-voice-purpose="Advance to the next RIA setup step"
@@ -247,7 +250,8 @@ export function OnboardingShell({
             {onSkip ? (
               <button
                 type="button"
-                className="mx-auto block min-h-11 px-4 text-sm font-medium text-muted-foreground hover:text-foreground"
+                data-one-type-role="action"
+                className="mx-auto block min-h-11 px-4 text-one-action font-medium text-muted-foreground hover:text-foreground"
                 onClick={() => void onSkip()}
               >
                 Skip for now

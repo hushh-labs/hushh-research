@@ -474,6 +474,7 @@ export function SharedWithMeCard({
   userId,
   name,
   photoUrl,
+  grantStatus = "active",
   statusLine,
   onView,
   onDismiss,
@@ -496,6 +497,7 @@ export function SharedWithMeCard({
   userId?: string;
   name: string;
   photoUrl?: string | null;
+  grantStatus?: "active" | "expired" | "revoked";
   statusLine: ReactNode;
   onView: () => void;
   onDismiss?: () => void;
@@ -544,6 +546,7 @@ export function SharedWithMeCard({
   const previewRegionId = useId();
   const isPreviewExpanded = Boolean(previewExpanded);
   const canTogglePreview = !isPreviewExpanded || Boolean(onDismiss);
+  const isLiveIndicator = grantStatus === "active" && viewStatus?.tone !== "blocked";
   const togglePreview = () => {
     if (isPreviewExpanded) {
       onDismiss?.();
@@ -567,7 +570,16 @@ export function SharedWithMeCard({
               imageUrl={photoUrl}
               size={40}
             />
-            <span className="absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[color:var(--app-card-surface-default-solid)] bg-[color:var(--app-success)]" />
+            <span
+              data-testid="shared-with-me-status-dot"
+              data-status={isLiveIndicator ? "active" : "inactive"}
+              className={cn(
+                "absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-[color:var(--app-card-surface-default-solid)]",
+                isLiveIndicator
+                  ? "bg-[color:var(--app-success)]"
+                  : "bg-[color:var(--app-tertiary-label)]",
+              )}
+            />
           </span>
           <div className="min-w-0 flex-1 pt-0.5">
             <RowLabel data-location-type-role="row-title"

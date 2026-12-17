@@ -10,7 +10,11 @@ export type CalendarEventSummary = {
   account_email?: string;
   id?: string | null;
   etag?: string | null;
-  /** A private agent's keyed name for this event itself, stable across calendar aliases; absent on a shared read. */
+  occurrence_ref?: string;
+  can_manage?: boolean;
+  self_response?: string;
+  attendee_count?: number;
+  /** A private agent's keyed name for the event itself, stable across calendar aliases. */
   event_ref?: string | null;
   calendar_id?: string;
   source_calendar_id?: string;

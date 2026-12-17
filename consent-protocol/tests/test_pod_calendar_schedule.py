@@ -23,9 +23,11 @@ DAY = (datetime.now(UTC) + timedelta(days=30)).date().isoformat()
 HEADERS = {"Authorization": "Bearer owner-fixture"}
 
 
-def _serve(monkeypatch, tmp_path, scopes):
+def _serve(monkeypatch, tmp_path, scopes, extra=None):
     log, tokens, google = h.install(
-        monkeypatch, tmp_path, connectors={"calendar": h.credential("calendar", scopes)}
+        monkeypatch,
+        tmp_path,
+        connectors={"calendar": h.credential("calendar", scopes), **(extra or {})},
     )
     state = {"revoked": False, "held": True, "owner": h.OWNER_UID}
     claims = {"role": "app", "scopes": [SCOPE_PKM_READ]}
@@ -84,6 +86,27 @@ def _serve(monkeypatch, tmp_path, scopes):
 @pytest.fixture
 def owner_app(monkeypatch, tmp_path):
     served = _serve(monkeypatch, tmp_path, (*h.SCOPES["calendar"], LIST_SCOPE))
+    try:
+        with served.client:
+            yield served
+    finally:
+        h.uninstall()
+
+
+SECOND = "ab" * 16
+
+
+@pytest.fixture
+def two_accounts(monkeypatch, tmp_path):
+    scopes = (*h.SCOPES["calendar"], LIST_SCOPE)
+    second = h.credential(
+        "calendar",
+        scopes,
+        credential_id="22222222-3333-4444-8555-666666666666",
+        account_id=SECOND,
+        subject="google-sub-2",
+    )
+    served = _serve(monkeypatch, tmp_path, scopes, {f"calendar:{SECOND}": second})
     try:
         with served.client:
             yield served
@@ -319,3 +342,29 @@ def test_event_detail_drops_unsafe_links(owner_app):
         "detail"
     ]
     assert detail["html_link"] is None and detail["conference_url"] is None
+
+
+def test_today_reads_the_named_account_on_its_own_login(two_accounts):
+    two_accounts.google.on(
+        "GET", f"{h.CALENDAR}/calendars/primary/events", {"items": [_event()], "timeZone": "UTC"}
+    )
+    primary = _post(two_accounts, TODAY, {"date": DAY, "time_zone": "UTC"})
+    second = _post(two_accounts, TODAY, {"date": DAY, "time_zone": "UTC", "account_id": SECOND})
+    assert primary.status_code == 200 and second.status_code == 200, second.text
+    # The second account's token is requested by its own slot; the primary's never is.
+    assert SECOND in two_accounts.tokens.account_asks and "" in two_accounts.tokens.account_asks
+    # An event's identity is keyed by the account that read it, so the same provider event differs.
+    assert primary.json()["events"][0]["id"] != second.json()["events"][0]["id"]
+
+
+@pytest.mark.parametrize("path", [TODAY, FREE, EVENT])
+@pytest.mark.parametrize("account", ["cd" * 16, "../x", "AB" * 16, "ab" * 15, "all"])
+def test_schedule_never_falls_back_to_the_primary_for_an_unheld_or_malformed_account(
+    two_accounts, path, account
+):
+    body = {"date": DAY, "time_zone": "UTC", "account_id": account}
+    if path == EVENT:
+        body["id"] = "a" * 64
+    response = _post(two_accounts, path, body)
+    assert response.status_code in {409, 422}, response.text
+    assert two_accounts.tokens.asks == [] and two_accounts.google.requests == []

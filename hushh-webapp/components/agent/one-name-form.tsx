@@ -37,13 +37,22 @@ export function OneNameForm({
 
   return (
     <form className="grid gap-2" onSubmit={submit}>
-      <label className="text-sm font-medium" htmlFor={inputId}>Name for your private agent</label>
+      <div className="flex items-center justify-between gap-2">
+        <label className="text-sm font-medium" htmlFor={inputId}>Name for your private agent</label>
+        <span
+          data-testid="one-name-char-counter"
+          aria-live="polite"
+          className="text-xs tabular-nums text-muted-foreground"
+        >
+          {name.length}/{ONE_NAME_MAX_LENGTH}
+        </span>
+      </div>
       <Input
         ref={input}
         id={inputId}
         value={name}
         onChange={(event) => {
-          setName(event.target.value);
+          setName(event.target.value.slice(0, ONE_NAME_MAX_LENGTH));
           setInvalid(false);
         }}
         maxLength={ONE_NAME_MAX_LENGTH}

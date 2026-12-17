@@ -350,6 +350,41 @@ class PodActionProposalStore:
             and held["proposal"].get("ownerId") == owner_id
         ]
 
+    async def calendar_cancellations(
+        self, *, owner_id: str, account_id: str, account_subject: str
+    ) -> list[dict[str, Any]]:
+        """Read only the owner's cancellation receipts for the current Google identity."""
+        state, _ = await self._snapshot(self._log())
+        receipts = {}
+        for held in state.values():
+            proposal = held["proposal"]
+            payload = proposal.get("payload") or {}
+            plan = payload.get("plan") or {}
+            binding = plan.get("review_connection_binding") or plan.get("connection_binding") or []
+            reason = plan.get("cancel_reason")
+            if (
+                proposal.get("kind") != "calendar"
+                or proposal.get("ownerId") != owner_id
+                or payload.get("action") != "cancel"
+                or held["status"] not in {"executed", STATUS_EXECUTING}
+                or plan.get("account_id") != account_id
+                or len(binding) < 4
+                or binding[3] != account_subject
+                or not isinstance(reason, str)
+                or not reason
+            ):
+                continue
+            key = (plan["calendar_id"], plan["event_id"])
+            receipts[key] = {
+                **(plan.get("current_event") or {}),
+                "id": key[1],
+                "calendar_id": key[0],
+                "status": "cancelled",
+                "cancel_reason": reason,
+                "executed": held["status"] == "executed",
+            }
+        return list(receipts.values())
+
     async def settle(
         self, *, proposal_id: str, status: str, calendar_event_id: str | None = None
     ) -> None:
