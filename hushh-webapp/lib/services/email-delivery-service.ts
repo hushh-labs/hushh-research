@@ -604,6 +604,52 @@ export class EmailDeliveryService {
       sentAt: stringValue(record, "sent_at") || null,
     };
   }
+  /** Review and apply one sealed Overview message through the owner's mailbox ledger. */
+  static async trashOverviewMessage(input: {
+    userId: string;
+    account: string;
+    connection: string;
+    source: string;
+    isCurrent: () => boolean;
+  }): Promise<void> {
+    const message = { account: input.account, connection: input.connection, source: input.source };
+    const response = await ApiService.ownerPodRequest('actions/gmail/proposals', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'trash', draft: {}, message }),
+    }, false, undefined, input.userId, input.isCurrent);
+    if (!response.ok) throw await readFailure(response);
+    const value = asRecord(await response.json());
+    const preview = asRecord(value?.preview);
+    const proposal = stringValue(value, 'proposal_id');
+    if (!input.isCurrent()) throw new DOMException("The Mail account changed.", "AbortError");
+    if (value?.status !== "confirmation_required" || value.action !== "trash" ||
+        !/^gmod_[A-Za-z0-9_-]{16,64}$/.test(proposal) ||
+        !(Date.parse(stringValue(value, 'expires_at')) > Date.now()) ||
+        !preview || !Object.entries(message).every(([field, fieldValue]) => preview[field] === fieldValue)) {
+      throw new EmailDeliveryError("The message changed. Open Mail and review it again.", 409);
+    }
+    try {
+      const confirmation = await ApiService.ownerPodRequest(
+        `actions/${proposal}/confirm`,
+        { method: "POST" },
+        false,
+        undefined,
+        input.userId,
+        input.isCurrent,
+      );
+      if (confirmation.ok) {
+        const receipt = asRecord(await confirmation.json());
+        const result = asRecord(receipt?.result);
+        if (receipt?.proposalId === proposal && receipt.kind === "gmail_mailbox" &&
+            result?.status === "executed" && result.action === "trash" && result.count === 1) return;
+      }
+    } catch {
+      // The provider might have accepted the write before the response was lost.
+    }
+    throw new EmailDeliveryError(safeErrorMessage("GMAIL_MAILBOX_OUTCOME_UNKNOWN", 502), 502, "GMAIL_MAILBOX_OUTCOME_UNKNOWN");
+  }
+
   /** Apply the exact reviewed mailbox change; the server holds its messages and labels. */
   static async executeMailboxProposal(
     input: EmailDeliveryAuth & { proposalId: string },
