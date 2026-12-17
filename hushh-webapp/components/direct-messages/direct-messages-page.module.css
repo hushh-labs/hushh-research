@@ -1940,7 +1940,7 @@ article[data-message-role] .messageActions .messageActionButton[aria-haspopup="m
 .voiceSpeedButton { flex: none; min-width: var(--messages-control-size); min-height: var(--messages-control-size); font-size: 12px; color: var(--chat-accent); }
 .attachmentPreview { display: flex; width: 100%; align-items: center; gap: 8px; padding: 4px 8px; color: var(--foreground); font-size: 12px; }
 .attachmentPreview span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.attachmentPreview button { flex: none; min-width: var(--messages-control-size); min-height: var(--messages-control-size); }
+.attachmentPreview button { flex: none; display: grid; place-items: center; padding: 0; border-radius: 50%; min-width: var(--messages-control-size); min-height: var(--messages-control-size); }
 .messageAttachment { display: grid; gap: 4px; margin-top: 5px; }
 .messageAttachment img, .messageAttachment video { display: block; max-width: min(320px, 100%); max-height: 260px; border-radius: 10px; }
 .messageAttachment a, .messageAttachment button { font-size: var(--one-type-action-size); color: inherit; text-decoration: underline; text-align: left; }
@@ -2101,9 +2101,9 @@ article[data-message-role] .messageActions .messageActionButton[aria-haspopup="m
   .page .threadHeaderActions { width: 100%; justify-content: flex-end; margin-left: 0; }
 }
 
-.photoDraftPreview { position: relative; flex-basis: 100%; width: 100%; max-width: 100%; }
+.photoDraftPreview { position: relative; display: inline-flex; flex-basis: auto; width: fit-content; max-width: 100%; }
 .photoDraftPreview img { display: block; max-width: min(240px, 100%); max-height: 180px; object-fit: contain; border-radius: 12px; }
-.photoDraftPreview > button { position: absolute; top: 4px; right: 8px; width: var(--messages-control-size); border-radius: 50%; background: var(--chat-surface, var(--background)); }
+.photoDraftPreview > button { position: absolute; top: 8px; right: 12px; display: grid; place-items: center; padding: 0; width: var(--messages-control-size); height: var(--messages-control-size); border-radius: 50%; border: 1px solid var(--chat-line); background: color-mix(in srgb, var(--chat-surface, var(--background)) 92%, transparent); box-shadow: 0 2px 8px rgb(0 0 0 / 0.14); }
 .photoMessage { display: grid; place-items: center; min-width: 160px; min-height: 120px; max-width: 100%; color: var(--chat-accent); overflow: hidden; border-radius: 10px; }
 .photoMessage:has(img) { min-width: 0; min-height: 0; }
 .photoMessage img { display: block; }
