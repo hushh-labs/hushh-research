@@ -36,6 +36,7 @@ from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
     SandboxClaimPort,
     SentinelControlClient,
 )
+from hushh_mcp.services.http_security_headers import create_hardened_edge_gateway
 
 logger = logging.getLogger(__name__)
 
@@ -890,7 +891,9 @@ def create_sandbox_edge_gateway_app(
                     await task
             await manager.aclose()
 
-    gateway = FastAPI(title="Hussh Sandbox Edge Gateway", lifespan=_lifespan)
+    gateway = create_hardened_edge_gateway(
+        title="Hussh Sandbox Edge Gateway", lifespan=_lifespan, deploy_env=manager.deploy_env
+    )
     gateway.state.manager = manager
 
     @gateway.get("/healthz")

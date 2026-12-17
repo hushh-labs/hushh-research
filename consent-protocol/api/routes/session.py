@@ -22,6 +22,7 @@ from api.middleware import require_vault_owner_token
 from api.models import LogoutRequest, SessionTokenRequest, SessionTokenResponse
 from api.utils.firebase_admin import get_firebase_auth_app
 from api.utils.firebase_auth import verify_firebase_bearer
+from api.utils.firebase_session_revocation import revoke_firebase_refresh_tokens_for_uid
 from hushh_mcp.consent.token import revoke_token
 from hushh_mcp.services.actor_identity_service import ActorIdentityService
 from hushh_mcp.services.consent_db import ConsentDBService
@@ -148,12 +149,24 @@ async def logout_session(
                 )
                 revoked_count += 1
 
-        logger.info("session.logout.revoked count=%s user=%s", revoked_count, request.userId)
+        from starlette.concurrency import run_in_threadpool
+
+        firebase_revoked = await run_in_threadpool(
+            revoke_firebase_refresh_tokens_for_uid, request.userId
+        )
+
+        logger.info(
+            "session.logout.revoked count=%s firebase_revoked=%s user=%s",
+            revoked_count,
+            firebase_revoked,
+            request.userId,
+        )
 
         return {
             "status": "success",
             "message": "Session tokens revoked. Clear sessionStorage on the client.",
             "revoked_count": revoked_count,
+            "firebase_revoked": firebase_revoked,
         }
     except HTTPException:
         raise
