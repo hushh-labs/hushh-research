@@ -1875,3 +1875,6 @@ tests/services/test_subagent_discovery_email_service.py
 tests/services/test_one_lifecycle_reminder_service.py
 tests/services/test_one_lifecycle_reminder_postgres.py
 tests/test_consent_revoke_targets_one_person.py
+
+# One reports a Feed dismissal truthfully and never asks to dismiss twice.
+tests/test_feed_dismiss_tool_outcomes.py
