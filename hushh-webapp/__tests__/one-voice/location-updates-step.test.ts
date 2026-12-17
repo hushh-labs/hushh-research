@@ -1049,7 +1049,7 @@ describe("alias independence", () => {
       "@/lib/finance/actions/navigation-journey",
     ]);
     expect(source).toMatch(
-      /import type \{ NavigationJourney \} from "@\/lib\/kai\/actions\/navigation-journey"/,
+      /import type \{ NavigationJourney \} from "@\/lib\/finance\/actions\/navigation-journey"/,
     );
     expect(source).not.toContain("kai-action-gateway");
     expect(source).not.toMatch(/searchKaiActions|searchActions|aliases|search_keywords/);
