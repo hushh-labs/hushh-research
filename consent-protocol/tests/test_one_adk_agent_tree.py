@@ -6798,7 +6798,7 @@ async def test_location_add_to_circle_direct_helper_reports_skipped_and_zero_add
     ):
         partial_msg, partial_subj = await at._execute_backend_direct_mutation(
             "location.add_to_circle",
-            {"circle": "family", "person": "priya and ben"},
+            {"circle": "family", "person": "priya and ben and zoe"},
             "user_1",
             _tool_context(state),
         )
@@ -6809,7 +6809,10 @@ async def test_location_add_to_circle_direct_helper_reports_skipped_and_zero_add
             _tool_context(state),
         )
 
-    assert partial_msg == "Added Priya Singh to Family. Couldn't add Ben Rao right now."
+    assert partial_msg == (
+        "Added Priya Singh to Family. Couldn't add Ben Rao right now. "
+        'Could not do this for: no connection to add for "zoe".'
+    )
     assert partial_subj == {"name": "Priya Singh"}
     assert none_msg == "Couldn't add Priya Singh to Family right now."
     assert none_subj == {"name": "Priya Singh"}
