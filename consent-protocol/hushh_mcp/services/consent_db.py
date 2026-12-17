@@ -111,6 +111,191 @@ def _lock_owner_lineage(connection, user_id: str) -> None:
         )
 
 
+def revoke_other_owner_sessions_on_connection(
+    connection,
+    user_id: str,
+    *,
+    preserve_token_id: Optional[str] = None,
+    preserve_agent_id: Optional[str] = None,
+    reason: str = "passphrase_changed",
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Append cross-instance REVOKED events for all other vault.owner sessions.
+
+    Runs inside the caller's open SQLAlchemy transaction so passphrase wrapper
+    updates and session revocation commit or roll back atomically (CASA AL2 2.2.2).
+    Covers both browser ('self') and trusted-device ('device:*') owner tokens.
+    """
+    _lock_owner_lineage(connection, user_id)
+    now_ms = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
+    preserve_token = str(preserve_token_id or "").strip() or None
+    preserve_agent = str(preserve_agent_id or "self").strip() or "self"
+
+    caller_grant_id: Optional[int] = None
+    if preserve_agent == "self" and preserve_token:
+        raw_id = connection.execute(
+            text(
+                "SELECT MIN(id) FROM internal_access_events "
+                "WHERE user_id = :user_id AND agent_id = 'self' "
+                "  AND scope = 'vault.owner' AND action = 'CONSENT_GRANTED' "
+                "  AND token_id = :token_id"
+            ),
+            {"user_id": user_id, "token_id": preserve_token},
+        ).scalar_one_or_none()
+        if raw_id is not None:
+            caller_grant_id = int(raw_id)
+
+    other_rows = (
+        connection.execute(
+            text(
+                "SELECT DISTINCT token_id FROM internal_access_events "
+                "WHERE user_id = :user_id "
+                "  AND (agent_id = 'self' OR agent_id LIKE 'device:%') "
+                "  AND scope = 'vault.owner' AND action = 'CONSENT_GRANTED' "
+                "  AND expires_at > :now_ms"
+            ),
+            {"user_id": user_id, "now_ms": now_ms},
+        )
+        .scalars()
+        .all()
+    )
+    other_tokens = [
+        str(tok)
+        for tok in other_rows
+        if tok and (preserve_token is None or str(tok) != preserve_token)
+    ]
+
+    receipt_records: list[dict[str, Any]] = []
+
+    # 1. Revoke all other 'self' (browser/web) vault.owner sessions.
+    self_revoke_token_id = (
+        f"REVOKED_EXCEPT_GRANT:{caller_grant_id}:{now_ms}"
+        if caller_grant_id is not None
+        else f"REVOKED_OTHER_SESSIONS:{now_ms}"
+    )
+    self_metadata: dict[str, Any] = {"reason": reason}
+    if caller_grant_id is not None:
+        self_metadata["except_grant_id"] = caller_grant_id
+    self_metadata_json = json.dumps(self_metadata)
+
+    self_event_id = connection.execute(
+        text(
+            "INSERT INTO internal_access_events "
+            "(token_id, user_id, agent_id, scope, action, request_id, "
+            "scope_description, issued_at, expires_at, metadata) "
+            "VALUES (:token_id, :user_id, 'self', 'vault.owner', 'REVOKED', "
+            "NULL, :scope_description, :issued_at, NULL, :metadata) "
+            "RETURNING id"
+        ),
+        {
+            "token_id": self_revoke_token_id,
+            "user_id": user_id,
+            "scope_description": f"Revoke other sessions ({reason})",
+            "issued_at": now_ms,
+            "metadata": self_metadata_json,
+        },
+    ).scalar_one()
+    receipt_records.append(
+        {
+            "event_id": int(self_event_id),
+            "issued_at": now_ms,
+            "data": {
+                "token_id": self_revoke_token_id,
+                "user_id": user_id,
+                "agent_id": "self",
+                "scope": "vault.owner",
+                "action": "REVOKED",
+                "metadata": self_metadata_json,
+            },
+        }
+    )
+
+    # 2. Revoke all other trusted-device ('device:*') vault.owner capabilities.
+    # Device admission orders by issued_at DESC, so bump issued_at strictly past
+    # the latest device grant timestamp even for same-millisecond writes.
+    device_rows = (
+        connection.execute(
+            text(
+                "SELECT agent_id, MAX(issued_at) AS max_issued_at "
+                "FROM internal_access_events "
+                "WHERE user_id = :user_id AND agent_id LIKE 'device:%' "
+                "  AND scope = 'vault.owner' AND action = 'CONSENT_GRANTED' "
+                "  AND expires_at > :now_ms "
+                "GROUP BY agent_id"
+            ),
+            {"user_id": user_id, "now_ms": now_ms},
+        )
+        .mappings()
+        .all()
+    )
+    for idx, dev_row in enumerate(device_rows):
+        dev_agent_id = str(dev_row["agent_id"] or "")
+        if not dev_agent_id or dev_agent_id == preserve_agent:
+            continue
+        dev_revoked_at = max(now_ms, int(dev_row["max_issued_at"] or 0) + 1)
+        dev_revoke_token_id = f"REVOKED_DEVICE_SESSION:{dev_revoked_at}:{idx}"
+        dev_metadata_json = json.dumps({"reason": reason, "agent_id": dev_agent_id})
+        dev_event_id = connection.execute(
+            text(
+                "INSERT INTO internal_access_events "
+                "(token_id, user_id, agent_id, scope, action, request_id, "
+                "scope_description, issued_at, expires_at, metadata) "
+                "VALUES (:token_id, :user_id, :agent_id, 'vault.owner', 'REVOKED', "
+                "NULL, :scope_description, :issued_at, NULL, :metadata) "
+                "RETURNING id"
+            ),
+            {
+                "token_id": dev_revoke_token_id,
+                "user_id": user_id,
+                "agent_id": dev_agent_id,
+                "scope_description": f"Revoke other device session ({reason})",
+                "issued_at": dev_revoked_at,
+                "metadata": dev_metadata_json,
+            },
+        ).scalar_one()
+        receipt_records.append(
+            {
+                "event_id": int(dev_event_id),
+                "issued_at": dev_revoked_at,
+                "data": {
+                    "token_id": dev_revoke_token_id,
+                    "user_id": user_id,
+                    "agent_id": dev_agent_id,
+                    "scope": "vault.owner",
+                    "action": "REVOKED",
+                    "metadata": dev_metadata_json,
+                },
+            }
+        )
+
+    return other_tokens, receipt_records
+
+
+async def finalize_revoked_owner_sessions(
+    other_tokens: list[str],
+    receipt_records: list[dict[str, Any]],
+    *,
+    reason: str = "passphrase_changed",
+) -> None:
+    """Apply in-memory eviction and audit receipts only after DB commit succeeds."""
+    from hushh_mcp.consent.token import revoke_token
+
+    for tok in other_tokens:
+        revoke_token(tok)
+    for rec in receipt_records:
+        await append_event_receipt(
+            rec["data"],
+            issued_at=rec["issued_at"],
+            event_id=rec["event_id"],
+            internal=True,
+        )
+    logger.info(
+        "vault.other_sessions_revoked reason=%s revoked_in_memory=%d events=%d",
+        reason,
+        len(other_tokens),
+        len(receipt_records),
+    )
+
+
 def _token_fingerprint(token: str) -> str:
     """Return a 12-char SHA-256 fingerprint for safe log messages."""
     return hashlib.sha256(token.encode()).hexdigest()[:12]
@@ -1893,119 +2078,30 @@ class ConsentDBService:
         user_id: str,
         *,
         preserve_token_id: Optional[str] = None,
+        preserve_agent_id: Optional[str] = None,
         reason: str = "passphrase_changed",
     ) -> int:
         """Terminate all other active vault.owner sessions for a user (CASA AL2 2.2.2).
 
-        Appends a single cross-instance REVOKED lineage event under the owner
-        lineage lock while preserving the caller's exact grant when present.
+        Appends cross-instance REVOKED lineage events under the owner lineage lock
+        for both 'self' and trusted-device ('device:*') capabilities while
+        preserving only the caller's exact grant when present.
         """
-        from hushh_mcp.consent.token import revoke_token
-
         db = self._get_db()
-        now_ms = int(datetime.now(tz=timezone.utc).timestamp() * 1000)
-        preserve_token = str(preserve_token_id or "").strip() or None
 
-        def _revoke_sync() -> tuple[int, int, str, Optional[str], str]:
+        def _revoke_sync() -> tuple[list[str], list[dict[str, Any]]]:
             with db.engine.begin() as connection:
-                _lock_owner_lineage(connection, user_id)
-                caller_grant_id: Optional[int] = None
-                if preserve_token:
-                    raw_id = connection.execute(
-                        text(
-                            "SELECT MIN(id) FROM internal_access_events "
-                            "WHERE user_id = :user_id AND agent_id = 'self' "
-                            "  AND scope = 'vault.owner' AND action = 'CONSENT_GRANTED' "
-                            "  AND token_id = :token_id"
-                        ),
-                        {"user_id": user_id, "token_id": preserve_token},
-                    ).scalar_one_or_none()
-                    if raw_id is not None:
-                        caller_grant_id = int(raw_id)
-
-                other_rows = (
-                    connection.execute(
-                        text(
-                            "SELECT DISTINCT token_id FROM internal_access_events "
-                            "WHERE user_id = :user_id AND agent_id = 'self' "
-                            "  AND scope = 'vault.owner' AND action = 'CONSENT_GRANTED' "
-                            "  AND expires_at > :now_ms"
-                        ),
-                        {"user_id": user_id, "now_ms": now_ms},
-                    )
-                    .scalars()
-                    .all()
+                return revoke_other_owner_sessions_on_connection(
+                    connection,
+                    user_id,
+                    preserve_token_id=preserve_token_id,
+                    preserve_agent_id=preserve_agent_id,
+                    reason=reason,
                 )
-                other_tokens = [
-                    str(tok)
-                    for tok in other_rows
-                    if tok and (preserve_token is None or str(tok) != preserve_token)
-                ]
 
-                request_id = (
-                    f"except_grant:{caller_grant_id}" if caller_grant_id is not None else None
-                )
-                revoke_token_id = (
-                    f"REVOKED_EXCEPT_GRANT:{caller_grant_id}:{now_ms}"
-                    if caller_grant_id is not None
-                    else f"REVOKED_OTHER_SESSIONS_{now_ms}"
-                )
-                metadata_payload: dict[str, Any] = {"reason": reason}
-                if caller_grant_id is not None:
-                    metadata_payload["except_grant_id"] = caller_grant_id
-                metadata_json = json.dumps(metadata_payload)
-
-                event_id = connection.execute(
-                    text(
-                        "INSERT INTO internal_access_events "
-                        "(token_id, user_id, agent_id, scope, action, request_id, "
-                        "scope_description, issued_at, expires_at, metadata) "
-                        "VALUES (:token_id, :user_id, 'self', 'vault.owner', 'REVOKED', "
-                        ":request_id, :scope_description, :issued_at, NULL, :metadata) "
-                        "RETURNING id"
-                    ),
-                    {
-                        "token_id": revoke_token_id,
-                        "user_id": user_id,
-                        "request_id": request_id,
-                        "scope_description": f"Revoke other sessions ({reason})",
-                        "issued_at": now_ms,
-                        "metadata": metadata_json,
-                    },
-                ).scalar_one()
-
-                for tok in other_tokens:
-                    revoke_token(tok)
-                return int(event_id), len(other_tokens), revoke_token_id, request_id, metadata_json
-
-        (
-            event_id,
-            revoked_count,
-            revoke_token_id,
-            request_id,
-            metadata_json,
-        ) = await asyncio.to_thread(_revoke_sync)
-        await append_event_receipt(
-            {
-                "token_id": revoke_token_id,
-                "user_id": user_id,
-                "agent_id": "self",
-                "scope": "vault.owner",
-                "action": "REVOKED",
-                "request_id": request_id,
-                "metadata": metadata_json,
-            },
-            issued_at=now_ms,
-            event_id=event_id,
-            internal=True,
-        )
-        logger.info(
-            "vault.other_sessions_revoked reason=%s revoked_in_memory=%d user_preserved=%s",
-            reason,
-            revoked_count,
-            bool(request_id),
-        )
-        return revoked_count
+        other_tokens, receipt_records = await asyncio.to_thread(_revoke_sync)
+        await finalize_revoked_owner_sessions(other_tokens, receipt_records, reason=reason)
+        return len(other_tokens)
 
     async def get_timed_out_requests(self) -> List[Dict]:
         """
