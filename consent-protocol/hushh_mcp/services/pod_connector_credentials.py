@@ -539,7 +539,7 @@ def active_connector_credential(
         if local is not None:
             return local
         return _hub_bridged_credential(connector_id, account_id=normalized_account)
-    if local is not None and local.status == STATUS_CONNECTED:
+    if local is not None and effective_credential_status(local) == STATUS_CONNECTED:
         return local
     extras = [
         item
@@ -548,7 +548,10 @@ def active_connector_credential(
     ]
     if connector_id == "calendar" and extras:
         return local
-    connected_extra = next((item for item in extras if item.status == STATUS_CONNECTED), None)
+    connected_extra = next(
+        (item for item in extras if effective_credential_status(item) == STATUS_CONNECTED),
+        None,
+    )
     if connected_extra is not None:
         return connected_extra
     if local is not None:
@@ -619,8 +622,31 @@ def known_connector_ids() -> tuple[str, ...]:
     return tuple(_KNOWN_CONNECTORS)
 
 
+def _validate_google_client_configuration(credential: ConnectorCredential) -> bool:
+    from hushh_mcp.services import pod_google_oauth as google  # noqa: PLC0415
+
+    return google.client_matches_active_configuration(
+        credential.client_profile, credential.client_id
+    )
+
+
+_PROVIDER_CLIENT_VALIDATORS: dict[str, Callable[[ConnectorCredential], bool]] = {
+    "google": _validate_google_client_configuration,
+}
+
+
+def register_provider_client_validator(
+    provider: str, validator: Callable[[ConnectorCredential], bool]
+) -> None:
+    """Register an active OAuth client-configuration validator for a connector provider."""
+    normalized = str(provider or "").strip().lower()
+    if not normalized:
+        raise ValueError("provider name is required")
+    _PROVIDER_CLIENT_VALIDATORS[normalized] = validator
+
+
 def effective_credential_status(credential: Optional[ConnectorCredential]) -> str:
-    """Project live usability without mutating sealed records when env is unset."""
+    """Project live usability across any provider without mutating sealed records when env is unset."""
     if credential is None:
         return STATUS_ABSENT
     status = getattr(credential, "status", STATUS_ABSENT)
@@ -632,14 +658,14 @@ def effective_credential_status(credential: Optional[ConnectorCredential]) -> st
     if not getattr(credential, "refresh_token", None):
         return STATUS_NEEDS_REAUTH
     client_id = getattr(credential, "client_id", "")
+    provider = str(getattr(credential, "provider", "") or "google").strip().lower()
     if profile == "owner_client":
-        owner = _ACTIVE.get("google_owner_client")
+        owner = _ACTIVE.get(f"{provider}_owner_client")
         if owner is None or owner.client_id != client_id or not owner.client_secret:
             return STATUS_NEEDS_REAUTH
         return STATUS_CONNECTED
-    from hushh_mcp.services import pod_google_oauth as google  # noqa: PLC0415
-
-    if not google.client_matches_active_configuration(profile, client_id):
+    validator = _PROVIDER_CLIENT_VALIDATORS.get(provider)
+    if validator is not None and not validator(credential):
         return STATUS_NEEDS_REAUTH
     return STATUS_CONNECTED
 
@@ -767,5 +793,6 @@ __all__ = [
     "load_connector_credentials",
     "read_connector_credentials",
     "record_connector_credential",
+    "register_provider_client_validator",
     "set_active_connector_credentials",
 ]

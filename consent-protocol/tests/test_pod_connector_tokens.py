@@ -75,6 +75,8 @@ async def _connect(
     subject: str = "1234567890",
     mail_account: dict | None = None,
     refresh_token: str = REFRESH,
+    client_profile: str = "hussh_ios",
+    client_id: str = CLIENT,
 ):
     opened = OpenedConnectorCredential(
         kind="authorization_code",
@@ -82,8 +84,8 @@ async def _connect(
         provider="google",
         credential_id=credential_id,
         issued_at_ms=issued,
-        client_profile="hussh_ios",
-        client_id=CLIENT,
+        client_profile=client_profile,
+        client_id=client_id,
         scopes=scopes,
         mail_account=mail_account,
     )
@@ -664,3 +666,55 @@ async def test_rotated_oauth_client_projects_needs_reauth_across_inventory_and_a
         store.effective_credential_status(store.active_connector_credential("gmail"))
         == store.STATUS_CONNECTED
     )
+
+
+async def test_modular_provider_validator_and_active_account_fallback_on_rotated_primary(
+    log, monkeypatch
+):
+    """Any connector provider inherits client-config validation and active_connector_credential prefers live extras."""
+    # 1. Modular non-Google provider client-config validator registry + negative control.
+    custom_cred = store.ConnectorCredential(
+        credential_id="aaaa1111-2222-4333-8444-555555555555",
+        connector_id="hubspot",
+        provider="hubspot",
+        account_subject="hs-user-1",
+        granted_scopes=("crm.objects.contacts.read",),
+        client_profile="curated_oauth",
+        client_id="hs-client-v1",
+        generation=1,
+        status=store.STATUS_CONNECTED,
+        connected_at_ms=100,
+        issued_at_ms=100,
+        refresh_token="hs-refresh-secret",
+    )
+    active_hs_client = ["hs-client-v1"]
+    monkeypatch.setitem(
+        store._PROVIDER_CLIENT_VALIDATORS,
+        "hubspot",
+        lambda cred: cred.client_id == active_hs_client[0],
+    )
+    assert store.effective_credential_status(custom_cred) == store.STATUS_CONNECTED
+    active_hs_client[0] = "hs-client-v2"
+    assert store.effective_credential_status(custom_cred) == store.STATUS_NEEDS_REAUTH
+
+    # 2. When primary account is on a rotated OAuth client profile, active_connector_credential falls back to a valid secondary account.
+    WEB_CLIENT = "111222333444-webactiveclient.apps.googleusercontent.com"
+    monkeypatch.setenv("GOOGLE_WEB_OAUTH_CLIENT_ID", WEB_CLIENT)
+    await _connect(log, mail_account={"mode": "add"})
+    secondary = await _connect(
+        log,
+        client_profile="hussh_web",
+        client_id=WEB_CLIENT,
+        issued=2,
+        credential_id="22222222-3333-4444-8555-777777777777",
+        subject="77777777",
+        mail_account={"mode": "add"},
+    )
+    monkeypatch.setenv(
+        "GOOGLE_IOS_CONNECTOR_CLIENT_ID",
+        "987654321098-rotatedios.apps.googleusercontent.com",
+    )
+    resolved = store.active_connector_credential("gmail")
+    assert resolved is not None
+    assert resolved.credential_id == secondary.credential_id
+    assert store.effective_credential_status(resolved) == store.STATUS_CONNECTED
