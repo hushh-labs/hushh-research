@@ -129,7 +129,7 @@ function CircleInboxRow({
           </span>
         </button>
         <DropdownMenuTrigger asChild>
-          <button type="button" className={peopleStyles.conversationOptions} aria-label={`${circle.name} circle options`} disabled={disabled}>
+          <button type="button" className={peopleStyles.conversationOptions} aria-label="Circle options" disabled={disabled}>
             <MoreHorizontal className="size-5" aria-hidden="true" />
           </button>
         </DropdownMenuTrigger>
