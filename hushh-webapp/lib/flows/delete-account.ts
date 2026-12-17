@@ -118,7 +118,7 @@ export class AccountDeletionOutcomeUncertainError extends Error {
 export class AccountDeletionPendingError extends Error {
   readonly code = "ACCOUNT_DELETION_PENDING";
   constructor() {
-    super("Cleaning up your account. This continues if you close the app.");
+    super("Deleting your account…");
     this.name = "AccountDeletionPendingError";
   }
 }
