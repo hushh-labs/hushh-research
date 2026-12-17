@@ -174,6 +174,7 @@ def _selected(**outputs: bool) -> Run:
             **{name: "true" if on else "false" for name, on in selected.items()},
             "auth_health_only": "false",
             "database": "true",
+            "backend_tests": "all",
             "mcp_lane": "true",
             "integration_lane": "true",
         },
@@ -214,6 +215,18 @@ def _lane_deferred(run: Run, lane: str) -> Run:
     return replace(run, base_ref="dev", outputs={**run.outputs, lane: "false"}).with_result(
         DEFERRABLE_LANES[lane], "skipped"
     )
+
+
+# Full-run shards that an affected-only backend run does not need.
+EXTRA_SHARDS = ("protocol-check-two", "protocol-check-three", *DATABASE_SHARDS[1:])
+
+
+def _affected_only(run: Run) -> Run:
+    """A pull request to dev that runs only the backend tests it can affect."""
+    run = replace(run, base_ref="dev", outputs={**run.outputs, "backend_tests": "affected"})
+    for shard in EXTRA_SHARDS:
+        run = run.with_result(shard, "skipped")
+    return run
 
 
 def _dispatch(run: Run) -> Run:
@@ -368,6 +381,24 @@ def _failing_runs() -> list[tuple[str, Run]]:
                 _database_deferred(EVERYTHING).with_result(shard, "failure"),
             )
         )
+    affected = _affected_only(EVERYTHING)
+    runs += [
+        (
+            "backend-tests-undecided",
+            replace(EVERYTHING, outputs={**EVERYTHING.outputs, "backend_tests": ""}),
+        ),
+        ("affected-tests-in-merge-queue", replace(affected, event="merge_group")),
+        ("affected-tests-on-dispatch", _dispatch(affected)),
+        ("affected-tests-into-main", replace(affected, base_ref="main")),
+        ("affected-tests-into-uat", replace(affected, base_ref="uat")),
+        ("affected-tests-failed", affected.with_result("protocol-check", "failure")),
+        ("affected-tests-skipped", affected.with_result("protocol-check", "skipped")),
+        ("affected-database-skipped", affected.with_result(DATABASE_SHARDS[0], "skipped")),
+        *(
+            (f"all-tests-but-{shard}-skipped", EVERYTHING.with_result(shard, "skipped"))
+            for shard in EXTRA_SHARDS
+        ),
+    ]
     for lane, job in DEFERRABLE_LANES.items():
         deferred = _lane_deferred(EVERYTHING, lane)
         runs += [
@@ -414,6 +445,8 @@ def _passing_runs() -> list[tuple[str, Run]]:
             (f"{lane}-deferred-on-pr-to-dev", _lane_deferred(EVERYTHING, lane))
             for lane in DEFERRABLE_LANES
         ),
+        ("affected-backend-tests", _affected_only(EVERYTHING)),
+        ("affected-backend-tests-without-database", _database_deferred(_affected_only(EVERYTHING))),
         (
             "integration-deferred-frontend-only",
             _lane_deferred(_selected(frontend=True), "integration_lane"),
@@ -844,10 +877,20 @@ def test_database_shards_defer_only_on_explicit_false_selection() -> None:
         "integration-check",
     ):
         assert "outputs.database" not in jobs[other]["if"]
+    for shard in EXTRA_SHARDS:
+        assert "outputs.backend_tests != 'affected'" in jobs[shard]["if"]
+    for first in ("protocol-check", DATABASE_SHARDS[0]):
+        assert "backend_tests" not in jobs[first]["if"]
+    selector = next(step for step in jobs["paths"]["steps"] if step.get("id") == "backend-tests")
+    assert "github.event_name == 'pull_request' && github.base_ref == 'dev'" in selector["if"]
+    assert jobs["paths"]["outputs"]["backend_tests"] == (
+        "${{ steps.backend-tests.outputs.backend_tests || 'all' }}"
+    )
     assert jobs["preflight-gate"]["outputs"]["database"] == "${{ needs.paths.outputs.database }}"
     # Outside a pull request, or when the selector did not answer, the lane runs.
     assert jobs["paths"]["outputs"]["database"] == (
-        "${{ github.event_name == 'pull_request' && steps.database.outputs.database || 'true' }}"
+        "${{ github.event_name == 'pull_request' && (steps.backend-tests.outputs.database || "
+        "steps.database.outputs.database) || 'true' }}"
     )
     record = next(
         step
@@ -866,7 +909,12 @@ def test_database_shards_defer_only_on_explicit_false_selection() -> None:
         text = " ".join(text.split()).replace("&&", "and").replace("||", "or")
         return eval(text, {"__builtins__": {}})  # noqa: S307 - the workflow's own expression
 
-    ran = {"database": "true", "mcp_lane": "true", "integration_lane": "true"}
+    ran = {
+        "database": "true",
+        "backend_tests": "all",
+        "mcp_lane": "true",
+        "integration_lane": "true",
+    }
     both = {"frontend": "true", "backend": "true", "document": "false", **ran}
     web = {**both, "backend": "false"}
     docs = {**web, "frontend": "false"}

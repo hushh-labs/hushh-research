@@ -13,8 +13,10 @@ The merge queue runs the whole manifest on the combined code, so this decides
 only how early a failure is seen, never whether it can land.
 
 Usage: backend_test_selection.py --event E --base-ref B --changed-files FILE
+       [--base-manifest FILE] [--database-lane true|false]
 The changed-files input is the one database_lane_selection.py takes. Prints
 one JSON object: mode (all|selected|none), reason, parallel, database.
+With --database-lane it prints GITHUB_OUTPUT lines for ci.yml instead.
 """
 
 from __future__ import annotations
@@ -69,6 +71,9 @@ WIDE_HELPER_SHARE = 0.10
 # Two hops plus route inventories would have caught 159 of 167 failed test jobs
 # replayed from 21 November to 17 December 2026, for a median 12% of the files.
 DEPTH = 2
+# Above either size one runner is slower than the sharded full run.
+MAX_PARALLEL = 400
+MAX_DATABASE = 60
 
 _DOTTED = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)+(:[A-Za-z_]\w*)?$")
 _RELATIVE = re.compile(r"^\.+[A-Za-z_]\w*(\.\w+)*$")
@@ -497,7 +502,39 @@ def whole_manifest(root: Path, reason: str) -> Selection:
     return _selection("all", reason, (x.strip() for x in lines if x.strip() and not x.lstrip().startswith("#")))
 
 
-def select(event: str, base_ref: str, changed: list[str] | None, root: Path = REPO_ROOT) -> Selection:
+def _entries(text: str) -> list[str]:
+    return [x.strip() for x in text.splitlines() if x.strip() and not x.lstrip().startswith("#")]
+
+
+def added_manifest_tests(base: str | None, head: str) -> list[str] | None:
+    """Tests a manifest edit adds, or None when it does anything but add."""
+    if base is None:
+        return None
+    before, after = _entries(base), _entries(head)
+    if not before or [test for test in after if test in set(before)] != before:
+        return None
+    return [test for test in after if test not in set(before)]
+
+
+def lane_outputs(result: Selection, database_lane: str) -> dict[str, str]:
+    """What ci.yml needs. `affected` runs the named files in one job per kind."""
+    if result.mode == "all" or len(result.parallel) > MAX_PARALLEL or len(result.database) > MAX_DATABASE:
+        return {"backend_tests": "all", "backend_test_files": "", "database": database_lane}
+    database = result.database if database_lane != "false" else ()
+    return {
+        "backend_tests": "affected",
+        "backend_test_files": " ".join((*result.parallel, *database)),
+        "database": "true" if database else "false",
+    }
+
+
+def select(
+    event: str,
+    base_ref: str,
+    changed: list[str] | None,
+    root: Path = REPO_ROOT,
+    base_manifest: str | None = None,
+) -> Selection:
     if event != "pull_request":
         return whole_manifest(root, f"{event or 'unknown'} event always runs the whole manifest")
     if base_ref != "dev":
@@ -505,6 +542,11 @@ def select(event: str, base_ref: str, changed: list[str] | None, root: Path = RE
     if changed is None:
         return whole_manifest(root, "changed-file inventory unavailable or truncated")
     try:
+        if MANIFEST in changed:
+            added = added_manifest_tests(base_manifest, (root / MANIFEST).read_text(encoding="utf-8"))
+            if added is not None:
+                # A pure addition affects only the tests it names.
+                changed = [p for p in changed if p != MANIFEST] + [f"{PROTOCOL}/{test}" for test in added]
         graph = build(tracked_files(root), lambda p: (root / p).read_text(encoding="utf-8"), changed)
         return choose(graph, changed)
     except (OSError, ValueError, SyntaxError, RecursionError, subprocess.SubprocessError) as error:
@@ -516,16 +558,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--event", required=True)
     parser.add_argument("--base-ref", default="")
     parser.add_argument("--changed-files", required=True, help="file holding the paths-filter JSON")
+    parser.add_argument("--base-manifest", help="the manifest on the base commit, when it is known")
+    parser.add_argument("--database-lane", choices=("true", "false"))
     args = parser.parse_args(argv)
+    try:
+        base_manifest = Path(args.base_manifest).read_text(encoding="utf-8") if args.base_manifest else None
+    except OSError:
+        base_manifest = None
     try:
         raw = Path(args.changed_files).read_text(encoding="utf-8")
     except OSError:
         raw = ""
-    result = select(args.event, args.base_ref, parse_changed(raw))
-    print(json.dumps({
-        "mode": result.mode, "reason": result.reason,
-        "parallel": result.parallel, "database": result.database,
-    }))
+    result = select(args.event, args.base_ref, parse_changed(raw), base_manifest=base_manifest)
+    if args.database_lane:
+        print("\n".join(f"{key}={value}" for key, value in lane_outputs(result, args.database_lane).items()))
+    else:
+        print(json.dumps({
+            "mode": result.mode, "reason": result.reason,
+            "parallel": result.parallel, "database": result.database,
+        }))
     print(
         f"Backend tests: {result.mode}, {len(result.parallel)} parallel and "
         f"{len(result.database)} database files ({result.reason})", file=sys.stderr,
