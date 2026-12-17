@@ -52,6 +52,7 @@ import type { NativeProfilePage } from "@/lib/capacitor/native-drawers";
 import { PROFILE_LABELS, profileMenuGroups, type ProfileMenuActions } from "./profile-menu-model";
 import { VaultMethodsPanel } from "@/components/profile/vault-methods-panel";
 import { PaymentsAndEarnings } from "@/components/consent/payments-and-earnings";
+import { ConsentSharingRevokeDialog } from "@/components/consent/consent-sharing-revoke-dialog";
 import { useProfileVaultMethodsModel } from "./use-profile-vault-methods-model";
 import { useNativeVaultMethods } from "./use-native-vault-methods";
 import { NativeVaultPasswordEditor } from "./native-vault-password-editor";
@@ -575,6 +576,12 @@ function ProfilePageContent({
   >("profile_data");
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [cloudCleanupProvider, setCloudCleanupProvider] = useState<"azure" | "gcp" | null>(null);
+  // Every stop confirms first, here as in the Consent list, detail and History.
+  const [pendingAccessStop, setPendingAccessStop] = useState<{
+    scope: string;
+    counterpartLabel: string;
+    informationLabel: string | null;
+  } | null>(null);
   const cloudCleanupRequired = cloudCleanupProvider !== null;
   useEffect(() => { setCloudCleanupProvider(null); }, [applicationOwnerId]);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -4614,7 +4621,28 @@ function ProfilePageContent({
             <PkmAccessConnectionDetailPanel
               connection={selectedConnection}
               onRevokeAccess={async (scope) => {
-                await handleRevoke(scope);
+                const grant = selectedConnection.grants.find(
+                  (candidate) => candidate.scope === scope,
+                );
+                setPendingAccessStop({
+                  scope,
+                  counterpartLabel: selectedConnection.requesterLabel,
+                  informationLabel:
+                    grant?.readableAccessLabel || grant?.domainTitle || null,
+                });
+              }}
+            />
+            <ConsentSharingRevokeDialog
+              open={pendingAccessStop !== null}
+              onOpenChange={(open) => {
+                if (!open) setPendingAccessStop(null);
+              }}
+              counterpartLabel={pendingAccessStop?.counterpartLabel ?? "this person"}
+              informationLabel={pendingAccessStop?.informationLabel ?? null}
+              onConfirm={() => {
+                const stop = pendingAccessStop;
+                setPendingAccessStop(null);
+                if (stop) void handleRevoke(stop.scope);
               }}
             />
           </div>

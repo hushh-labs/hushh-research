@@ -1919,6 +1919,7 @@ function ConsentEntryDetail({
             open={revokeDialogOpen}
             onOpenChange={setRevokeDialogOpen}
             counterpartLabel={resolveCounterpartLabel(entry)}
+            informationLabel={consentEntryInformationLabel(entry)}
             isPaid={entry.metadata?.commercial_required === true}
             isPaidCalendar={isPaidCalendarConsentEntry(entry)}
             onConfirm={() => onRevoke(entry)}
@@ -2327,6 +2328,7 @@ export function ConsentCenterPage() {
   const deferredQuery = useDeferredValue(searchValue.trim());
   const [pendingStopDialog, setPendingStopDialog] = useState<{
     counterpartLabel: string;
+    informationLabel: string | null;
     isPaid: boolean;
     isPaidCalendar: boolean;
     onConfirm: () => void;
@@ -4269,6 +4271,7 @@ export function ConsentCenterPage() {
                       onStopEntry={(entry) =>
                         setPendingStopDialog({
                           counterpartLabel: resolveCounterpartLabel(entry),
+                          informationLabel: consentEntryInformationLabel(entry),
                           isPaid: entry.metadata?.commercial_required === true,
                           isPaidCalendar: isPaidCalendarConsentEntry(entry),
                           onConfirm: () => {
@@ -4282,6 +4285,9 @@ export function ConsentCenterPage() {
                         if (!head) return;
                         setPendingStopDialog({
                           counterpartLabel: resolveCounterpartLabel(head),
+                          informationLabel: entries
+                            .map(consentEntryInformationLabel)
+                            .join(", "),
                           isPaid: entries.some(
                             (member) =>
                               member.metadata?.commercial_required === true,
@@ -4571,6 +4577,7 @@ export function ConsentCenterPage() {
                     isPaidCalendarConsentEntry(selectedEntry));
                 setPendingStopDialog({
                   counterpartLabel: counterpart,
+                  informationLabel: humanizeConsentScope(scope),
                   isPaid,
                   isPaidCalendar,
                   onConfirm: () => {
@@ -4592,6 +4599,7 @@ export function ConsentCenterPage() {
             if (!open) setPendingStopDialog(null);
           }}
           counterpartLabel={pendingStopDialog?.counterpartLabel ?? "this person"}
+          informationLabel={pendingStopDialog?.informationLabel ?? null}
           isPaid={pendingStopDialog?.isPaid ?? false}
           isPaidCalendar={pendingStopDialog?.isPaidCalendar ?? false}
           onConfirm={() => pendingStopDialog?.onConfirm()}
