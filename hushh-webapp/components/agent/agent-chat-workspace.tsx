@@ -59,7 +59,7 @@ import {
   type ExplicitPkmSaveJobResult,
 } from "@/lib/pkm/pkm-save-job";
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
-import { chatNavigation, chatRenameReceipt, openReviewedChat, titleRevision } from "@/lib/agent/chat-navigation";
+import { chatChangeReady, chatNavigation, chatRenameReceipt, openReviewedChat, runsAfterReply, titleRevision } from "@/lib/agent/chat-navigation";
 import { coreFileReplacement, describeDirectiveForOwner, directMessageProposal, nativeActionReview, resolveAdvisorReviewCreateFields } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
@@ -1755,6 +1755,8 @@ export function AgentChatWorkspace({
   // generation appears here without a client release.
   const { modelPreference, modelPreferenceSaving, handleOneModelChange } = useOneModelPreference(user, isCanonicalChatActive && !isPuppySurface && isVaultUnlocked);
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedAgentPrompt[]>([]);
+  const queuedPromptsRef = useRef(queuedPrompts);
+  queuedPromptsRef.current = queuedPrompts;
   const [queuedDeliveryUnconfirmed, setQueuedDeliveryUnconfirmed] = useState(false);
   const [queuedDeliveryChecking, setQueuedDeliveryChecking] = useState(false);
   // A typed turn is running that Stop can end at its next step.
@@ -7982,6 +7984,8 @@ export function AgentChatWorkspace({
     const assistantMessageId = `msg-${turnId}-assistant`;
     const executedToolCalls = new Set<string>();
     const nativeReviews: AgentChatToolEvent[] = [];
+    // Owner-requested navigation and chat changes wait for the reply to settle.
+    const afterReply: AgentChatToolEvent[] = [];
     const renamedChats = new Map<string, NonNullable<ReturnType<typeof chatRenameReceipt>>>();
     const reviewIsCurrent = () =>
       isWorkspaceMountedRef.current && chatSessionRef.current.isCurrent(chatEpoch) &&
@@ -8412,8 +8416,12 @@ export function AgentChatWorkspace({
 
       if (toolEvent.actionId === "chat.switch_conversation" || toolEvent.actionId === "chat.start_new") {
         const result = await openReviewedChat(chatNavigation(toolEvent.actionId, toolEvent.slots), {
-          ready: () => reviewIsCurrent() && !chatControlsRef.current.busy &&
-            !currentDraftRef.current.input && !currentDraftRef.current.attachment,
+          ready: () => reviewIsCurrent() && chatChangeReady({
+            busy: chatControlsRef.current.busy,
+            conversationId: conversationIdRef.current,
+            hasDraft: Boolean(currentDraftRef.current.input || currentDraftRef.current.attachment),
+            queued: queuedPromptsRef.current.length,
+          }),
           current: () => conversationIdRef.current,
           newDraft: (title) => {
             chatControlsRef.current.create();
@@ -9050,6 +9058,38 @@ export function AgentChatWorkspace({
           setActiveFrontendToolCount((count) => Math.max(0, count - 1));
         }
       }
+    };
+
+    // Runs the one owner-requested navigation or chat change after the reply
+    // has settled, then reports what really happened with a way back.
+    const runAfterReplyActions = async () => {
+      const pending = afterReply.splice(0);
+      if (!pending.length || turnStopped || streamAbortController.signal.aborted || !reviewIsCurrent()) return;
+      const [event] = pending;
+      if (!event || pending.length > 1) {
+        toast.info("I didn’t open anything because this reply named more than one place. Tell me which one.");
+        return;
+      }
+      const leftConversationId = conversationIdRef.current;
+      const result = await executeFrontendTool(event);
+      if (result.status !== "succeeded") {
+        if (result.resultSummary) toast.info(result.resultSummary);
+        return;
+      }
+      const chatChange = event.actionId === "chat.switch_conversation" || event.actionId === "chat.start_new";
+      const back = chatChange
+        ? leftConversationId && leftConversationId !== conversationIdRef.current
+          ? () => void chatControlsRef.current.select(leftConversationId)
+          : null
+        : () => router.back();
+      const chatTitle = typeof event.slots?.title === "string" ? event.slots.title.trim() : "";
+      const place = event.actionId === "chat.switch_conversation"
+        ? chatTitle || "that chat"
+        : event.label.replace(/^Open\s+/i, "");
+      toast.success(
+        event.actionId === "chat.start_new" ? "Started a new chat." : `Opened ${place}.`,
+        back ? { duration: 6000, action: { label: "Back", onClick: back } } : { duration: 4000 },
+      );
     };
 
     const stageToolForConfirmation = (
@@ -9942,9 +9982,10 @@ export function AgentChatWorkspace({
               return;
             }
             // Chat-first boundary: navigation directives (route.*, path === "route",
-            // connected_system.crm.*) never silently push the user out of Chat.
-            // Stage them behind the inline tap-to-open card; only inline, non-navigating
-            // allow_direct parked directives (such as pkm.add) run automatically.
+            // connected_system.crm.*) leave Chat only when the server cleared the
+            // card for the owner's own typed request, and only after the reply
+            // settles. Otherwise they stay behind the inline tap-to-open card;
+            // inline allow_direct parked directives (such as pkm.add) run at once.
             const parkedAction = toolEvent.actionId ? getKaiActionById(toolEvent.actionId) : null;
             const isParkedNavigation = Boolean(
               toolEvent.actionId &&
@@ -9953,6 +9994,14 @@ export function AgentChatWorkspace({
                     parkedAction.execution_target.path === "route") ||
                   toolEvent.actionId.startsWith("connected_system.crm.")),
             );
+            // The owner asked in their own message and the server cleared the
+            // card: open it once the reply settles, so leaving Chat keeps it.
+            if (toolEvent.actionId && runsAfterReply(toolEvent, isParkedNavigation)) {
+              if (executedToolCalls.has(toolEvent.callId)) return;
+              executedToolCalls.add(toolEvent.callId);
+              afterReply.push(toolEvent);
+              return;
+            }
             if (
               toolEvent.raw.parked === true &&
               toolEvent.actionId &&
@@ -10474,6 +10523,7 @@ export function AgentChatWorkspace({
         abort: null,
       });
       finalizeSettledTurn(finalConversationId, true);
+      void runAfterReplyActions();
     } catch (error) {
       if (turnStopped || !isTurnSessionActive()) return;
       setActiveToolCalls([]);

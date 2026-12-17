@@ -760,6 +760,8 @@ tests/test_agent_runtime_declarations.py
 tests/test_one_manifest_subagent_prompts.py
 tests/test_nav_a2a_agent.py
 tests/test_one_adk_agent_tree.py
+# One runs owner-requested navigation and chat changes; outside text keeps the card.
+tests/test_one_acts_when_asked.py
 # Finance market tools: providers receive the ticker only, never owner identity.
 tests/test_one_finance_market_tools.py
 
