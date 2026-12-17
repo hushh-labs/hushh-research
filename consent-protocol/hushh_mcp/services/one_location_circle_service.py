@@ -6509,44 +6509,58 @@ class OneLocationCircleService:
         ).scalar()
         if not has_tombstones:
             return
-        erased_predicate = (
-            "SELECT 1 FROM public.account_deletion_tombstones t "
-            "WHERE t.cleanup_intent_kind = 'full_account' "
-            "AND t.erasure_phase = 'erased' "
-            "AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to({col}, 'UTF8')), 'hex')"
-        )
         params = {"circle_id": circle_id}
         conn.execute(
             text(
-                f"""
+                """
                 DELETE FROM one_location_circle_memberships m
                 WHERE m.circle_id = CAST(:circle_id AS UUID)
                   AND m.status = 'active'
-                  AND EXISTS ({erased_predicate.format(col="m.user_id")})
+                  AND EXISTS (
+                    SELECT 1 FROM public.account_deletion_tombstones t
+                    WHERE t.cleanup_intent_kind = 'full_account'
+                      AND t.erasure_phase = 'erased'
+                      AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(m.user_id, 'UTF8')), 'hex')
+                  )
                 """
             ),
             params,
         )
         conn.execute(
             text(
-                f"""
+                """
                 DELETE FROM one_location_circle_invite_codes c
                 WHERE c.circle_id = CAST(:circle_id AS UUID)
                   AND c.status = 'active'
-                  AND EXISTS ({erased_predicate.format(col="c.created_by_user_id")})
+                  AND EXISTS (
+                    SELECT 1 FROM public.account_deletion_tombstones t
+                    WHERE t.cleanup_intent_kind = 'full_account'
+                      AND t.erasure_phase = 'erased'
+                      AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(c.created_by_user_id, 'UTF8')), 'hex')
+                  )
                 """
             ),
             params,
         )
         conn.execute(
             text(
-                f"""
+                """
                 DELETE FROM one_location_circle_member_invites i
                 WHERE i.circle_id = CAST(:circle_id AS UUID)
                   AND i.status = 'pending'
                   AND (
-                    EXISTS ({erased_predicate.format(col="i.inviter_user_id")})
-                    OR EXISTS ({erased_predicate.format(col="i.invitee_user_id")})
+                    EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(i.inviter_user_id, 'UTF8')), 'hex')
+                    )
+                    OR EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(i.invitee_user_id, 'UTF8')), 'hex')
+                    )
                   )
                 """
             ),
@@ -6554,13 +6568,23 @@ class OneLocationCircleService:
         )
         conn.execute(
             text(
-                f"""
+                """
                 DELETE FROM one_location_share_grants g
                 WHERE g.source_circle_id = CAST(:circle_id AS UUID)
                   AND g.status = 'active'
                   AND (
-                    EXISTS ({erased_predicate.format(col="g.owner_user_id")})
-                    OR EXISTS ({erased_predicate.format(col="g.recipient_user_id")})
+                    EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(g.owner_user_id, 'UTF8')), 'hex')
+                    )
+                    OR EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(g.recipient_user_id, 'UTF8')), 'hex')
+                    )
                   )
                 """
             ),
@@ -6568,7 +6592,7 @@ class OneLocationCircleService:
         )
         conn.execute(
             text(
-                f"""
+                """
                 DELETE FROM connection_origins o
                 USING connections conn_row
                 WHERE o.connection_id = conn_row.id
@@ -6576,8 +6600,18 @@ class OneLocationCircleService:
                   AND o.origin_kind = 'named_circle'
                   AND o.status = 'active'
                   AND (
-                    EXISTS ({erased_predicate.format(col="conn_row.user_a_id")})
-                    OR EXISTS ({erased_predicate.format(col="conn_row.user_b_id")})
+                    EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(conn_row.user_a_id, 'UTF8')), 'hex')
+                    )
+                    OR EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(conn_row.user_b_id, 'UTF8')), 'hex')
+                    )
                   )
                 """
             ),
