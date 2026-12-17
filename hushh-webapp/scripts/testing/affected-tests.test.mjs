@@ -380,8 +380,13 @@ test("presentation-only changes retain their browser owner without a full unit s
     "hushh-webapp/components/agent/chat.module.css" } });
   assert.equal(plan.effectiveLevel, "focused");
   let full = 0;
-  assert.equal(executePlan(plan, { runFullSuite() { full += 1; return { status: 1 }; } }), 0);
+  const ran = [];
+  assert.equal(executePlan(plan, {
+    runVitestCommand(args) { ran.push(...args.filter((arg) => arg.includes("__tests__/"))); return { status: 0 }; },
+    runFullSuite() { full += 1; return { status: 1 }; },
+  }), 0);
   assert.equal(full, 0);
+  assert.deepEqual(ran, repoWideScanners(REPO_ROOT));
 });
 
 test("known native and browser harness inputs stay with their other owner", () => {
