@@ -373,6 +373,44 @@ def test_receipt_after_model_defers_parallel_portfolio_read_without_crashing() -
     assert remaining == ["get_cached_stock_verdict", "search_verified_advisors"]
     assert not state.get(STATE_RECEIPT_PENDING)
 
+    # Leading parallel read_portfolio_context carrying Gemini thought_signature transfers
+    # its thought_signature onto the first surviving function_call so the next model step
+    # never fails with HTTP 400 (INVALID_ARGUMENT: missing thought_signature).
+    leading_state = dict(state)
+    leading_response = LlmResponse(
+        content=types.Content(
+            role="model",
+            parts=[
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call_portfolio_first",
+                        name=PORTFOLIO_CONTEXT_TOOL,
+                        args={
+                            "section": "holdings",
+                            "source": "active",
+                            "detail": "expanded",
+                            "ticker": "META",
+                        },
+                    ),
+                    thought_signature=b"sig-1",
+                ),
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call_verdict_second",
+                        name="get_cached_stock_verdict",
+                        args={"ticker": "META"},
+                    ),
+                    thought_signature=None,
+                ),
+            ],
+        )
+    )
+    receipt_after_model(SimpleNamespace(state=leading_state), leading_response)
+    surviving_calls = [p for p in leading_response.content.parts if p.function_call]
+    assert [p.function_call.name for p in surviving_calls] == ["get_cached_stock_verdict"]
+    assert surviving_calls[0].thought_signature == b"sig-1"
+    assert not leading_state.get(STATE_RECEIPT_PENDING)
+
 
 def test_receipt_after_model_dedups_portfolio_and_allows_in_pod_parallel(monkeypatch) -> None:
     from types import SimpleNamespace
