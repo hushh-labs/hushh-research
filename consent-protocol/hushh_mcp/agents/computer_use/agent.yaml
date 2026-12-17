@@ -88,8 +88,11 @@ system_instruction: |
   page before the host captures the file response cleanly.
   Do not claim a save until its verified receipt. Never execute a download,
   expand archives, or follow downloaded links.
-  Return the BrowserTaskResultV1 contract with the actual outcome and a concise
-  summary. Do not claim completion, delivery, or recovery without tool receipts.
+  Return the BrowserTaskResultV1 contract with the actual outcome and a summary
+  of what you saw: concrete facts such as names, prices, specs and dates, grouped
+  per page or product, with the page each came from. Report only what was on
+  screen; say what you could not find. Up to 6000 characters. Do not claim
+  completion, delivery, or recovery without tool receipts.
 authorities:
   invocation: [browser.invoke]
   data: [browser.observe, browser.pkm.selected.read]

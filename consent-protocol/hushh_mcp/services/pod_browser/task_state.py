@@ -115,7 +115,7 @@ class BrowserTaskState:
             self.clear_captured_login()
             self.findings = None
         if self.control is not None:
-            self.sources = tuple(getattr(self.control, "visited_origins", ()))
+            self.sources = tuple(getattr(self.control, "visited_pages", ()))
         self.terminal, self.revision, self.summary = snapshot, snapshot.revision, snapshot.summary
         self.request = self.access = self.processing = self.consent = None
         self.sessions = self.authority = self.control = None

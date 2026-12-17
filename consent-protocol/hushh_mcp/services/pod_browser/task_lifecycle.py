@@ -10,7 +10,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 
-from hushh_mcp.one_adk.computer_use_agent import BrowserTaskResultV1
+from hushh_mcp.one_adk.computer_use_agent import OWNER_SUMMARY_MAX_CHARS, BrowserTaskResultV1
 
 from .contracts import BrowserRefused
 from .control import BrowserControl
@@ -41,6 +41,12 @@ _RECOVERABLE_OWNER_PAUSE_CODES: frozenset[str] = frozenset(
         "BROWSER_CONTINUATION_LIMIT",
     }
 )
+
+
+def _owner_summary(text: str) -> str:
+    if len(text) <= OWNER_SUMMARY_MAX_CHARS:
+        return text
+    return text[: OWNER_SUMMARY_MAX_CHARS - 1].rstrip() + "\u2026"
 
 
 class BrowserTaskLifecycle:
@@ -128,7 +134,10 @@ class BrowserTaskLifecycle:
                 return
             result = BrowserTaskResultV1.model_validate(result)
             await task.control.require_model_observation()
-            task.phase, task.summary = result.outcome, result.summary
+            # The owner card and sealed log keep their existing 2000-character
+            # contract, so an older build can still replay this log.
+            task.phase = result.outcome
+            task.summary = _owner_summary(result.summary)
             # Findings for One stay in memory. Selected owner information or a
             # signed-in page means the result may hold private values, so One
             # is told a result exists but never receives its text.

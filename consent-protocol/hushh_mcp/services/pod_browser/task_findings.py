@@ -15,11 +15,12 @@ from collections.abc import Awaitable, Callable, Iterable
 
 from pydantic import Field
 
+from hushh_mcp.one_adk.computer_use_agent import FINDINGS_MAX_CHARS
+
 from .contracts import StrictContract
 from .task_contracts import BrowserTaskSnapshot, Phase
 from .task_state import BrowserTaskState
 
-FINDINGS_MAX_CHARS = 2000
 MAX_TASKS_PER_WAIT = 6
 MAX_SOURCES = 12
 _POLL_SECONDS = 5.0
@@ -123,7 +124,7 @@ def findings_for(
     has_result = snapshot.phase in {"completed", "needs_owner"} and snapshot.summary is not None
     text = task.findings if has_result else None
     withheld = bool(text) and task.findings_private
-    sources = task.control.visited_origins if task.control is not None else task.sources
+    sources = task.control.visited_pages if task.control is not None else task.sources
     return BrowserTaskFindingsV1(
         ordinal=ordinal,
         phase=snapshot.phase,

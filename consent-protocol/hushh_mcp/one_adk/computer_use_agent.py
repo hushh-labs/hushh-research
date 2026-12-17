@@ -161,10 +161,16 @@ async def start_browser_task(
         return {"status": "blocked", "code": exc.code}
 
 
+FINDINGS_MAX_CHARS = 6000
+OWNER_SUMMARY_MAX_CHARS = 2000
+
+
 class BrowserTaskResultV1(BaseModel):
     model_config = ConfigDict(extra="forbid")
     outcome: Literal["completed", "needs_owner", "unavailable", "outcome_uncertain", "cancelled"]
-    summary: str = Field(min_length=1, max_length=2000)
+    # Enough for a comparison of several products. The owner card and sealed
+    # log keep the first OWNER_SUMMARY_MAX_CHARS; One receives up to this cap.
+    summary: str = Field(min_length=1, max_length=FINDINGS_MAX_CHARS)
 
 
 def build_computer_use_agent(
