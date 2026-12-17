@@ -310,6 +310,49 @@ for (const width of [390, 1440])
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
+for (const width of [320, 390, 1280])
+  for (const theme of ["light", "dark"] as const)
+    test(`Calendar permission controls fit at ${width}px in ${theme}`, async ({ page }, testInfo) => {
+      await page.setViewportSize({ width, height: 900 });
+      await page.evaluate(theme => {
+        document.documentElement.classList.toggle("dark", theme === "dark");
+        Object.assign(document.documentElement.dataset, { privateConnectors: "true", privateCalendar: "read" });
+      }, theme);
+      await page.getByRole("button", { name: "Open drawer", exact: true }).click();
+      await page.getByLabel("Open Connectors", { exact: true }).click();
+      await page.getByTestId("private-connector-row-calendar").getByRole("button").click();
+      const detail = page.getByTestId("private-connector-detail-calendar");
+      const accounts = detail.getByTestId("private-calendar-accounts-group");
+      const permissions = detail.getByRole("group", { name: "Calendar permissions" });
+      await expect(detail.getByRole("button", { name: /Disconnect/ })).toHaveCount(1);
+      await expect(detail.locator("[data-connector-action-bar]").getByRole("button")).toHaveText(["Add another account"]);
+
+      const heading = (await accounts.getByRole("heading", { name: "Connected accounts" }).boundingBox())!;
+      const refresh = (await accounts.getByRole("button", { name: "Refresh connection" }).boundingBox())!;
+      expect(refresh.x).toBeGreaterThanOrEqual(heading.x + heading.width - 1);
+      expect(Math.abs(refresh.y + refresh.height / 2 - heading.y - heading.height / 2)).toBeLessThan(2);
+      await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`calendar-accounts-${width}-${theme}.png`) });
+
+      const allow = permissions.getByRole("button", { name: "Allow changes" });
+      await allow.hover();
+      await page.mouse.move(0, 0);
+      const group = (await permissions.boundingBox())!;
+      const allowBox = (await allow.boundingBox())!;
+      expect(allowBox.x).toBeGreaterThanOrEqual(group.x);
+      expect(allowBox.x + allowBox.width).toBeLessThanOrEqual(group.x + group.width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ animations: "disabled", path: testInfo.outputPath(`calendar-permissions-${width}-${theme}.png`) });
+
+      await allow.hover();
+      const hovered = (await allow.boundingBox())!;
+      expect([hovered.x, hovered.y, hovered.width, hovered.height]).toEqual([allowBox.x, allowBox.y, allowBox.width, allowBox.height]);
+      // Once Google grants edit access, Refresh removes the control.
+      await page.evaluate(() => { document.documentElement.dataset.privateCalendar = "manage"; });
+      await accounts.getByRole("button", { name: "Refresh connection" }).click();
+      await expect(permissions.getByText("Allowed · review required")).toHaveCount(3);
+      await expect(allow).toHaveCount(0);
+    });
+
 async function profileFrame(page: import("@playwright/test").Page, safeSidePane = false) {
   return page.evaluate(({ safeSidePane }) => {
     const reference = document.createElement("div");
