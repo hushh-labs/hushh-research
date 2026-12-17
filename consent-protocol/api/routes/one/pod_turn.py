@@ -220,6 +220,7 @@ def _is_puppy_capability_unsupported(exc: BaseException) -> bool:
 def _puppy_model_refusal(exc: BaseException) -> str:
     from hushh_mcp.runtime_providers.puppy_transport import (  # noqa: PLC0415
         PuppyCatalogStale,
+        PuppyDeviceRefused,
         PuppyInferenceTimedOut,
         PuppyModelUnavailable,
     )
@@ -236,6 +237,8 @@ def _puppy_model_refusal(exc: BaseException) -> str:
             return "PUPPY_MODEL_UNAVAILABLE"
         if isinstance(cur, PuppyInferenceTimedOut):
             return "PUPPY_TIMEOUT"
+        if isinstance(cur, PuppyDeviceRefused):
+            return cur.code
         cur = cur.__cause__ or cur.__context__
     return ""
 
@@ -1020,7 +1023,7 @@ def _stream_error(exc: Exception) -> dict[str, str]:
             code = ""
         if code == "PUPPY_THREAD_CHANGED":
             return {"code": code, "message": "Reopen this conversation before sending again."}
-        if code in {"PUPPY_OFFLINE", "PUPPY_TIMEOUT", "POD_TURN_TIMEOUT"}:
+        if code in {"PUPPY_OFFLINE", "PUPPY_REVOKED", "PUPPY_TIMEOUT", "POD_TURN_TIMEOUT"}:
             return {"code": code, "message": "Puppy is unavailable. Try again shortly."}
         if code == "PUPPY_CATALOG_STALE":
             return {"code": code, "message": "The model list changed. Refresh it and try again."}
