@@ -66,9 +66,10 @@ export type DeleteAccountAuthResolution =
  * whether its entry point is Profile or the onboarding shell. Keep the copy
  * and confirmed mutation here so route-local affordances cannot drift.
  */
-export const DELETE_ACCOUNT_DIALOG_TITLE = "Delete account?";
+export const DELETE_ACCOUNT_DIALOG_TITLE = "Delete your account?";
+/** Two lines in total: the title asks, this line says it is permanent and includes memory. */
 export const DELETE_ACCOUNT_DIALOG_DESCRIPTION =
-  "Deletes your account, vault, memory, chats, and connections.";
+  "Everything will be gone forever, including your memory.";
 
 type AccountDeletionSessionUser = Pick<User, "uid" | "getIdToken">;
 export type AccountDeletionOwner = NonNullable<ReturnType<typeof snapshotValidatedAuthSessionPrincipal>>;
