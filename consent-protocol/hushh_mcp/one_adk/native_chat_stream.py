@@ -9,6 +9,7 @@ from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import aclosing
 from typing import Any
 
+from ag_ui.core import RunErrorEvent
 from google.adk.events import Event
 
 from hushh_mcp.one_adk.follow_up_suggestions import (
@@ -22,7 +23,13 @@ from hushh_mcp.one_adk.native_chat_output import (
     encode_native_activity_frames,
     encode_native_chat_output,
 )
+from hushh_mcp.one_adk.output_privacy import normalize_history_error, safe_exception_event
 from hushh_mcp.one_adk.pod_chat_transport import stream_pod_chat_frames
+from hushh_mcp.one_adk.run_errors import (
+    EMPTY_RESPONSE_CODE,
+    UNFINISHED_WORK_CODE,
+    provider_stop_code,
+)
 from hushh_mcp.services.pod_upgrade_admission import (
     ADMISSION,
     PodUpgradeAdmission,
@@ -36,8 +43,33 @@ logger = logging.getLogger(__name__)
 _FINISHED = b"event: done\ndata: {}\n\n"
 _BUSY = b'event: error\ndata: {"code":"POD_CHAT_BUSY"}\n\n'
 _UPDATING = b'event: error\ndata: {"code":"POD_CHAT_UPDATING"}\n\n'
-_FAILED = b'event: error\ndata: {"code":"AGENT_ERROR"}\n\n'
 _REVIEW_REQUIRED = b"event: review\ndata: {}\n\n"
+_GENERIC_FAILURE_CODE = "AGENT_ERROR"
+# ADK reports a failed step as ``str(exception)``, the shape the AG-UI bridge uses.
+_STEP_FAILURE_CODE = "EXECUTION_ERROR"
+
+
+def _failed(code: str | None) -> bytes:
+    """End a turn with a fixed public code. The cause itself stays on the server."""
+    public = code or _GENERIC_FAILURE_CODE
+    # Dotted so the log redactor does not mask a long code as an identifier.
+    logger.warning("one.native_chat_failed code=%s", public.lower().replace("_", "."))
+    return f"event: error\ndata: {json.dumps({'code': public}, separators=(',', ':'))}\n\n".encode()
+
+
+def _step_failure_code(event: Event) -> str | None:
+    """Classify a failed ADK step with the rules AG-UI chat uses; unknown causes stay generic."""
+    if stopped := provider_stop_code(event.error_code):
+        return stopped
+    mapped = normalize_history_error(
+        RunErrorEvent(message=event.error_message or "", code=_STEP_FAILURE_CODE)
+    )
+    code = mapped.code if isinstance(mapped, RunErrorEvent) else None
+    return None if code == _STEP_FAILURE_CODE else code
+
+
+def _exception_frame(error: Exception) -> bytes:
+    return _failed(safe_exception_event(error).code)
 
 
 def _extract_finance_follow_up_meta(tool_name: str, payload: Any) -> dict[str, Any]:
@@ -137,7 +169,7 @@ async def native_chat_frames(
                         "one.native_stream_event_error code=%s",
                         str(event.error_code or "unknown")[:64],
                     )
-                    yield _FAILED
+                    yield _failed(_step_failure_code(event))
                     return
                 if announce_start and not started:
                     # The producer has entered the owner-bound run by its first event.
@@ -201,7 +233,9 @@ async def native_chat_frames(
                     yield frame
         pod_phase("native_source_closed", opened)
         if not awaiting_review and (not visible or unfinished_work):
-            yield _FAILED
+            # Unfinished work may already have taken effect, so it is never
+            # reported as an empty answer that is safe to send again.
+            yield _failed(UNFINISHED_WORK_CODE if unfinished_work else EMPTY_RESPONSE_CODE)
             return
         if (
             not awaiting_review
@@ -258,7 +292,7 @@ async def native_chat_frames(
                 (b"event: done\n", b"event: review\n", b"event: error\n")
             ),
             busy_frame=lambda: _BUSY,
-            error_frame=lambda _: _FAILED,
+            error_frame=_exception_frame,
             transport="native-adk-v1",
         )
     ) as stream:
