@@ -4,7 +4,8 @@ There is deliberately no ambient launcher/model/export/approval fallback. Cloud
 qualification is trusted startup input. Screens, goals, review terms, selected
 values and model events live only in this process. A completed owner summary is
 sealed by the existing pod log after joined shutdown; recovery never authorizes
-an automatic effect replay or returns private output to One's model.
+an automatic effect replay. Public-research findings reach One's model only in
+the same conversation and incarnation, through the external-read boundary.
 """
 
 from __future__ import annotations
@@ -48,6 +49,13 @@ from .task_contracts import (
     BrowserTaskReceipt,
     BrowserTaskRequest,
     BrowserTaskSnapshot,
+)
+from .task_findings import (
+    TERMINAL_PHASES,
+    BrowserTaskFindingsV1,
+    findings_for,
+    select_conversation_tasks,
+    wait_until_settled,
 )
 from .task_input import execute_owner_input, submit_owner_input
 from .task_lifecycle import BrowserTaskLifecycle
@@ -744,6 +752,36 @@ class BrowserTaskRuntime:
             receipts = [self.delegation_receipt(item) for item in snapshots[-20:]]
         await self._access(access)
         return receipts
+
+    async def await_findings(
+        self, access: BrowserOwnerAccess, *, budget_seconds: float
+    ) -> list[BrowserTaskFindingsV1]:
+        """Findings for One: same owner, pod, incarnation and conversation only.
+
+        Waits within ``budget_seconds`` for this conversation's undelivered
+        tasks to finish or need the owner. A finished result is handed over
+        once; a task still working is reported as such and delivered later.
+        """
+        await self._access(access)
+        async with self._lock:
+            await self._hydrate()
+            tasks = select_conversation_tasks(self._tasks.values(), access.conversation_id)
+        if not tasks:
+            return []
+
+        async def recheck() -> None:
+            await self._access(access)
+
+        snapshots = await wait_until_settled(
+            tasks, self._owner_snapshot, recheck, budget_seconds=budget_seconds
+        )
+        await self._access(access)
+        results = []
+        for ordinal, (task, snapshot) in enumerate(zip(tasks, snapshots, strict=True), start=1):
+            results.append(findings_for(task, snapshot, ordinal))
+            if snapshot.phase in TERMINAL_PHASES:
+                task.findings_delivered = True
+        return results
 
     async def frame(
         self, access: BrowserOwnerAccess, task_id: str

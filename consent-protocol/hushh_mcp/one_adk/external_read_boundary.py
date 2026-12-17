@@ -185,6 +185,9 @@ READ_TOOLS = {
     # A probe returns untrusted server text (names, tool descriptions). Nothing
     # after it in the same turn may act on first-party information.
     "probe_private_connector": None,
+    # Browser findings are website text. Nothing after this read in the same
+    # model turn may act on it; the tool also raises the barrier itself.
+    "wait_for_browser_task": None,
 }
 
 
