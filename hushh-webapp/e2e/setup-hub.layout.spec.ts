@@ -5,8 +5,7 @@ import os from "node:os";
 import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./fixtures/product-font";
 
 let css: string;
-let script: string;
-let outDir: string;
+let scripts: Map<string, string>;
 
 test.beforeAll(async () => {
   const root = process.cwd();
@@ -30,23 +29,28 @@ test.beforeAll(async () => {
     }],
     oxc: { jsx: { runtime: "automatic", development: false } },
     resolve: { alias: [
-      ...["@/components/account/use-marketing-preference", "@/components/onboarding/initial-contacts-bridge", "@/lib/services/initial-contacts-onboarding-service", "@/lib/services/personal-knowledge-model-service", "@/lib/one/ai-selection-vault", "@/components/onboarding/setup/local-first-vault-sequence", "@/lib/services/onboarding-buffer-migration-service", "@/lib/feed/personal-agent-readiness", "@/lib/services/account-identity-service", "@/lib/services/api-service", "@/lib/onboarding/use-capability-setup-states", "@/components/dashboard/one-agent-presence", "@/components/profile/public-profile-discovery-card", "@/lib/services/finance-profile-service", "next/navigation", "next/image", "@/lib/firebase/auth-context", "@/lib/vault/vault-context", "@/components/vault/vault-unlock-dialog", "@/components/app-ui/native-test-beacon", "@/lib/services/pre-vault-user-state-service", "@/lib/services/cache-service", "@/lib/services/one-setup-exit-service", "@/lib/services/pre-vault-sensitive-draft-service", "@/lib/services/finance-setup-draft-service", "@/lib/services/post-unlock-sync-service", "@/lib/connections/gemini-runtime-configuration", "@/lib/agent/one-conversation-session", "@/lib/finance/actions/voice-surface-metadata", "@/lib/agent/local-onboarding-actions"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/setup-hub-boundaries.tsx") })),
+      ...["@/components/account/use-marketing-preference", "@/components/onboarding/initial-contacts-bridge", "@/lib/services/initial-contacts-onboarding-service", "@/lib/services/personal-knowledge-model-service", "@/lib/one/ai-selection-vault", "@/components/onboarding/setup/local-first-vault-sequence", "@/lib/services/onboarding-buffer-migration-service", "@/lib/feed/personal-agent-readiness", "@/lib/services/account-identity-service", "@/lib/services/api-service", "@/lib/onboarding/use-capability-setup-states", "@/components/dashboard/one-agent-presence", "@/components/profile/public-profile-discovery-card", "next/navigation", "next/image", "@/lib/firebase/auth-context", "@/lib/vault/vault-context", "@/components/vault/vault-unlock-dialog", "@/components/app-ui/native-test-beacon", "@/lib/services/pre-vault-user-state-service", "@/lib/services/cache-service", "@/lib/services/one-setup-exit-service", "@/lib/services/pre-vault-sensitive-draft-service", "@/lib/services/finance-setup-draft-service", "@/lib/services/post-unlock-sync-service", "@/lib/connections/gemini-runtime-configuration", "@/lib/agent/one-conversation-session", "@/lib/finance/actions/voice-surface-metadata", "@/lib/agent/local-onboarding-actions"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/setup-hub-boundaries.tsx") })),
       { find: "@/lib/agent/chat-memory-owner", replacement: path.join(root, "e2e/fixtures/setup-hub-boundaries.tsx") },
       { find: "@", replacement: root },
     ] },
-    define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
+    define: {
+      "process.env.NODE_ENV": JSON.stringify("production"),
+      "process.env.NEXT_PUBLIC_FIREBASE_API_KEY": JSON.stringify("layout-fixture-only"),
+      "process.env": "{}",
+    },
     build: {
       outDir,
       emptyOutDir: false,
+      rolldownOptions: { output: { codeSplitting: false } },
       lib: {
         entry: path.join(root, "e2e/fixtures/setup-hub.tsx"),
         name: "Fixture",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  scripts = new Map(fs.readdirSync(outDir).filter((name) => name.endsWith(".js")).map((name) => [name, fs.readFileSync(path.join(outDir, name), "utf8")]));
   moduleCss = fs.readdirSync(outDir).filter((name) => name.endsWith(".css")).map((name) => fs.readFileSync(path.join(outDir, name), "utf8")).join("\n");
   } finally {
     fs.rmSync(outDir, { recursive: true, force: true });
@@ -70,10 +74,6 @@ test.beforeAll(async () => {
   css = stripAppFontFaces(compiler.build([...candidates])) + productFontStyle() + moduleCss;
 });
 
-test.afterAll(() => {
-  if (outDir) fs.rmSync(outDir, { recursive: true, force: true });
-});
-
 for (const { width, height } of [
   { width: 320, height: 568 },
   { width: 390, height: 844 },
@@ -84,8 +84,16 @@ for (const { width, height } of [
     test(`Setup hub ${width}px ${theme}`, async ({page}, testInfo) => {
       page.on("pageerror", error => console.error("setup fixture:", error.message));
       await page.setViewportSize({width,height});
-      await page.setContent(`<html class="${theme === "dark" ? "dark" : ""}"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>`);
-      await page.addScriptTag({content:script});
+      const origin = "http://localhost/setup-hub-fixture";
+      await page.route("**/*", (route) => route.abort());
+      await page.route(`${origin}/`, (route) => route.fulfill({ contentType: "text/html", body: `<html class="${theme === "dark" ? "dark" : ""}"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div></body></html>` }));
+      await page.route(`${origin}/**/*.js`, async (route) => {
+        const file = new URL(route.request().url()).pathname.split("/").at(-1) ?? "";
+        const body = scripts.get(file);
+        await route.fulfill(body === undefined ? { status: 404 } : { contentType: "text/javascript", body });
+      });
+      await page.goto(`${origin}/`);
+      await page.addScriptTag({ type: "module", url: `${origin}/fixture.js` });
       const heading = page.getByRole("heading", {name:"Set up One", exact:true});
       await expect(heading).toBeVisible();
       await expect(page.locator('[data-slot="page-header-description"]')).toHaveCount(0);
@@ -96,12 +104,14 @@ for (const { width, height } of [
       await expect(page.getByRole("progressbar")).toHaveCount(0);
       await expect(page.getByRole("button", {name:/Choose your AI/})).toHaveCount(0);
       await expect(page.getByText("Set up the rest later.",{exact:true})).toHaveCount(0);
+      const shellBox = (await page.locator('.app-page-shell[data-app-shell-width="agent"]').boundingBox())!;
+      expect(shellBox.width).toBeCloseTo(Math.min(width, 880), 0);
       const headingBox = (await heading.boundingBox())!;
       const cardBox = (await card.boundingBox())!;
       const buttonBox = (await finish.boundingBox())!;
       expect(buttonBox.width).toBeCloseTo(width >= 640 ? 320 : cardBox.width, 0);
       expect(buttonBox.x + buttonBox.width / 2).toBeCloseTo(cardBox.x + cardBox.width / 2, 0);
-      expect(cardBox.y - headingBox.y - headingBox.height).toBeCloseTo(24, 0);
+      expect(cardBox.y - headingBox.y - headingBox.height).toBeCloseTo(6, 0);
       expect(buttonBox.y + buttonBox.height).toBeCloseTo(height - 16, 0);
       expect(buttonBox.y).toBeGreaterThan(cardBox.y + cardBox.height);
       await page.evaluate(() => document.documentElement.style.setProperty("--app-safe-area-bottom-effective", "34px"));

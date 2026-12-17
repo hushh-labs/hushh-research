@@ -26,10 +26,10 @@ export function OnboardingStepLicense({
 
   return (
     <div className="space-y-5">
-      <div className="overflow-hidden rounded-[18px] border-[1.5px] border-border bg-background/80 shadow-md backdrop-blur-md">
+      <div className="overflow-hidden rounded-[14px] border-[1.5px] border-border bg-background/80 shadow-md backdrop-blur-md">
         <label
           htmlFor="ria-license-number"
-          className="flex min-h-[60px] items-center gap-4 px-5"
+          className="flex min-h-11 items-center gap-3 px-4"
         >
           <span data-one-type-role="label" className="shrink-0 text-one-label text-muted-foreground">
             Licence
@@ -41,7 +41,7 @@ export function OnboardingStepLicense({
             onChange={(event) => onLicenseNumberChange(event.target.value)}
             placeholder="INA00123456 or 7413463"
             className={cn(
-              "min-w-0 flex-1 bg-transparent py-3 text-right text-one-label font-medium tabular-nums text-foreground placeholder:text-muted-foreground/50 outline-none",
+              "min-w-0 flex-1 h-11 bg-transparent text-right text-one-label font-medium tabular-nums text-foreground placeholder:text-muted-foreground/50 outline-none",
               verificationStatus === "not_found" &&
                 "text-[color:var(--ria-warning-text)]",
               verificationStatus === "error" && "text-[color:var(--ria-danger-text)]"
@@ -56,7 +56,7 @@ export function OnboardingStepLicense({
         loading={verificationStatus === "verifying"}
         onClick={onVerify}
         data-one-type-role="action"
-        className="w-full text-one-action font-semibold"
+        className="h-[50px] min-h-[50px] w-full text-one-action font-semibold"
         variant="blue-gradient"
         size="lg"
       >
@@ -69,7 +69,7 @@ export function OnboardingStepLicense({
           disabled={!licenseNumber.trim() || verificationStatus === "verifying"}
           onClick={onBypassVerification}
           data-one-type-role="action"
-          className="w-full text-one-caption"
+          className="h-11 min-h-11 w-full text-one-caption"
           variant="none"
           effect="fade"
           size="lg"
@@ -93,18 +93,18 @@ export function OnboardingStepLicense({
             <div
               className="flex min-h-[58px] items-center justify-between gap-3 rounded-[18px] border px-4 py-3.5"
               style={{
-                borderColor: "var(--ria-success-border)",
-                backgroundColor: "var(--ria-success-bg)",
+                borderColor: "var(--app-card-border-standard)",
+                backgroundColor: "var(--app-card-surface-default-solid)",
               }}
             >
               <span className="flex items-center gap-3">
                 <CheckCircle2
                   className="h-5 w-5 shrink-0"
-                  style={{ color: "var(--ria-success)" }}
+                  style={{ color: "var(--app-secondary-label)" }}
                 />
                 <span
                   className="text-one-heading font-semibold"
-                  style={{ color: "var(--ria-success-text)" }}
+                  style={{ color: "var(--app-label)" }}
                 >
                   Registration verified
                 </span>

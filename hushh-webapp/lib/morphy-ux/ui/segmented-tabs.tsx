@@ -16,6 +16,7 @@ export interface SegmentedTabOption {
 export type SegmentedTabsVariant =
   | "default"
   | "agent-top"
+  | "compact"
   | "subordinate"
   | "filter";
 
@@ -44,7 +45,7 @@ export function SegmentedTabs({
   ariaLabel?: string;
   /** Link controlled workspace tabs to the shared SwipeViews panel identities. */
   tabSetId?: string;
-  /** Opt into the compact Location-style navigation presentation. */
+  /** Choose the visual hierarchy for local navigation. */
   variant?: SegmentedTabsVariant;
 }) {
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -56,6 +57,8 @@ export function SegmentedTabs({
   );
   const isSubordinate = variant === "subordinate";
   const isFilter = variant === "filter";
+  const isCompact = variant === "compact";
+  const isFixedPill = isCompact || variant === "agent-top";
   const activeIndex = options.findIndex((option) => option.value === value);
   const usesSlidingIndicator =
     !isSubordinate &&
@@ -80,10 +83,10 @@ export function SegmentedTabs({
         isFilter
           ? "relative flex w-full max-w-full items-center gap-2 overflow-x-auto"
           : "relative grid w-full [grid-template-columns:repeat(var(--segmented-mobile-cols),minmax(0,1fr))] sm:[grid-template-columns:repeat(var(--segmented-desktop-cols),minmax(0,1fr))]",
-        variant === "agent-top"
-          ? "h-9 min-h-0 rounded-[10px] p-0.5"
+        isFixedPill
+          ? cn("min-h-0 rounded-[10px] p-0.5", isCompact ? "h-8" : "h-9")
           : isSubordinate
-            ? "h-10 min-h-0 rounded-none border-b border-border/50 bg-transparent p-0"
+            ? "h-8 min-h-0 rounded-none border-b border-border/50 bg-transparent p-0"
             : isFilter
               ? "min-h-8"
               : "min-h-9 rounded-[10px] p-0.5",
@@ -169,8 +172,11 @@ export function SegmentedTabs({
             }}
               className={cn(
                 "relative isolate z-10 flex min-w-0 items-center justify-center gap-1.5 overflow-hidden border text-center transition-[background-color,border-color,box-shadow,color] duration-[200ms] ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
-                variant === "agent-top"
-                  ? "h-full min-h-0 rounded-[8px] px-1 py-0 min-[360px]:px-2 sm:px-3"
+                isFixedPill
+                  ? cn(
+                      "h-full min-h-0 rounded-[8px]",
+                      isCompact ? "px-2 text-[13px] font-[500] leading-4" : "px-1 py-0 min-[360px]:px-2 sm:px-3",
+                    )
                   : isSubordinate
                     ? "h-full min-h-0 rounded-none border-x-0 border-t-0 border-b-2 px-3 py-0 text-sm sm:px-4"
                     : isFilter
@@ -178,7 +184,12 @@ export function SegmentedTabs({
                       : options.length >= 4
                         ? "min-h-8 rounded-[8px] px-2 py-1.5 text-[12.5px] sm:px-2.5 sm:text-[13px]"
                         : "min-h-8 rounded-[8px] px-3 py-1.5 text-[13px] sm:px-3.5",
-                isActive
+                isCompact && cn(
+                  "border-transparent",
+                  isActive ? "text-[color:var(--app-label)]" : "text-[color:var(--app-secondary-label)]",
+                  isActive && !usesSlidingIndicator && "bg-[color:var(--app-card-surface-default-solid)] dark:bg-white/[0.13]",
+                ),
+                !isCompact && (isActive
                   ? cn(
                       isSubordinate
                         ? "border-b-[color:var(--app-accent)] bg-transparent text-[color:var(--app-accent)] font-semibold shadow-none"
@@ -193,7 +204,7 @@ export function SegmentedTabs({
                     ? "border-transparent bg-transparent text-[color:var(--app-secondary-label)] [@media(hover:hover)]:hover:text-[color:var(--app-label)]"
                     : isFilter
                       ? "border-border/60 bg-[color:var(--app-card-surface-compact)] text-[color:var(--app-secondary-label)] [@media(hover:hover)]:hover:border-[color:var(--app-accent-border)]"
-                      : "border-transparent bg-transparent text-[color:var(--app-secondary-label)] [@media(hover:hover)]:hover:bg-black/5 dark:[@media(hover:hover)]:hover:bg-white/[0.06]",
+                      : "border-transparent bg-transparent text-[color:var(--app-secondary-label)] [@media(hover:hover)]:hover:bg-black/5 dark:[@media(hover:hover)]:hover:bg-white/[0.06]"),
                 disabled && "cursor-not-allowed opacity-60",
               )}
           >
@@ -214,9 +225,10 @@ export function SegmentedTabs({
               data-ui-truncation="forbid"
               data-ui-id={`segmented-tab-${option.value}`}
               className={cn(
-                variant === "agent-top"
-                  ? "ui-text-agent-tab-label relative z-10 block min-w-0 truncate text-center"
-                  : "ui-text-form-label relative z-10 block min-w-0 text-center",
+                "relative z-10 block min-w-0 text-center",
+                variant === "agent-top" && "ui-text-agent-tab-label",
+                !isFixedPill && !isSubordinate && !isFilter && "ui-text-form-label",
+                (isSubordinate || isFilter) && "text-xs font-normal",
                 !isSubordinate && !isFilter && "truncate",
                 (isSubordinate || isFilter) && "whitespace-nowrap",
               )}
@@ -228,7 +240,7 @@ export function SegmentedTabs({
                 aria-hidden="true"
                 className={cn(
                   "relative z-10 inline-flex shrink-0 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold leading-4 tabular-nums",
-                  isActive
+                  isActive && !isCompact
                     ? "bg-[color:var(--app-accent)]/12 text-[color:var(--app-accent)]"
                     : "bg-foreground/[0.06] text-[color:var(--app-secondary-label)]",
                 )}

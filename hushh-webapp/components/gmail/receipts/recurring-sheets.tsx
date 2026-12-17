@@ -171,7 +171,7 @@ export function AddBillSheet({
       description="One tracks the bill and its next date. It doesn’t pay anything."
       surfaceClassName={surface}
       mobilePresentation="sheet"
-      desktopMaxWidthClassName="sm:!max-w-[520px]"
+      taskSize="form"
       footer={<div className="flex w-full flex-col gap-2 sm:flex-row sm:justify-end"><button type="button" onClick={onClose} className={styles.secondaryPill}>Cancel</button><button type="button" onClick={() => void save()} disabled={busy || !valid || !canSave} className={styles.primaryPill}>Add bill</button></div>}
     >
       <div className="space-y-4" data-testid="add-bill-sheet">

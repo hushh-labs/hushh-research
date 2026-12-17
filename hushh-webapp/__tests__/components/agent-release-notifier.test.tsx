@@ -161,6 +161,18 @@ describe("Release notices", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("defers announcements until the person leaves the Location map and Check-In", async () => {
+    state.pathname = "/one/location/map";
+    const view = render(<AgentReleaseNotifier />);
+    state.pathname = "/one/location/check-in";
+    view.rerender(<AgentReleaseNotifier />);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(state.seen.size).toBe(0);
+    state.pathname = "/one/location";
+    view.rerender(<AgentReleaseNotifier />);
+    await screen.findByRole("button", { name: "What’s new in One" });
+  });
+
   it("cancels queued dialogs on unmount so they cannot retain a sibling tab lock", async () => {
     state.status.mockResolvedValue(receipt);
     const view = render(<AgentReleaseNotifier />);

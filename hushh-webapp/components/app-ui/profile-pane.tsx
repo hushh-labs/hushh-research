@@ -412,7 +412,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
       if (detail.phase === "cancel" && (dragOrigin === null || committed)) return;
       window.clearTimeout(timer);
       const current = ++generation;
-      const width = Math.max(1, panel.offsetWidth || Math.min(window.innerWidth, 430));
+      const width = Math.max(1, panel.offsetWidth || Math.min(window.innerWidth, parseFloat(getComputedStyle(panel).maxWidth) || window.innerWidth));
       if (detail.phase === "drag") {
         setPreviewing(true);
         committed = false;
@@ -582,7 +582,7 @@ const WebProfilePane = memo(function WebProfilePane({ open, owner, pendingLocati
     {!open ? <>
       <div ref={previewScrimRef} data-profile-preview-scrim hidden aria-hidden inert className="pointer-events-none fixed inset-0 z-(--z-sheet-overlay) bg-[color:var(--app-scrim-color)] [backdrop-filter:var(--app-scrim-filter)]" />
       <div ref={attachPreview} hidden aria-hidden inert data-profile-preview
-        className="pointer-events-none fixed inset-y-0 right-0 z-(--z-sheet) w-full overflow-hidden bg-background sm:w-[min(92vw,430px)]">
+        className="pointer-events-none fixed inset-y-0 right-0 z-(--z-sheet) w-full overflow-hidden bg-background sm:w-[min(92vw,var(--app-side-pane-max-width))]">
         <div className="border-b border-border/60 px-[var(--page-inline-gutter-standard)] pb-4 pt-[calc(1rem+env(safe-area-inset-top))] text-[22px] font-bold">Profile</div>
         <ProfilePaneShell />
       </div>
