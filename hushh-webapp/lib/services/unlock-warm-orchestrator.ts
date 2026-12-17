@@ -3,8 +3,8 @@
 import { ApiService } from "@/lib/services/api-service";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
-import { getKaiActivePickSource } from "@/lib/kai/pick-source-selection";
-import { KaiProfileSyncService } from "@/lib/services/kai-profile-sync-service";
+import { getKaiActivePickSource } from "@/lib/finance/pick-source-selection";
+import { KaiProfileSyncService } from "@/lib/services/finance-profile-sync-service";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { ConsentExportRefreshOrchestrator } from "@/lib/services/consent-export-refresh-orchestrator";
 import {
@@ -24,12 +24,12 @@ import { ensureSharedToAceMigration } from "@/lib/services/shared-to-ace-migrati
 import { warmGeminiRuntimeConnection } from "@/lib/connections/gemini-runtime-configuration";
 
 import { normalizeStoredPortfolio } from "@/lib/utils/portfolio-normalize";
-import { KaiFinancialResourceService } from "@/lib/kai/kai-financial-resource";
+import { KaiFinancialResourceService } from "@/lib/finance/finance-financial-resource";
 import {
   loadFinancialForVault,
   refreshVaultConnections,
-} from "@/lib/kai/plaid-vault/vault-sync";
-import { recoverPendingSeals } from "@/lib/kai/plaid-vault/pending-seal";
+} from "@/lib/finance/plaid-vault/vault-sync";
+import { recoverPendingSeals } from "@/lib/finance/plaid-vault/pending-seal";
 import {
   isVaultSessionEpochCurrent,
   snapshotVaultSessionEpoch,

@@ -25,7 +25,7 @@ import { useRouter } from "next/navigation";
 
 import { announceCommerceReturn, commerceReturnAttempt } from "@/lib/services/scope-commerce-browser";
 import { APP_FRONTEND_ORIGIN } from "@/lib/config";
-import { isNativePlaidLinkOpen } from "@/lib/kai/brokerage/native-plaid-session";
+import { isNativePlaidLinkOpen } from "@/lib/finance/brokerage/native-plaid-session";
 import { ROUTES } from "@/lib/navigation/routes";
 import { markDriveChatRecoveryReturned } from "@/lib/agent/drive-oauth-chat-recovery";
 import { buildOneInviteLandingPath } from "@/lib/one-location/circle-join-url";

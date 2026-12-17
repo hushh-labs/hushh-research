@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { RiaPicksList, mergeMarketCompanyFacts } from "@/components/kai/cards/renaissance-market-list";
+import { RiaPicksList, mergeMarketCompanyFacts } from "@/components/finance/cards/renaissance-market-list";
 import type { KaiHomeRenaissanceItem } from "@/lib/services/api-service";
 import type { PublicStockQuote } from "@/lib/services/public-stock-quote";
 

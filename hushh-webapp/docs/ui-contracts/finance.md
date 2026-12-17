@@ -1,8 +1,8 @@
 # Finance: Portfolio and Stocks
 
-Source owners: `components/kai/kai-market-hub-page.tsx`,
-`components/kai/views/dashboard-master-view.tsx`,
-`components/kai/views/kai-stocks-view.tsx` and their imported feature components.
+Source owners: `components/finance/finance-market-hub-page.tsx`,
+`components/finance/views/dashboard-master-view.tsx`,
+`components/finance/views/finance-stocks-view.tsx` and their imported feature components.
 Evidence date: 2026-10-23. This contract describes source behavior; browser
 fixtures use synthetic holdings and prices, not a signed-in account.
 

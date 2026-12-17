@@ -206,7 +206,7 @@ import {
   usePublishVoiceSurfaceMetadata,
   useVoiceSurfaceControlTracking,
   type VoiceSurfaceActionDefinition,
-} from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/voice-surface-metadata";
 
 type ConsentTab = "requests" | "active" | "history" | "connections";
 type ConsentManagerMode = ConsentCenterMode;

@@ -1,5 +1,5 @@
 import { getSessionItem } from "@/lib/utils/session-storage";
-import { vaultConnections } from "@/lib/kai/plaid-vault/vault-sync";
+import { vaultConnections } from "@/lib/finance/plaid-vault/vault-sync";
 /** Read existing workflow state; Feed never authors or repairs it. */
 export function getPendingImportReview(userId: string) {
   const raw = getSessionItem("kai_portfolio_import_background_v1");

@@ -3565,7 +3565,7 @@
       "route_contract": {
         "mode": "standard",
         "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-market-hub-page.tsx",
+        "shell_verification_file": "components/finance/finance-market-hub-page.tsx",
         "shell_verification_includes": [
           "AppPageShell",
           "AppPageContentRegion",
@@ -3769,7 +3769,7 @@
       "route_contract": {
         "mode": "standard",
         "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-market-news-page.tsx",
+        "shell_verification_file": "components/finance/finance-market-news-page.tsx",
         "shell_verification_includes": [
           "AppPageShell",
           "AppPageContentRegion",
@@ -3825,7 +3825,7 @@
       "voice_action_contract_ids": [],
       "api_dependencies": [
         {
-          "service_file": "lib/kai/kai-market-news-resource.ts",
+          "service_file": "lib/finance/finance-market-news-resource.ts",
           "service_methods": [
             "getStaleFirst",
             "refresh",
@@ -3851,7 +3851,7 @@
       "route_contract": {
         "mode": "standard",
         "exemption_reason": null,
-        "shell_verification_file": "components/kai/plaid-oauth-return-page.tsx",
+        "shell_verification_file": "components/finance/plaid-oauth-return-page.tsx",
         "shell_verification_includes": [
           "AppPageShell",
           "AppPageContentRegion"
@@ -3979,7 +3979,7 @@
       "route_contract": {
         "mode": "standard",
         "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-portfolio-detail-page.tsx",
+        "shell_verification_file": "components/finance/finance-portfolio-detail-page.tsx",
         "shell_verification_includes": [
           "AppPageShell",
           "KaiFlow"
@@ -4042,7 +4042,7 @@
       "route_contract": {
         "mode": "standard",
         "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-portfolio-detail-page.tsx",
+        "shell_verification_file": "components/finance/finance-portfolio-detail-page.tsx",
         "shell_verification_includes": [
           "AppPageShell",
           "KaiFlow"
@@ -4105,7 +4105,7 @@
       "route_contract": {
         "mode": "standard",
         "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-portfolio-detail-page.tsx",
+        "shell_verification_file": "components/finance/finance-portfolio-detail-page.tsx",
         "shell_verification_includes": [
           "AppPageShell",
           "KaiFlow"
@@ -4168,7 +4168,7 @@
       "route_contract": {
         "mode": "standard",
         "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-portfolio-detail-page.tsx",
+        "shell_verification_file": "components/finance/finance-portfolio-detail-page.tsx",
         "shell_verification_includes": [
           "AppPageShell",
           "KaiFlow"
@@ -4231,7 +4231,7 @@
       "route_contract": {
         "mode": "standard",
         "exemption_reason": null,
-        "shell_verification_file": "components/kai/kai-portfolio-detail-page.tsx",
+        "shell_verification_file": "components/finance/finance-portfolio-detail-page.tsx",
         "shell_verification_includes": [
           "AppPageShell",
           "KaiFlow"
@@ -5039,7 +5039,7 @@
       "route_contract": {
         "mode": "standard",
         "exemption_reason": null,
-        "shell_verification_file": "components/kai/plaid-oauth-return-page.tsx",
+        "shell_verification_file": "components/finance/plaid-oauth-return-page.tsx",
         "shell_verification_includes": [
           "AppPageShell",
           "AppPageContentRegion"
@@ -12674,5 +12674,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "7f55c24139432f5a3400ca10327d561b368022a44130b8ae78632642d07c8728"
+  "content_sha256": "5cb6b794f65bf7df2cff4a53a2dd35692a81c1d3e2bad76fe098d000cfd5c1b1"
 }

@@ -9,12 +9,12 @@ import {
   snapshotValidatedAuthSessionOwner,
   subscribeAuthSessionGeneration,
 } from "@/lib/auth/session-owner";
-import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/kai/kai-financial-resource";
-import { KaiMarketHomeResourceService } from "@/lib/kai/kai-market-home-resource";
-import { toMoverGroups } from "@/lib/kai/market-mover-rows";
-import { normalizeMarketSymbol } from "@/lib/kai/market-symbol";
-import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
-import { activePortfolioChatView, rememberPortfolioCard } from "@/lib/kai/portfolio-chat-context";
+import { KaiFinancialResourceService, type KaiFinancialResource } from "@/lib/finance/finance-financial-resource";
+import { KaiMarketHomeResourceService } from "@/lib/finance/finance-market-home-resource";
+import { toMoverGroups } from "@/lib/finance/market-mover-rows";
+import { normalizeMarketSymbol } from "@/lib/finance/market-symbol";
+import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
+import { activePortfolioChatView, rememberPortfolioCard } from "@/lib/finance/portfolio-chat-context";
 import { subscribeToPkmDomainChanges } from "@/lib/pkm/pkm-domain-change-events";
 import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";
 import {

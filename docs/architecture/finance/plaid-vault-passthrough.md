@@ -107,12 +107,12 @@ is production).
 
 ## Device behaviour
 
-Owner: `hushh-webapp/lib/kai/plaid-vault/vault-sync.ts`.
+Owner: `hushh-webapp/lib/finance/plaid-vault/vault-sync.ts`.
 
 - **Connect** (`connectVaultPlaid`, `sealVaultPlaidConnection`): open Link, exchange, read the
   first snapshot, then one owner-confirmed `replace_domain` write through
   `PkmWriteCoordinator`. If the read or the write fails, the Item is removed at Plaid.
-- **Orphan guard** (`hushh-webapp/lib/kai/plaid-vault/pending-seal.ts`): between the exchange
+- **Orphan guard** (`hushh-webapp/lib/finance/plaid-vault/pending-seal.ts`): between the exchange
   and the save, the token is recorded in the vault-key-encrypted device cache
   (`plaid_vault_pending_seals_v1`, 30-day TTL) and cleared once the save lands. On the next
   unlock, `UnlockWarmOrchestrator` disconnects any record whose Item is not in

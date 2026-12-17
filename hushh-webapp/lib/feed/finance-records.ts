@@ -1,10 +1,10 @@
 import { advisorWorkspaceHref, type AdvisorReview } from "@/lib/advisor-review/contract";
-import { getStatementSnapshotOptions } from "@/lib/kai/brokerage/financial-sources";
+import { getStatementSnapshotOptions } from "@/lib/finance/brokerage/financial-sources";
 import { savedAnalysisFeedHref, feedStatementHref } from "@/lib/feed/source-routes";
 import {
   getAnalysisHistoryEntryRouteId,
   type AnalysisHistoryMap,
-} from "@/lib/services/kai-history-service";
+} from "@/lib/services/finance-history-service";
 
 export type FinanceFeedRecord = {
   kind: "statement" | "analysis" | "advisor" | "institution" | "transfer";

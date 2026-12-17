@@ -6,7 +6,7 @@ import {
   listConnectorAdapters,
 } from "@/lib/connections/connector-adapter-registry";
 import { AgentMarkdown } from "@/components/agent/agent-markdown";
-import { summarizePlaidVaultProjection } from "@/lib/kai/plaid-vault/projection-summary";
+import { summarizePlaidVaultProjection } from "@/lib/finance/plaid-vault/projection-summary";
 
 describe("Craft elevation: typed connector continuations, brokerage tables, and Plaid metrics", () => {
   it("suppresses hidden connector continuation turns strictly via typed metadata across every connector", () => {

@@ -1,9 +1,9 @@
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MarketMoverDetailSurface } from "@/components/kai/cards/market-mover-detail-surface";
-import { resetMarketCurrency, setMarketCurrencyRate, setMarketCurrencyRegion } from "@/lib/kai/market-currency-store";
+import { MarketMoverDetailSurface } from "@/components/finance/cards/market-mover-detail-surface";
+import { resetMarketCurrency, setMarketCurrencyRate, setMarketCurrencyRegion } from "@/lib/finance/market-currency-store";
 import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
-import { readKaiCompanyFacts } from "@/lib/services/kai-company-facts-read";
+import { readKaiCompanyFacts } from "@/lib/services/finance-company-facts-read";
 import type { KaiMarketCompanyFacts } from "@/lib/services/api-service";
 
 const { fetchFacts } = vi.hoisted(() => ({ fetchFacts: vi.fn() }));

@@ -332,7 +332,7 @@ export function VaultProvider({ children }: VaultProviderProps) {
       cache.invalidate(CACHE_KEYS.PORTFOLIO_DATA(lockedUserId));
       cache.invalidate(CACHE_KEYS.ANALYSIS_HISTORY(lockedUserId));
       CacheSyncService.onVaultStateChanged(lockedUserId);
-      void import("@/lib/kai/kai-financial-resource")
+      void import("@/lib/finance/finance-financial-resource")
         .then(({ KaiFinancialResourceService }) => {
           KaiFinancialResourceService.invalidate(lockedUserId, {
             includeDevice: false,
@@ -751,7 +751,7 @@ export function VaultProvider({ children }: VaultProviderProps) {
     }
 
     const hydrateFinancialCaches = () => {
-      void import("@/lib/kai/kai-financial-resource")
+      void import("@/lib/finance/finance-financial-resource")
         .then(({ KaiFinancialResourceService }) =>
           KaiFinancialResourceService.hydrateFromSecureCache({
             userId: applicationOwnerId,

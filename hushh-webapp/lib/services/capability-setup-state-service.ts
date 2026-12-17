@@ -1,6 +1,6 @@
-import type { KaiProfileV2 } from "@/lib/services/kai-profile-service";
+import type { KaiProfileV2 } from "@/lib/services/finance-profile-service";
 import type { PreVaultUserState } from "@/lib/services/pre-vault-user-state-service";
-import { resolveKaiOnboardingCompletion } from "@/lib/services/kai-profile-service";
+import { resolveKaiOnboardingCompletion } from "@/lib/services/finance-profile-service";
 import {
   ONE_CAPABILITIES,
   ONE_SETUP_CAPABILITY_IDS,

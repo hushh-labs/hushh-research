@@ -54,15 +54,15 @@
     "hushh-webapp/components/consent/answer-request-card.voice-action-contract.json",
     "hushh-webapp/components/consent/consent-center-page.voice-action-contract.json",
     "hushh-webapp/components/consent/hosted-document-panel.voice-action-contract.json",
-    "hushh-webapp/components/kai/advisor/advisor-recommendations.voice-action-contract.json",
-    "hushh-webapp/components/kai/analysis-controls.voice-action-contract.json",
-    "hushh-webapp/components/kai/cards/stock-quote-header.voice-action-contract.json",
-    "hushh-webapp/components/kai/kai-command-bar-global.voice-action-contract.json",
-    "hushh-webapp/components/kai/kai-market-news-page.voice-action-contract.json",
-    "hushh-webapp/components/kai/kai-portfolio-detail-page.voice-action-contract.json",
-    "hushh-webapp/components/kai/views/dashboard-master-view.voice-action-contract.json",
-    "hushh-webapp/components/kai/views/kai-market-preview-view.voice-action-contract.json",
-    "hushh-webapp/components/kai/views/kai-stocks-view.voice-action-contract.json",
+    "hushh-webapp/components/finance/advisor/advisor-recommendations.voice-action-contract.json",
+    "hushh-webapp/components/finance/analysis-controls.voice-action-contract.json",
+    "hushh-webapp/components/finance/cards/stock-quote-header.voice-action-contract.json",
+    "hushh-webapp/components/finance/finance-command-bar-global.voice-action-contract.json",
+    "hushh-webapp/components/finance/finance-market-news-page.voice-action-contract.json",
+    "hushh-webapp/components/finance/finance-portfolio-detail-page.voice-action-contract.json",
+    "hushh-webapp/components/finance/views/dashboard-master-view.voice-action-contract.json",
+    "hushh-webapp/components/finance/views/finance-market-preview-view.voice-action-contract.json",
+    "hushh-webapp/components/finance/views/finance-stocks-view.voice-action-contract.json",
     "hushh-webapp/components/onboarding/setup/one-setup-hub.voice-action-contract.json",
     "hushh-webapp/components/ria/ria-client-account-detail.voice-action-contract.json",
     "hushh-webapp/components/ria/ria-client-request-detail.voice-action-contract.json",
@@ -1563,7 +1563,7 @@
       "docs_references": [
         "hushh-webapp/docs/ui-contracts/finance.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/advisor/advisor-recommendations.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/advisor/advisor-recommendations.voice-action-contract.json",
       "defaults": {
         "speaker_persona": "kai",
         "reachability": {
@@ -1595,7 +1595,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/analysis-controls.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/analysis-controls.voice-action-contract.json",
       "defaults": {
         "speaker_persona": "kai",
         "reachability": {
@@ -1627,7 +1627,7 @@
       "docs_references": [
         "hushh-webapp/docs/ui-contracts/finance.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/cards/stock-quote-header.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/cards/stock-quote-header.voice-action-contract.json",
       "defaults": {
         "speaker_persona": "kai",
         "reachability": {
@@ -1659,7 +1659,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/kai-command-bar-global.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/finance-command-bar-global.voice-action-contract.json",
       "defaults": {
         "reachability": {
           "active_personas": [
@@ -1714,7 +1714,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/kai-market-news-page.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/finance-market-news-page.voice-action-contract.json",
       "defaults": {
         "reachability": {
           "active_personas": [
@@ -1737,7 +1737,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/kai-portfolio-detail-page.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/finance-portfolio-detail-page.voice-action-contract.json",
       "defaults": {
         "reachability": {
           "active_personas": [
@@ -1760,7 +1760,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/views/dashboard-master-view.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/views/dashboard-master-view.voice-action-contract.json",
       "defaults": {
         "reachability": {
           "active_personas": [
@@ -1783,7 +1783,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/views/kai-market-preview-view.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/views/finance-market-preview-view.voice-action-contract.json",
       "defaults": {
         "reachability": {
           "active_personas": [
@@ -1806,7 +1806,7 @@
       "docs_references": [
         "hushh-webapp/docs/ui-contracts/finance.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/views/kai-stocks-view.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/views/finance-stocks-view.voice-action-contract.json",
       "defaults": {
         "speaker_persona": "kai",
         "reachability": {
@@ -23808,7 +23808,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
         "docs/development/quality/one-onboarding-architecture.md",
-        "hushh-webapp/components/kai/onboarding/KaiPreferencesWizard.tsx"
+        "hushh-webapp/components/finance/onboarding/FinancePreferencesWizard.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -23925,7 +23925,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
         "docs/development/quality/one-onboarding-architecture.md",
-        "hushh-webapp/components/kai/onboarding/KaiPreferencesWizard.tsx"
+        "hushh-webapp/components/finance/onboarding/FinancePreferencesWizard.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -24042,7 +24042,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
         "docs/development/quality/one-onboarding-architecture.md",
-        "hushh-webapp/components/kai/onboarding/KaiPreferencesWizard.tsx"
+        "hushh-webapp/components/finance/onboarding/FinancePreferencesWizard.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -37801,7 +37801,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/kai/kai-market-news-page.tsx"
+        "components/finance/finance-market-news-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -37910,7 +37910,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/kai/kai-portfolio-detail-page.tsx"
+        "components/finance/finance-portfolio-detail-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -38018,7 +38018,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/kai/kai-portfolio-detail-page.tsx"
+        "components/finance/finance-portfolio-detail-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -38127,7 +38127,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/kai/kai-portfolio-detail-page.tsx"
+        "components/finance/finance-portfolio-detail-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -38231,7 +38231,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/kai/kai-portfolio-detail-page.tsx"
+        "components/finance/finance-portfolio-detail-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -38341,7 +38341,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/kai/kai-portfolio-detail-page.tsx"
+        "components/finance/finance-portfolio-detail-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,

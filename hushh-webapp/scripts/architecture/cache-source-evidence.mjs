@@ -29,7 +29,7 @@ export function readRouteCacheSource(route, contractEntry, { appRoot, pageFileFo
   }
   if (route === "/one/finance/analysis" || route === "/one/kai/analysis") {
     // Stock-preview loading lives in this hook, so the page alone would hide its ApiService evidence.
-    files.add("lib/kai/use-stock-preview.ts");
+    files.add("lib/finance/use-stock-preview.ts");
   }
   const sources = [];
   for (const relative of files) {

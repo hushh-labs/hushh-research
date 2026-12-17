@@ -254,12 +254,12 @@ Growth emitters:
 - Kai onboarding:
   - `hushh-webapp/app/kai/onboarding/page.tsx`
 - portfolio-ready:
-  - `hushh-webapp/lib/kai/brokerage/use-portfolio-sources.ts`
+  - `hushh-webapp/lib/finance/brokerage/use-portfolio-sources.ts`
 - analysis activation:
   - `hushh-webapp/app/kai/analysis/page.tsx`
-  - `hushh-webapp/components/kai/debate-stream-view.tsx`
+  - `hushh-webapp/components/finance/debate-stream-view.tsx`
 - high-intent feature views:
-  - `hushh-webapp/components/kai/views/dashboard-master-view.tsx`
+  - `hushh-webapp/components/finance/views/dashboard-master-view.tsx`
   - `hushh-webapp/app/kai/analysis/page.tsx`
 - RIA onboarding/request/workspace activation:
   - `hushh-webapp/components/app-ui/top-app-bar.tsx`

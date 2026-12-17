@@ -63,7 +63,7 @@ Current implementation shape is intentional:
 - the vault-backed API lives in `api/routes/finance/plaid_vault.py`; device orchestration seals
   the returned connection and snapshots into the owner's vault
 - agent-facing pure brokerage logic belongs in `hushh_mcp/operons/finance/brokerage.py`
-- frontend brokerage runtime helpers live under `hushh-webapp/lib/kai/brokerage/`
+- frontend brokerage runtime helpers live under `hushh-webapp/lib/finance/brokerage/`
 
 This keeps Link/OAuth provider calls out of ADK/A2A/MCP. The new vault route does not use
 webhooks or persist its request payloads; backend memory still handles tokens and readable

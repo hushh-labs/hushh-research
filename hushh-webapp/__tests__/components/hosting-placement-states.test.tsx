@@ -37,7 +37,7 @@ vi.mock("next/navigation", () => ({
   useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
   useSearchParams: () => new URLSearchParams(),
 }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: () => undefined,
 }));
 vi.mock("@/lib/services/pre-vault-user-state-service", () => ({
@@ -127,7 +127,7 @@ describe("cloud step placement states", () => {
     await import("@/lib/services/private-agent-specialist-chat");
     authState.ready = false;
     publishValidatedAuthSessionPrincipal(null);
-    const { KaiPrivateAgentGate } = await import("@/components/kai/kai-private-agent-gate");
+    const { KaiPrivateAgentGate } = await import("@/components/finance/finance-private-agent-gate");
     const view = render(<KaiPrivateAgentGate><div>kai workspace</div></KaiPrivateAgentGate>);
     await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
     publishValidatedAuthSessionPrincipal({ firebaseUid: "owner", ownerId: "owner", accountGeneration: 0 });
@@ -138,7 +138,7 @@ describe("cloud step placement states", () => {
 
   it("opens Finance on Confidential Sandbox while keeping external BYOC off the hub", async () => {
     given({ hostingMode: "hussh_pods", state: "active" });
-    const { KaiPrivateAgentGate } = await import("@/components/kai/kai-private-agent-gate");
+    const { KaiPrivateAgentGate } = await import("@/components/finance/finance-private-agent-gate");
     const sandboxView = render(<KaiPrivateAgentGate><div>kai workspace</div></KaiPrivateAgentGate>);
     expect(await screen.findByText("kai workspace")).toBeTruthy();
     sandboxView.unmount();

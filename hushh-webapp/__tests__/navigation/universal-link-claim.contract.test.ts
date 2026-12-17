@@ -333,10 +333,10 @@ describe("Universal Link / App Link claim", () => {
     // minted with, so the native return would fail a second time.
     // The return is finished in vault-sync from the https URI remembered
     // when the link token was minted.
-    const page = read("components/kai/plaid-oauth-return-page.tsx");
+    const page = read("components/finance/plaid-oauth-return-page.tsx");
     const financeWrapper = read("app/one/finance/plaid/oauth/return/page.tsx");
     const legacyWrapper = read("app/one/kai/plaid/oauth/return/page.tsx");
-    const vaultSync = read("lib/kai/plaid-vault/vault-sync.ts");
+    const vaultSync = read("lib/finance/plaid-vault/vault-sync.ts");
     expect(financeWrapper).toContain("PlaidOauthReturnPage");
     expect(legacyWrapper).toContain("PlaidOauthReturnPage");
     expect(page).toContain("completeVaultOAuthReturn");

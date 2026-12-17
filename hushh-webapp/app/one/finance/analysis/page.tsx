@@ -1,6 +1,6 @@
 "use client";
 
-import { NativeFinanceLayer } from "@/components/kai/native-finance-workspace";
+import { NativeFinanceLayer } from "@/components/finance/native-finance-workspace";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ArrowLeft, Loader2, X } from "@/components/icons";
@@ -10,21 +10,21 @@ import { Button } from "@/components/ui/button";
 import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
 
 import { AppPageContentRegion } from "@/components/app-ui/app-page-shell";
-import { KaiWorkspaceHeader } from "@/components/kai/kai-workspace-header";
+import { KaiWorkspaceHeader } from "@/components/finance/finance-workspace-header";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
-import { KaiControlSurface } from "@/components/app-ui/kai-control-surface";
+import { KaiControlSurface } from "@/components/app-ui/finance-control-surface";
 import { SurfaceCard, SurfaceCardContent, SurfaceStack } from "@/components/app-ui/surfaces";
-import { DebateStreamView } from "@/components/kai/debate-stream-view";
+import { DebateStreamView } from "@/components/finance/debate-stream-view";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
-import { AnalysisHistoryDashboard } from "@/components/kai/views/analysis-history-dashboard";
-import { KaiStocksView } from "@/components/kai/views/kai-stocks-view";
-import { useKaiMarketHome } from "@/components/kai/shared/kai-market-home-context";
-import { KaiAnalysisPreviewView } from "@/components/kai/views/kai-analysis-preview-view";
-import { AnalysisSummaryView } from "@/components/kai/views/analysis-summary-view";
-import { HistoryDebateReplay } from "@/components/kai/views/history-debate-replay";
-import { HistoryDetailView } from "@/components/kai/views/history-detail-view";
-import { StockComparisonPreview } from "@/components/kai/cards/stock-comparison-preview";
-import { SymbolAvatar } from "@/components/kai/shared/symbol-avatar";
+import { AnalysisHistoryDashboard } from "@/components/finance/views/analysis-history-dashboard";
+import { KaiStocksView } from "@/components/finance/views/finance-stocks-view";
+import { useKaiMarketHome } from "@/components/finance/shared/finance-market-home-context";
+import { KaiAnalysisPreviewView } from "@/components/finance/views/finance-analysis-preview-view";
+import { AnalysisSummaryView } from "@/components/finance/views/analysis-summary-view";
+import { HistoryDebateReplay } from "@/components/finance/views/history-debate-replay";
+import { HistoryDetailView } from "@/components/finance/views/history-detail-view";
+import { StockComparisonPreview } from "@/components/finance/cards/stock-comparison-preview";
+import { SymbolAvatar } from "@/components/finance/shared/symbol-avatar";
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
 import { Icon } from "@/lib/morphy-ux/ui";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -35,11 +35,11 @@ import {
   getAnalysisHistoryEntryRouteId,
   KaiHistoryService,
   type AnalysisHistoryEntry,
-} from "@/lib/services/kai-history-service";
-import { showDebateAlreadyRunningToast } from "@/lib/kai/debate-run-notifications";
+} from "@/lib/services/finance-history-service";
+import { showDebateAlreadyRunningToast } from "@/lib/finance/debate-run-notifications";
 import { trackEvent } from "@/lib/observability/client";
 import { trackInvestorActivationCompleted } from "@/lib/observability/growth";
-import { useKaiSession } from "@/lib/stores/kai-session-store";
+import { useKaiSession } from "@/lib/stores/finance-session-store";
 import { useVault } from "@/lib/vault/vault-context";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import {
@@ -53,32 +53,32 @@ import {
   pickPreferredMarketSnapshot,
   readAnalysisMarketSnapshot,
   type TickerMarketSnapshot,
-} from "@/lib/kai/market-snapshot";
+} from "@/lib/finance/market-snapshot";
 import { cn } from "@/lib/utils";
 import { toInvestorLoading, toInvestorMessage } from "@/lib/copy/investor-language";
-import { useStockPreview } from "@/lib/kai/use-stock-preview";
+import { useStockPreview } from "@/lib/finance/use-stock-preview";
 import { CacheService } from "@/lib/services/cache-service";
 import {
   deriveAnalysisRouteIntent,
   pickCancelledAnalysisReturnEntry,
   shouldShowAnalysisPreview,
-} from "@/lib/kai/analysis-route-intent";
-import { getStockContext } from "@/lib/services/kai-service";
+} from "@/lib/finance/analysis-route-intent";
+import { getStockContext } from "@/lib/services/finance-service";
 import {
   buildKaiAnalysisPreviewRoute,
   buildKaiMarketRoute,
   KAI_MARKET_PATH,
   ROUTES,
 } from "@/lib/navigation/routes";
-import { isLocalAnalysisPreviewRequest } from "@/components/kai/shared/local-market-preview";
+import { isLocalAnalysisPreviewRequest } from "@/components/finance/shared/local-market-preview";
 import {
   usePublishVoiceSurfaceMetadata,
   useVoiceSurfaceControlTracking,
-} from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/voice-surface-metadata";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 
-import { formatNativeCurrency } from "@/lib/kai/market-value-format";
-import { formatOverviewAsOf } from "@/lib/kai/market-quote-time";
+import { formatNativeCurrency } from "@/lib/finance/market-value-format";
+import { formatOverviewAsOf } from "@/lib/finance/market-quote-time";
 const ANALYSIS_INTENT_FRESH_MS = 15_000;
 type WorkspaceTab = "debate" | "summary" | "detailed";
 

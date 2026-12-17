@@ -1,6 +1,6 @@
 import type { jsPDF } from "jspdf";
 
-import type { Holding } from "@/components/kai/types/portfolio";
+import type { Holding } from "@/components/finance/types/portfolio";
 import type { PortfolioSharePayload } from "@/lib/portfolio-share/contract";
 import { formatCurrency, formatSignedCurrency, formatSignedPercent } from "@/lib/portfolio-share/format";
 

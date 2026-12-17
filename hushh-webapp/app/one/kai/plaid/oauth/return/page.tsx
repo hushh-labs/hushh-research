@@ -1,6 +1,6 @@
 "use client";
 
-import { PlaidOauthReturnPage } from "@/components/kai/plaid-oauth-return-page";
+import { PlaidOauthReturnPage } from "@/components/finance/plaid-oauth-return-page";
 
 /**
  * Compatibility Plaid OAuth callback. Renders the return flow directly so
