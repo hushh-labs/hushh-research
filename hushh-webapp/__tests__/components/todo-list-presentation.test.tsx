@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { groupByDate, groupTasksForWorkspace, TodoRows, type DueReceiptItem } from "@/components/todos/todo-list-presentation";
+import { groupByDate, groupTasksForWorkspace, TodoRow, TodoRows, type DueReceiptItem } from "@/components/todos/todo-list-presentation";
 import { TodoCompactRow } from "@/components/todos/todo-compact-row";
 import { TodoTaskDetail } from "@/components/todos/todo-task-detail";
 import { todoDueDateError } from "@/lib/todos/todo-due-date";
@@ -101,5 +101,67 @@ describe("TodoRows presentation", () => {
     expect(sections[1]).toHaveTextContent("$49.00");
 
     expect(sections[2]).toHaveTextContent("Tomorrow task");
+  });
+
+  it("places a tick button in front of pending tasks, a restore circle in front of done tasks, and renders a lightweight Join link", () => {
+    const onToggle = vi.fn();
+    const pendingTask = {
+      id: "cal-1",
+      title: "Team standup",
+      type: "automatic",
+      status: "pending",
+      date: "2099-01-01",
+      time: "10:00",
+      sourceAgent: "calendar",
+      sourceId: "evt-1",
+      link: "https://meet.google.com/abc-defg-hij",
+      notes: null,
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      completedAt: null,
+      deletedAt: null,
+    } as TodoItem;
+
+    const { rerender } = render(
+      <TodoRow
+        task={pendingTask}
+        saving={false}
+        onToggle={onToggle}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    const completeButton = screen.getByRole("checkbox", { name: "Mark Team standup as completed" });
+    const titleHeading = screen.getByRole("heading", { name: "Team standup" });
+    expect(completeButton).toHaveAttribute("data-todo-action", "complete");
+    expect(completeButton.compareDocumentPosition(titleHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    const joinLink = screen.getByRole("link", { name: "Join Team standup" });
+    expect(joinLink).toHaveAttribute("data-todo-link-action", "inline");
+    expect(joinLink).toHaveAttribute("href", pendingTask.link);
+
+    fireEvent.click(completeButton);
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith(pendingTask, true);
+
+    onToggle.mockClear();
+    const doneTask: TodoItem = {
+      ...pendingTask,
+      status: "done",
+      completedAt: "2026-01-01T10:30:00Z",
+    };
+    rerender(
+      <TodoRow
+        task={doneTask}
+        saving={false}
+        onToggle={onToggle}
+        onDelete={vi.fn()}
+      />,
+    );
+
+    const restoreButton = screen.getByRole("checkbox", { name: "Mark Team standup as not completed" });
+    expect(restoreButton).toHaveAttribute("data-todo-action", "restore");
+    expect(restoreButton).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(restoreButton);
+    expect(onToggle).toHaveBeenCalledExactlyOnceWith(doneTask, false);
   });
 });

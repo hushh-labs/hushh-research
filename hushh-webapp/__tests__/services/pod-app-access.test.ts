@@ -1,7 +1,7 @@
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { generateKeyPairSync, sign as nodeSign } from "node:crypto";
 import { beforeEach, expect, it, vi } from "vitest";
-import { canonicalJson } from "@/lib/services/owner-pod-crypto";
+import { canonicalJson, OwnerPodEnrollmentError } from "@/lib/services/owner-pod-crypto";
 import { agentChatRequest, ownerPodRequest } from "@/lib/services/pod-app-access";
 import { requestPkmMemoryPreparation } from "@/lib/agent/agent-pkm-memory-preparation";
 import { canonical, openAsAgent } from "../lib/one/open-ai-selection";
@@ -748,6 +748,19 @@ it("keeps only exact credential prepare/lease routes behind browser.control", as
   await expect(ownerPodRequest(root, { method: "GET" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
   await expect(ownerPodRequest("credentials/cred_" + "a".repeat(32), { method: "GET" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
   await expect(ownerPodRequest(root + "/unreviewed", { method: "POST", body: "{}" }, ports)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
+});
+
+it("stops stale 401 recovery when endpoint refresh refuses enrollment", async () => {
+  const refusal = new OwnerPodEnrollmentError("AUTH_INDEPENDENT_SIGN_IN_REQUIRED");
+  pod.currentPodConnection.mockResolvedValue({ ...credentialRetryConnection(), directVerifiedAt: Date.now() });
+  pod.refreshEndpointFromHub.mockClear().mockRejectedValueOnce(refusal);
+  pod.openPodSession.mockClear();
+  const fetch = vi.fn(async () => Response.json({}, { status: 401 }));
+  const ports = { transport: async () => ({}), fetch } as Parameters<typeof ownerPodRequest>[2];
+  await expect(ownerPodRequest("agent-chat/capabilities", { method: "GET" }, ports)).rejects.toBe(refusal);
+  expect(pod.refreshEndpointFromHub).toHaveBeenCalledOnce();
+  expect(pod.openPodSession).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledOnce();
 });
 
 it("re-opens pod session transparently on 401 when pooled sandbox recycles without endpointVersion bump", async () => {

@@ -2232,3 +2232,123 @@ article[data-message-role="peer"] .messageActionError { grid-row: 3; }
 article[data-message-role="user"] .reactionChip { justify-items: end; }
 .reactionChip[data-reacted-by-viewer="true"] .reactionBadge { border-color: var(--chat-accent); background: var(--chat-blue-tint); }
 .messageDeliveryState svg { width: var(--messages-receipt-icon-size); height: var(--messages-receipt-icon-size); }
+
+/* iOS/WhatsApp tactile controls, inline search clear, and swipe-to-reply indicator. */
+.inboxSearchField input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.inboxSearchClear {
+  display: inline-grid;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--chat-muted, var(--muted-foreground)) 22%, transparent);
+  color: var(--chat-surface, var(--background));
+  cursor: pointer;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
+}
+
+.inboxSearchClear:hover,
+.inboxSearchClear:focus-visible {
+  background: color-mix(in srgb, var(--chat-muted, var(--muted-foreground)) 36%, transparent);
+  outline: none;
+}
+
+.inboxSearchClear:focus-visible {
+  box-shadow: 0 0 0 2px var(--chat-accent, var(--app-accent));
+}
+
+.inboxSearchClear:active {
+  transform: scale(0.9);
+}
+
+.messageFeedItem article {
+  position: relative;
+}
+
+.messageFeedItem article[data-swipe-releasing="true"] {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.swipeReplyBadge {
+  position: absolute;
+  top: 50%;
+  left: -38px;
+  z-index: 1;
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 999px;
+  background: var(--chat-surface-2, var(--one-chat-raised));
+  color: var(--chat-muted, var(--muted-foreground));
+  pointer-events: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.swipeReplyBadge[data-threshold-reached="true"] {
+  background: var(--chat-accent, var(--app-accent));
+  color: #fff;
+}
+
+.latestControl {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
+}
+
+.latestControl:active:not(:disabled) {
+  transform: translateX(-50%) scale(0.96);
+}
+
+.voiceButton,
+.attachButton,
+.backButton,
+.headerAction,
+.refreshButton {
+  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, color 140ms ease;
+}
+
+.sendButton:active:not(:disabled),
+.voiceButton:active:not(:disabled),
+.attachButton:active:not(:disabled),
+.backButton:active:not(:disabled),
+.headerAction:active:not(:disabled),
+.refreshButton:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inboxSearchClear,
+  .messageFeedItem article[data-swipe-releasing="true"],
+  .swipeReplyBadge,
+  .latestControl,
+  .voiceButton,
+  .attachButton,
+  .backButton,
+  .headerAction,
+  .refreshButton {
+    transition: none;
+  }
+
+  .inboxSearchClear:active,
+  .sendButton:active:not(:disabled),
+  .voiceButton:active:not(:disabled),
+  .attachButton:active:not(:disabled),
+  .backButton:active:not(:disabled),
+  .headerAction:active:not(:disabled),
+  .refreshButton:active:not(:disabled) {
+    transform: none;
+  }
+
+  .latestControl:active:not(:disabled) {
+    transform: translateX(-50%);
+  }
+}

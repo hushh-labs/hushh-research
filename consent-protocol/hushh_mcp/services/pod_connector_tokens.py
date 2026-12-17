@@ -153,9 +153,15 @@ class PodGoogleTokenSource:
         ]:
             del self._cache[key]
 
-    def _held(self, service: str, account_id: str = "") -> store.ConnectorCredential:
+    def _held(
+        self, service: str, account_id: str = "", *, local_only: bool = False
+    ) -> store.ConnectorCredential:
         try:
-            credential = store.active_connector_credential(service, account_id=account_id)
+            credential = (
+                store.active_connector_account(service, account_id)
+                if local_only
+                else store.active_connector_credential(service, account_id=account_id)
+            )
         except store.ConnectorCredentialsUnavailable:
             raise ConnectorTokenError(CREDENTIALS_UNAVAILABLE) from None
         if credential is None:
@@ -183,11 +189,13 @@ class PodGoogleTokenSource:
     ) -> bool:
         return await _advance_or_false(self._log, credential, service, **changes)
 
-    async def access_token(self, service: str, level: str = "read", *, account_id: str = "") -> str:
+    async def access_token(
+        self, service: str, level: str = "read", *, account_id: str = "", local_only: bool = False
+    ) -> str:
         slot = credential_key(service, account_id)
         lock = self._locks.setdefault(slot, asyncio.Lock())
         async with lock:
-            credential = self._held(service, account_id)
+            credential = self._held(service, account_id, local_only=local_only)
             scopes = required_scopes(service, level, credential.granted_scopes)
             cached = self._cache.get((slot, scopes))
             now = self._clock()

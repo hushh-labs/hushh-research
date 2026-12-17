@@ -5,6 +5,28 @@
   --foundation-title3-weight: 600;
   --foundation-title3-tracking: -0.02em;
 }
+.viewBar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.viewTabs {
+  display: flex;
+  width: auto;
+  height: 44px;
+  min-width: 0;
+  gap: clamp(12px, 4vw, 24px);
+  border-bottom: 0;
+}
+.viewTabs > button { padding-inline: 0; }
+.viewActivity {
+  min-height: 44px;
+  flex: none;
+  padding-inline: 0;
+  white-space: nowrap;
+}
 .cardTitle {
   --foundation-headline-size: var(--one-type-heading-size);
   --foundation-headline-line: 22px;

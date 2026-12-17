@@ -383,10 +383,22 @@ def _append_lane(
     if any(lane.get("agent") == agent_name for lane in lanes):
         return
     agent = agents.get(agent_name, {})
+    raw_effort = agent.get("default_reasoning_effort", "high")
+    recommended_model_tier = (
+        "carbon"
+        if agent_name in {"governor", "security_consent_auditor", "chief_systems_architect"}
+        else "neon"
+    )
+    effort = (
+        "high"
+        if recommended_model_tier == "carbon" and raw_effort == "xhigh"
+        else raw_effort
+    )
     lanes.append(
         OrderedDict(
             agent=agent_name,
-            reasoning_effort=agent.get("default_reasoning_effort", "high"),
+            recommended_model_tier=recommended_model_tier,
+            reasoning_effort=effort,
             sandbox_mode=agent.get("sandbox_mode", "read-only"),
             evidence_target=evidence_target,
             prompt_signals=prompt_signals,
@@ -461,7 +473,10 @@ def route_delegation(
             0,
             OrderedDict(
                 agent="governor",
-                reasoning_effort=agents["governor"].get("default_reasoning_effort", "xhigh"),
+                recommended_model_tier="carbon",
+                reasoning_effort="high"
+                if agents["governor"].get("default_reasoning_effort", "high") == "xhigh"
+                else agents["governor"].get("default_reasoning_effort", "high"),
                 sandbox_mode=agents["governor"].get("sandbox_mode", "read-only"),
                 evidence_target="cross-lane synthesis after specialist evidence returns",
                 prompt_signals=["multi-lane"],
@@ -505,6 +520,8 @@ def route_delegation(
         should_delegate=should_delegate,
         parent_authority="branch operations, approval, merge, deploy, secrets and final decision remain parent-only. "
                          "Routed specialists are read-only. Only explicitly authorized isolated workers may edit disjoint files.",
+        lattice_policy="Carbon (medium/high) -> Neon (medium/high/xhigh, default fast worker fleet) -> "
+                       "Hydrogen (low/medium/high, straightforward read-only terminal leaves); lexicographic monotonic decay required on every hop.",
         reasons=reasons,
         lanes=lanes,
     )
@@ -525,8 +542,9 @@ def _text(payload: dict[str, Any]) -> str:
     lines.append("Lanes:")
     if payload["lanes"]:
         for lane in payload["lanes"]:
+            tier = lane.get("recommended_model_tier", "neon")
             lines.append(
-                f"- {lane['agent']} ({lane['reasoning_effort']}, {lane['sandbox_mode']}): {lane['evidence_target']}"
+                f"- {lane['agent']} (tier={tier}, {lane['reasoning_effort']}, {lane['sandbox_mode']}): {lane['evidence_target']}"
             )
     else:
         lines.append("- none")

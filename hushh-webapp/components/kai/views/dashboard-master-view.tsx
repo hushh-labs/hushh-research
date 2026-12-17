@@ -2307,7 +2307,12 @@ export function DashboardMasterView({
               </SurfaceCard>
             ) : null}
             <div className={cn(financeStyles.description, "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4")}>
-              <span>{model.hero.holdingsCount} positions{freshness?.lastSyncedAt ? ` · Last synced ${new Date(freshness.lastSyncedAt).toLocaleString()}` : ""}</span>
+              <span>
+                {model.hero.holdingsCount} positions
+                {portfolioSource.kind === "plaid" && freshness?.lastSyncedAt
+                  ? ` · Last synced ${new Date(freshness.lastSyncedAt).toLocaleString()}`
+                  : ""}
+              </span>
               <span>{model.hero.statementPeriod || "Current portfolio snapshot"}</span>
             </div>
           </section>

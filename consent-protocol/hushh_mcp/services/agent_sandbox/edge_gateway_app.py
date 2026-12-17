@@ -37,6 +37,7 @@ from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
     SandboxClaimPort,
     SentinelControlClient,
 )
+from hushh_mcp.services.http_security_headers import create_hardened_edge_gateway
 from hushh_mcp.services.sandbox_timing import EdgeRequestTiming, edge_failure, edge_phase
 
 logger = logging.getLogger(__name__)
@@ -975,7 +976,9 @@ def create_sandbox_edge_gateway_app(
                     await task
             await manager.aclose()
 
-    gateway = FastAPI(title="Hussh Sandbox Edge Gateway", lifespan=_lifespan)
+    gateway = create_hardened_edge_gateway(
+        title="Hussh Sandbox Edge Gateway", lifespan=_lifespan, deploy_env=manager.deploy_env
+    )
     gateway.add_middleware(EdgeRequestTiming)
     gateway.state.manager = manager
 

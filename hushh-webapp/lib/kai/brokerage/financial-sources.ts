@@ -102,22 +102,24 @@ function hasHoldings(portfolio: unknown): portfolio is PortfolioData {
 
 function formatStatementSnapshotLabel(snapshot: AnyObj): string {
   const source = asRecord(snapshot.source);
-  const brokerage = cleanText(source?.brokerage) ?? "Statement";
+  const rawFileName = cleanText(source?.file_name);
+  const baseFileName = rawFileName ? rawFileName.split(/[\\/]/).pop()?.trim() || rawFileName : null;
+  const labelBase = cleanText(source?.brokerage) ?? baseFileName ?? "Statement";
   const statementPeriodEnd = cleanText(source?.statement_period_end);
   if (statementPeriodEnd) {
-    return `${brokerage} · ${statementPeriodEnd}`;
+    return `${labelBase} · ${statementPeriodEnd}`;
   }
   const importedAt = cleanText(snapshot.imported_at);
   if (importedAt) {
     const parsed = new Date(importedAt);
     if (!Number.isNaN(parsed.getTime())) {
-      return `${brokerage} · ${parsed.toLocaleDateString(undefined, {
+      return `${labelBase} · ${parsed.toLocaleDateString(undefined, {
         month: "short",
         day: "numeric",
       })}`;
     }
   }
-  return brokerage;
+  return labelBase;
 }
 
 export function getStatementSnapshots(financial: AnyObj | null | undefined): AnyObj[] {

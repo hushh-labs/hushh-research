@@ -33,6 +33,8 @@ export type BriefEvidence = {
   sourceId: string;
   /** "You" for the owner's own message, otherwise the sender as the mail names them. */
   from: string;
+  /** Exact received From address projected from the mail header, when available. */
+  senderAddress?: string;
   /** The day the message was sent, `YYYY-MM-DD`. */
   on: string;
   direction: "sent" | "received";
@@ -242,7 +244,12 @@ function parseEvidence(value: unknown): BriefEvidence {
     throw malformed();
   }
   const role = row.role === "original" || row.role === "update" ? row.role : undefined;
-  return { sourceId, from, on, direction: row.direction, quote, ...(role && { role }) };
+  const senderAddress = row.direction === "received" ? nullableText(row.sender_address) : null;
+  return {
+    sourceId, from, on, direction: row.direction, quote,
+    ...(senderAddress && senderAddress.length <= 254 && { senderAddress }),
+    ...(role && { role }),
+  };
 }
 
 function parseEvidenceList(value: unknown): BriefEvidence[] {

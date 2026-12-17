@@ -142,7 +142,14 @@ class NativePlaidContext:
             return {"status": "unavailable", "content_redacted": True}
         derived_v1 = mirror.get("financial.derived_v1") or mirror.get("financial_derived_v1")
         nws_report = mirror.get("nws_report") if include_nws else None
-        if not isinstance(derived_v1, dict) and not isinstance(nws_report, dict):
+        accounts_blob = mirror.get("financial.accounts") or mirror.get("accounts")
+        cashflow_blob = mirror.get("cashflow")
+        if (
+            not isinstance(derived_v1, dict)
+            and not isinstance(nws_report, dict)
+            and not isinstance(accounts_blob, dict)
+            and not isinstance(cashflow_blob, dict)
+        ):
             return None
         if registry.stop_requested(self.owner, self.thread, self.run):
             return {"status": "unavailable", "content_redacted": True}
@@ -160,6 +167,10 @@ class NativePlaidContext:
         }
         if isinstance(derived_v1, dict):
             enveloped["financial.derived_v1"] = derived_v1
+        if isinstance(accounts_blob, dict):
+            enveloped["financial.accounts"] = accounts_blob
+        if isinstance(cashflow_blob, dict):
+            enveloped["cashflow"] = cashflow_blob
         if isinstance(nws_report, dict):
             # Verbatim NWS report: never let the model recalculate scores or weights.
             enveloped["nws_report"] = nws_report
