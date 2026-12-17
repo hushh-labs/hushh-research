@@ -255,6 +255,7 @@ RiskSnapshot.load(str(manifest))
     _check("uat-verification-plan", "python3", "scripts/ci/test_resolve_uat_verification_plan.py"),
     _check("change-aware-verification-wiring", "python3", "scripts/ci/test_change_aware_verification_wiring.py"),
     _check("main-sync", "python3", "scripts/ci/test_check_main_sync.py"),
+    _check("database-lane-selection", "python3", "scripts/ci/test_database_lane_selection.py"),
     _check("ui-contract-gate", "python3", "scripts/ci/test_ui_contract_gate.py"),
     _check("web-lane-partition", "python3", "scripts/ci/test_web_ci_lane_partition.py"),
     _check("local-dependency-reuse", "node", "--test", "scripts/ci/test_reuse_local_node_modules.mjs", groups=("controller",)),
