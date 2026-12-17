@@ -64421,12 +64421,14 @@
     }
   ],
   "semantic_diff": {
-    "added": [],
+    "added": [
+      "actions:messages.retry_shared_card"
+    ],
     "breaking": [],
     "changed": [],
     "compatible": [],
     "deprecated": [],
-    "from_revision": null,
+    "from_revision": "f69c1d7e837bced7",
     "migrated": [],
     "removed": []
   },
