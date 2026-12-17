@@ -28,6 +28,16 @@ import {
   formatNativeCurrency,
   inferListingCurrency,
 } from "@/lib/kai/market-value-format";
+import { resolveEquitySector } from "@/lib/kai/sector-classification";
+
+function toPlainRecommendationBadge(raw?: string | null): string | null {
+  const clean = String(raw || "").trim().toLowerCase();
+  if (!clean) return null;
+  if (clean.includes("buy") || clean.includes("bull") || clean.includes("outperform")) return "Buy";
+  if (clean.includes("sell") || clean.includes("reduce") || clean.includes("bear") || clean.includes("avoid")) return "Sell";
+  if (clean.includes("hold") || clean.includes("neutral") || clean.includes("watch")) return "Hold";
+  return null;
+}
 function formatPercent(value: number | null | undefined): string {
   if (typeof value !== "number" || !Number.isFinite(value)) return "Change unavailable";
   const sign = value > 0 ? "+" : "";
@@ -106,13 +116,19 @@ export function StockComparisonPreview({
   );
   const change = usingSnapshot ? fallback.change_pct : directQuote?.change_pct;
   const asOf = usingSnapshot ? fallback.observed_at : directQuote?.as_of;
+  const canonicalSector = resolveEquitySector({
+    symbol: preview?.symbol ?? marketSnapshot?.ticker,
+    name: fallback?.company_name || directQuote?.company_name || preview?.list_match?.company_name,
+    holdingSector: directQuote?.sector || preview?.list_match?.sector,
+  });
+  const plainBiasBadge = toPlainRecommendationBadge(preview?.list_match?.recommendation_bias);
   const quoteCard = (
     <SurfaceInset className={embeddedInDetailSurface ? "rounded-none border-0 !bg-transparent p-3 shadow-none" : "p-4"}>
       <div className="flex items-start justify-between gap-3">
         <div className="space-y-1">
           <p className="ui-text-row-description text-muted-foreground">{usingSnapshot ? "Market snapshot" : "Market quote"}</p>
           {!embeddedInDetailSurface ? <h3 className="ui-text-section-label">{fallback?.company_name || directQuote?.company_name || preview?.symbol}</h3> : null}
-          {directQuote?.sector ? <p className="ui-text-row-description text-muted-foreground">{directQuote.sector}</p> : null}
+          {canonicalSector ? <p className="ui-text-row-description text-muted-foreground" data-testid="stock-preview-quote-sector">{canonicalSector}</p> : null}
         </div>
         {!embeddedInDetailSurface && preview ? <Badge variant="secondary">{preview.symbol}</Badge> : null}
       </div>
@@ -280,15 +296,14 @@ export function StockComparisonPreview({
                 </p>
               </div>
               <div className={cn("flex flex-wrap gap-2", embeddedInDetailSurface ? "mt-2" : "mt-4")}>
-                {preview.list_match.tier ? (
-                  <Badge className="bg-[color:var(--app-card-surface-compact)] text-muted-foreground">
-                    Tier {preview.list_match.tier}
+                {plainBiasBadge ? (
+                  <Badge variant="secondary">{plainBiasBadge}</Badge>
+                ) : null}
+                {canonicalSector ? (
+                  <Badge variant="outline" data-testid="stock-preview-list-sector">
+                    {canonicalSector}
                   </Badge>
                 ) : null}
-                {preview.list_match.recommendation_bias ? (
-                  <Badge variant="secondary">{preview.list_match.recommendation_bias}</Badge>
-                ) : null}
-                {preview.list_match.sector ? <Badge variant="outline">{preview.list_match.sector}</Badge> : null}
                 {formatFcf(preview.list_match.fcf_billions) ? (
                   <Badge variant="outline">{formatFcf(preview.list_match.fcf_billions)}</Badge>
                 ) : null}

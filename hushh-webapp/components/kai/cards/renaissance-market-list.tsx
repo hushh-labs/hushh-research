@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { NativeFinanceLayer, useNativeFinancePaneActive } from "@/components/kai/native-finance-workspace";
 import type { NativeWorkspaceSurfaceSection, NativeWorkspaceSurfaceRow } from "@/lib/capacitor/native-workspace-surface";
@@ -196,14 +196,24 @@ export function RiaPicksList({
     [activeSourceId, availableSources],
   );
 
+  const rowSector = useCallback(
+    (row: KaiHomeRenaissanceItem): string =>
+      resolveEquitySector({
+        symbol: row.quote_symbol || row.symbol,
+        name: row.company_name,
+        holdingSector: row.sector,
+      }) || String(row.sector || "").trim(),
+    [],
+  );
+
   const sectors = useMemo(
     () =>
       [
         ...new Set(
-          rows.map((row) => String(row.sector || "").trim()).filter(Boolean),
+          rows.map((row) => rowSector(row)).filter(Boolean),
         ),
       ].sort((a, b) => a.localeCompare(b)),
-    [rows],
+    [rowSector, rows],
   );
 
   const [tickerUniverse, setTickerUniverse] = useState(() => getTickerUniverseSnapshot() ?? []);
@@ -258,7 +268,7 @@ export function RiaPicksList({
           .toUpperCase() === tierFilter;
       const matchesSector =
         sectorFilter === ALL_FILTER ||
-        String(row.sector || "").trim() === sectorFilter;
+        rowSector(row) === sectorFilter;
       const matchesQuery =
         !normalizedQuery || rowSearchText(row).includes(normalizedQuery);
       return matchesTier && matchesSector && matchesQuery;
@@ -319,7 +329,7 @@ export function RiaPicksList({
     }
 
     return [...baseMatches, ...extras];
-  }, [portfolioSearchRows, query, rows, sectorFilter, tickerUniverse, tierFilter]);
+  }, [portfolioSearchRows, query, rowSector, rows, sectorFilter, tickerUniverse, tierFilter]);
 
   useEffect(() => {
     setVisibleCount(PICKS_BATCH_SIZE);
@@ -512,13 +522,14 @@ export function RiaPicksList({
                       symbol={String(row.quote_symbol || row.symbol || "—")}
                       name={row.company_name}
                       size="md"
+                      loading={index < 15 ? "eager" : "lazy"}
                     />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p data-stock-name className="text-sm font-semibold text-foreground">{row.symbol}</p>
                     <p data-stock-meta className="mt-1 text-xs leading-[18px] text-muted-foreground">{row.company_name || row.symbol}</p>
                     <p data-stock-meta className="mt-1 flex flex-wrap gap-x-2 text-xs leading-[18px] text-muted-foreground">
-                      {row.sector ? <span>{row.sector}</span> : null}
+                      {rowSector(row) ? <span>{rowSector(row)}</span> : null}
                       {capLabel ? <span>{capLabel}</span> : null}
                       {row.degraded ? <span>Delayed</span> : null}
                     </p>
@@ -595,6 +606,7 @@ export function RiaPicksList({
               )}
               name={selectedRow.company_name}
               size="lg"
+              loading="eager"
             />
           ) : null
         }
@@ -605,7 +617,7 @@ export function RiaPicksList({
           selectedRow
             ? [
                 selectedRow.symbol,
-                selectedRow.sector,
+                rowSector(selectedRow),
                 activeSource?.label || "Advisor list",
               ]
                 .filter(Boolean)

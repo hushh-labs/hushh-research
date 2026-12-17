@@ -312,6 +312,27 @@ def _replay_placeholder(part: Any, role: Any, answered: set[str]) -> bool:
     )
 
 
+_COMPLETED_PRIVATE_TURN_MARKER = (
+    "[Earlier turn completed privately on device; do not repeat or re-answer it.]"
+)
+
+
+def _is_plain_user_text_content(content: Any) -> bool:
+    if getattr(content, "role", None) != "user":
+        return False
+    parts = getattr(content, "parts", None)
+    if not isinstance(parts, list) or not parts:
+        return False
+    has_text = False
+    for part in parts:
+        if getattr(part, "function_response", None) is not None:
+            return False
+        text = getattr(part, "text", None)
+        if isinstance(text, str) and text.strip():
+            has_text = True
+    return has_text
+
+
 def drop_replayed_tool_placeholders(llm_request: Any) -> int:
     """Keep stored-history placeholders out of the outgoing model request.
 
@@ -322,9 +343,11 @@ def drop_replayed_tool_placeholders(llm_request: Any) -> int:
     became an ``ask_email_agent`` call with no request, and spending questions
     were answered with that sentence. A call that never got its result, such as
     a receipt handback the device did not answer, also made every later Azure
-    request invalid. The owner's questions and earlier visible answers stay.
-    Only this request changes; stored history is untouched. Returns the number
-    of parts removed.
+    request invalid. When an entire earlier model turn is dropped between two
+    plain user turns, insert a minimal zero-data boundary marker so Gemini does
+    not merge consecutive user turns into one combined multi-turn request. The
+    owner's questions and earlier visible answers stay. Only this request
+    changes; stored history is untouched. Returns the number of parts removed.
     """
     contents = getattr(llm_request, "contents", None)
     if not isinstance(contents, list):
@@ -342,10 +365,12 @@ def drop_replayed_tool_placeholders(llm_request: Any) -> int:
     }
     removed = invalid_results
     kept_contents = []
+    dropped_model_since_last_user = False
     for content in contents:
         parts = getattr(content, "parts", None)
         if not isinstance(parts, list):
             kept_contents.append(content)
+            dropped_model_since_last_user = False
             continue
         role = getattr(content, "role", None)
         drop = [_replay_placeholder(part, role, answered) for part in parts]
@@ -355,10 +380,29 @@ def drop_replayed_tool_placeholders(llm_request: Any) -> int:
             pairs = [(gone or _signature_only(part), part) for gone, part in pairs]
         kept = [part for gone, part in pairs if not gone]
         removed += len(parts) - len(kept)
-        if len(kept) == len(parts):
-            kept_contents.append(content)
-        elif kept:
-            kept_contents.append(content.model_copy(update={"parts": kept}))
+        if not kept:
+            if role == "model":
+                dropped_model_since_last_user = True
+            continue
+        next_content = (
+            content if len(kept) == len(parts) else content.model_copy(update={"parts": kept})
+        )
+        if (
+            dropped_model_since_last_user
+            and kept_contents
+            and _is_plain_user_text_content(kept_contents[-1])
+            and _is_plain_user_text_content(next_content)
+        ):
+            from google.genai import types
+
+            kept_contents.append(
+                types.Content(
+                    role="model",
+                    parts=[types.Part(text=_COMPLETED_PRIVATE_TURN_MARKER)],
+                )
+            )
+        kept_contents.append(next_content)
+        dropped_model_since_last_user = False
     llm_request.contents = kept_contents
     if removed:
         logger.info("one.history_hygiene removed=%d", removed)
