@@ -27,7 +27,7 @@ describe("statement holding artwork", () => {
     const image = row.querySelector("img")!;
     expect(image).toHaveAttribute("src", "/brand/email-domains/amazon.png");
     expect(image).toHaveAttribute("loading", "lazy");
-    expect(image.parentElement).toHaveTextContent(/^$/);
+    expect(image.parentElement).toHaveTextContent("AM");
     Object.defineProperty(image, "naturalWidth", { value: 32 });
     fireEvent.load(image);
     fireEvent.click(screen.getByRole("button", { name: "Manage entries for AMZN" }));
@@ -39,14 +39,14 @@ describe("statement holding artwork", () => {
     expect(dialogImage.parentElement).toHaveTextContent(/^$/);
   });
 
-  it("keeps cold requests neutral and only shows the current symbol's initials after an error", () => {
+  it("shows the current symbol's brand monogram while loading (never blank) and switches cleanly without stale initials", () => {
     const { container, rerender } = render(<SymbolAvatar symbol="HSY" />);
     const artwork = () => container.querySelector("[data-symbol-avatar]")!;
-    expect(artwork()).toHaveTextContent(/^$/);
+    expect(artwork()).toHaveTextContent("HS");
     fireEvent.error(artwork().querySelector("img")!);
     expect(artwork()).toHaveTextContent("HS");
     rerender(<SymbolAvatar symbol="GOOG" />);
-    expect(artwork()).toHaveTextContent(/^$/);
+    expect(artwork()).toHaveTextContent("GO");
     expect(artwork().querySelector("img")).toHaveAttribute("src", "/brand/email-domains/google.png");
     rerender(<SymbolAvatar symbol="GOOGL" />);
     expect(artwork().querySelector("img")).toHaveAttribute("src", "/brand/email-domains/google.png");

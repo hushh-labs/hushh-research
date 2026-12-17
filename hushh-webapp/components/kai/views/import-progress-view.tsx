@@ -120,13 +120,13 @@ function ImportStatusContent({
   stalledStartup,
 }: ImportStatusProps & { percent: number; slow: boolean; stalledStartup?: boolean }) {
   const failed = stage === "error";
-  const foundCount = extractionProgress?.foundCount ?? liveHoldings?.length ?? 0;
+  const foundCount = Math.max(extractionProgress?.foundCount ?? 0, liveHoldings?.length ?? 0);
   const stepBadge = resolveStepBadge(stage);
   const countDetail =
     foundCount > 0
-      ? typeof holdingsTotal === "number" && holdingsTotal > foundCount
+      ? typeof holdingsTotal === "number" && holdingsTotal >= foundCount
         ? `${foundCount} of ${holdingsTotal} holdings read`
-        : `${foundCount} ${foundCount === 1 ? "holding" : "holdings"} found so far`
+        : `${foundCount} ${foundCount === 1 ? "holding" : "holdings"} read`
       : null;
 
   const primaryLine = failed
