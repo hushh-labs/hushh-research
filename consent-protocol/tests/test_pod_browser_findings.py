@@ -396,3 +396,17 @@ async def test_model_segment_past_the_wall_clock_is_the_time_limit(monkeypatch):
             ),
             10,
         )
+
+
+async def test_task_list_marks_an_undelivered_result_for_the_hidden_continuation(monkeypatch):
+    f = _conversation_fixture(monkeypatch)
+    snapshot = await approved_task(f)
+    [running] = await f.runtime.list_tasks(f.owner)
+    assert running.findings_pending is False
+    await _finish(f, snapshot.binding.task_id)
+    [finished] = await f.runtime.list_tasks(f.owner)
+    assert (finished.phase, finished.findings_pending) == ("completed", True)
+    await f.runtime.await_findings(f.owner, budget_seconds=0)
+    [delivered] = await f.runtime.list_tasks(f.owner)
+    assert delivered.findings_pending is False
+    await f.runtime.drain()

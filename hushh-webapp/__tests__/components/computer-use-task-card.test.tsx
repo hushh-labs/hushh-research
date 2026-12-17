@@ -298,6 +298,17 @@ describe("private browser control", () => {
     expect(start).not.toHaveBeenCalled();
   });
 
+  it("shows an unreadable task list on first visit instead of an empty one", async () => {
+    const discover = vi.spyOn(ComputerUseClient.prototype, "tasks")
+      .mockRejectedValueOnce(new Error("BROWSER_TASK_DISCOVERY_UNAVAILABLE"))
+      .mockResolvedValueOnce([]);
+    render(<ComputerUseActiveTasks ownerId="owner" refreshKey={0} route="/one" />);
+    expect(await screen.findByRole("status")).toHaveTextContent("Couldn’t load your browser tasks");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(discover).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+  });
+
   it("does not show unusable Browser controls on an ordinary Shared chat visit", async () => {
     const discover = vi.spyOn(ComputerUseClient.prototype, "tasks")
       .mockRejectedValue(new Error("BROWSER_CLOUD_GATE_UNAVAILABLE"));

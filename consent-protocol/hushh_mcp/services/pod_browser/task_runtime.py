@@ -746,10 +746,21 @@ class BrowserTaskRuntime:
         await self._access(access)
         async with self._lock:
             await self._hydrate()
-            snapshots = list(self._recovered.values()) + [
-                self._owner_snapshot(task) for task in self._tasks.values()
-            ]
-            receipts = [self.delegation_receipt(item) for item in snapshots[-20:]]
+            recovered = [self.delegation_receipt(item) for item in self._recovered.values()]
+            live = []
+            for task in self._tasks.values():
+                snapshot = self._owner_snapshot(task)
+                pending = (
+                    snapshot.phase in TERMINAL_PHASES
+                    and snapshot.conversation_id is not None
+                    and not task.findings_delivered
+                )
+                live.append(
+                    self.delegation_receipt(snapshot).model_copy(
+                        update={"findings_pending": pending}
+                    )
+                )
+            receipts = (recovered + live)[-20:]
         await self._access(access)
         return receipts
 
