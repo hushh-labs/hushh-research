@@ -9140,7 +9140,7 @@ export function AgentChatWorkspace({
       if (!pending.length || turnStopped || streamAbortController.signal.aborted || !reviewIsCurrent()) return;
       const [event] = pending;
       if (!event || pending.length > 1) {
-        toast.info("I didn’t open anything because this reply named more than one place. Tell me which one.");
+        toast.info("This reply named more than one place. Tell me which one to open.");
         return;
       }
       const leftConversationId = conversationIdRef.current;
