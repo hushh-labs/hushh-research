@@ -32,7 +32,10 @@ TEAM_IDS = {
     "deploy-production": 19355846,
 }
 LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
-AUTHORITY_WAIT_SECONDS = 420
+# Measured 2026-12-17: the Main permission job waited up to 902 s for a hosted
+# runner while every merge-group build competed for the same pool. A 420 s
+# requester deadline refused 13 runs whose permission had not started yet.
+AUTHORITY_WAIT_SECONDS = 1500
 _STRUCTURED_REFUSAL_NAMES = frozenset({
     "QueueEntryRejected",
     "PolicyError",
@@ -853,7 +856,10 @@ def _request_authority(env, request, *, read=cli_read, monotonic=None, sleep=Non
         require(run.get("status") in {"queued", "pending", "waiting", "requested", "in_progress"},
                 "Merge permission producer state is unavailable")
         sleep(5)
-    require(run.get("status") == "completed" and run.get("conclusion") == "success",
+    require(run.get("status") == "completed",
+            f"Merge permission still pending after {AUTHORITY_WAIT_SECONDS} s (runner wait); "
+            f"no authority admitted: https://github.com/{REPOSITORY}/actions/runs/{identifier}")
+    require(run.get("conclusion") == "success",
             f"Merge permission is not successful: https://github.com/{REPOSITORY}/actions/runs/{identifier}")
     ancestry = read(f"repos/{REPOSITORY}/compare/{run['head_sha']}...main?per_page=1&page=2")
     require(ancestry.get("status") in {"identical", "ahead"}

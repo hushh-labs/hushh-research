@@ -479,7 +479,7 @@ class ExplicitOperationTeamTest(unittest.TestCase):
                 team._request_authority(
                     env, request, read=unavailable_read, monotonic=lambda: clock[0], sleep=advance
                 )
-            self.assertEqual(team.AUTHORITY_WAIT_SECONDS, 420)
+            self.assertEqual(team.AUTHORITY_WAIT_SECONDS, 1500)
             self.assertEqual(clock[0], 5 + team.AUTHORITY_WAIT_SECONDS)
             self.assertEqual(dispatch.call_count, 1)
             clock, observations = [0.0], [0]
@@ -505,6 +505,66 @@ class ExplicitOperationTeamTest(unittest.TestCase):
             for _ in range(2):
                 with self.assertRaises(team.Refused): team._request_authority(env, request, read=read)
             self.assertEqual(dispatch.call_count, 1)
+
+    def test_queue_permission_waits_for_a_late_runner_and_names_a_pending_timeout(self):
+        # Run 50021493734: dispatched 09:32:18, its job started 09:38:20 and
+        # succeeded 09:39:24, but the 420 s requester had refused at 09:39:19.
+        import subprocess
+        import github_team_authority as team
+        import github_security_receipt as transport
+        repository, sha = team.REPOSITORY, "a" * 40
+        request = {"kind": "queue", "phase": "finish", "id": 50011169098, "run_attempt": 1, "head_sha": sha}
+        completed = {"id": 7, "run_attempt": 1, "path": team.WORKFLOW, "head_branch": "main",
+                     "event": "workflow_dispatch", "repository": {"full_name": repository}, "head_sha": sha,
+                     "status": "completed", "conclusion": "success",
+                     "run_started_at": "2026-12-17T09:38:20Z", "updated_at": "2026-12-17T09:39:24Z"}
+        artifact = {"id": 8, "name": "deployment-security-7-1", "expired": False,
+                    "workflow_run": {"id": 7}, "size_in_bytes": 3, "digest": "sha256:" + "b" * 64}
+        receipt = {"schema_version": 1, "request": request, "producer": {"repository": repository,
+                   "run_id": 7, "attempt": 1, "workflow_path": team.WORKFLOW, "workflow_sha": sha},
+                   "recorded_at": "2026-12-17T09:39:20Z", "decision": {"base": sha}}
+        clock = [0.0]
+
+        def advance(seconds):
+            clock[0] += seconds
+
+        def reader(start_after):
+            def read(path):
+                if path.endswith("/artifacts?per_page=100"):
+                    return {"total_count": 1, "artifacts": [artifact]}
+                if "/compare/" in path:
+                    return {"status": "identical", "merge_base_commit": {"sha": sha}}
+                if clock[0] < start_after:
+                    return {**completed, "status": "queued", "conclusion": None}
+                return copy.deepcopy(completed)
+            return read
+
+        response = subprocess.CompletedProcess([], 0, json.dumps({"workflow_run_id": 7,
+                   "html_url": f"https://github.com/{repository}/actions/runs/7"}), "")
+        env = {"GITHUB_REPOSITORY": repository}
+        with patch.object(team, "source_identity", return_value={}), \
+             patch.object(team.subprocess, "run", return_value=response), \
+             patch.object(transport, "archive_read", return_value=b"zip"), \
+             patch.object(transport, "unpack", return_value=receipt):
+            with tempfile.TemporaryDirectory() as folder:
+                # The longest measured runner wait (902 s) now completes.
+                self.assertEqual(team._request_authority(
+                    {**env, "RUNNER_TEMP": folder}, request, read=reader(966),
+                    monotonic=lambda: clock[0], sleep=advance), receipt["decision"])
+            clock[0] = 0.0
+            with tempfile.TemporaryDirectory() as folder:
+                # A permission run that never starts is still refused, and says so.
+                with self.assertRaisesRegex(team.Refused, "still pending"):
+                    team._request_authority({**env, "RUNNER_TEMP": folder}, request,
+                                            read=reader(10 ** 9), monotonic=lambda: clock[0], sleep=advance)
+            clock[0] = 0.0
+            failed = {**completed, "conclusion": "failure"}
+            with tempfile.TemporaryDirectory() as folder:
+                # A refused permission (missing approval, outsider) stays refused.
+                with self.assertRaisesRegex(team.Refused, "not successful"):
+                    team._request_authority({**env, "RUNNER_TEMP": folder}, request,
+                                            read=lambda path: copy.deepcopy(failed),
+                                            monotonic=lambda: clock[0], sleep=advance)
 
     def test_broker_api_reads_classify_transport_without_exposing_response_or_retrying_denial(self):
         import subprocess
