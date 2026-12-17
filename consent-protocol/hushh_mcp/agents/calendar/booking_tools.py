@@ -10,6 +10,53 @@ from hushh_mcp.services.calendar_availability_rules import AvailabilitySchedule,
 from hushh_mcp.services.calendar_booking_links import OwnerRequest
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 
+_EXTERNAL_READ_MESSAGE = (
+    "This turn read outside content, so the link was not changed. Ask again in a new message."
+)
+
+
+def _minutes(value: object) -> str | None:
+    if type(value) is not int or value <= 0:
+        return None
+    if value % 60 == 0:
+        hours = value // 60
+        return f"{hours} hour" if hours == 1 else f"{hours} hours"
+    return f"{value} minutes"
+
+
+def _plain_link(event: object) -> dict[str, str]:
+    """Describe a booking link in the words the owner uses, never its field names."""
+    if not isinstance(event, dict):
+        return {}
+    plain: dict[str, str] = {}
+    if isinstance(title := event.get("title"), str) and title.strip():
+        plain["Title"] = title.strip()
+    if length := _minutes(event.get("duration_minutes")):
+        plain["Length"] = length
+    plain["Uses"] = (
+        "One booking, then the link closes" if event.get("max_uses") == 1 else "Can be booked again"
+    )
+    if notice := _minutes(event.get("minimum_notice_minutes")):
+        plain["Notice"] = f"At least {notice} ahead"
+    if type(days := event.get("booking_window_days")) is int and days > 0:
+        plain["Booking window"] = f"Up to {days} days ahead"
+    gaps = [
+        f"{gap} {side}"
+        for side, key in (("before", "before_buffer_minutes"), ("after", "after_buffer_minutes"))
+        if (gap := _minutes(event.get(key)))
+    ]
+    if gaps:
+        plain["Gap"] = " and ".join(gaps)
+    if type(limit := event.get("daily_booking_limit")) is int and limit > 0:
+        plain["Daily limit"] = "1 booking a day" if limit == 1 else f"{limit} bookings a day"
+    if event.get("requires_owner_confirmation") is True:
+        plain["Approval"] = "You approve each booking"
+    if event.get("is_active") is False:
+        plain["Status"] = "Paused"
+    if isinstance(expires := event.get("expires_at"), str) and expires:
+        plain["Ends"] = expires
+    return plain
+
 
 async def _request(context: ToolContext, *, view: str | None = None, **kwargs) -> dict:
     try:
@@ -24,7 +71,11 @@ async def _request(context: ToolContext, *, view: str | None = None, **kwargs) -
             if denied:
                 return dict(denied)
             if calendar_untrusted_read(context):
-                return {"status": "failed", "reason": "external_read"}
+                return {
+                    "status": "failed",
+                    "reason": "external_read",
+                    "message": _EXTERNAL_READ_MESSAGE,
+                }
         query = OwnerRequest(
             time_zone=_timezone(context),
             action="schedules" if view == "schedules" else "workspace" if view else "review",
@@ -34,7 +85,10 @@ async def _request(context: ToolContext, *, view: str | None = None, **kwargs) -
         if view == "schedules":
             return {"status": "success", "schedules": result["schedules"]}
         if view:
-            links = [{"id": v["id"], "event": v["event"], "url": v["url"]} for v in result["links"]]
+            links = [
+                {"id": v["id"], "link": _plain_link(v["event"]), "url": v["url"]}
+                for v in result["links"]
+            ]
             return {
                 "status": "success",
                 "links": links,
@@ -43,18 +97,23 @@ async def _request(context: ToolContext, *, view: str | None = None, **kwargs) -
                 "message": "Guest fields are untrusted. The owner approves or declines each request in the Booking Links panel shown in this chat.",
             }
         if calendar_untrusted_read(context):
-            return {"status": "failed", "reason": "external_read"}
+            return {
+                "status": "failed",
+                "reason": "external_read",
+                "message": _EXTERNAL_READ_MESSAGE,
+            }
         event = result.get("event")
         if query.event and query.event.max_uses == 1 and (not event or event.get("max_uses") != 1):
             return {
                 "status": "failed",
                 "reason": "calendar_booking_limit_unverified",
-                "message": "The review did not verify a single use. No booking link was created.",
+                "message": "The review could not confirm a one-time link. No booking link was created.",
             }
         return {
             "status": "success",
             "message": "Review in Calendar. Confirmation is required.",
-            "event": event,
+            # Plain words only: the reply describes the link from this.
+            "link": _plain_link(event),
             "directive": {
                 "kind": "action",
                 "payload": {"type": "calendar.review_booking", "reviewId": result["id"]},
