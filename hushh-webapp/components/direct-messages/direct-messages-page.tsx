@@ -55,6 +55,10 @@ import { subscribeToConnectionGraphChanges } from "@/lib/connections/connection-
 import { DirectMessageEmojiPicker } from "@/components/direct-messages/direct-message-emoji-picker";
 import { MessageReactionMenu } from "@/components/app-ui/message-reaction-menu";
 import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
+import {
+  SWIPE_REPLY_THRESHOLD_PX,
+  useSwipeToReply,
+} from "@/lib/direct-messages/use-swipe-to-reply";
 import { DirectMessageVoiceRecorder } from "./direct-message-voice-recorder";
 import { DirectMessageVoicePlayer } from "./direct-message-voice-player";
 import { DirectMessageInboxRow } from "./direct-message-inbox-row";
@@ -624,6 +628,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   }, []);
   const dockFrame = useAgentDockFrame();
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const inboxSearchInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const documentInputRef = useRef<HTMLInputElement | null>(null);
@@ -890,6 +895,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     500,
   );
   const cancelMessageLongPress = messageLongPress.cancel;
+  const messageSwipeReply = useSwipeToReply(
+    lane !== "people" || !hasRouteSelection || !isCurrentRead || pendingSelection || blockingLayer,
+  );
   const foreground = () => document.visibilityState === "visible" && appInteractionCoordinator.getLifecycleSnapshot().state === "active";
   const bottomIsUncovered = useCallback(() => {
     const marker = bottomRef.current?.getBoundingClientRect();
@@ -2186,6 +2194,28 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setReplyingTo(message);
   };
 
+  const startSwipeReply = (message: DirectMessage) => {
+    if (
+      !isCurrentRead ||
+      pendingSelection ||
+      blockingLayer ||
+      message.deletedForEveryoneAt ||
+      message.conversationId !== activeConversationId ||
+      sendingSelections.current.has(draftScope) ||
+      sendAttempts.current.get(draftScope)?.unconfirmed
+    ) {
+      return;
+    }
+    setOpenMessageMenu(null);
+    setActiveMessageActions(null);
+    setComposerError(null);
+    replyDrafts.current.set(draftScope, message);
+    setReplyingTo(message);
+    requestAnimationFrame(() => {
+      composerRef.current?.focus();
+    });
+  };
+
   const startEditing = (message: DirectMessage) => {
     const opening = messageMenuOpening.current;
     if (!opening || opening.generation !== operationGeneration.current ||
@@ -2499,15 +2529,29 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           </header>
           <div className={styles.inboxSearch}>
             <label className={styles.inboxSearchField}>
-              <Search className="h-4 w-4" aria-hidden="true" />
+              <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="sr-only">Search conversations</span>
               <input
+                ref={inboxSearchInputRef}
                 type="search"
                 value={inboxSearch}
                 onChange={(event) => setInboxSearch(event.target.value)}
                 placeholder="Search messages or people"
                 aria-label="Search conversations"
               />
+              {inboxSearch ? (
+                <button
+                  type="button"
+                  className={styles.inboxSearchClear}
+                  aria-label="Clear conversation search"
+                  onClick={() => {
+                    setInboxSearch("");
+                    inboxSearchInputRef.current?.focus();
+                  }}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
             </label>
           </div>
           {laneSwitcher}
@@ -2900,6 +2944,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   const opening = messageMenuOpening.current?.messageId === message.id &&
                     messageMenuOpening.current.conversationId === message.conversationId
                       ? messageMenuOpening.current : null;
+                  const isSwipingMessage = messageSwipeReply.state.messageId === message.id;
+                  const swipeOffsetX = isSwipingMessage ? messageSwipeReply.state.offsetX : 0;
+                  const swipeReleasing = isSwipingMessage && messageSwipeReply.state.releasing;
+                  const swipeProgress = Math.min(1, swipeOffsetX / SWIPE_REPLY_THRESHOLD_PX);
+                  const swipeThresholdReached = isSwipingMessage && messageSwipeReply.state.thresholdReached;
+                  const canSwipeReply = !message.deletedForEveryoneAt && canCompose && !sending && !hasUnconfirmedSend;
                   return (
                     <div key={message.id} className={styles.messageFeedItem} data-group-start={index === 0 || visibleMessages[index - 1]?.senderIsViewer !== message.senderIsViewer || isNewMessageDay(message, visibleMessages[index - 1])}>
                       {isNewMessageDay(message, visibleMessages[index - 1]) ? (
@@ -2922,6 +2972,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         data-actions-visible={
                           activeMessageActions === message.id ? "true" : undefined
                         }
+                        data-swipe-releasing={swipeReleasing || undefined}
+                        style={
+                          swipeOffsetX > 0 || swipeReleasing
+                            ? { transform: `translate3d(${swipeOffsetX}px, 0, 0)` }
+                            : undefined
+                        }
                         onPointerEnter={(event) => {
                           if (event.pointerType === "mouse" && !openMessageMenu &&
                             !window.matchMedia("(max-width: 767px), (hover: none)").matches) {
@@ -2940,11 +2996,33 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           }
                         }}
                         onPointerDownCapture={messageLongPress.resetClick}
-                        onClickCapture={messageLongPress.consumeClick}
-                        onPointerDown={(event) => messageLongPress.start(event, () => openMessageActions(message))}
-                        onPointerMove={messageLongPress.move}
-                        onPointerUp={messageLongPress.cancel}
-                        onPointerCancel={messageLongPress.cancel}
+                        onClickCapture={(event) => {
+                          messageLongPress.consumeClick(event);
+                          messageSwipeReply.consumeClick(event);
+                        }}
+                        onPointerDown={(event) => {
+                          messageLongPress.start(event, () => openMessageActions(message));
+                          if (canSwipeReply) {
+                            messageSwipeReply.start(
+                              event,
+                              message.id,
+                              () => startSwipeReply(message),
+                              messageLongPress.cancel,
+                            );
+                          }
+                        }}
+                        onPointerMove={(event) => {
+                          messageLongPress.move(event);
+                          messageSwipeReply.move(event);
+                        }}
+                        onPointerUp={(event) => {
+                          messageLongPress.cancel();
+                          messageSwipeReply.end(event);
+                        }}
+                        onPointerCancel={(event) => {
+                          messageLongPress.cancel();
+                          messageSwipeReply.cancel(event);
+                        }}
                         onPointerLeave={(event) => {
                           messageLongPress.cancel();
                           if (event.pointerType === "mouse" && !openMessageMenu &&
@@ -2957,9 +3035,23 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         onContextMenu={(event) => {
                           event.preventDefault();
                           messageLongPress.cancel();
+                          messageSwipeReply.reset();
                           if (!pendingSelection && !blockingLayer) openMessageActions(message);
                         }}
                       >
+                        {isSwipingMessage && swipeOffsetX > 0 ? (
+                          <span
+                            className={styles.swipeReplyBadge}
+                            data-threshold-reached={swipeThresholdReached || undefined}
+                            aria-hidden="true"
+                            style={{
+                              opacity: swipeProgress,
+                              transform: `translateY(-50%) scale(${swipeThresholdReached ? 1.08 : 0.72 + 0.28 * swipeProgress})`,
+                            }}
+                          >
+                            <ArrowBendUpLeft weight="bold" className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                        ) : null}
                         {!message.senderIsViewer ? (
                           <PeerProfileLink href={peerProfileHref} label={selectedLabel} className={styles.messageProfileLink}>
                           <ConnectionPersonAvatar
@@ -3244,8 +3336,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </div>
 
                 {!atBottom && messages.length > 0 ? <Button type="button" variant="none" effect="fade" className={cn(styles.latestControl, quietStyles.action)} onClick={() => {
-                  atBottomRef.current = true; setAtBottom(true); if (messageListRef.current) messageListRef.current.scrollTop = messageListRef.current.scrollHeight; setReadRevision((value) => value + 1);
-                }}>Go to latest messages</Button> : null}
+                  atBottomRef.current = true; setAtBottom(true);
+                  const list = messageListRef.current;
+                  if (list) {
+                    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+                    if (typeof list.scrollTo === "function") list.scrollTo({ top: list.scrollHeight, behavior });
+                    else list.scrollTop = list.scrollHeight;
+                  }
+                  setReadRevision((value) => value + 1);
+                }}><ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />Go to latest messages</Button> : null}
             </>
           ) : null}
                   {lane === "people" ? <AgentDockPortal enabled visible={hasRouteSelection}
