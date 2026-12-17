@@ -744,6 +744,53 @@ def test_is_published_production_or_emergency_source_admits_hotfix_ancestors_onl
     )
 
 
+def test_workos_capable_prefers_main_and_caches_emergency_fallback(monkeypatch):
+    import subprocess
+
+    import workos_rollout
+
+    workos_rollout.source_capable.cache_clear()
+    workos_rollout._emergency_source_capable.cache_clear()
+
+    main_sha = "a" * 40
+    hotfix_sha = "b" * 40
+    unreviewed_sha = "c" * 40
+    emergency_calls: list[str] = []
+
+    def fake_source_capable(sha: str) -> bool:
+        if sha == main_sha:
+            return True
+        raise subprocess.CalledProcessError(1, ["git", "merge-base"])
+
+    def fake_emergency(root, sha: str) -> bool:
+        emergency_calls.append(sha)
+        return sha == hotfix_sha
+
+    monkeypatch.setattr(workos_rollout, "source_capable", fake_source_capable)
+    monkeypatch.setattr(
+        workos_rollout, "is_published_production_or_emergency_source", fake_emergency
+    )
+    monkeypatch.setattr(workos_rollout, "_capability_from_anchor", lambda _sha: True)
+
+    try:
+        # Main commits must never invoke the emergency branch ancestor scan.
+        assert workos_rollout._capable(main_sha, None, None, project="hushh-pda") is True
+        assert emergency_calls == []
+
+        # Production emergency fallback must be memoized across repeated audit events.
+        assert workos_rollout._capable(hotfix_sha, None, None, project="hushh-pda") is True
+        assert workos_rollout._capable(hotfix_sha, None, None, project="hushh-pda") is True
+        assert emergency_calls == [hotfix_sha]
+
+        # Negative controls: unreviewed production commits and non-prod projects fail closed.
+        with pytest.raises(ValueError, match="workos_history_source_unknown"):
+            workos_rollout._capable(unreviewed_sha, None, None, project="hushh-pda")
+        with pytest.raises(subprocess.CalledProcessError):
+            workos_rollout._capable(hotfix_sha, None, None, project="hushh-pda-uat")
+    finally:
+        workos_rollout._emergency_source_capable.cache_clear()
+
+
 @pytest.mark.parametrize(
     "defect",
     [
