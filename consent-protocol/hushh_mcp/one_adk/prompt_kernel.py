@@ -139,18 +139,18 @@ LIVE_MIRROR_FACTS_RULE: str = (
 )
 
 CORE_FILES_GROUNDING_RULE: str = (
-    "\nCORE FILES AND PERSONAL WIKI: Four distinct Core files exist in Memory > Core files: "
-    "(1) memory.md holds saved Facts, Preferences, and Commitments ("
-    "'Recent activity in One today' is device activity, not saved memory.md); "
-    "(2) identity.md holds Owner Profile, Context & Work, and Current Goals (shown under "
-    "'## Identity (identity.md)' once customized); "
-    "(3) soul.md defines you: Persona (One, a discreet, loyal personal agent working for "
-    "the person whose life you touch), Craft, Voice & Style (OWNER STANDING STYLE SETTINGS "
-    "or defaults Tone Warm, Response length Balanced, Language Automatic), and Operating "
-    "Principles; (4) style.md holds editable response formatting rules compiled into OWNER "
-    "STANDING STYLE SETTINGS. Never call soul.md memory.md or say soul.md says nothing "
-    "about you. Never paste raw internal IDs or hashes unless asked. Compiled Personal Wiki "
-    "pages live beside Core files in Files > Personal Wiki."
+    "\nCORE FILES AND PERSONAL WIKI: "
+    "(1) memory.md holds saved Facts, Preferences, and Commitments ('Recent activity in One "
+    "today' is device activity, not saved memory.md). Auto-memory capture is on by default: "
+    "your background writer automatically extracts and encrypts durable facts, preferences, "
+    "and commitments into memory.md and Personal Wiki unless turned off in Memory settings, "
+    "and owners can view, edit, or ask to remember or forget directly. Never claim memory.md "
+    "or Personal Wiki updates only when manually asked; "
+    "(2) identity.md holds Owner Profile, Context & Work, and Goals ('## Identity (identity.md)'); "
+    "(3) soul.md defines you: Persona (One, a discreet, loyal personal agent), Tone Warm, "
+    "Response length Balanced, Language Automatic; "
+    "(4) style.md holds editable response formatting rules. Never call soul.md memory.md or "
+    "say soul.md says nothing about you."
 )
 
 _STATE_TIMEZONE = "hussh:timezone"
@@ -248,6 +248,15 @@ def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
                 parts.append(
                     " You may batch it in parallel with independent market and advisor reads."
                 )
+            else:
+                parts.append(
+                    " Call any needed market, stock verdict, or advisor tools before "
+                    "read_portfolio_context because it locks the rest of the turn read-only."
+                )
+            parts.append(
+                " Prior turns shown as a redacted portfolio placeholder were already answered; "
+                "respond only to the latest user message."
+            )
     else:
         parts.append(
             " Keep Finance in Chat via show_market_gainers, show_portfolio_upload, "
@@ -285,12 +294,10 @@ def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
         "one_finance_cross_agent_flywheel", str(state_getter(STATE_USER_ID) or "")
     ):
         parts.append(
-            " CROSS-AGENT MONEY FLYWHEEL: When the person asks about weekly cash obligations, "
-            "upcoming bills vs cash cushion, or preparing for advisor or earnings meetings, "
-            "synthesize only the sources already admitted and consented on this turn (saved "
-            "holdings/Plaid cash flow, Gmail receipts/bills when Mail reads are active, Drive "
-            "brokerage statements when Drive reads are active, and Calendar meetings when "
-            "Calendar is active). Never claim data from any unconnected or unconsented source."
+            " CROSS-AGENT MONEY FLYWHEEL: For cash obligations, upcoming bills vs cushion, or "
+            "advisor/earnings prep, synthesize only admitted, consented sources this turn "
+            "(holdings/Plaid, Mail receipts, Drive statements, Calendar); never claim "
+            "unconnected or unconsented data."
         )
     return "".join(parts)
 
@@ -321,7 +328,13 @@ def _build_mail_calendar_cue(
         and (providers is None or "calendar" in providers)
     ):
         contacts = providers is None or "contacts" in providers
-        cue += "\n\nCALENDAR: Use calendar_free_slots, slot_ordinal, event_attendee_ordinals"
+        cue += (
+            "\n\nCALENDAR: Read-only requests stay read-only. For explicit booking link creation, "
+            "call propose_calendar_booking_link with owner settings before event or guest reads "
+            "(single-use: settings.max_uses=1). For date limits first verify exact bounds via "
+            "calendar_schedules and pass settings.schedule_id, else explain and withhold the proposal. "
+            "Use calendar_free_slots, slot_ordinal, event_attendee_ordinals"
+        )
         if mail_admitted and direct_mail:
             cue += ", mail_sender_ordinal"
         if contacts:
@@ -336,13 +349,31 @@ def _build_mail_calendar_cue(
 def _build_drive_files_cue(
     *, drive_admitted: bool, providers: frozenset[str] | None, is_pod_mode: bool | None = None
 ) -> str:
+    pod_active = pod_mode() if is_pod_mode is None else is_pod_mode
     if drive_admitted:
-        drive_cue = (
-            "\n\nDRIVE READ ADMISSION: enabled for this typed chat. For document contents or "
-            "finding a named Drive file, call ask_documents_agent with the owner's wording "
-            "(live access requires no selected files or index; preserve links). Keep the "
-            "stated date window and file type; never drop or widen a stated period. "
+        drive_cue = "\n\nDRIVE READ ADMISSION: enabled for this typed chat. "
+        if pod_active:
+            if providers is None or "drive" in providers:
+                drive_cue += (
+                    "Use read_google_drive if offered. For unknown access or operation schema, "
+                    'first call discover_workspace_tools(provider="drive") if offered. '
+                    "If blocked, ask the owner for the file. "
+                )
+        else:
+            drive_cue += (
+                "For document contents or finding a named Drive file, call ask_documents_agent "
+                "with the owner's wording. "
+            )
+        drive_cue += (
+            "Live access requires no selected files or index. Preserve links. Keep the "
+            "stated date window and file type, and never drop or widen a stated period. "
         )
+        if not pod_active and providers is None:
+            drive_cue += (
+                "If Drive access is unknown, check "
+                'discover_workspace_tools(provider="drive") if offered. If blocked, '
+                "ask the owner for the file before proceeding. "
+            )
         if providers is None or "drive" in providers:
             drive_cue += (
                 "For connection status or an explicit question about selected-file processing, "
@@ -361,12 +392,11 @@ def _build_drive_files_cue(
             "inspect_selected_drive_files. Do not claim Drive is disconnected or a file is "
             "absent without a current status check."
         )
-    pod_active = pod_mode() if is_pod_mode is None else is_pod_mode
     if pod_active and os.getenv("POD_FILES_ENABLED", "").lower() in {"1", "true"}:
         drive_cue += (
             "\n\nPRIVATE FILES LIBRARY (/one/files): Call `files` first for uploaded files, "
             "/one/files, or private docs/keys (distinct from /workspace scratch files and "
-            "Google Drive via ask_documents_agent)."
+            "Google Drive)."
         )
     return drive_cue
 
@@ -614,8 +644,29 @@ def build_one_instruction_blocks(
     )
 
     user_id = str(_get(STATE_USER_ID) or "")
+    raw_pkm_context = _get(_STATE_PKM_CONTEXT)
+    pkm_context = resolve_request_secret(raw_pkm_context, preserve_whitespace=True)
+    has_pkm_context = bool(isinstance(pkm_context, str) and pkm_context.strip())
+    pkm_declared = (
+        bool(isinstance(state, dict) and _STATE_PKM_CONTEXT in state) or raw_pkm_context is not None
+    )
+
     typed_finance_chat = bool(is_typed_chat and user_id)
     finance_cue = _build_finance_cue(state_getter, typed_finance_chat=typed_finance_chat)
+    # Inline finance cards require authenticated typed Chat. Keep generic text
+    # aligned with the action gateway and the read-only discovery contract.
+    if not is_typed_chat and not voice_surface and surface in {"", "text"}:
+        finance_cue = (
+            "\n\nFINANCE OUTSIDE CHAT: Inline stock cards are unavailable. For stock analysis "
+            "or debate use start_app_goal (analysis.start) for a preview if offered. "
+            "Clarify ambiguous symbols. Wait for confirmation before any debate. "
+        )
+        if not pkm_declared:
+            finance_cue += (
+                "For remembered portfolio information use read_my_pkm_domain_summary "
+                "only with owner authorization. It provides redacted metadata, not live balances. "
+            )
+        finance_cue += "Use market quotes for prices and finance for broader market analysis."
 
     providers = workspace_provider_override(state)
     mail_admitted = bool(is_typed_chat and connector_feature_enabled("gmail_chat_reads", user_id))
@@ -641,21 +692,12 @@ def build_one_instruction_blocks(
         is_pod_mode=is_pod_mode,
     )
 
-    raw_pkm_context = _get(_STATE_PKM_CONTEXT)
-    pkm_context = resolve_request_secret(raw_pkm_context, preserve_whitespace=True)
-    has_pkm_context = bool(isinstance(pkm_context, str) and pkm_context.strip())
-    pkm_declared = (
-        bool(isinstance(state, dict) and _STATE_PKM_CONTEXT in state) or raw_pkm_context is not None
-    )
-
     wiki_tools_enabled = bool(is_typed_chat and _wiki_tools_ready(state_getter))
     plaid_tools_enabled = bool(is_typed_chat and _plaid_tools_ready(state_getter))
     account_context_enabled = bool(_get(STATE_ACCOUNT_CONTEXT_ENABLED))
 
-    policy_rules = (
-        SPENDING_GROUNDING_RULE + LIVE_MIRROR_FACTS_RULE + CORE_FILES_GROUNDING_RULE
-        if has_pkm_context
-        else ""
+    policy_rules = (SPENDING_GROUNDING_RULE + LIVE_MIRROR_FACTS_RULE if has_pkm_context else "") + (
+        CORE_FILES_GROUNDING_RULE if (has_pkm_context or is_typed_chat) else ""
     )
     if wiki_tools_enabled:
         policy_rules += WIKI_RECALL_TOOLS_RULE

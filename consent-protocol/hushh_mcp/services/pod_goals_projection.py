@@ -39,6 +39,7 @@ from hushh_mcp.services.pod_commit_log import (
 )
 from hushh_mcp.services.pod_config import POD_CONFIG_RECORD_KIND, PodConfig, config_from_records
 from hushh_mcp.services.pod_memory_replay import _location
+from hushh_mcp.services.sandbox_timing import pod_phase
 
 logger = logging.getLogger(__name__)
 
@@ -317,7 +318,9 @@ async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) ->
         sort_keys=True,
     )
     cache = _checkpoint(binding) if location is not None else _Checkpoint()
+    access_started = time.monotonic()
     async with cache.lock:
+        pod_phase("goals_lock_wait", access_started)
         if authority is not None:
             await authority.require_held()
         await log.require_open()
@@ -335,7 +338,9 @@ async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) ->
                 return
             tail[kind] = row
 
+        fold_started = time.monotonic()
         cursor = await log.fold_since(anchor, visit)
+        pod_phase("goals_fold", fold_started)
         latest.update(tail)
         for kind, row in latest.items():
             payload = row.get("payload")
@@ -367,7 +372,7 @@ async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) ->
             sealed = log._seal({"binding": binding, "cursor": asdict(cursor), "latest": latest})
             if len(sealed) <= 2 * 1024 * 1024:
                 cache.sealed = sealed
-        return GoalsSnapshot(
+        snapshot = GoalsSnapshot(
             plan,
             ts,
             config,
@@ -375,6 +380,9 @@ async def read_goals_snapshot(log: Any, *, hushh_id: str, owner_user_id: str) ->
             cursor.seq if cursor else 0,
             cleared=saved is not None and saved["payload"].get("cleared") is True,
         )
+    # Total snapshot access includes contention and both authority checks.
+    pod_phase("goals_access_complete", access_started)
+    return snapshot
 
 
 async def read_pod_goals_projection(

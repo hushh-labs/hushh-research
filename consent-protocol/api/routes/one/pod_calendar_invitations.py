@@ -37,6 +37,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError, model_validator
 
 from api.routes.one.pod_calendar_schedule import (
+    _ACCOUNT,
     _RESPONSES,
     _SOURCE_KEYS,
     _event,
@@ -68,6 +69,7 @@ def _instant(value: str) -> datetime:
 class InvitationWindow(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
+    account_id: str = Field(default="default", pattern=_ACCOUNT)
     time_zone: str = Field(min_length=1, max_length=128)
     start_at: str | None = Field(default=None, max_length=64)
     end_at: str | None = Field(default=None, max_length=64)
@@ -150,10 +152,10 @@ class InvitationOffer(InvitationRef, _OfferedTime):
 class HoldsRead(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
+    account_id: str = Field(default="default", pattern=_ACCOUNT)
 
-class HoldRelease(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
 
+class HoldRelease(HoldsRead):
     hold_id: str = Field(pattern=r"^[0-9a-v]{32}$")
 
 
@@ -222,7 +224,7 @@ def _provider_ids(
 
 async def run_invitations(window: InvitationWindow, **door: Any) -> dict[str, Any]:
     owner = await _admit(door)
-    calendar, schedule = _schedule()
+    calendar, schedule = _schedule(window.account_id)
     try:
         held = calendar.connections.require_current()
         snapshot = await _snapshot(schedule, owner, window)
@@ -249,7 +251,7 @@ async def run_invitations(window: InvitationWindow, **door: Any) -> dict[str, An
         raise _failure(exc) from None
 
 
-_ACCOUNT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_ACCOUNT_ID = re.compile(_ACCOUNT)
 _REASONS = {
     "calendar_reauthorization_required",
     "calendar_selection_empty",
@@ -290,8 +292,8 @@ def _coverage(items: Any) -> list[dict[str, Any]]:
     return covered
 
 
-def _availability(raw: dict[str, Any]) -> dict[str, Any]:
-    """Names of calendars and the openings; no provider id and no account identifier leaves."""
+def _availability(raw: dict[str, Any], invited_account: str = "default") -> dict[str, Any]:
+    """Availability uses the same public account selectors as the account switcher."""
 
     def calendars(items: Any) -> list[dict[str, str]]:
         return [
@@ -302,7 +304,13 @@ def _availability(raw: dict[str, Any]) -> dict[str, Any]:
 
     accounts = [
         {
-            "account_id": "default",
+            "account_id": invited_account
+            if item.get("invited")
+            else item.get("account_id")
+            if _ACCOUNT_ID.fullmatch(str(item.get("account_id") or ""))
+            or item.get("account_id") == "*"
+            else "",
+            "reason_code": item.get("reason_code") if item.get("reason_code") in _REASONS else None,
             "account_email": item.get("account_email"),
             "invited": bool(item.get("invited")),
             "status": item.get("status")
@@ -342,7 +350,7 @@ def _availability(raw: dict[str, Any]) -> dict[str, Any]:
 
 async def run_invitation_decision(ref: InvitationDecision, **door: Any) -> dict[str, Any]:
     owner = await _admit(door)
-    calendar, schedule = _schedule()
+    calendar, schedule = _schedule(ref.account_id)
     try:
         held = calendar.connections.require_current()
         snapshot = await _snapshot(schedule, owner, ref)
@@ -368,7 +376,7 @@ async def run_invitation_decision(ref: InvitationDecision, **door: Any) -> dict[
                 for item in (decided.get("conflicts") or [])[:_MAX_CONFLICTS]
                 if isinstance(item, dict)
             ],
-            "availability": _availability(decided.get("availability") or {}),
+            "availability": _availability(decided.get("availability") or {}, ref.account_id),
         }
     except HTTPException:
         raise
@@ -432,7 +440,7 @@ def _day_view(raw: dict[str, Any]) -> dict[str, Any]:
 async def run_invitation_day_view(ref: InvitationDayView, **door: Any) -> dict[str, Any]:
     """One local day for proposing a new time, read inside the owner's pod. Writes nothing."""
     owner = await _admit(door)
-    calendar, schedule = _schedule()
+    calendar, schedule = _schedule(ref.account_id)
     try:
         held = calendar.connections.require_current()
         snapshot = await _snapshot(schedule, owner, ref)
@@ -476,7 +484,7 @@ async def _admit_act(door: dict[str, Any]) -> str:
 
 async def run_invitation_reply(reply: InvitationReply, **door: Any) -> dict[str, Any]:
     owner = await _admit_act(door)
-    calendar, schedule = _schedule()
+    calendar, schedule = _schedule(reply.account_id)
     try:
         held = calendar.connections.require_current()
         snapshot = await _snapshot(schedule, owner, reply)
@@ -541,7 +549,7 @@ async def run_invitation_draft(draft: InvitationDraft, **door: Any) -> dict[str,
     from hushh_mcp.services.calendar_schedule_service import proposed_time_paragraph
 
     owner = await _admit(door)
-    calendar, schedule = _schedule()
+    calendar, schedule = _schedule(draft.account_id)
     try:
         held = calendar.connections.require_current()
         snapshot = await _snapshot(schedule, owner, draft)
@@ -593,7 +601,7 @@ async def run_invitation_offer(offer: InvitationOffer, **door: Any) -> dict[str,
     from hushh_mcp.services.pod_calendar_holds import PodCalendarHolds
 
     owner = await _admit_act(door)
-    calendar, schedule = _schedule()
+    calendar, schedule = _schedule(offer.account_id)
     try:
         held = calendar.connections.require_current()
         snapshot = await _snapshot(schedule, owner, offer)
@@ -615,6 +623,26 @@ async def run_invitation_offer(offer: InvitationOffer, **door: Any) -> dict[str,
         )
         if proposed["conflicts"]:
             raise _refuse(409, "CALENDAR_HOLD_CONFLICT")
+        if callable(getattr(calendar.connections, "calendar_accounts_status", None)):
+            from hushh_mcp.services.google_calendar_booking import (
+                board_booking_state,
+                checked_accounts,
+            )
+
+            checked = await checked_accounts(calendar, owner)
+            if len(checked) > 1:
+                conflicts = await board_booking_state(
+                    calendar,
+                    user_id=owner,
+                    plan={
+                        "account_id": offer.account_id,
+                        "checked_account_ids": checked,
+                        "start_at": proposed["start_at"],
+                        "end_at": proposed["end_at"],
+                    },
+                )
+                if conflicts:
+                    raise _refuse(409, "CALENDAR_HOLD_CONFLICT")
         binding = await schedule._read_binding(owner)
         holds = PodCalendarHolds(calendar=calendar, account=held.account_subject)
         hold = await holds.place(
@@ -672,13 +700,13 @@ async def _release_unoffered(
         return hold
 
 
-async def run_holds(_read: HoldsRead, **door: Any) -> dict[str, Any]:
+async def run_holds(read: HoldsRead, **door: Any) -> dict[str, Any]:
     """The owner's open holds, brought up to date: what is over is removed first."""
     from hushh_mcp.services.calendar_holds import hold_hours, holds_enabled
     from hushh_mcp.services.pod_calendar_holds import PodCalendarHolds
 
     owner = await _admit_act(door)
-    calendar, schedule = _schedule()
+    calendar, schedule = _schedule(read.account_id)
     try:
         held = calendar.connections.require_current()
         binding = await schedule._read_binding(owner)
@@ -699,7 +727,7 @@ async def run_hold_release(release: HoldRelease, **door: Any) -> dict[str, Any]:
     from hushh_mcp.services.pod_calendar_holds import PodCalendarHolds
 
     owner = await _admit_act(door)
-    calendar, schedule = _schedule()
+    calendar, schedule = _schedule(release.account_id)
     try:
         held = calendar.connections.require_current()
         binding = await schedule._read_binding(owner)

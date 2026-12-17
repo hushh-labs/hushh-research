@@ -130,7 +130,7 @@ export function TodoScheduledRunDetail({ task, occurrenceId, model, vaultOwnerTo
           </>
         ) : (
           <p role="status" className={styles.detailMeta}>
-            {model.message || model.placementMessage || (model.status ? "This scheduled run is unavailable." : "Checking your agent…")}
+            {model.message || model.placementMessage || (model.status ? "This scheduled task is unavailable." : "Loading scheduled work…")}
           </p>
         )}
       </div>

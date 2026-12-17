@@ -13,6 +13,26 @@ import {
   POD_SEND_UNCONFIRMED,
   POD_WAKE_TIMEOUT,
 } from "@/lib/agent/owner-pod-wake";
+import { OwnerPodEnrollmentError } from "@/lib/services/owner-pod-crypto";
+
+export class ChatEnrollmentRefusal extends Error {
+  constructor(error: OwnerPodEnrollmentError) {
+    super(enrollmentMessage(error), { cause: error });
+  }
+}
+
+function enrollmentMessage(error: OwnerPodEnrollmentError): string {
+  switch (error.refusal) {
+    case "AUTH_INDEPENDENT_SIGN_IN_REQUIRED":
+      return "Sign in to this account with Google or Apple, then try again.";
+    case "TRUSTED_DEVICE_BROWSER_APPROVAL_REQUIRED":
+      return "This session cannot register this device. Open One in a browser and sign in directly to this account.";
+    case "TRUSTED_DEVICE_REVIEW_SESSION_REFUSED":
+      return "A review session cannot register this device. Use your regular account sign-in to continue.";
+    default:
+      return "This device could not be registered. Check your sign-in, then try again.";
+  }
+}
 
 const NOT_READY =
   "Agent One connection is not ready. Open Hosting in Profile to reconnect, then try again.";
