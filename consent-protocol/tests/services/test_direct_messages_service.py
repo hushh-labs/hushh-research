@@ -55,6 +55,22 @@ def test_legacy_tombstone_projection_hides_retained_reactions():
     assert _service()._message_projection(row, "alice")["reactions"] == []
 
 
+@pytest.mark.parametrize(
+    "has_delivery,has_read", [(False, False), (False, True), (True, False), (True, True)]
+)
+def test_message_details_distinguish_recorded_delivery_from_legacy_read_fallback(
+    has_delivery, has_read
+):
+    delivered = datetime(2026, 1, 1, 1, 1, tzinfo=timezone.utc) if has_delivery else None
+    read = datetime(2026, 1, 1, 1, 2, tzinfo=timezone.utc) if has_read else None
+    row = {**_action_message(), "delivered_at": delivered, "read_at": read}
+    result = _service()._message_projection(row, "alice")
+    assert result["deliveryAcknowledgedAt"] == (delivered.isoformat() if delivered else None)
+    assert result["readAt"] == (read.isoformat() if read else None)
+    legacy = delivered or read
+    assert result["deliveredAt"] == (legacy.isoformat() if legacy else None)
+
+
 def test_filtered_inbox_cursor_cannot_be_replayed_for_another_filter_or_owner(monkeypatch):
     row = {"id": _CONVERSATION_ID, "created_at": datetime(2026, 1, 1, tzinfo=timezone.utc)}
     service = _service()
