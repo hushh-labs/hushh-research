@@ -109,6 +109,20 @@ describe("unified single-click paid owner approval", () => {
     expect(buildConsentExportForScope).not.toHaveBeenCalled();
     expect(mocks.approvePendingConsent).not.toHaveBeenCalled();
   });
+  it("offers no link to access that is still waiting for payment", async () => {
+    mocks.commerceAccount.mockResolvedValue({ enabled: true });
+    mocks.scopeRequest.mockResolvedValue({ role: "owner", tariff: { price_cents: 1 }, duration_seconds: 86400 });
+    mocks.approveInactive.mockResolvedValue({ status: "approved_awaiting_payment" });
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+    await act(async () => result.current.handleApproveBundle(
+      [{ ...consent("paid-request"), scope: "attr.travel.plans", durationHours: 24, metadata: { scope_handle: "exact-handle" } }],
+      { bundleId: "bundle-paid" },
+    ));
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      "Approved. Waiting for payment before sharing.",
+      { id: "bundle-paid", duration: 3000 },
+    );
+  });
   it("encrypts and activates a funded paid request in the same single Allow click", async () => {
     mocks.commerceAccount.mockResolvedValue({ enabled: true });
     mocks.scopeRequest

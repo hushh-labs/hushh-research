@@ -478,7 +478,7 @@ def test_background_agency_notifications_carry_zero_pii_and_exact_deep_links() -
 
     circle = build_background_agency_push("circle_rule_fulfilled", ref_id="rcpt_99", count=1)
     assert circle["body"] == "Trusted circle rule fulfilled · 1 receipt"
-    assert circle["deep_link"] == "/consents?tab=receipts"
+    assert circle["deep_link"] == "/one/consent?tab=history"
 
     req = build_background_agency_push("information_request_ready", ref_id="req_77")
     assert req["body"] == "Document request ready to allow"

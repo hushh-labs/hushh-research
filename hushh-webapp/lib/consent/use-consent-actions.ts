@@ -16,6 +16,7 @@ import { useVault } from "@/lib/vault/vault-context";
 import { ApiService } from "@/lib/services/api-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";
+import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
 import {
   buildConsentExportForScope,
   ConsentExportNoDataError,
@@ -177,6 +178,25 @@ function extractConsentActionError(errorText: string, fallback: string): string 
  */
 function quietConsentError(error: unknown, fallback: string): Error {
   return new OwnerFacingConsentError(ownerFacingConsentError(error, fallback), { cause: error });
+}
+
+/**
+ * An Allow is findable again: its toast opens that access in Active, which
+ * says who, what and until when, and can stop it.
+ */
+function viewAccessToast(requestId: string) {
+  return {
+    duration: 6000,
+    action: {
+      label: "View",
+      onClick: () => {
+        requestInternalAppNavigation({
+          href: buildConsentCenterHref("active", { requestId }),
+          scroll: false,
+        });
+      },
+    },
+  };
 }
 
 const APPROVE_FAILED = "Could not allow this. Nothing was shared.";
@@ -706,7 +726,12 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
         toast.promise(promise, {
           id: toastId,
           loading: "Allowing...",
-          success: (data) => data,
+          success: (data) => ({
+            message: data,
+            ...(paidPendingPayment.current.has(consent.id)
+              ? {}
+              : viewAccessToast(consent.id)),
+          }),
           error: (err) => ownerFacingConsentError(err, APPROVE_FAILED),
           duration: 3000,
         });
@@ -875,7 +900,14 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
                   : kind === "deny"
                     ? "Declined. Nothing was shared."
                     : "Shared what you chose. The rest was declined."),
-              { id: progressKey, duration: 3000 },
+              {
+                id: progressKey,
+                duration: 3000,
+                // The allowed items come first, so this names a live access.
+                ...(kind !== "deny" && !awaitingBuyerPayment
+                  ? viewAccessToast(requestIds[0]!)
+                  : {}),
+              },
             );
           }
           return;

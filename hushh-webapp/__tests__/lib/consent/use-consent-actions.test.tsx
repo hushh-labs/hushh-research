@@ -83,6 +83,7 @@ vi.mock("@/lib/consent/financial-plaid-export-refresh", async (importOriginal) =
 import { PlaidExportRefreshError } from "@/lib/consent/financial-plaid-export-refresh";
 import { useConsentActions, type PendingConsent } from "@/lib/consent";
 import { BUNDLE_DECISION_CONCURRENCY } from "@/lib/consent/use-consent-actions";
+import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 
 function deferredResponse() {
   let resolve!: (response: Response) => void;
@@ -285,6 +286,27 @@ describe("useConsentActions grouped decisions", () => {
       "Kushal can now see your Food preferences.",
       expect.objectContaining({ id: "bundle-2" }),
     );
+    mocks.toastSuccess.mock.calls.at(-1)![1].action.onClick();
+    expect(requestInternalAppNavigation).toHaveBeenCalledWith({
+      href: "/one/consent?tab=active&requestId=req-a",
+      scroll: false,
+    });
+  });
+
+  it("offers no link to access after a decline", async () => {
+    mocks.denyPendingConsent.mockResolvedValue(
+      new Response(JSON.stringify({ ok: true }), { status: 200 }),
+    );
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+
+    await act(async () => {
+      await result.current.handleDenyBundle(["req-a"], { bundleId: "bundle-3" });
+    });
+
+    expect(mocks.toastSuccess).toHaveBeenCalledWith(
+      "Declined. Nothing was shared.",
+      { id: "bundle-3", duration: 3000 },
+    );
   });
 });
 
@@ -347,8 +369,15 @@ describe("useConsentActions owner-facing toasts", () => {
     const { promise, options } = lastToastPromise();
     expect(options.loading).toBe("Allowing...");
     const resolved = await promise;
-    expect(renderSuccess(options, resolved)).toBe("Allowed. They can open it now.");
-    expect(renderSuccess(options, resolved)).not.toMatch(/[✅❌\u{1f512}]/u);
+    const shown = options.success(resolved);
+    expect(shown.message).toBe("Allowed. They can open it now.");
+    expect(shown.message).not.toMatch(/[✅❌\u{1f512}]/u);
+    expect(shown.action.label).toBe("View");
+    shown.action.onClick();
+    expect(requestInternalAppNavigation).toHaveBeenCalledWith({
+      href: "/one/consent?tab=active&requestId=req-allow",
+      scroll: false,
+    });
   });
 
   it("never shows a raw 400 body when allowing fails", async () => {
