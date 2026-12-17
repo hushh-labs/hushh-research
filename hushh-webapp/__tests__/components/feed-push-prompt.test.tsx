@@ -227,12 +227,14 @@ describe("OneAppNotificationBanner", () => {
       rerender(<OneAppNotificationBanner pathname={pathname} />);
       return (await screen.findByTestId("one-app-notification-banner")).className;
     };
-    // Agent-column pages: Mail, Calendar, Wallet, Files, Location and Feed.
-    for (const pathname of ["/one/gmail", "/one/calendar", "/one/wallet", "/one/files", "/one/location", "/one/feed"]) {
+    // Agent-column pages: Mail, Calendar, Wallet, Files, Location.
+    for (const pathname of ["/one/gmail", "/one/calendar", "/one/wallet", "/one/files", "/one/location"]) {
       const className = await column(pathname);
       expect(className, pathname).toContain("max-w-[var(--app-shell-agent)]");
       expect(className, pathname).not.toContain("max-w-[var(--app-shell-reading)]");
     }
+    // Everything else keeps the reading column.
+    expect(await column("/one/feed")).toContain("max-w-[var(--app-shell-reading)]");
   });
 
   it("renders compactly on eligible One routes, exposes Location voice recovery on /one/location, and syncs session dismissal", async () => {
