@@ -66,6 +66,10 @@ _BROAD_MARKET_INDICES = frozenset({"SPY", "QQQ", "DIA", "IWM"})
 _SAFE_TICKER_RE = re.compile(r"^[A-Z][A-Z0-9.-]{0,15}$")
 _SKIP_FOLLOW_UP_PATTERNS = (
     "temporarily unavailable",
+    "unavailable in this read-only turn",
+    "this turn is read-only",
+    "i can't give you a live",
+    "cannot run a new",
     "could not complete",
     "couldn't complete",
     "please try again",
@@ -302,7 +306,9 @@ def synthesize_finance_follow_ups(
             "Which holdings are losing money?",
         ]
     elif "run_portfolio_optimizer" in tool_set or (
-        "losing" in lowered and tool_set & {"read_portfolio_context", "read_portfolio_snapshot"}
+        "losing" in lowered
+        and tool_set & {"read_portfolio_context", "read_portfolio_snapshot"}
+        and not (tool_set & {"get_cached_stock_verdict", "get_ticker_news"})
     ):
         candidates = [
             "Prepare my advisor review brief",
