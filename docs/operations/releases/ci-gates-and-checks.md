@@ -54,6 +54,8 @@ Do not infer that every other `scripts/ci/` file requires the backend suite.
 
 On a pull request to `dev`, the Protocol Database shards run only when the PR touches database inputs (schema, migrations, the database runner or tests, modules those tests import, or protected pipeline paths); `scripts/ci/database_lane_selection.py` decides. Otherwise the CI Status Gate states that they run in the merge queue, which always runs them, as do pull requests to `uat` and `main` and every dispatch. Such a PR run is never reused as merge queue or owner admin-merge proof.
 
+The MCP Package and Integration lanes follow the same rule: a pull request to `dev` runs them only when it touches their own inputs (the `mcp_input` and `integration_input` filters in `ci.yml`), and the merge queue always runs them when the product changed. iOS uses the narrower `ios_native` filter for work landing on `dev`, in the pull request and in the queue; pull requests to `uat` and `main` keep the wider `ios` filter, so a package or bridge change is built before a release. Destination sync guidance and Merge Fidelity are advisory and no longer run on ordinary pull requests to `dev`; Merge Fidelity still runs there for `ops/` sync branches.
+
 `test_ci_path_filters_cover_lane_scripts.py` checks the script-to-lane joins
 through Governance as well as its existing Protocol owner. The iOS path guard
 checks the web/native inputs actually reached by its scenarios; unrelated web

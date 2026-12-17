@@ -174,6 +174,8 @@ def _selected(**outputs: bool) -> Run:
             **{name: "true" if on else "false" for name, on in selected.items()},
             "auth_health_only": "false",
             "database": "true",
+            "mcp_lane": "true",
+            "integration_lane": "true",
         },
         results=results,
     )
@@ -201,6 +203,17 @@ def _database_deferred(run: Run) -> Run:
     for shard in DATABASE_SHARDS:
         deferred = deferred.with_result(shard, "skipped")
     return deferred
+
+
+# Lanes a pull request to dev may leave to the merge queue, with their job.
+DEFERRABLE_LANES = {"mcp_lane": "mcp-package-check", "integration_lane": "integration-check"}
+
+
+def _lane_deferred(run: Run, lane: str) -> Run:
+    """A pull request to dev that changes none of the lane's own inputs."""
+    return replace(run, base_ref="dev", outputs={**run.outputs, lane: "false"}).with_result(
+        DEFERRABLE_LANES[lane], "skipped"
+    )
 
 
 def _dispatch(run: Run) -> Run:
@@ -355,6 +368,17 @@ def _failing_runs() -> list[tuple[str, Run]]:
                 _database_deferred(EVERYTHING).with_result(shard, "failure"),
             )
         )
+    for lane, job in DEFERRABLE_LANES.items():
+        deferred = _lane_deferred(EVERYTHING, lane)
+        runs += [
+            (f"{lane}-undecided", replace(EVERYTHING, outputs={**EVERYTHING.outputs, lane: ""})),
+            (f"{lane}-deferred-in-merge-queue", replace(deferred, event="merge_group")),
+            (f"{lane}-deferred-on-dispatch", _dispatch(deferred)),
+            (f"{lane}-deferred-into-main", replace(deferred, base_ref="main")),
+            (f"{lane}-deferred-into-uat", replace(deferred, base_ref="uat")),
+            (f"{lane}-deferred-but-failed", deferred.with_result(job, "failure")),
+            (f"{lane}-skipped-without-deferral", EVERYTHING.with_result(job, "skipped")),
+        ]
     return runs
 
 
@@ -386,6 +410,14 @@ def _passing_runs() -> list[tuple[str, Run]]:
         ),
         ("database-deferred-on-pr-to-dev", _database_deferred(EVERYTHING)),
         ("database-deferred-backend-only", _database_deferred(_selected(backend=True))),
+        *(
+            (f"{lane}-deferred-on-pr-to-dev", _lane_deferred(EVERYTHING, lane))
+            for lane in DEFERRABLE_LANES
+        ),
+        (
+            "integration-deferred-frontend-only",
+            _lane_deferred(_selected(frontend=True), "integration_lane"),
+        ),
     ]
     return runs
 
@@ -822,7 +854,29 @@ def test_database_shards_defer_only_on_explicit_false_selection() -> None:
         for step in jobs["ci-status"]["steps"]
         if step.get("name") == "Record tested merge inputs"
     )
-    assert record["env"]["QUEUE_DATABASE_DEFERRED"] == (
-        "${{ (needs['preflight-gate'].outputs.database == 'true' || "
-        "needs['preflight-gate'].outputs.backend == 'false') && 'false' || 'true' }}"
-    )
+    expression = record["env"]["QUEUE_LANES_DEFERRED"]
+    assert expression.startswith("${{") and expression.endswith("}}")
+
+    def deferred(**outputs: str) -> str:
+        text = re.sub(
+            r"needs\['preflight-gate'\]\.outputs\.(\w+)",
+            lambda match: repr(outputs.get(match.group(1), "")),
+            expression[3:-2],
+        )
+        text = " ".join(text.split()).replace("&&", "and").replace("||", "or")
+        return eval(text, {"__builtins__": {}})  # noqa: S307 - the workflow's own expression
+
+    ran = {"database": "true", "mcp_lane": "true", "integration_lane": "true"}
+    both = {"frontend": "true", "backend": "true", "document": "false", **ran}
+    web = {**both, "backend": "false"}
+    docs = {**web, "frontend": "false"}
+    # Complete: every selected lane ran, or nothing selected it.
+    assert deferred(**both) == "false"
+    assert deferred(**{**web, "database": "false", "mcp_lane": "false"}) == "false"
+    assert deferred(**{**docs, **dict.fromkeys(ran, "false")}) == "false"
+    # Incomplete or unknown: never queue proof.
+    for lane in ran:
+        for value in ("false", ""):
+            assert deferred(**{**both, lane: value}) == "true", (lane, value)
+    assert deferred(**{**web, "integration_lane": "false"}) == "true"
+    assert deferred() == "true"
