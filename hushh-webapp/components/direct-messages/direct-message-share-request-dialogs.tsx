@@ -1195,8 +1195,8 @@ export function DirectMessageWalletShareDialog({
                   ? "Your cards are private by default. Allow sharing for a card in your vault to send it here."
                   : "Add a card to your wallet before sharing it here."}
               </p>
-              {error ? <Button ref={setupTrigger} type="button" variant="outline" size="compact" onClick={() => setCardRevision(value => value + 1)}>Retry loading cards</Button>
-                : <Button ref={setupTrigger} type="button" variant="outline" size="compact" disabled={!userId || !vaultKey || !vaultOwnerToken}
+              {error ? <Button ref={setupTrigger} type="button" variant="none" size="compact" className="rounded-full border border-border/80 bg-background/80 px-4" onClick={() => setCardRevision(value => value + 1)}>Retry loading cards</Button>
+                : <Button ref={setupTrigger} type="button" variant="none" size="compact" className="rounded-full border border-border/80 bg-background/80 px-4" disabled={!userId || !vaultKey || !vaultOwnerToken}
                   onClick={() => {
                     setSetup({ visit: walletVisit, mode: totalCardCount ? "configure" : "add" });
                   }}>
