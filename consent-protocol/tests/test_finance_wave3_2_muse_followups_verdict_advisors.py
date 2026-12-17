@@ -786,3 +786,167 @@ async def test_closed_market_quote_fallback_replays_l2_symbol_quote_and_non_1mo_
     assert replay_hist is not None
     assert replay_hist.value["SPY"]["price"] == pytest.approx(695.40)
     assert replay_hist.value["SPY"]["source"] == "cached_last_close_history"
+
+
+@pytest.mark.asyncio
+async def test_receipt_after_model_preserves_live_portfolio_across_blocked_tool_call_and_injects_optimizer_digest() -> (
+    None
+):
+    from types import SimpleNamespace
+
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk.finance_domain_toolset import run_portfolio_optimizer
+    from hushh_mcp.one_adk.portfolio_context_contract import (
+        PORTFOLIO_CONTEXT_TOOL,
+        STATE_PORTFOLIO_CONTEXT_ENABLED,
+    )
+    from hushh_mcp.one_adk.receipt_client_tools import (
+        STATE_RECEIPT_RESULT,
+        receipt_after_model,
+        receipt_before_model,
+    )
+    from hushh_mcp.one_adk.request_secrets import resolve_request_secret, store_request_secret
+
+    # 1) Cold optimizer refuses without telling the model to call run_portfolio_optimizer again.
+    cold_ctx = SimpleNamespace(
+        user_id="owner_opt",
+        state={
+            "hussh:user_id": "owner_opt",
+            STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+        },
+    )
+    cold_res = await run_portfolio_optimizer(cold_ctx)
+    assert cold_res["status"] == "needs_portfolio_context"
+    assert cold_res["next_tool"] == "read_portfolio_context"
+    assert "do not call run_portfolio_optimizer" in cold_res["message"].lower()
+
+    # 2) receipt_before_model injects live optimizer analytics (JNJ -$1,452, XOM -$623, -$2,075 pool).
+    positions = [
+        {
+            "ticker": "VOO",
+            "name": "VANGUARD S&P 500 ETF",
+            "market_value": 72052.50,
+            "unrealized_gain_loss": 8500.0,
+            "unrealized_gain_loss_pct": 13.4,
+        },
+        {
+            "ticker": "JNJ",
+            "name": "JOHNSON & JOHNSON",
+            "market_value": 18288.00,
+            "unrealized_gain_loss": -1452.0,
+            "unrealized_gain_loss_pct": -7.36,
+        },
+        {
+            "ticker": "XOM",
+            "name": "EXXON MOBIL CORP",
+            "market_value": 16359.00,
+            "unrealized_gain_loss": -623.0,
+            "unrealized_gain_loss_pct": -3.67,
+        },
+    ]
+    secret_ref = store_request_secret(
+        json.dumps(
+            {
+                "owner": "owner_opt",
+                "conversation": "thread_opt",
+                "results": [
+                    {
+                        "call_id": "call-opt-1",
+                        "operation": PORTFOLIO_CONTEXT_TOOL,
+                        "result": {
+                            "status": "ok",
+                            "as_of": "2026-11-30",
+                            "currency": "USD",
+                            "total_value": 410018.75,
+                            "cash_value": 18450.25,
+                            "holdings": {"positions": positions},
+                        },
+                    }
+                ],
+            }
+        ),
+        ttl_seconds=60,
+    )
+    ctx = SimpleNamespace(
+        invocation_id="inv_opt",
+        state={
+            "hussh:user_id": "owner_opt",
+            "hussh:conversation_id": "thread_opt",
+            STATE_RECEIPT_RESULT: secret_ref,
+        },
+    )
+    req = SimpleNamespace(contents=[], config=genai_types.GenerateContentConfig())
+    receipt_before_model(ctx, req)
+    injected = req.contents[-1].parts[0].text
+    assert "Live portfolio optimizer analytics" in injected
+    assert "410018.75" in injected
+    assert "-2075.0" in injected
+    assert "-1452.0" in injected
+
+    # 3) If a stray function_call is returned, receipt_after_model preserves STATE_RECEIPT_RESULT
+    #    so the retry model step still receives the live portfolio instead of hallucinating.
+    stray_call_resp = SimpleNamespace(
+        partial=False,
+        content=genai_types.Content(
+            role="model",
+            parts=[genai_types.Part.from_function_call(name="run_portfolio_optimizer", args={})],
+        ),
+    )
+    receipt_after_model(ctx, stray_call_resp)
+    assert ctx.state[STATE_RECEIPT_RESULT] == secret_ref
+    assert resolve_request_secret(secret_ref)
+
+    # 4) Once the final text response arrives without function calls, the secret is consumed cleanly.
+    final_text_resp = SimpleNamespace(
+        partial=False,
+        content=genai_types.Content(
+            role="model",
+            parts=[genai_types.Part.from_text(text="Harvest JNJ (-$1,452) and XOM (-$623).")],
+        ),
+    )
+    receipt_after_model(ctx, final_text_resp)
+    assert ctx.state[STATE_RECEIPT_RESULT] == ""
+    assert not resolve_request_secret(secret_ref)
+
+
+@pytest.mark.asyncio
+async def test_native_plaid_timeout_and_plaid_before_model_guide_saved_brokerage_cash_fallback() -> (
+    None
+):
+    import asyncio
+    from types import SimpleNamespace
+
+    from google.genai import types as genai_types
+
+    from hushh_mcp.one_adk.native_plaid_context import NativePlaidContext
+    from hushh_mcp.one_adk.plaid_connector_tools import STATE_PLAID_RESULT, plaid_before_model
+
+    plaid_ctx = NativePlaidContext("owner_p", "thread_p", "run_p", b"binding")
+    fut: asyncio.Future[dict] = asyncio.get_running_loop().create_future()
+    fut.set_result({"status": "unavailable", "code": "timeout"})
+    plaid_ctx._futures_by_call["call-p1"] = ("read_plaid_mirror", {"mirror": "accounts"}, fut)
+    tool_ctx = SimpleNamespace(
+        user_id="owner_p",
+        function_call_id="call-p1",
+        state={},
+    )
+    res = await plaid_ctx._await_call("read_plaid_mirror", {"mirror": "accounts"}, tool_ctx)
+    assert res["status"] == "unavailable"
+    assert res["connected"] is False
+    assert res["next_tool"] == "read_portfolio_context"
+    assert "read_portfolio_context" in res["note"]
+
+    cb_ctx = SimpleNamespace(
+        state={
+            "hussh:user_id": "owner_p",
+            "hussh:conversation_id": "thread_p",
+            STATE_PLAID_RESULT: tool_ctx.state[STATE_PLAID_RESULT],
+        }
+    )
+    req = SimpleNamespace(contents=[], config=genai_types.GenerateContentConfig())
+    plaid_before_model(cb_ctx, req)
+    injected = req.contents[-1].parts[0].text
+    assert "read_portfolio_context" in injected
+    assert "saved brokerage statement cash" in injected
+    plaid_ctx.finish()
