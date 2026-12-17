@@ -5612,8 +5612,10 @@
       },
       "voice_action_contract_file": "app/one/messages/page.voice-action-contract.json",
       "voice_action_contract_ids": [
+        "messages.ask_question",
         "messages.copy_text",
         "messages.people_mute_chat",
+        "messages.request_card",
         "messages.retry_shared_card",
         "messages.start_voice_call",
         "route.messages_connections"
@@ -11916,5 +11918,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "5eed0914fbf2124e4f070b4f08e9cf62df2f94d584034d861a9ebf4fa9463d94"
+  "content_sha256": "e845304cc8a3980e18ed9a80a970734c88cc64ebc711eab7822150bcecb21074"
 }

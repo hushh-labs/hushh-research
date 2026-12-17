@@ -29,6 +29,8 @@ export function useRouter() {
 }
 export function usePathname() { return "/one/calendar"; }
 export function useSearchParams() { return new URLSearchParams(); }
+export function getApiBaseUrl(): string { return ""; }
+
 export class ApiService {
   static apiFetch(path: string, init?: RequestInit) { return globalThis.fetch(path, init); }
   static async getPersonalAgentStatus() { return { hostingMode: "shared" }; }

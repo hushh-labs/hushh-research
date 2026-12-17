@@ -1048,5 +1048,76 @@ async def test_manage_connector_checks_one_grant_snapshot(monkeypatch, case, exp
     result = await connector_chat_tools.manage_connector("gmail", ctx, operation="status")
     assert result["status"] == expected
     assert "synthetic-refresh-token" not in str(result)
+    if case == "read":
+        # A readable account is not a read-only one.
+        assert "changes is checked when you ask" in result["message"]
     previous.assert_not_called()
     grants.assert_called_once_with("gmail", include_hub_bridge=True)
+
+
+_CALENDAR = "https://www.googleapis.com/auth/calendar."
+_CALENDAR_EDIT = (_CALENDAR + "events", _CALENDAR + "freebusy")
+_CALENDAR_READ = (_CALENDAR + "events.readonly", _CALENDAR + "freebusy")
+
+
+async def _calendar_status(monkeypatch: pytest.MonkeyPatch, *grants: Any) -> dict[str, Any]:
+    monkeypatch.setattr(
+        connector_chat_tools, "_admit_connector_owner", AsyncMock(return_value="owner-1")
+    )
+    monkeypatch.setattr(connector_chat_tools, "pod_mode", lambda: True)
+    monkeypatch.setattr("hushh_mcp.one_adk.pod_connector_tools.owner_cloud_agent", lambda: True)
+    monkeypatch.setattr(creds, "ensure_loaded", AsyncMock())
+    monkeypatch.setattr(creds, "connector_account_credentials", lambda *_a, **_k: grants)
+    ctx: Any = SimpleNamespace(
+        state={"hussh:user_id": "owner-1", "temp:one_execution_surface": "typed_chat"}
+    )
+    return await connector_chat_tools.manage_connector("calendar", ctx, operation="status")
+
+
+@pytest.mark.asyncio
+async def test_calendar_status_tells_one_when_changes_are_allowed(monkeypatch) -> None:
+    """UAT-15: the card said "Reading & changes" while One said read-only."""
+    grant = _cred("calendar", scopes=_CALENDAR_EDIT)
+    result = await _calendar_status(monkeypatch, grant)
+
+    # The app's card reads the same permission, so the two must agree.
+    assert creds.connector_permissions(grant, connector_id="calendar")["accessLevel"] == "manage"
+    assert [item["access"] for item in result["accounts"]] == ["read_and_change"]
+    assert "create, move or cancel" in result["message"]
+    assert "after you confirm" in result["message"]
+    assert "read permission" not in result["message"]
+
+
+@pytest.mark.asyncio
+async def test_calendar_status_stays_read_only_without_edit_access(monkeypatch) -> None:
+    result = await _calendar_status(monkeypatch, _cred("calendar", scopes=_CALENDAR_READ))
+
+    assert result["status"] == "manage_available"
+    assert [item["access"] for item in result["accounts"]] == ["read_only"]
+    assert "until you allow Calendar scheduling" in result["message"]
+    assert "after you confirm" not in result["message"]
+
+
+@pytest.mark.asyncio
+async def test_calendar_status_names_only_the_accounts_that_allow_changes(monkeypatch) -> None:
+    result = await _calendar_status(
+        monkeypatch,
+        _cred("calendar", email="edit@hussh.si", scopes=_CALENDAR_EDIT),
+        _cred("calendar", account_id="a" * 32, email="read@hussh.si", scopes=_CALENDAR_READ),
+        _cred(
+            "calendar",
+            account_id="b" * 32,
+            email="expired@hussh.si",
+            scopes=_CALENDAR_EDIT,
+            status=creds.STATUS_NEEDS_REAUTH,
+        ),
+    )
+
+    assert [item["access"] for item in result["accounts"]] == [
+        "read_and_change",
+        "read_only",
+        "none",
+    ]
+    assert "edit@hussh.si" in result["message"]
+    assert "read@hussh.si" not in result["message"]
+    assert "expired@hussh.si" not in result["message"]

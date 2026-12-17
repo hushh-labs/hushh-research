@@ -29,7 +29,7 @@ export function MessageInfoDialog({ open, onOpenChange, sentAt, editedAt, receip
     Number.isSafeInteger(receipt.readCount) && receipt.readCount >= 0 &&
     receipt.readCount <= receipt.recipientCount!;
   return <Dialog modal open={open} onOpenChange={onOpenChange}>
-    <DialogContent data-messages-type-scale className="sm:max-w-sm" srDescription="Server-confirmed message details."
+    <DialogContent data-one-type-scale="16-14-12" data-messages-type-scale className="sm:max-w-sm" srDescription="Server-confirmed message details."
       onCloseAutoFocus={onCloseAutoFocus}>
       <DialogHeader><DialogTitle>Message info</DialogTitle></DialogHeader>
       <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-6 gap-y-4 text-sm">

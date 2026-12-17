@@ -1,6 +1,6 @@
 "use client";
 
-import { useId } from "react";
+import { useId, useState, type CSSProperties } from "react";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import {
   compactRange, compareDay, dayLabel, intervalOf, invitationGuidance, openingLabel, organizerFirstName, organizerName,
@@ -8,6 +8,7 @@ import {
 } from "@/lib/calendar/calendar-invitation-model";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";
 import { senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
+import type { Availability } from "@/lib/calendar/calendar-invitation-availability";
 import { CalendarJoinLink } from "./calendar-join-link";
 import { meetingProvider } from "./calendar-schedule-presentation";
 import { InvitationGlyph } from "./calendar-invitation-glyphs";
@@ -19,8 +20,16 @@ export type InvitationCardProps = {
   status: InvitationStatus | null; check: InvitationCheck | null; checkFailed: boolean; hold: InvitationHold | null;
   /** An offer needs the hub's Mail and a private hold; a private agent has neither, so it never sees the button. */
   canOffer: boolean; busy: boolean;
+  /** The colour of the account this invitation arrived on, so a merged list still says whose it is. */
+  dot?: string;
+  /** Who is free for the first suggested time. `loading` while the day is being read; `null` when there is no suggestion to read. */
+  availability?: Availability | "loading" | "failed" | null;
   onSchedule: (date: string) => void; onOriginal: () => void; onOverlaps: () => void; onRetry: () => void;
-  onOffer: () => void; onDecline: () => void; onAccept: () => void; onWithdraw: () => void;
+  onOffer: () => void; onPropose: (opening: InvitationOpening) => void; onAccept: () => void; onWithdraw: () => void;
+  /** Declines on Calendar with the owner's own one-line reason; nothing is sent by email. */
+  onDeclineSend: (reason: string) => void;
+  /** The same decline, written as an email reply instead. */
+  onDeclineByEmail: (reason: string) => void;
 };
 
 const OUTCOME: Partial<Record<InvitationStatus, string>> = { accepted: "Accepted", tentative: "Maybe", declined: "Declined" };
@@ -57,10 +66,20 @@ export function InvitationCard(props: InvitationCardProps) {
   const unchecked = props.checkFailed || (reply === "checking" && Boolean(check));
   const day = interval ? compareDay({ interval, clashes: check?.clashes ?? [], opening: opening ?? check?.openings[0] ?? null, zone, pendingOffer: false }) : null;
   const showCompare = reply === "needs" && Boolean(day) && Boolean(check);
+  const [declining, setDeclining] = useState(false);
+  const [reason, setReason] = useState("");
+  const [showPeople, setShowPeople] = useState(false);
+  const reasonId = useId();
+  const reasonOk = reason.trim().length > 0 && !/[\r\n]/.test(reason);
+  // The one suggestion the card leads with: the soonest time that fits every connected calendar.
+  const tryOpening = status === "conflict" ? check?.openings[0] : undefined;
+  const tryRange = tryOpening ? `${clockLabel(Date.parse(tryOpening.start_at), zone)}–${clockLabel(Date.parse(tryOpening.end_at), zone)}` : "";
+  const people = props.availability && typeof props.availability === "object" ? props.availability : null;
+  const clashTitle = check?.clashes[0]?.title;
 
   const actions = reply === "needs" || reply === "checking" ? canRespond ? <div className={styles.actions} role="group" aria-label="Invitation response"><div className={styles.rsvp}>
     {canOffer ? <button type="button" className={styles.suggest} disabled={busy} aria-haspopup="dialog" onClick={props.onOffer}>{offerLabel}</button> : null}
-    <button type="button" className={styles.decline} disabled={busy} aria-label={`Decline ${event.title}`} onClick={props.onDecline}>Decline</button>
+    <button type="button" className={styles.decline} disabled={busy} aria-label={`Decline ${event.title}`} aria-expanded={declining} onClick={() => setDeclining(open => !open)}>Decline</button>
     {!started ? <button type="button" className={styles.accept} disabled={busy || (reply === "checking" && !unchecked)} aria-haspopup="dialog" onClick={props.onAccept}>{status === "conflict" && interval ? `Accept ${clockLabel(interval.start, zone)}` : "Accept"}</button> : null}
   </div></div> : <p className={styles.note}>This calendar only allows viewing. Respond from your own Calendar invitation.</p> : null;
 
@@ -82,21 +101,49 @@ export function InvitationCard(props: InvitationCardProps) {
         {actions}
       </div>;
 
+  const initial = (name.trim().charAt(0) || "?").toUpperCase();
+  const dotStyle = props.dot ? { "--dot": props.dot } as CSSProperties : undefined;
+  const timeText = interval ? `${dayLabel(interval.start, zone, { weekday: "short" })} · ${compactRange(interval, zone)}` : "";
+
   return <article className={styles.card} aria-labelledby={titleId} data-status={status ?? "checking"}>
     <div className={styles.decision}>
       <header className={styles.heading}>
-        {tile ? <button type="button" className={styles.dateTile} aria-label={`View ${tile.label} in Schedule`} onClick={() => props.onSchedule(tile.civil)}><span>{tile.month}</span><b>{tile.day}</b></button> : null}
+        <span className={styles.avatar} aria-hidden="true">{initial}</span>
         <h3 id={titleId}>{event.title}</h3>
         <div className={styles.meta}>
-          <button type="button" className={styles.source} aria-haspopup="dialog" aria-label={`Original invitation from ${name}`} onClick={props.onOriginal}><InvitationGlyph name="invite" size={16} /><span>From {name}</span></button>
           <p className={styles.facts}>
-            {accountEmail ? <span className={styles.accountBadge}>{accountEmail}</span> : null}
-            <span className={styles.when}><InvitationGlyph name="clock" size={16} /><span>{status === "accepted" ? "Confirmed time" : "Requested time"}</span> <strong>{interval ? `${dayLabel(interval.start, zone, { weekday: "short" })} · ${compactRange(interval, zone)}` : tile?.label ?? "All day"}</strong></span>
-            {place || event.conference_url ? <span><InvitationGlyph name="video" size={16} />{place}{event.conference_url ? <> <CalendarJoinLink url={event.conference_url} accountEmail={accountEmail} label="Join" className={styles.link} /></> : null}</span> : null}
+            <span className={styles.when}><span className="sr-only">{status === "accepted" ? "Confirmed time" : "Requested time"}</span>
+              {tile ? <button type="button" className={styles.timeLink} aria-label={`View ${tile.label} in Schedule`} onClick={() => props.onSchedule(tile.civil)}>{timeText}</button> : <strong>{timeText}</strong>}
+              <span aria-hidden="true">·</span>
+              <button type="button" className={styles.source} aria-haspopup="dialog" aria-label={`Original invitation from ${name}`} onClick={props.onOriginal}><span>From {name}</span></button>
+            </span>
+            {accountEmail ? <span className={styles.accountPill} style={dotStyle}><i aria-hidden="true" /><span className={styles.accountBadge}>{accountEmail}</span></span> : null}
+            {place || event.conference_url ? <span className={styles.where}><InvitationGlyph name="video" size={14} />{place}{event.conference_url ? <> <CalendarJoinLink url={event.conference_url} accountEmail={accountEmail} label="Join" className={styles.link} /></> : null}</span> : null}
           </p>
         </div>
       </header>
+      {status === "conflict" ? <p className={styles.clash}><InvitationGlyph name="clock" size={14} /><span>Overlaps {clashTitle ?? "another meeting"}{(check?.clashes.length ?? 0) > 1 ? ` and ${(check?.clashes.length ?? 1) - 1} more` : ""}</span></p> : null}
+      {tryOpening ? <div className={styles.oneRow}>
+        <span className={styles.oneName}>One</span>
+        <button type="button" className={styles.tryTime} aria-expanded={showPeople} aria-label={`Try ${tryRange}`} onClick={() => setShowPeople(open => !open)}>Try {tryRange}</button>
+        {props.availability === "loading" ? <span className={styles.freeBadge} data-state="loading" role="status">Checking people…</span>
+          : props.availability === "failed" ? <span className={styles.freeBadge} data-state="unknown">Couldn’t check people</span>
+            : people ? <button type="button" className={styles.freeBadge} data-state={people.free === people.total ? "all" : "some"} aria-expanded={showPeople} aria-label={`${people.free} of ${people.total} free, show who`} onClick={() => setShowPeople(open => !open)}>{people.free}/{people.total} free</button> : null}
+      </div> : null}
+      {tryOpening && showPeople ? <div className={styles.people} role="group" aria-label={`Availability for ${tryRange}`}>
+        {people ? <ul>{people.rows.map(row => <li key={row.key}><span>{row.label}</span><b data-state={row.state}>{row.state === "free" ? "Free" : row.state === "busy" ? "Busy" : "Unknown"}</b></li>)}</ul> : <p role="status">Reading everyone’s calendar…</p>}
+        {canOffer ? <button type="button" className={styles.propose} disabled={busy} aria-label={`Propose ${tryRange}`} onClick={() => props.onPropose(tryOpening)}>Propose</button> : null}
+      </div> : null}
       {body}
+      {declining && canRespond && (reply === "needs" || reply === "checking") ? <form className={styles.declineForm} aria-label={`Decline ${event.title}`} onSubmit={submit => { submit.preventDefault(); if (reasonOk && !busy) props.onDeclineSend(reason.trim()); }}>
+        <label htmlFor={reasonId} className="sr-only">Reason for declining</label>
+        <input id={reasonId} autoFocus value={reason} maxLength={200} disabled={busy} placeholder="1-line reason required to decline…" onChange={change => setReason(change.target.value.replace(/[\r\n]+/g, " "))} />
+        <div className={styles.declineActions}>
+          <button type="button" className={styles.quiet} disabled={busy} onClick={() => { setDeclining(false); setReason(""); }}>Cancel</button>
+          <button type="submit" className={styles.sendDecline} disabled={busy || !reasonOk}>Send Decline</button>
+        </div>
+        <button type="button" className={styles.mailInstead} disabled={busy || !reasonOk} onClick={() => props.onDeclineByEmail(reason.trim())}>Write an email reply instead</button>
+      </form> : null}
     </div>
     {showCompare && day ? <details className={styles.compare}>
       <summary><InvitationGlyph name="calendar" size={17} /><span>Compare times</span><InvitationGlyph name="chevron" size={15} /></summary>
@@ -112,7 +159,7 @@ export function InvitationCard(props: InvitationCardProps) {
 }
 
 function fromOne() {
-  return <><span>From</span> <span aria-hidden="true">🤫</span> <span>One</span></>;
+  return <><span>From</span> <span className={styles.oneName}>One</span></>;
 }
 
 function sameDay(opening: InvitationOpening, interval: { start: number } | null, zone: string): boolean {

@@ -22,20 +22,41 @@ describe("ConsentSharingRevokeDialog", () => {
     expect(screen.queryByText(/unused calendar time is refunded/i)).not.toBeInTheDocument();
   });
 
-  it("shows paid refund and processing-cost details when isPaid is true", () => {
+  it("shows paid calendar refund and processing-cost details only when isPaidCalendar is true", () => {
     render(
       <ConsentSharingRevokeDialog
         open
         onOpenChange={vi.fn()}
         counterpartLabel="Alex"
         isPaid
+        isPaidCalendar
         onConfirm={vi.fn()}
       />,
     );
 
     expect(
-      screen.getByText(/For paid access, unused calendar time is refunded\./),
+      screen.getByText(/For paid calendar bookings, unused calendar time is refunded\./),
     ).toBeInTheDocument();
     expect(screen.getByText(/reduce your earnings below zero/i)).toBeInTheDocument();
+  });
+
+  it("omits calendar refund copy for paid non-calendar access", () => {
+    render(
+      <ConsentSharingRevokeDialog
+        open
+        onOpenChange={vi.fn()}
+        counterpartLabel="Alex"
+        isPaid
+        isPaidCalendar={false}
+        onConfirm={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.queryByText(/unused calendar time is refunded/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Processing costs are not returned\./),
+    ).toBeInTheDocument();
   });
 });
