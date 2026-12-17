@@ -148,7 +148,7 @@ function NativeTodoBody({ model, presentation, fallback }: { model: NativeTodoMo
     search: !editing && !selected && model.search ? { id: searchId, query: model.search.query, label: "Search tasks", live: true } : undefined }, actions, current,
     editor, editorKind: "task", presentationOwner: presentation.owner, contentFrame, active, back, activationRevision });
   if (phase === "web" && !presentation.status.held && model.webChildOpen) return fallback;
-  return <AppPageShell as="main" ref={contentFrame} width="reading" aria-busy={phase !== "native"} data-native-todo-workspace={phase}
+  return <AppPageShell as="main" ref={contentFrame} width="agent" aria-busy={phase !== "native"} data-native-todo-workspace={phase}
     nativeTest={{ routeId: ROUTES.ONE_TASKS, marker: phase === "native" ? "native-route-one-tasks" : "native-todo-admission", authState: "authenticated",
       dataState: phase === "blocked" ? "error" : phase !== "native" ? "booting" : model.loading ? "loading" : model.pending.length || model.completed.length ? "loaded" : "empty-valid" }} />;
 }

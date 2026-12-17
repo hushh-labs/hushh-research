@@ -389,7 +389,7 @@ export function FilesMarkdownDocumentSheet({
                 />
               ) : null}
               <span
-                className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-foreground/[0.05] text-muted-foreground"
+                className="mt-0.5 flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-foreground/[0.05] text-muted-foreground"
                 aria-hidden="true"
               >
                 <FileText className="size-4" />
@@ -397,7 +397,7 @@ export function FilesMarkdownDocumentSheet({
               <div className="min-w-0 flex-1">
                 <p
                   data-one-type-role="title"
-                  className="line-clamp-2 text-one-title font-semibold leading-[22px] tracking-[-0.015em] text-foreground"
+                  className="line-clamp-2 text-xl font-semibold leading-7 tracking-[-0.015em] text-foreground [--one-type-title-size:20px] [--one-type-title-line:28px]"
                 >
                   {headerTitle}
                 </p>
@@ -417,7 +417,7 @@ export function FilesMarkdownDocumentSheet({
                 size="icon-touch"
                 aria-label="Close document"
                 onClick={requestClose}
-                className="-mr-1.5 -mt-1 size-9 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                className="-mr-1.5 -mt-1 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
               >
                 <X className="size-4" />
               </Button>
@@ -429,6 +429,7 @@ export function FilesMarkdownDocumentSheet({
             <SegmentedTabs
               value={mode}
               onValueChange={(next) => setMode(next as typeof mode)}
+              variant="subordinate"
               ariaLabel="Document view mode"
               className="w-auto min-w-[180px]"
               options={[
@@ -445,7 +446,7 @@ export function FilesMarkdownDocumentSheet({
                 size="icon-touch"
                 aria-label={copied ? "Copied" : "Copy markdown"}
                 onClick={() => void handleCopy()}
-                className="size-8 rounded-full text-muted-foreground hover:text-foreground"
+                className="rounded-full text-muted-foreground hover:text-foreground"
               >
                 {copied ? <Check className="size-4" /> : <Copy className="size-4" />}
               </Button>
@@ -455,7 +456,7 @@ export function FilesMarkdownDocumentSheet({
                 size="icon-touch"
                 aria-label={`Download ${filenameForDownload}`}
                 onClick={handleDownload}
-                className="size-8 rounded-full text-muted-foreground hover:text-foreground"
+                className="rounded-full text-muted-foreground hover:text-foreground"
               >
                 <Download className="size-4" />
               </Button>
@@ -749,7 +750,8 @@ export function FilesMarkdownDocumentSheet({
               <div className="flex items-center justify-between gap-2 border-t pt-3">
                 <Button
                   type="button"
-                  variant="ghost"
+                  variant="secondary"
+                  size="action"
                   disabled={saving || busy}
                   onClick={() => {
                     if (dirty) setConfirmDiscardOpen(true);
@@ -760,6 +762,7 @@ export function FilesMarkdownDocumentSheet({
                 </Button>
                 <Button
                   type="submit"
+                  size="flow"
                   disabled={
                     saving ||
                     busy ||
@@ -873,7 +876,7 @@ export function FilesMarkdownDocumentSheet({
           "gap-0 overflow-hidden p-0 motion-reduce:animate-none motion-reduce:transition-none",
           isMobile
             ? "h-[calc(100dvh-var(--app-safe-area-top-effective,0px)-2.5rem-var(--kb-height,0px))] max-h-[calc(100dvh-var(--app-safe-area-top-effective,0px)-2.5rem-var(--kb-height,0px))]"
-            : "inset-y-3 right-3 h-auto w-[min(44rem,56vw)] rounded-[var(--app-card-radius-feature)] border sm:max-w-none",
+            : "inset-y-3 right-3 h-auto w-[min(720px,calc(100vw-24px))] rounded-[var(--app-card-radius-standard)] border sm:max-w-none",
         )}
       >
         <SheetTitle className="sr-only">{headerTitle}</SheetTitle>

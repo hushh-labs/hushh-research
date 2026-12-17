@@ -10,7 +10,7 @@ import { AppPageContentRegion, AppPageShell } from "@/components/app-ui/app-page
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { useIdentityVerificationStatus } from "@/hooks/use-identity-verification-status";
 import { isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button as ActionButton } from "@/components/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import { isOneCapabilityEnabled } from "@/lib/onboarding/one-capabilities";
 import { ApiError } from "@/lib/services/api-client";
@@ -212,19 +212,17 @@ function VerificationPanel({
           </p>
           {error ? <p role="alert" className={styles.error}>{error}</p> : null}
           <div className={styles.actions}>
-            <Button
+            <ActionButton
               type="button"
-              variant="blue"
-              effect="fill"
-              size="prominent"
-              fullWidth
+              size="flow"
+              className="w-full"
               onClick={continueToStripe}
               disabled={loading || opening || !owner}
               data-voice-control-id="identity_verification_continue"
             >
               {loading ? "Checking status…" : opening ? "Opening Stripe…" : action}
               {!loading && !opening ? <ArrowUpRight className="size-4 shrink-0" aria-hidden /> : null}
-            </Button>
+            </ActionButton>
             <LeaveVerification>Skip for now</LeaveVerification>
           </div>
         </SurfaceCard>
@@ -257,18 +255,16 @@ function VerificationPanel({
       {error ? <p role="alert" className={styles.error}>{error}</p> : null}
       <div className={styles.actions}>
         {canCheck ? (
-          <Button
+          <ActionButton
             type="button"
-            variant="blue"
-            effect="fill"
-            size="prominent"
-            fullWidth
+            size="flow"
+            className="w-full"
             disabled={checking}
             onClick={checkStatus}
             data-voice-control-id="identity_verification_check_status"
           >
             {checking ? "Checking…" : "Check status"}
-          </Button>
+          </ActionButton>
         ) : null}
         <LeaveVerification primary={verified && enabled}>
           {enabled && !status ? "Skip for now" : "Back to One"}
@@ -289,7 +285,7 @@ function VerificationHeading({
   return (
     <header className={styles.heading} aria-live="polite">
       <span className={styles.heroIcon} data-tone={tone}>{icon}</span>
-      <h1 id="identity-verification-title" className="type-display text-balance text-foreground">{title}</h1>
+      <h1 id="identity-verification-title" className="ui-text-page-title text-balance text-foreground">{title}</h1>
       <p className={styles.description}>{description}</p>
     </header>
   );
@@ -297,17 +293,15 @@ function VerificationHeading({
 
 function LeaveVerification({ children, primary = false }: { children: ReactNode; primary?: boolean }) {
   return (
-    <Button
+    <ActionButton
       asChild
-      variant={primary ? "blue" : "none"}
-      effect={primary ? "fill" : "fade"}
-      size="prominent"
-      fullWidth
-      className={primary ? undefined : "text-muted-foreground"}
+      variant={primary ? "default" : "secondary"}
+      size={primary ? "flow" : "action"}
+      className="w-full"
     >
       <Link href={ROUTES.ONE_HOME} data-voice-control-id="identity_verification_leave">
         {children}
       </Link>
-    </Button>
+    </ActionButton>
   );
 }

@@ -135,7 +135,7 @@ export function MailWhySheet({
   // A message opened from a list has no day of its own; none is invented.
   const eyebrow = viewing
     ? [viewing.from, viewing.on ? formatEvidenceDay(viewing.on) : ""].filter(Boolean).join(" · ")
-    : "Why this?";
+    : undefined;
 
   return (
     <AdaptiveDetailSurface
@@ -148,7 +148,7 @@ export function MailWhySheet({
       title={target ? (viewing && message?.subject ? message.subject : target.title) : "Why this?"}
       surfaceClassName={`${connectType.surface} ${mailStyles.typography} ${mailStyles.portal}`}
       mobilePresentation="sheet"
-      desktopMaxWidthClassName="sm:!max-w-[520px]"
+      desktopMaxWidthClassName="sm:!max-w-[560px]"
     >
       {target && !viewing ? (
         <div data-testid="brief-why">

@@ -80,7 +80,7 @@ test.beforeAll(async () => {
   const { transform } = await import("lightningcss");
   css = transform({ filename: "direct-chat.css", code: Buffer.from(stripAppFontFaces(compiler.build([...candidates])) + moduleCss + productFontStyle()), minify: true }).code.toString();
 });
-async function mount(page: Page, dark = false, delayInbox = false, inbox = false, command = "idle", options: { modal?: boolean; preview?: boolean; overflowInbox?: boolean; paginatedInbox?: boolean; origin?: string; systemTheme?: boolean; workspace?: boolean } = {}) {
+async function mount(page: Page, dark = false, delayInbox = false, inbox = false, command = "idle", options: { modal?: boolean; preview?: boolean; overflowInbox?: boolean; paginatedInbox?: boolean; emptyInbox?: boolean; origin?: string; systemTheme?: boolean; workspace?: boolean } = {}) {
   if (!options.systemTheme) await page.emulateMedia({ colorScheme: dark ? "dark" : "light" });
   const origin = options.origin ?? "http://localhost";
   const errors: string[] = [];
@@ -93,6 +93,7 @@ async function mount(page: Page, dark = false, delayInbox = false, inbox = false
     ...(options.preview ? { preview: "1" } : {}),
     ...(options.overflowInbox ? { overflowInbox: "1" } : {}),
     ...(options.paginatedInbox ? { paginatedInbox: "1" } : {}),
+    ...(options.emptyInbox ? { emptyInbox: "1" } : {}),
     ...(options.workspace ? { workspace: "1" } : {}),
   });
   await page.goto(`${origin}/one/messages${params.size ? `?${params}` : ""}`);
@@ -130,14 +131,72 @@ async function expectSharedDockFrame(page: Page) {
   }
 }
 
-test("Messages keeps the mobile dock white in light mode", async ({ page }) => {
+test("Messages keeps the floating mobile dock transparent behind the controls", async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 844 });
   const errors = await mount(page);
-  await expect(page.locator("[data-messages-dock]")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(page.locator("[data-messages-dock]")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(page.getByRole("textbox", { name: "Message Maya Rao" })).toBeVisible();
   await expect(page.locator("[data-bottom-shell-navigation-slot]")).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+for (const { width, height, dark } of [
+  { width: 1920, height: 1080, dark: false },
+  { width: 1280, height: 820, dark: true },
+  { width: 390, height: 844, dark: false },
+  { width: 390, height: 844, dark: true },
+]) {
+  test(`Messages empty inbox keeps one canvas at ${width}x${height} in ${dark ? "dark" : "light"} mode`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const errors = await mount(page, dark, false, true, "idle", { emptyInbox: true });
+    await page.getByRole("searchbox").blur();
+
+    const tabs = page.getByRole("tablist", { name: "Message lanes" });
+    const people = tabs.getByRole("tab", { name: "People 0" });
+    await expect(people).toHaveAttribute("aria-selected", "true");
+    await expect(tabs).toHaveCSS("height", "32px");
+    await expect(people).toHaveCSS("font-size", "13px");
+    await expect(people).toHaveCSS("font-weight", "500");
+    if (!dark) {
+      await expect(people).toHaveCSS("color", "rgb(29, 29, 31)");
+      await expect(tabs.getByTestId("segmented-tabs-indicator").locator("span")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    }
+
+    const cards = page.locator('[data-direct-message-page] [data-ui-role="grouped-card"]');
+    await expect(cards.filter({ hasText: "No chats yet" })).toBeVisible();
+    const threadCard = cards.filter({ hasText: "Your messages" });
+    if (width >= 768) await expect(threadCard).toBeVisible();
+    else await expect(threadCard).toBeHidden();
+    const primary = page.getByRole("button", { name: "Start a new chat", exact: true });
+    await expect(primary).toHaveCount(1);
+    await expect(primary).toHaveCSS("height", "50px");
+    await expect(primary).toHaveCSS("background-color", dark ? "rgb(0, 122, 255)" : "rgb(0, 113, 227)");
+    await expect(page.locator("[data-bottom-shell-navigation-slot]")).toBeVisible();
+    await expect(page.locator("[data-messages-dock]")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+
+    const screenshot = await page.screenshot({ animations: "disabled", scale: "css" });
+    const edgePixels = await page.evaluate(async ({ png, width, height }) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      // Sample outside the navigation pill's shadow on both sides.
+      const points = [[1, height / 2], [width - 2, height / 2], [1, height - 1],
+        [width - 2, height - 1]] as const;
+      return points.map(([x, y]) => Array.from(context.getImageData(x, y, 1, 1).data));
+    }, { png: screenshot.toString("base64"), width, height });
+    const canvasPixel = dark ? [14, 14, 16, 255] : [242, 242, 247, 255];
+    expect(edgePixels).toEqual(Array(4).fill(canvasPixel));
+
+    await primary.click();
+    await expect(page.getByRole("dialog", { name: "New chat" })).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+}
 
 for (const [width, height] of [[393, 844], [768, 1024], [1024, 768], [1440, 1000], [1920, 1080]]) {
   test(`responsive Messages approval preview at ${width}x${height}`, async ({ page }) => {
@@ -766,9 +825,9 @@ test("a selected connected person opens their existing thread instead of an empt
 test("system Back closes the New chat picker before leaving the inbox", async ({ page }) => {
   await page.setViewportSize({ width: 393, height: 844 });
   await mount(page, false, false, true);
-  for (const action of ["New chat", "Compose message"]) {
-    await page.setViewportSize({ width: action === "New chat" ? 393 : 1440, height: 844 });
-    await page.getByRole("button", { name: action, exact: true }).first().click();
+  for (const width of [393, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.getByRole("button", { name: "New chat", exact: true }).first().click();
     await expect(page.getByRole("dialog", { name: "New chat" })).toBeVisible();
     expect(await page.evaluate(() => (window as any).directChatUnwindBack())).toBe(true);
     await expect(page.getByRole("dialog", { name: "New chat" })).toHaveCount(0);
@@ -837,8 +896,8 @@ for (const [width, height] of [[320, 568], [393, 844], [430, 932], [767, 852], [
     await page.setViewportSize({ width: width!, height: height! });
     const errors = await mount(page, width === 430);
     const mine = page.locator('article[data-message-role="user"] [class*="messageBubble_"]').first();
-    await expect(mine).toHaveCSS("font-size", "16px");
-    await expect(mine).toHaveCSS("line-height", "22px");
+    await expect(mine).toHaveCSS("font-size", "14px");
+    await expect(mine).toHaveCSS("line-height", "21px");
     await expect(mine).toHaveCSS("font-weight", "400");
     await expect(mine).toHaveCSS("border-top-left-radius", "18px");
     const scrollStyle = await transcript(page).evaluate(node => ({ left: getComputedStyle(node).paddingLeft, right: getComputedStyle(node).paddingRight }));
@@ -1254,7 +1313,7 @@ test.describe("compact message layout", () => {
       expect(Math.abs(geometry.textGap - 12)).toBeLessThanOrEqual(1);
       expect(geometry.timeBottom).toBeLessThanOrEqual(geometry.bubbleBottom);
       expect(Math.abs(geometry.rightInset - geometry.expectedInset), JSON.stringify(geometry)).toBeLessThanOrEqual(1);
-      expect(geometry.timeSize).toBeLessThanOrEqual(11);
+      expect(geometry.timeSize).toBeLessThanOrEqual(12);
       for (const label of ["React to message", "Message options"]) {
         const button = row.getByRole("button", { name: label });
         const rect = (await button.boundingBox())!;
@@ -1518,9 +1577,7 @@ test("preserves pending reactions and deleted reply geometry with a short phone 
   const edited = page.locator('[data-chat-message]').filter({ hasText: "Edited reply" });
   await holdMessage(page, edited);
   await fixture(page, "fixture.holdReaction()");
-  await expect(page.getByRole("group", { name: "Quick reactions" })).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await edited.getByRole("button", { name: "React to message", exact: true }).click();
+  await page.getByRole("menuitem", { name: "More reactions…" }).click();
   await page.getByPlaceholder("Search emoji").fill("heart");
   await page.getByRole("button", { name: "Use ❤️", exact: true }).click();
   await expect(edited.getByRole("button", { name: "❤️ reaction, 1", exact: true })).toBeVisible();

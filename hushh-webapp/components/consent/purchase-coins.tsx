@@ -32,7 +32,7 @@ export function PurchaseCoins() {
           <p data-consent-role="row-title" className="font-semibold tabular-nums">{balance ? money(balance.available_cents) : state.loading ? "Checking balance…" : "Balance unavailable"}</p>
           <p data-consent-role="helper" className="text-sm text-muted-foreground">For paid information requests.</p>
         </div>
-        <Button data-consent-role="compact-action" variant={expanded ? "ghost" : "default"}
+        <Button size={expanded ? "standard" : "flow"} data-consent-role={expanded ? "compact-action" : "primary-action"} variant={expanded ? "ghost" : "default"}
           disabled={state.busy || (!expanded && (!balance || !canFund || state.loading))}
           aria-expanded={expanded} aria-controls={editorId} onClick={() => expanded ? close() : setEditor(state.userId)}>{expanded ? "Cancel" : "Add coins"}</Button>
       </div>
