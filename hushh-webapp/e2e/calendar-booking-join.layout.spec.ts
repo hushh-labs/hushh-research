@@ -11,7 +11,9 @@ async function chooseAccount(page: Page, email: string) {
   await page.getByRole("menuitemradio", { name: new RegExp(email) }).click();
 }
 async function openFirstSlot(page: Page) {
-  await page.getByLabel("Calendar view").selectOption("free");
+  // The view menu is a searchable Morphy combobox, not a native select.
+  await page.getByRole("combobox", { name: "Calendar view" }).click();
+  await page.getByRole("option", { name: "Free time" }).click();
   await page.getByRole("region", { name: "Available times" }).locator("button[data-opening]").first().click();
 }
 
@@ -67,7 +69,7 @@ test("Schedule books account B in one click and refreshes its event and free tim
   await page.getByTestId("calendar-fixture-authorize").dispatchEvent("click");
 
   await page.getByRole("button", { name: /^QA Client Call 1/ }).click();
-  const joinTrigger = page.getByRole("dialog").getByRole("link", { name: "Join meeting", exact: true });
+  const joinTrigger = page.getByRole("dialog").getByRole("link", { name: /^Join /});
   const handoff = new URL((await joinTrigger.getAttribute("href"))!);
   expect(handoff.origin + handoff.pathname).toBe("https://accounts.google.com/AccountChooser");
   expect(handoff.searchParams.get("Email")).toBe("qa-work@example.com");

@@ -354,3 +354,150 @@ def test_capability_graph_artifact_remains_digest_valid(monkeypatch: pytest.Monk
 
     graph = air.load_capability_graph()
     assert isinstance(graph, dict) and graph.get("revision")
+
+
+def test_p2_bug2_sos_dry_run_counts_only_configured_emergency_contacts(monkeypatch):
+    """BUG-2B: Dry-run SOS readiness must match real Save My Soul eligibility (configured sms_ids only)."""
+    from hushh_mcp.services import one_location_account_settings_service as acct_mod
+
+    svc = OneLocationAgentService()
+    monkeypatch.setattr(
+        svc,
+        "list_verified_recipients",
+        lambda *, owner_user_id: [
+            {
+                "userId": "u-conn",
+                "displayName": "Neelesh Meena",
+                "keyId": "k-1",
+                "canReceiveLocation": True,
+            },
+        ],
+    )
+    monkeypatch.setattr(svc, "list_sms_contact_ids", lambda *, owner_user_id: [])
+    monkeypatch.setattr(
+        acct_mod.OneLocationAccountSettingsService,
+        "get",
+        lambda self, *, user_id: acct_mod.AccountSettings(
+            user_id=user_id,
+            sharing_state="on",
+            precision="precise",
+            os_permission_reported="granted",
+            sos_priority_user_ids=(),
+        ),
+    )
+    monkeypatch.setattr(svc, "_insert_event", lambda **kwargs: None)
+
+    empty_res = svc.run_sos_dry_run_test(owner_user_id="owner-1")
+    assert empty_res["recipientCount"] == 0
+    assert empty_res["emergencyContactCount"] == 0
+    assert empty_res["orderedContacts"] == []
+    assert "no emergency contacts configured" in empty_res["summary"].lower()
+
+    # Once the connection is actually added as an emergency contact, dry-run reports them ready.
+    monkeypatch.setattr(svc, "list_sms_contact_ids", lambda *, owner_user_id: ["u-conn"])
+    ready_res = svc.run_sos_dry_run_test(owner_user_id="owner-1")
+    assert ready_res["recipientCount"] == 1
+    assert ready_res["emergencyContactCount"] == 1
+    assert ready_res["orderedContacts"] == ["Neelesh Meena"]
+
+
+def test_p2_proposals_support_sms_contact_op_withdraw_turn_off_place_and_delete_circle():
+    """BUG-2A, BUG-3, BUG-5, BUG-6, BUG-9: Proposal contract validates new structured Location chat intents."""
+    ctx = SimpleNamespace(state={STATE_LOCATION_CHAT_CONVERSATION: True})
+
+    # BUG-2A: sms_contacts supports explicit add / remove / priority
+    add_sms = propose_location_action(
+        "sms_contacts",
+        people=["Neelesh Meena"],
+        sms_contact_op="add",
+        tool_context=ctx,
+    )
+    assert add_sms["status"] == "proposal_ready"
+    assert add_sms["smsContactOp"] == "add"
+    assert add_sms["people"] == ["Neelesh Meena"]
+
+    rm_sms = propose_location_action(
+        "sms_contacts",
+        people=["Neelesh Meena"],
+        sms_contact_op="remove",
+        tool_context=ctx,
+    )
+    assert rm_sms["status"] == "proposal_ready"
+    assert rm_sms["smsContactOp"] == "remove"
+
+    bad_sms_op = propose_location_action(
+        "share_live",
+        people=["Neelesh Meena"],
+        sms_contact_op="add",
+        terms_check="as_requested",
+        tool_context=ctx,
+    )
+    assert bad_sms_op["status"] == "invalid_proposal"
+
+    # BUG-3: withdraw_request cancels outgoing pending location requests
+    withdraw = propose_location_action(
+        "withdraw_request",
+        people=["Neelesh Meena"],
+        tool_context=ctx,
+    )
+    assert withdraw["status"] == "proposal_ready"
+    assert withdraw["action"] == "withdraw_request"
+    assert withdraw["people"] == ["Neelesh Meena"]
+
+    # BUG-5: manage_places supports user-typed place_label + paired lat/lng
+    place = propose_location_action(
+        "manage_places",
+        place_label="Work",
+        place_latitude=37.7897,
+        place_longitude=-122.4014,
+        tool_context=ctx,
+    )
+    assert place["status"] == "proposal_ready"
+    assert place["placeLabel"] == "Work"
+    assert place["placeLatitude"] == pytest.approx(37.7897)
+    assert place["placeLongitude"] == pytest.approx(-122.4014)
+
+    bad_half_coords = propose_location_action(
+        "manage_places",
+        place_label="Work",
+        place_latitude=37.7897,
+        tool_context=ctx,
+    )
+    assert bad_half_coords["status"] == "invalid_proposal"
+
+    # BUG-6: manage_settings supports sharing_state='off' for account-level turn-off
+    turn_off = propose_location_action(
+        "manage_settings",
+        sharing_state="off",
+        terms_check="as_requested",
+        tool_context=ctx,
+    )
+    assert turn_off["status"] == "proposal_ready"
+    assert turn_off["sharingState"] == "off"
+
+    # BUG-9: manage_circles supports circle_member_op='delete'
+    del_circle = propose_location_action(
+        "manage_circles",
+        circles=["Weekend QA"],
+        circle_member_op="delete",
+        tool_context=ctx,
+    )
+    assert del_circle["status"] == "proposal_ready"
+    assert del_circle["circleMemberOp"] == "delete"
+    assert del_circle["circles"] == ["Weekend QA"]
+
+
+def test_p2_tool_scoping_triggers_location_pack_on_sos_checkin_and_places():
+    """BUG-9 latency: SOS, emergency contact, check-in, and saved-place prompts activate location tools on turn 1."""
+    from hushh_mcp.one_adk.tool_scoping import _PACK_KEYWORDS
+
+    location_keywords = next(kws for name, _tools, kws in _PACK_KEYWORDS if name == "location")
+    for expected in (
+        "sos",
+        "save my soul",
+        "emergency contact",
+        "check in",
+        "geofence",
+        "saved place",
+    ):
+        assert expected in location_keywords

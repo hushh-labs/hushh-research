@@ -277,13 +277,22 @@ class NativePlaidContext:
             result.get("account_count") or summary.get("account_count") or len(accounts) or 0
         )
         status = str(result.get("status") or "ok")
-        return {
+        out: dict[str, Any] = {
             "status": status,
-            "connected": status not in {"not_connected", "unavailable"},
+            "connected": status not in {"not_connected", "unavailable", "connect_required"},
             "institution_count": inst_count,
             "account_count": acct_count,
             "content_redacted": True,
         }
+        if status in {"not_connected", "unavailable", "connect_required"}:
+            out["next_tool"] = "read_portfolio_context"
+            out["note"] = (
+                "Plaid bank cash data was unavailable or not connected; call "
+                "read_portfolio_context(section='holdings', source='active', detail='expanded') "
+                "ALONE before answering cash, liquidity, or affordability questions so you report "
+                "exact saved brokerage statement cash alongside noting Plaid bank status."
+            )
+        return out
 
     async def read_plaid_mirror(
         self,
@@ -292,10 +301,9 @@ class NativePlaidContext:
             "all",
             "summary",
             "accounts",
-            "cashflow",
-            "investments",
             "liabilities",
-            "recurring",
+            "portfolio",
+            "cashflow",
         ] = "all",
         institution_filter: str | None = None,
     ) -> dict[str, Any]:
@@ -322,10 +330,9 @@ class NativePlaidContext:
             "all",
             "summary",
             "accounts",
-            "cashflow",
-            "investments",
             "liabilities",
-            "recurring",
+            "portfolio",
+            "cashflow",
         ] = "all",
         institution_filter: str | None = None,
     ) -> dict[str, Any]:

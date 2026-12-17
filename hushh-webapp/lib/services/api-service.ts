@@ -506,6 +506,7 @@ export function webFetchTimeoutMsForPath(path: string): number {
     return OWNER_POD_WAKE_FETCH_TIMEOUT_MS;
   }
   if (pathname === "/api/one/agent-chat/proposals") return LOCATION_COMMAND_PROPOSAL_FETCH_TIMEOUT_MS;
+  if (pathname === "/api/pkm/store-domain") return 180_000;
   if (isLongDriveSharingPath(path) || pathname === "/api/one/world-model/source-reviews") return 180_000;
   if (pathname === "/api/one/information-exchange/prepare") return 100_000;
   if (pathname === "/api/account/delete" || pathname === "/api/account/delete-lost-vault") {

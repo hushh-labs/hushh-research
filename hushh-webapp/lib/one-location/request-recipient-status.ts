@@ -211,10 +211,19 @@ export function requestRecipientStatus(input: {
     )[0];
   if (settled) {
     if (isLocationRequestExpired(settled, nowMs)) {
+      const expiredMs = locationRequestExpiryMs(settled) ?? timestamp(settled.resolvedAt);
+      const endedDate =
+        expiredMs != null
+          ? new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(
+              new Date(expiredMs),
+            )
+          : null;
       return {
-        subtitle: "Request expired · Ask again",
+        subtitle: endedDate
+          ? `Your request ended on ${endedDate}. Ask again.`
+          : "Your last request expired. Ask again.",
         tone: "neutral",
-        statusLabel: "Expired",
+        statusLabel: undefined,
         selectable: true,
       };
     }

@@ -292,6 +292,26 @@ def _finalize_connector_operation(
     }
 
 
+_CALENDAR_ACCESS = {"manage": "read_and_change", "read": "read_only"}
+
+
+def _calendar_access_message(accounts: list[dict[str, Any]]) -> str:
+    """Say what the live grants allow, so One never reports edit access as read-only."""
+    editable = [item["email"] for item in accounts if item["access"] == "read_and_change"]
+    if not editable:
+        return (
+            "Google Calendar is linked for reading. One can't create, move or cancel events "
+            "until you allow Calendar scheduling."
+        )
+    changes = "create, move or cancel them after you confirm"
+    if len(editable) == len(accounts):
+        return f"Google Calendar is linked. One can read events and {changes}."
+    return (
+        f"Google Calendar is linked. One can read events and {changes} in "
+        f"{', '.join(editable)}. Other linked accounts don't allow changes right now."
+    )
+
+
 async def manage_connector(
     provider: ConnectorProvider,
     tool_context: ToolContext,
@@ -546,6 +566,16 @@ async def manage_connector(
                     "email": (cred.account_email or f"{label} account {index}")[:80],
                     "status": eff_status,
                     "primary": not cred.account_id,
+                    # The same grant the app's Calendar card shows.
+                    **(
+                        {
+                            "access": _CALENDAR_ACCESS.get(
+                                credentials.connector_permissions(cred)["accessLevel"], "none"
+                            )
+                        }
+                        if normalized_provider == "calendar"
+                        else {}
+                    ),
                 }
                 for index, (cred, eff_status) in enumerate(provider_statuses, start=1)
             ]
@@ -562,7 +592,12 @@ async def manage_connector(
                 )
                 if readable:
                     status = "manage_available"
-                    message = f"{label} has a linked account with read permission."
+                    message = (
+                        _calendar_access_message(accounts_roster)
+                        if normalized_provider == "calendar"
+                        else f"{label} has a linked account that One can read. "
+                        "Permission to make changes is checked when you ask for one."
+                    )
                 else:
                     status = "permission_required"
                     message = f"{label} is linked. Review reading permission before continuing."
