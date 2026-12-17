@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -42,6 +43,9 @@ EXTERNAL_PENDING_STATES = {
     "SUBMITTED",
 }
 EXTERNAL_REJECTED_STATES = {"REJECTED", "EXPIRED", "INVALID"}
+ATTACH_PROPAGATION_TIMEOUT_SECONDS = 900
+ATTACH_PROPAGATION_POLL_SECONDS = 20
+RETRYABLE_ATTACH_STATUS_CODES = frozenset({404, 429, 500, 502, 503, 504})
 
 
 class DistributionError(RuntimeError):
@@ -381,14 +385,49 @@ def relationship_contains_build(
 
 
 def attach_build_once(
-    client: AppStoreConnectClient, group_id: str, build_id: str
+    client: AppStoreConnectClient,
+    group_id: str,
+    build_id: str,
+    *,
+    timeout_seconds: int = ATTACH_PROPAGATION_TIMEOUT_SECONDS,
+    poll_interval_seconds: int = ATTACH_PROPAGATION_POLL_SECONDS,
+    now: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> str:
     if relationship_contains_build(client, group_id, build_id):
         return "already_assigned"
-    client.post(
-        f"/v1/betaGroups/{group_id}/relationships/builds",
-        {"data": [{"type": "builds", "id": build_id}]},
-    )
+
+    # App Store Connect can mark a build VALID in buildUploads / builds several
+    # minutes before the betaGroups relationship service indexes that build,
+    # returning transient HTTP 404 NOT_FOUND during the propagation window.
+    deadline = now() + max(0, timeout_seconds)
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            client.post(
+                f"/v1/betaGroups/{group_id}/relationships/builds",
+                {"data": [{"type": "builds", "id": build_id}]},
+            )
+            break
+        except AppStoreConnectHTTPError as exc:
+            if exc.status_code not in RETRYABLE_ATTACH_STATUS_CODES:
+                raise
+            remaining = deadline - now()
+            if remaining <= 0:
+                raise
+            wait_seconds = min(float(max(1, poll_interval_seconds)), remaining)
+            print(
+                f"distribute-testflight-build: transient HTTP {exc.status_code} on "
+                f"betaGroup build attach (attempt {attempt}); retrying in "
+                f"{int(round(wait_seconds))}s...",
+                file=sys.stderr,
+                flush=True,
+            )
+            sleep(wait_seconds)
+            if relationship_contains_build(client, group_id, build_id):
+                return "assigned"
+
     # A successful relationship POST can have an empty body. The follow-up is
     # the idempotency proof and catches an API success that did not assign it.
     if not relationship_contains_build(client, group_id, build_id):
@@ -557,6 +596,10 @@ def distribute_valid_build(
     build_number: str,
     configuration: DistributionConfiguration,
     build_id: str | None = None,
+    attach_timeout_seconds: int = ATTACH_PROPAGATION_TIMEOUT_SECONDS,
+    attach_poll_interval_seconds: int = ATTACH_PROPAGATION_POLL_SECONDS,
+    now: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, str]:
     build_id = resolve_valid_build_id(
         client, app_id, marketing_version, build_number, build_id=build_id
@@ -564,7 +607,13 @@ def distribute_valid_build(
     require_group_type(client, configuration.internal_group_id, is_internal=True)
     if configuration.internal_only:
         assignment = attach_build_once(
-            client, configuration.internal_group_id, build_id
+            client,
+            configuration.internal_group_id,
+            build_id,
+            timeout_seconds=attach_timeout_seconds,
+            poll_interval_seconds=attach_poll_interval_seconds,
+            now=now,
+            sleep=sleep,
         )
         return {
             "build_id": build_id,
@@ -585,10 +634,22 @@ def distribute_valid_build(
     )
     upsert_beta_build_localization(client, build_id, configuration.review_notes)
     internal_assignment = attach_build_once(
-        client, configuration.internal_group_id, build_id
+        client,
+        configuration.internal_group_id,
+        build_id,
+        timeout_seconds=attach_timeout_seconds,
+        poll_interval_seconds=attach_poll_interval_seconds,
+        now=now,
+        sleep=sleep,
     )
     external_assignment = attach_build_once(
-        client, configuration.external_group_id, build_id
+        client,
+        configuration.external_group_id,
+        build_id,
+        timeout_seconds=attach_timeout_seconds,
+        poll_interval_seconds=attach_poll_interval_seconds,
+        now=now,
+        sleep=sleep,
     )
     external, review_state = external_beta_status(client, build_id)
     return {
