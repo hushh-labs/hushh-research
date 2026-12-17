@@ -781,12 +781,13 @@ export function foldSubmittedRequestReceipts<T extends FoldableMessage>(messages
 
 /**
  * Whether another device (or tab) already continued this answer in its
- * conversation. The server's one-time marker is the authority, so a refused
- * second continuation is a settled answer, not an error.
+ * conversation. A failed turn must match its exact outcome: a prior grant
+ * does not settle a later revocation. Observers can check just the bundle.
  */
 export async function continuedElsewhere(input: {
   conversationId: string;
   bundleId: string;
+  expectedOutcome?: ConsentContinuationWireOutcome;
   vaultOwnerToken: string;
   vaultKey: string;
 }): Promise<boolean> {
@@ -795,7 +796,9 @@ export async function continuedElsewhere(input: {
     vaultOwnerToken: input.vaultOwnerToken,
     vaultKey: input.vaultKey,
   }).catch(() => null);
-  return Boolean(done && input.bundleId.toLowerCase() in done);
+  const bundleId = input.bundleId.toLowerCase();
+  if (!done || !Object.prototype.hasOwnProperty.call(done, bundleId)) return false;
+  return input.expectedOutcome === undefined || done[bundleId] === input.expectedOutcome;
 }
 
 

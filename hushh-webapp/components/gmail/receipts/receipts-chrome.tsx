@@ -55,7 +55,8 @@ export function ReceiptsHeader({
 }) {
   const tabs = (
     <SegmentedTabs
-      variant="agent-top"
+      variant={dockTabsInTopBar ? "agent-top" : "subordinate"}
+      className={dockTabsInTopBar ? undefined : styles.viewTabs}
       value={view}
       onValueChange={(next) => onViewChange(next as typeof view)}
       ariaLabel="Receipts view"
@@ -68,12 +69,19 @@ export function ReceiptsHeader({
 
   return (
     <div className="space-y-4" data-testid="receipts-header">
-      <div className="flex items-center justify-between gap-3">
-        <h2 id={headingId} className={cn(styles.pageTitle, "text-foreground")}>Receipts</h2>
+      <div className={dockTabsInTopBar ? "flex items-center justify-between gap-3" : styles.viewBar}>
+        <h2 id={headingId} className={dockTabsInTopBar ? cn(styles.pageTitle, "text-foreground") : "sr-only"}>
+          Receipts
+        </h2>
+        {dockTabsInTopBar ? null : tabs}
         <button
           type="button"
           onClick={onTrailing}
-          className={cn(mailStyles.utilityAction, "inline-flex min-h-9 items-center gap-1.5 rounded-full px-1 text-[14px] font-medium text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]")}
+          className={cn(
+            mailStyles.utilityAction,
+            "inline-flex min-h-9 items-center gap-1.5 rounded-full px-1 text-[14px] font-medium text-[color:var(--app-accent)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)]",
+            !dockTabsInTopBar && styles.viewActivity,
+          )}
         >
           <Clock aria-hidden="true" className="size-[18px]" />
           {trailingLabel}
@@ -85,9 +93,7 @@ export function ReceiptsHeader({
             {tabs}
           </div>
         </TopBarRouteExtension>
-      ) : (
-        tabs
-      )}
+      ) : null}
       {children}
     </div>
   );

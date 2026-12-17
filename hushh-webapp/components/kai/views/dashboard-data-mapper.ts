@@ -408,10 +408,21 @@ export function mapPortfolioToDashboardViewModel(
 
   const history = computeHistory(portfolioData);
 
+  const cashConcentrationSymbols = new Set<string>(["CASH", "USD"]);
+  for (const position of canonicalModel.positions) {
+    if (position.isCashEquivalent) {
+      if (position.displaySymbol) {
+        cashConcentrationSymbols.add(position.displaySymbol.trim().toUpperCase());
+      }
+      if (position.rawSymbol) {
+        cashConcentrationSymbols.add(position.rawSymbol.trim().toUpperCase());
+      }
+    }
+  }
   const concentrationRaw = Array.isArray(analytics?.concentration)
     ? (analytics?.concentration as Array<Record<string, unknown>>)
     : [];
-  const concentration =
+  const filteredAnalyticsConcentration =
     analyticsMatchesCanonical && concentrationRaw.length > 0
       ? concentrationRaw
           .map((row) => ({
@@ -420,10 +431,21 @@ export function mapPortfolioToDashboardViewModel(
             marketValue: toNumber(row.market_value) ?? 0,
             weightPct: toNumber(row.weight_pct) ?? 0,
           }))
-          .filter((row) => row.symbol && row.marketValue > 0)
+          .filter(
+            (row) =>
+              row.symbol &&
+              row.marketValue > 0 &&
+              !cashConcentrationSymbols.has(row.symbol.toUpperCase()),
+          )
           .slice(0, 8)
+      : [];
+  const concentration =
+    filteredAnalyticsConcentration.length > 0
+      ? filteredAnalyticsConcentration
       : canonicalModel.positions
-          .filter((position) => position.marketValue > 0)
+          .filter(
+            (position) => !position.isCashEquivalent && position.marketValue > 0,
+          )
           .slice(0, 8)
           .map((position) => ({
             symbol: position.displaySymbol,

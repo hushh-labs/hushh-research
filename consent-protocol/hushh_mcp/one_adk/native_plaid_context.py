@@ -42,11 +42,13 @@ class NativePlaidContext:
         *,
         mirror_reader: InPodPlaidMirrorReader | None = None,
         prefetched_mirror: dict[str, Any] | None = None,
+        fast_unconnected: bool = False,
     ) -> None:
         self.owner, self.thread, self.run = owner, thread, run
         self._binding = binding
         self._mirror_reader = mirror_reader
         self._prefetched_mirror = prefetched_mirror
+        self._fast_unconnected = bool(fast_unconnected)
         self._active_requests: dict[str, str] = {}
         self._futures_by_call: dict[str, tuple[str, dict[str, Any], asyncio.Future[dict]]] = {}
         self._in_pod_calls: set[str] = set()
@@ -68,6 +70,10 @@ class NativePlaidContext:
                 continue
             if self.has_in_pod_mirror_path and call.name in _IN_POD_PLAID_TOOLS:
                 self._in_pod_calls.add(call.id)
+                continue
+            if self._fast_unconnected and call.name == "read_plaid_mirror":
+                # Tool short-circuits synchronously inside before_plaid_connector_tool;
+                # never emit event: plaid_context or allocate a pending future.
                 continue
             if call.name not in PLAID_TOOL_NAMES or call.id in self._futures_by_call:
                 continue
@@ -136,7 +142,14 @@ class NativePlaidContext:
             return {"status": "unavailable", "content_redacted": True}
         derived_v1 = mirror.get("financial.derived_v1") or mirror.get("financial_derived_v1")
         nws_report = mirror.get("nws_report") if include_nws else None
-        if not isinstance(derived_v1, dict) and not isinstance(nws_report, dict):
+        accounts_blob = mirror.get("financial.accounts") or mirror.get("accounts")
+        cashflow_blob = mirror.get("cashflow")
+        if (
+            not isinstance(derived_v1, dict)
+            and not isinstance(nws_report, dict)
+            and not isinstance(accounts_blob, dict)
+            and not isinstance(cashflow_blob, dict)
+        ):
             return None
         if registry.stop_requested(self.owner, self.thread, self.run):
             return {"status": "unavailable", "content_redacted": True}
@@ -154,6 +167,10 @@ class NativePlaidContext:
         }
         if isinstance(derived_v1, dict):
             enveloped["financial.derived_v1"] = derived_v1
+        if isinstance(accounts_blob, dict):
+            enveloped["financial.accounts"] = accounts_blob
+        if isinstance(cashflow_blob, dict):
+            enveloped["cashflow"] = cashflow_blob
         if isinstance(nws_report, dict):
             # Verbatim NWS report: never let the model recalculate scores or weights.
             enveloped["nws_report"] = nws_report

@@ -152,7 +152,9 @@ async def list_conversations(
     response: Response,
     limit: int = Query(default=100, ge=1, le=100),
     cursor: str | None = Query(default=None, min_length=1, max_length=512),
-    inbox_filter: Literal["all", "unread", "favorites"] = Query(default="all", alias="filter"),
+    inbox_filter: Literal["all", "unread", "favorites", "archived"] = Query(
+        default="all", alias="filter"
+    ),
     firebase_uid: str = Depends(require_firebase_auth),
 ):
     response.headers["Cache-Control"] = "private, no-store"

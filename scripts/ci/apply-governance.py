@@ -973,9 +973,11 @@ def reconcile_queue_timeouts(policy: dict, *, apply: bool) -> bool:
     if not isinstance(index, list) or len(index) >= 100:
         raise SystemExit("Queue ruleset inventory is incomplete")
     plans = []
-    for branch in ("main", "dev", "uat"):
+    prepared = policy["branch_flow"]["prepared_branches"]
+    queue_branches = ("main", *(b for b in ("dev", "uat", "uat-isolated", "integration/pr-train") if b in prepared))
+    for branch in queue_branches:
         name = (policy["main"]["merge_queue_ruleset_name"] if branch == "main" else
-                policy["branch_flow"]["prepared_branches"][branch]["merge_queue_ruleset_name"])
+                prepared[branch]["merge_queue_ruleset_name"])
         matches = [row for row in index if row.get("name") == name]
         if len(matches) != 1:
             raise SystemExit(f"Queue ruleset is ambiguous for {branch}")

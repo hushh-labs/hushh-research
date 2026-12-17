@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { ArrowBendUpLeft, Check, CheckCheck, ChevronDown, Copy, FileText, Pencil, Smile, Trash2 } from "@/components/icons";
+import { ArrowBendUpLeft, Check, CheckCheck, ChevronDown, Copy, FileText, Info, Pencil, Pin, PinOff, Smile, Star, Trash2 } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { MessageReactionMenu } from "@/components/app-ui/message-reaction-menu";
@@ -9,6 +9,7 @@ import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { DirectMessageEmojiPicker } from "@/components/direct-messages/direct-message-emoji-picker";
+import { MessageInfoDialog } from "@/components/direct-messages/message-info-dialog";
 import { OneChatTimeSeparator } from "@/components/agent/chat-message-styles";
 import { conversationDayLabel, messagesFormGroup } from "@/components/app-ui/conversation-message";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
@@ -34,7 +35,7 @@ function senderColor(userId: string): number {
   return hash % 6;
 }
 
-export const CircleChatMessage = memo(function CircleChatMessage({ message, previous, session, visible, layoutBlocked, scrollRoot, messagesLane = false, onMediaError, onViewerChange, onReply, onAction, replyTarget, onJump, replyDisabled, onReactionSettled }: {
+export const CircleChatMessage = memo(function CircleChatMessage({ message, previous, session, visible, layoutBlocked, scrollRoot, messagesLane = false, onMediaError, onViewerChange, onReply, onAction, replyTarget, onJump, replyDisabled, onReactionSettled, starred = false, pinned = false, onToggleStar, onTogglePin }: {
   message: OpenChatMessage | OutgoingChatMessage; previous?: OpenChatMessage; session: CircleChatSession;
   visible: boolean; layoutBlocked: boolean; scrollRoot: RefObject<HTMLDivElement | null>; onMediaError: (error: unknown) => void;
   messagesLane?: boolean;
@@ -45,6 +46,10 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
   onJump?: (message: OpenChatMessage) => void;
   replyDisabled?: boolean;
   onReactionSettled?: (messageId: string, reactions?: Reaction[]) => void;
+  starred?: boolean;
+  pinned?: boolean;
+  onToggleStar?: (messageId: string) => void;
+  onTogglePin?: (messageId: string) => void;
 }) {
   const own = message.senderUserId === session.userId;
   const senderName = connectPersonName({ displayName: message.senderName });
@@ -71,6 +76,9 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
   const [reactionError, setReactionError] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [infoSelection, setInfoSelection] = useState<{ session: CircleChatSession; id: string } | null>(null);
+  const infoReturnFocus = useRef<{ session: CircleChatSession; id: string } | null>(null);
+  const optionsRef = useRef<HTMLButtonElement | null>(null);
   const longPress = useLongPress(!confirmed || !visible || layoutBlocked, false, messagesLane ? 500 : 1_000);
   const selecting = useRef(false);
   const saving = useRef(false);
@@ -94,8 +102,9 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
     }
   };
   useEffect(() => {
-    if (!visible || layoutBlocked || deleted) { setMenuOpen(false); setPickerOpen(false); }
+    if (!visible || layoutBlocked || deleted) { setMenuOpen(false); setPickerOpen(false); setInfoSelection(null); }
   }, [visible, layoutBlocked, deleted]);
+  useEffect(() => setInfoSelection(null), [session, message.id, messagesLane]);
   useLayoutEffect(() => {
     const visit = {};
     reactionVisit.current = visit;
@@ -176,6 +185,9 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
               {message.content?.text ? <p data-location-type-role="body" dir="auto" className={`${styles.text} ${image || file ? styles.caption : ""}`}>{message.content.text}</p> : null}
             </>}
             <div data-connect-role="description" className={styles.meta}>
+              {confirmed && starred && !deleted ? (
+                <Star weight="fill" className="size-3 shrink-0 text-[color:var(--app-accent)]" aria-label="Starred" />
+              ) : null}
               {confirmed && message.editedAt && !deleted ? <span>Edited</span> : null}
               <time dateTime={message.createdAt} title={time.toLocaleString()}>{time.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</time>
               {own ? confirmed ? <span aria-label={status} title={status} className={seen ? styles.seen : ""}>{seen ? <CheckCheck aria-hidden="true" className="size-3" /> : <Check aria-hidden="true" className="size-3" />}</span>
@@ -188,7 +200,7 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
             triggerClassName={styles.addReaction}
             dismissSignal={layoutBlocked || !visible ? 1 : 0} onEmojiSelect={(emoji) => void react(emoji)} /> : null}
           {confirmed && onAction ? <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-            <DropdownMenuTrigger asChild><ShellActionSurface wrapperClassName={styles.messageOptions} className="size-11" aria-label="Message options" disabled={!visible || layoutBlocked}>
+            <DropdownMenuTrigger asChild><ShellActionSurface ref={optionsRef} wrapperClassName={styles.messageOptions} className="size-11" aria-label="Message options" disabled={!visible || layoutBlocked}>
               <ChevronDown className="size-4" aria-hidden="true" />
             </ShellActionSurface></DropdownMenuTrigger>
             <DropdownMenuContent side="top" align={own ? "end" : "start"} collisionPadding={12} className={`${styles.messageMenu} motion-reduce:animate-none`} data-messages-type-scale={messagesLane || undefined}
@@ -197,7 +209,26 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
                 onMore={() => { selecting.current = true; setPickerOpen(true); }} /> : null}
               {!deleted && !message.failed ? <DropdownMenuItem className="min-h-11" disabled={replyDisabled} onSelect={() => { selecting.current = true; onReply?.(message); }}><ArrowBendUpLeft weight="fill" aria-hidden="true" />Reply</DropdownMenuItem> : null}
               {messagesLane && !deleted && !message.failed && message.content?.text?.trim() ? <DropdownMenuItem className="min-h-11" data-voice-control-id="messages-circles-copy-text" onSelect={() => { void copyText(); }}><Copy aria-hidden="true" />Copy text</DropdownMenuItem> : null}
+              {!deleted && !message.failed && onToggleStar ? (
+                <DropdownMenuItem className="min-h-11" onSelect={() => { selecting.current = true; onToggleStar(message.id); }}>
+                  <Star weight={starred ? "fill" : "regular"} aria-hidden="true" />
+                  {starred ? "Unstar" : "Star"}
+                </DropdownMenuItem>
+              ) : null}
+              {!deleted && !message.failed && onTogglePin ? (
+                <DropdownMenuItem className="min-h-11" onSelect={() => { selecting.current = true; onTogglePin(message.id); }}>
+                  {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
+                  {pinned ? "Unpin" : "Pin"}
+                </DropdownMenuItem>
+              ) : null}
               {own && !deleted && !message.failed ? <DropdownMenuItem className="min-h-11" onSelect={() => { selecting.current = true; onAction(message, "edit"); }}><Pencil aria-hidden="true" />Edit</DropdownMenuItem> : null}
+              {messagesLane && !deleted ? <DropdownMenuItem className="min-h-11" onSelect={() => {
+                if (!visible || layoutBlocked) return;
+                selecting.current = true;
+                const selection = { session, id: message.id };
+                infoReturnFocus.current = selection;
+                setInfoSelection(selection);
+              }}><Info aria-hidden="true" />Message info</DropdownMenuItem> : null}
               <DropdownMenuItem className="min-h-11" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "me"); }}><Trash2 inheritColor aria-hidden="true" />Delete for me</DropdownMenuItem>
               {own && !deleted ? <DropdownMenuItem className="min-h-11" variant="destructive" onSelect={() => { selecting.current = true; onAction(message, "everyone"); }} disabled={message.failed}><Trash2 inheritColor aria-hidden="true" />Delete for everyone</DropdownMenuItem> : null}
             </DropdownMenuContent>
@@ -207,6 +238,17 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
           className={`${styles.pill} ${reaction.reactedByViewer ? styles.mine : ""}`} aria-label={`${reaction.emoji}, ${reaction.count} reactions${reaction.reactedByViewer ? ", you reacted" : ""}`}
           disabled={busy || !visible || layoutBlocked} onClick={() => void react(reaction.emoji)}><span className={styles.badge}><span aria-hidden="true">{reaction.emoji}</span><span>{reaction.count}</span></span></button>)}
         </div> : null}
+        {messagesLane ? <MessageInfoDialog
+          open={Boolean(infoSelection?.session === session && infoSelection.id === message.id && confirmed && visible && !layoutBlocked && !deleted)}
+          onOpenChange={open => { if (!open) setInfoSelection(null); }} sentAt={message.createdAt} editedAt={confirmed ? message.editedAt : undefined}
+          receipt={own && confirmed ? { kind: "circle", recipientCount: receipt?.recipientCount ?? null, readCount: receipt?.readCount ?? 0 } : undefined}
+          onCloseAutoFocus={event => {
+            event.preventDefault();
+            const focus = infoReturnFocus.current;
+            infoReturnFocus.current = null;
+            if (focus && copyLifetime.current && focus.session === copyScope.current.session && focus.id === current.current.id &&
+                copyScope.current.messagesLane && copyScope.current.visible && !copyScope.current.layoutBlocked) optionsRef.current?.focus();
+          }} /> : null}
         {reactionError ? <p data-connect-role="description" role="alert" className={styles.reactionError}>Reaction could not be saved. Try again.</p> : null}
       </div>
     </div>

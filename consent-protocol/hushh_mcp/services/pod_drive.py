@@ -38,6 +38,7 @@ from hushh_mcp.services.pod_action_proposals import PodActionProposalStore, pod_
 from hushh_mcp.services.pod_connector_tokens import (
     NEEDS_REAUTH,
     NOT_CONNECTED,
+    SCOPE_NOT_GRANTED,
     ConnectorTokenError,
     google_token_source,
 )
@@ -67,7 +68,7 @@ class _HubOAuthRefused:
 
 
 def held_drive(account_id: str = "") -> Optional[store.ConnectorCredential]:
-    """The agent's Drive login, or None. An unreadable store is ``reconnect_required``."""
+    """The agent's Drive login, or None. An unreadable store is ``connector_unavailable``."""
     try:
         if account_id:
             return store.active_connector_account(DRIVE, account_id, include_hub_bridge=True)
@@ -116,7 +117,10 @@ def connected_drive_credentials(
 def _token_error(exc: ConnectorTokenError) -> DriveOAuthError:
     if exc.code in {NOT_CONNECTED, NEEDS_REAUTH}:
         return DriveOAuthError("reconnect_required", status_code=401)
-    return DriveOAuthError("connector_unavailable", status_code=403)
+    if exc.code == SCOPE_NOT_GRANTED:
+        return DriveOAuthError("insufficient_scope", status_code=403)
+    # A failed lookup or upstream outage says nothing about the owner's grant.
+    return DriveOAuthError("connector_unavailable", status_code=503)
 
 
 class PodDriveRestTransport(GoogleDriveRestTransport):

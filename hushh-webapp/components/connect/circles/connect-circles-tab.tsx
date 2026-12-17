@@ -186,7 +186,8 @@ export function circleRowDescription(circle: OneLocationCircleSummary): string {
     if (!owns) return lead;
     return count <= 1 ? `${lead} · no one yet` : `${lead} · ${people}`;
   }
-  return count <= 1 ? "No members yet" : people;
+  if (count <= 0) return "No members yet";
+  return count === 1 ? "Only you" : people;
 }
 
 /** Circles you own first, with product-managed circles pinned above named ones. */

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from contextlib import nullcontext
 from datetime import datetime
 from types import SimpleNamespace
@@ -645,6 +646,76 @@ async def test_native_followup_reads_the_active_portfolio_inside_a_fresh_runner(
     assert "one_secret_ref:" not in redacted
 
 
+@pytest.mark.parametrize("failure", [None, "snapshot", "checkpoint", "final_access"])
+async def test_native_turn_timing_tracks_completed_boundaries_only(monkeypatch, caplog, failure):
+    from hushh_mcp.one_adk.native_pod_chat import AdmittedNativePodTurn, run_native_pod_chat
+    from hushh_mcp.one_adk.pod_agui_context import PodChatContext
+    from hushh_mcp.services import sandbox_timing
+
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.pod_custody_mcp.custody_configurations", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(
+        "hushh_mcp.one_adk.native_pod_chat.supersede_unanswered_reviews", AsyncMock()
+    )
+    marker = "private-timing-fixture"
+    owner = PodChatContext.__new__(PodChatContext)
+    owner.owner = marker
+    owner.sessions = InMemorySessionService()
+    owner.runtime_scope = nullcontext
+    owner.require_access = AsyncMock()
+    owner._mcp_owner_admission = AsyncMock(return_value=False)
+
+    async def snapshot(*, force_save):
+        if failure == ("checkpoint" if force_save else "snapshot"):
+            raise RuntimeError(marker)
+        if force_save and failure == "final_access":
+            owner.require_access.side_effect = PermissionError(marker)
+
+    owner.projection = SimpleNamespace(snapshot=AsyncMock(side_effect=snapshot))
+    state = {"hussh:user_id": marker, "hussh:conversation_id": marker}
+    turn = AdmittedNativePodTurn(marker, "timing-run", state, marker)
+
+    async def prepare():
+        app = build_chat_adk_app(_slow_answer_agent(delay=0), app_name="one")
+        return app, None, AsyncMock()
+
+    caplog.set_level(logging.INFO, logger=sandbox_timing.__name__)
+    token = sandbox_timing.bind_pod_request("edge_" + "a" * 32)
+    try:
+        frames = [
+            frame
+            async for frame in run_native_pod_chat(
+                owner,
+                turn,
+                prepare=prepare,
+                settle=owner._finish_turn,
+                admission=PodUpgradeAdmission(log_resolver=lambda: None),
+                incarnation="timing",
+            )
+        ]
+    finally:
+        sandbox_timing.reset_pod_request(token)
+    assert frames[-1].startswith(b"event: error" if failure else b"event: done")
+    saves = [call.kwargs["force_save"] for call in owner.projection.snapshot.await_args_list]
+    assert saves == ([False] if failure == "snapshot" else [False, True])
+    messages = [r.getMessage() for r in caplog.records if r.name == sandbox_timing.__name__]
+    assert all(marker not in message and DETACHED_ANSWER not in message for message in messages)
+    expected = [
+        "native_first_output",
+        "native_runner_close",
+        "native_source_closed",
+        "native_settle_started",
+    ]
+    if failure != "snapshot":
+        expected.append("chat_snapshot")
+    if failure not in ("snapshot", "checkpoint"):
+        expected.extend(["chat_checkpoint", "native_settle_returned"])
+    if not failure:
+        expected.append("native_session_settled")
+    assert [message.split("phase=")[1].split()[0] for message in messages] == expected
+
+
 @pytest.mark.parametrize("fail_save", [False, True])
 async def test_native_settling_ends_cancellation_only_after_the_runner_exits(fail_save):
     saving, release, signaled = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -1099,6 +1170,43 @@ def test_goal_plan_tool_offers_two_approaches_with_a_legacy_checklist():
     assert propose_goal_plan(*args, approaches=[primary, too_many]) == {
         "status": "invalid_proposal"
     }
+
+
+def test_saved_goal_view_guidance_travels_with_the_chat_tool(monkeypatch):
+    from google.adk.tools.function_tool import FunctionTool
+
+    from hushh_mcp.one_adk.agent_tree import _one_roster_tools
+    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.goal_plan_proposal import (
+        SAVED_GOALS_TOOL,
+        goal_conversation_instruction,
+        review_saved_goal_workspace,
+    )
+
+    monkeypatch.setenv("HUSHH_DEPLOY_ENV", "uat")
+    assert review_saved_goal_workspace not in _one_roster_tools(specialist_model="test-model")
+    roster = _one_roster_tools(specialist_model="test-model", allow_planning_review=True)
+    (review,) = [tool for tool in roster if tool is review_saved_goal_workspace]
+    declaration = FunctionTool(review)._get_declaration()
+    assert declaration.name == SAVED_GOALS_TOOL
+    description = " ".join(declaration.description.split())
+    assert "typed Chat only" in description
+    assert 'intent="view"' in description and "progress" in description
+
+    context = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
+    for environment in ("dev", "uat", "stage_dark", "production"):
+        monkeypatch.setenv("HUSHH_DEPLOY_ENV", environment)
+        planning = goal_conversation_instruction(context.state.get)
+        assert bool(planning) is (environment == "dev")
+        assert SAVED_GOALS_TOOL not in planning
+        assert review("goal", "view", tool_context=context) == {
+            "status": "workspace_requested",
+            "type": "goals.workspace",
+            "workspace": {"target": "goal", "intent": "view", "query": ""},
+        }
+    for surface in ("voice", "scheduled_task"):
+        context.state[STATE_EXECUTION_SURFACE] = surface
+        assert review("goal", "view", tool_context=context) == {"status": "invalid_proposal"}
 
 
 def test_saved_goal_workspace_is_an_owner_review_offer_only(monkeypatch):

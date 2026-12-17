@@ -1,10 +1,11 @@
 "use client";
 
+import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { useVault } from '@/lib/vault/vault-context';
 import { snapshotVaultSessionEpoch } from '@/lib/vault/session-epoch';
 import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
-import { ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
-import { connectGoogleConnector, connectRefusalMessage } from '@/lib/one/google-native-connect';
+import { knownConnectorCustody, ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
+import { connectGoogleConnector, connectRefusalMessage, preloadHostedGoogleConnect } from '@/lib/one/google-native-connect';
 import { privateGoogleAccounts } from '@/lib/services/private-google-connections';
 import { requestGoogleConnectorPhoneHandoff } from '@/lib/one/google-connector-intent';
 
@@ -45,6 +46,7 @@ import { CalendarCompactAction } from "@/components/calendar/calendar-compact-ac
 import presentationStyles from "@/components/calendar/calendar-presentation.module.css";
 
 import { useAuth } from "@/hooks/use-auth";
+import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { HushhAuth } from "@/lib/capacitor";
 import { pollCalendarMeetingGrant, reconcileUnsettledCalendarPopup } from "@/lib/calendar/calendar-oauth-settlement";
 import {
@@ -66,6 +68,7 @@ import { openCalendarChat } from "@/lib/calendar/calendar-chat-handoff";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   acknowledgeGoogleOAuthSettlement,
+  calendarAccountHash,
   clearGoogleOAuthAttempt,
   createGoogleOAuthPopupAttempt,
   hasCalendarMeetingFileGrant,
@@ -109,6 +112,8 @@ export function CalendarAgentPage({
 }: CalendarAgentPageProps) {
   const { user, userId, loading } = useAuth();
   const { vaultKey, vaultOwnerToken } = useVault();
+  const [unlockOwner, setUnlockOwner] = useState<ReturnType<typeof snapshotValidatedAuthSessionPrincipal>>(null);
+  const unlockActive = unlockOwner && unlockOwner.ownerId === userId && isValidatedAuthSessionOwnerCurrent(unlockOwner);
   const nativeFrame = useRef<HTMLDivElement | null>(null);
   const { confirmTransition, transitionDialog, transitionPending } = useGoogleConnectorTransitionReview(userId ?? undefined, snapshotVaultSessionEpoch());
   const renderedOwnerId = userId;
@@ -177,6 +182,7 @@ export function CalendarAgentPage({
     setBusy(false);
     setPopupWaiting(false);
     setDisconnectConfirmOpen(false);
+    setUnlockOwner(null);
     return () => {
       statusRequestRef.current += 1;
       popupCancelRef.current?.abort();
@@ -201,6 +207,7 @@ export function CalendarAgentPage({
       if (!isCurrent()) return null;
       const next = await GoogleCalendarService.status(idToken, operationOwnerId);
       if (!isCurrent()) return null;
+      if (next.private_agent_required || knownConnectorCustody(operationOwnerId) === true) preloadHostedGoogleConnect();
       setStatusSnapshot({ identity, value: next, error: null });
       return next;
     } catch (error) {
@@ -225,7 +232,6 @@ export function CalendarAgentPage({
       );
     });
   }, [refresh, identity]);
-
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
@@ -243,69 +249,6 @@ export function CalendarAgentPage({
     onConnectionStateChange?.(connected);
   }, [connected, onConnectionStateChange]);
 
-  /** The callback verified the connection before settling; keep it authoritative. */
-  const applyVerifiedSuccess = (accessLevel: "read" | "manage", additional = false, targetAccountId?: string,
-    meetingFiles = false, expectedSubjectSha256?: string, priorGrantGeneration?: string,
-    onSettled?: () => void, onVerified?: () => void) => {
-    const priorAccountIds = new Set(status?.accounts?.map(account => account.account_id) || []);
-    const operationOwnerId = activeOwnerIdRef.current;
-    if (meetingFiles && targetAccountId) {
-      const lifetime = popupLifetimeRef.current;
-      const settlementRequest = statusRequestRef.current;
-      void pollCalendarMeetingGrant({
-        ownerId: operationOwnerId, targetAccountId, expectedSubjectSha256, priorGrantGeneration,
-        getUser: () => latestUserRef.current,
-        isCurrent: () => !lifetime?.signal.aborted && identityRef.current === identity &&
-          activeOwnerIdRef.current === operationOwnerId && latestOwnerIdRef.current === operationOwnerId &&
-          statusRequestRef.current === settlementRequest,
-        onVerified: (verified) => { setStatus(verified); onVerified?.(); },
-        onSettled,
-      });
-      return;
-    }
-    setStatus((current) => ({
-      configured: current?.configured ?? true,
-      connected: additional ? current?.connected ?? false : true,
-      google_email: current?.google_email,
-      status: additional ? current?.status ?? "disconnected" : "connected",
-      access_level: additional ? current?.access_level ?? null : accessLevel,
-      scope_csv: current?.scope_csv ?? "",
-      // The callback proves Calendar connection. Optional scopes are read
-      // from the settled account status rather than inferred from the request.
-      calendar_list_access: current?.calendar_list_access ?? false,
-      accounts: current?.accounts,
-      account_limit: current?.account_limit,
-    }));
-    const settlementRequest = statusRequestRef.current;
-    // The callback is authoritative, but status can briefly lag. Only a status
-    // read showing this exact newly connected account may replace it.
-    const lifetime = popupLifetimeRef.current;
-    const reconcile = async (remaining: number) => {
-      const currentUser = latestUserRef.current;
-      const isCurrent = () => !lifetime?.signal.aborted && identityRef.current === identity &&
-        activeOwnerIdRef.current === operationOwnerId && statusRequestRef.current === settlementRequest &&
-        latestOwnerIdRef.current === operationOwnerId;
-      if (!currentUser || !operationOwnerId || !isCurrent()) return;
-      try {
-        const idToken = await currentUser.getIdToken();
-        if (!isCurrent()) return;
-        const next = await GoogleCalendarService.status(idToken, operationOwnerId);
-        if (!isCurrent()) return;
-        const verified = additional
-          ? next.accounts?.some(account => account.connected &&
-            (targetAccountId ? account.account_id === targetAccountId : !priorAccountIds.has(account.account_id)))
-          : next.connected && next.accounts?.some(account => account.account_id === "default" && account.connected);
-        if (verified) { setStatus(next); return; }
-      } catch { /* Retain the verified callback and retry a bounded status read. */ }
-      if (remaining > 0 && isCurrent()) window.setTimeout(() => { void reconcile(remaining - 1); }, 1500);
-    };
-    if (additional) void reconcile(2);
-    else window.setTimeout(() => { void reconcile(2); }, 1500);
-    morphyToast.success("Google Calendar connected.", { className: presentationStyles.toast });
-    onVerified?.();
-    onSettled?.();
-  };
-
   /**
    * `mailAccess` adds Gmail to the same Google consent. It is requested only for
    * a brand-new account (the first, or one added), never when renewing a lapsed one.
@@ -313,18 +256,52 @@ export function CalendarAgentPage({
   const connect = async (accessLevel: "read" | "manage" = "manage", includeCalendarList = false, additional = false,
     accountId?: string, includeMeetingFiles = false,
     { meetingReturn, mailAccess = false }: { meetingReturn?: CalendarMeetingReturnContext; mailAccess?: boolean } = {}) => {
-    if (!user || !userId || busyRef.current) return;
+    if (!user || !userId || busyRef.current || unlockActive) return;
     const targetAccountId = accountId || "default";
     const strictMeetingUpgrade = Boolean(meetingReturn);
     const meetingAccount = status?.accounts?.find(item => item.account_id === targetAccountId);
     if (!additional && status?.connected && status.access_level === "manage") accessLevel = "manage";
     includeCalendarList = includeCalendarList || includeMeetingFiles || (!additional && status?.calendar_list_access === true);
     const operationOwnerId = userId;
-    statusRequestRef.current += 1;
+    const principal = snapshotValidatedAuthSessionPrincipal();
+    if (!principal || principal.ownerId !== operationOwnerId) return;
+    const request = ++statusRequestRef.current;
+    const lifetime = popupLifetimeRef.current;
+    const isCurrent = () => !lifetime?.signal.aborted && isValidatedAuthSessionOwnerCurrent(principal) &&
+      identityRef.current === identity &&
+      statusRequestRef.current === request && activeOwnerIdRef.current === operationOwnerId &&
+      latestOwnerIdRef.current === operationOwnerId;
+    // Status normally settled custody for this session. Keep the shared popup
+    // in the original gesture, but never reserve one for a locked private owner.
+    const vaultEpoch = snapshotVaultSessionEpoch();
+    const custodyCurrent = () => isCurrent() && snapshotVaultSessionEpoch() === vaultEpoch;
+    const offerUnlock = () => {
+      if (custodyCurrent()) setUnlockOwner(principal);
+    };
+    let checkedPrivate: boolean | undefined;
+    if ((!vaultKey || !vaultOwnerToken) && !strictMeetingUpgrade) {
+      const known = status?.private_agent_required === true || knownConnectorCustody(operationOwnerId);
+      if (known === undefined) {
+        setBusy(true);
+        try {
+          checkedPrivate = await ownerUsesPrivateConnectorCustody(operationOwnerId);
+        } catch {
+          if (custodyCurrent()) toast.error("Calendar connection couldn’t load. Try again.", { className: presentationStyles.toast });
+          return;
+        } finally {
+          if (identityRef.current === identity && activeOwnerIdRef.current === operationOwnerId) setBusy(false);
+        }
+        if (!custodyCurrent()) return;
+      }
+      if (known || checkedPrivate) {
+        offerUnlock();
+        return;
+      }
+    }
     const native = Capacitor.isNativePlatform();
-    // Open the consent window inside this click, before any await, so the
-    // browser keeps the gesture. A refused popup falls back to a new tab.
-    const attempt = native
+    const privateConnector = checkedPrivate === true || status?.private_agent_required === true || knownConnectorCustody(operationOwnerId) === true;
+    // Only Hub OAuth needs a placeholder window. Google's private flow opens its own.
+    const attempt = native || privateConnector
       ? null
       : createGoogleOAuthPopupAttempt("calendar", {
           ownerId: operationOwnerId,
@@ -337,6 +314,41 @@ export function CalendarAgentPage({
     setBusy(true);
     const activity = captureProductAttempt("calendar.connection.connect", operationOwnerId);
     activity.started();
+    const grantsAccess = (next: GoogleCalendarStatus, id: string) => {
+      const rows = next.accounts?.filter(row => row.account_id === id);
+      const selected = rows ? (rows.length === 1 ? rows[0] : null) : id === "default" ? next : null;
+      return selected?.connected === true && selected.status === "connected" &&
+        (accessLevel !== "manage" || selected.access_level === "manage") &&
+        (!includeCalendarList || selected.calendar_list_access === true);
+    };
+    // A settlement identifies the attempt. Only the owner's current inventory
+    // can confirm the selected account and its permissions.
+    const verifyConnection = async (matches: (next: GoogleCalendarStatus) => Promise<boolean>) => {
+      for (let read = 0; read < 3; read++) {
+        if (read) await new Promise(resolve => window.setTimeout(resolve, 1500));
+        if (!isCurrent()) return false;
+        let next: GoogleCalendarStatus;
+        try {
+          const token = await user.getIdToken();
+          if (!isCurrent()) return false;
+          next = await GoogleCalendarService.status(token, operationOwnerId);
+          if (!isCurrent()) return false;
+          if (!(await matches(next))) continue;
+        } catch {
+          // A later read can recover a delayed grant without replaying consent.
+          continue;
+        }
+        if (!isCurrent()) return false;
+        setStatus(next);
+        activity.settled("returned");
+        return true;
+      }
+      if (isCurrent()) {
+        activity.settled("failed");
+        morphyToast.error("Calendar access could not be verified. Refresh before trying again.");
+      }
+      return false;
+    };
     /** Google custody lives with the owner's private agent: connect through it, from Calendar. */
     const connectPrivately = async () => {
       if (strictMeetingUpgrade) {
@@ -346,7 +358,7 @@ export function CalendarAgentPage({
       }
       if (!vaultKey || !vaultOwnerToken) {
         activity.settled("blocked");
-        toast.error('Unlock your vault to connect Google.', { className: presentationStyles.toast });
+        offerUnlock();
         return;
       }
       // Adding or signing in again to one of the agent's other Calendar logins names that slot, exactly as the
@@ -355,6 +367,7 @@ export function CalendarAgentPage({
       if (additional && !accountId) mailAccount = { mode: 'add' };
       else if (additional && accountId && accountId !== 'default') {
         const held = (await privateGoogleAccounts('calendar').catch(() => [])).find(item => item.accountId === accountId);
+        if (!isCurrent()) return;
         if (!held || held.custody === 'hub' || !held.credentialId) {
           activity.settled("blocked");
           toast.error("This Calendar account could not be checked. Refresh and try again.", { className: presentationStyles.toast });
@@ -368,24 +381,32 @@ export function CalendarAgentPage({
         ...(mailAccount ? { mailAccount } : {}),
         vaultOwnerCapability: vaultOwnerToken,
         confirmLegacyTransition: terms => confirmTransition(terms, 'calendar'),
-        isCurrent: () => activeOwnerIdRef.current === operationOwnerId,
+        isCurrent,
       });
-      if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
+      if (!isCurrent()) return;
       if (!outcome.ok) {
         if (outcome.code === 'PHONE_HANDOFF_REQUIRED') requestGoogleConnectorPhoneHandoff('calendar');
         else toast.error(connectRefusalMessage(outcome.code, 'Calendar'), { className: presentationStyles.toast });
         if (outcome.code === 'SIGN_IN_CANCELLED') activity.settled("cancelled");
         return;
       }
-      // The owner-authenticated connector save already acknowledged the connection.
-      activity.settled("returned");
-      const current = await GoogleCalendarService.status(await user.getIdToken(), operationOwnerId);
-      if (activeOwnerIdRef.current === operationOwnerId) setStatus(current);
+      await verifyConnection(async next => {
+        if (!outcome.accountId) return !additional && grantsAccess(next, "default");
+        if (additional && accountId && outcome.accountId !== accountId) return false;
+        const accounts = await privateGoogleAccounts("calendar");
+        const selected = accounts.filter(row => row.accountId === outcome.accountId);
+        const row = selected[0];
+        return selected.length === 1 && !!row && row.isDefault === !additional &&
+          row.status === "connected" && row.capabilities.read &&
+          (accessLevel !== "manage" || row.capabilities.manage) &&
+          (!includeCalendarList || row.capabilities.calendarList === true) &&
+          (additional || grantsAccess(next, "default"));
+      });
       return;
     };
     try {
-      const privateAgent = status?.private_agent_required === true || await ownerUsesPrivateConnectorCustody(operationOwnerId);
-      if (activeOwnerIdRef.current !== operationOwnerId) { popup?.close(); return; }
+      const privateAgent = checkedPrivate ?? (privateConnector || await ownerUsesPrivateConnectorCustody(operationOwnerId));
+      if (!custodyCurrent()) { popup?.close(); return; }
       if (privateAgent) {
         popup?.close();
         await connectPrivately();
@@ -432,17 +453,16 @@ export function CalendarAgentPage({
           serverAuthCode: nativeResult.serverAuthCode,
           state: start.state,
         });
-        if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
-        const verifiedAccount = additional
-          ? completed.accounts?.find(account => accountId
-            ? account.account_id === accountId
-            : !status?.accounts?.some(previous => previous.account_id === account.account_id))
-          : completed;
+        if (!isCurrent()) return;
+        const completedId = "completed_account_id" in completed ? completed.completed_account_id : undefined;
+        const selectedId = additional ? completedId : "default";
         if (
-          !verifiedAccount?.connected || verifiedAccount.status === "needs_reauth" ||
-          (accessLevel === "manage" && verifiedAccount.access_level !== "manage") ||
-          (strictMeetingUpgrade && includeCalendarList && verifiedAccount.calendar_list_access !== true)
-          || (strictMeetingUpgrade && !hasCalendarMeetingFileGrant(completed, targetAccountId, meetingAccount?.provider_subject_sha256, meetingAccount?.grant_generation))
+          typeof selectedId !== "string" || !selectedId ||
+          (additional && selectedId === "default") ||
+          (accountId && selectedId !== accountId) ||
+          (completedId !== undefined && completedId !== selectedId) ||
+          !grantsAccess(completed, selectedId) ||
+          (strictMeetingUpgrade && !hasCalendarMeetingFileGrant(completed, targetAccountId, meetingAccount?.provider_subject_sha256, meetingAccount?.grant_generation))
         ) {
           throw new Error(
             accessLevel === "manage"
@@ -492,7 +512,7 @@ export function CalendarAgentPage({
         window.location.assign(start.authorize_url);
         return;
       }
-      const lifetime = popupLifetimeRef.current?.signal ?? new AbortController().signal;
+      const popupSignal = lifetime?.signal ?? new AbortController().signal;
       const cancel = new AbortController();
       popupCancelRef.current = cancel;
       setPopupWaiting(true);
@@ -503,7 +523,7 @@ export function CalendarAgentPage({
       try {
         await waitForOAuthPopup({
           popup,
-          signal: lifetime,
+          signal: popupSignal,
           cancelSignal: cancel.signal,
           expiresAt: Date.now() + CALENDAR_OAUTH_POPUP_TIMEOUT_MS,
           matches: (value) => {
@@ -517,6 +537,7 @@ export function CalendarAgentPage({
             return true;
           },
           storageValue: readGoogleOAuthPopupSettlement,
+          readStoredSettlement: () => consumeStoredGoogleOAuthPopupSettlement(attempt.attemptId),
           onFinish: (reason) => {
             finished = reason;
           },
@@ -524,27 +545,58 @@ export function CalendarAgentPage({
       } finally {
         if (popupCancelRef.current === cancel) popupCancelRef.current = null;
       }
-      if (lifetime.aborted) return;
+      if (popupSignal.aborted) return;
       setPopupWaiting(false);
       const callbackSettlement = consumeStoredGoogleOAuthPopupSettlement(
         attempt.attemptId,
       );
-      if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
+      if (!isCurrent()) return;
       const settled = settlement;
       if (finished === "settled" && settled) {
         // Tell a popup that cannot close itself (Google's opener policy) that
         // this page has taken over, so it can say so instead of looking stuck.
         const acknowledge = () => acknowledgeGoogleOAuthSettlement(attempt.attemptId, popup);
         if (settled.outcome === "succeeded") {
-          applyVerifiedSuccess(accessLevel, additional, strictMeetingUpgrade ? targetAccountId : undefined,
-            includeMeetingFiles, meetingAccount?.provider_subject_sha256, meetingAccount?.grant_generation,
-            acknowledge, () => activity.settled("returned"));
+          if (strictMeetingUpgrade) {
+            void pollCalendarMeetingGrant({
+              ownerId: operationOwnerId, targetAccountId,
+              expectedSubjectSha256: meetingAccount?.provider_subject_sha256,
+              priorGrantGeneration: meetingAccount?.grant_generation,
+              getUser: () => latestUserRef.current,
+              isCurrent,
+              onVerified: verified => { setStatus(verified); activity.settled("returned"); },
+              onSettled: acknowledge,
+            });
+          } else {
+            const verified = await verifyConnection(async next => {
+              if (!additional) return grantsAccess(next, "default");
+              if (!settled.calendarAccountHash) return false;
+              for (const row of next.accounts ?? []) {
+                const id = row.account_id;
+                if (id === "default" || (accountId && id !== accountId) || !/^[A-Za-z0-9_-]{1,128}$/.test(id)) continue;
+                if ((await calendarAccountHash(attempt, id)) === settled.calendarAccountHash) {
+                  return grantsAccess(next, id);
+                }
+              }
+              return false;
+            });
+            if (verified) {
+              morphyToast.success("Google Calendar connected.", { className: presentationStyles.toast });
+              acknowledge();
+            }
+          }
         } else {
           if (settled.outcome === "cancelled") activity.settled("cancelled");
           if (settled.outcome === "failed")
             morphyToast.error(settled.message || "Google Calendar could not be connected.", { className: presentationStyles.toast });
           acknowledge();
         }
+      } else if (!strictMeetingUpgrade) {
+        // Without an attempt-bound callback an existing grant proves nothing about this attempt.
+        if (!callbackSettlement) trackEvent("one_calendar_action", {
+          route_id: "one_calendar", action: "connected", result: finished === "expired" ? "error" : "expected_error",
+        });
+        if (finished === "expired") morphyToast.error("Calendar connection is taking too long. Check your connection and try again.");
       } else {
         await reconcileUnsettledCalendarPopup({
           operationOwnerId,
@@ -564,9 +616,10 @@ export function CalendarAgentPage({
       if (identityRef.current !== identity || activeOwnerIdRef.current !== operationOwnerId) return;
       // The hub refused because this owner's Google now lives with their private agent.
       if (error instanceof GoogleCalendarError && error.reasonCode === "google_private_agent_required") {
-        rememberPrivateConnectorCustody(operationOwnerId);
         popup?.close();
         setPopupWaiting(false);
+        if (!custodyCurrent()) return;
+        rememberPrivateConnectorCustody(operationOwnerId);
         try { await connectPrivately(); }
         catch (privateError) {
           toast.error(privateError instanceof Error ? privateError.message : "Unable to connect Calendar.", { className: presentationStyles.toast });
@@ -685,6 +738,19 @@ export function CalendarAgentPage({
     </div>
   ) : null;
 
+  // Unlock changes the vault session. Never resume an OAuth request from the old click.
+  const closeUnlock = () => setUnlockOwner(current => current === unlockOwner ? null : current);
+  const unlockDialog = user && unlockActive ? (
+    <VaultUnlockDialog
+      user={user}
+      open
+      title="Unlock vault"
+      description="Unlock your vault, then start the Calendar connection again."
+      onOpenChange={open => { if (!open) closeUnlock(); }}
+      onSuccess={closeUnlock}
+    />
+  ) : null;
+
   const disconnectDialog = (
       <NativeCalendarReactOnly><AlertDialog
         open={disconnectConfirmOpen}
@@ -730,7 +796,7 @@ export function CalendarAgentPage({
   }] });
   // The illustrated connection hero owns both the permission disclosure and its Google action.
   const nativeModel = { owner: userId, onboarding: journeyVariant === "onboarding", rootOnly: !hasWorkspace && !showConnectHero, root: nativeRoot,
-    webChild: popupWaiting || transitionPending, confirmation: disconnectConfirmOpen ? {
+    webChild: popupWaiting || transitionPending || Boolean(unlockDialog), confirmation: disconnectConfirmOpen ? {
       title: "Disconnect Google Calendar?", description: `${disconnectReview?.email ? `${disconnectReview.email} will be disconnected. ` : "This disconnects the selected Calendar account. "}Your Mail connection and other Calendar accounts stay available.`,
       confirm: { key: "confirm-disconnect", label: "Disconnect", destructive: true, enabled: !busy, pending: busy, run: () => disconnect(disconnectAccountId, disconnectReview) },
       cancelLabel: "Cancel", cancel: () => setDisconnectConfirmOpen(false),
@@ -839,7 +905,10 @@ export function CalendarAgentPage({
       <CalendarConnectedWorkspace userId={userId} status={status} busy={busy}
         onConnect={(access, includeCalendarList) => { void connect(access, includeCalendarList); }}
         onAddAccount={() => { void connect("manage", true, true, undefined, true, { mailAccess: true }); }}
-        onReconnectAccount={(accountId) => { void connect("manage", true, true, accountId); }}
+        onReconnectAccount={(accountId) => {
+          if (accountId === "default") void connect("manage", true);
+          else void connect("manage", true, true, accountId);
+        }}
         onAllowMeetingFiles={(accountId, returnContext) => { void connect("manage", true, accountId !== "default", accountId === "default" ? undefined : accountId, true, { meetingReturn: returnContext }); }}
         onDisconnectAccount={reviewDisconnect}
         onChat={(prompt, slot, invitation, attendance) => openCalendarChat(slot || invitation || attendance ? undefined : prompt?.trim() || "Summarize my calendar events and help me plan meetings", slot, invitation, attendance)}
@@ -847,6 +916,7 @@ export function CalendarAgentPage({
         onFollowupMailConnect={connectSelectedFollowupMail}
         connectionNotice={popupWaitingNotice} getIdToken={() => user.getIdToken()} connectionRevision={statusRequestRef.current} />
       {disconnectDialog}
+      {unlockDialog}
       {transitionDialog}
     </NativeCalendarRoute>;
   }
@@ -875,6 +945,7 @@ export function CalendarAgentPage({
       }}
     >
       <AppPageContentRegion className={`${CALENDAR_SETUP_REGION_CLASSNAME} ${presentationStyles.setup}`} data-calendar-presentation>
+        {unlockDialog}
         {transitionDialog}
         {checkingConnection && !connected ? (
           <div role="status" aria-live="polite" className={`${presentationStyles.status} flex items-center justify-center gap-2 text-muted-foreground`}>
