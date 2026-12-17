@@ -23,6 +23,7 @@ from google.adk.tools.tool_context import ToolContext
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.runtime_settings import pod_mode
+from hushh_mcp.services import pod_fold_checkpoint
 from hushh_mcp.services.pod_log_replay import PodLogCursor
 
 POD_TASKS_EVENT_KIND = "pod_tasks_v1"
@@ -138,6 +139,31 @@ def reviewed_task_id(proposal_id: str) -> str:
     return "task_" + hashlib.sha256(proposal_id.encode()).hexdigest()[:20]
 
 
+_CHECKPOINT_MAX_BYTES = 4 * 1024 * 1024
+
+
+def _decode_tasks(state: Any, _cursor: PodLogCursor) -> dict[str, dict[str, dict[str, Any]]]:
+    """Strict: any surprise discards the checkpoint for a full verified fold."""
+    if not isinstance(state, list):
+        raise ValueError("tasks")
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for owner_id, rows in state:
+        if not isinstance(owner_id, str) or not owner_id or owner_id in out:
+            raise ValueError("task owner")
+        tasks: dict[str, dict[str, Any]] = {}
+        for task_id, task in rows:
+            if (
+                not isinstance(task_id, str)
+                or not task_id
+                or task_id in tasks
+                or not isinstance(task, dict)
+            ):
+                raise ValueError("task")
+            tasks[task_id] = task
+        out[owner_id] = tasks
+    return out
+
+
 class PodCommitLogTasksStore:
     """PodTasksPort persisted to the pod's encrypted hash-chained commit log."""
 
@@ -151,6 +177,17 @@ class PodCommitLogTasksStore:
         self._lock = asyncio.Lock()
         self._cursor: PodLogCursor | None = None
         self._tasks: dict[str, dict[str, dict[str, Any]]] = {}
+        # Bound to this pod's log; tasks inside stay keyed by their owner.
+        pod_id = str(getattr(log, "_owner_id", None) or "")
+        self._checkpoint = pod_fold_checkpoint.FoldCheckpoint(
+            log,
+            key=pod_fold_checkpoint.TASKS_KEY,
+            owner=pod_id,
+            hushh_id=pod_id,
+            max_bytes=_CHECKPOINT_MAX_BYTES,
+            decode=_decode_tasks,
+        )
+        self._started = False
 
     async def _admit(self) -> None:
         if self._require_access is not None:
@@ -183,12 +220,27 @@ class PodCommitLogTasksStore:
             self._tasks.get(owner_id, {}).pop(task_id, None)
 
     async def _sync_locked(self) -> None:
-        records, next_cursor = await self._log.replay_since(self._cursor)
-        for record in records:
-            if isinstance(record, dict):
-                self._apply_record_locked(record)
-        self._cursor = next_cursor
+        cursor, tasks = self._cursor, self._tasks
+        if not self._started:
+            cursor, saved = await self._checkpoint.start()
+            tasks = saved or {}
+        records, next_cursor = await pod_fold_checkpoint.fold_matching(
+            self._log, cursor, {POD_TASKS_EVENT_KIND}
+        )
         await self._admit()
+        # Publish only after the fold and the owner's access are both verified.
+        self._tasks, self._started = tasks, True
+        for record in records:
+            self._apply_record_locked(record)
+        self._cursor = next_cursor
+        # Pairs keep insertion order; the sealed JSON sorts object keys.
+        await self._checkpoint.save_if_due(
+            next_cursor,
+            lambda: [
+                [owner, [[task_id, task] for task_id, task in rows.items()]]
+                for owner, rows in self._tasks.items()
+            ],
+        )
 
     async def list_tasks(
         self, owner_id: str, *, status: TaskStatusFilter = "all", limit: int = 20

@@ -649,15 +649,15 @@ async def test_pod_agent_chat_store_replays_once_per_turn_and_folds_concurrent_w
 ) -> None:
     key = b"k" * 32
     log = PodCommitLog(LocalObjectStore(str(tmp_path)), key, owner_id="ha1_owner")
-    replay_since_calls = 0
-    original_replay_since = log.replay_since
+    fold_since_calls = 0
+    original_fold_since = log.fold_since
 
-    async def _counted_replay_since(*args: Any, **kwargs: Any):
-        nonlocal replay_since_calls
-        replay_since_calls += 1
-        return await original_replay_since(*args, **kwargs)
+    async def _counted_fold_since(*args: Any, **kwargs: Any):
+        nonlocal fold_since_calls
+        fold_since_calls += 1
+        return await original_fold_since(*args, **kwargs)
 
-    log.replay_since = _counted_replay_since  # type: ignore[method-assign]
+    log.fold_since = _counted_fold_since  # type: ignore[method-assign]
     store = PodAgentChatStore(
         owner_user_id="uid-owner",
         hushh_id="ha1_owner",
@@ -676,7 +676,7 @@ async def test_pod_agent_chat_store_replays_once_per_turn_and_folds_concurrent_w
         content="first reply",
         status="complete",
     )
-    assert replay_since_calls == 1
+    assert fold_since_calls == 1
 
     # Turn 2 uses incremental replay and recovers Turn 1 history accurately.
     turn2 = await store.prepare_turn(
@@ -685,7 +685,7 @@ async def test_pod_agent_chat_store_replays_once_per_turn_and_folds_concurrent_w
         message="second message",
     )
     assert [m.content for m in turn2.history] == ["first message", "first reply"]
-    assert replay_since_calls == 2
+    assert fold_since_calls == 2
 
     # Concurrent external append from a second store is detected and folded into history.
     peer_log = PodCommitLog(LocalObjectStore(str(tmp_path)), key, owner_id="ha1_owner")
