@@ -106,7 +106,7 @@ describe("VaultFlow Set a lock visual & copy craft", () => {
 
     expect(await screen.findByText("Set a lock")).toBeVisible();
     expect(
-      screen.getByText("Only you can open what you save."),
+      screen.getByText("This password keeps your private information locked. Only you can open it."),
     ).toBeVisible();
 
     const quickUnlockRow = await screen.findByText(
