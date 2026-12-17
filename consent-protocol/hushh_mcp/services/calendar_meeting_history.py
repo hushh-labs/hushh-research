@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from hushh_mcp.services.calendar_invitations import event_bounds
 from hushh_mcp.services.calendar_schedule_service import CalendarScheduleService, day_window
+from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 
 
 async def calendar_history(
@@ -44,24 +45,30 @@ async def calendar_history(
     async def page(calendar_id: str) -> tuple[list[dict], bool]:
         if start >= end:
             return [], True
-        events, cursor = [], None
+        events, cursor, seen = [], None, set()
         async with limit:
             for _ in range(8):
-                result = await schedule.calendar.list_events(
-                    user_id=owner,
-                    calendar_id=calendar_id,
-                    start_at=start.isoformat(),
-                    end_at=end.isoformat(),
-                    query=query,
-                    show_deleted=True,
-                    expected_binding=binding,
-                    max_results=250,
-                    page_token=cursor,
-                )
+                try:
+                    result = await schedule.calendar.list_events(
+                        user_id=owner,
+                        calendar_id=calendar_id,
+                        start_at=start.isoformat(),
+                        end_at=end.isoformat(),
+                        query=query,
+                        show_deleted=True,
+                        expected_binding=binding,
+                        max_results=250,
+                        page_token=cursor,
+                    )
+                except GoogleConnectionError:
+                    return events, False
                 events.extend(result["events"])
                 cursor = result.get("next_page_token")
                 if not cursor:
                     return events, not result.get("truncated")
+                if cursor in seen:
+                    break
+                seen.add(cursor)
         return events, False
 
     pages = await asyncio.gather(
@@ -109,8 +116,6 @@ async def calendar_history(
             or query in event["cancel_reason"].casefold()
         ):
             if not event["executed"] and key not in deleted:
-                from hushh_mcp.services.google_connection_service import GoogleConnectionError
-
                 # Queries can omit ID-only deletion records. Verify recent
                 # unresolved actions by exact ID within this same held grant.
                 if unsettled >= 10:
