@@ -22,7 +22,8 @@ vi.mock("@/lib/services/private-google-connections", async importOriginal => ({
   disconnectPrivateGoogleAccount: disconnectAccount,
 }));
 
-import { resetConnectorCustodyForTests } from "@/lib/one/connector-custody";
+import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { knownConnectorCustody, resetConnectorCustodyForTests, sessionUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { GmailReceiptsService } from "@/lib/services/gmail-receipts-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
 import { calendarDisconnectReview } from "@/lib/calendar/calendar-account-status";
@@ -53,6 +54,33 @@ describe("Unified Sovereign-Pod Connector Custody across Calendar and Mail", () 
     disconnectAccount.mockReset();
     session.ownerId = "custody-owner";
     routingRead.mockReset().mockResolvedValue(false);
+  });
+
+  it("rejects a retired status hint before reading private accounts", async () => {
+    privateStatus.mockResolvedValue(connected);
+    let finish!: (value: Response) => void;
+    apiFetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const status = GoogleCalendarService.status("token", "custody-owner");
+    await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+    advanceVaultSessionEpoch();
+    finish(shared({ private_agent_required: true }));
+    await expect(status).rejects.toThrow("POD_OWNER_CHANGED");
+    expect(knownConnectorCustody("custody-owner")).toBeUndefined();
+    expect(privateStatus).not.toHaveBeenCalled();
+    expect(privateAccounts).not.toHaveBeenCalled();
+  });
+
+  it.each(["vault", "principal"])("never falls back to Shared for a retired %s lookup", async change => {
+    let finish!: (value: boolean) => void;
+    routingRead.mockImplementationOnce(() => new Promise<boolean>(resolve => { finish = resolve; }));
+    const stale = sessionUsesPrivateConnectorCustody();
+    if (change === "vault") advanceVaultSessionEpoch();
+    else session.ownerId = "replacement";
+    finish(true);
+    await expect(stale).rejects.toThrow("POD_OWNER_CHANGED");
+    expect(knownConnectorCustody(session.ownerId ?? "")).toBeUndefined();
+    await expect(sessionUsesPrivateConnectorCustody()).resolves.toBe(false);
+    expect(routingRead).toHaveBeenCalledTimes(2);
   });
 
   it("routes Confidential Sandbox and BYOC owners directly to their private agent on Turn 1 without touching the hub", async () => {
