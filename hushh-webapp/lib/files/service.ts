@@ -34,6 +34,11 @@ export type FileEntry = {
   revision: number;
   organization?: { state: string; code?: string };
 };
+export type FilesSearchHit = FileEntry & {
+  match: "name" | "content";
+  matchedLine?: string;
+  path?: string;
+};
 export type FilesPurgeReceipt = {
   operation: "purge";
   files: number;
@@ -337,6 +342,16 @@ export const FilesService = {
     invalidateFilesMutationCache(filesCacheOwner());
     notifyPodFilesUpdated(operation);
     return res;
+  },
+  /** Owner search over names and words inside small text files (own agent). */
+  search: async (query: string, signal?: AbortSignal) => {
+    const res = await json<{ entries: FilesSearchHit[] }>(
+      `search?${new URLSearchParams({ q: query.slice(0, 200) })}`,
+      undefined,
+      "GET",
+      signal,
+    );
+    return res.entries;
   },
   /** Save edited text over a .txt or .md file; a stale revision is refused. */
   replaceText: async (entry: FileEntry, text: string, signal?: AbortSignal) => {
