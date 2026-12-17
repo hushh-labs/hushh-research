@@ -1878,3 +1878,6 @@ tests/test_consent_revoke_targets_one_person.py
 
 # One reports a Feed dismissal truthfully and never asks to dismiss twice.
 tests/test_feed_dismiss_tool_outcomes.py
+
+# At the chat limit One names it and offers the way on.
+tests/test_chat_limit_reached.py
