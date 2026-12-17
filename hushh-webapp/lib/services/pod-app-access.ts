@@ -234,7 +234,10 @@ export function isOwnerPodRoute(route: string): boolean {
       process.env.NEXT_PUBLIC_APP_ENV === "uat" && resolveDiagnosticEnvironment() === "uat" &&
       !Capacitor.isNativePlatform();
   }
-  if (route === PLAID_CHAT_RESULT) return resolveAppEnvironment() === "development";
+  if (route === PLAID_CHAT_RESULT) {
+    const env = resolveAppEnvironment();
+    return env === "development" || env === "uat";
+  }
   if (OWNER_POD_ROUTES.has(route) || OWNER_POD_AGENT_ROUTES.has(route))
     return true;
   return OWNER_POD_ROUTE_PATTERNS.some((pattern) => pattern.test(route));
