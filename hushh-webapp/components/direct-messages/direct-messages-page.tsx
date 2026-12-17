@@ -3260,7 +3260,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   </AgentDockPortal> : null}
               <MessageInfoDialog open={Boolean(infoMessage)} onOpenChange={open => { if (!open) setInfoSelection(null); }}
                 sentAt={infoMessage?.createdAt} editedAt={infoMessage?.editedAt}
-                receipt={infoMessage?.senderIsViewer ? { kind: "people", delivered: Boolean(infoMessage.deliveredAt), readAt: infoMessage.readAt } : undefined}
+                receipt={infoMessage?.senderIsViewer ? { kind: "people", delivered: Boolean(infoMessage.deliveredAt), deliveredAt: infoMessage.deliveryAcknowledgedAt, readAt: infoMessage.readAt } : undefined}
                 onCloseAutoFocus={event => {
                   event.preventDefault();
                   const focus = infoFocus.current;
