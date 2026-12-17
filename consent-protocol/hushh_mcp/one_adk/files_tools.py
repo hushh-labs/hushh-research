@@ -89,6 +89,13 @@ _TEXT_EXTS = frozenset(
     }
 )
 _TRANSIENT_STORAGE_ERRORS = (PodMultiCloudStorageError, TimeoutError, OSError)
+# Content search reads plaintext only here, on the owner's own agent, which
+# already holds it; nothing is indexed or copied elsewhere. Bounded so a
+# search stays a quick chat turn.
+_MAX_CONTENT_SCAN_FILES = 60
+_MAX_CONTENT_SCAN_BYTES = CHUNK_BYTES
+_CONTENT_MATCH_SCORE = 50
+_MAX_MATCHED_LINE_CHARS = 200
 
 
 def _storage_unavailable_response() -> dict[str, Any]:
@@ -175,6 +182,67 @@ def _match_score(query: str, entry: dict[str, Any], rel_path: str) -> int:
             elif q_compact and len(q_compact) >= 4 and q_compact in c_compact:
                 best = max(best, 60)
     return best
+
+
+def _matched_line(text: str, query: str) -> str | None:
+    """Return the first line that contains the query (or all of its words)."""
+    needle = str(query or "").strip().lower()
+    tokens = [tok for tok in _normalize_text(needle).split() if tok]
+    if not needle or not tokens:
+        return None
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        lowered = line.lower()
+        if not line:
+            continue
+        if needle in lowered:
+            at = lowered.index(needle)
+        elif all(tok in lowered for tok in tokens):
+            at = lowered.index(tokens[0])
+        else:
+            continue
+        if len(line) <= _MAX_MATCHED_LINE_CHARS:
+            return line
+        start = max(0, min(at - 60, len(line) - _MAX_MATCHED_LINE_CHARS))
+        clipped = line[start : start + _MAX_MATCHED_LINE_CHARS]
+        prefix = "…" if start > 0 else ""
+        suffix = "…" if start + _MAX_MATCHED_LINE_CHARS < len(line) else ""
+        return f"{prefix}{clipped}{suffix}"
+    return None
+
+
+async def _content_matches(
+    library: Any,
+    query: str,
+    candidates: list[tuple[dict[str, Any], str]],
+) -> list[tuple[dict[str, Any], str, str]]:
+    """Scan small text files for the query, honouring the same per-file
+    exclusions as read_file."""
+    readable = [
+        (entry, rel_path)
+        for entry, rel_path in candidates
+        if entry.get("kind") == "file"
+        and entry.get("state") == "ready"
+        and 0 < int(entry.get("size") or 0) <= _MAX_CONTENT_SCAN_BYTES
+        and Path(str(entry.get("name") or "")).suffix.lower() in _TEXT_EXTS
+    ]
+    readable.sort(key=lambda item: int(item[0].get("updatedAt") or 0), reverse=True)
+    hits: list[tuple[dict[str, Any], str, str]] = []
+    for entry, rel_path in readable[:_MAX_CONTENT_SCAN_FILES]:
+        file_id = str(entry["id"])
+        try:
+            await analysis_policy.analysis_allowed(
+                library, file_id, require_background_analysis=False
+            )
+        except FilesRefused:
+            continue
+        text = _decode_bytes_text(await library.read_chunk(file_id, 0))
+        if text is None:
+            continue
+        line = _matched_line(text, query)
+        if line is not None:
+            hits.append((entry, rel_path, line))
+    return hits
 
 
 async def _collect_entries(
@@ -636,7 +704,12 @@ async def search_files(
     limit: int = 20,
     include_drive: bool = True,
 ) -> dict[str, Any]:
-    """Search private One Files (and connected Google Drive when enabled) with tappable preview cards."""
+    """Search private One Files by name and by words inside text files (and connected
+    Google Drive when enabled), with tappable preview cards.
+
+    Content hits carry ``match: "content"`` and ``matched_line``: quote that line
+    so the owner sees why the file matched.
+    """
     if _foreground.get() is not None:
         return {"status": "blocked", "code": "FILES_PROJECTION_UNAVAILABLE"}
     require_bg = _job_target.get() is not None
@@ -666,6 +739,32 @@ async def search_files(
                                 "preview_card": _preview_card_for_entry(
                                     entry, source="one_files", rel_path=rel_path
                                 ),
+                            },
+                        )
+                    )
+            if not require_bg:
+                name_hits = {str(item[1].get("id")) for item in scored}
+                unmatched = [
+                    (entry, rel_path)
+                    for entry, rel_path in collected
+                    if str(entry.get("id")) not in name_hits
+                ]
+                for entry, rel_path, line in await _content_matches(library, query, unmatched):
+                    scored.append(
+                        (
+                            _CONTENT_MATCH_SCORE,
+                            {
+                                **entry,
+                                "path": rel_path,
+                                "source": "one_files",
+                                "match": "content",
+                                "matched_line": line,
+                                "preview_card": {
+                                    **_preview_card_for_entry(
+                                        entry, source="one_files", rel_path=rel_path
+                                    ),
+                                    "matchedLine": line,
+                                },
                             },
                         )
                     )
