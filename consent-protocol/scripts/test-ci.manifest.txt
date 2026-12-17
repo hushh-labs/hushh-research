@@ -861,6 +861,10 @@ tests/test_pod_session_authority.py
 tests/test_pod_turn_route.py
 tests/test_pod_turn_memory_authority.py
 tests/test_pod_files_library.py
+tests/test_pod_files_purge.py
+tests/test_pod_files_edit_text.py
+tests/test_pod_files_owner_search.py
+tests/test_floci_files_purge_wire.py
 tests/test_pod_files_routes.py
 tests/test_pod_files_jobs.py
 # Managed Files updates must stay owner-fenced and never infer cleanup from a cancelled task.
