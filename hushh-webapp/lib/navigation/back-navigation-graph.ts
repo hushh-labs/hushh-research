@@ -861,7 +861,10 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
               fromProfile
                 ? { label: "Profile", href: ROUTES.PROFILE }
                 : { label: "Dashboard", href: ROUTES.ONE_HOME },
-              { label: "Location", href: ROUTES.ONE_LOCATION },
+              {
+              label: "Location",
+              href: `${ROUTES.ONE_LOCATION}?view=${encodeURIComponent(hubView || "now")}`,
+            },
               {
                 label: smsContactsSource === "sos" ? "Save My Soul" : "Settings",
                 href: `${ROUTES.ONE_LOCATION}?action=${resolveSmsContactsBackAction(smsContactsSource)}`,
@@ -902,7 +905,10 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
             fromProfile
               ? { label: "Profile", href: ROUTES.PROFILE }
               : { label: "Dashboard", href: ROUTES.ONE_HOME },
-            { label: "Location", href: ROUTES.ONE_LOCATION },
+            {
+              label: "Location",
+              href: `${ROUTES.ONE_LOCATION}?view=${encodeURIComponent(hubView || "now")}`,
+            },
             { label: oneLocationActionLabel(action) },
           ],
         };
