@@ -94,6 +94,42 @@ def _clean_text(value: object, *, limit: int) -> str:
     return "".join(ch for ch in text if ch.isprintable())[:limit].strip()
 
 
+def _split_focus_topics(raw: str, *, limit: int = 10) -> list[str]:
+    """Split semicolon/comma-separated topics without breaking inside parentheses or numbers like $1,452."""
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    length = len(raw)
+    for idx, ch in enumerate(raw):
+        if ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == ";" and depth == 0:
+            chunk = "".join(buf).strip()
+            if chunk:
+                parts.append(chunk)
+            buf = []
+        elif ch == "," and depth == 0:
+            prev_is_digit = idx > 0 and raw[idx - 1].isdigit()
+            next_is_digit = idx + 1 < length and raw[idx + 1].isdigit()
+            if prev_is_digit and next_is_digit:
+                buf.append(ch)
+            else:
+                chunk = "".join(buf).strip()
+                if chunk:
+                    parts.append(chunk)
+                buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        parts.append(tail)
+    return parts[:limit]
+
+
 def _admit_owner(tool_context: ToolContext) -> tuple[str | None, dict[str, Any] | None]:
     state = getattr(tool_context, "state", None)
     if state is None:
@@ -624,9 +660,7 @@ async def prepare_advisor_review_brief(
             "message": "Provide at least one focus topic for the advisor review brief.",
         }
 
-    topics = [
-        part.strip() for part in clean_topics_raw.replace(";", ",").split(",") if part.strip()
-    ][:10]
+    topics = _split_focus_topics(clean_topics_raw, limit=10)
 
     is_general = clean_crd.lower() in {"general", "tbd", "unassigned", "any"}
     matched_advisor: dict[str, Any] | None = None
