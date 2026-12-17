@@ -1628,7 +1628,6 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     },
     [user, userId],
   );
->>>>>>> origin/dev
   const chatPeople = new Set(inboxItems.map(chat => chat.peerPersonRef));
   const connectedPeople = isFilteredInbox ? [] : connectedSearch.items.filter(person => !person.publicPersonRef || !chatPeople.has(person.publicPersonRef));
   const connectionEmails = new Map(connectedSearch.items.filter(person => person.publicPersonRef && person.email?.trim()).map(person => [person.publicPersonRef!, person.email!.trim()] as const));
