@@ -16,12 +16,16 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import asdict, dataclass
 from typing import Any, Optional
 
 from hushh_mcp.services.pod_bounded_object import ObjectReadTooLarge
-from hushh_mcp.services.pod_commit_log import PodLogCursor, PodLogTampered
+from hushh_mcp.services.pod_commit_log import (
+    PodLogConflict,
+    PodLogCursor,
+    PodLogTampered,
+)
 from hushh_mcp.services.pod_object_version import ObjectVersion
 
 logger = logging.getLogger(__name__)
@@ -29,6 +33,11 @@ logger = logging.getLogger(__name__)
 # Every fold checkpoint slot is listed here so erasure closes it.
 FEEDBACK_KEY = "projections/feedback-v1.bin"
 CORE_FILES_KEY = "projections/core-files-v1.bin"
+TASKS_KEY = "projections/tasks-v1.bin"
+SPECIALIST_CHAT_KEY = "projections/specialist-chat-v1.bin"
+
+INTERVAL = 64
+MAX_MATCHING_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -132,4 +141,89 @@ async def save(
     return written
 
 
-__all__ = ["CORE_FILES_KEY", "FEEDBACK_KEY", "LoadedCheckpoint", "load", "save"]
+async def fold_matching(
+    log: Any, cursor: Optional[PodLogCursor], kinds: Collection[str]
+) -> tuple[list[dict[str, Any]], Optional[PodLogCursor]]:
+    """Verified records of ``kinds`` after ``cursor``, oldest first, and the new cursor.
+
+    The whole chain back to the anchor is verified, but only matching records are
+    held and counted against the byte bound, so a long unrelated history never
+    refuses. Nothing is returned unless the complete fold verified.
+    """
+    matching: list[dict[str, Any]] = []
+    size = 0
+
+    def visit(record: dict[str, Any]) -> None:
+        nonlocal size
+        if record.get("kind") not in kinds:
+            return
+        size += len(json.dumps(record.get("payload"), ensure_ascii=False).encode("utf-8"))
+        if size > MAX_MATCHING_BYTES:
+            raise PodLogConflict("the matching record byte limit was exceeded")
+        matching.append(record)
+
+    next_cursor = await log.fold_since(cursor, visit)
+    matching.reverse()
+    return matching, next_cursor
+
+
+class FoldCheckpoint:
+    """One reader's slot: start from it once, then save every ``INTERVAL`` records."""
+
+    def __init__(
+        self,
+        log: Any,
+        *,
+        key: str,
+        owner: str,
+        hushh_id: str,
+        max_bytes: int,
+        decode: Callable[[Any, PodLogCursor], Any],
+    ) -> None:
+        self._log, self._decode = log, decode
+        self._binding: dict[str, Any] = {
+            "key": key,
+            "owner": owner,
+            "hushh_id": hushh_id,
+            "max_bytes": max_bytes,
+        }
+        self._generation: Optional[ObjectVersion] = None
+        self._saved_seq = 0
+
+    async def start(self) -> tuple[Optional[PodLogCursor], Any]:
+        """The verified anchor and its state, or ``(None, None)`` for a full fold."""
+        store = getattr(self._log, "_store", None)
+        if not self._binding["hushh_id"] or not callable(getattr(store, "put_if_generation", None)):
+            return None, None
+        loaded = await load(self._log, decode=self._decode, **self._binding)
+        self._generation = loaded.generation
+        self._saved_seq = loaded.cursor.seq if loaded.cursor else 0
+        return loaded.cursor, loaded.state
+
+    async def save_if_due(self, cursor: Optional[PodLogCursor], encode: Callable[[], Any]) -> None:
+        if (
+            cursor is None
+            or self._generation is None
+            or (self._saved_seq and cursor.seq - self._saved_seq < INTERVAL)
+        ):
+            return
+        # A lost or failed save leaves None: this reader never writes the slot again.
+        generation, self._generation = self._generation, None
+        written = await save(
+            self._log, cursor=cursor, state=encode(), generation=generation, **self._binding
+        )
+        if written is not None:
+            self._generation, self._saved_seq = written, cursor.seq
+
+
+__all__ = [
+    "CORE_FILES_KEY",
+    "FEEDBACK_KEY",
+    "SPECIALIST_CHAT_KEY",
+    "TASKS_KEY",
+    "FoldCheckpoint",
+    "LoadedCheckpoint",
+    "fold_matching",
+    "load",
+    "save",
+]

@@ -13,18 +13,22 @@ from typing import Optional
 
 import pytest
 
-from hushh_mcp.one_adk import core_files_tools
+from hushh_mcp.one_adk import core_files_tools, tasks_feed_tools
 from hushh_mcp.one_adk.core_files_tools import PodCommitLogCoreFilesStore
-from hushh_mcp.services import pod_fold_checkpoint, pod_message_feedback
+from hushh_mcp.one_adk.tasks_feed_tools import PodCommitLogTasksStore
+from hushh_mcp.services import pod_agent_chat_store, pod_fold_checkpoint, pod_message_feedback
+from hushh_mcp.services.pod_agent_chat_store import PodAgentChatStore
 from hushh_mcp.services.pod_commit_log import (
     LocalObjectStore,
     PodCommitLog,
+    PodLogConflict,
     PodLogCursor,
     PodLogFenced,
     PodLogTampered,
 )
 from hushh_mcp.services.pod_memory_service import build_pod_memory_service
 from hushh_mcp.services.pod_recovery_projection import OwnerRecoveryProjection
+from hushh_mcp.services.pod_runtime_writer import LEASE_MS, RuntimeWriter
 
 KEY = b"H" * 32
 HUSHH_ID = "synthetic-pod"
@@ -517,3 +521,226 @@ async def test_failed_checkpoint_write_never_fails_the_read(tmp_path, monkeypatc
 
     monkeypatch.setattr(store, "put_if_generation", unavailable)
     assert await _files(_open(store)).list_overrides(OWNER) == CORE_FILES
+
+
+# -- histories longer than the bounded replay limit ----------------------------------
+
+LIMIT = 64 * 1024
+
+
+@pytest.fixture
+def small_limit(monkeypatch):
+    """Lower the 64 MB replay limit, so a few records stand in for a long history."""
+    monkeypatch.setitem(PodCommitLog.replay_since.__kwdefaults__, "max_bytes", LIMIT)
+
+
+async def _unrelated(log: PodCommitLog, *, records: int = 50) -> None:
+    for index in range(records):
+        await log.append("conversation_fixture", {"index": index, "body": BODY})
+
+
+def _tasks(log: PodCommitLog) -> PodCommitLogTasksStore:
+    return PodCommitLogTasksStore(log)
+
+
+def _chat(log: PodCommitLog, agent: str = "email") -> PodAgentChatStore:
+    async def allow() -> None:
+        return None
+
+    return PodAgentChatStore(
+        owner_user_id=OWNER,
+        hushh_id=HUSHH_ID,
+        log=log,
+        require_access=allow,
+        agent_id=agent,
+        model="synthetic-model",
+    )
+
+
+async def _long_task_history(store: CountingStore) -> tuple[PodCommitLog, dict[str, str]]:
+    log = _open(store)
+    tasks = _tasks(log)
+    ids = {
+        name: (await tasks.create_task(OWNER, title=name))["task_id"]
+        for name in ("open", "done", "gone")
+    }
+    await _unrelated(log)
+    await tasks.complete_task(OWNER, ids["done"])
+    assert await tasks.remove_task(OWNER, ids["gone"])
+    await store.delete(pod_fold_checkpoint.TASKS_KEY)
+    store.reset()
+    return log, ids
+
+
+async def _task_state(log: PodCommitLog) -> dict[str, bool]:
+    return {row["title"]: row["completed"] for row in await _tasks(log).list_tasks(OWNER)}
+
+
+async def test_tasks_survive_a_history_longer_than_the_replay_limit(tmp_path, small_limit):
+    store = CountingStore(str(tmp_path))
+    writer, ids = await _long_task_history(store)
+    with pytest.raises(PodLogConflict):  # the limit itself is unchanged
+        await _open(store).replay_since(None)
+
+    assert await _task_state(_open(store)) == {"open": False, "done": True}
+    assert store.record_reads > 50  # the full fold, once
+    await writer.append("conversation_fixture", {"index": "new"})
+    store.reset()
+    assert await _task_state(_open(store)) == {"open": False, "done": True}
+    assert store.record_reads <= 2
+    assert await _tasks(_open(store)).get_task(OWNER, ids["gone"]) is None
+    assert await _tasks(_open(store)).list_tasks("owner-b") == []
+
+    # A write needs the same history as a read, so it must not refuse either.
+    await _tasks(_open(store)).create_task(OWNER, title="later")
+    assert not await _tasks(_open(store)).remove_task(OWNER, ids["gone"])
+    assert await _tasks(_open(store)).remove_task(OWNER, ids["open"])
+    assert await _task_state(_open(store)) == {"done": True, "later": False}
+
+
+async def test_specialist_chat_survives_a_history_longer_than_the_replay_limit(
+    tmp_path, small_limit
+):
+    store = CountingStore(str(tmp_path))
+    writer = _open(store)
+    turn = await _chat(writer).prepare_turn(user_id=OWNER, message="private first question")
+    conversation = turn.conversation_id
+    await _unrelated(writer)
+    await store.delete(pod_fold_checkpoint.SPECIALIST_CHAT_KEY)
+
+    second = await _chat(_open(store)).prepare_turn(
+        user_id=OWNER, message="second", conversation_id=conversation
+    )
+    assert [m.content for m in second.history] == ["private first question"]
+    store.reset()
+    restarted = _chat(_open(store))
+    third = await restarted.prepare_turn(
+        user_id=OWNER, message="third", conversation_id=conversation
+    )
+    assert [(m.id, m.content) for m in third.history] == [
+        (turn.user_message_id, "private first question"),
+        (second.user_message_id, "second"),
+    ]
+    assert store.record_reads <= 3
+    # Another specialist never sees it, and nothing readable is at rest.
+    assert (
+        await _chat(_open(store), "location").get_recent_messages(conversation, user_id=OWNER) == []
+    )
+    sealed = await store.get(pod_fold_checkpoint.SPECIALIST_CHAT_KEY)
+    assert sealed and b"private" not in sealed
+
+
+async def test_specialist_chat_limit_counts_only_specialist_messages(tmp_path, monkeypatch):
+    monkeypatch.setattr(pod_agent_chat_store, "_MAX_RECORDS", 2)
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _unrelated(log, records=5)
+    chat = _chat(log)
+    turn = await chat.prepare_turn(user_id=OWNER, message="one")
+    await chat.prepare_turn(user_id=OWNER, message="two", conversation_id=turn.conversation_id)
+    await chat.prepare_turn(user_id=OWNER, message="three", conversation_id=turn.conversation_id)
+    for handle in (log, _open(store)):
+        with pytest.raises(pod_agent_chat_store.PodAgentChatStoreError, match="limit exceeded"):
+            await _chat(handle).prepare_turn(user_id=OWNER, message="four")
+
+
+async def test_matching_records_stay_bounded(tmp_path, monkeypatch):
+    monkeypatch.setattr(pod_fold_checkpoint, "MAX_MATCHING_BYTES", LIMIT)
+    log = _open(CountingStore(str(tmp_path)))
+    await _unrelated(log)
+    with pytest.raises(PodLogConflict):
+        await pod_fold_checkpoint.fold_matching(log, None, {"conversation_fixture"})
+
+
+async def _chat_state(log: PodCommitLog):
+    return [
+        m.content for m in await _chat(log).get_recent_messages("conversation-1", user_id=OWNER)
+    ]
+
+
+async def _slot_history(store: CountingStore, key: str):
+    """(reader, expected) for one slot, with its checkpoint saved at the head."""
+    if key == pod_fold_checkpoint.TASKS_KEY:
+        await _long_task_history(store)
+        read, expected = _task_state, {"open": False, "done": True}
+    else:
+        log = _open(store)
+        await _chat(log).prepare_turn(
+            user_id=OWNER, message="first", conversation_id="conversation-1"
+        )
+        await _unrelated(log)
+        await store.delete(key)
+        read, expected = _chat_state, ["first"]
+    assert await read(_open(store)) == expected
+    return read, expected
+
+
+SLOTS = [pod_fold_checkpoint.TASKS_KEY, pod_fold_checkpoint.SPECIALIST_CHAT_KEY]
+
+
+@pytest.mark.parametrize("key", SLOTS)
+@pytest.mark.parametrize("damage", ["corrupt", "oversized", "foreign", "bad_state"])
+async def test_unusable_reader_checkpoint_falls_back_to_the_log(tmp_path, monkeypatch, key, damage):
+    store = CountingStore(str(tmp_path))
+    read, expected = await _slot_history(store, key)
+    good, generation = await store.get_with_generation(key)
+    log = _open(store)
+    value = log._unseal(good)
+    if damage == "corrupt":
+        await store.put_if_generation(key, good[:-1] + bytes([good[-1] ^ 1]), generation)
+    elif damage == "oversized":
+        for module in (tasks_feed_tools, pod_agent_chat_store):
+            monkeypatch.setattr(module, "_CHECKPOINT_MAX_BYTES", 16)
+    else:
+        if damage == "foreign":
+            value["hushhId"] = "another-pod"
+        value["state"] = [["owner-a", "not rows"], [1, 2]]
+        await store.put_if_generation(key, log._seal(value), generation)
+    store.reset()
+    assert await read(_open(store)) == expected
+    assert store.record_reads > 50
+
+
+@pytest.mark.parametrize("key", SLOTS)
+async def test_reader_checkpoint_refuses_rollback_and_closes_on_erasure(tmp_path, key):
+    from hushh_mcp.services.pod_crypto_erase import ERASED_PROJECTION, _close_fences
+
+    store = CountingStore(str(tmp_path))
+    log = _open(store)
+    await _unrelated(log, records=1)
+    old_head = await store.get(PodCommitLog.HEAD)
+    read, _ = await _slot_history(store, key)
+    newest, generation = await store.get_with_generation(PodCommitLog.HEAD)
+    rolled = await store.put_if_generation(PodCommitLog.HEAD, old_head, generation)
+    with pytest.raises(PodLogTampered):
+        await read(_open(store))
+    await store.put_if_generation(PodCommitLog.HEAD, newest, rolled)
+
+    await _open(store).fence_for_erasure(owner_id=HUSHH_ID, attempt_id="erase-1")
+    await _close_fences(store)
+    assert await store.get(key) == ERASED_PROJECTION
+    with pytest.raises(PodLogFenced):
+        await read(_open(store))
+    assert await store.get(key) == ERASED_PROJECTION
+
+
+async def test_writer_authority_survives_a_long_unrelated_history(tmp_path, small_limit):
+    clock = [1_000]
+    store = CountingStore(str(tmp_path))
+
+    def writer(name: str) -> RuntimeWriter:
+        return RuntimeWriter(HUSHH_ID, name, f"rev-{name}", "update", clock=lambda: clock[0])
+
+    first = writer("a")
+    await first.append(_open(store), "fact", "a", None)
+    await _unrelated(_open(store))
+
+    # A restarted competitor reads the complete authority and is still refused.
+    with pytest.raises(PodLogFenced):
+        await writer("b").append(_open(store), "fact", "b", None)
+    clock[0] += LEASE_MS
+    successor = writer("b")
+    await successor.append(_open(store), "fact", "b", None)
+    assert successor.lease["generation"] == 2
+    with pytest.raises(PodLogFenced):
+        await first.append(_open(store), "fact", "stale", None)
