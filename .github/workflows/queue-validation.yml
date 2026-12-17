@@ -27,8 +27,8 @@ jobs:
       pull-requests: read
     name: "Merge authority and tested inputs"
     runs-on: ubuntu-24.04
-    # Covers the Main permission run's runner wait (AUTHORITY_WAIT_SECONDS).
-    timeout-minutes: 40
+    # Covers the Main permission run's full wait: AUTHORITY_QUEUE_WAIT_SECONDS plus AUTHORITY_WAIT_SECONDS.
+    timeout-minutes: 45
     outputs:
       reuse: ${{ steps.plan.outputs.reuse }}
       # A rerun of only the failed gate keeps this attempt's receipt name.
@@ -73,7 +73,7 @@ jobs:
     needs: [admission, combined-checks]
     if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - name: Require an unambiguous validation result
         env:

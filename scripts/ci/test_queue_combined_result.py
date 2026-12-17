@@ -1392,3 +1392,18 @@ def test_pr_run_that_deferred_database_contracts_is_never_queue_or_admin_proof(
     assert queue.reusable(state, [validation], read=read, reasons=reasons) is reusable_expected
     if not reusable_expected:
         assert reasons and reasons[0].startswith("combined_inputs_differ")
+
+
+def test_queue_jobs_outlast_the_whole_permission_wait():
+    # A shorter job limit cuts the wait off and rejects a PR whose permission was still coming.
+    import yaml
+
+    import github_team_authority as team
+
+    root = Path(__file__).resolve().parents[2]
+    jobs = yaml.safe_load((root / ".github/workflows/queue-validation.yml").read_text())["jobs"]
+    setup_seconds = 300
+    needed = team.AUTHORITY_QUEUE_WAIT_SECONDS + team.AUTHORITY_WAIT_SECONDS + setup_seconds
+    waiting = {name: job["timeout-minutes"] * 60 for name, job in jobs.items() if "timeout-minutes" in job}
+    assert len(waiting) == 2, waiting
+    assert all(limit >= needed for limit in waiting.values()), waiting
