@@ -38,21 +38,13 @@ import type { FilesAction } from "./files-settings-panel";
 import { DeleteForeverDialog } from "./files-delete-forever";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ScheduleFileDialog } from "@/components/scheduled-tasks/schedule-file-dialog";
+import { formatFileSize } from "@/lib/files/file-details";
 export type FileEdit = {
   entry?: FileEntry;
   operation: "rename" | "move" | "create";
   value: string;
 };
 
-function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${Math.max(1, Math.round(kb))} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb.toFixed(1)} MB`;
-  return `${(mb / 1024).toFixed(2)} GB`;
-}
 export function FilesEntryRow({
   entry,
   busy,
