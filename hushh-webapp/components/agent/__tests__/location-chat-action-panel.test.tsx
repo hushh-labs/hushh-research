@@ -217,7 +217,7 @@ test.each(["paused after review", "revoked after encryption", "reduced after enc
       ownerId={ownerId} token="token" allowReview onUnlock={() => {}} onConversationText={text}
       onConversationReply={(_id, handler) => { reply = handler; }} />);
     try {
-      await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Reply yes to share"));
+      await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Tap Share live location or reply yes."));
       if (scenario === "paused after review" || scenario.endsWith("after encryption")) {
         if (scenario === "paused after review") updateOneLocationControlState(ownerId, current => ({ ...current, paused: true }));
         else if (scenario.startsWith("account")) vi.mocked(getLocationAccountSettings)
@@ -317,7 +317,7 @@ test("returning from setup resolves the audience again and requires new consent"
   render(<LocationChatActionPanel proposal={{ id: "setup-origin", action: "share_live", conversation: true, people: ["Maya"], durationHours: 1 }}
     ownerId="owner" token="token" allowReview afterSetup onUnlock={() => {}} claimDirectShare={claim} claimEnable={claim}
     onConversationText={text} onConversationReply={(_id, handle) => { reply = handle; }} />);
-  await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Share your live location with Maya for 1 hour?"));
+  await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Share your live location with Maya for 1 hour. Tap Share live location or reply yes."));
   expect(prepareMainLocationPlan).toHaveBeenCalledWith("token", expect.objectContaining({ durationHours: 1 }), target);
   expect(claim).not.toHaveBeenCalled();
   act(() => { expect(reply!("cancel")).toBe(true); });
@@ -579,7 +579,7 @@ test("a typed choice and duration bind an encrypted share to the reviewed recipi
   act(() => { expect(reply!("2")).toBe(true); });
   await waitFor(() => expect(text).toHaveBeenLastCalledWith("proposal", expect.stringContaining("How long")));
   act(() => { expect(reply!("30 minutes")).toBe(true); });
-  await waitFor(() => expect(text).toHaveBeenLastCalledWith("proposal", expect.stringContaining("30 min? Reply yes")));
+  await waitFor(() => expect(text).toHaveBeenLastCalledWith("proposal", expect.stringContaining("30 min. Tap ")));
   expect(prepareMainLocationPlan).toHaveBeenCalledExactlyOnceWith("owner-token", expect.objectContaining({ durationHours: 0.5 }), targets[1]);
   expect(reply!("yes, but send it to someone else")).toBe(false);
   expect(executeMainLocationPlan).not.toHaveBeenCalled();
@@ -672,7 +672,9 @@ test.each(["exact", "exact suffixed", "changed roster", "changed scope", "sharin
       expect(executeMainLocationPlan).toHaveBeenCalledExactlyOnceWith("token", plan.planId, expect.objectContaining({ recipientKeyId: "maya-key" }));
       expect(resolveMainLocationChoices).toHaveBeenCalledWith(expect.objectContaining({ proposal: expect.objectContaining({ circles: ["nm circle"] }) }));
     } else {
-      await waitFor(() => expect(text).toHaveBeenCalledWith("direct", expect.stringMatching(/Reply yes|fresh review/)));
+      // A superseded command (changed scope) stops quietly; the others explain the change.
+      if (scenario !== "changed scope") await waitFor(() => expect(text).toHaveBeenCalledWith("direct", expect.stringMatching(/Tap Try again|fresh review|send the request again/)));
+      else await waitFor(() => expect(expandMainLocationTarget).toHaveBeenCalledTimes(2));
       expect(executeMainLocationPlan).not.toHaveBeenCalled();
     }
     expect(claim).toHaveBeenCalledTimes(1);
@@ -749,7 +751,7 @@ test("a large reviewed Circle exposes its names in pages and reports only confir
       onConversationReply={(_id, handle) => { reply = handle; }} />
   );
   const { rerender } = render(panel());
-  await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Ask 8 members of the NM circle to share their location for 1 hour?"));
+  await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Ask 8 members of the NM circle to share their location for 1 hour. Tap Send location request or reply yes."));
   expect(text.mock.lastCall![1]).not.toContain("Member 1");
   act(() => { expect(reply!("names")).toBe(true); });
   await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Member 5"));
@@ -801,7 +803,7 @@ test("an explicit stop for everyone reviews every active outgoing grant before r
   render(<LocationChatActionPanel proposal={{ id: "stop-all", action: "stop", direction: "all", conversation: true }}
     ownerId="owner" token="token" allowReview onUnlock={() => {}} onConversationText={text}
     onConversationReply={(_id, handle) => { reply = handle; }} />);
-  await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Stop sharing your location with Ankit and Maya?"));
+  await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Stop sharing your location with Ankit and Maya. Tap Stop sharing or reply yes."));
   expect(executeMainLocationPlan).not.toHaveBeenCalled();
   act(() => { expect(reply!("yes")).toBe(true); });
   await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("Stopped sharing your location with Ankit and Maya."));
@@ -1245,4 +1247,21 @@ test("after a failed send in chat the button and the text both say Try again", a
   fireEvent.click(retry);
   await waitFor(() => expect(executeMainLocationPlan).toHaveBeenCalledOnce());
   expect(prepareMainLocationPlan).toHaveBeenCalledOnce();
+});
+
+test("a review names the person and shows masked digits only to tell two people apart", () => {
+  const plan = (id: string, label: string) => ({ planId: id, action: "share_live" as const, status: "pending" as const,
+    personUserId: id, personDisplayLabel: label, durationHours: 0.5, durationMode: "timed" as const });
+  const unique = [{ label: "Maya", personUserId: "maya", detail: "Connection · ****1234" }];
+  expect(locationReviewText([plan("maya", "Maya - ****1234")], unique, "Share live location"))
+    .toBe("Share your live location with Maya for 30 min. Tap Share live location or reply yes.");
+  const twins = [
+    { label: "Maya", personUserId: "maya-1", detail: "Connection · ****1234" },
+    { label: "Maya", personUserId: "maya-2", detail: "Connection · ****9876" },
+  ];
+  expect(locationReviewText([plan("maya-1", "Maya - ****1234"), plan("maya-2", "Maya - ****9876")], twins))
+    .toContain("Maya (Connection · ****1234) and Maya (Connection · ****9876)");
+  const once = { ...plan("maya", "Maya"), shareMode: "static_pin" as const };
+  expect(locationReviewText([once], unique, "Send current location"))
+    .toBe("Send your current location once to Maya. It will not update. Tap Send current location or reply yes.");
 });

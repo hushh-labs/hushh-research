@@ -72,6 +72,35 @@ const titles: Record<MainLocationAction, string> = {
 const initialDurations = [15, 60, 480];
 const editDurations = [15, 30, 60, 120, 480];
 const isReadList = (action: MainLocationAction) => action === "list_shares" || action === "list_requests";
+/** The chat review button, named by what it does. */
+function reviewConfirmLabel(intent: MainLocationProposal): string | null {
+  return (
+    intent.action === "ask"
+      ? "Send location request"
+      : intent.action === "share_live"
+        ? intent.shareMode === "static_pin"
+          ? "Send current location"
+          : intent.shareMode === "task_bound"
+            ? "Share pickup location"
+            : intent.includeEta
+              ? "Share live location & ETA"
+              : "Share live location"
+        : intent.action === "stop"
+          ? "Stop sharing"
+          : intent.action === "extend"
+            ? "Extend share"
+            : intent.action === "ask_extension"
+              ? "Ask for more time"
+              : intent.action === "set_duration"
+                ? "Update end time"
+                : intent.action === "approve"
+                  ? "Approve request"
+                  : intent.action === "decline"
+                    ? "Decline request"
+                    : null
+  );
+}
+
 const isPublish = (action: MainLocationAction) => action === "share_live" || action === "share_pin";
 const needsTime = (action: MainLocationAction) =>
   action === "share_live" || action === "set_duration" || action === "extend" || action === "ask_extension";
@@ -1215,7 +1244,8 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   }
 
   const inRecovery = ["device-permission", "setup-offer", "sharing-off", "device-paused"].includes(stage);
-  const reviewedText = plans?.length ? locationReviewText(plans, selected) : "";
+  const reviewedText = plans?.length
+    ? locationReviewText(plans, selected, conversational && allowReview ? reviewConfirmLabel(intent) ?? undefined : undefined) : "";
   const choicePage = locationTextPage(currentChoice?.targets ?? [], listPage, (item, index) =>
     `${index + 1}. ${item.label}${item.detail ? ` (${item.detail})` : ""}`);
   const activityPage = locationTextPage(isReadList(intent.action) ? choices?.[0]?.targets ?? [] : [], listPage,
@@ -1363,30 +1393,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   }, [allowReview, claimEnable, conversational, inRecovery, ownerId, paused, proposal.action, proposal.id, stage, token]);
 
   if (!ownerId || !token) return allowReview ? <UnlockLocationCard onUnlock={onUnlock} /> : null;
-  const conversationalConfirmLabel =
-    intent.action === "ask"
-      ? "Send location request"
-      : intent.action === "share_live"
-        ? intent.shareMode === "static_pin"
-          ? "Send static pin"
-          : intent.shareMode === "task_bound"
-            ? "Share pickup location"
-            : intent.includeEta
-              ? "Share live location & ETA"
-              : "Share live location"
-        : intent.action === "stop"
-          ? "Stop sharing"
-          : intent.action === "extend"
-            ? "Extend share"
-            : intent.action === "ask_extension"
-              ? "Ask for more time"
-              : intent.action === "set_duration"
-                ? "Update end time"
-                : intent.action === "approve"
-                  ? "Approve request"
-                  : intent.action === "decline"
-                    ? "Decline request"
-                    : null;
+  const conversationalConfirmLabel = reviewConfirmLabel(intent);
   const recoveryConfirmLabel =
     stage === "device-permission"
       ? "Allow location"
