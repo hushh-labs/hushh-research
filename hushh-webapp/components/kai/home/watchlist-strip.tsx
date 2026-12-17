@@ -45,17 +45,17 @@ export function WatchlistStrip({ items }: WatchlistStripProps) {
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold">{item.symbol}</p>
-                    <p className="truncate text-[11px] text-muted-foreground">{item.company_name}</p>
+                    <p className="truncate text-one-caption text-muted-foreground">{item.company_name}</p>
                   </div>
                   <span
-                    className="rounded-full bg-background/70 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-foreground/80"
+                    className="rounded-full bg-background/70 px-2 py-1 text-one-caption font-bold uppercase tracking-wide text-foreground/80"
                   >
                     {item.recommendation}
                   </span>
                 </div>
 
                 <div>
-                  <p className="text-base font-semibold tracking-tight">{formatWatchlistPrice(item.price, item.symbol)}</p>
+                  <p className="text-one-heading font-semibold tracking-tight">{formatWatchlistPrice(item.price, item.symbol)}</p>
                   <p
                     className={cn(
                       "text-xs font-semibold",

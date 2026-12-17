@@ -484,7 +484,7 @@ export function FilesWorkspace({
   };
 
   return (
-    <AppPageShell as="div" width="agent" fitContent>
+    <AppPageShell as="div" width="agent" fitContent data-one-type-scale="16-14-12">
       <AppPageHeaderRegion>
         <PageHeader title="Files" titleVisuallyHidden className="sr-only" />
       </AppPageHeaderRegion>
@@ -524,11 +524,11 @@ export function FilesWorkspace({
                   className="rounded-2xl border border-border/70 bg-[color:var(--app-card-surface-default)] p-4 sm:p-5 space-y-3"
                 >
                   <div className="space-y-1">
-                    <p role="status" className="text-sm font-medium text-foreground">
+                    <p role="status" data-one-type-role="body" className="text-sm font-medium text-foreground">
                       {message}
                     </p>
                     {message === "Couldn't reach Files right now." ? (
-                      <p className="text-xs leading-relaxed text-muted-foreground">
+                      <p data-one-type-role="caption" className="text-xs leading-relaxed text-muted-foreground">
                         Your private library took longer than usual to respond. Try again, or check Hosting.
                       </p>
                     ) : null}
@@ -887,11 +887,17 @@ export function FilesWorkspace({
                           <BookOpen className="size-4" aria-hidden="true" />
                         </span>
                         <span className="min-w-0 flex-1">
-                          <span className="block truncate text-[13.5px] font-medium text-foreground">
+                          <span
+                            data-one-type-role="label"
+                            className="block truncate text-one-label font-medium text-foreground"
+                          >
                             {page.title}
                           </span>
                           {page.tldr ? (
-                            <span className="block truncate text-[12px] text-muted-foreground">
+                            <span
+                              data-one-type-role="caption"
+                              className="block truncate text-one-caption text-muted-foreground"
+                            >
                               {page.tldr}
                             </span>
                           ) : null}

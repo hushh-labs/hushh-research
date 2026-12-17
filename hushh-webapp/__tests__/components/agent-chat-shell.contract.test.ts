@@ -72,6 +72,10 @@ describe("private-agent chat shell contract", () => {
     expect(followUpUsage).toContain("disabled={suggestionsDisabled}");
     expect(workspace).toContain("const suggestionBlocked = recoveryInspectionPending || isVoiceConnecting || voiceActive || responseActionBusy");
     expect(workspace).toContain("const suggestionsDisabled = suggestionBlocked || pendingSuggestionScope === responseScope");
+    expect(workspace).toContain("isSuggestionCurrent: () => current() && !latestSuggestionBlocked.current");
+    expect(workspace).toContain("if (!kept || isSuggestionCurrent?.() === false)");
+    expect(workspace).toContain("setSelectedFollowUp(null);");
+    expect(workspace).toContain("[applicationOwnerId, conversationId, vaultSessionEpoch, isVaultUnlocked]");
     expect(followUpUsage).not.toContain("onSelect={handlePromptDraftSelect}");
   });
 

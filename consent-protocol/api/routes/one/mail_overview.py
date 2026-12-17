@@ -38,13 +38,12 @@ class _Request(BaseModel):
 
 
 class BriefRequest(_Request):
-    # How far back the owner chose to look. Absent means the default window.
+    # Rollout compatibility for already-open tabs and newer clients talking to older hubs.
     scan_window_days: Literal[1, 7, 30, 90] | None = None
 
     @field_validator("scan_window_days", mode="before")
     @classmethod
     def _a_whole_number(cls, value: Any) -> Any:
-        # `true` and "7" are not a choice, whatever they would coerce to.
         if value is not None and type(value) is not int:
             raise ValueError("scan_window_days must be a whole number")
         return value

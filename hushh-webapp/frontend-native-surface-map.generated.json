@@ -5613,6 +5613,7 @@
       "voice_action_contract_file": "app/one/messages/page.voice-action-contract.json",
       "voice_action_contract_ids": [
         "messages.copy_text",
+        "messages.retry_shared_card",
         "messages.start_voice_call",
         "messages.withdraw_location_request",
         "route.messages_connections"
@@ -11915,5 +11916,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "8f5a6cb55a7ccdae165764e5cb784e7935f3cbad2e3caa6325f394eb181754c2"
+  "content_sha256": "cc711be7128b565745bcea32129755f7413d9f35b83c9f15120c5a62e846b956"
 }

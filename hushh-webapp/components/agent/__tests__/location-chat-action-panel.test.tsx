@@ -16,6 +16,7 @@ import { LocationChatActionPanel } from "../location-chat-action-panel";
 const location = vi.hoisted(() => ({
   expiry: "2090-01-01T11:00:00.000Z",
   change: null as null | ((detail: { userId: string }) => void),
+  trusted: true,
   stateLoads: 0,
   receivedGrants: [] as OneLocationGrant[],
 }));
@@ -87,16 +88,18 @@ vi.mock("@/lib/one-location/one-location-state-events", () => ({
 }));
 vi.mock("@/components/one-location/live-map", () => ({ LiveMap: () => null }));
 vi.mock("@/components/agent/location-chat-action/location-chat-action-card", () => ({
-  LocationChatActionCard: ({ model, onRecover, onConfirm, map }: { model: { title: string; endAt?: string; status?: string; confirmLabel?: string; description?: string; facts?: { label: string; value: string }[]; actions?: { id: string; label: string }[] };
+  LocationChatActionCard: ({ model, onRecover, onConfirm, onDismiss, map }: { model: { title: string; endAt?: string; status?: string; confirmLabel?: string; description?: string; facts?: { label: string; value: string }[]; actions?: { id: string; label: string }[] };
+    onDismiss?: (event: MouseEvent<HTMLButtonElement>) => void;
     onConfirm?: (input: object, event: MouseEvent<HTMLButtonElement>) => void;
     onRecover?: (action: string, event: MouseEvent<HTMLButtonElement>) => void; map?: ReactNode }) =>
     <div data-testid="location-card">
       <span>{model.title}</span>{model.status}<time dateTime={model.endAt}>{model.endAt}</time>{map}
       {model.description && <p>{model.description}</p>}
-      {model.confirmLabel && <button onClick={() => onConfirm?.({}, { nativeEvent: { isTrusted: true } } as MouseEvent<HTMLButtonElement>)}>{model.confirmLabel}</button>}
+      {model.confirmLabel && <button onClick={(event) => onConfirm?.({}, { currentTarget: event.currentTarget, nativeEvent: { isTrusted: location.trusted } } as MouseEvent<HTMLButtonElement>)}>{model.confirmLabel}</button>}
+      {model.confirmLabel && onDismiss && <button onClick={(event) => onDismiss({ currentTarget: event.currentTarget, nativeEvent: { isTrusted: location.trusted } } as MouseEvent<HTMLButtonElement>)}>Not now</button>}
       {model.facts?.map((item) => <p key={item.label}>{item.label} {item.value}</p>)}
-      {model.actions?.map((action) => <button key={action.id} onClick={() => onRecover?.(action.id, {
-        nativeEvent: { isTrusted: true },
+      {model.actions?.map((action) => <button key={action.id} onClick={(event) => onRecover?.(action.id, {
+        currentTarget: event.currentTarget, nativeEvent: { isTrusted: location.trusted },
       } as MouseEvent<HTMLButtonElement>)}>{action.label}</button>)}
     </div>,
 }));
@@ -805,6 +808,18 @@ test("an explicit stop for everyone reviews every active outgoing grant before r
   expect(executeMainLocationPlan).toHaveBeenCalledTimes(2);
 });
 
+const paused = {
+  user_id: "owner",
+  sharing_state: "on", sharing_enabled: true, precision: "precise",
+  sharing_consent_version: "v1", sharing_consent_accepted_at: null,
+  sharing_enabled_at: null, sharing_disabled_at: null,
+  os_permission_reported: "granted", os_permission_reported_at: null,
+  paused_until: "2090-01-01T12:00:00.000Z", is_paused: true,
+  sharingState: "on", sharingEnabled: true, sharingConsentVersion: "v1",
+  sharingConsentAcceptedAt: null, osPermissionReported: "granted",
+  pausedUntil: "2090-01-01T12:00:00.000Z", isPaused: true,
+} as const;
+
 test("stopAll and pause_updates execute inline E2E actions and parse new proposal terms", async () => {
   vi.clearAllMocks();
   const parsed = parseMainLocationProposal({
@@ -826,25 +841,167 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
     vaultOwnerToken: "token", includeSos: false, includePublicLinks: true,
   }));
   expect(await screen.findByText(/Stopped 2 live shares/)).toBeTruthy();
-
   // Safety negative control: emergency_share (SMS / Save My Soul) must NOT auto-execute on mount.
   render(<LocationChatActionPanel proposal={{ id: "sms-emergency-1", action: "emergency_share", durationHours: 1 }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   expect(OneLocationService.startEmergencyOverride).not.toHaveBeenCalled();
   expect(await screen.findByRole("button", { name: "Start Save My Soul" })).toBeTruthy();
 
-  vi.mocked(pauseLocationUpdates).mockResolvedValueOnce({
-    sharing_state: "on", sharing_enabled: true, precision: "precise",
-    sharing_consent_version: "v1", sharing_consent_accepted_at: null,
-    sharing_enabled_at: null, sharing_disabled_at: null,
-    os_permission_reported: "granted", os_permission_reported_at: null,
-    paused_until: "2090-01-01T12:00:00.000Z", is_paused: true,
-    sharingState: "on", sharingEnabled: true, sharingConsentVersion: "v1",
-    sharingConsentAcceptedAt: null, osPermissionReported: "granted",
-    pausedUntil: "2090-01-01T12:00:00.000Z", isPaused: true,
-  });
-  render(<LocationChatActionPanel proposal={{ id: "pause-2h", action: "pause_updates", durationHours: 2 }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  const finished = vi.fn();
+  vi.mocked(pauseLocationUpdates).mockResolvedValueOnce(paused);
+  render(<LocationChatActionPanel onReviewFinished={finished} proposal={{ id: "pause-2h", action: "pause_updates", durationHours: 2 }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  expect(pauseLocationUpdates).not.toHaveBeenCalled();
+  expect(screen.getByText(/Pause.*2 hours/)).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Pause updates" }));
   await waitFor(() => expect(pauseLocationUpdates).toHaveBeenCalledWith("token", 2));
-  expect(resumeLocationUpdates).not.toHaveBeenCalled();
+  const resume = await screen.findByRole("button", { name: "Resume now" });
+  expect(finished).toHaveBeenLastCalledWith("pause-2h", true);
+  expect(readOneLocationControlState("owner").paused).toBe(true);
+  try {
+    location.trusted = false;
+    fireEvent.click(resume);
+    expect(resumeLocationUpdates).not.toHaveBeenCalled();
+  } finally {
+    location.trusted = true;
+  }
+  vi.mocked(resumeLocationUpdates).mockResolvedValueOnce({
+    ...paused, paused_until: null, pausedUntil: null, is_paused: false, isPaused: false,
+  });
+  fireEvent.click(resume);
+  expect(await screen.findByText(/Location updates resumed/)).toBeTruthy();
+  expect(pauseLocationUpdates).toHaveBeenCalledTimes(1);
+  expect(resumeLocationUpdates).toHaveBeenCalledTimes(1);
+  expect(readOneLocationControlState("owner").paused).toBe(false);
+});
+
+test.each(["existing", "newer"])("resuming a timed pause preserves a separate device pause (%s)", async timing => {
+  const ownerId = "independent-pause";
+  const setPaused = (value: boolean) => updateOneLocationControlState(ownerId, current => ({ ...current, paused: value }));
+  setPaused(timing === "existing");
+  try {
+    vi.mocked(pauseLocationUpdates).mockResolvedValueOnce({ ...paused, user_id: ownerId });
+    vi.mocked(resumeLocationUpdates).mockResolvedValueOnce({
+      ...paused, user_id: ownerId, paused_until: null, pausedUntil: null, is_paused: false, isPaused: false,
+    });
+    render(<LocationChatActionPanel proposal={{ id: "timed", action: "pause_updates" }}
+      ownerId={ownerId} token="token" allowReview onUnlock={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Pause updates" }));
+    const resume = await screen.findByRole("button", { name: "Resume now" });
+    if (timing === "newer") {
+      setPaused(false);
+      setPaused(true);
+    }
+    fireEvent.click(resume);
+    expect(await screen.findByText(/still paused on this device/)).toBeTruthy();
+    expect(readOneLocationControlState(ownerId).paused).toBe(true);
+  } finally {
+    forgetOneLocationControlPreference(ownerId);
+  }
+});
+
+test.each([
+  ["pause_updates", "Pause updates"],
+  ["sos_stop", "Stop Save My Soul"],
+] as const)("%s requires a current, visible, trusted confirmation", (action, label) => {
+  vi.clearAllMocks();
+  const show = (allowReview: boolean, paused = false) => (
+    <LocationChatActionPanel proposal={{ id: "review", action }} ownerId="owner" token="token"
+      allowReview={allowReview} paused={paused} onUnlock={() => {}} />
+  );
+  const panel = render(show(true));
+  const confirm = () => screen.getByRole("button", { name: label });
+  try {
+    location.trusted = false;
+    fireEvent.click(confirm());
+    fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+  } finally {
+    location.trusted = true;
+  }
+  const hidden = confirm();
+  panel.rerender(show(true, true));
+  fireEvent.click(hidden);
+  panel.rerender(show(false));
+  expect(screen.queryByRole("button", { name: label })).toBeNull();
+  panel.rerender(show(true));
+  fireEvent.click(screen.getByRole("button", { name: "Not now" }));
+  panel.rerender(show(true));
+  expect(screen.queryByRole("button", { name: label })).toBeNull();
+  expect(pauseLocationUpdates).not.toHaveBeenCalled();
+  expect(OneLocationService.stopEmergencySos).not.toHaveBeenCalled();
+});
+
+test.each([
+  ["pause", "transport"], ["pause", "invalid"],
+  ["resume", "transport"], ["resume", "invalid"],
+  ["stop", "transport"], ["stop", "invalid"], ["stop", "contradictory notification count"],
+] as const)("retires %s on %s failure, including a delayed replay", async (operation, failure) => {
+  vi.clearAllMocks();
+  const publish = vi.fn();
+  const action = operation === "stop" ? "sos_stop" : "pause_updates";
+  const show = (allowReview: boolean) => (
+    <LocationChatActionPanel proposal={{ id: "same-review", action }} ownerId="owner" token="token"
+      allowReview={allowReview} onConversationText={publish} onUnlock={() => {}} />
+  );
+  const panel = render(show(true));
+  const lost = new Error("lost response");
+  if (operation === "resume") {
+    vi.mocked(pauseLocationUpdates).mockResolvedValueOnce(paused);
+    fireEvent.click(screen.getByRole("button", { name: "Pause updates" }));
+    await screen.findByRole("button", { name: "Resume now" });
+    publish.mockClear();
+  }
+  if (operation === "stop") {
+    if (failure === "transport") vi.mocked(OneLocationService.stopEmergencySos).mockRejectedValueOnce(lost);
+    else vi.mocked(OneLocationService.stopEmergencySos).mockResolvedValueOnce({
+      status: "sos_stopped", revokedCount: 1, revokedGrantIds: failure === "invalid" ? [] : ["g1"],
+      notifiedRecipients: failure === "invalid" ? 1 : 2,
+    });
+  } else {
+    const mutate = vi.mocked(operation === "resume" ? resumeLocationUpdates : pauseLocationUpdates);
+    if (failure === "transport") mutate.mockRejectedValueOnce(lost);
+    else mutate.mockResolvedValueOnce({
+      ...paused, user_id: undefined, is_paused: false, paused_until: null, pausedUntil: null, isPaused: false,
+    });
+  }
+
+  const label = { pause: "Pause updates", resume: "Resume now", stop: "Stop Save My Soul" }[operation];
+  const button = screen.getByRole("button", { name: label });
+  await act(async () => {
+    fireEvent.click(button);
+    await Promise.resolve();
+    fireEvent.click(button);
+  });
+  panel.rerender(show(false));
+  panel.rerender(show(true));
+  expect(screen.getByText(/Check Location for the current status/)).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+  expect(publish).not.toHaveBeenCalled();
+  expect(pauseLocationUpdates).toHaveBeenCalledTimes(operation === "stop" ? 0 : 1);
+  expect(resumeLocationUpdates).toHaveBeenCalledTimes(operation === "resume" ? 1 : 0);
+  expect(OneLocationService.stopEmergencySos).toHaveBeenCalledTimes(operation === "stop" ? 1 : 0);
+});
+
+test("duplicate clicks and late SOS results cannot consume a new review", async () => {
+  vi.clearAllMocks();
+  const publish = vi.fn();
+  let finish!: (value: Awaited<ReturnType<typeof OneLocationService.stopEmergencySos>>) => void;
+  vi.mocked(OneLocationService.stopEmergencySos).mockImplementationOnce(() =>
+    new Promise(resolve => { finish = resolve; }));
+  const show = (token: string) => (
+    <LocationChatActionPanel proposal={{ id: "sos", action: "sos_stop" }} ownerId="owner" token={token}
+      allowReview onConversationText={publish} onUnlock={() => {}} />
+  );
+  const panel = render(show("original"));
+  const stop = screen.getByRole("button", { name: "Stop Save My Soul" });
+  fireEvent.click(stop);
+  fireEvent.click(stop);
+  panel.rerender(show("refreshed"));
+  await act(async () => {
+    finish({ status: "sos_stopped", revokedCount: 1, revokedGrantIds: ["g1"], notifiedRecipients: 1 });
+  });
+  expect(OneLocationService.stopEmergencySos).toHaveBeenCalledTimes(1);
+  expect(publish).not.toHaveBeenCalled();
+  expect(screen.getByText(/Check Location for the current status/)).toBeTruthy();
+  expect(screen.queryByText(/Trusted contacts notified/)).toBeNull();
 });
 
 test("parses and classifies focused E2E proposals for forget history, default precision, never-share-history, circle member ops, and ETA", () => {
@@ -925,10 +1082,12 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   expect(parsedDep?.geofenceTrigger).toBe("check_in_on_departure");
   expect(parsedDep?.checkInMessage).toBe("Left office");
 
-  // LOC-056: Safe stop SOS
+  // LOC-056: Safe stop SOS (explicit confirmation required)
   render(<LocationChatActionPanel proposal={{ id: "sos-stop-1", action: "sos_stop" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  expect(OneLocationService.stopEmergencySos).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: "Stop Save My Soul" }));
   await waitFor(() => expect(OneLocationService.stopEmergencySos).toHaveBeenCalledWith("token"));
-  expect(screen.getByText(/Trusted contacts notified you are safe/)).toBeTruthy();
+  expect(await screen.findByText(/Trusted contacts notified you are safe/)).toBeTruthy();
 
   // LOC-059: Dry-run Save My Soul test requires explicit tap and sends no location
   render(<LocationChatActionPanel proposal={{ id: "sos-test-1", action: "sos_test" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
@@ -975,6 +1134,8 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
     { userId: "alka", displayName: "Alka", canReceiveLocation: true, keyId: "k1", publicKeyJwk: { kty: "EC" } } as unknown as Awaited<ReturnType<typeof OneLocationService.listRecipients>>[number],
   ]);
   render(<LocationChatActionPanel proposal={{ id: "chk-1", action: "check_in", people: ["Alka"], checkInPlace: "Pune Airport" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} onConversationText={vi.fn()} />);
+  // Wait for the real lazy module before checking its controls on a cold runner.
+  await act(async () => { await import("../location-chat-action/location-chat-check-in"); });
   expect(await screen.findByRole("button", { name: "Send check-in" })).toBeVisible();
 });
 

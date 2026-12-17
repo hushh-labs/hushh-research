@@ -118,7 +118,7 @@ export function GmailReceiptOnboardingHero({
           {statusMessage ? (
             <div
               aria-live="polite"
-              className={`mt-2.5 max-w-[25rem] text-[11px] leading-4 @md:text-sm @md:leading-5 ${
+              className={`mt-2.5 max-w-[25rem] text-one-caption @md:text-one-body @md:leading-[21px] ${
                 statusTone === "error"
                   ? "text-destructive"
                   : statusTone === "success"
@@ -175,7 +175,7 @@ export function GmailReceiptOnboardingHero({
                       />
                     </span>
                     <div className="min-w-0 flex-1">
-                      <p className="whitespace-nowrap text-[11px] font-semibold text-foreground @md:text-base">
+                      <p className="whitespace-nowrap text-one-action font-semibold text-foreground @md:text-one-body">
                         {label}
                       </p>
                       <div

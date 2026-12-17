@@ -2857,10 +2857,9 @@ export class ApiService {
   /**
    * Delete session (logout)
    */
-  static async deleteSession(): Promise<Response> {
-    return apiFetch("/api/auth/session", {
-      method: "DELETE",
-    });
+  static async deleteSession(idToken?: string | null): Promise<Response> {
+    const headers: Record<string, string> = idToken ? { Authorization: `Bearer ${idToken}` } : {};
+    return apiFetch("/api/auth/session", { method: "DELETE", headers });
   }
 
   /**

@@ -104,7 +104,7 @@ export function NativeLocationMemory() {
         <NativeTestBeacon routeId={ROUTES.PKM_LOCATION} marker="native-route-pkm-location"
           authState={model.signedIn ? "authenticated" : model.authLoading ? "pending" : "anonymous"}
           dataState={model.nativeDataState} errorCode={model.nativeDataState === "error" ? "pkm_memory_unavailable" : null} />
-        {!presentation.status.held && (phase === "checking" || admissionPending) && <p role="status">Opening Location memory…</p>}
+        {!presentation.status.held && (phase === "checking" || admissionPending) && <p role="status" data-one-type-role="caption">Opening Location memory…</p>}
       </>}
   </>;
 }

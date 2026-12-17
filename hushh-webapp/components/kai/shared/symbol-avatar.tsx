@@ -213,7 +213,7 @@ export function SymbolAvatar({
             : "border-white/25 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
           : isFallback
             ? "font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]"
-            : "border-border/50 bg-muted/75",
+            : "border-border/50 bg-muted/60",
         sizeClasses.shell,
         sizeClasses.text,
         className,
@@ -231,6 +231,7 @@ export function SymbolAvatar({
           alt=""
           className={cn(
             "object-contain transition-opacity duration-150",
+            !isLoaded && "pointer-events-none absolute inset-0 m-auto",
             sizeClasses.image,
             isLoaded ? "opacity-100" : "opacity-0",
           )}

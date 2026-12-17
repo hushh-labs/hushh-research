@@ -40,7 +40,15 @@ class SharedCardErrorBoundary extends Component<
     if (this.state.failed) {
       return (
         <div className="rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
-          {this.props.fallbackLabel} is temporarily unavailable.
+          <p role="status">{this.props.fallbackLabel} is temporarily unavailable.</p>
+          <button
+            type="button"
+            data-voice-control-id="messages-retry-shared-card"
+            className="min-h-11 px-2 font-medium underline underline-offset-4"
+            onClick={() => this.setState({ failed: false })}
+          >
+            Try again
+          </button>
         </div>
       );
     }
@@ -96,7 +104,7 @@ export function DirectMessageSharedContent({
   const answerRequest = answerRequestReference(content);
   if (answerRequest) {
     return (
-      <SharedCardErrorBoundary fallbackLabel="This request card">
+      <SharedCardErrorBoundary key={`answer:${answerRequest}`} fallbackLabel="This request card">
         <div
           data-testid={`dm-answer-request-card-${answerRequest}`}
           className="min-w-[240px] max-w-[360px]"
@@ -109,7 +117,7 @@ export function DirectMessageSharedContent({
   const infoRequest = infoRequestReference(content);
   if (infoRequest) {
     return (
-      <SharedCardErrorBoundary fallbackLabel="This information request">
+      <SharedCardErrorBoundary key={`info:${infoRequest}`} fallbackLabel="This information request">
         <DirectMessageInfoRequestCard
           bundleId={infoRequest}
           senderIsViewer={senderIsViewer}
@@ -127,7 +135,7 @@ export function DirectMessageSharedContent({
   const locationShare = locationShareReference(content);
   if (locationShare) {
     return (
-      <SharedCardErrorBoundary fallbackLabel="This location share">
+      <SharedCardErrorBoundary key={`location:${locationShare}`} fallbackLabel="This location share">
         <DirectMessageLocationShareCard
           grantId={locationShare}
           senderIsViewer={senderIsViewer}
