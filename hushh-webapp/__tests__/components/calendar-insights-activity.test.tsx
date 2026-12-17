@@ -155,7 +155,9 @@ describe("Calendar Insights Calendar-only workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Completed" }));
     expect(screen.queryByText("Release review")).toBeNull();
     fireEvent.change(search, { target: { value: "workspace" } });
-    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    // A saved outcome ends in an underlined Edit, inline with its text.
+    expect(screen.getByText(/^Outcome: /)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /^Edit outcome for / }));
     fireEvent.change(screen.getByRole("textbox", { name: "Meeting outcome" }), { target: { value: "Decision recorded" } });
     fireEvent.click(screen.getByRole("button", { name: "Save outcome" }));
     expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ accountId: "default" }), planning, "2026-10-02", "Decision recorded");

@@ -8,7 +8,9 @@ import { BookingReview } from "./booking-review";
  * Booking links in Calendar. With a `reviewId` it is the review One prepared in chat;
  * otherwise it is the owner's links, where a new one is made from a short dialog.
  */
-export function BookingWorkspace({ getIdToken, reviewId, status, preferredAccountId, close }: {
+export function BookingWorkspace({ getIdToken, reviewId, status, preferredAccountId, close, variant }: {
+  /** `pill` is the compact Booking control beside the Invitations heading. */
+  variant?: "card" | "pill";
   getIdToken: () => Promise<string>;
   status?: GoogleCalendarStatus;
   reviewId?: string;
@@ -18,5 +20,5 @@ export function BookingWorkspace({ getIdToken, reviewId, status, preferredAccoun
 }) {
   return reviewId
     ? <BookingReview getIdToken={getIdToken} reviewId={reviewId} close={close} />
-    : <BookingLinksCard getIdToken={getIdToken} status={status} preferredAccountId={preferredAccountId} close={close} />;
+    : <BookingLinksCard getIdToken={getIdToken} status={status} preferredAccountId={preferredAccountId} close={close} variant={variant} />;
 }
