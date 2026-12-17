@@ -120,7 +120,7 @@ LANES = {
         "mcp-package-check",
         "integration-check",
     ),
-    "ios": ("ios-native-check",),
+    "ios": ("ios-web-export", "ios-native-check"),
     "android": ("android-native-check",),
     "editor": (),
     "document": ("integration-check",),

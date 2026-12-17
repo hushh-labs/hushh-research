@@ -567,6 +567,7 @@ FULL_PR_MATRIX_JOBS = frozenset({
     "Preflight Gate",
     "Web Core (Next.js)",
     "Web Targeted Contracts (node)",
+    "iOS Web Export (Linux)",
     "iOS Native (Xcode)",
     "Android Native (Gradle)",
     "Protocol (Python)",

@@ -1036,6 +1036,9 @@ def test_api_truncated_release_train_reuses_only_complete_green_matrix():
             for job in full_jobs
         ]
         assert not queue._api_truncated_full_matrix_reusable(truncated, state, validation, read=fake_read(skipped_ios))
+        without_export = [job for job in full_jobs if job["name"] != "iOS Web Export (Linux)"]
+        assert len(without_export) == len(full_jobs) - 1
+        assert not queue._api_truncated_full_matrix_reusable(truncated, state, validation, read=fake_read(without_export))
         # Negative control 2: failed unit shard refuses reuse.
         failed_shard = [
             {**job, "conclusion": "failure"} if job["name"] == "Web Unit Contracts (2/3)" else job
