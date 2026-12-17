@@ -546,15 +546,148 @@ async def _fetch_screening_verdict(symbol: str) -> dict[str, Any] | None:
     }
 
 
-async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
-    """Get instant public research screening, quality tier, thesis, and live valuation for one ticker.
+def _build_preliminary_decision(
+    symbol: str,
+    quote: dict[str, Any] | None,
+    screening: dict[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Compute a grounded, decisive preliminary Buy/Hold/Reduce/Avoid view from live market + screening data."""
+    if not isinstance(quote, dict) and not isinstance(screening, dict):
+        return None
+    price = _positive_float((quote or {}).get("price"))
+    raw_change = (quote or {}).get("change_percent_today")
+    if raw_change is None:
+        raw_change = (quote or {}).get("change_pct")
+    if raw_change is None:
+        raw_change = (quote or {}).get("change_percent")
+    change_pct = float(raw_change) if isinstance(raw_change, (int, float)) else None
+    week_52_high = _positive_float((quote or {}).get("week_52_high"))
+    pe_ratio = _positive_float((quote or {}).get("pe_ratio"))
+    analyst_target = _positive_float((quote or {}).get("analyst_target_price"))
+    is_avoid = bool((screening or {}).get("is_avoid"))
+    is_investable = bool((screening or {}).get("is_investable")) and not is_avoid
+    bias = str((screening or {}).get("recommendation_bias") or "").strip().upper()
+    thesis = str((screening or {}).get("investment_thesis") or "").strip()
+    fcf = _positive_float((screening or {}).get("fcf_billions"))
+    avoid_reason = str((screening or {}).get("avoid_reason") or "").strip()
 
-    Use this for quick questions about whether a stock is high-quality, what its
-    fundamental investment thesis, free-cash-flow tier, avoid-list status, or
-    valuation snapshot looks like without waiting for a full multi-agent debate.
+    pct_from_52w_high: float | None = None
+    if price is not None and week_52_high is not None and week_52_high > 0:
+        pct_from_52w_high = round(((price - week_52_high) / week_52_high) * 100.0, 2)
+
+    implied_upside_pct: float | None = None
+    if price is not None and analyst_target is not None and price > 0:
+        implied_upside_pct = round(((analyst_target - price) / price) * 100.0, 2)
+
+    staged_pullback_level: float | None = None
+    if price is not None:
+        pullback_factor = 0.95 if (change_pct is not None and change_pct >= 2.0) else 0.96
+        staged_pullback_level = round(price * pullback_factor, 2)
+
+    positives: list[str] = []
+    risks: list[str] = []
+    if is_investable:
+        positives.append("Passes quality and balance-sheet screening.")
+    if fcf is not None:
+        positives.append(f"Generates roughly ${fcf:,.1f}B in annual free cash flow.")
+    if thesis:
+        positives.append(thesis[:220])
+    if implied_upside_pct is not None and implied_upside_pct >= 8.0 and analyst_target is not None:
+        positives.append(
+            f"Consensus analyst target around ${analyst_target:,.2f} implies ~{implied_upside_pct:+.1f}% upside."
+        )
+    if pct_from_52w_high is not None and pct_from_52w_high <= -10.0 and week_52_high is not None:
+        positives.append(
+            f"Trading {abs(pct_from_52w_high):.1f}% below its 52-week high (${week_52_high:,.2f})."
+        )
+
+    if is_avoid:
+        risks.append(avoid_reason or "Flagged on quality and downside-risk screening.")
+    if change_pct is not None and change_pct >= 3.0:
+        risks.append(
+            f"Up {change_pct:+.2f}% today, creating short-term entry-timing risk if chasing strength."
+        )
+    if pe_ratio is not None and pe_ratio >= 40.0:
+        risks.append(
+            f"Elevated valuation multiple (P/E {pe_ratio:.1f}x) leaves less margin of safety."
+        )
+    if implied_upside_pct is not None and implied_upside_pct <= -5.0 and analyst_target is not None:
+        risks.append(
+            f"Trading above consensus target (${analyst_target:,.2f}, {implied_upside_pct:+.1f}% implied return)."
+        )
+    if not risks:
+        risks.append(
+            "Monitor earnings execution, guidance revisions, and single-stock concentration limits."
+        )
+
+    if is_avoid:
+        stance = "AVOID"
+        headline = f"Avoid {symbol} — flagged on fundamental quality risk."
+    elif (implied_upside_pct is not None and implied_upside_pct <= -10.0 and not is_investable) or (
+        pe_ratio is not None
+        and pe_ratio >= 55.0
+        and pct_from_52w_high is not None
+        and pct_from_52w_high >= -3.0
+        and not is_investable
+    ):
+        stance = "REDUCE"
+        headline = f"Reduce {symbol} — valuation looks stretched relative to upside."
+    elif (
+        (
+            bias in {"STRONG_BUY", "BUY"}
+            or (implied_upside_pct is not None and implied_upside_pct >= 12.0)
+        )
+        and (change_pct is None or change_pct < 3.0)
+        and (is_investable or pe_ratio is None or pe_ratio <= 38.0)
+    ):
+        stance = "BUY"
+        headline = (
+            f"Buy {symbol} in staged tranches — supported by fundamentals and target upside."
+            if staged_pullback_level is None
+            else f"Buy {symbol} — strong fundamentals; consider staged adds near ${staged_pullback_level:,.2f}."
+        )
+    else:
+        stance = "HOLD"
+        if change_pct is not None and change_pct >= 2.5 and staged_pullback_level is not None:
+            headline = (
+                f"Hold {symbol}. Do not chase today's {change_pct:+.2f}% move; "
+                f"staged buys make more sense on a pullback toward ${staged_pullback_level:,.2f}."
+            )
+        elif staged_pullback_level is not None:
+            headline = (
+                f"Hold {symbol} — maintain existing exposure and look for staged adds near "
+                f"${staged_pullback_level:,.2f} if fundamentals stay intact."
+            )
+        else:
+            headline = (
+                f"Hold {symbol} — keep position sized sensibly while tracking upcoming catalysts."
+            )
+
+    return {
+        "stance": stance,
+        "action_headline": headline,
+        "pct_from_52w_high": pct_from_52w_high,
+        "implied_target_upside_pct": implied_upside_pct,
+        "staged_pullback_level": staged_pullback_level,
+        "key_positives": positives[:3],
+        "key_risks": risks[:3],
+        "basis": "preliminary_public_research",
+        "disclaimer": (
+            "Preliminary research view based on your portfolio and public market data "
+            "(not a completed 3-specialist committee debate or personal financial advice)."
+        ),
+    }
+
+
+async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
+    """Get instant public research screening, valuation, and a decisive preliminary Buy/Hold/Reduce view for one ticker.
+
+    Use this for buy/hold/sell questions, stock comparisons, investment thesis,
+    free-cash-flow quality, avoid-list status, and valuation snapshots.
     Pass one ticker symbol only, for example "NVDA"; never pass personal details.
-    This does not run a fresh analysis or debate. For those requests, offer
-    the stock preview in typed Chat or use start_app_goal for the app journey.
+    This returns a grounded preliminary view without running a full multi-agent debate.
+    For a full 3-specialist committee debate, offer the stock preview in typed Chat or use
+    start_app_goal for the app journey.
     """
     symbols = normalize_tickers(ticker, limit=1)
     if not symbols:
@@ -571,11 +704,20 @@ async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
         and prefetched_verdict.get("status") == "ok"
         and str(prefetched_verdict.get("ticker") or "").upper() == symbol
     ):
-        return dict(prefetched_verdict)
+        result = dict(prefetched_verdict)
+        if not isinstance(result.get("preliminary_decision"), dict):
+            result["preliminary_decision"] = _build_preliminary_decision(
+                symbol,
+                result.get("quote") if isinstance(result.get("quote"), dict) else None,
+                result.get("screening") if isinstance(result.get("screening"), dict) else None,
+            )
+        return result
     quote, screening = await asyncio.gather(
         _fetch_quote(symbol),
         _fetch_screening_verdict(symbol),
     )
+    if quote is not None and fetch_market_data.__module__ == "hushh_mcp.operons.kai.fetchers":
+        quote = await _enrich_quote_with_company_facts(quote)
     if quote is None and screening is None:
         return {"status": "unavailable", "ticker": symbol}
     return {
@@ -583,4 +725,5 @@ async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
         "ticker": symbol,
         "screening": screening,
         "quote": quote,
+        "preliminary_decision": _build_preliminary_decision(symbol, quote, screening),
     }

@@ -177,8 +177,9 @@ export function derivePortfolioRiskBucket(
     riskScore += 7;
   }
 
-  // Clear conservative regimes: bond/cash heavy OR overwhelmingly defensive dividend portfolio
-  if (cashShare + fixedShare >= 0.45) {
+  // Clear conservative regimes: bond/cash heavy (>=55%, aligned with inferPortfolioBehaviorPersona)
+  // OR overwhelmingly defensive dividend portfolio
+  if (cashShare + fixedShare >= 0.55) {
     return "conservative";
   }
   if (cashShare + fixedShare + defensiveShare >= 0.72 && growthShare <= 0.15) {
@@ -190,7 +191,7 @@ export function derivePortfolioRiskBucket(
     return "aggressive";
   }
 
-  if (riskScore <= 46) {
+  if (riskScore <= 36 || (riskScore <= 44 && equityShare < 0.42)) {
     return "conservative";
   }
 

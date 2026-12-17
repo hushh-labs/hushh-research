@@ -991,7 +991,7 @@ async def test_advisor_toolset_e2e_signed_feed_brief_and_booking_proposal(
     adv = found["advisors"][0]
     assert adv["crd"] == "6543210"
     assert adv["sec_number"] == "801-123456"
-    assert adv["profile_url"] == "/one/finance/advisors/6543210"
+    assert adv["profile_url"] == "/people/pref-adv-1"
     assert "adviserinfo.sec.gov/individual/summary/6543210" in adv["regulator_verify_url"]
     assert "Fee-only" in adv["fee_structure"]
     assert "zero product commissions" in adv["commission_disclosure"]

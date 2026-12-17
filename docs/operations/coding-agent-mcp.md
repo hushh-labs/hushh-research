@@ -155,11 +155,11 @@ Read the authored `.agents/subagents/` lane through root `AGENTS.md`, then deleg
 2. Do not add uncontrolled fan-out. Every non-trivial task should run the checkpoint before choosing a local-only path.
 3. Use subagents for independent evidence lanes, not for final authority, branch operations, approval, merge, deploy, push, or credential handling.
 4. Most repo custom agents should stay `read-only`.
-5. Repo custom agents inherit the parent-session model family. Repo-scoped `default_reasoning_effort` pins are allowed only for curated high-risk evidence lanes and must stay visible in `agents/`.
-6. The parent session or the built-in `worker` owns edits unless a narrower workflow says otherwise.
+5. Repo custom agents follow the 2D `Carbon -> Neon -> Hydrogen` lexicographic monotonic capability lattice (`Carbon: medium, high` frontier orchestrator -> `Neon: medium, high, xhigh` primary fast worker and sub-orchestrator fleet -> `Hydrogen: low, medium, high` fast read-only terminal leaf probes). Repo-scoped `default_reasoning_effort` pins are allowed only for curated high-risk evidence lanes and must stay visible in `.agents/subagents/`. Keep warm domain specialists on byte-stable prompt prefixes (append-only `send_message` tail updates, capped at `<= 2` warm specialists) and sequentially dispose one-shot terminal leaves on handoff.
+6. The parent session or explicitly authorized disjoint-file workers own edits unless a narrower workflow says otherwise.
 7. Repo-level fan-out stays capped in `.agents/config.json`:
    - `max_threads = 6`
-   - `max_depth = 1`
+   - `max_depth = 6` (governed by N-level lexicographic monotonic `Model` and `Thinking` lattice decay, with cross-tier step-down or strict same-tier thinking step-down for `depth >= 2`)
 8. The effective-spawn budget is lower than the hard cap: count known open child threads, reserve one thread for recovery or synthesis, and spawn only the remaining safe lanes.
 9. The CLI estimate of two read-only evidence lanes is a fallback. Request independent lanes up to the effective host/repository budget, reserve synthesis capacity, reuse idle sessions and verify owned-process cleanup after each handoff. Close sessions through supported controls; report unavailable closure honestly.
 10. close stale child threads sequentially; do not bulk-close or bulk-wait when the host is already near the cap.
@@ -183,7 +183,7 @@ python3 .agents/skills/agent-orchestration-governance/scripts/subagent_budget.py
 
 ### Subagent close freeze RCA
 
-Observed failure: the host-level `close_agent` operation can block the parent Codex turn while trying to close an old child thread. This is a host lifecycle-management issue, not a repo config issue: `.agents/config.json` correctly caps threads at six with depth one, and local validation passes.
+Observed failure: the host-level `close_agent` operation can block the parent Codex turn while trying to close an old child thread. This is a host lifecycle-management issue, not a repo config issue: `.agents/config.json` bounds concurrent threads at six (`max_threads = 6`) with monotonic six-step lattice depth (`max_depth = 6`), and local validation passes.
 
 Operational conclusion:
 

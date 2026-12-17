@@ -143,7 +143,7 @@ describe("RiaPicksList detail", () => {
     const detail = within(dialog);
 
     expect(dialog.querySelector('[data-symbol-avatar="true"]')).toBeTruthy();
-    expect(detail.getByText(/NVDA • Semiconductors/i)).toBeTruthy();
+    expect(detail.getByText(/NVDA • Technology/i)).toBeTruthy();
     expect(detail.getByText("USD · Quoted", { exact: false })).toBeTruthy();
     expect(detail.queryByText(/Advisor list detail/i)).toBeNull();
     expect(detail.queryByText(/Symbol repaired/i)).toBeNull();

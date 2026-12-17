@@ -294,7 +294,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "b39693b95b428f03e1da7cb3a6f2e643fb57ea067d2e9e848216d185815a4916",
+      "system_instruction_sha256": "4f33ccb1f0a80f87e2b284646399692b242009a7422881fee87b1f9cace2d9bb",
       "telemetry_namespace": "agent.calendar",
       "tools": [
         {

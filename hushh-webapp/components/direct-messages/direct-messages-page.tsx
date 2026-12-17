@@ -54,11 +54,29 @@ import { subscribeToConnectionGraphChanges } from "@/lib/connections/connection-
 import { DirectMessageEmojiPicker } from "@/components/direct-messages/direct-message-emoji-picker";
 import { MessageReactionMenu } from "@/components/app-ui/message-reaction-menu";
 import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
+import {
+  SWIPE_REPLY_THRESHOLD_PX,
+  useSwipeToReply,
+} from "@/lib/direct-messages/use-swipe-to-reply";
 import { DirectMessageVoiceRecorder } from "./direct-message-voice-recorder";
 import { DirectMessageVoicePlayer } from "./direct-message-voice-player";
 import { DirectMessageInboxRow } from "./direct-message-inbox-row";
+import { MessageMuteMenuItem } from "./message-mute-menu-item";
 import { MessageInfoDialog } from "./message-info-dialog";
 import { DirectMessageForwardDialog } from "./direct-message-forward-dialog";
+import {
+  DirectMessageMediaGalleryDialog,
+  type DirectMessageGalleryTab,
+} from "./direct-message-media-gallery-dialog";
+import { DirectMessagePinnedBanner } from "./direct-message-pinned-banner";
+import {
+  EMPTY_CONVERSATION_BOOKMARKS,
+  loadConversationBookmarks,
+  saveConversationBookmarks,
+  togglePinnedMessage,
+  toggleStarredMessage,
+  type ConversationBookmarks,
+} from "@/lib/direct-messages/message-bookmarks";
 import { shareFile } from "@/lib/share/share-file";
 import { isShareCancellationError } from "@/lib/share/share-link";
 import { CircleMessagesPane } from "@/components/connect/circles/circle-messages-pane";
@@ -93,11 +111,13 @@ import {
   ChevronUp,
   Pencil,
   Pin,
+  PinOff,
   Play,
   RefreshCw,
   Search,
   Send,
   Smile,
+  Star,
   DesktopIcon,
   MoonIcon,
   SunIcon,
@@ -110,7 +130,6 @@ import {
   CreditCard,
   MapPin,
   Share2,
-  ShieldCheck,
 } from "@/components/icons";
 import { useAuth } from "@/hooks/use-auth";
 import { DirectMessagesResourceService, type DirectMessageSelection } from "@/lib/services/direct-messages-resource-service";
@@ -149,10 +168,10 @@ import { messageSearchHasMatch } from "@/lib/direct-messages/message-search";
 import { DirectMessageSharedLedgerProvider } from "./direct-message-shared-ledger-context";
 import {
   DirectMessageAnswerRequestDialog,
-  DirectMessageInfoRequestLauncher,
   DirectMessageLocationShareDialog,
   DirectMessageWalletShareDialog,
 } from "./direct-message-share-request-dialogs";
+import { DirectMessageCardRequestDialog } from "./direct-message-card-request-dialog";
 import { copyToClipboard } from "@/lib/utils/clipboard";
 import { isWalletCardShare } from "@/lib/wallet/wallet-card-share";
 import { connectionMessagePreview as walletMessagePreview } from "@/lib/finance-sharing/message-preview";
@@ -530,7 +549,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const [composerError, setComposerError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [shareDialogMode, setShareDialogMode] = useState<
-    "answer" | "info" | "location" | "wallet" | null
+    "answer" | "question" | "card-request" | "location" | "wallet" | null
   >(null);
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -608,6 +627,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   }, []);
   const dockFrame = useAgentDockFrame();
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const inboxSearchInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const documentInputRef = useRef<HTMLInputElement | null>(null);
@@ -646,6 +666,76 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const displayThread = isCurrentRead || hasPresentation ? storedThread : EMPTY_THREAD;
   const currentThread = useRef(thread); currentThread.current = thread;
   const activeConversationId = thread.conversation?.id ?? null;
+  const [bookmarks, setBookmarks] = useState<ConversationBookmarks>(EMPTY_CONVERSATION_BOOKMARKS);
+  const [mediaGalleryOpen, setMediaGalleryOpen] = useState(false);
+  const [mediaGalleryTab, setMediaGalleryTab] = useState<DirectMessageGalleryTab>("media");
+  const vaultKey = vault?.vaultKey ?? null;
+  const bookmarksScopeRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const scopeKey = userId && activeConversationId ? `${userId}:${activeConversationId}` : null;
+    bookmarksScopeRef.current = scopeKey;
+    if (!scopeKey || !userId || !activeConversationId) {
+      setBookmarks(EMPTY_CONVERSATION_BOOKMARKS);
+      return;
+    }
+    let active = true;
+    void loadConversationBookmarks({
+      ownerId: userId,
+      conversationId: activeConversationId,
+      vaultKey,
+      isCurrent: () => active && bookmarksScopeRef.current === scopeKey,
+    }).then((loaded) => {
+      if (active && bookmarksScopeRef.current === scopeKey) {
+        setBookmarks(loaded);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [activeConversationId, userId, vaultKey]);
+
+  const persistBookmarks = useCallback(
+    (next: ConversationBookmarks) => {
+      if (!userId || !activeConversationId) return;
+      const scopeKey = `${userId}:${activeConversationId}`;
+      void saveConversationBookmarks({
+        ownerId: userId,
+        conversationId: activeConversationId,
+        vaultKey,
+        bookmarks: next,
+        isCurrent: () => bookmarksScopeRef.current === scopeKey,
+      });
+    },
+    [activeConversationId, userId, vaultKey],
+  );
+
+  const toggleStarMessage = useCallback(
+    (messageId: string) => {
+      setBookmarks((current) => {
+        const next = toggleStarredMessage(current, messageId);
+        persistBookmarks(next);
+        return next;
+      });
+    },
+    [persistBookmarks],
+  );
+
+  const togglePinMessage = useCallback(
+    (messageId: string) => {
+      setBookmarks((current) => {
+        const next = togglePinnedMessage(current, messageId);
+        persistBookmarks(next);
+        return next;
+      });
+    },
+    [persistBookmarks],
+  );
+
+  const starredMessageSet = useMemo(
+    () => new Set(bookmarks.starredMessageIds),
+    [bookmarks.starredMessageIds],
+  );
   const settleReadScope = useCallback((scope: string | null) => {
     const scopes = scope ? [scope] : [];
     loadedReadScopes.current = scopes;
@@ -671,6 +761,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setMessageSearchOpen(false);
     setMessageSearchQuery("");
     setMessageSearchTarget(null);
+    setMediaGalleryOpen(false);
+    setBookmarks(EMPTY_CONVERSATION_BOOKMARKS);
     return invalidateOperations;
   }, [invalidateOperations, readScope, setMessageSearchOpen]);
 
@@ -802,6 +894,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     500,
   );
   const cancelMessageLongPress = messageLongPress.cancel;
+  const messageSwipeReply = useSwipeToReply(
+    lane !== "people" || !hasRouteSelection || !isCurrentRead || pendingSelection || blockingLayer,
+  );
   const foreground = () => document.visibilityState === "visible" && appInteractionCoordinator.getLifecycleSnapshot().state === "active";
   const bottomIsUncovered = useCallback(() => {
     const marker = bottomRef.current?.getBoundingClientRect();
@@ -1450,6 +1545,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     ? buildPersonProfileRoute(thread.peerPersonRef, { from: ROUTES.ONE_MESSAGES })
     : null;
   const admittedMessages = isCurrentRead ? messages : [];
+  const pinnedMessage = bookmarks.pinnedMessageId
+    ? admittedMessages.find(
+        (message) =>
+          message.id === bookmarks.pinnedMessageId && !message.deletedForEveryoneAt,
+      ) ?? null
+    : null;
   const normalizedMessageSearch = messageSearchOpen && isCurrentRead ? messageSearchQuery.trim() : "";
   // The inbox is already an authenticated latest-message snapshot. Show it
   // while the full history refreshes, without making it a pagination boundary
@@ -2060,6 +2161,28 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setReplyingTo(message);
   };
 
+  const startSwipeReply = (message: DirectMessage) => {
+    if (
+      !isCurrentRead ||
+      pendingSelection ||
+      blockingLayer ||
+      message.deletedForEveryoneAt ||
+      message.conversationId !== activeConversationId ||
+      sendingSelections.current.has(draftScope) ||
+      sendAttempts.current.get(draftScope)?.unconfirmed
+    ) {
+      return;
+    }
+    setOpenMessageMenu(null);
+    setActiveMessageActions(null);
+    setComposerError(null);
+    replyDrafts.current.set(draftScope, message);
+    setReplyingTo(message);
+    requestAnimationFrame(() => {
+      composerRef.current?.focus();
+    });
+  };
+
   const startEditing = (message: DirectMessage) => {
     const opening = messageMenuOpening.current;
     if (!opening || opening.generation !== operationGeneration.current ||
@@ -2373,15 +2496,29 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           </header>
           <div className={styles.inboxSearch}>
             <label className={styles.inboxSearchField}>
-              <Search className="h-4 w-4" aria-hidden="true" />
+              <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="sr-only">Search conversations</span>
               <input
+                ref={inboxSearchInputRef}
                 type="search"
                 value={inboxSearch}
                 onChange={(event) => setInboxSearch(event.target.value)}
                 placeholder="Search messages or people"
                 aria-label="Search conversations"
               />
+              {inboxSearch ? (
+                <button
+                  type="button"
+                  className={styles.inboxSearchClear}
+                  aria-label="Clear conversation search"
+                  onClick={() => {
+                    setInboxSearch("");
+                    inboxSearchInputRef.current?.focus();
+                  }}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
             </label>
           </div>
           {laneSwitcher}
@@ -2450,6 +2587,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   archived={Boolean(conversation.archivedAt)}
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
                   onOpen={() => openConversation(conversation)}
+                  actions={user && userId ? <MessageMuteMenuItem key={`${userId}:${conversation.id}`}
+                    ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()} /> : undefined}
                   onTogglePin={() => void updateChatPreference(conversation, { pinned: !conversation.pinnedAt })}
                   onToggleArchive={() => void updateChatPreference(conversation, { archived: !conversation.archivedAt })}
                   onDelete={() => {
@@ -2618,6 +2757,19 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                     <button
                       type="button"
                       className={styles.headerAction}
+                      aria-label="Media, links, and docs"
+                      title="Media, links, and docs"
+                      disabled={pendingSelection}
+                      onClick={() => {
+                        setMediaGalleryTab("media");
+                        setMediaGalleryOpen(true);
+                      }}
+                    >
+                      <ImageIcon className="h-5 w-5" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.headerAction}
                       aria-label="Search messages"
                       disabled={pendingSelection}
                       onClick={() => setMessageSearchOpen(true)}
@@ -2628,6 +2780,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   </div>
                 </div>
               </header>
+
+              {pinnedMessage ? (
+                <DirectMessagePinnedBanner
+                  message={pinnedMessage}
+                  peerLabel={selectedLabel}
+                  onJump={(messageId) => void jumpToOriginal(messageId)}
+                  onUnpin={togglePinMessage}
+                />
+              ) : null}
 
               {messageSearchSummary ? (
                 <div className={styles.threadSearchResults} role="group" aria-label="Message search results">
@@ -2749,6 +2910,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   const opening = messageMenuOpening.current?.messageId === message.id &&
                     messageMenuOpening.current.conversationId === message.conversationId
                       ? messageMenuOpening.current : null;
+                  const isSwipingMessage = messageSwipeReply.state.messageId === message.id;
+                  const swipeOffsetX = isSwipingMessage ? messageSwipeReply.state.offsetX : 0;
+                  const swipeReleasing = isSwipingMessage && messageSwipeReply.state.releasing;
+                  const swipeProgress = Math.min(1, swipeOffsetX / SWIPE_REPLY_THRESHOLD_PX);
+                  const swipeThresholdReached = isSwipingMessage && messageSwipeReply.state.thresholdReached;
+                  const canSwipeReply = !message.deletedForEveryoneAt && canCompose && !sending && !hasUnconfirmedSend;
                   return (
                     <div key={message.id} className={styles.messageFeedItem} data-group-start={index === 0 || visibleMessages[index - 1]?.senderIsViewer !== message.senderIsViewer || isNewMessageDay(message, visibleMessages[index - 1])}>
                       {isNewMessageDay(message, visibleMessages[index - 1]) ? (
@@ -2771,6 +2938,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         data-actions-visible={
                           activeMessageActions === message.id ? "true" : undefined
                         }
+                        data-swipe-releasing={swipeReleasing || undefined}
+                        style={
+                          swipeOffsetX > 0 || swipeReleasing
+                            ? { transform: `translate3d(${swipeOffsetX}px, 0, 0)` }
+                            : undefined
+                        }
                         onPointerEnter={(event) => {
                           if (event.pointerType === "mouse" && !openMessageMenu &&
                             !window.matchMedia("(max-width: 767px), (hover: none)").matches) {
@@ -2789,11 +2962,33 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           }
                         }}
                         onPointerDownCapture={messageLongPress.resetClick}
-                        onClickCapture={messageLongPress.consumeClick}
-                        onPointerDown={(event) => messageLongPress.start(event, () => openMessageActions(message))}
-                        onPointerMove={messageLongPress.move}
-                        onPointerUp={messageLongPress.cancel}
-                        onPointerCancel={messageLongPress.cancel}
+                        onClickCapture={(event) => {
+                          messageLongPress.consumeClick(event);
+                          messageSwipeReply.consumeClick(event);
+                        }}
+                        onPointerDown={(event) => {
+                          messageLongPress.start(event, () => openMessageActions(message));
+                          if (canSwipeReply) {
+                            messageSwipeReply.start(
+                              event,
+                              message.id,
+                              () => startSwipeReply(message),
+                              messageLongPress.cancel,
+                            );
+                          }
+                        }}
+                        onPointerMove={(event) => {
+                          messageLongPress.move(event);
+                          messageSwipeReply.move(event);
+                        }}
+                        onPointerUp={(event) => {
+                          messageLongPress.cancel();
+                          messageSwipeReply.end(event);
+                        }}
+                        onPointerCancel={(event) => {
+                          messageLongPress.cancel();
+                          messageSwipeReply.cancel(event);
+                        }}
                         onPointerLeave={(event) => {
                           messageLongPress.cancel();
                           if (event.pointerType === "mouse" && !openMessageMenu &&
@@ -2806,9 +3001,23 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         onContextMenu={(event) => {
                           event.preventDefault();
                           messageLongPress.cancel();
+                          messageSwipeReply.reset();
                           if (!pendingSelection && !blockingLayer) openMessageActions(message);
                         }}
                       >
+                        {isSwipingMessage && swipeOffsetX > 0 ? (
+                          <span
+                            className={styles.swipeReplyBadge}
+                            data-threshold-reached={swipeThresholdReached || undefined}
+                            aria-hidden="true"
+                            style={{
+                              opacity: swipeProgress,
+                              transform: `translateY(-50%) scale(${swipeThresholdReached ? 1.08 : 0.72 + 0.28 * swipeProgress})`,
+                            }}
+                          >
+                            <ArrowBendUpLeft weight="bold" className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                        ) : null}
                         {!message.senderIsViewer ? (
                           <PeerProfileLink href={peerProfileHref} label={selectedLabel} className={styles.messageProfileLink}>
                           <ConnectionPersonAvatar
@@ -2865,6 +3074,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                   </>
                                 )}
                                   <div className={styles.messageBubbleMeta}>
+                                    {!message.deletedForEveryoneAt && starredMessageSet.has(message.id) ? (
+                                      <Star
+                                        weight="fill"
+                                        className="h-3 w-3 shrink-0 text-[color:var(--app-accent)]"
+                                        aria-label="Starred"
+                                      />
+                                    ) : null}
                                     {message.editedAt && !message.deletedForEveryoneAt ? <span>Edited</span> : null}
                                     <span className={styles.messageTimestamp}>
                                       <time
@@ -2991,6 +3207,26 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         Forward
                                       </DropdownMenuItem>
                                     ) : null}
+                                    {!message.deletedForEveryoneAt ? (
+                                      <DropdownMenuItem onSelect={() => toggleStarMessage(message.id)}>
+                                        <Star
+                                          weight={starredMessageSet.has(message.id) ? "fill" : "regular"}
+                                          className="h-3.5 w-3.5"
+                                          aria-hidden="true"
+                                        />
+                                        {starredMessageSet.has(message.id) ? "Unstar" : "Star"}
+                                      </DropdownMenuItem>
+                                    ) : null}
+                                    {!message.deletedForEveryoneAt ? (
+                                      <DropdownMenuItem onSelect={() => togglePinMessage(message.id)}>
+                                        {bookmarks.pinnedMessageId === message.id ? (
+                                          <PinOff className="h-3.5 w-3.5" aria-hidden="true" />
+                                        ) : (
+                                          <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                                        )}
+                                        {bookmarks.pinnedMessageId === message.id ? "Unpin" : "Pin"}
+                                      </DropdownMenuItem>
+                                    ) : null}
                                     {message.senderIsViewer && !message.deletedForEveryoneAt && !isWalletCardShare(message.content) ? (
                                       <DropdownMenuItem onSelect={() => startEditing(message)}>
                                         <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
@@ -3064,8 +3300,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </div>
 
                 {!atBottom && messages.length > 0 ? <Button type="button" variant="none" effect="fade" className={cn(styles.latestControl, quietStyles.action)} onClick={() => {
-                  atBottomRef.current = true; setAtBottom(true); if (messageListRef.current) messageListRef.current.scrollTop = messageListRef.current.scrollHeight; setReadRevision((value) => value + 1);
-                }}>Go to latest messages</Button> : null}
+                  atBottomRef.current = true; setAtBottom(true);
+                  const list = messageListRef.current;
+                  if (list) {
+                    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+                    if (typeof list.scrollTo === "function") list.scrollTo({ top: list.scrollHeight, behavior });
+                    else list.scrollTop = list.scrollHeight;
+                  }
+                  setReadRevision((value) => value + 1);
+                }}><ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />Go to latest messages</Button> : null}
             </>
           ) : null}
                   {lane === "people" ? <AgentDockPortal enabled visible={hasRouteSelection}
@@ -3142,13 +3385,21 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                               data-testid="dm-composer-ask-or-request-doc"
                               onSelect={() => setShareDialogMode("answer")}
                             >
-                              <Share2 className="h-4 w-4" aria-hidden="true" /> Ask or request doc
+                              <Share2 className="h-4 w-4" aria-hidden="true" /> Request a document
                             </DropdownMenuItem>
                             <DropdownMenuItem
-                              data-testid="dm-composer-request-info"
-                              onSelect={() => setShareDialogMode("info")}
+                              data-testid="dm-composer-ask-question"
+                              data-voice-control-id="messages-ask-question"
+                              onSelect={() => setShareDialogMode("question")}
                             >
-                              <ShieldCheck className="h-4 w-4" aria-hidden="true" /> Request info
+                              <MessageCircle className="h-4 w-4" aria-hidden="true" /> Ask a question
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              data-testid="dm-composer-request-card"
+                              data-voice-control-id="messages-request-card"
+                              onSelect={() => setShareDialogMode("card-request")}
+                            >
+                              <CreditCard className="h-4 w-4" aria-hidden="true" /> Request a card
                             </DropdownMenuItem>
                             <DropdownMenuItem
                               data-testid="dm-composer-share-location"
@@ -3260,7 +3511,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   </AgentDockPortal> : null}
               <MessageInfoDialog open={Boolean(infoMessage)} onOpenChange={open => { if (!open) setInfoSelection(null); }}
                 sentAt={infoMessage?.createdAt} editedAt={infoMessage?.editedAt}
-                receipt={infoMessage?.senderIsViewer ? { kind: "people", delivered: Boolean(infoMessage.deliveredAt), readAt: infoMessage.readAt } : undefined}
+                receipt={infoMessage?.senderIsViewer ? { kind: "people", delivered: Boolean(infoMessage.deliveredAt), deliveredAt: infoMessage.deliveryAcknowledgedAt, readAt: infoMessage.readAt } : undefined}
                 onCloseAutoFocus={event => {
                   event.preventDefault();
                   const focus = infoFocus.current;
@@ -3404,6 +3655,16 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           </div>
         </DialogContent>
       </Dialog>
+      <DirectMessageMediaGalleryDialog
+        open={mediaGalleryOpen}
+        initialTab={mediaGalleryTab}
+        onOpenChange={setMediaGalleryOpen}
+        peerLabel={selectedLabel}
+        messages={admittedMessages}
+        starredMessageIds={bookmarks.starredMessageIds}
+        onJumpToMessage={(messageId) => void jumpToOriginal(messageId)}
+        onToggleStar={toggleStarMessage}
+      />
       {forwardRequest && user && userId === forwardRequest.ownerId && forwardIsCurrent() ? (
         <DirectMessageForwardDialog message={forwardRequest.message} ownerId={forwardRequest.ownerId} user={user} vaultKey={vault?.vaultKey ?? null}
           isCurrent={forwardIsCurrent} onClose={() => setForwardRequest(null)} onBusyChange={busy => {
@@ -3415,9 +3676,11 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             toast.success("Message forwarded");
           }} />
       ) : null}
-      {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "answer" ? (
+      {(thread.peerPersonRef ?? requestedPersonRef) && (shareDialogMode === "answer" || shareDialogMode === "question") ? (
         <DirectMessageAnswerRequestDialog
+          key={JSON.stringify([userId, thread.peerPersonRef ?? requestedPersonRef, shareDialogMode])}
           open
+          presentation={shareDialogMode === "question" ? "question" : "document"}
           onOpenChange={(next) => {
             if (!next) setShareDialogMode(null);
           }}
@@ -3426,15 +3689,19 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           onSendOpaqueMessage={sendOpaqueShareMessage}
         />
       ) : null}
-      {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "info" ? (
-        <DirectMessageInfoRequestLauncher
+      {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "card-request" ? (
+        <DirectMessageCardRequestDialog
+          key={JSON.stringify([userId, thread.peerPersonRef ?? requestedPersonRef])}
           open
           onOpenChange={(next) => {
             if (!next) setShareDialogMode(null);
           }}
           peerPersonRef={(thread.peerPersonRef ?? requestedPersonRef)!}
           peerDisplayName={selectedLabel}
-          onSendOpaqueMessage={sendOpaqueShareMessage}
+          onRequested={() => {
+            if (!userId) return;
+            dispatchDirectMessagesUpdated({ userId, conversationId: thread.conversation?.id ?? null, messageId: null, source: "send" });
+          }}
         />
       ) : null}
       {(thread.peerPersonRef ?? requestedPersonRef) && shareDialogMode === "location" ? (

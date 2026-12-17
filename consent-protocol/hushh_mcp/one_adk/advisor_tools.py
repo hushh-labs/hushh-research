@@ -12,6 +12,7 @@ proposals backed by ``advisor_reviews``.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import secrets
 from contextlib import contextmanager
@@ -28,6 +29,8 @@ from google.adk.tools.tool_context import ToolContext
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.runtime_settings import pod_mode
+
+logger = logging.getLogger(__name__)
 
 AdvisorActionKind = Literal["enquiry", "consultation_booking"]
 REGULATOR_VERIFY_REMINDER = (
@@ -362,7 +365,11 @@ async def get_advisor_setup_status(tool_context: ToolContext) -> dict[str, Any]:
         return err or {"status": "blocked", "code": "ADVISOR_AUTH_REQUIRED"}
     try:
         state = await _load_advisors_state(owner)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "one.advisor.load_failed op=setup_status err=%s",
+            type(exc).__name__,
+        )
         return {
             "status": "unavailable",
             "code": "ADVISORS_UNAVAILABLE",
@@ -401,7 +408,11 @@ async def search_verified_advisors(
     bounded_max = max(1, min(int(max_results or 5), 15))
     try:
         state = await _load_advisors_state(owner)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "one.advisor.load_failed op=search_verified_advisors err=%s",
+            type(exc).__name__,
+        )
         return {
             "status": "unavailable",
             "code": "ADVISORS_UNAVAILABLE",
@@ -530,6 +541,15 @@ async def search_verified_advisors(
         )
         locality_label = _advisor_locality_label(adv)
         focus_label = eff_focus or clean_specialty or "portfolio review"
+        from hushh_mcp.services.advisor_review_directory import format_numeric_fee_summary
+
+        fee_display = format_numeric_fee_summary(
+            str(adv.get("feeStructure") or adv.get("feeSummary") or ""),
+            name=str(adv.get("name") or ""),
+            bio=str(adv.get("bio") or ""),
+            certifications=list(adv.get("certifications") or []),
+            services=list(adv.get("specialties") or []),
+        )
         results.append(
             {
                 "name": adv.get("name"),
@@ -540,8 +560,7 @@ async def search_verified_advisors(
                 "verified": bool(adv.get("verified", True)),
                 "specialties": list(adv.get("specialties") or []),
                 "locality": locality_label or None,
-                "fee_structure": adv.get("feeStructure")
-                or "Disclosed in advisor plan prior to engagement",
+                "fee_structure": fee_display,
                 "commission_disclosure": adv.get("commissionDisclosure")
                 or "Review Form ADV and FINRA BrokerCheck disclosures before engaging",
                 "fit_rationale": _fit_rationale(

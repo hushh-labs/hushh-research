@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { ArrowBendUpLeft, Check, CheckCheck, ChevronDown, Copy, FileText, Info, Pencil, Smile, Trash2 } from "@/components/icons";
+import { ArrowBendUpLeft, Check, CheckCheck, ChevronDown, Copy, FileText, Info, Pencil, Pin, PinOff, Smile, Star, Trash2 } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { MessageReactionMenu } from "@/components/app-ui/message-reaction-menu";
@@ -35,7 +35,7 @@ function senderColor(userId: string): number {
   return hash % 6;
 }
 
-export const CircleChatMessage = memo(function CircleChatMessage({ message, previous, session, visible, layoutBlocked, scrollRoot, messagesLane = false, onMediaError, onViewerChange, onReply, onAction, replyTarget, onJump, replyDisabled, onReactionSettled }: {
+export const CircleChatMessage = memo(function CircleChatMessage({ message, previous, session, visible, layoutBlocked, scrollRoot, messagesLane = false, onMediaError, onViewerChange, onReply, onAction, replyTarget, onJump, replyDisabled, onReactionSettled, starred = false, pinned = false, onToggleStar, onTogglePin }: {
   message: OpenChatMessage | OutgoingChatMessage; previous?: OpenChatMessage; session: CircleChatSession;
   visible: boolean; layoutBlocked: boolean; scrollRoot: RefObject<HTMLDivElement | null>; onMediaError: (error: unknown) => void;
   messagesLane?: boolean;
@@ -46,6 +46,10 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
   onJump?: (message: OpenChatMessage) => void;
   replyDisabled?: boolean;
   onReactionSettled?: (messageId: string, reactions?: Reaction[]) => void;
+  starred?: boolean;
+  pinned?: boolean;
+  onToggleStar?: (messageId: string) => void;
+  onTogglePin?: (messageId: string) => void;
 }) {
   const own = message.senderUserId === session.userId;
   const senderName = connectPersonName({ displayName: message.senderName });
@@ -181,6 +185,9 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
               {message.content?.text ? <p data-location-type-role="body" dir="auto" className={`${styles.text} ${image || file ? styles.caption : ""}`}>{message.content.text}</p> : null}
             </>}
             <div data-connect-role="description" className={styles.meta}>
+              {confirmed && starred && !deleted ? (
+                <Star weight="fill" className="size-3 shrink-0 text-[color:var(--app-accent)]" aria-label="Starred" />
+              ) : null}
               {confirmed && message.editedAt && !deleted ? <span>Edited</span> : null}
               <time dateTime={message.createdAt} title={time.toLocaleString()}>{time.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}</time>
               {own ? confirmed ? <span aria-label={status} title={status} className={seen ? styles.seen : ""}>{seen ? <CheckCheck aria-hidden="true" className="size-3" /> : <Check aria-hidden="true" className="size-3" />}</span>
@@ -202,6 +209,18 @@ export const CircleChatMessage = memo(function CircleChatMessage({ message, prev
                 onMore={() => { selecting.current = true; setPickerOpen(true); }} /> : null}
               {!deleted && !message.failed ? <DropdownMenuItem className="min-h-11" disabled={replyDisabled} onSelect={() => { selecting.current = true; onReply?.(message); }}><ArrowBendUpLeft weight="fill" aria-hidden="true" />Reply</DropdownMenuItem> : null}
               {messagesLane && !deleted && !message.failed && message.content?.text?.trim() ? <DropdownMenuItem className="min-h-11" data-voice-control-id="messages-circles-copy-text" onSelect={() => { void copyText(); }}><Copy aria-hidden="true" />Copy text</DropdownMenuItem> : null}
+              {!deleted && !message.failed && onToggleStar ? (
+                <DropdownMenuItem className="min-h-11" onSelect={() => { selecting.current = true; onToggleStar(message.id); }}>
+                  <Star weight={starred ? "fill" : "regular"} aria-hidden="true" />
+                  {starred ? "Unstar" : "Star"}
+                </DropdownMenuItem>
+              ) : null}
+              {!deleted && !message.failed && onTogglePin ? (
+                <DropdownMenuItem className="min-h-11" onSelect={() => { selecting.current = true; onTogglePin(message.id); }}>
+                  {pinned ? <PinOff aria-hidden="true" /> : <Pin aria-hidden="true" />}
+                  {pinned ? "Unpin" : "Pin"}
+                </DropdownMenuItem>
+              ) : null}
               {own && !deleted && !message.failed ? <DropdownMenuItem className="min-h-11" onSelect={() => { selecting.current = true; onAction(message, "edit"); }}><Pencil aria-hidden="true" />Edit</DropdownMenuItem> : null}
               {messagesLane && !deleted ? <DropdownMenuItem className="min-h-11" onSelect={() => {
                 if (!visible || layoutBlocked) return;
