@@ -117,7 +117,7 @@ export function A2uiTimeSeriesChart({
         </div>
       </div>
       <ChartContainer config={SERIES_CONFIG} className="h-[188px] w-full">
-        <AreaChart data={points} margin={{ top: 10, right: 8, bottom: 0, left: 0 }}>
+        <AreaChart data={points} margin={{ top: 10, right: 12, bottom: 0, left: 8 }}>
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--color-value)" stopOpacity={0.28} />
@@ -137,7 +137,7 @@ export function A2uiTimeSeriesChart({
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={64}
+            width={76}
             tickCount={4}
             domain={["dataMin", "dataMax"]}
             tickFormatter={(v) => formatCompactAxisNumber(Number(v), unit)}
@@ -192,7 +192,7 @@ export function A2uiBarChart({
         </span>
       </div>
       <ChartContainer config={SERIES_CONFIG} className="h-[188px] w-full">
-        <RechartsBarChart data={bars} margin={{ top: 10, right: 8, bottom: 0, left: 0 }}>
+        <RechartsBarChart data={bars} margin={{ top: 10, right: 12, bottom: 0, left: 8 }}>
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--color-value)" stopOpacity={0.96} />
@@ -210,7 +210,7 @@ export function A2uiBarChart({
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={64}
+            width={76}
             tickCount={4}
             tickFormatter={(v) => formatCompactAxisNumber(Number(v), unit)}
             tick={{ fontSize: 11, style: { fontVariantNumeric: "tabular-nums" } }}
