@@ -60,6 +60,9 @@ class SyncBaseTest(unittest.TestCase):
         self.origin, self.work = base / "origin.git", base / "work"
         subprocess.run(["git", "init", "-q", "--bare", "-b", "dev", str(self.origin)], check=True)
         subprocess.run(["git", "clone", "-q", str(self.origin), str(self.work)], check=True, env=ENV)
+        # The tool runs plain git; hosted runners have no identity to inherit.
+        git(self.work, "config", "user.name", "t")
+        git(self.work, "config", "user.email", "t@example.com")
         git(self.work, "checkout", "-q", "-b", "dev")
         write(self.work, SOURCE, "a\nb\nc\n")
         write(self.work, EVALS, "evals-v1\n")
