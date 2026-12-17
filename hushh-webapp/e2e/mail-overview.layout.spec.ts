@@ -1038,3 +1038,73 @@ for (const width of [375, 1024]) {
     await page.screenshot({ path: testInfo.outputPath(`mail-view-${width}.png`) });
   });
 }
+
+test("Shared Mail renders initials before its mailbox portrait, then keeps the same pair across surfaces", async ({ page }, testInfo) => {
+  const photo = "https://lh3.googleusercontent.com/a-/fixture-receiver";
+  let releasePortrait!: () => void;
+  const portraitReady = new Promise<void>(resolve => { releasePortrait = resolve; });
+  await page.route("http://localhost/api/one/mail/overview/mailbox-portrait", async route => {
+    expect(route.request().postDataJSON()).toEqual({ expected_account: "synthetic-account" });
+    await portraitReady;
+    await route.fulfill({ json: { account: "synthetic-account", address: "neha@hushh.ai", name: "Neha Shah", photo_url: photo } });
+  });
+  await page.route(photo, route => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28"><rect width="28" height="28" fill="#d0eee7"/><circle cx="14" cy="10" r="5" fill="#3c625e"/><path d="M4 28a10 10 0 0 1 20 0z" fill="#3c625e"/></svg>',
+  }));
+  await openOverview(page, { width: 1200, height: 850, attrs: 'data-portrait="fixture"' });
+
+  const overview = page.getByRole("tabpanel", { name: "Overview" });
+  const card = overview.getByTestId("attention-card").first();
+  const sender = card.getByTestId("attention-sender-avatar");
+  const receiver = card.getByTestId("attention-mailbox-avatar");
+  await expect(sender).toHaveText("DS");
+  await expect(receiver).toHaveText("NE");
+  const box = await receiver.boundingBox();
+  const senderColour = await sender.evaluate(node => getComputedStyle(node).backgroundColor);
+  await card.getByRole("button", { name: "Dana Shaw · dana@example.test" }).hover();
+  await expect(card.getByText("Dana Shaw · dana@example.test")).toBeVisible();
+
+  releasePortrait();
+  await expect(receiver.locator("img")).toBeVisible();
+  await expect.poll(() => receiver.locator("img").evaluate(image => (image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  expect(await receiver.boundingBox()).toEqual(box);
+  await expect(sender.locator("img")).toHaveCount(0);
+  await page.mouse.move(10, 10);
+  await page.screenshot({ path: testInfo.outputPath("shared-mail-receiver-photo-fixture.png") });
+
+  await card.getByTestId("attention-open").click();
+  const detail = page.getByTestId("attention-detail");
+  await expect(detail.getByTestId("attention-mailbox-avatar").locator("img")).toHaveAttribute("src", photo);
+  await expect(detail.getByTestId("attention-sender-avatar")).toHaveCSS("background-color", senderColour);
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("tab", { name: "Follow-ups" }).click();
+  const followup = page.getByRole("tabpanel", { name: "Follow-ups" }).getByTestId("attention-card").first();
+  await expect(followup.getByTestId("attention-sender-avatar")).toHaveText("DS");
+  await expect(followup.getByTestId("attention-sender-avatar")).toHaveCSS("background-color", senderColour);
+  await expect(followup.getByTestId("attention-mailbox-avatar").locator("img")).toHaveAttribute("src", photo);
+});
+
+test("Mail avatar touch hold exposes identity after release without opening the card", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "Touch input uses Chromium DevTools");
+  await openOverview(page, { width: 393, height: 852 });
+  const card = page.getByTestId("attention-card").first();
+  const avatar = card.getByRole("button", { name: /neha@hushh\.ai/ });
+  const box = (await avatar.boundingBox())!;
+  const input = await page.context().newCDPSession(page);
+  await input.send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  const point = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2), id: 0 };
+  await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+  const label = card.getByText("neha · neha@hushh.ai", { exact: true });
+  await expect(label).toBeVisible();
+  await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await expect(label).toBeVisible();
+  await expect(page.getByTestId("attention-detail")).toHaveCount(0);
+
+  await avatar.focus();
+  await avatar.press("Enter");
+  await expect(page.getByTestId("attention-detail")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(avatar).toBeFocused();
+});

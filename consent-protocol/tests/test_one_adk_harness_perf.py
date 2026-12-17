@@ -882,7 +882,7 @@ async def test_native_stream_does_not_offer_review_for_an_unfinished_operation()
             settle=snapshot,
         )
     ]
-    assert frames[-1] == b'event: error\ndata: {"code":"AGENT_ERROR"}\n\n'
+    assert frames[-1] == b'event: error\ndata: {"code":"AGENT_RUNTIME_UNFINISHED_WORK"}\n\n'
     snapshot.assert_not_awaited()
 
 
