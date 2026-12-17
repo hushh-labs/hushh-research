@@ -4848,7 +4848,14 @@ class OneLocationAgentService:
               ORDER BY created_at DESC
               LIMIT 1
             ) k ON TRUE
-            WHERE a.user_id <> :owner_user_id
+            WHERE BTRIM(a.user_id) <> BTRIM(:owner_user_id)
+              AND NOT EXISTS (
+                SELECT 1
+                FROM actor_identity_cache owner_identity
+                WHERE BTRIM(owner_identity.user_id) = BTRIM(:owner_user_id)
+                  AND LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
+                  AND LOWER(BTRIM(COALESCE(a.email, ''))) = LOWER(BTRIM(owner_identity.email))
+              )
               AND NOT EXISTS (
                 SELECT 1 FROM public.account_deletion_tombstones tombstone
                 WHERE tombstone.user_id_hash = 'sha256:' || encode(digest(
@@ -5004,7 +5011,14 @@ class OneLocationAgentService:
                   ELSE 'Verified user'
                 END) AS normalized_name
               FROM actor_identity_cache identity
-              WHERE identity.user_id <> :owner_user_id
+              WHERE BTRIM(identity.user_id) <> BTRIM(:owner_user_id)
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM actor_identity_cache owner_identity
+                  WHERE BTRIM(owner_identity.user_id) = BTRIM(:owner_user_id)
+                    AND LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
+                    AND LOWER(BTRIM(COALESCE(identity.email, ''))) = LOWER(BTRIM(owner_identity.email))
+                )
                 AND NOT EXISTS (
                   SELECT 1 FROM public.account_deletion_tombstones tombstone
                   WHERE tombstone.user_id_hash = 'sha256:' || encode(digest(
@@ -7071,6 +7085,7 @@ class OneLocationAgentService:
         starts_at: datetime | str | None = None,
         task_label: str | None = None,
         calendar_event_id: str | None = None,
+        notify_without_location: bool = False,
         _key_writer_guarded: bool = False,
         _auto_approve_until: datetime | None = None,
         _reviewed_expires_at: datetime | str | None = None,
@@ -7125,10 +7140,11 @@ class OneLocationAgentService:
                     starts_at=starts_at,
                     task_label=task_label,
                     calendar_event_id=calendar_event_id,
+                    notify_without_location=notify_without_location,
                     _key_writer_guarded=True,
                     _reviewed_expires_at=_reviewed_expires_at,
                     _replaced_grant_ids_out=replaced_grant_ids,
-                    **({"_auto_approve_until": _auto_approve_until} if _auto_approve_until else {}),
+                    _auto_approve_until=_auto_approve_until,
                 )
             if grant.get("id") and resolved_kind in {"share", "check_in", "pin", "sos"}:
                 self._after_location_commit(
@@ -7147,7 +7163,9 @@ class OneLocationAgentService:
                 new_grant_id=str(grant.get("id") or ""),
                 is_sos_lane=_is_sos_lane(resolved_kind),
             )
-            if reason != "request_approved" and resolved_kind != "sos":
+            if reason != "request_approved" and (
+                resolved_kind != "sos" or notify_without_location
+            ):
                 self._send_location_share_created_notification(
                     grant=grant,
                     owner_user_id=owner_user_id,
@@ -10041,6 +10059,18 @@ class OneLocationAgentService:
             {"owner_user_id": owner_user_id, "invite_id": invite_id},
         )
         if not row:
+            existing = self._execute_one(
+                """
+                SELECT *
+                FROM one_location_public_invites
+                WHERE id = CAST(:invite_id AS UUID)
+                  AND owner_user_id = :owner_user_id
+                  AND status = 'revoked'
+                """,
+                {"owner_user_id": owner_user_id, "invite_id": invite_id},
+            )
+            if existing:
+                return self._public_invite_payload(existing) or {}
             raise OneLocationAgentError(
                 "LOCATION_PUBLIC_INVITE_NOT_FOUND",
                 "Active public request link was not found.",
