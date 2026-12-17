@@ -900,6 +900,7 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
   await expect(booking).toHaveAttribute("data-connect-type-scale", "page");
   await expect(booking.getByRole("combobox", { name: "Duration" })).toHaveText("60 min");
   await expect(booking.getByRole("heading", { name: "Schedule meeting" })).toBeVisible();
+  await expect(booking.getByRole("heading", { name: "Schedule meeting" })).toHaveCSS("line-height", "28px");
   await booking.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(booking).toBeHidden();
 

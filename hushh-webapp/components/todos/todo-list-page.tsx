@@ -618,7 +618,7 @@ function OwnerTodoListPage({
       data-one-type-scale="16-14-12"
       data-profile-type-scale="page"
       data-todo-list-page="true"
-      width="reading"
+      width="agent"
       fitContent
       className="bg-transparent"
       nativeTest={{
@@ -926,7 +926,7 @@ function OwnerTodoListPage({
     }} onRemove={task => { void deleteTask(task).then(() => setDetail(null)); }} />
   ) : null;
   const content = webChild ? (
-    <AppPageShell as="main" data-one-type-scale="16-14-12" width="reading" fitContent><AppPageContentRegion>{webChild}</AppPageContentRegion></AppPageShell>
+    <AppPageShell as="main" data-one-type-scale="16-14-12" width="agent" fitContent><AppPageContentRegion>{webChild}</AppPageContentRegion></AppPageShell>
   ) : fallback;
   return <NativeTodoWorkspace model={{
     owner: userId, current: isCurrent, ready: (writeReady || coldProjectedActive) && (!goalScoped || !!activeGoal), canAdd: !goalScoped && writeReady && !itemsLoading,

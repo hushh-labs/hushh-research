@@ -21,10 +21,12 @@ import { AgentDockPortal } from "@/components/agent/agent-dock";
 import { MessagesBackButton } from "@/components/direct-messages/messages-back-button";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
+import { Button } from "@/components/ui/button";
 import { ArrowLeft, Archive, ArchiveRestore, Lock, LogOut, MoreHorizontal, Pin, PinOff, Plus, RefreshCw, Search, Trash2, UsersRound, X } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
+import { EmptyState } from "@/lib/morphy-ux/ui/surface-primitives";
 import { dispatchOneLocationStateChanged } from "@/lib/one-location/one-location-state-events";
 import { toast } from "sonner";
 import styles from "./circle-messages-pane.module.css";
@@ -480,20 +482,28 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
         <button type="button" className={quietStyles.action} disabled={loading || !token || !ownerId}
           onClick={() => setRefreshRevision(current => current + 1)}>Try again</button>
       </div> : null}
-      {directoryReady && !loading && !error && token && vault?.vaultKey && !circles.length ? <div className={styles.empty}>
-        <UsersRound aria-hidden="true" className="size-7" />
-        <p>No circles yet</p>
-        <div className={styles.emptyActions}>
-          <button type="button" onClick={() => openManagement()} className={quietStyles.action}>Create a circle</button>
-          <Link href={joinCircleHref} className={quietStyles.action}>Join a circle</Link>
-        </div>
-      </div> : null}
-      {normalizedSearch && circles.length > 0 && visibleCircles.length === 0 ? <div className={styles.empty}>
-        <p>No matching circles</p>
-        <p>Try another name.</p>
-        <button type="button" className={quietStyles.action} onClick={() => setSearch("")}>Clear search</button>
-        <button type="button" className={quietStyles.action} onClick={() => openManagement()}>Create a circle</button>
-      </div> : null}
+      {directoryReady && !loading && !error && token && vault?.vaultKey && !circles.length ? (
+        <EmptyState
+          className={styles.listEmptyCard}
+          icon={<UsersRound aria-hidden="true" className="size-5" />}
+          title="No circles yet"
+          action={<div className={styles.emptyActions}>
+            <Button size="flow" className={styles.singlePaneCreate} onClick={() => openManagement()}>Create a circle</Button>
+            <Link href={joinCircleHref} className={quietStyles.action}>Join a circle</Link>
+          </div>}
+        />
+      ) : null}
+      {normalizedSearch && circles.length > 0 && visibleCircles.length === 0 ? (
+        <EmptyState
+          className={styles.listEmptyCard}
+          title="No matching circles"
+          description="Try another name."
+          action={<div className={styles.emptyActions}>
+            <button type="button" className={quietStyles.action} onClick={() => setSearch("")}>Clear search</button>
+            <Button variant="ghost" size="action" onClick={() => openManagement()}>Create a circle</Button>
+          </div>}
+        />
+      ) : null}
       {visibleCircles.map((circle) => (
         <CircleInboxRow
           key={circle.id}
@@ -531,11 +541,14 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
           </div>
           </div>
         </header>
-      </> : <div className={styles.placeholder}>
-        <UsersRound aria-hidden="true" className="size-8" />
-        <p>Select a circle to start chatting.</p>
-        {managementScope ? <button type="button" onClick={() => openManagement()} className={quietStyles.action}>Create a circle</button> : null}
-      </div>}
+      </> : <EmptyState
+        className={styles.threadEmptyCard}
+        icon={<UsersRound aria-hidden="true" className="size-6" />}
+        title="Select a circle to start chatting."
+        action={managementScope ? (
+          <Button size="flow" onClick={() => openManagement()}>Create a circle</Button>
+        ) : null}
+      />}
       {sessions.map(session => {
         const visible = active && session.circleId === selectedCircleId;
         const circle = circles.find(circle => circle.id === session.circleId)!;

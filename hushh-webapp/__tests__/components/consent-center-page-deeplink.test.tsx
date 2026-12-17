@@ -1349,6 +1349,25 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(screen.queryByText("Access duration")).toBeNull();
   });
 
+  it("retains newer search text when its previous URL update arrives", async () => {
+    mocks.search = "tab=pending";
+    mocks.listEntries.mockResolvedValue(emptyListResponse());
+    const { rerender } = render(<ConsentCenterPage />);
+    const search = screen.getByRole("textbox", { name: "Search requests" });
+    fireEvent.change(search, { target: { value: "rent" } });
+    await waitFor(() => {
+      expect(mocks.replace).toHaveBeenCalledWith(expect.stringContaining("q=rent"), { scroll: false });
+      expect(mocks.listEntries).toHaveBeenCalledWith(expect.objectContaining({ q: "rent" }));
+    });
+    fireEvent.change(search, { target: { value: "rent receipt" } });
+    mocks.search = "tab=pending&q=rent";
+    rerender(<ConsentCenterPage />);
+    expect(search).toHaveValue("rent receipt");
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(
+      expect.stringContaining("q=rent+receipt"), { scroll: false },
+    ));
+  });
+
   it("closing the detail panel preserves the active tab instead of reverting to pending", async () => {
     // Regression test: closeDetailPanel used to be memoized with an empty
     // dependency array, permanently capturing the setParam/searchParams

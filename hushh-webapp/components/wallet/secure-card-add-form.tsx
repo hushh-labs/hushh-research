@@ -318,7 +318,7 @@ export function SecureCardAddFormView({ owner, onCancel, backRoute, compact, sho
         className={cn(styles.actions, inSheet && styles.sheetActions)}
         separateSecondary={false}
         primary={<Button type="submit" form={`${id}-form`} size="prominent" disabled={submitting || scanning || networkLoading || !draftVisible} data-testid="secure-card-save">{submitting ? "Saving…" : inSheet ? "Save card" : "Add to Wallet"}</Button>}
-        secondary={onCancel ? <Button type="button" variant="ghost" size="prominent" className="bg-transparent hover:bg-transparent" onClick={onCancel} disabled={submitting}>Cancel</Button> : undefined}
+        secondary={onCancel ? <Button type="button" variant={inSheet ? "ghost" : "secondary"} size={inSheet ? "prominent" : "action"} onClick={onCancel} disabled={submitting}>Cancel</Button> : undefined}
       />
   );
 
