@@ -699,6 +699,19 @@ def _preview_card_for_entry(
     }
 
 
+async def owner_recent(library: Any, *, limit: int = 8) -> list[dict[str, Any]]:
+    """Most recently changed ready files anywhere in the library, newest first."""
+    settings = await library.settings()
+    collected = await _collect_entries(library, parent="root", recursive=True, settings=settings)
+    files = [
+        {**entry, "path": rel_path}
+        for entry, rel_path in collected
+        if entry.get("kind") == "file" and entry.get("state") == "ready"
+    ]
+    files.sort(key=lambda item: int(item.get("updatedAt") or 0), reverse=True)
+    return files[: max(1, min(int(limit), 20))]
+
+
 async def owner_search(library: Any, query: str, *, limit: int = 30) -> list[dict[str, Any]]:
     """Files-screen search for the owner: names first, then the same content
     scanner chat uses, with the matching line. Honours per-file exclusions."""

@@ -88,6 +88,18 @@ async def list_files(owner: Owner, parent: str = "root", cursor: str = "", trash
         raise refusal(exc) from exc
 
 
+@router.get("/recent")
+async def recent_files(owner: Owner):
+    """Recently changed files for the first screen."""
+    from hushh_mcp.one_adk.files_tools import owner_recent
+
+    try:
+        async with operation() as library:
+            return {"entries": await owner_recent(library)}
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc
+
+
 @router.get("/search")
 async def search_files(owner: Owner, q: Annotated[str, Query(max_length=200)] = ""):
     """Owner search across names and the words inside small text files."""

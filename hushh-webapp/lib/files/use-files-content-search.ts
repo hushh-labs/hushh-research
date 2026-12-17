@@ -36,7 +36,8 @@ export function useFilesContentSearch({
     if (!enabled || hosting !== "pod" || clean.length < 2) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      void FilesService.search(clean, controller.signal)
+      void Promise.resolve()
+        .then(() => FilesService.search(clean, controller.signal))
         .then((hits) => setPodHits({ query: clean, hits }))
         .catch(() => undefined);
     }, DEBOUNCE_MS);
