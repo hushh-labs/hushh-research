@@ -35,8 +35,8 @@ import { CalendarCompactAction } from "./calendar-compact-action";
 import { CalendarInvitationsBoard } from "./calendar-invitations-board";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import { CalendarDateNavigation } from "./calendar-date-navigation";
-import { CalendarMeetingHistory } from "./calendar-meeting-history";
 import { CalendarInsights } from "./calendar-insights";
+import { CalendarInsightsActivity } from "./calendar-insights-activity";
 import { CalendarAccountSwitcher } from "./calendar-account-switcher";
 import { CalendarScheduleView, scopeAccounts, scopedDayEvents, type SchedulePeriod } from "./calendar-schedule-view";
 import { readScheduleDay, readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
@@ -149,6 +149,8 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   const [invitationDate, setInvitationDate] = useState(today);
   const visibleAccounts = (status.accounts || []).filter(account => scope === "all" || scope === account.account_id).slice(0, 3);
   const invitationAccount = scope === "all" ? undefined : scope;
+  const selectedInsightsAccount = visibleAccounts.find(account => account.connected);
+  const insightsAccount = selectedInsightsAccount?.account_id ?? scope;
   const [followupIntent, setFollowupIntent] = useState<{ accountId: string; requestId: string } | null>(null);
   const intentRead = useRef(false);
   useEffect(() => {
@@ -431,7 +433,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       {/* The app's top bar names the screen; the account chip and menu sit beside the profile, as in Mail, on every tab. */}
       {coverageWarning && <p role="status">{coverageWarning}</p>}
       <PageHeader title="Calendar" titleRole="agent" titleVisuallyHidden className={styles.accountSummary} />
-      <CalendarAccountSwitcher accounts={status.accounts || []} includeAll disabled={busy || actionBusy} status={status}
+      <CalendarAccountSwitcher accounts={status.accounts || []} people={people} includeAll disabled={busy || actionBusy} status={status}
         value={scope}
         onSelect={setScope}
         manage={{ onAddAccount, onDisconnect: onDisconnectAccount, onReconnect: onReconnectAccount, busy: busy || actionBusy }} />
@@ -460,17 +462,21 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
           onConnect={account.account_id === "default" ? onConnect : () => onReconnectAccount(account.account_id)}
           onSchedule={value => { setDate(value); setTab("board"); }} onReviewFollowupMeeting={followupBooking.get(account.account_id)} /> : unavailableAccount(account))}
       </section> : <section className={styles.secondary} aria-label="Calendar insights">
-        {visibleAccounts.map(account => account.connected ? <CalendarInsights key={`${userId}:${account.account_id}:${zone}`} userId={userId} account={account}
-          today={today} zone={zone} connectionRevision={connectionRevision} refreshRevision={insightsRefreshRevision} refreshControl="external"
-          webOnly={nativeEnabled || scope === "all" && visibleAccounts.length > 1} privateOwner={privateOwner}
-          initialLibrary={restored?.accountId === account.account_id ? restored : null} getIdToken={getIdToken}
-          getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken}
-          onAllowMeetingFiles={onAllowMeetingFiles} onFollowupMailConnect={onFollowupMailConnect}
-          followupRequestId={followupIntent?.accountId === account.account_id ? followupIntent.requestId : null}
-          onFollowupIntentHandled={() => setFollowupIntent(null)}
-          onReviewFollowupMeeting={followupBooking.get(account.account_id)} /> : unavailableAccount(account))}
-        <CalendarMeetingHistory key={`${userId}:${scope}:${zone}:${accountGeneration}:${revision}`} accounts={visibleAccounts.filter(account => account.connected).slice(0, 3)}
-          today={today} zone={zone} privateOwner={privateOwner} getIdToken={getIdToken} />
+        <CalendarInsightsActivity key={`${userId}:${scope}:${zone}`} userId={userId} accounts={status.accounts || []}
+          scope={scope} today={today} zone={zone} now={now} revision={insightsRefreshRevision + (connectionRevision || 0)}
+          getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken}
+          onReconnect={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)} onChanged={() => notifyCalendarChanged(userId)}
+          initialFiles={Boolean(restored?.accountId === insightsAccount || followupIntent?.accountId === insightsAccount)}
+          followupsAvailable={Boolean(onFollowupMailConnect)}
+          files={!privateOwner && selectedInsightsAccount?.connected ? (close, showFollowups) => <CalendarInsights embedded webOnly showFollowups={showFollowups} onClose={close}
+            key={`${userId}:${insightsAccount}:${zone}`} userId={userId} account={selectedInsightsAccount}
+            today={today} zone={zone} connectionRevision={connectionRevision} refreshRevision={insightsRefreshRevision}
+            refreshControl="external" initialLibrary={restored?.accountId === insightsAccount ? restored : null}
+            getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken}
+            onAllowMeetingFiles={onAllowMeetingFiles} onFollowupMailConnect={onFollowupMailConnect}
+            followupRequestId={followupIntent?.accountId === insightsAccount ? followupIntent.requestId : null}
+            onFollowupIntentHandled={() => setFollowupIntent(null)}
+            onReviewFollowupMeeting={followupBooking.get(insightsAccount)} /> : undefined} />
       </section>}
       </div>
       <div className={styles.footer}><Button onClick={() => onChat()} disabled={busy}>Try Calendar Agent with One</Button></div>

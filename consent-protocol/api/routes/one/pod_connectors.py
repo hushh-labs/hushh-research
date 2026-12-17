@@ -330,7 +330,11 @@ async def run_connector_get(
         if held is None and connector_id != "calendar":
             extras = store.connector_account_credentials(connector_id)
             held = next(
-                (item for item in extras if item.status == store.STATUS_CONNECTED),
+                (
+                    item
+                    for item in extras
+                    if store.effective_credential_status(item) == store.STATUS_CONNECTED
+                ),
                 extras[0] if extras else None,
             )
     except store.ConnectorCredentialsUnavailable:
@@ -340,7 +344,11 @@ async def run_connector_get(
             if held is None and connector_id != "calendar":
                 extras = store.connector_account_credentials(connector_id)
                 held = next(
-                    (item for item in extras if item.status == store.STATUS_CONNECTED),
+                    (
+                        item
+                        for item in extras
+                        if store.effective_credential_status(item) == store.STATUS_CONNECTED
+                    ),
                     extras[0] if extras else None,
                 )
         except store.ConnectorCredentialsUnavailable:
@@ -382,17 +390,18 @@ async def run_connector_get(
         browser["browserClientId"] = client_id
     # The owner's own Google address, so Calendar can name the connected account.
     # Calendar only: the owner session already reads this account's events.
+    held_status = store.effective_credential_status(held)
     account = (
         {"accountEmail": held.account_email}
         if connector_id == "calendar"
         and held is not None
-        and held.status == store.STATUS_CONNECTED
+        and held_status == store.STATUS_CONNECTED
         and held.account_email
         else {}
     )
     return {
         "connectorId": connector_id,
-        "status": held.status if held else store.STATUS_ABSENT,
+        "status": held_status,
         **account,
         **({"unsupportedAccountCount": unsupported_count} if unsupported_count else {}),
         **browser,

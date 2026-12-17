@@ -4,7 +4,7 @@
  */
 import { useSyncExternalStore } from "react";
 
-import type { AttentionItem, BriefReminder, MailBrief } from "@/lib/mail/mail-brief-client";
+import type { AttentionItem, BriefEvidence, BriefReminder, MailBrief } from "@/lib/mail/mail-brief-client";
 import { localDay } from "@/lib/mail/mail-reminder-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 
@@ -33,7 +33,7 @@ function card(name: string, over: Partial<AttentionItem>): AttentionItem {
     due: null,
     term: null,
     action: { kind: "draft_reply", sourceId: id(name), draft: null },
-    evidence: [evidence(name, "Maya Rao", "Could you confirm this by Friday?")],
+    evidence: [evidence(name, over.person ?? "Maya Rao", "Could you confirm this by Friday?")],
     obligations: [],
     ...over,
   };
@@ -53,9 +53,24 @@ function cards(): AttentionItem[] {
   return [
     card("sen", { kind: "follow_up", title: "Get the signed document", context: "IIT KGP", person: "Prof. Sen", due: due(-1, "promised"), signals: { starred: true },
       priority: { level: "important", why: "A signed document is overdue." },
+      evidence: [
+        { ...evidence("other", "Earlier sender", "I can help with the document."), senderAddress: "other@example.test" },
+        { ...evidence("sen", "Prof. Sen", "I will send you the signed document."), senderAddress: "prof.sen@example.test" },
+      ],
       action: { kind: "draft_followup", sourceId: id("sen"), draft: null } }),
     // The order the product sends them: what is due soonest first, then what has no date.
-    card("sam", { title: "Confirm the venue booking and send the revised floor plan to the whole events team before Friday", person: "Sam Iyer", due: due(2, "needed_by") }),
+    card("sam", {
+      title: "Confirm the venue booking and send the revised floor plan to the whole events team before Friday",
+      person: "Sam Iyer, International Events and Conference Operations Team <events-coordination@example.com>",
+      due: due(-1, "needed_by"),
+      summary: "Sam asked you to confirm the booking and send the revised floor plan. The venue deposit was INR 7,500.",
+      priority: { level: "important", why: "The venue is awaiting confirmation." },
+      obligations: [
+        { id: "obl_venue", kind: "reply", title: "Confirm the venue booking", reason: "The venue is awaiting confirmation.", due: due(-1, "needed_by"), term: null, status: "open", evidence: [evidence("sam", "Sam Iyer", "Please confirm the venue booking")], resolution: null },
+        { id: "obl_plan", kind: "reply", title: "Send the revised floor plan", reason: "The events team needs the revised plan.", due: due(2, "needed_by"), term: null, status: "open", evidence: [evidence("sam", "Sam Iyer", "Please send the revised floor plan")], resolution: null },
+        { id: "obl_deposit", kind: "reply", title: "Confirm the venue deposit", reason: "Sam confirmed receipt of the deposit.", due: null, term: "within sixty business days after the signed contract arrives", status: "resolved", evidence: [evidence("sam", "Sam Iyer", "Please confirm the venue deposit")], resolution: evidence("deposit", "Sam Iyer", "The deposit is confirmed") },
+      ],
+    }),
     card("offer", { title: "Reply to the offer letter", person: "People Operations", due: due(4, "due"), signals: { important: true } }),
     card("morgan", { title: "Choose the payment term", person: "Morgan Lee", term: "30 to 45 days", signals: { reaction: { emoji: "👍", by: "Sam Iyer" } } }),
     card("e5", { title: "Reply to request 5", person: "Asha Nair" }),
@@ -112,13 +127,26 @@ const MAILBOXES = [
   { accountId: "personal-account", credentialId: "personal-grant", email: "neha.personal@example.com" },
   { accountId: "old-account", credentialId: "old-grant", email: "neha@old-company.example" },
 ];
-const prefixed = (brief: MailBrief, prefix: string): MailBrief => ({
-  ...brief,
-  account: prefix,
-  attention: brief.attention.map((item) => ({ ...item, id: `${prefix}_${item.id}`, action: { ...item.action, sourceId: item.action.sourceId ? `${item.action.sourceId.slice(0, 9)}${prefix.slice(0, 3)}${item.action.sourceId.slice(12)}` : item.action.sourceId } as AttentionItem["action"] })),
-  updates: brief.updates.map((item) => ({ ...item, id: `${prefix}_${item.id}` })),
-  reminders: brief.reminders.map((item) => ({ ...item, id: `${prefix}_${item.id}` })),
-});
+function prefixed(brief: MailBrief, prefix: string): MailBrief {
+  const source = (value: string) => `ms1.${prefix}_${value.slice(4)}`;
+  const proof = (row: BriefEvidence) => ({ ...row, sourceId: source(row.sourceId) });
+  return {
+    ...brief,
+    account: prefix,
+    attention: brief.attention.map(item => ({
+      ...item, id: `${prefix}_${item.id}`,
+      action: { ...item.action, sourceId: source(item.action.sourceId) },
+      evidence: item.evidence.map(proof),
+      obligations: item.obligations.map(obligation => ({
+        ...obligation,
+        evidence: obligation.evidence.map(proof),
+        resolution: obligation.resolution && proof(obligation.resolution),
+      })),
+    })),
+    updates: brief.updates.map((item) => ({ ...item, id: `${prefix}_${item.id}` })),
+    reminders: brief.reminders.map((item) => ({ ...item, id: `${prefix}_${item.id}` })),
+  };
+}
 
 export type FixtureLane = { mailbox: (typeof MAILBOXES)[number]; brief?: MailBrief; updating: boolean; error: boolean };
 export type FixtureSession = {

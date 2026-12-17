@@ -54,8 +54,12 @@ EXPECTED_JOBS = {
     "web-targeted-check": {"frontend"},
     "web-full-suite-check": {"frontend"},
     "protocol-check": {"backend"},
+    "protocol-check-two": {"backend"},
+    "protocol-check-three": {"backend"},
     "protocol-database-check": {"backend"},
     "protocol-database-check-two": {"backend"},
+    "protocol-database-check-three": {"backend"},
+    "protocol-database-check-four": {"backend"},
     "mcp-package-check": {"backend"},
     "integration-check": {"frontend", "backend", "document"},
 }
