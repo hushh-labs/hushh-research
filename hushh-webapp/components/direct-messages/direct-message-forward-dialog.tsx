@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { PersonSelectionSurface } from "@/components/connections/person-selection-surface";
-import { ArrowLeft, Check, Search, Send } from "@/components/icons";
+import { Check, Search, Send, X } from "@/components/icons";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { connectionChoiceDetails } from "@/lib/direct-messages/connection-choice-details";
 import { Button } from "@/lib/morphy-ux/button";
@@ -44,6 +44,7 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   const singleFlight = useRef(false);
   const text = directMessagePlainText(message.content);
@@ -52,7 +53,21 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
     id: person.userId, name: person.displayName || "Connection", email: person.email,
   }))), [people]);
 
-  useEffect(() => { mounted.current = true; heading.current?.focus(); return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    heading.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !singleFlight.current) {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [onClose]);
   useEffect(() => {
     if (!forwardable) return;
     let active = true;
@@ -145,57 +160,107 @@ export function DirectMessageForwardDialog({ message, ownerId, user, vaultKey, i
   };
 
   if (typeof document === "undefined") return null;
-  return createPortal(<section className="fixed inset-0 z-[var(--z-feature-page)] flex flex-col bg-background text-foreground" aria-labelledby="forward-title">
-    <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-1 flex-col">
-      <header className="flex items-center gap-3 border-b border-border px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <button type="button" aria-label="Back to chat" disabled={sending} onClick={onClose}
-          className="flex size-11 shrink-0 items-center justify-center rounded-full text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
-          <ArrowLeft className="size-5" aria-hidden="true" />
-        </button>
-        <h1 ref={heading} tabIndex={-1} id="forward-title" className="ui-text-navigation-title outline-none">Forward message</h1>
-      </header>
-      {!forwardable ? <p role="alert" className="px-5 py-5 text-sm">This message can no longer be forwarded.</p> : <>
-        <div className="px-4 py-3">
-          <div className="flex min-h-11 items-center gap-2 rounded-xl bg-muted px-3">
-            <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <input type="search" aria-label="Search connections" placeholder="Search" value={query}
-              className="ui-text-input-value min-w-0 flex-1 bg-transparent py-3 outline-none placeholder:text-muted-foreground"
-              onChange={event => { setQuery(event.target.value); setPage(1); setPeople([]); setHasMore(false); }} />
-          </div>
+  return createPortal(
+    <div
+      className="fixed inset-0 z-[var(--z-feature-page)] flex items-end justify-center bg-black/45 backdrop-blur-[2px] sm:items-center sm:p-4"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !sending) onClose();
+      }}
+    >
+      <section
+        data-one-type-scale="16-14-12"
+        data-messages-type-scale
+        className="flex max-h-[82dvh] w-full flex-col overflow-hidden rounded-t-[24px] border-t border-border bg-background text-foreground shadow-2xl sm:max-h-[min(78dvh,600px)] sm:max-w-[440px] sm:rounded-[20px] sm:border"
+        aria-labelledby="forward-title"
+      >
+        <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
+          <span className="h-1 w-9 rounded-full bg-muted-foreground/30" />
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4" aria-label="Connections">
-          <p className="ui-text-section-label px-2 pb-2">Connections</p>
-          {loading && !people.length ? <p role="status" className="px-2 text-sm text-muted-foreground">Loading connections?</p> : null}
-          {loadError ? <div role="alert" className="px-2"><p className="text-sm">Connections are unavailable.</p><Button type="button" variant="none" className="min-h-11"
-            onClick={() => setLoadAttempt(value => value + 1)}>Try again</Button></div> : null}
-          {!loading && !loadError && !people.length ? <p className="px-2 text-sm text-muted-foreground">No connections found.</p> : null}
-          {people.map(person => {
-            const detail = details.get(person.userId);
-            const active = selected?.userId === person.userId;
-            return <PersonSelectionSurface key={person.userId} className="flex min-h-14 items-center gap-3 rounded-xl px-2 py-2"
-              aria-label={`Choose ${person.displayName || "connection"}${detail ? `, ${detail}` : ""}`} aria-pressed={active}
-              disabled={sending || !person.publicPersonRef || detail === "Account details unavailable"}
-              onClick={() => { setSelected(active ? null : person); setError(null); }}>
-              <ConnectionPersonAvatar label={person.displayName || "Connection"} photoUrl={person.photoUrl}
-                verified={person.isRia} fromContacts={person.connectedFromContacts} size="list" />
-              <span className="min-w-0 flex-1 text-left"><span className="ui-text-row-label block truncate">{person.displayName || "Connection"}</span>{detail ? <span className="ui-text-row-description block">{detail}</span> : null}</span>
-              <span aria-hidden="true" className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${active ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50"}`}>
-                {active ? <Check className="size-3" /> : null}
-              </span>
-            </PersonSelectionSurface>;
-          })}
-          {hasMore ? <Button type="button" variant="none" className="min-h-11" disabled={loading || sending} onClick={() => setPage(value => value + 1)}>Load more</Button> : null}
-        </div>
-        <footer className="border-t border-border px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3">
-          {error ? <p role="alert" className="mb-2 text-sm text-destructive">{error}</p> : null}
-          <div className="flex min-h-11 items-center gap-3">
-            <span className="ui-text-row-description min-w-0 flex-1 truncate">{selected ? selected.displayName || "Connection" : "Select a connection"}</span>
-            <Button type="button" className="ui-text-button-label min-h-11 gap-2 rounded-full px-5" disabled={!selected || sending} onClick={() => void forward()}>
-              {sending ? "Sending?" : "Send"}<Send className="size-4" aria-hidden="true" />
-            </Button>
+        <header className="flex items-center justify-between gap-3 border-b border-border px-4 py-2.5">
+          <h1
+            ref={heading}
+            tabIndex={-1}
+            id="forward-title"
+            className="text-[var(--one-type-title-size,16px)] leading-[22px] font-semibold tracking-[-0.015em] text-foreground outline-none"
+          >
+            Forward message
+          </h1>
+          <button
+            type="button"
+            aria-label="Back to chat"
+            disabled={sending}
+            onClick={onClose}
+            className="flex size-11 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+          >
+            <X className="size-5" aria-hidden="true" />
+          </button>
+        </header>
+        {!forwardable ? <p role="alert" className="px-5 py-5 text-sm">This message can no longer be forwarded.</p> : <>
+          <div className="px-4 py-3">
+            <div className="flex min-h-11 items-center gap-2 rounded-xl bg-muted px-3">
+              <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                aria-label="Search connections"
+                placeholder="Search"
+                value={query}
+                className="ui-text-input-value min-w-0 flex-1 bg-transparent py-2.5 outline-none placeholder:text-muted-foreground"
+                onChange={event => { setQuery(event.target.value); setPage(1); setPeople([]); setHasMore(false); }}
+              />
+              {query ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setQuery("");
+                    setPage(1);
+                    setPeople([]);
+                    setHasMore(false);
+                    searchInputRef.current?.focus();
+                  }}
+                  className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted-foreground/25 text-background transition-colors hover:bg-muted-foreground/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
           </div>
-        </footer>
-      </>}
-    </div>
-  </section>, document.body);
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-4" aria-label="Connections">
+            <p className="ui-text-section-label px-2 pb-2">Connections</p>
+            {loading && !people.length ? <p role="status" className="px-2 text-sm text-muted-foreground">Loading connections…</p> : null}
+            {loadError ? <div role="alert" className="px-2"><p className="text-sm">Connections are unavailable.</p><Button type="button" variant="none" className="min-h-11"
+              onClick={() => setLoadAttempt(value => value + 1)}>Try again</Button></div> : null}
+            {!loading && !loadError && !people.length ? <p className="px-2 text-sm text-muted-foreground">No connections found.</p> : null}
+            {people.map(person => {
+              const detail = details.get(person.userId);
+              const active = selected?.userId === person.userId;
+              return <PersonSelectionSurface key={person.userId} className="flex min-h-14 items-center gap-3 rounded-xl px-2 py-2"
+                aria-label={`Choose ${person.displayName || "connection"}${detail ? `, ${detail}` : ""}`} aria-pressed={active}
+                disabled={sending || !person.publicPersonRef || detail === "Account details unavailable"}
+                onClick={() => { setSelected(active ? null : person); setError(null); }}>
+                <ConnectionPersonAvatar label={person.displayName || "Connection"} photoUrl={person.photoUrl}
+                  verified={person.isRia} fromContacts={person.connectedFromContacts} size="list" />
+                <span className="min-w-0 flex-1 text-left"><span className="ui-text-row-label block truncate">{person.displayName || "Connection"}</span>{detail ? <span className="ui-text-row-description block">{detail}</span> : null}</span>
+                <span aria-hidden="true" className={`flex size-5 shrink-0 items-center justify-center rounded-full border ${active ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/50"}`}>
+                  {active ? <Check className="size-3" /> : null}
+                </span>
+              </PersonSelectionSurface>;
+            })}
+            {hasMore ? <Button type="button" variant="none" className="min-h-11" disabled={loading || sending} onClick={() => setPage(value => value + 1)}>Load more</Button> : null}
+          </div>
+          <footer className="border-t border-border px-4 pb-[max(0.875rem,env(safe-area-inset-bottom))] pt-3">
+            {error ? <p role="alert" className="mb-2 text-sm text-destructive">{error}</p> : null}
+            <div className="flex min-h-11 items-center gap-3">
+              <span className="ui-text-row-description min-w-0 flex-1 truncate">{selected ? selected.displayName || "Connection" : "Select a connection"}</span>
+              <Button type="button" className="ui-text-button-label min-h-11 gap-2 rounded-full px-5" disabled={!selected || sending} onClick={() => void forward()}>
+                {sending ? "Sending…" : "Send"}<Send className="size-4" aria-hidden="true" />
+              </Button>
+            </div>
+          </footer>
+        </>}
+      </section>
+    </div>,
+    document.body,
+  );
 }
