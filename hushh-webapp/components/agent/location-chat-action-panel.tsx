@@ -72,6 +72,35 @@ const titles: Record<MainLocationAction, string> = {
 const initialDurations = [15, 60, 480];
 const editDurations = [15, 30, 60, 120, 480];
 const isReadList = (action: MainLocationAction) => action === "list_shares" || action === "list_requests";
+/** The chat review button, named by what it does. */
+function reviewConfirmLabel(intent: MainLocationProposal): string | null {
+  return (
+    intent.action === "ask"
+      ? "Send location request"
+      : intent.action === "share_live"
+        ? intent.shareMode === "static_pin"
+          ? "Send current location"
+          : intent.shareMode === "task_bound"
+            ? "Share pickup location"
+            : intent.includeEta
+              ? "Share live location & ETA"
+              : "Share live location"
+        : intent.action === "stop"
+          ? "Stop sharing"
+          : intent.action === "extend"
+            ? "Extend share"
+            : intent.action === "ask_extension"
+              ? "Ask for more time"
+              : intent.action === "set_duration"
+                ? "Update end time"
+                : intent.action === "approve"
+                  ? "Approve request"
+                  : intent.action === "decline"
+                    ? "Decline request"
+                    : null
+  );
+}
+
 const isPublish = (action: MainLocationAction) => action === "share_live" || action === "share_pin";
 const needsTime = (action: MainLocationAction) =>
   action === "share_live" || action === "set_duration" || action === "extend" || action === "ask_extension";
@@ -970,10 +999,10 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         if (!current()) throw new Error("The chat changed before this action could be sent.");
         if (existing.planId !== plan.planId || existing.action !== plan.action || existing.personUserId !== plan.personUserId ||
             existing.circleId !== plan.circleId || existing.durationHours !== plan.durationHours || existing.durationMode !== plan.durationMode)
-          throw new LocationReviewChanged("The reviewed Location terms changed. Please send the request again.");
+          throw new LocationReviewChanged("The reviewed Location terms changed.");
         if (existing.status === "executed" && existing.receipt?.grantId) return existing;
         if (existing.status !== "pending" || !(Date.parse(existing.expiresAt ?? "") > Date.now()))
-          throw new LocationReviewChanged("This Location review is no longer available. Please send the request again.");
+          throw new LocationReviewChanged("This Location review is no longer available.");
         plan = existing;
       }
       let envelope: OneLocationEncryptedEnvelope | undefined;
@@ -990,10 +1019,10 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
           throw new Error("The location accuracy or measurement changed. Try again for a fresh position.");
         if (readOneLocationControlState(ownerId).paused) throw new Error("Location updates are paused on this device.");
         if (plan.expiresAt && !(Date.parse(plan.expiresAt) > Date.now()))
-          throw new LocationReviewChanged("This Location review expired. Please send the request again.");
+          throw new LocationReviewChanged("This Location review expired.");
       } else if (isPublish(plan.action) && isFutureScheduled(plan)) {
         if (plan.expiresAt && !(Date.parse(plan.expiresAt) > Date.now()))
-          throw new LocationReviewChanged("This Location review expired. Please send the request again.");
+          throw new LocationReviewChanged("This Location review expired.");
       }
       if (!current()) throw new Error("The chat changed before this action could be sent.");
       if (envelope) encryptedAttempts.current.set(plan.planId, envelope);
@@ -1215,7 +1244,8 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   }
 
   const inRecovery = ["device-permission", "setup-offer", "sharing-off", "device-paused"].includes(stage);
-  const reviewedText = plans?.length ? locationReviewText(plans, selected) : "";
+  const reviewedText = plans?.length
+    ? locationReviewText(plans, selected, conversational && allowReview ? reviewConfirmLabel(intent) ?? undefined : undefined) : "";
   const choicePage = locationTextPage(currentChoice?.targets ?? [], listPage, (item, index) =>
     `${index + 1}. ${item.label}${item.detail ? ` (${item.detail})` : ""}`);
   const activityPage = locationTextPage(isReadList(intent.action) ? choices?.[0]?.targets ?? [] : [], listPage,
@@ -1232,6 +1262,16 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   const showMemberDetails = allowReview && memberPage.hasPages && memberNames.every(Boolean) &&
     (stage === "settled" || unconfirmed.length > 0 || (!error && !staleReview && !failedLabels.length));
   const viewCanOfferAsk = stage === "choose" && !chosenOrSingle && Boolean(currentChoice) && !choicePage.text && intent.action === "view";
+  // An expired or changed review keeps who, how and how long, so Try again
+  // prepares a fresh review without the person typing the request again.
+  const canRetryReview = allowReview && stage === "review" && staleReview && !failedLabels.length &&
+    !delivered.length && selected.length > 0 && isPublish(intent.action);
+  // After a failed send the same button sends again, so it says so.
+  const sendFailed = Boolean(error) && stage === "review" && !staleReview;
+  function retryReview() {
+    setMembersPage(null);
+    void withPending(version => prepare(intent, selected, version));
+  }
   function switchViewToAsk(label: string) {
     if (!token || !ownerId) return;
     const askDraft: MainLocationProposal = {
@@ -1264,7 +1304,8 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       : intent.action === "extend" || intent.action === "ask_extension" ? `How much extra time would you like for the location share with ${subject}?`
       : `How long would you like to share your location with ${subject}?`;
     if (stage === "review") question = failedLabels.length ? `I couldn’t prepare ${failedLabels.join(", ")}. Please send the intended audience again.`
-      : staleReview ? "The Location details changed. Please send the request again for a fresh review."
+      : staleReview ? canRetryReview ? "The Location details changed. Tap Try again or reply yes for a fresh review."
+        : "The Location details changed. Please send the request again for a fresh review."
       : reviewedText || "I couldn’t verify the recipients. Please send the request again.";
     if (stage === "settled") question = standaloneStatus || receiptText;
     if (stage === "settled" && isReadList(intent.action)) {
@@ -1280,7 +1321,10 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       const remaining = unconfirmed.map(memberLabel);
       const remainingLabel = remaining.length > 5 || remaining.some(name => !name) ? `${remaining.length} recipients` : remaining.join(", ");
       question = [receiptText, remaining.length ? `I couldn’t confirm the action for ${remainingLabel}.` : "", error,
-        allowReview && (inRecovery || stage === "review" && !staleReview) ? "Reply yes to try again." : ""].filter(Boolean).join(" ");
+        canRetryReview ? "Tap Try again or reply yes for a fresh review."
+          : staleReview && stage === "review" ? "Please send the request again."
+            : allowReview && inRecovery ? "Reply yes to try again."
+              : allowReview && stage === "review" ? "Tap Try again or reply yes." : ""].filter(Boolean).join(" ");
     }
     if (showMemberDetails && question) question = membersPage === null ? `${question} Type “names” for the recipients.`
       : stage === "settled" ? `Recipients\n${memberPage.text}` : `${question}\n${memberPage.text}`;
@@ -1330,6 +1374,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       if (decision !== "confirm") return false;
       if (viewCanOfferAsk && currentChoice) { switchViewToAsk(currentChoice.label); return true; }
       if (inRecovery) { void withPending(recoverConversation); return true; }
+      if (canRetryReview) { retryReview(); return true; }
       if (stage !== "review" || !reviewedText || !plans?.length || staleReview || failedLabels.length) return false;
       setMembersPage(null);
       void withPending(version => commit(version));
@@ -1348,30 +1393,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
   }, [allowReview, claimEnable, conversational, inRecovery, ownerId, paused, proposal.action, proposal.id, stage, token]);
 
   if (!ownerId || !token) return allowReview ? <UnlockLocationCard onUnlock={onUnlock} /> : null;
-  const conversationalConfirmLabel =
-    intent.action === "ask"
-      ? "Send location request"
-      : intent.action === "share_live"
-        ? intent.shareMode === "static_pin"
-          ? "Send static pin"
-          : intent.shareMode === "task_bound"
-            ? "Share pickup location"
-            : intent.includeEta
-              ? "Share live location & ETA"
-              : "Share live location"
-        : intent.action === "stop"
-          ? "Stop sharing"
-          : intent.action === "extend"
-            ? "Extend share"
-            : intent.action === "ask_extension"
-              ? "Ask for more time"
-              : intent.action === "set_duration"
-                ? "Update end time"
-                : intent.action === "approve"
-                  ? "Approve request"
-                  : intent.action === "decline"
-                    ? "Decline request"
-                    : null;
+  const conversationalConfirmLabel = reviewConfirmLabel(intent);
   const recoveryConfirmLabel =
     stage === "device-permission"
       ? "Allow location"
@@ -1386,9 +1408,12 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
     <LocationChatPermissionRecovery issue={permissionIssue} />
     {!paused && allowReview && stage === "review" && reviewedText && plans?.length && !staleReview && !failedLabels.length &&
       conversationalConfirmLabel ? <LocationChatSend host={sendHost}
-        label={conversationalConfirmLabel} busy={busy}
+        label={sendFailed ? "Try again" : conversationalConfirmLabel} busy={busy}
         onSend={() => { setMembersPage(null); void withPending(version => commit(version)); }}
         onCancel={dismiss} /> : null}
+    {!paused && canRetryReview ? (
+      <LocationChatSend host={sendHost} label="Try again" busy={busy} onSend={retryReview} onCancel={dismiss} />
+    ) : null}
     {!paused && allowReview && inRecovery && recoveryConfirmLabel ? (
       <LocationChatSend host={sendHost}
         label={recoveryConfirmLabel} busy={busy}

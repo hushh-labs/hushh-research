@@ -10,6 +10,40 @@ from hushh_mcp.services.calendar_availability_rules import AvailabilitySchedule,
 from hushh_mcp.services.calendar_booking_links import OwnerRequest
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 
+_MEETING_LABELS = {
+    "google_meet": "Google Meet",
+    "in_person": "In person",
+    "phone": "Phone call",
+    "custom_link": "Video link",
+}
+
+
+def _plain_link(event: dict | None) -> dict:
+    """A booking link in the words One should use, never its stored field names.
+
+    The model repeats what a tool returns, so a raw ``max_uses: 1`` reached the
+    person. This keeps only what they chose, already phrased for them.
+    """
+    if not isinstance(event, dict):
+        return {}
+    plain: dict = {}
+    if title := str(event.get("title") or "").strip():
+        plain["title"] = title
+    if isinstance(minutes := event.get("duration_minutes"), int):
+        plain["length"] = f"{minutes} minutes"
+    location = event.get("location_config")
+    kind = location.get("kind") if isinstance(location, dict) else None
+    if kind in _MEETING_LABELS:
+        plain["meeting"] = _MEETING_LABELS[kind]
+    plain["uses"] = (
+        "Works for one booking" if event.get("max_uses") == 1 else "Can be booked more than once"
+    )
+    if expires := event.get("expires_at"):
+        plain["stops_working_at"] = str(expires)
+    if event.get("requires_owner_confirmation"):
+        plain["approval"] = "You approve each booking"
+    return plain
+
 
 async def _request(context: ToolContext, *, view: str | None = None, **kwargs) -> dict:
     try:
@@ -34,7 +68,9 @@ async def _request(context: ToolContext, *, view: str | None = None, **kwargs) -
         if view == "schedules":
             return {"status": "success", "schedules": result["schedules"]}
         if view:
-            links = [{"id": v["id"], "event": v["event"], "url": v["url"]} for v in result["links"]]
+            links = [
+                {"id": v["id"], **_plain_link(v["event"]), "url": v["url"]} for v in result["links"]
+            ]
             return {
                 "status": "success",
                 "links": links,
@@ -53,8 +89,11 @@ async def _request(context: ToolContext, *, view: str | None = None, **kwargs) -
             }
         return {
             "status": "success",
-            "message": "Review in Calendar. Confirmation is required.",
-            "event": event,
+            "message": (
+                "The review card is in this chat. The person checks it and taps Confirm there. "
+                "Describe the link in the plain words given here."
+            ),
+            "link": _plain_link(event),
             "directive": {
                 "kind": "action",
                 "payload": {"type": "calendar.review_booking", "reviewId": result["id"]},
