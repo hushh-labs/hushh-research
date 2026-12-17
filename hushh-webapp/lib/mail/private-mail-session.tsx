@@ -20,7 +20,7 @@ export const MAX_MAIL_ACCOUNTS = 3;
 /** A failed mailbox check tries again by itself, then leaves the next try to the owner. */
 const INVENTORY_RETRY_MS = [2_000, 6_000, 15_000] as const;
 
-/** What One shows is checked again this long after the last check, on its own, while the screen is open. */
+/** What One shows is checked again this long after the last check, on its own, while Mail is on screen. */
 const BRIEF_FRESH_MS = 60_000;
 /** How often an open screen asks whether a check is due. A check that is not due costs nothing. */
 const BRIEF_POLL_MS = 15_000;
@@ -36,6 +36,11 @@ const CONTINUE_SCAN_MS = 250;
 const MAX_STALLED_PAUSES = 3;
 /** A scan that fails is run again by itself, quietly, before the owner is told anything. */
 const BRIEF_RETRY_MS = [2_500, 6_000, 14_000] as const;
+/**
+ * Once the quiet tries are spent, how long an open screen leaves the private agent alone before it asks
+ * again by itself, longer each time. The owner's own Try again never waits.
+ */
+const BRIEF_REST_MS = [60_000, 2 * 60_000, 5 * 60_000, 15 * 60_000] as const;
 const RECHECK_COOLDOWN_MS = 15_000;
 const MAX_AUTO_RECHECKS = 2;
 const BRIEF_PREFIX = "mail.brief.v1/";
@@ -68,11 +73,22 @@ type Session = {
   /** What needs the owner in each mailbox One has read this session, by mailbox. A mailbox not yet read has no entry. */
   attentionCounts: Readonly<Record<string, number>>;
   choose: (slot: string) => void; refresh: () => void;
+  /** Mail came on screen. Returns what to call when it leaves. Use `useMailOnScreen`. */
+  enterMail: () => () => void;
 };
 const NO_ITEMS: TodoItem[] = [];
 const NO_ACCOUNTS: PrivateMailAccount[] = [];
 const Context = createContext<Session | null>(null);
 export const usePrivateMailSession = () => useContext(Context);
+
+/**
+ * Says the owner is looking at Mail. The session lives for the whole app, so that Mail opens with what
+ * was found at unlock; only a Mail screen keeps asking the private agent for more.
+ */
+export function useMailOnScreen(onScreen: boolean): void {
+  const enterMail = useContext(Context)?.enterMail;
+  useEffect(() => (onScreen ? enterMail?.() : undefined), [onScreen, enterMail]);
+}
 
 function preference(owner: string) { return "one.mail.slot.v1:" + encodeURIComponent(owner); }
 function lastSlot(owner: string): string | null {
@@ -301,7 +317,14 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const lastGood = useCallback(() => { lastRecheckAt.current = 0; autoRechecks.current = 0; }, []);
   const readable = viewAll ? available : selected ? [selected] : [];
   const laneKey = (row: PrivateMailAccount) => JSON.stringify([scope, row.accountId, row.credentialId]);
-  const shared = { checkedAt, pausedAt, manual };
+  const screens = useRef(0);
+  const wakeLanes = useRef(new Set<() => void>());
+  const enterMail = useCallback(() => {
+    screens.current += 1;
+    for (const wake of wakeLanes.current) wake();
+    return () => { screens.current -= 1; };
+  }, []);
+  const shared = { checkedAt, pausedAt, manual, screens, wakeLanes };
 
   // A grant can be revoked while the app is closed. Reconcile disk against a successful inventory too.
   const grantSet = current && !current.failed ? JSON.stringify(current.accounts
@@ -334,7 +357,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       return held.value;
     },
   }), []);
-  return <Context.Provider value={{ recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, resolving: Boolean(isAuthenticated && !current), revalidating, private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, choose, focusMailbox, handoff, viewAll, lanes, refresh: retryNow,
+  return <Context.Provider value={{ enterMail, recentScope: selected ? briefScope : undefined, recentRows: selected ? saved[briefScope]?.rows : undefined, rememberRecent, inventoryFailed: current?.failed === true, resolving: Boolean(isAuthenticated && !current), revalidating, private: current?.mode === "private", accounts, selected, expired, reconnectMailbox, choose, focusMailbox, handoff, viewAll, lanes, refresh: retryNow,
     attentionCounts, savedTasks: tasks?.scope === briefScope ? tasks.value : undefined,
     mailItems: decided, brief: selected ? saved[briefScope]?.brief : undefined, briefUpdating: visible?.updating ?? true, briefError: visible?.error ?? false, retryBrief }}>
     {owner && vaultKey ? readable.map(row => (
@@ -350,12 +373,17 @@ type Shared = {
   checkedAt: { current: Map<string, number> };
   pausedAt: { current: Map<string, number> };
   manual: { current: Set<string> };
+  /** How many Mail screens are showing. */
+  screens: { current: number };
+  /** Each lane's own check, run when Mail comes on screen. */
+  wakeLanes: { current: Set<() => void> };
 };
 
 /**
  * Keeps one mailbox's Overview current: shows what was last saved at once, asks the private agent
  * to check again when it is due or the owner asks, carries a paused scan on, and retries a failed
- * one quietly before saying anything. One of these runs for the selected mailbox, or for each readable
+ * one quietly before saying anything. Away from Mail it checks once and then leaves the private agent
+ * alone, so an open app never keeps it awake. One of these runs for the selected mailbox, or for each readable
  * mailbox while All Mail is open; each is independent, so one that fails never holds back the others.
  */
 function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connection, address, revision, shared, onGood, setSaved, setSummaries }: {
@@ -365,7 +393,7 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
   setSummaries: React.Dispatch<React.SetStateAction<Record<string, {updating: boolean; error: boolean}>>>;
 }) {
   useEffect(() => {
-    const { checkedAt, pausedAt, manual } = shared;
+    const { checkedAt, pausedAt, manual, screens, wakeLanes } = shared;
     const cache = { ownerId: owner, vaultKey, namespace: briefNamespace(account, connection) };
     const abort = new AbortController();
     const current = () => !abort.signal.aborted && snapshotVaultSessionEpoch() === epoch;
@@ -382,9 +410,16 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
     let pending = false;
     let failedScans = 0;
     let stalls = 0;
+    let rests = 0;
+    let restUntil = 0;
     let retryTimer: number | undefined;
+    const rest = () => {
+      restUntil = Date.now() + BRIEF_REST_MS[Math.min(rests, BRIEF_REST_MS.length - 1)]!;
+      rests += 1;
+    };
     const update = (force = false) => {
       if (pending || !current()) return;
+      if (!force && Date.now() < restUntil) return;
       if (!force && Date.now() - (checkedAt.current.get(briefScope) ?? 0) < BRIEF_FRESH_MS) {
         // Not due: a quiet poll never cancels a check already waiting for its moment.
         summarize(false, false);
@@ -427,6 +462,7 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
           // A pause that read nothing new twice running is a stall, not progress: say so.
           stalls = previous !== undefined && checked <= previous ? stalls + 1 : 0;
           if (stalls >= MAX_STALLED_PAUSES) {
+            rest();
             summarize(false, true);
             return;
           }
@@ -435,16 +471,21 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
         }
         pausedAt.current.delete(briefScope);
         stalls = 0;
+        rests = 0;
+        restUntil = 0;
         liveResult = true;
         checkedAt.current.set(briefScope, Date.now());
         setSaved(old => ({ ...old, [briefScope]: { ...old[briefScope], brief } }));
         summarize(false, false);
         // A conversation still being verified is looked at again shortly, not at the next scheduled check.
-        if (brief.verification?.recovering) retryTimer = window.setTimeout(() => update(true), RECOVERY_RECHECK_MS);
+        if (brief.verification?.recovering) {
+          retryTimer = window.setTimeout(() => { if (screens.current > 0) update(true); }, RECOVERY_RECHECK_MS);
+        }
       }).catch(() => {
         if (!current()) return;
         const pause = BRIEF_RETRY_MS[failedScans];
         if (pause === undefined) {
+          rest();
           summarize(false, true);
           return;
         }
@@ -456,13 +497,15 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
     };
     update(manual.current.has("*") || manual.current.has(briefScope));
     manual.current.delete(briefScope);
-    const wake = () => { if (document.visibilityState === "visible") update(); };
+    const wake = () => { if (screens.current > 0 && document.visibilityState === "visible") update(); };
+    wakeLanes.current.add(wake);
     window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", wake);
-    // New mail is picked up while the screen stays open, not only when it is opened again.
+    // New mail is picked up while Mail stays open, not only when it is opened again.
     const poll = window.setInterval(wake, BRIEF_POLL_MS);
     return () => {
       abort.abort();
+      wakeLanes.current.delete(wake);
       window.clearTimeout(retryTimer);
       window.clearInterval(poll);
       window.removeEventListener("focus", wake);
