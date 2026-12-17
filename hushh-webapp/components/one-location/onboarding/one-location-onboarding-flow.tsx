@@ -816,7 +816,7 @@ function ReadyScreen({
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]">
                   <UserPlus className="h-4 w-4" aria-hidden />
                 </span>
-                <span data-location-type-role="utility-action" className="min-w-0 flex-1">Join with a code</span>
+                <span data-location-type-role="utility-action" className="min-w-0 flex-1">Join someone else’s circle</span>
                 <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" aria-hidden />
               </button>
               <OnboardingOptionSheet routeId={routeId} open={activeDisclosure === "join"} onClose={() => onCloseDisclosure("join")} title="Join with a code" busy={joinBusy} centered>
