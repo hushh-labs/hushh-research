@@ -174,6 +174,117 @@
         "auth_signed_in",
         "manual_user_execution"
       ]
+    },
+    {
+      "action_id": "messages.filter_people_chats",
+      "label": "Filter People chats",
+      "meaning": "Shows All, Unread or Favorites while keeping the selected conversation open.",
+      "aliases": [
+        "Unread chats",
+        "Favorite chats"
+      ],
+      "search_keywords": [
+        "messages",
+        "all",
+        "unread",
+        "favorites",
+        "filter"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The visible People filters require the user's choice and current account.",
+        "intended_handler": "People chat filters"
+      },
+      "control_ids": [
+        "messages-people-chat-filters"
+      ],
+      "state_exposure": [],
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
+    },
+    {
+      "action_id": "messages.people_favorite_chat",
+      "label": "Add or remove a favorite chat",
+      "meaning": "Changes only this account's saved favorite for the selected People chat.",
+      "aliases": [],
+      "search_keywords": [
+        "messages",
+        "favorite",
+        "chat"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The current chat menu reads the saved setting before accepting an explicit change.",
+        "intended_handler": "MessageMuteMenuItem"
+      },
+      "control_ids": [
+        "messages-people-favorite-chat"
+      ],
+      "state_exposure": [],
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
+    },
+    {
+      "action_id": "messages.ask_question",
+      "label": "Ask a question",
+      "meaning": "Opens the selected person's question review. The owner must engage and approve before an answer or payment.",
+      "aliases": [
+        "Request information"
+      ],
+      "search_keywords": [
+        "messages",
+        "ask",
+        "question"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The selected People chat owns question entry and explicit request submission.",
+        "intended_handler": "DirectMessageAnswerRequestDialog"
+      },
+      "control_ids": [
+        "messages-ask-question"
+      ],
+      "state_exposure": [],
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
+    },
+    {
+      "action_id": "messages.request_card",
+      "label": "Request a card",
+      "meaning": "Asks the selected person to choose a card to share. No saved card is read or shared by opening the review.",
+      "aliases": [],
+      "search_keywords": [
+        "messages",
+        "request",
+        "card"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "manual_only",
+      "execution_target": {
+        "status": "unwired",
+        "reason": "The current People chat requires an explicit send and the existing Wallet request authority.",
+        "intended_handler": "DirectMessageCardRequestDialog"
+      },
+      "control_ids": [
+        "messages-request-card"
+      ],
+      "state_exposure": [],
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
     }
   ],
   "search": {}

@@ -227,10 +227,12 @@ export function DirectMessageInfoRequestCard({
   bundleId,
   senderIsViewer,
   peerPersonRef,
+  onRequestAnother,
 }: {
   bundleId: string;
   senderIsViewer: boolean;
   peerPersonRef?: string | null;
+  onRequestAnother?: () => void;
 }) {
   const { user, userId } = useAuth();
   const vault = useContext(VaultContext);
@@ -529,6 +531,14 @@ export function DirectMessageInfoRequestCard({
 
       {admitted ? (
       <div className="flex flex-wrap items-center gap-2 pt-1">
+        {senderIsViewer && isVaultUnlocked && onRequestAnother && view &&
+          ["cancelled", "denied", "expired", "revoked"].includes(view.status) ? (
+          <Button type="button" variant="none" size="sm" disabled={busy}
+            onClick={() => { if (isCurrentScope() && !busy) onRequestAnother(); }}
+            className="min-h-11 px-2.5 text-xs">
+            Request another
+          </Button>
+        ) : null}
         {!locked && (useOwnerEndpoint || user) && userId && (unavailable || view?.status === "mixed" || readError || retrying) ? (
           <Button type="button" variant="none" size="sm" disabled={loading || retrying}
             onClick={() => void retry()} className="min-h-11 px-2.5 text-xs">
