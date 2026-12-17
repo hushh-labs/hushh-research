@@ -225,6 +225,20 @@ export function createConnectCircleActions({
         }),
       ),
 
+    setMemberRole: (circleId: string, memberUserId: string, role: "admin" | "member") =>
+      guard("Could not update member admin role.", async () => {
+        await OneLocationService.setNamedCircleMemberRole({
+          vaultOwnerToken,
+          circleId,
+          memberUserId,
+          role,
+        });
+        toast.success(
+          role === "admin" ? "Added as Circle admin." : "Removed as Circle admin.",
+          { className: connectTypography.toast },
+        );
+      }),
+
     removeMember: (circleId: string, memberUserId: string) =>
       guard("Could not remove that member.", async () => {
         await OneLocationService.removeNamedCircleMember({
