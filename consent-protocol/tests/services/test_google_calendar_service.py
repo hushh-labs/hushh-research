@@ -23,6 +23,15 @@ from hushh_mcp.services.google_oauth_attempt import connection_generation
 from tests.google_oauth_test_support import TransactionEngine
 
 
+@pytest.fixture(autouse=True)
+def _openings_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """These cases use fixed 2026 dates, so hold the openings clock before them."""
+    monkeypatch.setattr(
+        "hushh_mcp.services.calendar_opening_selection.next_minute",
+        lambda: datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+
 class _Db:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict | None]] = []
