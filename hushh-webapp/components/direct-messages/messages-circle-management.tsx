@@ -32,6 +32,30 @@ type Props = {
   onRetired: (circleId: string) => void;
 };
 
+const NESTED_PORTAL_SELECTOR = [
+  "[data-slot='sheet-content']",
+  "[data-slot='sheet-overlay']",
+  "[data-slot='alert-dialog-content']",
+  "[data-slot='alert-dialog-overlay']",
+  "[data-slot='dropdown-menu-content']",
+  "[data-slot='popover-content']",
+  "[data-sonner-toast]",
+].join(", ");
+
+function isInsideNestedPortal(target: EventTarget | null): boolean {
+  if (typeof Element !== "undefined" && target instanceof Element && target.closest(NESTED_PORTAL_SELECTOR)) {
+    return true;
+  }
+  if (typeof document !== "undefined") {
+    return Boolean(
+      document.querySelector(
+        "[data-slot='sheet-content'][data-state='open'], [data-slot='alert-dialog-content'][data-state='open']",
+      ),
+    );
+  }
+  return false;
+}
+
 /** Only the admitted Messages owner may open or continue a management attempt. */
 export function MessagesCircleManagement(props: Props) {
   const generation = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, () => null);
@@ -195,11 +219,20 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
 
   return <Dialog open onOpenChange={open => { if (!open) close(); }}>
     <DialogContent data-messages-type-scale showCloseButton={!circle && !busy && !creation.mutationPending()}
-      className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl [&_[data-slot=dialog-close]]:size-11"
+      overlayClassName="z-(--z-feature-page-overlay)"
+      className="z-(--z-feature-page) max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl [&_[data-slot=dialog-close]]:size-11"
       onEscapeKeyDown={event => {
+        if (isInsideNestedPortal(event.target)) {
+          event.preventDefault();
+          return;
+        }
         event.preventDefault();
         unwindBackLayer(ROUTES.ONE_MESSAGES, new URLSearchParams(query.toString()));
-      }} onInteractOutside={event => { if (pending.current || creation.mutationPending()) event.preventDefault(); }}>
+      }} onInteractOutside={event => {
+        if (pending.current || creation.mutationPending() || isInsideNestedPortal(event.target)) {
+          event.preventDefault();
+        }
+      }}>
       <DialogHeader className={circle ? "sr-only" : "pr-12"}>
         <DialogTitle>{circle ? "Circle members" : "Create circle"}</DialogTitle>
         <DialogDescription className="sr-only">{circle ? "Manage members without leaving this conversation." : "Create a circle and choose its members."}</DialogDescription>
