@@ -52,6 +52,7 @@ import { copyToClipboard } from "@/lib/utils/clipboard";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { isEditableTextFilename } from "@/lib/files/use-file-text-save";
 
 export type MarkdownSheetMode = "preview" | "source" | "edit";
 
@@ -124,6 +125,7 @@ export function FilesMarkdownDocumentSheet({
   onSaveCore,
   onSaveWiki,
   onForgetWikiClaim,
+  onSaveFile,
 }: {
   open: boolean;
   target: FilesMarkdownDocumentTarget | null;
@@ -144,13 +146,18 @@ export function FilesMarkdownDocumentSheet({
     body: string;
   }) => Promise<boolean>;
   onForgetWikiClaim?: (params: { pageId: string; claimId: string; statement: string }) => Promise<void>;
+  /** Present only where the library can save text (owner's own agent). */
+  onSaveFile?: (params: { entry: FileEntry; text: string }) => Promise<boolean>;
 }) {
   useInterfaceRevision();
   const isMobile = useIsMobile();
   const nativePage = customNativePresentationEnabled();
   const owner = snapshotValidatedAuthSessionOwner();
 
-  const editable = target?.kind === "core" || target?.kind === "wiki";
+  const editable =
+    target?.kind === "core" ||
+    target?.kind === "wiki" ||
+    (target?.kind === "file" && Boolean(onSaveFile) && isEditableTextFilename(target.entry.name));
   const targetKey = target
     ? target.kind === "core"
       ? `core:${target.docId}:${target.updatedAt ?? ""}`
@@ -214,7 +221,7 @@ export function FilesMarkdownDocumentSheet({
         draftBody !== target.page.body
       );
     }
-    return false;
+    return draftBody !== target.text;
   }, [target, draftTitle, draftSummary, draftBody]);
 
   const requestClose = useCallback(() => {
@@ -288,6 +295,8 @@ export function FilesMarkdownDocumentSheet({
           tldr: draftSummary,
           body: draftBody,
         });
+      } else if (target.kind === "file" && onSaveFile) {
+        ok = await onSaveFile({ entry: target.entry, text: draftBody });
       }
       if (ok) {
         setMode("preview");
@@ -295,7 +304,7 @@ export function FilesMarkdownDocumentSheet({
     } finally {
       setSaving(false);
     }
-  }, [target, saving, busy, editable, onSaveCore, onSaveWiki, draftBody, draftTitle, draftSummary]);
+  }, [target, saving, busy, editable, onSaveCore, onSaveWiki, onSaveFile, draftBody, draftTitle, draftSummary]);
 
   const handleCopy = useCallback(async () => {
     const content = target?.kind === "wiki" ? fullMarkdownForPreview : draftBody;

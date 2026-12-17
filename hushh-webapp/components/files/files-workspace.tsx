@@ -42,6 +42,7 @@ import {
 import { PersonalWikiPanel } from "./personal-wiki-panel";
 import { FilesLinkNotice } from "./files-link-notice";
 import { FilesEmptyTrash } from "./files-delete-forever";
+import { useFileTextSave } from "@/lib/files/use-file-text-save";
 import {
   classifyFileLinkFailure,
   isFileLinkId,
@@ -540,6 +541,13 @@ export function FilesWorkspace({
     setLinkNotice(null);
     onLinkCleared?.();
   }, [initialAction, onLinkCleared, routeFile]);
+
+  const saveFileText = useFileTextSave(
+    useCallback((saved: FileEntry, text: string) => {
+      setPreviewTarget({ kind: "file", entry: saved, text });
+      setEntries((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+    }, []),
+  );
 
   const activeToasts = useRef<Set<string | number>>(new Set());
   useEffect(() => {
@@ -1277,6 +1285,7 @@ export function FilesWorkspace({
           busy={busy}
           initialMode="preview"
           onClose={() => setPreviewTarget(null)}
+          onSaveFile={hosting === "pod" ? saveFileText : undefined}
         />
         <FilesMediaPreviewSheet
           target={available ? mediaPreview : null}
