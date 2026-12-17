@@ -69,6 +69,9 @@ env:
   UAT_CI_BASE: ${{ inputs.uat_base_sha }}
   CI_VALIDATION_POLICY: core-focused-v1
   CI_VALIDATION_LEVEL: ${{ github.event_name == 'workflow_dispatch' && inputs.scope == 'all' && 'release' || 'focused' }}
+  # Only pull requests into dev narrow unit tests to exact import closures.
+  # Merge groups and pull requests into uat or main keep the wider selection.
+  CI_UNIT_SELECTION: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && 'dev-pull-request' || 'wide' }}
   CI_NATIVE_PARITY_REQUIRED: "0"
   CI_DOCS_PARITY_REQUIRED: "0"
   GITLEAKS_VERSION: "8.24.2"
