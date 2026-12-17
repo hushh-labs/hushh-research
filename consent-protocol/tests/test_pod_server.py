@@ -458,6 +458,7 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/calendar/invitations/decision",
         "/api/one/pod/calendar/invitations/day-view",
         "/api/one/pod/calendar/invitations/draft",
+        "/api/one/pod/calendar/insights",
         "/api/one/pod/calendar/meetings/library",
         "/api/one/pod/calendar/meetings/files",
         "/api/one/pod/calendar/meetings/file-link",
@@ -615,6 +616,7 @@ def test_the_owner_reachable_surface_is_exactly_these_paths():
     owner_methods = {
         "/api/one/pod/information-exchange/prepare": {"POST"},
         "/api/one/pod/calendar/booking/owner-grant": {"POST"},
+        "/api/one/pod/calendar/insights": {"POST"},
         "/api/one/pod/calendar/booking/owner-review": {"POST"},
         "/api/one/pod/browser/sessions/forget": {"POST"},
         "/api/one/pod/browser/tasks/{task_id}/events": {"GET"},

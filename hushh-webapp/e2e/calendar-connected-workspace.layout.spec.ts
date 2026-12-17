@@ -502,6 +502,32 @@ test("invitation titles retain source spacing and wrap within the card", async (
   expect(errors).toEqual([]); expect(unexpectedRequests).toEqual([]);
 });
 
+for (const width of [390, 768, 1280]) {
+  test(`Calendar header covers the scrolled Insights chart at ${width}px`, async ({ page }) => {
+    await openFixture(page, width, false, "standard", false, true);
+    await page.setViewportSize({ width, height: 620 });
+    await page.route("**/api/one/calendar/meetings", route => {
+      const { account_id } = route.request().postDataJSON() as { account_id: string };
+      return route.fulfill({ json: { account_id, complete: true, memory_complete: true, next_offset: null, events: [] } });
+    });
+    await page.getByRole("tab", { name: "Insights", exact: true }).click();
+    const today = page.getByRole("button", { name: /^Wednesday,/ });
+    const header = page.locator("[data-app-top-bar]");
+    await expect(today).toHaveAttribute("aria-pressed", "true");
+    await page.getByTestId("calendar-scroll-root").evaluate(scroll => {
+      const selected = scroll.querySelector('[aria-label="Meeting and deep focus time by day"] [aria-pressed="true"]')!;
+      scroll.scrollTop += selected.getBoundingClientRect().top - 20;
+    });
+    const rect = (await today.boundingBox())!;
+    expect(rect.y).toBeLessThan((await header.boundingBox())!.height);
+    const desktopPaint = await header.evaluate((bar, { x, y }) => ({
+      above: bar.contains(document.elementFromPoint(x, y)),
+      opaque: getComputedStyle(bar).backgroundColor !== "rgba(0, 0, 0, 0)",
+    }), { x: rect.x + rect.width / 2, y: Math.max(24, rect.y + 1) });
+    expect(desktopPaint).toEqual({ above: true, opaque: true });
+  });
+}
+
 for (const width of [390, 1280]) {
   test(`Calendar Insights library and notes at ${width}px`, async ({ page }) => {
     const fixture = await openFixture(page, width, false, "standard", false, true);
