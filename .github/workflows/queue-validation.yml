@@ -37,10 +37,12 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # Authority code comes from the protected destination, not the candidate
-      # asking to change it. Candidate checks still inspect the combined tree.
+      # asking to change it. On speculative queue positions (pos >= 2), base_sha
+      # is the predecessor synthetic queue commit, whereas base_ref is always
+      # the protected destination branch ref.
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.merge_group.base_sha }}
+          ref: ${{ github.event.merge_group.base_ref }}
           path: .queue-authority
           persist-credentials: false
       - name: Inspect every queued PR and its current validation
@@ -90,7 +92,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v6
         with:
-          ref: ${{ github.event.merge_group.base_sha }}
+          ref: ${{ github.event.merge_group.base_ref }}
           path: .queue-authority
           persist-credentials: false
       - uses: actions/download-artifact@v8
