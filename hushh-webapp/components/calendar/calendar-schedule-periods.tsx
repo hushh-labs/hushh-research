@@ -37,8 +37,9 @@ function DateButton({ date, selected, today, zone, events, onPick, month }: {
   </button>;
 }
 
-export function WeekStrip({ date, today, zone, events, onPick }: { date: string; today: string; zone: string; events: CalendarEventSummary[]; onPick: (date: string) => void }) {
-  return <div className={styles.calendar}><div className={styles.week} role="group" aria-label="Choose a day">
+/** `open` draws the strip without a card around it: seven day tiles on the page itself. */
+export function WeekStrip({ date, today, zone, events, onPick, open = false }: { date: string; today: string; zone: string; events: CalendarEventSummary[]; onPick: (date: string) => void; open?: boolean }) {
+  return <div className={open ? styles.openStrip : styles.calendar}><div className={styles.week} role="group" aria-label="Choose a day">
     {weekDays(date).map(day => <DateButton key={day} date={day} selected={date} today={today} zone={zone} events={eventsOn(events, day, zone)} onPick={onPick} />)}
   </div></div>;
 }

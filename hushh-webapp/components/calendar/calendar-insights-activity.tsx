@@ -51,6 +51,23 @@ function AccountPill({ event, accounts }: { event: InsightEvent; accounts: Accou
   </span>;
 }
 
+/** "14–20 Dec" when the week stays in one month, "28 Dec–3 Jan" when it does not. */
+function weekRange(first: string, last: string) {
+  const month = (value: string) => civil(value, { month: "short" });
+  const day = (value: string) => String(Number(value.slice(8)));
+  return month(first) === month(last) ? `${day(first)}–${day(last)} ${month(last)}` : `${day(first)} ${month(first)}–${day(last)} ${month(last)}`;
+}
+
+/** What One or the owner did to a meeting, in the words the owner uses: "Moved Sprint Retro to Thu 4:30 PM". */
+function movedLabel(event: InsightEvent, zone: string) {
+  const start = event.start?.dateTime;
+  if (!start) return `Updated ${event.title}`;
+  const instant = Date.parse(start);
+  if (!Number.isFinite(instant)) return `Updated ${event.title}`;
+  const day = civil(bookingLocalFields(new Date(instant).toISOString(), zone).date, { weekday: "short" });
+  return `Moved ${event.title} to ${day} ${time(instant, zone)}`;
+}
+
 export function CalendarInsightsActivity({
   userId, accounts, scope, today, zone, now, revision, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken,
   onReconnect, onChanged, files, initialFiles = false, followupsAvailable = false, coverageLimited = false,
@@ -283,7 +300,7 @@ export function CalendarInsightsActivity({
     <section className={styles.card} aria-labelledby="calendar-insights-week">
       <header className={styles.header}>
         <div><h2 id="calendar-insights-week">This week at a glance</h2>
-          <p>{civil(week.week[0]!.date, { day: "numeric", month: "short" })}–{civil(week.week[6]!.date, { day: "numeric", month: "short" })} · Scheduled meetings &amp; uninterrupted ≥90m focus windows</p>
+          <p>{weekRange(week.week[0]!.date, week.week[6]!.date)} · Scheduled meetings &amp; uninterrupted ≥90m focus windows</p>
         </div>
         <CalendarCompactAction className={styles.protect} disabled={busy || !verified || !focusDestination} onClick={protect}>
           <Target size={14} strokeWidth={1.75} aria-hidden="true" /> + Protect 2h focus
@@ -311,7 +328,7 @@ export function CalendarInsightsActivity({
           </strong><small>{fixes.length ? "Review below" : complete ? "No quick fixes needed" : "Schedule coverage is partial"}</small></div>
         </div>
       </div>
-      <div className={styles.legend}><span>Meetings</span><span>Deep focus (≥90m)</span><small>Tap any day to inspect</small></div>
+      <div className={styles.legend}><span>Meetings</span><span>Deep focus (≥90m)</span><small>Tap a day</small></div>
       <div className={styles.chart} aria-label="Meeting and deep focus time by day">
         {week.week.map(day => <button key={day.date} type="button" className={styles.day} aria-pressed={currentDay.date === day.date}
           aria-label={`${civil(day.date, { weekday: "long", month: "long", day: "numeric" })}, ${hasActivity ? `${bookedLabel(day.meetingMinutes)} meetings, ${bookedLabel(day.focusMinutes)} focus` : "Calendar coverage unavailable"}`}
@@ -342,7 +359,7 @@ export function CalendarInsightsActivity({
         return <div key={key} className={styles.row}>
           <Icon tone={fix.kind === "agenda" ? "indigo" : "amber"}>{fix.kind === "agenda" ? <FileText strokeWidth={1.75} /> : <AlertTriangle strokeWidth={1.75} />}</Icon>
           <div className={styles.rowMain}>
-            <strong>{fix.kind === "agenda" ? "No agenda yet" : "Back-to-back without a break (0m gap)"}</strong>
+            <strong>{fix.kind === "agenda" ? "Missing agenda (<24h)" : "Back-to-back warning (0m gap)"}</strong>
             <p>{fix.event.title}{fix.kind === "shorten" ? ` into ${fix.next.title}` : ""} {accountPill(fix.event)}</p>
             {editing && <form className={styles.form} onSubmit={event => {
               event.preventDefault();
@@ -363,7 +380,7 @@ export function CalendarInsightsActivity({
       })}
       {recent.map(item => <div key={insightKey(item.event)} className={styles.row}>
         <Icon tone="indigo"><RotateCcw strokeWidth={1.75} /></Icon><div className={styles.rowMain}>
-          <strong><span className={styles.auditBadge}>{item.agent ? "One changed this" : "Calendar changed"}</span> Updated {item.event.title}</strong>
+          <strong><span className={styles.auditBadge}>{item.agent ? "One changed this" : "Calendar changed"}</span> {movedLabel(item.event, zone)}</strong>
           <p>{time(Date.parse(item.start_at), zone)}–{time(Date.parse(item.end_at), zone)}
             {item.event.start?.dateTime && item.event.end?.dateTime && <> → {time(Date.parse(item.event.start.dateTime), zone)}–{time(Date.parse(item.event.end.dateTime), zone)}</>} {accountPill(item.event)}</p>
         </div><CalendarCompactAction className={styles.undo} disabled={busy} onClick={() => void change(item.event.account_id,
@@ -374,14 +391,14 @@ export function CalendarInsightsActivity({
 
     <section className={styles.card} aria-labelledby="calendar-insights-archive">
       <header className={styles.header}>
-        <div><h2 id="calendar-insights-archive">Past &amp; cancelled meetings</h2><p>Search your Calendar history</p></div>
-        <div className={styles.headerActions}><span className={styles.pill}>Searchable 90+ days</span>
+        <div><h2 id="calendar-insights-archive">Past &amp; cancelled meetings</h2><p>Searchable 90+ day history with saved cancel reasons &amp; outcomes</p></div>
+        <div className={styles.headerActions}>
           {files && <CalendarCompactAction onClick={() => setShowFiles("files")}>Meeting files</CalendarCompactAction>}
           {files && followupsAvailable && <CalendarCompactAction onClick={() => setShowFiles("followups")}>Follow-ups</CalendarCompactAction>}
         </div>
       </header>
       <div className={styles.filters}>
-        <label className={styles.search}><Search size={16} strokeWidth={1.75} aria-hidden="true" /><Input type="search" aria-label="Search past meetings" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search by person, topic, reason, or date (e.g. 2 Oct)" /></label>
+        <label className={styles.search}><Search size={16} strokeWidth={1.75} aria-hidden="true" /><Input type="search" aria-label="Search past meetings" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search person, topic, cancel reason, or date..." /></label>
         <div className={styles.segmented} role="group" aria-label="Meeting status">
           {(["all", "completed", "cancelled"] as const).map(value => <button type="button" key={value} aria-pressed={value === filter} onClick={() => setFilter(value)}>{value[0]!.toUpperCase() + value.slice(1)}</button>)}
         </div>
@@ -404,8 +421,9 @@ export function CalendarInsightsActivity({
             {cancelled && <small className={styles.cancelBadge}>Cancelled</small>} {accountPill(event)}
             <p>{interval ? `${time(interval.start, zone)}–${time(interval.end, zone)} · ${bookedLabel((interval.end - interval.start) / 60_000)}` : date ? "All day" : ""}
               {attendees.length > 0 && ` · With ${attendees.map(item => item.label).join(", ")}`}</p>
-            {event.cancel_reason && <p className={styles.cancelBadge}>Reason · {event.cancel_reason}</p>}
-            {event.outcome && <p className={styles.outcome}>Outcome · {event.outcome}</p>}
+            {event.cancel_reason && <p className={styles.cancelBadge}>Reason: {event.cancel_reason}</p>}
+            {event.outcome && <p className={styles.outcome}>Outcome: {event.outcome}{!cancelled && date && !editing && <> <button type="button" className={styles.editOutcome} disabled={busy} aria-label={`Edit outcome for ${event.title}`}
+              onClick={() => setOutcome({ key: insightKey(event), text: event.outcome || "" })}>Edit</button></>}</p>}
             {editing && <form className={styles.form} onSubmit={submit => {
               submit.preventDefault();
               if (outcome.text.trim()) void saveOutcome(event, outcome.text);
@@ -416,9 +434,9 @@ export function CalendarInsightsActivity({
               <CalendarCompactAction onClick={() => setOutcome(null)}>Cancel</CalendarCompactAction>
             </form>}
           </div>
-          {!cancelled && date && !editing && <CalendarCompactAction disabled={busy}
-            onClick={() => setOutcome({ key: insightKey(event), text: event.outcome || "" })}>
-            {event.outcome ? "Edit" : "+ Add outcome"}
+          {!cancelled && date && !editing && !event.outcome && <CalendarCompactAction disabled={busy}
+            onClick={() => setOutcome({ key: insightKey(event), text: "" })}>
+            + Add outcome
           </CalendarCompactAction>}
         </div>;
       })}

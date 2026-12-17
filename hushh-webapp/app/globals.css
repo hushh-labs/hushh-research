@@ -7455,9 +7455,18 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   }
 }
 
-/* Keep Calendar content from showing through the account and tab controls. */
+/* Keep Calendar content from showing through the account and tab controls: the header and tab bar are one
+ * solid canvas-coloured strip with a 1px hairline under it, so nothing scrolls through a translucent mask. */
+html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) {
+  --app-layout-surface: #f6f8fb;
+  --calendar-chrome-hairline: #e6eaf0;
+}
+html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) {
+  --calendar-chrome-hairline: rgb(255 255 255 / 0.1);
+}
 [data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-top-bar] {
   background-color: var(--app-layout-surface, var(--background));
+  box-shadow: 0 1px 0 var(--calendar-chrome-hairline, transparent);
 }
 
 /* Unified Symmetric Infinity Display Scroll-Viewport Alpha Masks:
