@@ -541,6 +541,15 @@ async def search_verified_advisors(
         )
         locality_label = _advisor_locality_label(adv)
         focus_label = eff_focus or clean_specialty or "portfolio review"
+        from hushh_mcp.services.advisor_review_directory import format_numeric_fee_summary
+
+        fee_display = format_numeric_fee_summary(
+            str(adv.get("feeStructure") or adv.get("feeSummary") or ""),
+            name=str(adv.get("name") or ""),
+            bio=str(adv.get("bio") or ""),
+            certifications=list(adv.get("certifications") or []),
+            services=list(adv.get("specialties") or []),
+        )
         results.append(
             {
                 "name": adv.get("name"),
@@ -551,8 +560,7 @@ async def search_verified_advisors(
                 "verified": bool(adv.get("verified", True)),
                 "specialties": list(adv.get("specialties") or []),
                 "locality": locality_label or None,
-                "fee_structure": adv.get("feeStructure")
-                or "Disclosed in advisor plan prior to engagement",
+                "fee_structure": fee_display,
                 "commission_disclosure": adv.get("commissionDisclosure")
                 or "Review Form ADV and FINRA BrokerCheck disclosures before engaging",
                 "fit_rationale": _fit_rationale(
