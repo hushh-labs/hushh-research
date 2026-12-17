@@ -265,7 +265,7 @@ describe("supported connector catalog", () => {
         accountId: reason === "wrong account" ? other.accountId : primary.accountId,
         status: reason === "still connected" ? "connected" : "absent", providerRevoked: reason === "revocation unknown" ? null : false,
       }));
-      fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Disconnect / }));
       const review = presentation().confirmation!;
       act(() => { review.confirm(); review.confirm(); });
       const expected = reason === "still connected" ? /still connected/ : reason.startsWith("revocation") ? /could not confirm revocation/ : /Could not verify the Gmail disconnect/;
@@ -485,6 +485,40 @@ describe("supported connector catalog", () => {
     expect(reads).toBe(3);
   });
 
+  it.each([true, false])("keeps one Disconnect per account and puts Allow changes with the permissions (edit access: %s)", async manage => {
+    state.privatePlacement.mockResolvedValue(true);
+    state.ownerPodRequest.mockImplementation(async (path: string) => {
+      if (path === "connectors/calendar/accounts") return Response.json({ accounts: [{
+        accountId: "a".repeat(32), credentialId: "12345678-1234-4abc-8abc-123456789abc",
+        provider: "google", status: "connected", isDefault: true, email: "primary@example.test",
+        capabilities: { read: true, manage },
+      }] });
+      return Response.json({ connectorId: path.split("/")[1], status: "connected",
+        capabilities: { read: true, manage }, accessLevel: manage ? "manage" : "read" });
+    });
+    let presentation: ConnectorsPanelPresentation | undefined;
+    render(<ConnectorsPanel open surface="profile" activeConnector="calendar" {...callbacks}
+      render={model => { presentation = model; return model.webBody; }} />);
+    const detail = within(await screen.findByTestId("private-connector-detail-calendar"));
+    const accounts = within(await detail.findByTestId("private-calendar-accounts-group"));
+
+    expect(detail.getAllByRole("button", { name: /Disconnect/ })).toHaveLength(1);
+    expect(accounts.getByRole("button", { name: "Disconnect primary@example.test" })).toBeEnabled();
+    expect(accounts.getByRole("button", { name: "Refresh connection" })).toBeEnabled();
+    const bar = document.querySelector<HTMLElement>('[data-connector-action-bar="true"]')!;
+    expect(within(bar).getAllByRole("button").map(item => item.textContent)).toEqual(["Add another account"]);
+
+    const permissions = within(detail.getByRole("group", { name: "Calendar permissions" }));
+    if (manage) expect(detail.queryByRole("button", { name: "Allow changes" })).toBeNull();
+    else {
+      expect(permissions.getByText(/You still confirm each change/)).toBeVisible();
+      expect(permissions.getByRole("button", { name: "Allow changes" })).toBeEnabled();
+    }
+    const nativeActions = presentation?.detail?.kind === "private-google"
+      ? presentation.detail.actions.map(item => item.label) : [];
+    expect(nativeActions).toEqual(["Add another account", ...(manage ? [] : ["Allow changes"]), "Refresh"]);
+  });
+
   it("shows the checked primary account and clears its details when the next lookup fails", async () => {
     state.privatePlacement.mockResolvedValue(true);
     let reads = 0;
@@ -564,11 +598,11 @@ describe("supported connector catalog", () => {
     expect(state.overview).not.toHaveBeenCalled();
     expect(state.calendarStartNativeConnect).not.toHaveBeenCalled();
 
-    // Drilling into Gmail exposes Allow changes, Disconnect, quiet Refresh connection icon, and Background preparation.
+    // Drilling into Gmail exposes Allow changes, the account's Disconnect, quiet Refresh connection icon, and Background preparation.
     fireEvent.click(within(screen.getByTestId('private-connector-row-gmail')).getByRole('button'));
     const gmailDetail = await screen.findByTestId('private-connector-detail-gmail');
     expect(await within(gmailDetail).findByRole('button', { name: 'Allow changes' })).toBeEnabled();
-    expect(within(gmailDetail).getByRole('button', { name: 'Disconnect' })).toHaveAttribute('data-connector-action', 'destructive');
+    expect(within(gmailDetail).getAllByRole('button', { name: /Disconnect/ })).toHaveLength(1);
     expect(within(gmailDetail).getByRole('button', { name: 'Refresh connection' })).toBeEnabled();
 
     // Drilling into Plaid shows projection summary, primary Add bank, Refresh live, and connected bank Disconnect.

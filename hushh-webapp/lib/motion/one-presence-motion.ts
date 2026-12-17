@@ -19,6 +19,7 @@ export const ONE_PRESENCE_STATES = [
 export type OnePresenceState = (typeof ONE_PRESENCE_STATES)[number];
 
 export const ONE_PRESENCE_VIDEO_BASE = "/one-presence/video";
+export const ONE_PRESENCE_ALPHA_VIDEO_BASE = "/one-presence/video/alpha";
 export const ONE_PRESENCE_POSTER_BASE = "/one-presence/poster";
 
 /**
@@ -68,6 +69,10 @@ export function onePresencePosterSrc(state: OnePresenceState, presentation: "com
 
 export function onePresenceVideoSrc(state: OnePresenceState): string {
   return `${ONE_PRESENCE_VIDEO_BASE}/${ONE_PRESENCE_VIDEO[state].file}`;
+}
+
+export function onePresenceAlphaVideoSrc(state: OnePresenceState): string {
+  return `${ONE_PRESENCE_ALPHA_VIDEO_BASE}/${ONE_PRESENCE_VIDEO[state].file.replace(/\.mp4$/, ".mov")}`;
 }
 
 export const ONE_PRESENCE_MOTION = {

@@ -1659,7 +1659,6 @@ async def test_pod_chat_role_survives_restart_conflicting_turns_and_two_devices(
     from hushh_mcp.one_adk.pod_adk_session_repository import (
         PodAdkSessionProjection,
         PodAdkSessionRepository,
-        PodAdkSessionUnavailable,
     )
     from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 
@@ -1680,9 +1679,11 @@ async def test_pod_chat_role_survives_restart_conflicting_turns_and_two_devices(
         client.request_main_chat(user_id="owner", session_id=name)
         return await client.create_session(**scope, session_id=name)
 
-    results = await asyncio.gather(claim("a"), claim("b"), return_exceptions=True)
-    assert sum(isinstance(result, PodAdkSessionUnavailable) for result in results) == 1
-    main = next(result for result in results if isinstance(result, Session))
+    # Both devices keep their message, and exactly one chat holds the Main role.
+    results = await asyncio.gather(claim("a"), claim("b"))
+    assert sorted(result.state[key] for result in results) == [False, True]
+    main = next(result for result in results if result.state[key])
+    other = next(result for result in results if not result.state[key])
     service = device()
     side = await service.create_session(
         **scope, session_id="c", state={"hussh:thread_title": "One"}
@@ -1694,7 +1695,11 @@ async def test_pod_chat_role_survives_restart_conflicting_turns_and_two_devices(
             target, Event(author="user", actions=EventActions(state_delta={key: target is side}))
         )
     reopened = await device().list_sessions(**scope)
-    assert {row.id: row.state[key] for row in reopened.sessions} == {main.id: True, "c": False}
+    assert {row.id: row.state[key] for row in reopened.sessions} == {
+        main.id: True,
+        other.id: False,
+        "c": False,
+    }
 
 
 @pytest.mark.asyncio
