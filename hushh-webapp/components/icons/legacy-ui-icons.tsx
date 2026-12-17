@@ -296,3 +296,4 @@ export const XCircle = createCanonicalIcon(Phosphor.XCircle);
 export const Zap = createCanonicalIcon(Phosphor.Lightning);
 
 export const WhatsappLogo = createCanonicalIcon(Phosphor.WhatsappLogo);
+export const XLogo = createCanonicalIcon(Phosphor.XLogo);

@@ -2,6 +2,7 @@ import { Capacitor } from "@capacitor/core";
 import { resolveAppEnvironment, resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { isPrivateHostingMode } from "@/lib/one/owner-cloud";
 import { AuthService } from "./auth-service";
+import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
 import type { ApiFetchOptions } from "./api-service";
 import { hasAuthSessionIdentity, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
@@ -142,6 +143,8 @@ const OWNER_POD_ROUTES = new Set([
   "tasks/review",
   "tasks/continue",
   "calendar/events",
+  "calendar/booking/owner-grant",
+  "calendar/booking/owner-review",
   "calendar/schedule/today",
   "calendar/schedule/availability",
   "calendar/schedule/event",
@@ -463,6 +466,11 @@ export async function ownerPodRequest(
     headers.set("X-Consent-Token", liveConsentToken);
   }
   const method = (init.method ?? "GET").toUpperCase();
+  if (["calendar/booking/owner-grant", "calendar/booking/owner-review"].includes(route) &&
+      (path !== route || method !== "POST" || session.role !== "app" ||
+       !session.scopes.includes("pod.act"))) {
+    throw new Error("POD_CALENDAR_BOOKING_APPROVAL_REFUSED");
+  }
   if (route === "information-exchange/prepare" &&
       (path !== route || method !== "POST" || session.role !== "app" ||
        !session.scopes.includes("pkm.read"))) {
@@ -772,7 +780,11 @@ export async function ownerPodRequest(
         ? await untilCancelled(
             ownerPod.refreshEndpointFromHub(uid, transport),
             init.signal,
-          ).catch(() => null)
+          ).catch((error: unknown) => {
+            // Reopening after a refused refresh would submit the same enrollment again.
+            if (error instanceof OwnerPodEnrollmentError) throw error;
+            return null;
+          })
         : null;
     const versionAdvanced = Boolean(
       refreshed &&

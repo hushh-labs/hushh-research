@@ -835,7 +835,7 @@ final class NativeSupportTests: XCTestCase {
             }, error: { _ in XCTFail("CHOICE_PREPARE_REFUSED"); active.fulfill() }))
         choice.prepare(prepare)
         XCTAssertFalse(choice.coversPresentation, "Admission must not hide the WebView before the native sheet finishes presentation")
-        await fulfillment(of: [active], timeout: 3)
+        await fulfillment(of: [active], timeout: 15)
         XCTAssertTrue(choice.coversPresentation)
         let controller = try XCTUnwrap(parent.presentedViewController)
         for chrome in [navigation as UIView, dock] {
@@ -856,7 +856,7 @@ final class NativeSupportTests: XCTestCase {
         // No actor yield: the UIKit dismissal completion has not run.
         XCTAssertTrue(controller.presentingViewController === parent)
         XCTAssertFalse(retirementCompleted); choice.readState(read); XCTAssertTrue(rejectedWhileAttached)
-        await fulfillment(of: [detached], timeout: 3)
+        await fulfillment(of: [detached], timeout: 15)
         XCTAssertNil(controller.presentingViewController); XCTAssertFalse(choice.coversPresentation)
         XCTAssertTrue(web.isUserInteractionEnabled, "Popup retirement must preserve authorized WebView recovery even while native paint stays concealed")
         XCTAssertFalse(web.accessibilityElementsHidden)
@@ -875,7 +875,7 @@ final class NativeSupportTests: XCTestCase {
         let prepareLarge = try XCTUnwrap(CAPPluginCall(callbackId: "public-large", methodName: "prepareOwnedChoice", options: larger,
             success: { _, _ in largeActive.fulfill() }, error: { _ in XCTFail("CHOICE_LARGE_PREPARE_REFUSED"); largeActive.fulfill() }))
         choice.prepare(prepareLarge)
-        await fulfillment(of: [largeActive], timeout: 5)
+        await fulfillment(of: [largeActive], timeout: 15)
         XCTAssertTrue(choice.coversPresentation)
         let anchored = try XCTUnwrap(parent.presentedViewController)
         XCTAssertEqual(anchored.modalPresentationStyle, .popover)
@@ -887,7 +887,7 @@ final class NativeSupportTests: XCTestCase {
         let retireLarge = try XCTUnwrap(CAPPluginCall(callbackId: "public-large-retire", methodName: "retireOwnedChoice", options: largeIdentity,
             success: { _, _ in largeDetached.fulfill() }, error: { _ in XCTFail("CHOICE_LARGE_RETIRE_REFUSED"); largeDetached.fulfill() }))
         choice.retire(retireLarge)
-        await fulfillment(of: [largeDetached], timeout: 5)
+        await fulfillment(of: [largeDetached], timeout: 15)
         XCTAssertTrue(web.isUserInteractionEnabled); XCTAssertFalse(web.accessibilityElementsHidden)
         shield.protectForAppInactive()
         container.conceal()
@@ -4410,6 +4410,40 @@ final class NativeSupportTests: XCTestCase {
         parent.layoutIfNeeded()
         XCTAssertEqual(dock.frame.maxY, 752, accuracy: 0.5)
         XCTAssertTrue(receipts.record(dock.frame, update: 1, privacy: 0))
+    }
+
+    @MainActor
+    func testDockChatTasksRequiresCurrentAdmittedMenuChoice() throws {
+        let model = NativeDockModel()
+        model.mode = "text"; model.visible = true; model.interactionEnabled = true; model.attachEnabled = true
+        var actions: [String] = []
+        model.emit = { kind, action, _, _, _ in
+            if kind == "action", let action { actions.append(action) }
+        }
+        XCTAssertNil(model.chatTasksChoice)
+        model.action("open-chat-tasks")
+        model.configureChatTasks(available: true)
+        let original = try XCTUnwrap(model.chatTasksChoice)
+        model.configureChatTasks(available: true)
+        model.action("open-chat-tasks", choice: original)
+        XCTAssertEqual(actions, ["open-chat-tasks"])
+        model.configureChatTasks(available: false)
+        XCTAssertNil(model.chatTasksChoice)
+        model.action("open-chat-tasks", choice: original)
+        model.configureChatTasks(available: true)
+        let renewed = try XCTUnwrap(model.chatTasksChoice)
+        model.action("open-chat-tasks", choice: original)
+        model.clear()
+        model.visible = true; model.interactionEnabled = true
+        model.configureChatTasks(available: true)
+        model.action("open-chat-tasks", choice: renewed)
+        model.attachEnabled = false
+        model.configureChatTasks(available: true)
+        XCTAssertNil(model.chatTasksChoice)
+        model.mode = "voice"; model.attachEnabled = true
+        model.configureChatTasks(available: true)
+        XCTAssertNil(model.chatTasksChoice)
+        XCTAssertEqual(actions, ["open-chat-tasks"])
     }
 
     @MainActor

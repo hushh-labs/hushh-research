@@ -1,7 +1,8 @@
 import { mocks } from "../fixtures/calendar-agent-page";
 import * as connections from "@/lib/services/private-google-connections";
 import { calendarAccountHash } from "@/lib/google/google-oauth-popup";
-import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { knownConnectorCustody } from "@/lib/one/connector-custody";
+import { advanceVaultSessionEpoch, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -11,6 +12,15 @@ import { CalendarAgentPage } from "@/components/calendar/calendar-agent-page";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import nativeRoutes from "@/native-route-inventory.json";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
+
+vi.mock("@/components/vault/vault-unlock-dialog", () => ({
+  VaultUnlockDialog: ({ open, title, onOpenChange, onSuccess }: {
+    open: boolean; title: string; onOpenChange: (open: boolean) => void; onSuccess: () => void;
+  }) => open ? <div role="dialog" aria-label={title}>
+    <button onClick={() => onOpenChange(false)}>Cancel unlock</button>
+    <button onClick={() => onSuccess()}>Finish unlock</button>
+  </div> : null,
+}));
 
 const verifiedPrimary = {
   configured: true, connected: true, status: "connected", access_level: "manage",
@@ -90,6 +100,97 @@ describe("CalendarAgentPage", () => {
     expect(screen.queryByRole("button", { name: "Enable scheduling" })).toBeNull();
   });
 
+  it.each(["workspace", "onboarding"] as const)("requires a new gesture after private Calendar unlock in %s", async journeyVariant => {
+    mocks.native = journeyVariant === "onboarding";
+    mocks.status.mockResolvedValue({ configured: true, connected: false, status: "disconnected", private_agent_required: true });
+    mocks.privateConnect.mockResolvedValue({ ok: false, code: "SIGN_IN_CANCELLED" });
+    render(<CalendarAgentPage journeyVariant={journeyVariant} />);
+    const connect = await waitForConnectButton();
+    fireEvent.click(connect);
+    expect(window.open).not.toHaveBeenCalled();
+    expect(mocks.captureAttempt).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Unlock vault" })).toBeVisible();
+    fireEvent.click(screen.getByText("Cancel unlock"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(connect);
+    mocks.vaultOwnerToken = "renewed-owner-capability";
+    fireEvent.click(screen.getByText("Finish unlock"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(window.open).not.toHaveBeenCalled();
+    expect(mocks.startConnect).not.toHaveBeenCalled();
+    expect(mocks.startNativeConnect).not.toHaveBeenCalled();
+    expect(mocks.privateConnect).not.toHaveBeenCalled();
+    expect(mocks.captureAttempt).not.toHaveBeenCalled();
+    fireEvent.click(connect);
+    await waitFor(() => expect(mocks.privateConnect).toHaveBeenCalledExactlyOnceWith("calendar",
+      expect.objectContaining({ vaultOwnerCapability: "renewed-owner-capability", includeCalendarList: true })));
+  });
+
+  it("checks unresolved private custody before a popup and retires unlock on owner change", async () => {
+    mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "byoc" });
+    mocks.status.mockResolvedValue({ ...verifiedPrimary, access_level: "read" });
+    const view = render(<CalendarAgentPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Review Calendar scheduling" }));
+    expect(await screen.findByRole("dialog", { name: "Unlock vault" })).toBeVisible();
+    mocks.ownerId = "other-owner";
+    view.rerender(<CalendarAgentPage />);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mocks.captureAttempt).not.toHaveBeenCalled();
+    expect(window.open).not.toHaveBeenCalled();
+    expect(mocks.privateConnect).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late custody answer after the vault session changes", async () => {
+    // Pass the fixture's Shared-only seam and defer the actual hosting read.
+    let finish!: (value: unknown) => void;
+    mocks.getPersonalAgentStatus.mockResolvedValueOnce({ hostingMode: "byoc" })
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    mocks.status.mockResolvedValue({ configured: true, connected: false, status: "disconnected" });
+    render(<CalendarAgentPage />);
+    const connect = await waitForConnectButton();
+    fireEvent.click(connect);
+    await waitFor(() => expect(finish).toBeTypeOf("function"));
+    expect(connect).toBeDisabled();
+    advanceVaultSessionEpoch();
+    await act(async () => finish({ hostingMode: "byoc" }));
+    await waitFor(() => expect(connect).toBeEnabled());
+    expect(knownConnectorCustody("calendar-user")).toBeUndefined();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(window.open).not.toHaveBeenCalled();
+    expect(mocks.captureAttempt).not.toHaveBeenCalled();
+    expect(mocks.startConnect).not.toHaveBeenCalled();
+  });
+
+  it.each(["vault", "principal"])("discards a Hub refusal from a retired %s session", async change => {
+    let refuse!: (error: Error) => void;
+    mocks.vaultOwnerToken = "synthetic-owner-capability";
+    mocks.startConnect.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }));
+    mocks.status.mockResolvedValue({ configured: true, connected: false, status: "disconnected" });
+    render(<CalendarAgentPage />);
+    const connect = await waitForConnectButton();
+    fireEvent.click(connect);
+    await waitFor(() => expect(mocks.startConnect).toHaveBeenCalledOnce());
+    if (change === "vault") advanceVaultSessionEpoch();
+    else publishValidatedAuthSessionPrincipal({ firebaseUid: "calendar-user", ownerId: "calendar-user", accountGeneration: 1 });
+    await act(async () => refuse(new GoogleCalendarError("Private session required", "google_private_agent_required", 409)));
+    await waitFor(() => expect(connect).toBeEnabled());
+    expect(mocks.popup?.close).toHaveBeenCalled();
+    expect(knownConnectorCustody("calendar-user")).toBeUndefined();
+    expect(mocks.privateConnect).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("offers unlock after a late Hub custody refusal without starting the private flow", async () => {
+    mocks.status.mockResolvedValue({ configured: true, connected: false, status: "disconnected" });
+    mocks.startConnect.mockRejectedValue(new GoogleCalendarError("Private session required", "google_private_agent_required", 409));
+    render(<CalendarAgentPage />);
+    fireEvent.click(await waitForConnectButton());
+    expect(await screen.findByRole("dialog", { name: "Unlock vault" })).toBeVisible();
+    expect(mocks.popup?.close).toHaveBeenCalled();
+    expect(mocks.startConnect).toHaveBeenCalledOnce();
+    expect(mocks.privateConnect).not.toHaveBeenCalled();
+  });
+
   it("connects through the private agent when the hub says this owner's Google lives there", async () => {
     mocks.vaultOwnerToken = "synthetic-owner-capability";
     mocks.getPersonalAgentStatus.mockResolvedValue({ hostingMode: "hussh_pods" });
@@ -98,7 +199,7 @@ describe("CalendarAgentPage", () => {
     render(<CalendarAgentPage />);
     fireEvent.click(await waitForConnectButton());
     await waitFor(() => expect(mocks.privateConnect).toHaveBeenCalledWith("calendar", expect.objectContaining({ vaultOwnerCapability: "synthetic-owner-capability" })));
-    // The shared Google exchange is never started for an owner whose custody is private.
+    expect(window.open).not.toHaveBeenCalled();
     expect(mocks.startConnect).not.toHaveBeenCalled();
   });
 

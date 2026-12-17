@@ -76,7 +76,7 @@
     "duplicating broad skill guidance into agent files instead of keeping agents thin",
     "pinning model and reasoning in baseline agent files instead of inheriting the parent runtime choice",
     "making wave-1 custom agents write-capable without an explicit need and review",
-    "raising max_depth above 1 without proving the recursion need",
+    "violating N-level monotonic Carbon -> Neon -> Hydrogen lattice decay or mutating warm specialist prompt prefixes",
     "failing to wire the orchestration validator into the existing governance path",
     "letting child agents self-authorize merge, deploy, or governance outcomes",
     "adding a skill manifest without a matching workflow pack or docs discoverability update"
