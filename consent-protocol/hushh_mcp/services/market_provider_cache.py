@@ -257,7 +257,7 @@ async def _resolve_closed_shared_quote_fallback(
         from hushh_mcp.runtime_settings import pod_mode
 
         if pod_mode():
-            from hushh_mcp.operons.kai.fetchers import _fetch_hub_public_quotes
+            from hushh_mcp.operons.finance.fetchers import _fetch_hub_public_quotes
 
             try:
                 hub_quotes = await _fetch_hub_public_quotes(still_missing)

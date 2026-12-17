@@ -71,7 +71,7 @@ an unhandled runner error. Only the latter emits failed-run metadata, with the
 original capture epoch; neither callback reads error bodies or grants email
 authority. Failed runs release their in-memory capture just like completed runs.
 
-- Kai producers emit SSE using the canonical envelope from `consent-protocol/api/routes/kai/_streaming.py`. Agent Chat uses its existing AG-UI bridge; do not wrap AG-UI events in a second Kai envelope.
+- Kai producers emit SSE using the canonical envelope from `consent-protocol/api/routes/finance/_streaming.py`. Agent Chat uses its existing AG-UI bridge; do not wrap AG-UI events in a second Kai envelope.
 - Always set explicit `event:` and canonical JSON `data`.
 - Mark terminal events with `terminal=true`.
 - Keep payload object-only.
