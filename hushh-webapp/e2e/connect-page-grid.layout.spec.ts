@@ -183,7 +183,7 @@ test("Connect preloads Explore before opening and keeps warmed tabs ready", asyn
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
   await open(page, 393, false);
-  const source = page.getByRole("button", { name: "Explore your network", exact: true });
+  const source = page.getByRole("button", { name: "Explore the network", exact: true });
   const html = page.locator("html");
   await expect.poll(async () => ({ reads: await html.getAttribute("data-network-list-reads"), errors })).toEqual({ reads: "4", errors: [] });
   await page.evaluate(() => {
@@ -213,7 +213,7 @@ for (const destination of ["mutual-list", "discovery"] as const) {
     await page.getByRole("button", { name: "Open mutual connection Hussh member's profile", exact: true }).click();
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.singleMutualPending)).toBe("1");
     if (destination === "mutual-list") await page.getByRole("button", { name: "View all 2 mutual connections with Avery Stone" }).click();
-    else await page.getByRole("button", { name: "Explore your network", exact: true }).click();
+    else await page.getByRole("button", { name: "Explore the network", exact: true }).click();
     await page.evaluate(() => window.dispatchEvent(new Event("fixture-resolve-single-mutual")));
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.singleMutualSettled)).toBe("1");
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
@@ -223,7 +223,7 @@ for (const destination of ["mutual-list", "discovery"] as const) {
       const preview = page.locator("[data-person-profile-preview]");
       await preview.getByRole("button", { name: "Back to previous screen", exact: true }).click();
       await expect(preview).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Explore your network", exact: true })).toBeFocused();
+      await expect(page.getByRole("button", { name: "Explore the network", exact: true })).toBeFocused();
     }
   });
 }
@@ -345,9 +345,9 @@ for (const dark of [false, true]) {
       await open(page, width, dark);
       await settle(page, width);
       const directory = page.getByTestId("connect-directory-group");
-      const explore = directory.getByRole("button", { name: "Explore your network", exact: true });
+      const explore = directory.getByRole("button", { name: "Explore the network", exact: true });
       await expect(explore).toBeVisible();
-      await expect(page.getByRole("tablist", { name: "Connection views" }).getByText("Explore your network")).toHaveCount(0);
+      await expect(page.getByRole("tablist", { name: "Connection views" }).getByText("Explore the network")).toHaveCount(0);
       const [searchBox, exploreBox, firstResult] = await Promise.all([
         directory.getByRole("textbox", { name: "Search people" }).boundingBox(),
         explore.boundingBox(),
@@ -1011,7 +1011,7 @@ for (const width of [393, 1440]) {
         font: style.fontSize, weight: style.fontWeight, radius: style.borderRadius };
     };
     const expected = await page.locator('[data-slot="connect-row-action-pill"]').first().evaluate(pillStyle);
-    await page.getByRole("button", { name: "Explore your network", exact: true }).click();
+    await page.getByRole("button", { name: "Explore the network", exact: true }).click();
     const button = page.getByRole("button", { name: "Connect with Avery Stone", exact: true });
     await expect(button).toBeVisible();
     expect(await button.locator('[data-slot="connect-row-action-pill"]').evaluate(pillStyle)).toEqual(expected);
