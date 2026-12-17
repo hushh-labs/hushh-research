@@ -129,19 +129,25 @@ def _assert_status_gate(workflow: str) -> None:
         'if [ "${{ needs[\'preflight-gate\'].outputs.frontend }}" = "true" ] && [ "$WEB_FULL_SUITE" != "success" ]; then'
         in gate
     )
+    # Database shards are required with backend unless a pull request to dev
+    # explicitly deferred them to the merge queue (database=false).
     assert (
-        'if [ "${{ needs[\'preflight-gate\'].outputs.backend }}" = "true" ] && [ "$PROTOCOL_DATABASE" != "success" ]; then'
+        'if [ "$BACKEND_SELECTED" = "true" ] && [ "$DATABASE_SELECTED" != "false" ]; then\n'
+        "            DATABASE_REQUIRED=true"
         in gate
     )
-    for var in (
-        "PROTOCOL_TWO",
-        "PROTOCOL_THREE",
-        "PROTOCOL_DATABASE_TWO",
-        "PROTOCOL_DATABASE_THREE",
-        "PROTOCOL_DATABASE_FOUR",
-    ):
+    assert (
+        'if [ "$DATABASE_REQUIRED" = "true" ] && [ "$PROTOCOL_DATABASE" != "success" ]; then'
+        in gate
+    )
+    for var in ("PROTOCOL_TWO", "PROTOCOL_THREE"):
         assert (
             f'if [ "$BACKEND_SELECTED" = true ] && [ "${var}" != success ]; then fail=1; fi'
+            in gate
+        )
+    for var in ("PROTOCOL_DATABASE_TWO", "PROTOCOL_DATABASE_THREE", "PROTOCOL_DATABASE_FOUR"):
+        assert (
+            f'if [ "$DATABASE_REQUIRED" = true ] && [ "${var}" != success ]; then fail=1; fi'
             in gate
         )
     assert not re.search(r"^  web-editor-performance-check:$", workflow, re.M)
