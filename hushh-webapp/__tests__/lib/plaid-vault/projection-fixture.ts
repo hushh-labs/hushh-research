@@ -1,5 +1,5 @@
-import { applyConnectionLink, applySnapshot } from "@/lib/kai/plaid-vault/projection";
-import type { FinancialDomain } from "@/lib/kai/plaid-vault/types";
+import { applyConnectionLink, applySnapshot } from "@/lib/finance/plaid-vault/projection";
+import type { FinancialDomain } from "@/lib/finance/plaid-vault/types";
 import { FIRST_PLATYPUS, NOW, firstPlatypusSnapshot } from "./fixtures";
 
 export const EARLIER = "2026-09-23T11:00:00.000Z";

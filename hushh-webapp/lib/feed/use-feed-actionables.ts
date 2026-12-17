@@ -6,7 +6,7 @@ export { ownerConsentRequestActionable } from "./feed-owner-consent-actionable";
 
 import { advisorWorkspaceHref, type AdvisorReview } from "@/lib/advisor-review/contract";
 import { getPendingImportReview, confirmedVaultReconnects, existingImportReviewHref } from "@/lib/feed/finance-source-state";
-import { loadFinancialForVault } from "@/lib/kai/plaid-vault/vault-sync";
+import { loadFinancialForVault } from "@/lib/finance/plaid-vault/vault-sync";
 import { feedInstitutionHref } from "@/lib/feed/source-routes";
 import { AdvisorReviewService } from "@/lib/advisor-review/service";
 import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-context";

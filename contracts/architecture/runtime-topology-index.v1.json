@@ -4247,7 +4247,7 @@
           "native_transport": "CapacitorHttp direct backend via ApiService.apiFetch on native",
           "nextjs_api_route": "/api/finance/{path*}",
           "nextjs_proxy_file": "app/api/finance/[...path]/route.ts",
-          "service_file": "lib/kai/kai-market-news-resource.ts",
+          "service_file": "lib/finance/finance-market-news-resource.ts",
           "service_methods": [
             "getStaleFirst",
             "refresh",
@@ -8043,15 +8043,15 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "2baeaeadb4d1d1ff2cb8136c785e88372cbcff9ee866247b2c3e037714ce5267",
+    "action_gateway": "9cc72fce720e8834c174dd32d9fdb296312c6201cd67d24477ebc8b011d1043d",
     "agent_registry": "328ac78530a3590ff855a40696fa99c3e94ebce533eb8644ee86e40aabb35a8a",
     "cache_manifest": "955d9691107381628b71b433b14c582ff75fd9a785985fa127d4540127f3587f",
     "data_plane": "03c5e1633be1522f877798c6679d82426e6c1c811ece26b4680e9153f7d42443",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
     "one_specialist_tools": "b47b6e3edc9682948568d3195a0dc3087da242d5f6166e7b6482890de64681a4",
     "route_index": "554baea374b55c5cce8270b99c1d53c91a9011843f594276310afbff73c165f5",
-    "route_layout": "ca58e574f40da420a189b6dc7a4a8d0bf34ba8db2151ab4e15becc1fde414db2",
-    "surface_map": "99de896be18e1a0b2f23fe39218b55c91e28932b7278da57fd34e34132e5cdba",
+    "route_layout": "da5560d5d48935973533c4980f56c351c764d8dc95de0512cf9799c3734a0739",
+    "surface_map": "4e5052a22666d7cf2aa9b8350f53f75dada3a75d7c5990b369eb081045e20bc6",
     "topology_contract": "f308ff6ee829c0b50d16bed353809d0f5a3339854235af4f57794079e1261f69",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },

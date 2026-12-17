@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
-import { MarketCurrencyBridge } from "@/components/kai/shared/market-currency-bridge";
-import { KaiPrivateAgentGate } from "@/components/kai/kai-private-agent-gate";
+import { MarketCurrencyBridge } from "@/components/finance/shared/market-currency-bridge";
+import { KaiPrivateAgentGate } from "@/components/finance/finance-private-agent-gate";
 
 /** Finance is served from the hub only for a Shared owner (owner_placement_guard.py). */
 export default function OneFinanceLayout({ children }: { children: ReactNode }) {

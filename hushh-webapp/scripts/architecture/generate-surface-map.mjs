@@ -413,7 +413,7 @@ const routeOverrides = {
   "/one/finance/news": {
     api_dependencies: [
       {
-        service_file: "lib/kai/kai-market-news-resource.ts",
+        service_file: "lib/finance/finance-market-news-resource.ts",
         service_methods: ["getStaleFirst", "refresh", "invalidateUser"],
         nextjs_api_route: "/api/finance/{path*}",
         nextjs_proxy_file: "app/api/finance/[...path]/route.ts",

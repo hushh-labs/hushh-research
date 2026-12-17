@@ -3,14 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   getKaiActionById,
   listKaiActions,
-} from "@/lib/kai/actions/kai-action-gateway";
+} from "@/lib/finance/actions/finance-action-gateway";
 import {
   firstMissingRequiredSlot,
   resolveJourneyPlan,
   resolveJourneyPlanForGoal,
   resolveJourneySlots,
   resolveNavigationJourney,
-} from "@/lib/kai/actions/navigation-journey";
+} from "@/lib/finance/actions/navigation-journey";
 
 /**
  * The browser half of the navigate-then-execute journey. It used to be a

@@ -3333,7 +3333,7 @@
     "route": "/one/finance",
     "mode": "standard",
     "shellVerification": {
-      "file": "components/kai/kai-market-hub-page.tsx",
+      "file": "components/finance/finance-market-hub-page.tsx",
       "includes": [
         "AppPageShell",
         "AppPageContentRegion",
@@ -3538,7 +3538,7 @@
     "route": "/one/finance/news",
     "mode": "standard",
     "shellVerification": {
-      "file": "components/kai/kai-market-news-page.tsx",
+      "file": "components/finance/finance-market-news-page.tsx",
       "includes": [
         "AppPageShell",
         "AppPageContentRegion",
@@ -5011,7 +5011,7 @@
     "route": "/one/finance/plaid/oauth/return",
     "mode": "standard",
     "shellVerification": {
-      "file": "components/kai/plaid-oauth-return-page.tsx",
+      "file": "components/finance/plaid-oauth-return-page.tsx",
       "includes": [
         "AppPageShell",
         "AppPageContentRegion"
@@ -5054,7 +5054,7 @@
     "route": "/one/kai/plaid/oauth/return",
     "mode": "standard",
     "shellVerification": {
-      "file": "components/kai/plaid-oauth-return-page.tsx",
+      "file": "components/finance/plaid-oauth-return-page.tsx",
       "includes": [
         "AppPageShell",
         "AppPageContentRegion"
@@ -5222,7 +5222,7 @@
     "route": "/one/finance/portfolio/holdings",
     "mode": "standard",
     "shellVerification": {
-      "file": "components/kai/kai-portfolio-detail-page.tsx",
+      "file": "components/finance/finance-portfolio-detail-page.tsx",
       "includes": [
         "AppPageShell",
         "KaiFlow"
@@ -5311,7 +5311,7 @@
     "route": "/one/finance/portfolio/allocation",
     "mode": "standard",
     "shellVerification": {
-      "file": "components/kai/kai-portfolio-detail-page.tsx",
+      "file": "components/finance/finance-portfolio-detail-page.tsx",
       "includes": [
         "AppPageShell",
         "KaiFlow"
@@ -5400,7 +5400,7 @@
     "route": "/one/finance/portfolio/performance",
     "mode": "standard",
     "shellVerification": {
-      "file": "components/kai/kai-portfolio-detail-page.tsx",
+      "file": "components/finance/finance-portfolio-detail-page.tsx",
       "includes": [
         "AppPageShell",
         "KaiFlow"
@@ -5489,7 +5489,7 @@
     "route": "/one/finance/portfolio/analysis",
     "mode": "standard",
     "shellVerification": {
-      "file": "components/kai/kai-portfolio-detail-page.tsx",
+      "file": "components/finance/finance-portfolio-detail-page.tsx",
       "includes": [
         "AppPageShell",
         "KaiFlow"
@@ -5579,7 +5579,7 @@
     "route": "/one/finance/portfolio/sources",
     "mode": "standard",
     "shellVerification": {
-      "file": "components/kai/kai-portfolio-detail-page.tsx",
+      "file": "components/finance/finance-portfolio-detail-page.tsx",
       "includes": [
         "AppPageShell",
         "KaiFlow"

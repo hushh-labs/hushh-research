@@ -1,7 +1,7 @@
-import { readActiveKaiDebateRun, type ActiveKaiDebateRequest } from "./kai-active-debate-read";
+import { readActiveKaiDebateRun, type ActiveKaiDebateRequest } from "./finance-active-debate-read";
 import { requestPhoneTransfer } from "./account-phone-api";
 import { readPersonalAgentStatus, readCloudRemovalAvailability, readHostingInspection } from "./personal-agent-hosting";
-import { marketInsightsQuery } from "@/lib/kai/market-insights-query";
+import { marketInsightsQuery } from "@/lib/finance/market-insights-query";
 /**
  * Platform-aware API routing. Web hub requests use Next.js proxies; native hub
  * requests use Cloud Run. Admitted owner-pod requests use their signed endpoint
@@ -12,8 +12,8 @@ import { marketInsightsQuery } from "@/lib/kai/market-insights-query";
 
 import { MarketInsightsEmptyError, MarketNewsSnapshotChangedError } from "@/lib/services/market-errors";
 export { MarketInsightsEmptyError, MarketNewsSnapshotChangedError, isMarketInsightsEmptyError } from "@/lib/services/market-errors";
-import { readKaiCompanyFacts } from "@/lib/services/kai-company-facts-read";
-import { readKaiStockHistory } from "@/lib/services/kai-stock-history-read";
+import { readKaiCompanyFacts } from "@/lib/services/finance-company-facts-read";
+import { readKaiStockHistory } from "@/lib/services/finance-stock-history-read";
 import { Capacitor, CapacitorHttp } from "@capacitor/core";
 import {
   HushhVault,
@@ -31,7 +31,7 @@ import type { PortfolioSharePayload } from "@/lib/portfolio-share/contract";
 import {
   isKaiStreamEnvelope,
   type KaiStreamEnvelope,
-} from "@/lib/streaming/kai-stream-types";
+} from "@/lib/streaming/finance-stream-types";
 import { AuthService } from "@/lib/services/auth-service";
 import { decodeFirebaseTokenSubject } from "@/lib/auth/firebase-token-subject";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
@@ -49,7 +49,7 @@ import {
   type HostedSourceRetirementStatus,
   type HostedUmbrellaCellsStatus,
 } from "@/lib/services/hosted-pod-migration";
-import type { AppRuntimeState } from "@/lib/kai/actions/voice-types";
+import type { AppRuntimeState } from "@/lib/finance/actions/voice-types";
 import {
   toDurationBucket,
   trackApiRequestCompleted,
@@ -5904,7 +5904,7 @@ export class ApiService {
     };
   }
 
-  static async getKaiStockPriceHistory(userId: string, symbol: string, signal?: AbortSignal, market: "US" | "IN" = "US", period: "1d" | "1mo" = "1mo"): Promise<import("@/lib/kai/price-history").StockPriceHistory> {
+  static async getKaiStockPriceHistory(userId: string, symbol: string, signal?: AbortSignal, market: "US" | "IN" = "US", period: "1d" | "1mo" = "1mo"): Promise<import("@/lib/finance/price-history").StockPriceHistory> {
     const authToken = await this.getFirebaseToken();
     if (!authToken) throw new Error("Missing authentication for price history");
     return readKaiStockHistory(userId, symbol, authToken, apiFetch, signal, market, period);

@@ -23,7 +23,7 @@ import {
   bottomChromeScrollTravel,
   setKaiBottomChromePointerLock,
   snapKaiBottomChromeVisible,
-} from "@/lib/navigation/kai-bottom-chrome-visibility";
+} from "@/lib/navigation/finance-bottom-chrome-visibility";
 import { useNativeNavigationBottomInset } from "@/lib/capacitor/native-navigation";
 import { useNativePresentationRegions } from "@/lib/capacitor/native-presentation-regions";
 

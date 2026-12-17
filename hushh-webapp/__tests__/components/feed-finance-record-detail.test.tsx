@@ -7,10 +7,10 @@ const capture = () => ({ userId: "owner", vaultKey: "memory-only", vaultOwnerTok
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }), useSearchParams: () => new URLSearchParams(m.query) }));
 vi.mock("@/lib/finance-sharing/use-finance-share-context", () => ({ useFinanceShareContext: () => ({ capture, ready: m.ready, session: m.session }) }));
 vi.mock("@/lib/services/personal-knowledge-model-service", () => ({ PersonalKnowledgeModelService: { loadDomainData: m.load } }));
-vi.mock("@/lib/services/kai-history-service", async original => ({
-  ...await original<typeof import("@/lib/services/kai-history-service")>(), KaiHistoryService:{ getAllHistory:m.history },
+vi.mock("@/lib/services/finance-history-service", async original => ({
+  ...await original<typeof import("@/lib/services/finance-history-service")>(), KaiHistoryService:{ getAllHistory:m.history },
 }));
-vi.mock("@/components/kai/views/history-detail-view", () => ({ HistoryDetailView:({entry}:any)=><p>{entry.final_statement}</p> }));
+vi.mock("@/components/finance/views/history-detail-view", () => ({ HistoryDetailView:({entry}:any)=><p>{entry.final_statement}</p> }));
 vi.mock("@/components/feed/feed-page", () => ({ FeedPage: () => <p>Mixed Feed</p> }));
 vi.mock("@/components/app-ui/app-page-shell", () => ({ AppPageShell: ({ children }: any) => <main>{children}</main>, AppPageContentRegion: ({ children }: any) => children }));
 beforeEach(() => { m.query=""; m.ready=true; m.current=true; m.session="owner:1"; m.load.mockReset(); m.history.mockReset(); });

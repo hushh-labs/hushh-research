@@ -223,7 +223,7 @@ export default [
       // Server-only transport to hushh-mail-api; never reachable from a browser
       "lib/mail/**/*",
       // SSE streaming components use fetch() for EventSource polyfill
-      "components/kai/debate-stream-view.tsx",
+      "components/finance/debate-stream-view.tsx",
       // Google People API, called from the browser ON PURPOSE. Routing this
       // through our own server is exactly what the module exists to avoid: the
       // server would then see the raw phone number of every contact who is NOT

@@ -1,4 +1,4 @@
-import { NativeFinanceRoute, NativeFinanceLayer } from "@/components/kai/native-finance-workspace";
+import { NativeFinanceRoute, NativeFinanceLayer } from "@/components/finance/native-finance-workspace";
 import { NativeWorkspaceSurface } from "@/lib/capacitor/native-workspace-surface";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -1566,7 +1566,7 @@ vi.mock("@/lib/capacitor/session-privacy", () => ({ nativeDocumentId: () => brid
     return { remove: async () => { privacy.callbacks.delete(callback); } };
   } }));
 const voiceSurface = vi.hoisted(() => ({ current: null as null | { interactionLayer: { blocksUnderlyingActions: boolean } } }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({ useVoiceSurfaceMetadata: () => voiceSurface.current,
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({ useVoiceSurfaceMetadata: () => voiceSurface.current,
   getVoiceSurfaceMetadata: () => voiceSurface.current, usePublishVoiceSurfaceMetadata: () => undefined }));
 describe("native drawer resume admission", () => {
   it("readmits after an accepted privacy release without a native event and rejects old choices", async () => {

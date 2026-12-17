@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { DashboardPosition } from "@/components/kai/views/dashboard-portfolio-model";
-import { rankMovers, sinceBought, winnersLosers } from "@/lib/kai/portfolio-performance";
+import type { DashboardPosition } from "@/components/finance/views/dashboard-portfolio-model";
+import { rankMovers, sinceBought, winnersLosers } from "@/lib/finance/portfolio-performance";
 
 const position = (id: string, gainLoss: number | null, over: Partial<DashboardPosition> = {}): DashboardPosition => ({
   id, rawSymbol: id, displaySymbol: id, tickerSymbol: id, identifierType: "ticker", name: id,

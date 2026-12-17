@@ -56,12 +56,12 @@ import { trackEvent } from "@/lib/observability/client";
 import {
   kaiAppCardTitleClassName,
   kaiAppHelperClassName,
-} from "@/components/kai/shared/kai-typography";
+} from "@/components/finance/shared/finance-typography";
 import { FigmaCountryFlag } from "@/components/onboarding/FigmaOnboardingPrimitives";
 import { CountryPicker, InlineCountryPickerPanel } from "@/components/auth/country-picker";
 import { cn } from "@/lib/utils";
 import { ROUTES } from "@/lib/navigation/routes";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { PhoneConflictRecovery } from "@/components/auth/phone-conflict-recovery";
 import { startJourneyTrace } from "@/lib/observability/journey-trace";
 

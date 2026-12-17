@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { PortfolioImportView } from "@/components/kai/views/portfolio-import-view";
+import { PortfolioImportView } from "@/components/finance/views/portfolio-import-view";
 
 vi.mock("@/lib/navigation/use-scroll-reset", () => ({
   scrollAppToTop: vi.fn(),

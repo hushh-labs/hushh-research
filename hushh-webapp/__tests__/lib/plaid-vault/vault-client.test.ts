@@ -17,7 +17,7 @@ import {
   fetchVaultSnapshot,
   redactTokens,
   removeVaultItem,
-} from "@/lib/kai/plaid-vault/vault-client";
+} from "@/lib/finance/plaid-vault/vault-client";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
