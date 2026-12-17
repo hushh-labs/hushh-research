@@ -3,7 +3,6 @@ import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
 import { z } from "zod";
 import { notifyMailGrantsChanged, readOwnerConnectorWithWake } from "./private-google-connections";
 import { ApiService } from "./api-service";
-import { MAIL_ACCESS_CHANGED_CODES, MailAccessChangedError } from "@/lib/mail/mail-access-changed";
 import { chosenFiles, fileToBase64 } from "@/lib/mail/mail-attachments";
 import {
   attachmentSchema,
@@ -213,9 +212,9 @@ function mailFollowupsClient() {
     if (!response.ok) {
       const error = await response.json().catch(() => null);
       const code = error?.detail?.code;
-      if (response.status === 409 && MAIL_ACCESS_CHANGED_CODES.has(code)) {
+      if (response.status === 409 && ["MAIL_CONNECTION_CHANGED", "MAIL_RECONNECT_REQUIRED", "MAIL_CONNECT_REQUIRED"].includes(code)) {
         if (!signal.aborted) notifyMailGrantsChanged("recheck");
-        throw new MailAccessChangedError(code);
+        throw new Error("Mailbox access changed. Check your connection.");
       }
       if ((path === "draft" || path === "track") && response.status === 422 && code === "INVALID_MAIL_REQUEST")
         throw new OlderPodRefusedRequest("older pod");
@@ -531,10 +530,8 @@ function mailFollowupsClient() {
             for (const frame of parsed.events) {
               const wire = JSON.parse(frame.data);
               if (frame.event === "error") {
-                if (MAIL_ACCESS_CHANGED_CODES.has(wire.code)) {
+                if (["MAIL_CONNECTION_CHANGED", "MAIL_RECONNECT_REQUIRED", "MAIL_CONNECT_REQUIRED"].includes(wire.code))
                   notifyMailGrantsChanged("recheck");
-                  throw new MailAccessChangedError(wire.code);
-                }
                 throw new Error("Mail could not finish this scan.");
               }
               if (frame.event !== "brief" || typeof wire.scan?.complete !== "boolean") throw new Error("Invalid mail scan.");

@@ -113,11 +113,7 @@ import type {
   VoiceTicket,
   VoiceUnavailableReason,
 } from "@/lib/one-voice/ticket";
-import {
-  confirmOneVoiceReadiness,
-  expireOneVoiceReadiness,
-  useOneVoiceReadiness,
-} from "@/lib/one-voice/readiness";
+import { useOneVoiceReadiness } from "@/lib/one-voice/readiness";
 import { useVault } from "@/lib/vault/vault-context";
 
 // --- injectable dependencies --------------------------------------------------
@@ -1490,12 +1486,7 @@ export function VoiceSessionProvider({
       const opening = { cancelled: false };
       openingRef.current = opening;
       try {
-        // Opening voice confirms the shared readiness answer: an expired
-        // "ready" is checked again before a socket is opened on it.
-        const currentReadiness = depsRef.current?.createClient
-          ? readinessRef.current
-          : await confirmOneVoiceReadiness();
-        if (opening.cancelled) throw new Error("cancelled");
+        const currentReadiness = readinessRef.current;
         if (
           !depsRef.current?.createClient &&
           currentReadiness.microphoneOwner === "pod_live" &&
@@ -1520,8 +1511,6 @@ export function VoiceSessionProvider({
         if (openingRef.current === opening) openingRef.current = null;
         teardown(session, "client_unavailable");
         if (opening.cancelled) return false;
-        // Voice failed for the person: the next open asks again.
-        expireOneVoiceReadiness();
         dispatch({
           type: "closed",
           code: 1000,

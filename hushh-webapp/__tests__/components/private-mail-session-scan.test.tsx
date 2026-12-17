@@ -100,27 +100,21 @@ describe("a mailbox scan", () => {
     expect(hoisted.brief).toHaveBeenCalledTimes(1);
     expect(state()).toBe("checking");
 
-    // Every try wakes the private agent, so the quiet retry waits 30 seconds, not a few.
-    await settle(29_000);
-    expect(hoisted.brief).toHaveBeenCalledTimes(1);
-    await settle(1_100);
+    await settle(3_000);
     expect(hoisted.brief).toHaveBeenCalledTimes(2);
     expect(state()).toBe("brief");
   });
 
-  it("keeps saying it is checking through the quiet try, then asks the owner and backs off", async () => {
+  it("keeps saying it is checking through the quiet tries, then asks the owner", async () => {
     hoisted.brief.mockRejectedValue(new Error("scan stopped"));
     mount();
     await settle(50);
-    expect(state()).toBe("checking");
-    await settle(30_100);
-    expect(hoisted.brief).toHaveBeenCalledTimes(2);
+    for (const wait of [2_600, 6_100, 14_100]) {
+      expect(state()).toBe("checking");
+      await settle(wait);
+    }
+    expect(hoisted.brief).toHaveBeenCalledTimes(4);
     expect(state()).toBe("error");
-    // The next automatic try waits a minute; the 15 second poll does not ask sooner.
-    await settle(59_000);
-    expect(hoisted.brief).toHaveBeenCalledTimes(2);
-    await settle(1_100);
-    expect(hoisted.brief).toHaveBeenCalledTimes(3);
   });
 });
 

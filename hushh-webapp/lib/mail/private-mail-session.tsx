@@ -12,7 +12,6 @@ import { parseMailBrief, type MailBrief } from "./mail-brief-client";
 import { visibleAttention } from "./mail-reminder-model";
 import type { TodoItem } from "@/lib/todos/todo-list-model";
 import { PRIVATE_MAIL_GRANTS_CHANGED, privateMailAccounts, type PrivateMailAccount } from "@/lib/services/private-google-connections";
-import { isMailAccessChanged } from "./mail-access-changed";
 import { useVault } from "@/lib/vault/vault-context";
 import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -35,27 +34,12 @@ const RECOVERY_RECHECK_MS = 50_000;
 const CONTINUE_SCAN_MS = 250;
 /** Pauses in a row that read nothing new before the owner is told the check is stuck. */
 const MAX_STALLED_PAUSES = 3;
-/**
- * A scan that fails waits before it is run again by itself: 30 seconds, doubling to 10 minutes.
- * Every read wakes the owner's private agent and keeps it awake, so a failure never turns into a loop.
- * The owner's own ask always runs at once.
- */
-const BRIEF_BACKOFF_MIN_MS = 30_000;
-const BRIEF_BACKOFF_MAX_MS = 10 * 60_000;
+/** A scan that fails is run again by itself, quietly, before the owner is told anything. */
+const BRIEF_RETRY_MS = [2_500, 6_000, 14_000] as const;
 const RECHECK_COOLDOWN_MS = 15_000;
 const MAX_AUTO_RECHECKS = 2;
 const BRIEF_PREFIX = "mail.brief.v1/";
 const briefNamespace = (account: string, credential: string) => `${BRIEF_PREFIX}${account}/${credential}/`;
-
-/**
- * Why automatic reads of one mailbox are held back. `blocked` means the mailbox must be connected
- * again: nothing is asked automatically until the connection changes or the owner asks.
- */
-type BriefBackoff = { failures: number; retryAt: number; blocked: boolean };
-export function briefBackoffDelay(failures: number): number {
-  return Math.min(BRIEF_BACKOFF_MIN_MS * 2 ** Math.max(0, failures - 1), BRIEF_BACKOFF_MAX_MS);
-}
-const tabHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
 
 type Inventory = { scope: string; mode: "private" | "shared"; accounts: PrivateMailAccount[]; failed?: boolean };
 type RecentRows = Awaited<ReturnType<typeof MailFollowupsService.recent>>["items"];
@@ -112,10 +96,6 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const autoRechecks = useRef(0);
   const checkedAt = useRef(new Map<string, number>());
   const pausedAt = useRef(new Map<string, number>());
-  const briefBackoff = useRef(new Map<string, BriefBackoff>());
-  // Mailboxes whose next check is the owner's own ask ("*" is all of them), not the timer's.
-  const manual = useRef(new Set<string>());
-  const [briefRevision, setBriefRevision] = useState(0);
   // The owner's own retry starts the automatic ones over.
   const retryNow = useCallback(() => {
     failures.current = 0;
@@ -141,10 +121,6 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
       } else {
         lastRecheckAt.current = 0;
         autoRechecks.current = 0;
-        // The owner connected or reconnected a mailbox: what was held back may work now, so read again.
-        briefBackoff.current.clear();
-        manual.current.add("*");
-        setBriefRevision(value => value + 1);
         // Preserve warm same-scope inventory during SWR revalidation so
         // MailPageContent never drops `private: true -> false -> true` or flashes skeletons.
         setRevalidating(true);
@@ -296,6 +272,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     });
     return () => { live = false; stop(); };
   }, [owner, account, connection, vaultKey, vaultOwnerToken, briefScope, scope]);
+  const [briefRevision, setBriefRevision] = useState(0);
   // Visible results belong to one authenticated session, mailbox and grant generation.
   const [saved, setSaved] = useState<Record<string, {brief?: MailBrief; rows?: RecentRows}>>({});
   const rememberRecent = useCallback((key: string, rows: RecentRows) => {
@@ -309,13 +286,12 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
     for (const key of checkedAt.current.keys()) {
       if (!allowed.has(key)) checkedAt.current.delete(key);
     }
-    for (const key of briefBackoff.current.keys()) {
-      if (!allowed.has(key)) briefBackoff.current.delete(key);
-    }
     setSaved(old => Object.keys(old).every(key => allowed.has(key)) ? old :
       Object.fromEntries(Object.entries(old).filter(([key]) => allowed.has(key))));
   }, [owner, current, scope]);
   const [summaries, setSummaries] = useState<Record<string, {updating: boolean; error: boolean}>>({});
+  // Mailboxes whose next check is the owner's own ask ("*" is all of them), not the timer's.
+  const manual = useRef(new Set<string>());
   const retryBrief = useCallback(() => {
     manual.current.add("*");
     setBriefRevision(n => n + 1);
@@ -325,7 +301,7 @@ export function PrivateMailSessionProvider({ children }: { children: ReactNode }
   const lastGood = useCallback(() => { lastRecheckAt.current = 0; autoRechecks.current = 0; }, []);
   const readable = viewAll ? available : selected ? [selected] : [];
   const laneKey = (row: PrivateMailAccount) => JSON.stringify([scope, row.accountId, row.credentialId]);
-  const shared = { checkedAt, pausedAt, manual, backoff: briefBackoff };
+  const shared = { checkedAt, pausedAt, manual };
 
   // A grant can be revoked while the app is closed. Reconcile disk against a successful inventory too.
   const grantSet = current && !current.failed ? JSON.stringify(current.accounts
@@ -374,7 +350,6 @@ type Shared = {
   checkedAt: { current: Map<string, number> };
   pausedAt: { current: Map<string, number> };
   manual: { current: Set<string> };
-  backoff: { current: Map<string, BriefBackoff> };
 };
 
 /**
@@ -390,7 +365,7 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
   setSummaries: React.Dispatch<React.SetStateAction<Record<string, {updating: boolean; error: boolean}>>>;
 }) {
   useEffect(() => {
-    const { checkedAt, pausedAt, manual, backoff } = shared;
+    const { checkedAt, pausedAt, manual } = shared;
     const cache = { ownerId: owner, vaultKey, namespace: briefNamespace(account, connection) };
     const abort = new AbortController();
     const current = () => !abort.signal.aborted && snapshotVaultSessionEpoch() === epoch;
@@ -405,32 +380,15 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
       setSaved(old => old[briefScope]?.brief ? old : { ...old, [briefScope]: { ...old[briefScope], brief } });
     }).catch(() => {});
     let pending = false;
+    let failedScans = 0;
     let stalls = 0;
     let retryTimer: number | undefined;
-    // A follow-up the agent asked for (a paused scan, a conversation being verified) that came due
-    // while the tab was hidden: it runs when the tab shows again, not in the background.
-    let owed = false;
-    const later = (ms: number, force: boolean) => {
-      retryTimer = window.setTimeout(() => {
-        if (tabHidden()) { owed = owed || force; return; }
-        update(force);
-      }, ms);
-    };
     const update = (force = false) => {
       if (pending || !current()) return;
-      if (!force) {
-        // Nothing automatic runs while the tab is hidden.
-        if (tabHidden()) return;
-        const held = backoff.current.get(briefScope);
-        // The mailbox must be connected again: asking cannot help until the connection changes.
-        if (held?.blocked) return;
-        // A failed read waits out its pause; a quiet poll never cancels a retry already scheduled.
-        if (held && Date.now() < held.retryAt) return;
-        if (!held && Date.now() - (checkedAt.current.get(briefScope) ?? 0) < BRIEF_FRESH_MS) {
-          // Not due: a quiet poll never cancels a check already waiting for its moment.
-          summarize(false, false);
-          return;
-        }
+      if (!force && Date.now() - (checkedAt.current.get(briefScope) ?? 0) < BRIEF_FRESH_MS) {
+        // Not due: a quiet poll never cancels a check already waiting for its moment.
+        summarize(false, false);
+        return;
       }
       window.clearTimeout(retryTimer);
       pending = true;
@@ -456,7 +414,7 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
         void writeEncryptedOwnerUiRecord({ ...cache, value: wire }).catch(() => {});
       }).then(brief => {
         if (!current()) return;
-        backoff.current.delete(briefScope);
+        failedScans = 0;
         onGood();
         if (brief.scanPaused) {
           // The private agent used its time and saved its place. What it found stays on screen,
@@ -472,7 +430,7 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
             summarize(false, true);
             return;
           }
-          later(CONTINUE_SCAN_MS, true);
+          retryTimer = window.setTimeout(() => update(true), CONTINUE_SCAN_MS);
           return;
         }
         pausedAt.current.delete(briefScope);
@@ -482,31 +440,23 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
         setSaved(old => ({ ...old, [briefScope]: { ...old[briefScope], brief } }));
         summarize(false, false);
         // A conversation still being verified is looked at again shortly, not at the next scheduled check.
-        if (brief.verification?.recovering) later(RECOVERY_RECHECK_MS, true);
-      }).catch((error: unknown) => {
+        if (brief.verification?.recovering) retryTimer = window.setTimeout(() => update(true), RECOVERY_RECHECK_MS);
+      }).catch(() => {
         if (!current()) return;
-        const failures = (backoff.current.get(briefScope)?.failures ?? 0) + 1;
-        // A connection that changed mid-read settles by itself; one that must be reconnected does not.
-        if (isMailAccessChanged(error) && error.code !== "MAIL_CONNECTION_CHANGED") {
-          backoff.current.set(briefScope, { failures, retryAt: Number.POSITIVE_INFINITY, blocked: true });
+        const pause = BRIEF_RETRY_MS[failedScans];
+        if (pause === undefined) {
           summarize(false, true);
           return;
         }
-        const pause = briefBackoffDelay(failures);
-        backoff.current.set(briefScope, { failures, retryAt: Date.now() + pause, blocked: false });
-        // The first failure is retried quietly; after that the owner is told, and can ask again at once.
-        summarize(failures === 1, failures > 1);
-        later(pause, false);
+        // Still checking as far as the owner can tell; the next try is already queued.
+        failedScans += 1;
+        summarize(true, false);
+        retryTimer = window.setTimeout(() => update(true), pause);
       }).finally(() => { pending = false; });
     };
     update(manual.current.has("*") || manual.current.has(briefScope));
     manual.current.delete(briefScope);
-    const wake = () => {
-      if (tabHidden()) return;
-      const force = owed;
-      owed = false;
-      update(force);
-    };
+    const wake = () => { if (document.visibilityState === "visible") update(); };
     window.addEventListener("focus", wake);
     document.addEventListener("visibilitychange", wake);
     // New mail is picked up while the screen stays open, not only when it is opened again.
