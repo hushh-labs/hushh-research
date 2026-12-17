@@ -98,6 +98,13 @@ def source_capable(sha: str) -> bool:
     return _capability_from_anchor(sha)
 
 
+@lru_cache(maxsize=512)
+def _emergency_source_capable(sha: str) -> bool:
+    if not is_published_production_or_emergency_source(ROOT, sha):
+        raise ValueError("workos_history_source_unknown")
+    return _capability_from_anchor(sha)
+
+
 def _capable(
     sha: str,
     restoration_sha: str | None,
@@ -113,16 +120,16 @@ def _capable(
     if (
         isinstance(sha, str)
         and re.fullmatch(r"[0-9a-f]{40}", sha)
-        and (
-            (emergency_sha is not None and sha == emergency_sha)
-            or (
-                project == "hushh-pda"
-                and is_published_production_or_emergency_source(ROOT, sha)
-            )
-        )
+        and emergency_sha is not None
+        and sha == emergency_sha
     ):
         return _capability_from_anchor(sha)
-    return source_capable(sha)
+    try:
+        return source_capable(sha)
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != 1 or project != "hushh-pda":
+            raise
+        return _emergency_source_capable(sha)
 
 
 def _source(labels: dict, check=None) -> str:
@@ -145,7 +152,7 @@ def revision_inventory(
     project=None,
     emergency_sha: str | None = None,
 ) -> dict[str, dict]:
-    check = check or (
+    check = check or lru_cache(maxsize=512)(
         lambda sha: _capable(sha, restoration_sha, emergency_sha, project)
     )
     if not isinstance(rows, list) or not rows or len(rows) >= LIMIT:
@@ -461,7 +468,7 @@ def review_history(
     service_completions=(),
     emergency_sha: str | None = None,
 ) -> int:
-    check = check or (
+    check = check or lru_cache(maxsize=512)(
         lambda sha: _capable(sha, restoration_sha, emergency_sha, project)
     )
     if not isinstance(events, list) or len(events) >= LIMIT:
