@@ -52,6 +52,8 @@ backend runtime paths select Protocol and its applicable database contracts.
 Controller-only scripts and inert fixtures use explicit Governance ownership.
 Do not infer that every other `scripts/ci/` file requires the backend suite.
 
+On a pull request to `dev`, the Protocol Database shards run only when the PR touches database inputs (schema, migrations, the database runner or tests, modules those tests import, or protected pipeline paths); `scripts/ci/database_lane_selection.py` decides. Otherwise the CI Status Gate states that they run in the merge queue, which always runs them, as do pull requests to `uat` and `main` and every dispatch. Such a PR run is never reused as merge queue or owner admin-merge proof.
+
 `test_ci_path_filters_cover_lane_scripts.py` checks the script-to-lane joins
 through Governance as well as its existing Protocol owner. The iOS path guard
 checks the web/native inputs actually reached by its scenarios; unrelated web

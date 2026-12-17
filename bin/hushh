@@ -97,6 +97,7 @@ sync_usage() {
   cat <<'EOF'
 Usage:
   ./bin/hushh sync main
+  ./bin/hushh sync base [--base dev|uat|main] [--no-fetch] [--continue]
   ./bin/hushh sync verify-merge
   ./bin/hushh sync check-main
 EOF
@@ -414,6 +415,10 @@ run_sync() {
     main)
       shift
       exec bash "$REPO_ROOT/scripts/git/sync-main.sh" "$@"
+      ;;
+    base)
+      shift
+      exec python3 "$REPO_ROOT/scripts/git/sync_base_regenerate.py" "$@"
       ;;
     verify-merge)
       shift
