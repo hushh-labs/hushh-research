@@ -944,7 +944,7 @@ def test_superseded_queue_cancellation_preserves_legacy_parallel_groups():
             step for step in workflow["jobs"][job_name]["steps"]
             if step.get("with", {}).get("path") == ".queue-authority"
         )
-        assert authority_step["with"]["ref"] == "${{ github.event.merge_group.base_ref }}"
+        assert authority_step["with"]["ref"] == "${{ github.event.merge_group.base_sha }}"
     policy = json.loads((root / "config/ci-governance.json").read_text())
     assert policy["repository"]["merge_queue_max_entries_to_build"] == 5
     assert policy["repository"]["merge_queue_max_entries_to_merge"] == 5
