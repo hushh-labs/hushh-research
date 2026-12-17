@@ -1134,6 +1134,8 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
     { userId: "alka", displayName: "Alka", canReceiveLocation: true, keyId: "k1", publicKeyJwk: { kty: "EC" } } as unknown as Awaited<ReturnType<typeof OneLocationService.listRecipients>>[number],
   ]);
   render(<LocationChatActionPanel proposal={{ id: "chk-1", action: "check_in", people: ["Alka"], checkInPlace: "Pune Airport" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} onConversationText={vi.fn()} />);
+  // Wait for the real lazy module before checking its controls on a cold runner.
+  await act(async () => { await import("../location-chat-action/location-chat-check-in"); });
   expect(await screen.findByRole("button", { name: "Send check-in" })).toBeVisible();
 });
 
