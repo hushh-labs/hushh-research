@@ -60,6 +60,14 @@ import {
 } from "@/lib/pkm/pkm-save-job";
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
 import { chatChangeReady, chatNavigation, chatRenameReceipt, openReviewedChat, runsAfterReply, titleRevision } from "@/lib/agent/chat-navigation";
+import {
+  appActionNeedsTap,
+  calendarProposalNeedsTap,
+  repeatedConfirmation,
+  typedYesDecision,
+  type ConfirmedAnswer,
+  type PendingCardAnswer,
+} from "@/lib/agent/typed-confirmation";
 import { coreFileReplacement, describeDirectiveForOwner, directMessageProposal, nativeActionReview, resolveAdvisorReviewCreateFields } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
@@ -7711,77 +7719,167 @@ export function AgentChatWorkspace({
     }
   };
 
-  const handleSpecialistOrAppActionBareReply = (text: string): boolean => {
+  // The tap and a typed yes confirm an app action card through this one path.
+  const confirmAppActionCard = async (pending: NonNullable<typeof pendingAppAction>): Promise<string> => {
+    if (appActionBusyRef.current) return "Still finishing that action.";
+    setAppActionBusy(true);
+    try {
+      const result = await pending.execute();
+      if (pendingAppActionRef.current === pending &&
+          pending.event.raw.protocol === "native-adk-v1" &&
+          result.status !== "succeeded" && result.status !== "started") {
+        addErrorMessage("I couldn’t complete the confirmed action.");
+      }
+      return result.resultSummary || (result.status === "succeeded" || result.status === "started"
+        ? "Done." : "I couldn’t complete the confirmed action.");
+    } catch {
+      if (pendingAppActionRef.current === pending) {
+        addErrorMessage("The app could not complete the confirmed action.");
+      }
+      return "The app could not complete the confirmed action.";
+    } finally {
+      setPendingAppAction(current => current === pending ? null : current);
+      setAppActionBusy(false);
+    }
+  };
+
+  // The latest card answered by a typed yes, so a second yes repeats its result.
+  const lastTypedConfirmationRef = useRef<ConfirmedAnswer | null>(null);
+
+  const replyInChat = (text: string) => appendMessage({
+    id: `msg-${Date.now()}-typed-confirm-${crypto.randomUUID()}`,
+    role: "assistant",
+    text,
+    ...stampNow(),
+    status: "done",
+    renderAsPlainAssistantMessage: true,
+  });
+
+  const echoTypedReply = (text: string, suffix: string) => appendWorkspaceMessage({
+    id: `msg-${Date.now()}-${suffix}`,
+    role: "user",
+    text,
+    ...stampNow(),
+    status: "done",
+  });
+
+  /**
+   * A bare typed yes or no while app or specialist cards wait. The composer
+   * text is the person's own message, never retrieved content. A yes confirms
+   * the single waiting card through the tap's own path; two or more cards get
+   * a question; consent, sign-in, credentials, money, mail and sharing cards
+   * stay tap only.
+   */
+  const handleSpecialistOrAppActionBareReply = (text: string, otherCards = 0): boolean => {
     const directive = pendingSpecialistDirectiveRef.current;
     const appAction = pendingAppActionRef.current;
-    if (!directive && !appAction) return false;
+    const affirmative = isBareAffirmativeReviewReply(text);
+    const conversation = conversationIdRef.current;
+    if (!directive && !appAction && otherCards === 0) {
+      const repeat = affirmative
+        ? repeatedConfirmation(lastTypedConfirmationRef.current, conversation, Date.now())
+        : null;
+      if (!repeat) return false;
+      echoTypedReply(text, "typed-confirm-repeat");
+      void repeat.then(summary => {
+        if (conversationIdRef.current === conversation) replyInChat(summary);
+      });
+      return true;
+    }
 
     if (specialistBusyRef.current || appActionBusyRef.current) {
+      const inFlight = affirmative
+        ? repeatedConfirmation(lastTypedConfirmationRef.current, conversation, Date.now())
+        : null;
+      if (inFlight) {
+        echoTypedReply(text, "typed-confirm-repeat");
+        void inFlight.then(summary => {
+          if (conversationIdRef.current === conversation) replyInChat(summary);
+        });
+        return true;
+      }
       pulseActiveReviewCard("Still finishing that action. One moment.");
       return true;
     }
 
-    if (
-      directive?.delegateAgentId === "agent_calendar" &&
-      (directive.directive.payload as Record<string, unknown>).type ===
-        "calendar.execute_proposal"
-    ) {
-      const payload = directive.directive.payload as Record<string, unknown>;
-      if (isPersonalCalendarBlockProposal(payload, user?.email)) {
-        if (isBareAffirmativeReviewReply(text)) {
-          const reviewError = calendarProposalReviewError(payload);
-          if (reviewError) {
-            addErrorMessage(reviewError);
-            return true;
-          }
-          const token = getVaultOwnerToken();
-          if (!token || !applicationOwnerId) {
-            addErrorMessage("Vault access expired. Unlock again to continue.");
-            return true;
-          }
-          if (calendarSlot) {
-            const constraintError =
-              calendarSlot.selection.ownerId !== applicationOwnerId ||
-              calendarSlot.conversationId !== conversationIdRef.current
-                ? "This selection belongs to a different conversation. Choose a time again."
-                : calendarSlotProposalError(calendarSlot.selection, payload);
-            if (constraintError) {
-              addErrorMessage(constraintError);
-              return true;
-            }
-          }
-          appendWorkspaceMessage({
-            id: `msg-${Date.now()}-calendar-confirm-reply`,
-            role: "user",
-            text,
-            ...stampNow(),
-            status: "done",
-          });
-          enqueueCalendarDirective(directive, token, applicationOwnerId);
-          return true;
-        }
-        if (isBareNegativeReviewReply(text)) {
-          appendWorkspaceMessage({
-            id: `msg-${Date.now()}-calendar-cancel-reply`,
-            role: "user",
-            text,
-            ...stampNow(),
-            status: "done",
-          });
-          cancelCalendarDirective();
-          return true;
-        }
-      }
+    const calendarPayload = directive?.delegateAgentId === "agent_calendar"
+      ? directive.directive.payload as Record<string, unknown>
+      : null;
+    const calendarTyped = Boolean(calendarPayload && !calendarProposalNeedsTap(calendarPayload));
+    const cards: PendingCardAnswer[] = [
+      ...Array.from({ length: otherCards }, (): PendingCardAnswer => "tap_only"),
+      ...(directive ? [calendarTyped ? "typed_ok" as const : "tap_only" as const] : []),
+      ...(appAction
+        ? [appActionNeedsTap(appAction.event.actionId ?? "", appAction.event.trustedActivationRequired === true)
+            ? "tap_only" as const : "typed_ok" as const]
+        : []),
+    ];
 
-      pulseActiveReviewCard(
-        "Review the guest details and tap the button on the Calendar card to confirm.",
-      );
+    if (!affirmative) {
+      // A bare no cancels only a single Calendar card, as before.
+      if (cards.length === 1 && directive && calendarTyped && isBareNegativeReviewReply(text)) {
+        echoTypedReply(text, "calendar-cancel-reply");
+        cancelCalendarDirective();
+        return true;
+      }
+      pulseActiveReviewCard("Tap the confirmation button on the review card to continue.");
       return true;
     }
 
-    pulseActiveReviewCard(
-      "Tap the confirmation button on the review card to continue.",
-    );
+    const decision = typedYesDecision(cards);
+    if (decision.kind === "ask_which") {
+      pulseActiveReviewCard();
+      replyInChat("More than one card is waiting. Tap Confirm on the one you mean.");
+      return true;
+    }
+    if (decision.kind !== "confirm") {
+      pulseActiveReviewCard("This one needs a tap. Tap Confirm on the card.");
+      return true;
+    }
+
+    if (directive && calendarPayload) {
+      const reviewError = calendarProposalReviewError(calendarPayload);
+      if (reviewError) {
+        addErrorMessage(reviewError);
+        return true;
+      }
+      const token = getVaultOwnerToken();
+      if (!token || !applicationOwnerId) {
+        addErrorMessage("Vault access expired. Unlock again to continue.");
+        return true;
+      }
+      if (calendarSlot) {
+        const constraintError =
+          calendarSlot.selection.ownerId !== applicationOwnerId ||
+          calendarSlot.conversationId !== conversationIdRef.current
+            ? "This selection belongs to a different conversation. Choose a time again."
+            : calendarSlotProposalError(calendarSlot.selection, calendarPayload);
+        if (constraintError) {
+          addErrorMessage(constraintError);
+          return true;
+        }
+      }
+      echoTypedReply(text, "calendar-confirm-reply");
+      lastTypedConfirmationRef.current = {
+        conversationId: conversation,
+        settledAtMs: Date.now(),
+        result: Promise.resolve("I already confirmed that Calendar change. Its result is shown above."),
+      };
+      enqueueCalendarDirective(directive, token, applicationOwnerId);
+      return true;
+    }
+
+    if (appAction) {
+      echoTypedReply(text, "app-action-confirm-reply");
+      const record: ConfirmedAnswer = { conversationId: conversation, settledAtMs: null, result: Promise.resolve("") };
+      record.result = confirmAppActionCard(appAction).finally(() => { record.settledAtMs = Date.now(); });
+      lastTypedConfirmationRef.current = record;
+      void record.result.then(summary => {
+        if (conversationIdRef.current === conversation) replyInChat(summary);
+      });
+      return true;
+    }
+    pulseActiveReviewCard();
     return true;
   };
 
@@ -7806,6 +7904,10 @@ export function AgentChatWorkspace({
       // A card that is loading, busy or dead has no buttons to point at.
       if (!actionableMcpReviewsRef.current.has(review.reference.directiveId)) return false;
       if (!review.isCurrent() || !(Date.parse(review.reference.expiresAt) > serverNow())) return false;
+      // With another card also waiting, a yes cannot say which one it means.
+      if (pendingSpecialistDirectiveRef.current || pendingAppActionRef.current) {
+        return handleSpecialistOrAppActionBareReply(text, 1);
+      }
       pulseActiveReviewCard();
       appendMessage({
         id: `msg-${Date.now()}-review-reply`,
@@ -16652,22 +16754,7 @@ export function AgentChatWorkspace({
                     onConfirm={async () => {
                       const pending = pendingAppAction;
                       if (!pending || appActionBusy) return;
-                      setAppActionBusy(true);
-                      try {
-                        const result = await pending.execute();
-                        if (pendingAppActionRef.current === pending &&
-                            pending.event.raw.protocol === "native-adk-v1" &&
-                            result.status !== "succeeded" && result.status !== "started") {
-                          addErrorMessage("I couldn’t complete the confirmed action.");
-                        }
-                      } catch {
-                        if (pendingAppActionRef.current === pending) {
-                          addErrorMessage("The app could not complete the confirmed action.");
-                        }
-                      } finally {
-                        setPendingAppAction(current => current === pending ? null : current);
-                        setAppActionBusy(false);
-                      }
+                      await confirmAppActionCard(pending);
                     }}
                     onCancel={() => {
                       const pending = pendingAppAction;

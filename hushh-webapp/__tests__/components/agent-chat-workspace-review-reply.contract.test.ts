@@ -158,3 +158,27 @@ describe("completion signals", () => {
     expect(dot.indexOf('if (chatWake.livePresence === "unknown") return null')).toBeGreaterThan(dot.indexOf('return "active"'));
   });
 });
+
+describe("typed yes on a waiting card", () => {
+  const handler = source.slice(
+    source.indexOf("const handleSpecialistOrAppActionBareReply ="),
+    source.indexOf("const interceptBareReviewReply ="),
+  );
+
+  it("confirms through the same path as the tap", () => {
+    expect(handler).toContain("confirmAppActionCard(appAction)");
+    expect(handler).toContain("enqueueCalendarDirective(directive, token, applicationOwnerId)");
+    const tap = source.slice(source.indexOf('{pendingReview === "app" && pendingAppAction ? ('));
+    expect(tap.slice(0, tap.indexOf("onCancel="))).toContain("await confirmAppActionCard(pending)");
+  });
+
+  it("asks which card with two or more, keeps restricted cards tap only, and repeats the first result", () => {
+    expect(handler).toContain("typedYesDecision(cards)");
+    expect(handler).toContain('decision.kind === "ask_which"');
+    expect(handler).toContain("appActionNeedsTap(");
+    expect(handler).toContain("calendarProposalNeedsTap(calendarPayload)");
+    expect(handler).toContain("repeatedConfirmation(lastTypedConfirmationRef.current, conversation, Date.now())");
+    // Connector approvals are never confirmed by text; they only count toward "which one".
+    expect(handler).not.toMatch(/confirmMcpCall|setPendingMcpReviews|resume\(/);
+  });
+});
