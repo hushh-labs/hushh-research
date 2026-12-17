@@ -1,9 +1,8 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { XLogo } from "@phosphor-icons/react";
 import { Capacitor } from "@capacitor/core";
-import { Check, Copy, Linkedin, Mail, MoreHorizontal, Share2, WhatsappLogo } from "@/components/icons";
+import { Check, Copy, Linkedin, Mail, MoreHorizontal, Share2, WhatsappLogo, XLogo } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";

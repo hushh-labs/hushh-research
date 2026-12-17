@@ -248,6 +248,15 @@ def _build_finance_cue(state_getter: Any, *, typed_finance_chat: bool) -> str:
                 parts.append(
                     " You may batch it in parallel with independent market and advisor reads."
                 )
+            else:
+                parts.append(
+                    " Call any needed market, stock verdict, or advisor tools before "
+                    "read_portfolio_context because it locks the rest of the turn read-only."
+                )
+            parts.append(
+                " Prior turns shown as a redacted portfolio placeholder were already answered; "
+                "respond only to the latest user message."
+            )
     else:
         parts.append(
             " Keep Finance in Chat via show_market_gainers, show_portfolio_upload, "

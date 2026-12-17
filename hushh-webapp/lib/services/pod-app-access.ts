@@ -2,6 +2,7 @@ import { Capacitor } from "@capacitor/core";
 import { resolveAppEnvironment, resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { isPrivateHostingMode } from "@/lib/one/owner-cloud";
 import { AuthService } from "./auth-service";
+import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
 import type { ApiFetchOptions } from "./api-service";
 import { hasAuthSessionIdentity, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
@@ -779,7 +780,11 @@ export async function ownerPodRequest(
         ? await untilCancelled(
             ownerPod.refreshEndpointFromHub(uid, transport),
             init.signal,
-          ).catch(() => null)
+          ).catch((error: unknown) => {
+            // Reopening after a refused refresh would submit the same enrollment again.
+            if (error instanceof OwnerPodEnrollmentError) throw error;
+            return null;
+          })
         : null;
     const versionAdvanced = Boolean(
       refreshed &&

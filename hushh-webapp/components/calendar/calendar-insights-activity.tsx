@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Clock, FileText, RotateCcw, Search, ShieldAlert, ShieldCheck, Sparkles, Target } from "lucide-react";
+import { AlertTriangle, Clock, FileText, RotateCcw, Search, ShieldAlert, ShieldCheck, Target } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
@@ -242,7 +242,7 @@ export function CalendarInsightsActivity({
           <p>{civil(week.week[0]!.date, { day: "numeric", month: "short" })}–{civil(week.week[6]!.date, { day: "numeric", month: "short" })} · Scheduled meetings &amp; uninterrupted ≥90m focus windows</p>
         </div>
         <CalendarCompactAction className={styles.protect} disabled={busy || !verified || !focusDestination} onClick={protect}>
-          <Sparkles size={14} strokeWidth={1.75} aria-hidden="true" /> + Protect 2h focus
+          <Target size={14} strokeWidth={1.75} aria-hidden="true" /> + Protect 2h focus
         </CalendarCompactAction>
       </header>
       {pending && focusDestination && verified && <div className={styles.confirm} role="group" aria-label="Confirm focus time">

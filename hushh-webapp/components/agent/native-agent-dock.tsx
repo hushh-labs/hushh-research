@@ -172,6 +172,8 @@ function DockPresentation({ enabled }: { enabled: boolean }) {
             event.editorRevision !== afterPort.projection.editorRevision ||
             event.kind === "action" && (applied.current?.sequence !== event.updateSequence || applied.current.configuration !== actionConfiguration(afterPort.projection)) ||
             !fence.current?.accept(event, afterPort.projection.context, afterPort.projection.editorRevision)) return;
+        if (event.action === "open-chat-tasks" && (event.kind !== "action" || after.family !== "text" ||
+            !afterPort.projection.attachEnabled || !afterPort.projection.chatTasksAvailable)) return;
         if (event.kind === "action" && (event.action === "send" || event.action === "send-now")) {
           if (event.action === "send-now" && (afterPort.projection.mode !== "text" ||
               !afterPort.projection.sendEnabled || !afterPort.projection.sendNowEnabled)) return;
