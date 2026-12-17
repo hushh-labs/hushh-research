@@ -185,7 +185,7 @@ import {
 import {
   PUBLIC_LINK_CREATE_FORM_CLASSNAME,
   PUBLIC_LINK_DURATION_GROUP_CLASSNAME,
-  PUBLIC_LINK_PRIMARY_CTA_CLASSNAME,
+  PUBLIC_LINK_CREATE_BUTTON_CLASSNAME,
   PUBLIC_LINK_SELECT_CLASSNAME,
   SHARE_CONFIRM_ACTIONS_CLASSNAME,
   SHARE_CONFIRM_PRIMARY_CTA_CLASSNAME,
@@ -1990,7 +1990,7 @@ export function LocationRedesignHub({ vm, nativeFrame }: { vm: LocationHubViewMo
           </LocationHubPanel>
 
           <LocationHubPanel>
-            <LinksHub vm={vm} />
+            <LinksHub vm={vm} onInvite={() => openFlow("invite")} />
           </LocationHubPanel>
         </SwipeViews>
       </div>
@@ -2056,7 +2056,7 @@ function LiveShareDurationDialog({
       }}
     >
       <DialogContent
-        className="max-w-[min(420px,calc(100%-2rem))] gap-4 rounded-[24px] p-4 sm:max-w-[420px]"
+        className="max-w-[min(560px,calc(100%-2rem))] gap-4 rounded-[18px] p-[18px] sm:max-w-[560px]"
         showCloseButton={!vm.liveShareDurationSaving}
         srDescription="Choose how long this live location share should continue."
         aria-modal="true"
@@ -4786,7 +4786,7 @@ export function PeopleHub({
   ];
   return (
     <NativeLocationLayer tab="people" title="Location" sections={nativeSections} search={{ query: vm.recipientSearch, label: "Search people", change: vm.setRecipientSearch }} >
-    <div className="pt-4 sm:pt-5" data-testid="one-location-people-hub">
+    <div data-testid="one-location-people-hub">
       {/* Full-bleed body: same measure as the hub root (Now | People | Links
           tabs), so it is never a narrower shrinked column on desktop. */}
       <div className="w-full space-y-4 sm:space-y-5">
@@ -5136,7 +5136,7 @@ function ActiveLinkRow({
  * hands back the live one), because a rule that lives only in a component is
  * defeated by a stale tab.
  */
-function LinksHub({ vm }: { vm: LocationHubViewModel }) {
+function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => void }) {
   const temp = vm.latestActivePublicInvite;
   const invite = vm.latestActiveCircleInvite;
   // Two separate questions, and both have to be asked.
@@ -5154,7 +5154,8 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
   const hasLiveLink = Boolean(temp) || Boolean(vm.publicInviteUrl);
   const hasShareableLink = Boolean(vm.publicInviteUrl);
 
-  const nativeSections: NativeWorkspaceSurfaceSection[] = [{ key: "temporary-link", title: "Temporary link", rows: hasLiveLink ? [
+  const inviteAction = <Button type="button" variant="secondary" size="action" onClick={onInvite}>Invite</Button>;
+  const nativeLinkRows: NativeWorkspaceSurfaceSection["rows"] = hasLiveLink ? [
     { key: "status", label: "Link is live", symbol: "link.circle.fill", iconHex: "#34c759", detail: hasShareableLink ? `${temp ? publicLinkStatusLabel(vm.expiresCountdownLabel(temp.expiresAt)) : "Active"} · Anyone with this link can see your location.` : "People with this link can still see your location until it expires. Stop it to create a new link." },
     ...(hasShareableLink ? [{ key: "copy", label: "Copy link", run: vm.onCopyPublicInvite }, { key: "share", label: "Share link", run: vm.onSharePublicInvite, web: true }] : []),
     { key: "stop", label: "Stop link", destructive: true, enabled: Boolean(temp) && vm.busy !== "publicRevoke", pending: vm.busy === "publicRevoke", run: () => { if (temp) vm.onRevokePublicInvite(temp); } },
@@ -5162,7 +5163,11 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
     { key: "intro", label: "Create a temporary link", symbol: "link.circle", detail: "Anyone with the link can view." },
     { key: "duration", label: "Duration", choices: PUBLIC_LINK_DURATION_OPTIONS.map(option => ({ key: option.value, label: option.label, selected: vm.publicLinkDurationHours === option.value, run: () => vm.setPublicLinkDurationHours(option.value) })) },
     { key: "create", label: vm.busy === "publicInvite" ? "Creating link…" : "Create link", prominent: true, pending: vm.busy === "publicInvite", enabled: vm.busy !== "publicInvite", run: vm.onCreatePublicInvite },
-  ] }, ...(invite ? [{ key: "circle-invite", title: "Invite link", rows: [{ key: "copy-circle", label: "Copy invite link", detail: `${vm.expiresCountdownLabel(invite.expiresAt)} · one person`, run: vm.onCopyCircleInvite }] }] : [])];
+  ];
+  const nativeSections: NativeWorkspaceSurfaceSection[] = [
+    { key: "temporary-link", title: "Temporary link", rows: [...nativeLinkRows, { key: "invite", label: "Invite", run: onInvite }] },
+    ...(invite ? [{ key: "circle-invite", title: "Invite link", rows: [{ key: "copy-circle", label: "Copy invite link", detail: `${vm.expiresCountdownLabel(invite.expiresAt)} · one person`, run: vm.onCopyCircleInvite }] }] : []),
+  ];
   return (
     <NativeLocationLayer tab="links" title="Location" sections={nativeSections}>
     <div className="space-y-3">
@@ -5251,20 +5256,25 @@ function LinksHub({ vm }: { vm: LocationHubViewModel }) {
                 maxWidthClassName={PUBLIC_LINK_DURATION_GROUP_CLASSNAME}
                 selectClassName={PUBLIC_LINK_SELECT_CLASSNAME}
               />
-              <Button
-                onClick={vm.onCreatePublicInvite}
-                size="prominent"
-                isLoading={vm.busy === "publicInvite"}
-                data-voice-control-id="one-location-action-temp-link"
-                className={PUBLIC_LINK_PRIMARY_CTA_CLASSNAME}
-              >
-                {vm.busy === "publicInvite"
-                  ? "Creating link…"
-                  : "Create link"}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  onClick={vm.onCreatePublicInvite}
+                  size="action"
+                  isLoading={vm.busy === "publicInvite"}
+                  data-ui-primary=""
+                  data-voice-control-id="one-location-action-temp-link"
+                  className={PUBLIC_LINK_CREATE_BUTTON_CLASSNAME}
+                >
+                  {vm.busy === "publicInvite"
+                    ? "Creating link…"
+                    : "Create link"}
+                </Button>
+                {inviteAction}
+              </div>
             </div>
           </>
         )}
+        {hasLiveLink ? <div className="px-4 py-3">{inviteAction}</div> : null}
       </SettingsGroup>
 
       {/* A Circle invite is a different object on a different table with a

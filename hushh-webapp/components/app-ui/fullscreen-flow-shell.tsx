@@ -16,7 +16,7 @@ export type FullscreenFlowShellWidth =
 
 const WIDTH_CLASS_MAP: Record<FullscreenFlowShellWidth, string> = {
   reading: "54rem",
-  agent: "880px",
+  agent: "var(--app-shell-agent)",
   standard: "90rem",
   expanded: "96rem",
   narrow: "54rem",

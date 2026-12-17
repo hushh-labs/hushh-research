@@ -20,6 +20,7 @@ import {
   type Circle,
   type Marker,
 } from "@capacitor/google-maps";
+import { Capacitor } from "@capacitor/core";
 import { App as CapacitorApp } from "@capacitor/app";
 import {
   ChevronDown,
@@ -66,7 +67,7 @@ import {
   decryptLocationEnvelope,
   encryptLocationForRecipient,
 } from "@/lib/one-location/encryption";
-import { buildCheckInHrefFromYourMap } from "@/lib/one-location/check-in-navigation";
+import { buildCheckInHrefFromYourMap, checkInReturnHref } from "@/lib/one-location/check-in-navigation";
 import {
   readLocationWorkspaceMemory,
   writeLocationWorkspaceMemory,
@@ -719,10 +720,34 @@ function pairBounds(
  */
 export function LocationImmersiveMap({
   surface = "map",
+  frameOnWeb = false,
 }: {
   surface?: "map" | "check-in";
+  frameOnWeb?: boolean;
 } = {}) {
   const isCheckInSurface = surface === "check-in";
+  const framed = frameOnWeb && !Capacitor.isNativePlatform();
+  const [frameElement, setFrameElement] = useState<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!frameElement) return;
+    const scrollRoot = frameElement.closest<HTMLElement>("[data-app-scroll-root]");
+    const spacer = scrollRoot?.querySelector("[data-app-shell-top-spacer]");
+    const fitToViewport = () => {
+      const rootBottom = scrollRoot?.getBoundingClientRect().bottom ?? window.innerHeight;
+      const frameTop = frameElement.getBoundingClientRect().top + (scrollRoot?.scrollTop ?? 0);
+      const available = Math.max(0, Math.min(rootBottom, window.innerHeight) - frameTop);
+      frameElement.style.setProperty("--location-map-frame-height", `${available}px`);
+    };
+    fitToViewport();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fitToViewport);
+    if (scrollRoot) observer?.observe(scrollRoot);
+    if (spacer) observer?.observe(spacer);
+    window.addEventListener("resize", fitToViewport);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", fitToViewport);
+    };
+  }, [frameElement]);
   const searchParams = useSearchParams();
   const router = useRouter();
   const auth = useRequireAuth();
@@ -3745,6 +3770,7 @@ export function LocationImmersiveMap({
     [],
   );
 
+  const returnHref = isCheckInSurface ? checkInReturnHref(searchParams) : ROUTES.ONE_LOCATION;
   const closeMap = useCallback(() => {
     if (closeRequestedRef.current) return;
     closeRequestedRef.current = true;
@@ -3768,8 +3794,8 @@ export function LocationImmersiveMap({
     }
     try {
       beginRouteTransition(
-        ROUTES.ONE_LOCATION,
-        () => router.replace(ROUTES.ONE_LOCATION, { scroll: false }),
+        returnHref,
+        () => router.replace(returnHref, { scroll: false }),
         "tap",
         "full",
       );
@@ -3786,13 +3812,13 @@ export function LocationImmersiveMap({
       appInteractionCoordinator.getSnapshot().find(
         (intent) =>
           intent.kind === "navigation" &&
-          intent.target === ROUTES.ONE_LOCATION &&
+          intent.target === returnHref &&
           (intent.status === "accepted" || intent.status === "committing"),
       )?.id ?? null;
     // The shared navigation owner handles delayed settlement and cancellation.
     // A route-local hard reload would discard the memory-only unlocked vault
     // and could fire after this map unmounts or another navigation supersedes it.
-  }, [router]);
+  }, [returnHref, router]);
 
   useEffect(() => {
     const intent = interactionIntents.find(
@@ -3975,7 +4001,11 @@ export function LocationImmersiveMap({
 
   return (
     <main
-      className={MAP_SURFACE_CLASSNAME}
+      ref={framed ? setFrameElement : undefined}
+      className={framed
+        ? "one-location-map relative mx-auto h-[var(--location-map-frame-height,calc(100dvh-var(--app-top-content-offset)))] w-full max-w-[var(--app-shell-agent)] overflow-hidden bg-muted"
+        : MAP_SURFACE_CLASSNAME}
+      data-location-map-frame={framed ? "web" : undefined}
       data-testid="one-location-map" data-location-type-scale="connect"
       data-map-ready={mapReady && status === "ready" ? "true" : "false"}
       data-map-marker-count={markers.length}
@@ -4439,7 +4469,7 @@ export function LocationImmersiveMap({
             bottom: "max(0.75rem, env(safe-area-inset-bottom))",
             transform: "translateX(-50%)",
             width: trayExpanded
-              ? "min(34rem, calc(100vw - 1.5rem - env(safe-area-inset-left) - env(safe-area-inset-right)))"
+              ? "min(34rem, calc(100% - 1.5rem - env(safe-area-inset-left) - env(safe-area-inset-right)))"
               : "3.5rem",
             // Fit the sheet to its content (header + measured body), not the
             // viewport's full allowance -- that fixed allowance is what left
@@ -4451,7 +4481,7 @@ export function LocationImmersiveMap({
             height: trayExpanded
               ? `clamp(${TRAY_COLLAPSED_HEIGHT_PX}px, ${trayHeaderHeight + trayContentHeight + TRAY_BORDER_HEIGHT_PX}px, min(29.5rem, calc(100dvh - 6.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom))))`
               : "3.5rem",
-            borderRadius: trayExpanded ? "1.75rem" : "999px",
+            borderRadius: trayExpanded ? "18px" : "999px",
             transition: [
               `width ${motionDurations.xl}ms ${motionEasings.emphasized}`,
               `height ${motionDurations.xl}ms ${motionEasings.emphasized}`,
@@ -5005,6 +5035,7 @@ export function LocationImmersiveMap({
       nearbyCheckInAvailable &&
       !demoMode ? (
         <NearbyCheckInSheet
+          portalContainer={frameElement}
           open={nearbyCheckInOpen}
           presentationReady={isCheckInSurface ? checkInStartupReady && (mapReady || status === "unavailable") && !rendererPreparationPending && !rendererPreparationError : true}
           onStartupReadyChange={setCheckInStartupReady}
@@ -5020,6 +5051,7 @@ export function LocationImmersiveMap({
             }
             closeNearbyCheckIn();
           }}
+          onExit={isCheckInSurface ? closeMap : undefined}
           onStateChange={handleNearbyStateChange}
           onSearchAreaChange={setNearbySearchPoint}
           onPlaceFocusChange={handlePlaceFocusChange}

@@ -297,7 +297,7 @@ export function DataTable<TData, TValue>({
                 placeholder={searchPlaceholder}
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                className="cursor-text pl-9 pr-11"
+                className="cursor-text pl-9 pr-11 [&::-webkit-search-cancel-button]:appearance-none"
                 aria-label="Search table"
               />
               <SearchClearButton

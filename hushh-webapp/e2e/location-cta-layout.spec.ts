@@ -15,7 +15,7 @@ import {
   PUBLIC_LINK_CREATE_FORM_CLASSNAME,
   PUBLIC_LINK_SELECT_CLASSNAME,
   PUBLIC_LINK_DURATION_GROUP_CLASSNAME,
-  PUBLIC_LINK_PRIMARY_CTA_CLASSNAME,
+  PUBLIC_LINK_CREATE_BUTTON_CLASSNAME,
   SHARE_CONFIRM_ACTIONS_CLASSNAME,
   SHARE_CONFIRM_PRIMARY_CTA_CLASSNAME,
 } from "../components/one-location/redesign/location-cta-layout";
@@ -23,6 +23,8 @@ import {
   LOCATION_HEADER_ACTIONS_CLASSNAME,
   LOCATION_HUB_PAGE_HEADER_CLASSNAME,
   LOCATION_HEADER_STATUS_CLASSNAME,
+  LOCATION_HEADER_TOGGLE_LABEL_CLASSNAME,
+  LOCATION_HEADER_SWITCH_CLASSNAME,
 } from "../components/one-location/redesign/location-header-layout";
 import { cn } from "../lib/utils";
 
@@ -73,11 +75,11 @@ async function buildFixture(): Promise<string> {
 
   const harnessClasses =
     "p-4 p-5 mx-auto w-full max-w-[560px] flex items-center gap-3 h-11 w-11 " +
-    "min-w-0 flex-1 whitespace-nowrap text-[28px] font-semibold inline-flex justify-center h-8 w-[51px] rounded-full";
+    "min-w-0 flex-1 whitespace-nowrap text-one-title font-semibold inline-flex justify-center h-8 w-[51px] rounded-full";
   const classes = [
     PUBLIC_LINK_CREATE_FORM_CLASSNAME,
     PUBLIC_LINK_DURATION_GROUP_CLASSNAME,
-    PUBLIC_LINK_PRIMARY_CTA_CLASSNAME,
+    PUBLIC_LINK_CREATE_BUTTON_CLASSNAME,
     SHARE_CONFIRM_ACTIONS_CLASSNAME,
     SHARE_CONFIRM_PRIMARY_CTA_CLASSNAME,
     PUBLIC_LINK_SELECT_CLASSNAME,
@@ -87,6 +89,8 @@ async function buildFixture(): Promise<string> {
     LOCATION_HEADER_ACTIONS_CLASSNAME,
     LOCATION_HUB_PAGE_HEADER_CLASSNAME,
     LOCATION_HEADER_STATUS_CLASSNAME,
+    LOCATION_HEADER_TOGGLE_LABEL_CLASSNAME,
+    LOCATION_HEADER_SWITCH_CLASSNAME,
     harnessClasses,
   ]
     .join(" ")
@@ -108,12 +112,14 @@ async function buildFixture(): Promise<string> {
         <div class="min-w-0 flex-1">
           <div data-slot="page-header-row" class="flex items-start justify-between gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div data-slot="page-header-copy" class="min-w-0 flex-1">
-              <h1 data-header-title class="whitespace-nowrap text-[28px] font-semibold">Location</h1>
+              <h1 data-header-title class="whitespace-nowrap text-one-title font-semibold">Location</h1>
             </div>
             <div data-slot="page-header-actions" class="flex w-auto shrink-0 flex-wrap items-center justify-end self-start gap-2 sm:w-auto sm:shrink-0 sm:justify-end sm:self-center">
               <div data-header-actions class="${LOCATION_HEADER_ACTIONS_CLASSNAME}">
-                <button data-header-switch class="h-8 w-[51px] shrink-0 rounded-full"></button>
-                <button type="button" data-header-status class="${LOCATION_HEADER_STATUS_CLASSNAME}">${label}</button>
+                <label class="${LOCATION_HEADER_TOGGLE_LABEL_CLASSNAME}">
+                  <button type="button" data-size="default" data-header-switch class="${LOCATION_HEADER_SWITCH_CLASSNAME} rounded-full"></button>
+                  <span data-header-status class="${LOCATION_HEADER_STATUS_CLASSNAME}">${label}</span>
+                </label>
               </div>
             </div>
           </div>
@@ -137,7 +143,7 @@ async function buildFixture(): Promise<string> {
         <p>Duration</p>
         <button data-public-select class="${PUBLIC_LINK_SELECT_CLASSNAME} w-full border">1 hour</button>
       </div>
-      <button data-public-cta class="${PUBLIC_LINK_PRIMARY_CTA_CLASSNAME} inline-flex items-center justify-center">Create link</button>
+      <button data-public-cta class="${PUBLIC_LINK_CREATE_BUTTON_CLASSNAME} inline-flex items-center justify-center">Create link</button>
     </div>
   </section>
   <section data-share-card class="mx-auto w-full max-w-[560px] p-5">
@@ -284,12 +290,12 @@ test.describe("One Location compact CTA layout", () => {
             (result.publicControls.left + result.publicControlsPaddingLeft),
         ),
       ).toBeLessThanOrEqual(1);
-      expect(result.publicSelect.height).toBeCloseTo(48, 0);
+      expect(result.publicSelect.height).toBeCloseTo(44, 0);
       expect(result.publicSelect.width).toBeCloseTo(
         result.publicDuration.width,
         0,
       );
-      expect(result.publicCta.height).toBeCloseTo(50, 0);
+      expect(result.publicCta.height).toBeCloseTo(44, 0);
       expect(result.publicCta.width).toBeLessThan(result.publicDuration.width);
       expect(result.publicCta.width).toBeLessThanOrEqual(244);
       expect(
