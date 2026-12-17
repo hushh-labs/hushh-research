@@ -761,10 +761,28 @@ def receipt_after_model(callback_context: Any, llm_response: Any) -> None:
         callback_context.state[STATE_RECEIPT_PENDING] = pending
     dropped = [*invalid, *deferred_portfolio]
     if dropped and content is not None:
+        # Preserve Gemini's thought_signature when dropping a leading parallel
+        # function_call part: ADK attaches thought_signature only to the first
+        # function_call in a parallel batch, so removing it without transferring
+        # the signature causes HTTP 400 (missing thought_signature) on the next step.
+        dropped_sig = next(
+            (
+                getattr(part, "thought_signature", None)
+                for part in dropped
+                if getattr(part, "thought_signature", None)
+            ),
+            None,
+        )
         # A call that fails the closed schema leaves the response before the bridge
         # defers it to the device, where it would also hide One's corrected call as
         # a replay (UAT, 2026-10-29). With nothing else to say, the turn fails closed.
-        content.parts = [part for part in content.parts if all(part is not bad for bad in dropped)]
+        surviving = [part for part in content.parts if all(part is not bad for bad in dropped)]
+        if dropped_sig is not None:
+            for part in surviving:
+                if part.function_call and not getattr(part, "thought_signature", None):
+                    part.thought_signature = dropped_sig
+                    break
+        content.parts = surviving
         if invalid:
             logger.info("one.receipt_call outcome=invalid_dropped")
         if deferred_portfolio:
