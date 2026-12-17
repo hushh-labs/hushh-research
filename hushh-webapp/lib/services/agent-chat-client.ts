@@ -2123,7 +2123,8 @@ export function formatAgentChatErrorMessage(message: string, code?: string): str
     return "One's configured model is not available for this runtime.";
   }
   if (code === "AGENT_RUNTIME_EMPTY_RESPONSE") {
-    return "One did not receive a response from the configured model. Please try again.";
+    // The pod already asked the model once more when nothing had run yet.
+    return "The reply did not finish. Try again.";
   }
   if (code === "DATABASE_UNAVAILABLE" || code === "DATABASE_EXECUTION_ERROR") {
     return "One's conversation history is temporarily unavailable. Please try again.";

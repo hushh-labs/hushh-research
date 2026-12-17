@@ -1881,3 +1881,6 @@ tests/test_feed_dismiss_tool_outcomes.py
 
 # At the chat limit One names it and offers the way on.
 tests/test_chat_limit_reached.py
+
+# An empty first model step is asked once more; nothing that ran repeats.
+tests/test_empty_reply_retry.py
