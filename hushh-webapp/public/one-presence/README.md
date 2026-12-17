@@ -64,9 +64,9 @@ and hiding the surface cancels a pending rest. The clips are rendered on white a
 alpha channel, so the surface paints nothing itself and applies one SVG filter
 (`one-presence-white-key`) to the finished frame: alpha falls from opaque to
 clear as the darkest channel of a pixel rises from 0.965 to 0.992 (the clips'
-background decodes to 0.996), so only the flat background goes. The glossy
-highlights, eye glints and the white card in the answering clip stay exactly as
-rendered, and the colour is never touched. A pixel on the silhouette's own rim
+background decodes to 0.996), so only the flat background goes. The eye glints
+and the white card in the answering clip stay as rendered, and the page never
+touches the colour (the tone is graded offline, see Tone). A pixel on the silhouette's own rim
 that is as bright as the background cannot be told apart by colour and clears
 with it; at the displayed size that is under one pixel. The mascot therefore floats on any
 surface, in either theme, with no tile behind it and no dependence on blend
@@ -78,6 +78,31 @@ Opening the app starts from the resting pose. `connecting.mp4` begins with a
 blank lead-in, so it fades in over the idle pose (400 ms) from its first
 non-blank frame instead of showing the blank frames, plays once, and the layer
 underneath is already idle when it ends. It never loops.
+
+## Tone
+
+`idle.mp4` is the reference render: a deeper, more saturated gold with soft
+highlights that nothing blows out (the earlier render was too bright, and its
+white highlights fell inside the key so they punched see-through holes in the
+head on a dark page). The other six clips are the earlier render, graded offline
+to the same tone so every state looks like one character:
+
+- Gold areas are mapped by brightness rank onto the gold ramp measured from
+  `idle.mp4`, so the mean colour, saturation and the 5th to 99th percentile
+  brightness of every clip match the idle clip.
+- Props keep their own colour (headphones, laptop, cape, star); they only lose
+  brightness above the same curve.
+- Eye glints stay a neutral cream, and the white background is left at 255 so
+  the key still clears it. After grading, no clip has a highlight bright enough
+  to be keyed out.
+- Clips are re-encoded as H.264 High 1080x1080 at 60 fps, keyframe every 60
+  frames, CRF 16, BT.709 limited range, with the white held at 255 through an
+  exact colour conversion (a default swscale conversion darkens white to 253 and
+  leaves a faint haze under the key). The idle clip is the supplied file,
+  unchanged.
+
+Regrading is a one-off offline step; the app loads the finished files. After
+replacing any clip, run `node scripts/design/build-one-presence-posters.mjs`.
 
 ## Milestone
 

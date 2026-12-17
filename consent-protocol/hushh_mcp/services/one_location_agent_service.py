@@ -51,7 +51,17 @@ from hushh_mcp.services.account_deletion_lifecycle_service import (
 from hushh_mcp.services.connection_discovery_sql import PUBLIC_RECOMMENDATION_FILTER_SQL
 from hushh_mcp.services.connection_mutuals import MUTUAL_DIRECTORY_FILTER_SQL
 from hushh_mcp.services.contact_sync_contract import CONTACT_SYNC_CONSENT_CONTRACT_VERSION
-from hushh_mcp.services.directory_candidate_statement import build_directory_candidate_statement
+from hushh_mcp.services.directory_candidate_statement import (
+    SEARCH_DIRECTORY_CAP,
+    SUGGESTED_DIRECTORY_CAP,
+    TWO_CHAR_STRANGER_PREFIX_CAP,
+    build_directory_candidate_statement,
+    compact_search_alnum,
+    directory_candidate_rotation_digest,
+    directory_query_specificity_score,
+    is_exact_directory_name_or_word,
+    resolve_directory_rotation_seed,
+)
 from hushh_mcp.services.directory_identity_service import (
     DirectoryIdentityUnavailableError,
     active_directory_user_ids,
@@ -854,6 +864,21 @@ def _scheduled_lane_match_sql(*, future_scheduled: bool, alias: str = "") -> str
         f" AND ({qualifier}metadata->>'starts_at' IS NULL"
         f" OR ({qualifier}metadata->>'starts_at')::timestamptz <= NOW())"
     )
+
+
+def _replaced_revoked_event_metadata(
+    *, is_sos_lane: bool, new_grant_id: str = "", counterpart_label: str = ""
+) -> dict[str, str]:
+    """Feed metadata for a grant superseded by a same-lane replacement.
+
+    The SQL-only replace path fills the new grant id and label in-statement.
+    """
+    return {
+        "reason": "replaced",
+        "replaced_by_grant_id": new_grant_id,
+        "counterpart_label": counterpart_label,
+        "share_kind": "sos" if is_sos_lane else "standard",
+    }
 
 
 def _is_sos_lane(share_kind: str | None) -> bool:
@@ -3680,13 +3705,27 @@ class OneLocationAgentService:
             # The feed lists both lanes together, so an entry that does not say
             # which one ended reads as ambiguous next to a still-live share
             # with the same person.
-            revoked_via_sms = (
-                str((_loads_json(row.get("metadata")) or {}).get("share_kind") or "")
-                .strip()
-                .lower()
-                == "sos"
+            revoked_meta = _loads_json(row.get("metadata")) or {}
+            revoked_via_sms = str(revoked_meta.get("share_kind") or "").strip().lower() == "sos"
+            revoked_by_replacement = str(
+                revoked_meta.get("reason") or ""
+            ).strip().lower() == "replaced" or bool(
+                str(revoked_meta.get("replaced_by_grant_id") or "").strip()
             )
-            if revoked_via_sms:
+            if revoked_by_replacement:
+                if revoked_via_sms:
+                    title = (
+                        f"SMS share updated with {recipient_label}"
+                        if owner_user_id == user_id
+                        else f"{owner_label} updated SMS location sharing"
+                    )
+                else:
+                    title = (
+                        f"Location share updated with {recipient_label}"
+                        if owner_user_id == user_id
+                        else f"{owner_label} updated location sharing"
+                    )
+            elif revoked_via_sms:
                 title = (
                     f"SMS sharing stopped with {recipient_label}"
                     if owner_user_id == user_id
@@ -5162,6 +5201,7 @@ class OneLocationAgentService:
         extended_network_user_ids: list[str] | None = None,
         include_recommendations: bool = True,
         advisor_service: str | None = None,
+        rotation_seed: str | None = None,
     ) -> dict[str, Any]:
         """Search existing Connect profiles before pagination.
 
@@ -5432,6 +5472,86 @@ class OneLocationAgentService:
                        OR (open_review.status = 'pending'
                            AND open_review.expires_at > clock_timestamp())))"""
 
+        is_broad_directory_search = (
+            target is None
+            and targets is None
+            and lookup_emails is None
+            and mutual_target_user_id is None
+            and network_user_ids is None
+            and extended_network_user_ids is None
+            and advisor_service is None
+        )
+        compact_alnum_needle = compact_search_alnum(raw_query)
+        is_empty_discovery = is_broad_directory_search and raw_query == ""
+        is_single_char_search = (
+            is_broad_directory_search and raw_query != "" and len(compact_alnum_needle) < 2
+        )
+        is_two_char_search = (
+            is_broad_directory_search and raw_query != "" and len(compact_alnum_needle) == 2
+        )
+        directory_rotation_seed = (
+            resolve_directory_rotation_seed(owner_user_id, rotation_seed)
+            if is_broad_directory_search
+            else ""
+        )
+
+        social_order_sql = (
+            "CASE WHEN a.has_direct_relationship = TRUE THEN 0 "
+            "WHEN a.social_mutual_count > 0 THEN 1 ELSE 2 END, "
+            "a.social_mutual_count DESC,"
+        )
+        specificity_order_sql = (
+            "GREATEST(LENGTH(REGEXP_REPLACE(LOWER(COALESCE(a.display_name, '')), "
+            "'[^[:alnum:]]+', '', 'g')), 1) ASC,"
+        )
+        priority_order_sql = (
+            "CASE WHEN a.user_id = ANY(CAST(:extended_network_user_ids AS TEXT[])) THEN 0 ELSE 1 END,"
+            if extended_network_user_ids is not None
+            else ""
+        )
+        post_tier_order_sql = ""
+        social_filter_sql = ""
+        exact_word_pattern: str | None = None
+        if is_broad_directory_search:
+            if is_empty_discovery:
+                priority_order_sql = social_order_sql
+            else:
+                post_tier_order_sql = f"{social_order_sql} {specificity_order_sql}"
+                if is_single_char_search:
+                    social_filter_sql = (
+                        "AND (a.has_direct_relationship = TRUE OR a.social_mutual_count > 0)"
+                    )
+                elif is_two_char_search:
+                    alnum_words = " ".join(
+                        "".join(ch if ch.isalnum() else " " for ch in raw_query).split()
+                    )
+                    escaped_exact_word = (
+                        (alnum_words or compact_alnum_needle)
+                        .replace("!", "!!")
+                        .replace("%", "!%")
+                        .replace("_", "!_")
+                    )
+                    exact_word_pattern = f"% {escaped_exact_word} %"
+                    priority_order_sql = (
+                        "CASE WHEN a.has_direct_relationship = TRUE "
+                        "OR a.social_mutual_count > 0 "
+                        "OR (' ' || LOWER(REGEXP_REPLACE(COALESCE(a.display_name, ''), "
+                        "'[^[:alnum:]]+', ' ', 'g')) || ' ') LIKE :exact_word_pattern ESCAPE '!' "
+                        "OR REGEXP_REPLACE(LOWER(COALESCE(a.display_name, '')), "
+                        "'[^[:alnum:]]+', '', 'g') = :compact_alnum_query "
+                        "THEN 0 ELSE 1 END,"
+                    )
+
+        secondary_order_override: dict[str, str] = {}
+        if service_aliases:
+            secondary_order_override = {
+                "secondary_order_sql": "MD5(a.user_id || :advisor_rotation_seed)"
+            }
+        elif is_broad_directory_search:
+            secondary_order_override = {
+                "secondary_order_sql": "MD5(a.user_id || :directory_rotation_seed)"
+            }
+
         directory_sql = build_directory_candidate_statement(
             usable_name=usable_name,
             separator_sql=_DIRECTORY_SEPARATOR_SQL,
@@ -5439,16 +5559,10 @@ class OneLocationAgentService:
             verified_email_clause=verified_email_clause,
             mutual_filter_clause=mutual_filter_clause,
             typed_name_sql=typed_name_sql,
-            priority_order_sql=(
-                "CASE WHEN a.user_id = ANY(CAST(:extended_network_user_ids AS TEXT[])) THEN 0 ELSE 1 END,"
-                if extended_network_user_ids is not None
-                else ""
-            ),
-            **(
-                {"secondary_order_sql": "MD5(a.user_id || :advisor_rotation_seed)"}
-                if service_aliases
-                else {}
-            ),
+            priority_order_sql=priority_order_sql,
+            post_tier_order_sql=post_tier_order_sql,
+            social_filter_sql=social_filter_sql,
+            **secondary_order_override,
         )
         params: dict[str, Any] = {
             "owner_user_id": owner_user_id,
@@ -5471,6 +5585,11 @@ class OneLocationAgentService:
             "fetch_limit": 100,
             "offset": 0,
         }
+        if is_broad_directory_search:
+            params["directory_rotation_seed"] = directory_rotation_seed
+            if exact_word_pattern is not None:
+                params["exact_word_pattern"] = exact_word_pattern
+                params["compact_alnum_query"] = compact_alnum_needle
         if lookup_emails is not None:
             params["verified_emails"] = lookup_emails
         if exclude_network_user_ids:
@@ -5522,7 +5641,14 @@ class OneLocationAgentService:
 
         eligible_rows: list[dict[str, Any]] = []
         seen_user_ids: set[str] = set()
-        required_count = offset + limit + 1
+        if not is_broad_directory_search:
+            required_count = offset + limit + 1
+        elif is_empty_discovery:
+            required_count = SUGGESTED_DIRECTORY_CAP
+        elif is_two_char_search:
+            required_count = SEARCH_DIRECTORY_CAP + 20
+        else:
+            required_count = SEARCH_DIRECTORY_CAP
         while len(eligible_rows) < required_count:
             check_deadline()
             rows = self._execute_many(directory_sql, params)
@@ -5548,22 +5674,117 @@ class OneLocationAgentService:
         eligible_by_id = {str(row["user_id"]): row for row in fallback_rows}
         eligible_by_id.update({str(row["user_id"]): row for row in eligible_rows})
         eligible_rows = list(eligible_by_id.values())
-        extended_ids = set(extended_network_user_ids or [])
-        eligible_rows.sort(
-            key=lambda row: (
-                0 if extended_network_user_ids is None or row["user_id"] in extended_ids else 1,
-                cast(int, match_rank(row)),
-                hashlib.md5(
-                    (str(row["user_id"]) + str(params["advisor_rotation_seed"])).encode(),
-                    usedforsecurity=False,
-                ).hexdigest()
-                if service_aliases
-                else str(row["display_name"]).strip().lower(),
-                str(row["user_id"]),
+
+        def _row_social_rank(row: dict[str, Any]) -> tuple[int, int]:
+            has_direct = bool(row.get("has_direct_relationship"))
+            mutual_cnt = max(0, int(row.get("social_mutual_count") or 0))
+            tier = 0 if has_direct else 1 if mutual_cnt > 0 else 2
+            return (tier, -mutual_cnt)
+
+        if is_broad_directory_search:
+            if is_empty_discovery:
+                eligible_rows.sort(
+                    key=lambda row: (
+                        *_row_social_rank(row),
+                        directory_candidate_rotation_digest(
+                            str(row["user_id"]), directory_rotation_seed
+                        ),
+                        str(row["user_id"]),
+                    )
+                )
+                eligible_rows = eligible_rows[:SUGGESTED_DIRECTORY_CAP]
+                has_more = len(eligible_rows) > offset + limit
+                page_rows = eligible_rows[offset : offset + limit]
+            elif is_single_char_search:
+                eligible_rows = [
+                    row
+                    for row in eligible_rows
+                    if bool(row.get("has_direct_relationship"))
+                    or int(row.get("social_mutual_count") or 0) > 0
+                ]
+                eligible_rows.sort(
+                    key=lambda row: (
+                        cast(int, match_rank(row)),
+                        *_row_social_rank(row),
+                        -directory_query_specificity_score(
+                            row.get("display_name"), compact_alnum_needle
+                        ),
+                        directory_candidate_rotation_digest(
+                            str(row["user_id"]), directory_rotation_seed
+                        ),
+                        str(row["user_id"]),
+                    )
+                )
+                page_rows = eligible_rows[: min(limit, SEARCH_DIRECTORY_CAP)] if page == 1 else []
+                has_more = False
+            elif is_two_char_search:
+                eligible_rows.sort(
+                    key=lambda row: (
+                        cast(int, match_rank(row)),
+                        *_row_social_rank(row),
+                        0
+                        if is_exact_directory_name_or_word(row.get("display_name"), raw_query)
+                        else 1,
+                        -directory_query_specificity_score(
+                            row.get("display_name"), compact_alnum_needle
+                        ),
+                        directory_candidate_rotation_digest(
+                            str(row["user_id"]), directory_rotation_seed
+                        ),
+                        str(row["user_id"]),
+                    )
+                )
+                admitted_rows: list[dict[str, Any]] = []
+                stranger_prefix_count = 0
+                for row in eligible_rows:
+                    row_has_social = (
+                        bool(row.get("has_direct_relationship"))
+                        or int(row.get("social_mutual_count") or 0) > 0
+                    )
+                    row_is_exact = is_exact_directory_name_or_word(
+                        row.get("display_name"), raw_query
+                    )
+                    if row_has_social or row_is_exact:
+                        admitted_rows.append(row)
+                    elif stranger_prefix_count < TWO_CHAR_STRANGER_PREFIX_CAP:
+                        stranger_prefix_count += 1
+                        admitted_rows.append(row)
+                page_rows = admitted_rows[: min(limit, SEARCH_DIRECTORY_CAP)] if page == 1 else []
+                has_more = False
+            else:
+                eligible_rows.sort(
+                    key=lambda row: (
+                        cast(int, match_rank(row)),
+                        *_row_social_rank(row),
+                        -directory_query_specificity_score(
+                            row.get("display_name"), compact_alnum_needle
+                        ),
+                        directory_candidate_rotation_digest(
+                            str(row["user_id"]), directory_rotation_seed
+                        ),
+                        str(row["user_id"]),
+                    )
+                )
+                eligible_rows = eligible_rows[:SEARCH_DIRECTORY_CAP]
+                has_more = len(eligible_rows) > offset + limit
+                page_rows = eligible_rows[offset : offset + limit]
+        else:
+            extended_ids = set(extended_network_user_ids or [])
+            eligible_rows.sort(
+                key=lambda row: (
+                    0 if extended_network_user_ids is None or row["user_id"] in extended_ids else 1,
+                    cast(int, match_rank(row)),
+                    hashlib.md5(
+                        (str(row["user_id"]) + str(params["advisor_rotation_seed"])).encode(),
+                        usedforsecurity=False,
+                    ).hexdigest()
+                    if service_aliases
+                    else str(row["display_name"]).strip().lower(),
+                    str(row["user_id"]),
+                )
             )
-        )
-        has_more = len(eligible_rows) > offset + limit
-        page_rows = eligible_rows[offset : offset + limit]
+            has_more = len(eligible_rows) > offset + limit
+            page_rows = eligible_rows[offset : offset + limit]
         if lookup_emails is not None:
             # Exact emails stay inside this server-side Calendar read. They are
             # never added to Connect's public directory response.
@@ -6534,6 +6755,7 @@ class OneLocationAgentService:
         recipient_user_id: str,
         requested_circle_id: str | None,
         grant_params: dict[str, Any],
+        replaced_grant_ids_out: list[str] | None = None,
     ) -> dict[str, Any] | None:
         """Atomically authorize and replace a relationship-backed grant."""
         share_kind = ""
@@ -6593,15 +6815,17 @@ class OneLocationAgentService:
                         + _scheduled_lane_match_sql(
                             future_scheduled=bool(params.get("is_future_scheduled"))
                         )
-                        + " RETURNING expires_at"
+                        + " RETURNING id, expires_at"
                     ),
                     params,
                 )
+                replaced_rows = [dict(replaced) for replaced in replaced_shares.mappings().all()]
                 # Refusing rolls the lane replacement back in the same transaction.
                 # A timed rule cannot shorten an independently authorized longer share.
                 if params.get("auto_approve_until") is not None and any(
-                    expiry is None or expiry > params["expires_at"]
-                    for expiry in replaced_shares.scalars()
+                    replaced.get("expires_at") is None
+                    or replaced["expires_at"] > params["expires_at"]
+                    for replaced in replaced_rows
                 ):
                     raise OneLocationAgentError(
                         "LOCATION_AUTO_APPROVE_EXISTING_SHARE",
@@ -6679,6 +6903,42 @@ class OneLocationAgentService:
                         ),
                     },
                 )
+                replaced_metadata_json = _json_param(
+                    _replaced_revoked_event_metadata(
+                        is_sos_lane=bool(params.get("is_sos_lane")),
+                        new_grant_id=str(row.get("id") or ""),
+                        counterpart_label=(
+                            str(params.get("recipient_display_name") or "").strip()
+                            or "A trusted person"
+                        ),
+                    )
+                )
+                for replaced in replaced_rows:
+                    replaced_id = str(replaced.get("id") or "")
+                    if not replaced_id:
+                        continue
+                    conn.execute(
+                        text(
+                            """
+                            INSERT INTO one_location_events (
+                              owner_user_id, actor_user_id, recipient_user_id,
+                              grant_id, event_type, metadata, created_at
+                            )
+                            VALUES (
+                              :owner_user_id, :owner_user_id, :recipient_user_id,
+                              CAST(:grant_id AS UUID), 'location_share_revoked',
+                              CAST(:event_metadata_json AS JSONB), NOW()
+                            )
+                            """
+                        ),
+                        {
+                            **params,
+                            "grant_id": replaced_id,
+                            "event_metadata_json": replaced_metadata_json,
+                        },
+                    )
+                if replaced_grant_ids_out is not None and replaced_rows:
+                    replaced_grant_ids_out.extend(str(item["id"]) for item in replaced_rows)
                 return dict(row)
         except OneLocationAgentError:
             raise
@@ -6814,6 +7074,7 @@ class OneLocationAgentService:
         _key_writer_guarded: bool = False,
         _auto_approve_until: datetime | None = None,
         _reviewed_expires_at: datetime | str | None = None,
+        _replaced_grant_ids_out: list[str] | None = None,
     ) -> dict[str, Any]:
         if share_kind == "pin":
             raise OneLocationAgentError(
@@ -6841,6 +7102,7 @@ class OneLocationAgentService:
             )
 
             value_epoch = capture_value_epoch_sync(owner_user_id)
+            replaced_grant_ids: list[str] = []
             with self._key_bound_writer_guard(
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
@@ -6865,6 +7127,7 @@ class OneLocationAgentService:
                     calendar_event_id=calendar_event_id,
                     _key_writer_guarded=True,
                     _reviewed_expires_at=_reviewed_expires_at,
+                    _replaced_grant_ids_out=replaced_grant_ids,
                     **({"_auto_approve_until": _auto_approve_until} if _auto_approve_until else {}),
                 )
             if grant.get("id") and resolved_kind in {"share", "check_in", "pin", "sos"}:
@@ -6877,6 +7140,13 @@ class OneLocationAgentService:
                     )
                 )
 
+            self._send_replaced_grant_revoked_notifications(
+                replaced_grant_ids=replaced_grant_ids,
+                owner_user_id=owner_user_id,
+                recipient_user_id=recipient_user_id,
+                new_grant_id=str(grant.get("id") or ""),
+                is_sos_lane=_is_sos_lane(resolved_kind),
+            )
             if reason != "request_approved" and resolved_kind != "sos":
                 self._send_location_share_created_notification(
                     grant=grant,
@@ -7045,12 +7315,14 @@ class OneLocationAgentService:
             "recipient_phone_number": recipient.get("phone_number"),
         }
         row: dict[str, Any] | None
+        replaced_ids: list[str] = []
         if enforce_connection:
             row = self._create_enforced_grant_row(
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
                 requested_circle_id=source_circle_id,
                 grant_params=grant_params,
+                replaced_grant_ids_out=replaced_ids,
             )
         else:
             # Same two-lane replacement rule as the enforced path above: an
@@ -7059,7 +7331,7 @@ class OneLocationAgentService:
             # kind. This is the branch `approve_request` reaches (it calls
             # `create_grant` without `enforce_connection`), so approving a
             # plain access request must not tear down a live SOS share either.
-            self._execute_many(
+            replaced_rows = self._execute_many(
                 """
                 UPDATE one_location_share_grants
                 SET status = 'revoked', revoked_at = NOW(), updated_at = NOW()
@@ -7080,6 +7352,7 @@ class OneLocationAgentService:
                     "is_sos_lane": is_sos_lane,
                 },
             )
+            replaced_ids = [str(item["id"]) for item in replaced_rows]
             row = self._execute_one(
                 """
                 INSERT INTO one_location_share_grants (
@@ -7155,19 +7428,16 @@ class OneLocationAgentService:
                 },
                 required=True,
             )
-        # Request approval has its own richer notification immediately after
-        # this call. Sending share-created as well produces two alerts for one
-        # user action. SMS waits until its first encrypted envelope is durably
-        # stored so a recipient is never told a location is available too early.
-        if not _key_writer_guarded and reason != "request_approved" and resolved_kind != "sos":
-            self._send_location_share_created_notification(
-                grant=created_grant,
+            self._insert_replaced_grant_revoked_events(
+                replaced_grant_ids=replaced_ids,
                 owner_user_id=owner_user_id,
                 recipient_user_id=recipient_user_id,
-                duration=_duration_metadata_value(duration),
-                reason=reason,
-                resolved_kind=resolved_kind,
+                counterpart_label=recipient_label,
+                new_grant_id=str(created_grant["id"]),
+                is_sos_lane=is_sos_lane,
             )
+        if _replaced_grant_ids_out is not None:
+            _replaced_grant_ids_out.extend(replaced_ids)
         return created_grant
 
     def create_grant_with_initial_envelope(
@@ -7600,6 +7870,24 @@ class OneLocationAgentService:
               CROSS JOIN eligible_recipient e
               RETURNING id
             ),
+            revoked_grant_events AS (
+              INSERT INTO one_location_events (
+                owner_user_id, actor_user_id, recipient_user_id, grant_id,
+                event_type, metadata, created_at
+              )
+              SELECT
+                g.owner_user_id, g.owner_user_id, g.recipient_user_id, r.id,
+                'location_share_revoked',
+                CAST(:replaced_event_metadata_json AS JSONB) || jsonb_build_object(
+                  'replaced_by_grant_id', g.id::TEXT,
+                  'counterpart_label', COALESCE(NULLIF(e.display_name, ''), 'A trusted person')
+                ),
+                NOW()
+              FROM revoked_grants r
+              CROSS JOIN completed_grant g
+              CROSS JOIN eligible_recipient e
+              RETURNING id
+            ),
             created_envelope_event AS (
               INSERT INTO one_location_events (
                 owner_user_id, actor_user_id, recipient_user_id, grant_id,
@@ -7645,7 +7933,11 @@ class OneLocationAgentService:
                 WHERE active_key.user_id = g.recipient_user_id
                   AND active_key.key_id = g.recipient_key_id
                   AND active_key.status = 'active'
-              ) AS recipient_key_active
+              ) AS recipient_key_active,
+              ARRAY(
+                SELECT r.id::TEXT FROM revoked_grants r
+                WHERE NOT g.idempotent_replay
+              ) AS replaced_grant_ids
             FROM selected_grant g
             JOIN selected_envelope e ON e.grant_id = g.id
             LEFT JOIN actor_identity_cache a ON a.user_id = g.recipient_user_id
@@ -7679,6 +7971,9 @@ class OneLocationAgentService:
                 # built independently of `create_grant`'s, so a missing bind
                 # here fails OPEN to the old kind-blind replacement.
                 "is_sos_lane": _is_sos_lane(resolved_kind),
+                "replaced_event_metadata_json": _json_param(
+                    _replaced_revoked_event_metadata(is_sos_lane=_is_sos_lane(resolved_kind))
+                ),
                 "envelope_metadata_json": envelope_fields["metadata_json"],
                 **{key: value for key, value in envelope_fields.items() if key != "metadata_json"},
             },
@@ -7788,6 +8083,13 @@ class OneLocationAgentService:
             )
         recipient_alerted: bool | None = None
         if not idempotent_replay:
+            self._send_replaced_grant_revoked_notifications(
+                replaced_grant_ids=row.get("replaced_grant_ids") or [],
+                owner_user_id=owner_user_id,
+                recipient_user_id=recipient_user_id,
+                new_grant_id=str(grant["id"]),
+                is_sos_lane=_is_sos_lane(resolved_kind),
+            )
             alerted = self._send_location_share_created_notification(
                 grant=grant,
                 owner_user_id=owner_user_id,
@@ -10905,6 +11207,85 @@ class OneLocationAgentService:
         )
         return sorted(str(row["id"]) for row in rows)
 
+    def _insert_replaced_grant_revoked_events(
+        self,
+        *,
+        replaced_grant_ids: list[str],
+        owner_user_id: str,
+        recipient_user_id: str,
+        counterpart_label: str,
+        new_grant_id: str,
+        is_sos_lane: bool,
+    ) -> None:
+        metadata = _replaced_revoked_event_metadata(
+            is_sos_lane=is_sos_lane,
+            new_grant_id=new_grant_id,
+            counterpart_label=counterpart_label,
+        )
+        for replaced_id in replaced_grant_ids:
+            self._insert_event(
+                owner_user_id=owner_user_id,
+                actor_user_id=owner_user_id,
+                recipient_user_id=recipient_user_id,
+                grant_id=replaced_id,
+                event_type="location_share_revoked",
+                metadata=metadata,
+                required=True,
+            )
+
+    def _send_replaced_grant_revoked_notifications(
+        self,
+        *,
+        replaced_grant_ids: list[str],
+        owner_user_id: str,
+        recipient_user_id: str,
+        new_grant_id: str,
+        is_sos_lane: bool,
+        _notification_outbox: list[_MetadataNotification] | None = None,
+    ) -> None:
+        """Silently retire superseded grants on the recipient's devices.
+
+        The new grant's own share or approval push is the one visible alert;
+        a second alert for the same tap reads as two things happening. The
+        grant is already committed, so a failure here must not skip that push.
+        """
+        if not replaced_grant_ids:
+            return
+        try:
+            share_kind = "sos" if is_sos_lane else "standard"
+            noun = "SMS location share" if is_sos_lane else "location share"
+            owner_label = _identity_notification_label(self._identity_row(owner_user_id))
+            for replaced_id in replaced_grant_ids:
+                notification = _MetadataNotification(
+                    user_id=recipient_user_id,
+                    notification_type="location_share_revoked",
+                    title=f"{noun[0].upper()}{noun[1:]} updated",
+                    body=f"{owner_label} updated their {noun} with you.",
+                    notification_tag=f"one-location-revoked:{replaced_id}",
+                    request_url=_one_location_url(grantId=replaced_id, section="shared"),
+                    data={
+                        "grant_id": replaced_id,
+                        "owner_user_id": owner_user_id,
+                        "owner_display_label": owner_label,
+                        "recipient_user_id": recipient_user_id,
+                        "share_kind": share_kind,
+                        "reason": "replaced",
+                        "replaced_by_grant_id": new_grant_id or None,
+                        "sync_only": "true",
+                    },
+                    show_alert=False,
+                )
+                if _notification_outbox is None:
+                    self._send_metadata_notification(**notification)
+                else:
+                    _notification_outbox.append(notification)
+        except Exception as exc:
+            logger.warning(
+                "one.location.replaced_revoke_notify_failed grant=%s error=%s",
+                redact_log_value(new_grant_id),
+                redact_log_value(str(exc)),
+            )
+
     def revoke_grant(self, *, owner_user_id: str, grant_id: str) -> dict[str, Any]:
         with self._event_bound_writer():
             transition = self._revoke_grant_transition(
@@ -12109,6 +12490,7 @@ class OneLocationAgentService:
         bound_circle_id = _reviewed_circle_id or request_binding.get("circleId")
         if request_binding and expected_request_revision is None:
             expected_request_revision = initial_revision
+        replaced_grant_ids: list[str] = []
         with self._key_bound_writer_guard(
             owner_user_id=owner_user_id,
             recipient_user_id=expected_requester_user_id,
@@ -12589,6 +12971,7 @@ class OneLocationAgentService:
                         else {}
                     ),
                     _key_writer_guarded=True,
+                    _replaced_grant_ids_out=replaced_grant_ids,
                 )
             )
             if _reviewed_extension is not None and precision:
@@ -12741,6 +13124,14 @@ class OneLocationAgentService:
             approved_body = f"{owner_label} shared their live location with you {granted_label}."
         else:
             approved_body = f"{owner_label} approved your location request."
+        self._send_replaced_grant_revoked_notifications(
+            replaced_grant_ids=replaced_grant_ids,
+            owner_user_id=owner_user_id,
+            recipient_user_id=requester_user_id,
+            new_grant_id=str(grant.get("id") or ""),
+            is_sos_lane=_is_sos_lane(str(grant.get("shareKind") or "")),
+            _notification_outbox=_notification_outbox,
+        )
         notification = _MetadataNotification(
             user_id=requester_user_id,
             notification_type="location_access_approved",

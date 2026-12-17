@@ -6,6 +6,44 @@ import tseslint from "typescript-eslint";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
+const GENERAL_RESTRICTED_SYNTAX = [
+  {
+    selector: "CallExpression[callee.name='fetch']",
+    message:
+      "Direct fetch() is banned in components. Use ApiService or VaultService instead. Native platforms (iOS/Android) have no Next.js server.",
+  },
+  {
+    selector:
+      "CallExpression[callee.object.name='localStorage'][callee.property.name='getItem'][arguments.0.value='vault_key']",
+    message:
+      "BYOK VIOLATION: Reading vault_key from localStorage is insecure. Use useVault().getVaultKey() instead.",
+  },
+  {
+    selector:
+      "CallExpression[callee.object.name='sessionStorage'][callee.property.name='getItem'][arguments.0.value='vault_key']",
+    message:
+      "BYOK VIOLATION: Reading vault_key from sessionStorage is insecure. Use useVault().getVaultKey() instead.",
+  },
+  {
+    selector:
+      "CallExpression[callee.object.name='localStorage'][callee.property.name='setItem'][arguments.0.value='vault_key']",
+    message:
+      "BYOK VIOLATION: Storing vault_key in localStorage is insecure. Use VaultContext.unlockVault() instead.",
+  },
+  {
+    selector:
+      "CallExpression[callee.object.name='sessionStorage'][callee.property.name='setItem'][arguments.0.value='vault_key']",
+    message:
+      "BYOK VIOLATION: Storing vault_key in sessionStorage is insecure. Use VaultContext.unlockVault() instead.",
+  },
+];
+
+const PUPPY_CONNECT_SYNTAX = {
+  selector: "Literal[value=/\\/hussh-one connect/], TemplateElement[value.raw=/\\/hussh-one connect/], JSXText[value=/\\/hussh-one connect/]",
+  message:
+    "Use puppyConnectCommand() from lib/services/puppy-one-service. A bare /hussh-one connect pairs the Mac with UAT, so the command must name this app's lane.",
+};
+
 export default [
   {
     ignores: [
@@ -69,38 +107,7 @@ export default [
       "react-hooks/purity": "off",
       "react-hooks/incompatible-library": "off",
       // BYOK rules + storage ban
-      "no-restricted-syntax": [
-        "error",
-        {
-          selector: "CallExpression[callee.name='fetch']",
-          message:
-            "Direct fetch() is banned in components. Use ApiService or VaultService instead. Native platforms (iOS/Android) have no Next.js server.",
-        },
-        {
-          selector:
-            "CallExpression[callee.object.name='localStorage'][callee.property.name='getItem'][arguments.0.value='vault_key']",
-          message:
-            "BYOK VIOLATION: Reading vault_key from localStorage is insecure. Use useVault().getVaultKey() instead.",
-        },
-        {
-          selector:
-            "CallExpression[callee.object.name='sessionStorage'][callee.property.name='getItem'][arguments.0.value='vault_key']",
-          message:
-            "BYOK VIOLATION: Reading vault_key from sessionStorage is insecure. Use useVault().getVaultKey() instead.",
-        },
-        {
-          selector:
-            "CallExpression[callee.object.name='localStorage'][callee.property.name='setItem'][arguments.0.value='vault_key']",
-          message:
-            "BYOK VIOLATION: Storing vault_key in localStorage is insecure. Use VaultContext.unlockVault() instead.",
-        },
-        {
-          selector:
-            "CallExpression[callee.object.name='sessionStorage'][callee.property.name='setItem'][arguments.0.value='vault_key']",
-          message:
-            "BYOK VIOLATION: Storing vault_key in sessionStorage is insecure. Use VaultContext.unlockVault() instead.",
-        },
-      ],
+      "no-restricted-syntax": ["error", ...GENERAL_RESTRICTED_SYNTAX],
       // Ban all sessionStorage/localStorage usage for security
       "no-restricted-globals": [
         "error",
@@ -115,6 +122,14 @@ export default [
             "localStorage is banned. Use React state/context or Zustand store. No browser storage for sensitive data.",
         },
       ],
+    },
+  },
+  // App source only: tests assert the rendered copy, so they may spell it out.
+  {
+    files: ["app/**/*.{ts,tsx}", "components/**/*.{ts,tsx}", "lib/**/*.{ts,tsx}"],
+    ignores: ["**/__tests__/**", "**/*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": ["error", ...GENERAL_RESTRICTED_SYNTAX, PUPPY_CONNECT_SYNTAX],
     },
   },
   // Override for config files

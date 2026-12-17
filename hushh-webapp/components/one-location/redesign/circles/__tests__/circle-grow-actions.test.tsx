@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { toast } from "sonner";
 import {
   CircleGrowActions,
   CircleInvitePeopleSheet,
@@ -18,6 +19,7 @@ vi.mock("sonner", () => ({
   toast: {
     error: vi.fn(),
     success: vi.fn(),
+    warning: vi.fn(),
   },
 }));
 
@@ -38,7 +40,7 @@ function growProps() {
       pendingInvites: [],
       remainingCapacity: 1,
     }),
-    onInviteConnections: vi.fn().mockResolvedValue(undefined),
+    onInviteConnections: vi.fn().mockResolvedValue(["asha-user"]),
     onCancelMemberInvite: vi.fn().mockResolvedValue(undefined),
   };
 }
@@ -115,7 +117,7 @@ describe("CircleInvitePeopleSheet", () => {
           pendingInvites: [],
           remainingCapacity: 5,
         })}
-        onInviteConnections={vi.fn().mockResolvedValue(undefined)}
+        onInviteConnections={vi.fn().mockResolvedValue(["conn-1"])}
         onCancelMemberInvite={vi.fn()}
       />,
     );
@@ -152,7 +154,7 @@ describe("CircleInvitePeopleSheet", () => {
           pendingInvites: [],
           remainingCapacity: 5,
         })}
-        onInviteConnections={vi.fn().mockResolvedValue(undefined)}
+        onInviteConnections={vi.fn().mockResolvedValue(["conn-1"])}
         onCancelMemberInvite={vi.fn()}
       />,
     );
@@ -192,7 +194,7 @@ describe("CircleInvitePeopleSheet", () => {
         circleId="circle-1"
         circleName="Meena Family"
         onLoadEligibleConnections={onLoadEligibleConnections}
-        onInviteConnections={vi.fn().mockResolvedValue(undefined)}
+        onInviteConnections={vi.fn().mockResolvedValue(["conn-1"])}
         onCancelMemberInvite={onCancelMemberInvite}
       />,
     );
@@ -210,7 +212,7 @@ describe("CircleInvitePeopleSheet", () => {
   });
 
   it("keeps selected user-id rows across paged server searches", async () => {
-    const onInviteConnections = vi.fn().mockResolvedValue(undefined);
+    const onInviteConnections = vi.fn().mockResolvedValue(["asha-user", "neel-user"]);
     const onLoadEligibleConnectionsPage = vi.fn(
       async (_circleId: string, options: { query?: string }) => ({
         eligibleConnections: [
@@ -292,7 +294,9 @@ describe("CircleInvitePeopleSheet", () => {
       userId: `user-${index + 1}`,
       displayName: `Person ${String(index + 1).padStart(2, "0")}`,
     }));
-    const onInviteConnections = vi.fn().mockResolvedValue(undefined);
+    const onInviteConnections = vi
+      .fn()
+      .mockResolvedValue(invitees.slice(0, 20).map((invitee) => invitee.userId));
 
     render(
       <CircleInvitePeopleSheet
@@ -337,4 +341,58 @@ describe("CircleInvitePeopleSheet", () => {
       ),
     );
   }, 15000);
+
+  it("reports the actual added count in the toast when the backend skips part of a batch", async () => {
+    const onInviteConnections = vi.fn().mockResolvedValue(["asha-user"]);
+
+    render(
+      <CircleInvitePeopleSheet
+        open
+        onOpenChange={vi.fn()}
+        circleId="circle-1"
+        circleName="Meena Family"
+        onLoadEligibleConnections={vi.fn().mockResolvedValue({
+          eligibleConnections: [
+            {
+              connectionId: "conn-1",
+              userId: "asha-user",
+              displayName: "Asha Meena",
+            },
+            {
+              connectionId: "conn-2",
+              userId: "neel-user",
+              displayName: "Neel Rao",
+            },
+          ],
+          pendingInvites: [],
+          remainingCapacity: 10,
+        })}
+        onInviteConnections={onInviteConnections}
+        onCancelMemberInvite={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(
+      within(
+        await screen.findByTestId("one-location-circle-grow-eligible-asha-user"),
+      ).getByRole("button", { name: /^(Select|Deselect) / }),
+    );
+    fireEvent.click(
+      within(
+        await screen.findByTestId("one-location-circle-grow-eligible-neel-user"),
+      ).getByRole("button", { name: /^(Select|Deselect) / }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Invite 2 people" }));
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "Added 1 of 2 people.",
+        expect.any(Object),
+      ),
+    );
+    expect(toast.success).not.toHaveBeenCalledWith(
+      expect.stringContaining("invitation"),
+      expect.any(Object),
+    );
+  });
 });

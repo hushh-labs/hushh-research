@@ -144,7 +144,7 @@ export function RiaChip({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-[var(--ria-chip-radius)] px-3 py-1.5 text-[13px] font-medium",
+        "inline-flex items-center gap-1.5 rounded-[var(--ria-chip-radius)] px-3 py-1.5 text-one-action font-medium",
         className,
       )}
       style={{ ...RIA_CHIP_STYLES[variant], ...style }}
@@ -174,8 +174,8 @@ export function RiaDetailRow({
         className,
       )}
     >
-      <span className="text-[15px] text-[color:var(--ria-muted)]">{label}</span>
-      <span className="flex items-center gap-2 text-right text-[15px] font-medium text-[color:var(--ria-ink)]">
+      <span className="text-one-label text-[color:var(--ria-muted)]">{label}</span>
+      <span className="flex items-center gap-2 text-right text-one-label font-medium text-[color:var(--ria-ink)]">
         {value}
         {trailing}
       </span>
@@ -222,10 +222,10 @@ export function RiaBanner({
       {icon ? <span className="mt-0.5 shrink-0">{icon}</span> : null}
       <div className="min-w-0 space-y-0.5">
         {title ? (
-          <p className="text-[14px] font-semibold leading-5">{title}</p>
+          <p data-one-type-role="heading" className="text-one-heading font-semibold leading-[22px]">{title}</p>
         ) : null}
         {children ? (
-          <div className="text-[13px] leading-5 opacity-90">{children}</div>
+          <div data-one-type-role="caption" className="text-one-caption opacity-90">{children}</div>
         ) : null}
       </div>
     </div>

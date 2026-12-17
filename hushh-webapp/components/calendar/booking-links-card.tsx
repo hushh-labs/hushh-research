@@ -1,0 +1,216 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { SurfaceCard } from "@/components/app-ui/surfaces";
+import { Check, Link2, MoreHorizontal, Plus, Share2 } from "@/components/icons";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import {
+  chosenDestination, copyWhenReady, isFreshOneUseLink, isOneUse, linkAddress, linkIsShareable, linkSummary, statusAccounts,
+  type LinkFields,
+} from "@/lib/calendar/calendar-booking-link-model";
+import { ownerRequest, type Link, type Review, type Workspace } from "@/lib/services/calendar-booking-links";
+import type { GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
+import { BookingLinkDialog } from "./booking-link-dialog";
+
+/** Same centered column as the three Calendar tabs. */
+export const BOOKING_CARD_CLASS = "mx-auto my-3 w-full min-w-0 max-w-[calc(var(--app-shell-agent)-2*var(--page-inline-gutter-standard))] rounded-2xl p-0 text-sm [overflow-wrap:anywhere]";
+const secondary = "text-[color:var(--app-secondary-label)]";
+const message = (failure: unknown) => (failure instanceof Error && failure.message ? failure.message : "Try again.");
+/** A single-use link may already exist, so retrying could make a second one. */
+class UncertainSave extends Error {
+  constructor() { super("We could not confirm this link allows one use. Check Booking Links before trying again."); }
+}
+
+/** Booking links for the Invitations tab: one quiet row to make a link, then the links people can use. */
+export function BookingLinksCard({ getIdToken, status, preferredAccountId, close }: {
+  getIdToken: () => Promise<string>;
+  status?: GoogleCalendarStatus;
+  /** The account chosen in Calendar. A link books into it when it can be written to. */
+  preferredAccountId?: string;
+  close?: () => void;
+}) {
+  const getToken = useRef(getIdToken);
+  useEffect(() => { getToken.current = getIdToken; });
+  const [workspace, setWorkspace] = useState<Workspace>();
+  const [loadError, setLoadError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [creating, setCreating] = useState(false);
+  const [readyLink, setReadyLink] = useState<Link>();
+  const [sharingExisting, setSharingExisting] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [rowError, setRowError] = useState("");
+  const [copied, setCopied] = useState("");
+  const [notice, setNotice] = useState("");
+  const calendarAccounts = statusAccounts(status);
+  const preference = preferredAccountId ?? (status?.private_agent_required ? "default" : undefined);
+  const selected = calendarAccounts.find(account => account.id === preference);
+  const selectedEmail = selected?.email;
+
+  useEffect(() => {
+    let active = true;
+    void getToken.current()
+      .then(token => ownerRequest<Workspace>(token, {
+        action: "workspace",
+        ...(selectedEmail ? { expected_destination_email: selectedEmail } : {}),
+      }))
+      .then(data => { if (active) { setWorkspace(data); setLoadError(""); } })
+      .catch(failure => { if (active) setLoadError(message(failure)); });
+    return () => { active = false; };
+  }, [revision, selectedEmail]);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(""), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const accounts = workspace?.accounts ?? [];
+  const destination = selected?.writable === false ? undefined : chosenDestination(accounts, preference, selected?.email);
+  const selectionUnavailable = Boolean(selected?.writable && selected.email && !destination);
+  const canCreate = !loadError && !selectionUnavailable && accounts.some(account => account.writable);
+  let unavailableMessage = loadError || "Checking Calendar accounts…";
+  if (workspace && !loadError) {
+    unavailableMessage = selectionUnavailable
+      ? "The selected Calendar account is connected but unavailable for public booking links."
+      : calendarAccounts.some(account => account.writable)
+        ? "Your Calendar is connected. The booking service needs an account it can use for scheduling."
+        : "Booking links need a writable Google Calendar account.";
+  }
+  const links = workspace?.links ?? [];
+  const pending = workspace?.bookings.filter(booking => booking.status === "pending" || booking.status === "creating") ?? [];
+
+  /**
+   * Reviews, then confirms. A single-use request is checked twice: the review must carry exactly one
+   * use before anything is confirmed, and the saved link must be one active, unused use before its
+   * address can be copied.
+   */
+  async function saveLink(body: { id?: string; event: Record<string, unknown>; expected_destination_email?: string }): Promise<Link> {
+    const token = await getToken.current();
+    const single = isOneUse(body.event);
+    const draft = await ownerRequest<Review>(token, { action: "review", ...body });
+    if (single && !isOneUse(draft.event)) throw new Error("One use was not set, so no link was made. Try again.");
+    let saved: Link;
+    try { saved = await ownerRequest<Link>(token, { action: "confirm", id: draft.id }); } catch (failure) { throw single ? new UncertainSave() : failure; }
+    if (single && !isFreshOneUseLink(saved)) throw new UncertainSave();
+    return saved;
+  }
+  const added = (link: Link) => setWorkspace(current => current && { ...current, links: [...current.links.filter(item => item.id !== link.id), link] });
+  const replaced = (link: Link) => setWorkspace(current => current && { ...current, links: current.links.map(item => item.id === link.id ? link : item) });
+
+  /** Preserve the explicit Copy single-use link action. */
+  async function copySingleUse(event: Record<string, unknown>) {
+    const made = saveLink({ event });
+    const copiedLink = copyWhenReady(made.then(linkAddress));
+    let link: Link;
+    try { link = await made; } catch (failure) {
+      // After an uncertain save the list may be missing a link that exists.
+      if (failure instanceof UncertainSave) setRevision(value => value + 1);
+      throw failure;
+    }
+    added(link);
+    if (await copiedLink) { setCopied(link.id); setNotice(""); } else setNotice("Link created. Use Copy link to share it.");
+  }
+  async function submitNew(fields: LinkFields) {
+    setBusy(true); setFormError(""); setNotice("");
+    try {
+      const link = await saveLink({
+        event: { ...fields, ...(destination ? { destination_account_id: destination.id } : {}) },
+        ...(destination && selected?.email ? { expected_destination_email: selected.email } : {}),
+      });
+      added(link);
+      setReadyLink(link);
+    } catch (failure) { setFormError(message(failure)); } finally { setBusy(false); }
+  }
+  async function perform(work: () => Promise<void>) {
+    setBusy(true); setRowError(""); setNotice("");
+    try { await work(); } catch (failure) { setRowError(message(failure)); } finally { setBusy(false); }
+  }
+  const copyExisting = (link: Link) => perform(async () => {
+    if (await copyWhenReady(Promise.resolve(linkAddress(link)))) setCopied(link.id); else setNotice("Your browser blocked copying. Open the link instead.");
+  });
+  const toggle = (link: Link) => perform(async () => replaced(await saveLink({ id: link.id, event: { is_active: !link.event.is_active } })));
+  const singleUse = (link: Link) => perform(() => copySingleUse({ ...link.event, is_active: true, max_uses: 1 }));
+  const answer = (id: string, action: "approve" | "decline") => perform(async () => {
+    await ownerRequest(await getToken.current(), { action, id });
+    setRevision(value => value + 1);
+  });
+
+  const closeDialog = () => {
+    setCreating(false);
+    setReadyLink(undefined);
+    setSharingExisting(false);
+  };
+
+  return <SurfaceCard className={BOOKING_CARD_CLASS} data-booking-links>
+    <div className="flex items-center gap-3 px-4 py-3.5">
+      <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"><Link2 className="size-5" /></span>
+      <div className="min-w-0 flex-1">
+        <h2 className="text-one-title font-semibold">Booking Links</h2>
+        <p className={`text-one-caption ${secondary}`}>Share a link so guests can book a time</p>
+      </div>
+      {close ? <Button variant="outline" size="compact" onClick={close}>Close</Button> : null}
+      <Button size="compact" aria-haspopup="dialog" disabled={busy} onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}><Plus aria-hidden="true" />New link</Button>
+    </div>
+    {loadError ? <div className={`flex flex-wrap items-center gap-2 border-t border-[color:var(--app-separator)] px-4 py-3 ${secondary}`}>
+      <p role="alert" className="min-w-0 flex-1">{loadError}</p>
+      <Button variant="outline" size="compact" onClick={() => setRevision(value => value + 1)}>Try again</Button>
+    </div> : null}
+    {links.length ? <ul aria-label="Your booking links" className="divide-y divide-[color:var(--app-separator)] border-t border-[color:var(--app-separator)]">
+      {links.map(link => {
+        const shareable = linkIsShareable(link);
+        const limit = link.event.max_uses;
+        const state = !link.event.is_active ? "Paused"
+          : link.event.expires_at && Date.parse(link.event.expires_at) <= Date.now() ? "Expired"
+          : limit && link.uses >= limit ? "Used"
+          : limit === 1 ? "Single use" : "";
+        return <li key={link.id} className="flex items-center gap-2 px-4 py-3" data-booking-link={link.id}>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-one-label font-medium">{link.event.title}</p>
+            <p className={`mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-one-caption ${secondary}`}>
+              <span className="rounded-full bg-[color:var(--app-neutral-fill)] px-2 py-0.5 text-[12px] font-medium leading-4">{linkSummary(link)}</span>
+              {state ? <span>{state}</span> : null}
+            </p>
+          </div>
+          {shareable ? <Button variant="outline" size="compact" disabled={busy} aria-label={`Copy link for ${link.event.title}`} onClick={() => void copyExisting(link)}>
+            {copied === link.id ? <><Check aria-hidden="true" />Copied</> : "Copy link"}
+          </Button> : null}
+          {shareable ? <Button variant="ghost" size="compact" disabled={busy} aria-haspopup="dialog" aria-label={`Share link for ${link.event.title}`}
+            onClick={event => { trigger.current = event.currentTarget; setSharingExisting(true); setReadyLink(link); }}>
+            <Share2 aria-hidden="true" />Share
+          </Button> : null}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><Button variant="ghost" size="icon-touch" disabled={busy} aria-label={`More actions for ${link.event.title}`}><MoreHorizontal aria-hidden="true" className="size-5" /></Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end" data-one-type-scale="16-14-12">
+              {shareable ? <DropdownMenuItem asChild><a href={linkAddress(link)} target="_blank" rel="noopener noreferrer">Open guest page</a></DropdownMenuItem> : null}
+              {shareable ? <DropdownMenuItem onSelect={() => void singleUse(link)}>Copy single-use link</DropdownMenuItem> : null}
+              <DropdownMenuItem onSelect={() => void toggle(link)}>{link.event.is_active ? "Pause link" : "Resume link"}</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </li>;
+      })}
+    </ul> : null}
+    {pending.map(booking => {
+      const verifying = booking.status === "creating";
+      const guest = booking.untrusted_external_content;
+      return <section key={booking.id} aria-label={`Request for ${booking.title}`} className="space-y-2 border-t border-[color:var(--app-separator)] px-4 py-3 [overflow-wrap:anywhere]">
+        <p className={`text-one-action font-semibold ${secondary}`}>{verifying ? "Awaiting Calendar confirmation" : "Needs your approval"}</p>
+        <p className="font-medium">{booking.title} · {new Date(booking.start_at).toLocaleString()}</p>
+        <p>{guest.guest_name} · {guest.guest_email}</p>
+        <p>{[guest.guest_notes, ...guest.custom_answers].join(" ")}</p>
+        <div className="flex flex-wrap gap-2">
+          <Button size="compact" disabled={busy} onClick={() => void answer(booking.id, "approve")}>{verifying ? "Check booking" : "Approve"}</Button>
+          {!verifying && <Button variant="outline" size="compact" disabled={busy} onClick={() => void answer(booking.id, "decline")}>Decline</Button>}
+        </div>
+      </section>;
+    })}
+    {rowError ? <p role="alert" className="border-t border-[color:var(--app-separator)] px-4 py-3 text-[color:var(--app-destructive)]">{rowError}</p> : null}
+    {notice ? <p role="status" className={`border-t border-[color:var(--app-separator)] px-4 py-3 ${secondary}`}>{notice}</p> : null}
+    <span className="sr-only" role="status">{copied ? "Link copied" : ""}</span>
+    {creating || readyLink ? <BookingLinkDialog busy={busy} error={formError} canCreate={canCreate}
+      unavailableMessage={unavailableMessage} link={readyLink} startSharing={sharingExisting}
+      onSubmit={fields => void submitNew(fields)} onClose={closeDialog} onRestoreFocus={() => trigger.current?.focus()} /> : null}
+  </SurfaceCard>;
+}

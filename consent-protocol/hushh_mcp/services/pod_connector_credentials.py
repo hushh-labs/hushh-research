@@ -23,6 +23,7 @@ import time
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Optional
+from uuid import uuid4
 from weakref import WeakKeyDictionary
 
 from hushh_mcp.services.pod_connector_credential_seal import (
@@ -84,6 +85,12 @@ class ConnectorCredential:
     mcp: Optional[dict[str, Any]] = field(default=None, repr=False)
     account_id: str = ""
     account_email: str = field(default="", repr=False)
+    gmail_mailbox_lineage: str = ""
+
+    @property
+    def gmail_mailbox_id(self) -> str:
+        """Stable identity within a Gmail connection, independent of its current OAuth grant."""
+        return self.gmail_mailbox_lineage or self.credential_id
 
 
 def _now_ms() -> int:
@@ -113,6 +120,7 @@ def _from_payload(payload: Mapping[str, Any]) -> Optional[ConnectorCredential]:
             mcp=dict(payload["mcp"]) if isinstance(payload.get("mcp"), Mapping) else None,
             account_id=str(payload.get("accountId") or ""),
             account_email=str(payload.get("accountEmail") or ""),
+            gmail_mailbox_lineage=str(payload.get("gmailMailboxLineage") or ""),
         )
     except (KeyError, TypeError, ValueError):
         logger.warning("pod_connector_credentials.stored_record_ignored")
@@ -240,6 +248,11 @@ def _payload(hushh_id: str, credential: ConnectorCredential) -> dict[str, Any]:
         "mcp": credential.mcp,
         "accountId": credential.account_id,
         "accountEmail": credential.account_email,
+        **(
+            {"gmailMailboxLineage": credential.gmail_mailbox_lineage}
+            if credential.gmail_mailbox_lineage
+            else {}
+        ),
         "generation": credential.generation,
         "status": credential.status,
         "connectedAtMs": credential.connected_at_ms,
@@ -292,6 +305,14 @@ async def record_connector_credential(
                     public_account_id(existing), opened.connector_id
                 ) from None
             raise ConnectorCredentialRefused(str(exc)) from None
+        gmail_mailbox_lineage = ""
+        if opened.connector_id == "gmail":
+            # Only the verified same-subject credential in this slot can carry the lineage.
+            if previous and account_subject and previous.account_subject == account_subject:
+                gmail_mailbox_lineage = previous.gmail_mailbox_id
+            else:
+                # A new or explicitly disconnected mailbox has no connection to earlier references.
+                gmail_mailbox_lineage = f"mailbox-{uuid4().hex}"
         credential = ConnectorCredential(
             credential_id=opened.credential_id,
             connector_id=opened.connector_id,
@@ -309,6 +330,7 @@ async def record_connector_credential(
             mcp=opened.mcp,
             account_id=account_id,
             account_email=account_email,
+            gmail_mailbox_lineage=gmail_mailbox_lineage,
         )
         return (
             ACCOUNT_RECORD_KIND if credential.account_id else RECORD_KIND,
@@ -517,7 +539,7 @@ def active_connector_credential(
         if local is not None:
             return local
         return _hub_bridged_credential(connector_id, account_id=normalized_account)
-    if local is not None and local.status == STATUS_CONNECTED:
+    if local is not None and effective_credential_status(local) == STATUS_CONNECTED:
         return local
     extras = [
         item
@@ -526,7 +548,10 @@ def active_connector_credential(
     ]
     if connector_id == "calendar" and extras:
         return local
-    connected_extra = next((item for item in extras if item.status == STATUS_CONNECTED), None)
+    connected_extra = next(
+        (item for item in extras if effective_credential_status(item) == STATUS_CONNECTED),
+        None,
+    )
     if connected_extra is not None:
         return connected_extra
     if local is not None:
@@ -597,6 +622,54 @@ def known_connector_ids() -> tuple[str, ...]:
     return tuple(_KNOWN_CONNECTORS)
 
 
+def _validate_google_client_configuration(credential: ConnectorCredential) -> bool:
+    from hushh_mcp.services import pod_google_oauth as google  # noqa: PLC0415
+
+    return google.client_matches_active_configuration(
+        credential.client_profile, credential.client_id
+    )
+
+
+_PROVIDER_CLIENT_VALIDATORS: dict[str, Callable[[ConnectorCredential], bool]] = {
+    "google": _validate_google_client_configuration,
+}
+
+
+def register_provider_client_validator(
+    provider: str, validator: Callable[[ConnectorCredential], bool]
+) -> None:
+    """Register an active OAuth client-configuration validator for a connector provider."""
+    normalized = str(provider or "").strip().lower()
+    if not normalized:
+        raise ValueError("provider name is required")
+    _PROVIDER_CLIENT_VALIDATORS[normalized] = validator
+
+
+def effective_credential_status(credential: Optional[ConnectorCredential]) -> str:
+    """Project live usability across any provider without mutating sealed records when env is unset."""
+    if credential is None:
+        return STATUS_ABSENT
+    status = getattr(credential, "status", STATUS_ABSENT)
+    if status != STATUS_CONNECTED:
+        return status
+    profile = getattr(credential, "client_profile", None)
+    if profile is None or profile == HUB_BRIDGED_PROFILE:
+        return STATUS_CONNECTED
+    if not getattr(credential, "refresh_token", None):
+        return STATUS_NEEDS_REAUTH
+    client_id = getattr(credential, "client_id", "")
+    provider = str(getattr(credential, "provider", "") or "google").strip().lower()
+    if profile == "owner_client":
+        owner = _ACTIVE.get(f"{provider}_owner_client")
+        if owner is None or owner.client_id != client_id or not owner.client_secret:
+            return STATUS_NEEDS_REAUTH
+        return STATUS_CONNECTED
+    validator = _PROVIDER_CLIENT_VALIDATORS.get(provider)
+    if validator is not None and not validator(credential):
+        return STATUS_NEEDS_REAUTH
+    return STATUS_CONNECTED
+
+
 def connector_states() -> Optional[dict[str, str]]:
     """``connected|needs_reauth|absent`` per Google connector; None while unreadable."""
     if _LOAD_FAILED:
@@ -604,9 +677,10 @@ def connector_states() -> Optional[dict[str, str]]:
     result: dict[str, str] = {}
     for name in GOOGLE_CONNECTORS:
         accounts = connector_account_credentials(name)
-        if any(item.status == STATUS_CONNECTED for item in accounts):
+        statuses = [effective_credential_status(item) for item in accounts]
+        if any(status == STATUS_CONNECTED for status in statuses):
             result[name] = STATUS_CONNECTED
-        elif any(item.status == STATUS_NEEDS_REAUTH for item in accounts):
+        elif any(status == STATUS_NEEDS_REAUTH for status in statuses):
             result[name] = STATUS_NEEDS_REAUTH
         else:
             result[name] = STATUS_ABSENT
@@ -625,7 +699,7 @@ def connector_permissions(
     capabilities = {"read": False, "manage": False}
     if (
         credential is not None
-        and credential.status == STATUS_CONNECTED
+        and effective_credential_status(credential) == STATUS_CONNECTED
         and (credential.refresh_token or credential.client_profile == HUB_BRIDGED_PROFILE)
     ):
         for level in capabilities:
@@ -719,5 +793,6 @@ __all__ = [
     "load_connector_credentials",
     "read_connector_credentials",
     "record_connector_credential",
+    "register_provider_client_validator",
     "set_active_connector_credentials",
 ]

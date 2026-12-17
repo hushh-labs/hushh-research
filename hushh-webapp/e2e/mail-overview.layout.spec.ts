@@ -27,7 +27,7 @@ async function sharedReadingGutter(page: Page): Promise<number> {
 for (const width of [360, 393, 430, 768, 1024, 1440]) {
   for (const theme of ["light", "dark"] as const) {
     for (const workspace of ["overview", "followups", "receipts"] as const) {
-      test(`Mail ${workspace} ${theme} at ${width}px uses the shared reading frame`, async ({ page }, testInfo) => {
+      test(`Mail ${workspace} ${theme} at ${width}px uses Location's agent column`, async ({ page }, testInfo) => {
         await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
         await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
         const errors: string[] = [];
@@ -42,14 +42,20 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         await awaitProductFont(page);
         const frame = page.locator(".app-page-shell");
         const geometry = await frame.evaluate(element => ({ width: element.getBoundingClientRect().width, gutter: parseFloat(getComputedStyle(element).paddingLeft) }));
-        expect(geometry.width).toBe(Math.min(width, 864));
+        // Location's agent column (--app-shell-agent: 55rem), the same measure as the top bar and the tab strip.
+        expect(geometry.width).toBe(Math.min(width, 880));
         expect(geometry.gutter).toBe(await sharedReadingGutter(page));
         const header = page.getByTestId("top-app-bar-breadcrumb-trail");
         await expect(header).toHaveText("Mail");
         const title = await header.locator("span").last().evaluate(element => { const style = getComputedStyle(element); return [style.fontSize, style.lineHeight, style.fontWeight]; });
         expect(title).toEqual(["17px", "22px", "600"]);
         const tabs = page.getByRole("tablist", { name: "Gmail workspace" });
-        expect((await tabs.boundingBox())!.height).toBe(36);
+        const strip = (await tabs.boundingBox())!;
+        expect(strip.height).toBe(36);
+        // The strip and the page under it are one column: the strip spans the shell's content box.
+        const shellBox = (await frame.boundingBox())!;
+        expect(strip.x).toBeCloseTo(shellBox.x + geometry.gutter, 0);
+        expect(strip.width).toBeCloseTo(shellBox.width - 2 * geometry.gutter, 0);
         const tabType = await tabs.locator("[data-ui-contract=required-title]").first().evaluate(element => { const style = getComputedStyle(element); return [style.fontSize, style.lineHeight, style.fontWeight]; });
         expect(tabType).toEqual(["15px", "20px", "550"]);
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -60,14 +66,14 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
           await expect(page.getByTestId("mail-attention-count")).toHaveText("4");
           await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
           const overviewPanel = page.getByRole("tabpanel", { name: "Overview" });
-          // Four cards fill two rows of two, so all four show and nothing is held back behind a "show all".
+          // The four-card preview is fully available without the Show all control.
           await expect(overviewPanel.getByTestId("attention-card")).toHaveCount(4);
           await expect(page.getByRole("button", { name: /in Follow-ups$/ })).toHaveCount(0);
           await expect(page.getByRole("heading", { name: "Recent updates" })).toBeVisible();
           // Every control in the brief is a touch target that sits fully inside the frame.
           const frameBox = (await frame.boundingBox())!;
-          const controls = await page.getByRole("tabpanel", { name: "Overview" }).getByRole("button").evaluateAll(elements =>
-            elements.filter(element => (element as HTMLElement).offsetParent !== null).map(element => { const box = element.getBoundingClientRect(); return { name: element.textContent?.trim() ?? "", left: box.left, right: box.right, height: box.height }; }));
+          const controls = await overviewPanel.getByRole("button").evaluateAll((elements, mobile) =>
+            elements.filter(element => (element as HTMLElement).offsetParent !== null && (!mobile || !element.closest('[data-testid="attention-list"]'))).map(element => { const box = element.getBoundingClientRect(); return { name: element.textContent?.trim() ?? "", left: box.left, right: box.right, height: box.height }; }), width < 768);
           for (const control of controls) {
             expect(control.right, control.name).toBeLessThanOrEqual(frameBox.x + frameBox.width + 1);
             expect(control.left, control.name).toBeGreaterThanOrEqual(frameBox.x - 1);
@@ -104,7 +110,9 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
         if (workspace === "receipts") {
           await expect(page.getByText("Amazon", { exact: true })).toBeVisible();
           await expect(page.getByTestId("receipt-controls")).toBeVisible();
-          await expect(page.getByRole("heading", { name: "Receipts", level: 2 })).toBeVisible();
+          const receiptsHeader = page.getByTestId("receipts-header");
+          await expect(receiptsHeader.getByRole("heading", { name: "Receipts", level: 2 })).toHaveClass(/\bsr-only\b/);
+          await expect(receiptsHeader.getByRole("tablist", { name: "Receipts view" })).toBeVisible();
           const month = await page.getByTestId("receipt-month-group").first().getByRole("heading").evaluate(element => {
             const style = getComputedStyle(element);
             return [style.fontSize, style.lineHeight, style.fontWeight, style.letterSpacing];
@@ -260,28 +268,61 @@ test("A neighbouring tab's card shadow never shows as a grey strip at the edge o
   expect(worst).toBeLessThanOrEqual(1);
 });
 
-for (const width of [1440, 1100, 1024, 768, 430, 393, 360]) {
+for (const width of [1600, 1440, 1280, 1024, 820, 768, 430, 393, 375, 360]) {
   test(`Mail Overview lays out the approved brief at ${width}px`, async ({ page }, testInfo) => {
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
-    const overview = await openBrief(page, { width });
+    const referenceSubjects = [375, 768, 1280].includes(width);
+    const attrs = referenceSubjects ? `${REFERENCE_ATTRS} data-brief="alignment"` : REFERENCE_ATTRS;
+    const overview = await openBrief(page, { width, attrs });
     const frame = (await page.locator(".app-page-shell").boundingBox())!;
     const gutter = await sharedReadingGutter(page);
     const cards = await overview.getByTestId("attention-card").evaluateAll(elements => elements.map(element => { const box = element.getBoundingClientRect(); return { left: box.left, top: box.top, width: box.width, height: box.height, right: box.right }; }));
     expect(cards).toHaveLength(4);
-    if (width >= 620) {
-      // Two across, two rows: the cards of a row start together and are as wide as each other.
-      expect(Math.abs(cards[1]!.top - cards[0]!.top)).toBeLessThanOrEqual(1);
-      expect(Math.abs(cards[3]!.top - cards[2]!.top)).toBeLessThanOrEqual(1);
-      expect(cards[1]!.left).toBeGreaterThan(cards[0]!.right - 1);
-      expect(cards[2]!.top).toBeGreaterThan(cards[0]!.top + cards[0]!.height - 1);
-      for (const card of cards) expect(Math.abs(card.width - cards[0]!.width)).toBeLessThanOrEqual(2);
-    } else {
-      // A phone: one card per row, each the full width of the frame between its gutters.
-      for (const [index, card] of cards.entries()) {
-        expect(Math.abs(card.left - (frame.x + gutter))).toBeLessThanOrEqual(1);
-        expect(card.width).toBeGreaterThanOrEqual(frame.width - gutter * 2 - 2);
-        if (index) expect(card.top).toBeGreaterThan(cards[index - 1]!.top + cards[index - 1]!.height - 1);
+    const perRow = width < 768 ? 4 : width >= 1024 ? 3 : 2;
+    expect(cards.filter(card => Math.abs(card.top - cards[0]!.top) <= 1)).toHaveLength(perRow);
+    for (const card of cards) {
+      expect(Math.abs(card.height - cards[0]!.height)).toBeLessThanOrEqual(1);
+      expect(Math.abs(card.width - cards[0]!.width)).toBeLessThanOrEqual(2);
+    }
+    if (width < 768) {
+      const rail = overview.getByTestId("attention-list");
+      const edge = (await rail.boundingBox())!;
+      expect(cards[0]!.left).toBeGreaterThanOrEqual(frame.x + gutter - 1);
+      expect(edge.x + edge.width).toBeCloseTo(width, 0);
+      expect(edge.x + edge.width - cards[1]!.left).toBeGreaterThan(48);
+      expect(cards[1]!.right).toBeGreaterThan(edge.x + edge.width);
+      const preview = overview.getByTestId("attention-card").nth(1);
+      expect(await preview.evaluate((card, x) => {
+        const box = card.getBoundingClientRect();
+        return card.contains(document.elementFromPoint(x, box.top + 40));
+      }, width - 2)).toBe(true);
+      await expect(rail).toHaveCSS("scroll-snap-type", "x mandatory");
+      await expect(rail).toHaveCSS("scrollbar-width", "none");
+    }
+    if (referenceSubjects) {
+      const titles = overview.getByTestId("attention-title");
+      await expect(titles).toHaveText([
+        "Get your laptop repair update",
+        "Confirm your arrival time",
+        "Pay Pine Studio invoice PS-4105",
+        "Prepare Q4 vendor report and budget deck",
+      ]);
+      const geometry = await titles.evaluateAll(elements => elements.map(title => {
+        const lineHeight = parseFloat(getComputedStyle(title).lineHeight);
+        const range = document.createRange();
+        range.selectNodeContents(title);
+        const lines = new Set(Array.from(range.getClientRects())
+          .filter(rect => rect.width > 0)
+          .map(rect => Math.round(rect.top))).size;
+        return { lines, height: title.clientHeight, lineHeight, scrollHeight: title.scrollHeight };
+      }));
+      expect(geometry[1]!.lines).toBe(1);
+      if (width !== 768) expect(geometry[3]!.lines).toBe(2);
+      for (const subject of geometry) {
+        expect(subject.lines).toBeLessThanOrEqual(2);
+        expect(subject.height).toBeCloseTo(2 * subject.lineHeight, 0);
+        expect(subject.scrollHeight).toBeLessThanOrEqual(subject.height);
       }
     }
     // Recent updates is the one lower section, as wide as the cards above it.
@@ -290,7 +331,7 @@ for (const width of [1440, 1100, 1024, 768, 430, 393, 360]) {
     expect(updates.x + updates.width).toBeLessThanOrEqual(frame.x + frame.width + 1);
     await expect(overview.getByRole("heading", { name: "Recently completed" })).toHaveCount(0);
     // Nothing is clipped or pushed off the side: every control sits inside the frame, and the page does not scroll sideways.
-    const controls = await overview.getByRole("button").evaluateAll(elements => elements.filter(element => (element as HTMLElement).offsetParent !== null).map(element => { const box = element.getBoundingClientRect(); return { name: element.textContent?.trim() ?? "", left: box.left, right: box.right, width: box.width }; }));
+    const controls = await overview.getByRole("button").evaluateAll((elements, mobile) => elements.filter(element => (element as HTMLElement).offsetParent !== null && (!mobile || !element.closest('[data-testid="attention-list"]'))).map(element => { const box = element.getBoundingClientRect(); return { name: element.textContent?.trim() ?? "", left: box.left, right: box.right, width: box.width }; }), width < 768);
     for (const control of controls) {
       expect(control.left, control.name).toBeGreaterThanOrEqual(frame.x - 1);
       expect(control.right, control.name).toBeLessThanOrEqual(frame.x + frame.width + 1);
@@ -324,6 +365,74 @@ for (const width of [1440, 1100, 1024, 768, 430, 393, 360]) {
   });
 }
 
+test.describe("Mail Overview touch scrolling", () => {
+  test.use({ hasTouch: true });
+  test("a short 375px touch swipe advances one card, and the last row clears the bottom bar", async ({ page, browserName }, testInfo) => {
+    test.skip(browserName !== "chromium", "Native touch input is driven by the Chromium DevTools Protocol.");
+    const overview = await openBrief(page, { width: 375 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    const rail = overview.getByTestId("attention-list");
+    const screen = (await rail.boundingBox())!;
+    const touch = await page.context().newCDPSession(page);
+    const y = Math.round(screen.y + 60);
+    const start = Math.round(screen.x + 170);
+    const cards = rail.getByTestId("attention-card");
+    const inset = (await cards.first().boundingBox())!.x;
+    async function swipe(distance: number) {
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: start, y }] });
+      for (let step = 1; step <= 5; step++) {
+        await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: start - distance * step / 5, y }] });
+      }
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+    async function expectAligned(index: number) {
+      await expect.poll(async () => Math.abs((await cards.nth(index).boundingBox())!.x - inset)).toBeLessThan(2);
+    }
+    await swipe(60);
+    await expectAligned(1);
+    await page.screenshot({ path: testInfo.outputPath("mail-mobile-next-card-375.png") });
+    await swipe(-60);
+    await expectAligned(0);
+    await swipe(24);
+    await expectAligned(0);
+    await swipe(156);
+    await expectAligned(1);
+    await swipe(60);
+    await expectAligned(2);
+    await swipe(60);
+    await expectAligned(3);
+    await expect(page.getByTestId("attention-detail")).toHaveCount(0);
+    await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "Follow-ups" })).toHaveAttribute("aria-selected", "false");
+
+    const scroll = page.locator("[data-app-scroll-root]");
+    await scroll.evaluate(el => { el.scrollTop = el.scrollHeight; });
+    const bottom = (await page.locator("[data-app-bottom-shell]").boundingBox())!.y;
+    const last = overview.getByRole("button", { name: "Compose" });
+    const button = (await last.boundingBox())!;
+    expect(button.y + button.height).toBeLessThan(bottom);
+    expect(await last.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+    })).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath("mail-bottom-clearance-375.png") });
+  });
+});
+
+test("Mail Overview at 375px advances to the next card on a short trackpad scroll", async ({ page }, testInfo) => {
+  const overview = await openBrief(page, { width: 375 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const rail = overview.getByTestId("attention-list");
+  const box = (await rail.boundingBox())!;
+  const cards = rail.getByTestId("attention-card");
+  const inset = (await cards.first().boundingBox())!.x;
+  await page.mouse.move(box.x + 30, box.y + box.height / 2);
+  await page.mouse.wheel(80, 0);
+  await expect.poll(async () => Math.abs((await cards.nth(1).boundingBox())!.x - inset)).toBeLessThan(2);
+  await expect(page.getByRole("tab", { name: "Overview" })).toHaveAttribute("aria-selected", "true");
+  await page.screenshot({ path: testInfo.outputPath("mail-overview-scroll-375.png") });
+});
+
 for (const width of [1440, 393]) {
   test(`Mail Overview in dark mode at ${width}px keeps every section readable`, async ({ page }, testInfo) => {
     const overview = await openBrief(page, { width, theme: "dark" });
@@ -346,37 +455,41 @@ for (const width of [1280, 393]) {
         const rect = (selector: string) => card.querySelector(selector)?.getBoundingClientRect() ?? null;
         const why = rect('[data-testid="why-this"]')!;
         const people = rect('[data-testid="attention-people"]')!;
-        const icon = card.querySelector('[data-testid="attention-due"] svg, [data-testid="attention-term"] svg')?.getBoundingClientRect();
+        const meta = rect('[data-testid="attention-meta"]')!;
         return {
           whyFromBottom: Math.round(box.bottom - why.bottom),
           peopleFromBottom: Math.round(box.bottom - people.bottom),
-          whyMid: Math.round(why.top + why.height / 2),
-          peopleMid: Math.round(people.top + people.height / 2),
-          iconLeft: icon ? Math.round(icon.left - box.left) : null,
-          peopleLeft: Math.round(people.left - box.left),
+          peopleTop: people.top,
+          metaTop: meta.top,
+          metaBottom: meta.bottom,
+          whyTop: why.top,
+          metaLeft: meta.left,
+          whyLeft: why.left,
+          peopleRight: people.right,
         };
       }));
     }
-    for (const row of rows) expect(Math.abs(row.whyMid - row.peopleMid)).toBeLessThanOrEqual(1);
     for (const row of rows) {
       expect(Math.abs(row.whyFromBottom - rows[0]!.whyFromBottom)).toBeLessThanOrEqual(1);
-      expect(row.peopleLeft).toBe(rows[0]!.peopleLeft);
+      expect(row.metaBottom).toBeLessThanOrEqual(row.whyTop + 1);
+      expect(row.peopleTop).toBeCloseTo(row.metaTop, 0);
+      expect(row.metaLeft).toBe(row.whyLeft);
+      expect(row.peopleRight).toBeLessThan(row.metaLeft);
     }
-    const icons = rows.flatMap((row) => (row.iconLeft === null ? [] : [row.iconLeft]));
-    for (const left of icons) expect(left).toBe(icons[0]);
     await page.screenshot({ path: testInfo.outputPath(`attention-cards-${width}.png`) });
   });
 }
 
-test("Mail Overview: a card's evidence is the exact message, and 'Draft follow-up' hands a reviewed reply on that thread to One without sending", async ({ page }) => {
+test("Mail Overview: a card's evidence is the exact message, and 'Review follow-up' hands a reviewed reply on that thread to One without sending", async ({ page }) => {
   const overview = await openBrief(page, { width: 1280 });
   const sends: string[] = [];
   page.on("request", request => { if (/email\/(prepare|send)/.test(request.url())) sends.push(request.url()); });
 
   const first = overview.getByTestId("attention-card").first();
   await expect(first).toContainText("IIT KGP · Follow-up");
-  await expect(first.getByTestId("attention-due")).toHaveText("Promised 20 November");
+  await expect(first.getByTestId("attention-meta")).toHaveText("Promised 20 November");
   await first.getByTestId("why-this").click();
+  await expect(page.getByTestId("attention-detail")).toHaveCount(0);
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("I will send the signed document by 20 Nov");
   await dialog.getByTestId("brief-view-email").click();
@@ -387,6 +500,7 @@ test("Mail Overview: a card's evidence is the exact message, and 'Draft follow-u
   await expect(dialog).toHaveCount(0);
 
   await first.getByTestId("attention-action").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => (window as unknown as { __mailHandoff: () => unknown }).__mailHandoff())).toMatchObject({
     intent: "reply",
     reply: { to: "sender@example.com", sourceId: expect.stringMatching(/^ms1\./), body: "Could you send the signed document when you can? Thank you." },
