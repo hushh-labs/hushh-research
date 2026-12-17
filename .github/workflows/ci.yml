@@ -1278,13 +1278,15 @@ jobs:
 
   ios-native-check:
     name: "iOS Native (Xcode)"
-    needs: [preflight-gate]
+    needs: [preflight-gate, ios-web-export]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.ios == 'true')
     runs-on: xcode-27
     timeout-minutes: 60
-    env:
+    env: &ios_native_env
+      # Shared with ios-web-export, so the export and the app around it cannot be
+      # built from different settings.
       # Also part of the Swift package cache key; the saver pins the same.
       XCODE_VERSION: "27.2"
       XCODE_PROJECT: hushh-webapp/ios/App/App.xcodeproj
@@ -1313,6 +1315,18 @@ jobs:
           persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
       - *prepare_isolated
       - *prepare_recovery
+
+      # The lane still runs when the export did not succeed, so this required
+      # check reports a failure. A skipped job would read as "not selected".
+      - name: Require the native web export
+        shell: bash
+        env:
+          WEB_EXPORT: ${{ needs['ios-web-export'].result }}
+        run: |
+          if [ "$WEB_EXPORT" != success ]; then
+            echo "::error::iOS Web Export (Linux) ended '${WEB_EXPORT}'; there is no app bundle to build or test."
+            exit 1
+          fi
 
       - name: Select release-parity Xcode
         uses: maxim-lobanov/setup-xcode@v1
@@ -1357,21 +1371,65 @@ jobs:
           plutil -insert GOOGLE_APP_ID -string "1:123456789:ios:abcdef1234567890abcdef" "$PLIST"
           plutil -lint "$PLIST"
 
-      # Resolution stays sequential after cap sync. A background prefetch under
-      # the web export was measured on run 36371292301: the export slowed from
-      # 223s to 478s on the shared macOS runner and the resolve after sync still
-      # took 218s, because sync regenerates the package graph the prefetch used.
-      - name: Build the native web export
+      # `cap:build` runs this hook before the export. Its CryptoKit half compiles
+      # the Swift calling code and proves it against the browser code in both
+      # directions, and does nothing off macOS, so the Linux export cannot cover
+      # it. --if-present matches npm's own rule for older recovery sources.
+      - name: Verify native calling against CryptoKit
         shell: bash
-        run: npm run --prefix hushh-webapp cap:build
+        run: npm run --prefix hushh-webapp --if-present precap:build
 
+      - name: Download the native web export
+        uses: actions/download-artifact@v8
+        with:
+          name: ios-native-web-export
+          path: ${{ runner.temp }}/ios-web-export
+
+      - name: Unpack the native web export
+        shell: bash
+        run: |
+          set -euo pipefail
+          tar -xzf "${RUNNER_TEMP}/ios-web-export/ios-web-export.tgz" -C hushh-webapp
+          test -s "hushh-webapp/${NEXT_DIST_DIR}/index.html"
+          test -s "hushh-webapp/${NEXT_DIST_DIR}/hushh-native-runtime-contract.json"
+
+      # Resolution stays sequential after cap sync, because sync regenerates the
+      # package graph: a prefetch started before it saved nothing (36371292301).
+      # `cap:sync:ios` first re-renders globals.css here and refuses an export
+      # whose stylesheet does not match this checkout.
       - name: Sync the generated Capacitor iOS project
         shell: bash
         run: npm run --prefix hushh-webapp cap:sync:ios
 
-      # A cold simulator boot sat between the build and the first test (~110s
-      # from link to first test on 36346187928). Booting now overlaps it with
-      # resolution and compilation; xcodebuild waits for a device still booting.
+      # PRs restore only; the Main-owned dependency-cache workflow saves each
+      # new exact key. PR-scoped saves cannot be shared with other PRs.
+      # Restore compressed binary downloads only. The old multi-GiB clone cache
+      # took 293s to restore in run 42792960565; Git/workspace state is rebuilt
+      # by SwiftPM. Exact graph/toolchain keys and checksum verification remain.
+      - name: Restore Swift binary downloads from main
+        id: spm-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/spm-cache/artifacts
+          key: ios-spm-artifacts-v2-xcode${{ env.XCODE_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('hushh-webapp/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'hushh-webapp/ios/App/CapApp-SPM/Package.swift') }}
+
+      - name: Resolve Swift package dependencies
+        shell: bash
+        env:
+          SPM_CACHE_HIT: ${{ steps.spm-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          # A partial cache restore is a miss; retain the bounded collision retry.
+          if [ "${SPM_CACHE_HIT}" != true ]; then rm -rf "${RUNNER_TEMP}/spm-cache/artifacts"; fi
+          bash scripts/ci/resolve-ios-packages.sh
+
+      # Booting overlaps compilation, which needs several minutes before the
+      # first test; xcodebuild waits for a device still booting. It must not
+      # overlap the restore or resolve. In run 50101277545 a 302MB npm cache
+      # restored in 5s before the boot and the 310MB Swift cache took 5 minutes
+      # after it; the resolve then took 8 minutes, against 2.5 to 4 minutes for
+      # cold resolves on the same runner type with no simulator
+      # (ios-swift-package-cache.yml).
       - name: Boot the iPhone Simulator in the background
         shell: bash
         run: |
@@ -1411,28 +1469,6 @@ jobs:
           echo "SIMULATOR_ID=${SIMULATOR_ID}" >> "$GITHUB_ENV"
           nohup xcrun simctl bootstatus "${SIMULATOR_ID}" -b \
             > "${RUNNER_TEMP}/simulator-boot.log" 2>&1 &
-
-      # PRs restore only; the Main-owned dependency-cache workflow saves each
-      # new exact key. PR-scoped saves cannot be shared with other PRs.
-      # Restore compressed binary downloads only. The old multi-GiB clone cache
-      # took 293s to restore in run 42792960565; Git/workspace state is rebuilt
-      # by SwiftPM. Exact graph/toolchain keys and checksum verification remain.
-      - name: Restore Swift binary downloads from main
-        id: spm-cache
-        uses: actions/cache/restore@v5
-        with:
-          path: ${{ runner.temp }}/spm-cache/artifacts
-          key: ios-spm-artifacts-v2-xcode${{ env.XCODE_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('hushh-webapp/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'hushh-webapp/ios/App/CapApp-SPM/Package.swift') }}
-
-      - name: Resolve Swift package dependencies
-        shell: bash
-        env:
-          SPM_CACHE_HIT: ${{ steps.spm-cache.outputs.cache-hit }}
-        run: |
-          set -euo pipefail
-          # A partial cache restore is a miss; retain the bounded collision retry.
-          if [ "${SPM_CACHE_HIT}" != true ]; then rm -rf "${RUNNER_TEMP}/spm-cache/artifacts"; fi
-          bash scripts/ci/resolve-ios-packages.sh
 
       - name: Compile app and run native iOS unit tests
         shell: bash
@@ -1526,6 +1562,64 @@ jobs:
             ${{ runner.temp }}/simulator-boot.log
             ${{ runner.temp }}/xcodebuild-package-resolution-*.log
           if-no-files-found: ignore
+          retention-days: 7
+
+  # ============================================================================
+  # The iOS app's web bundle. Nothing in it needs a Mac, and macOS is 5 of the
+  # org's 20 job slots, so Linux builds it and iOS Native tests the same files.
+  # ============================================================================
+  ios-web-export:
+    name: "iOS Web Export (Linux)"
+    needs: [preflight-gate]
+    if: >-
+      !cancelled() && needs['preflight-gate'].result == 'success' &&
+      (needs['preflight-gate'].outputs.ios == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env: *ios_native_env
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: ${{ (inputs.uat_candidate_sha || inputs.production_recovery_sha) && '0' || '1' }}
+          persist-credentials: ${{ inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == '' }}
+      - *prepare_isolated
+      - *prepare_recovery
+
+      - uses: actions/setup-node@v6
+        with:
+          # Same Node major as iOS Native and TestFlight.
+          node-version: "22"
+          cache: ${{ inputs.production_recovery_sha == '' && 'npm' || '' }}
+          package-manager-cache: ${{ inputs.production_recovery_sha == '' }}
+          cache-dependency-path: hushh-webapp/package-lock.json
+
+      - name: Install web dependencies
+        run: npm ci --prefix hushh-webapp
+
+      - name: Build the native web export
+        shell: bash
+        run: npm run --prefix hushh-webapp cap:build
+
+      # One archive: artifact uploads drop dot-directories by default and are
+      # slow for thousands of small files.
+      - name: Pack the native web export
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "hushh-webapp/${NEXT_DIST_DIR}/index.html"
+          test -s "hushh-webapp/${NEXT_DIST_DIR}/hushh-native-runtime-contract.json"
+          tar -czf "${RUNNER_TEMP}/ios-web-export.tgz" -C hushh-webapp "${NEXT_DIST_DIR}"
+          ls -l "${RUNNER_TEMP}/ios-web-export.tgz"
+
+      - name: Upload the native web export
+        uses: actions/upload-artifact@v6
+        with:
+          name: ios-native-web-export
+          path: ${{ runner.temp }}/ios-web-export.tgz
+          if-no-files-found: error
+          compression-level: 0
+          # A full re-run replaces the first attempt's export.
+          overwrite: true
           retention-days: 7
 
   # ============================================================================
@@ -2102,6 +2196,7 @@ jobs:
       - web-core-check
       - web-targeted-check
       - web-full-suite-check
+      - ios-web-export
       - ios-native-check
       - android-native-check
       - protocol-check
@@ -2136,6 +2231,7 @@ jobs:
           WEB_CORE="${{ needs['web-core-check'].result }}"
           WEB_TARGETED="${{ needs['web-targeted-check'].result }}"
           WEB_FULL_SUITE="${{ needs['web-full-suite-check'].result }}"
+          IOS_WEB_EXPORT="${{ needs['ios-web-export'].result }}"
           IOS_NATIVE="${{ needs['ios-native-check'].result }}"
           ANDROID_NATIVE="${{ needs['android-native-check'].result }}"
           PROTOCOL="${{ needs['protocol-check'].result }}"
@@ -2187,6 +2283,7 @@ jobs:
           printf 'web-core-check=%s\n' "$WEB_CORE"
           printf 'web-targeted-check=%s\n' "$WEB_TARGETED"
           printf 'web-full-suite-check=%s\n' "$WEB_FULL_SUITE"
+          printf 'ios-web-export=%s\n' "$IOS_WEB_EXPORT"
           printf 'ios-native-check=%s\n' "$IOS_NATIVE"
           printf 'android-native-check=%s\n' "$ANDROID_NATIVE"
           printf 'protocol-check=%s\n' "$PROTOCOL"
@@ -2216,6 +2313,10 @@ jobs:
           fi
           if [ "${{ needs['preflight-gate'].outputs.frontend }}" = "true" ] && [ "$WEB_FULL_SUITE" != "success" ]; then
             echo "Changed frontend sources require successful affected unit contracts."
+            fail=1
+          fi
+          if [ "${{ needs['preflight-gate'].outputs.ios }}" = "true" ] && [ "$IOS_WEB_EXPORT" != "success" ]; then
+            echo "Changed iOS sources require a successful native web export."
             fail=1
           fi
           if [ "${{ needs['preflight-gate'].outputs.ios }}" = "true" ] && [ "$IOS_NATIVE" != "success" ]; then
@@ -2303,7 +2404,7 @@ jobs:
             echo "Recovery requires full application checks and the complete historical database partition."
             fail=1
           fi
-          for result in "$SECRET_SCAN" "$DCO" "$PR_BASE_POLICY" "$REPO_GOVERNANCE" "$PATHS" "$PREFLIGHT" "$WEB_CORE" "$WEB_TARGETED" "$WEB_FULL_SUITE" "$IOS_NATIVE" "$ANDROID_NATIVE" "$PROTOCOL" "$PROTOCOL_TWO" "$PROTOCOL_THREE" "$PROTOCOL_DATABASE" "$PROTOCOL_DATABASE_TWO" "$PROTOCOL_DATABASE_THREE" "$PROTOCOL_DATABASE_FOUR" "$MCP_PACKAGE" "$INTEGRATION"; do
+          for result in "$SECRET_SCAN" "$DCO" "$PR_BASE_POLICY" "$REPO_GOVERNANCE" "$PATHS" "$PREFLIGHT" "$WEB_CORE" "$WEB_TARGETED" "$WEB_FULL_SUITE" "$IOS_WEB_EXPORT" "$IOS_NATIVE" "$ANDROID_NATIVE" "$PROTOCOL" "$PROTOCOL_TWO" "$PROTOCOL_THREE" "$PROTOCOL_DATABASE" "$PROTOCOL_DATABASE_TWO" "$PROTOCOL_DATABASE_THREE" "$PROTOCOL_DATABASE_FOUR" "$MCP_PACKAGE" "$INTEGRATION"; do
             case "$result" in
               failure|cancelled|timed_out|abandoned|"") fail=1 ;;
             esac
@@ -2348,6 +2449,7 @@ jobs:
           record_failure "Web Core" "$WEB_CORE" "$FRONTEND_SELECTED"
           record_failure "Web Targeted" "$WEB_TARGETED" "$FRONTEND_SELECTED"
           record_failure "Web Unit Contracts" "$WEB_FULL_SUITE" "$FRONTEND_SELECTED"
+          record_failure "iOS Web Export" "$IOS_WEB_EXPORT" "$IOS_SELECTED"
           record_failure "iOS Native" "$IOS_NATIVE" "$IOS_SELECTED"
           record_failure "Android Native" "$ANDROID_NATIVE" "$ANDROID_SELECTED"
           record_failure "Protocol" "$PROTOCOL" "$BACKEND_SELECTED"
@@ -2411,7 +2513,7 @@ jobs:
             if [ "$INTEGRATION_SELECTED" = "true" ] && [ "$INTEGRATION_LANE" = "false" ]; then
               echo "| Integration | deferred to the merge queue | no integration input changed |"
             fi
-            echo "| iOS | $(selection_state "$IOS_SELECTED") | native=$IOS_NATIVE |"
+            echo "| iOS | $(selection_state "$IOS_SELECTED") | export=$IOS_WEB_EXPORT; native=$IOS_NATIVE |"
             echo "| Android | $(selection_state "$ANDROID_SELECTED") | native=$ANDROID_NATIVE |"
             echo "| Detailed presentation | local development | explicit Safari/performance commands |"
             echo "| Auth-health focus | $(selection_state "$AUTH_HEALTH_ONLY") | focused tests run through Governance=$REPO_GOVERNANCE |"
