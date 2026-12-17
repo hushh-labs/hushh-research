@@ -1,0 +1,284 @@
+"""A private agent reads its saved history once per start, from a checkpoint.
+
+Counts record downloads for a large synthetic history: a restart with a valid
+checkpoint downloads only newer records, and concurrent readers share one load.
+Negative controls keep tamper detection, owner binding, erasure, rollback refusal
+and single-writer checkpoint saves intact.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Optional
+
+import pytest
+
+from hushh_mcp.services import pod_message_feedback
+from hushh_mcp.services.pod_commit_log import (
+    LocalObjectStore,
+    PodCommitLog,
+    PodLogCursor,
+    PodLogTampered,
+)
+
+KEY = b"H" * 32
+HUSHH_ID = "synthetic-pod"
+OWNER = "owner-a"
+HISTORY = 600
+BODY = "x" * 2_000
+
+
+class CountingStore(LocalObjectStore):
+    """Counts sealed record downloads (calls and bytes), as a remote bill would."""
+
+    def __init__(self, root: str, *, delay: float = 0.0) -> None:
+        super().__init__(root)
+        self.record_reads = 0
+        self.record_bytes = 0
+        self.delay = delay
+
+    def reset(self) -> None:
+        self.record_reads = self.record_bytes = 0
+
+    async def get(self, key: str) -> Optional[bytes]:
+        if self.delay:
+            await asyncio.sleep(self.delay)
+        data = await super().get(key)
+        if key.startswith("records/"):
+            self.record_reads += 1
+            self.record_bytes += len(data or b"")
+        return data
+
+
+class BulkCountingStore(CountingStore):
+    """A remote-shaped store: listing plus bulk reads, like the prefix gateway."""
+
+    async def list_page(self, prefix: str, cursor: str = "", limit: int = 100):
+        root = self._root / prefix
+        keys = sorted(
+            f"{prefix}/{path.name}"
+            for path in root.iterdir()
+            if path.is_file() and path.name.endswith(".bin")
+        )
+        keys = [key for key in keys if key > cursor]
+        page = keys[:limit]
+        return page, (page[-1] if len(keys) > limit else "")
+
+    async def get_many(self, keys, *, prefix: str = "records") -> dict[str, Optional[bytes]]:
+        await asyncio.sleep(self.delay or 0.001)
+        out: dict[str, Optional[bytes]] = {}
+        for key in keys:
+            data = await LocalObjectStore.get(self, key)
+            self.record_reads += 1
+            self.record_bytes += len(data or b"")
+            out[key] = data
+        return out
+
+
+@pytest.fixture(autouse=True)
+def _fresh_process():
+    pod_message_feedback._FEEDBACK_PROJECTIONS.clear()
+    yield
+    pod_message_feedback._FEEDBACK_PROJECTIONS.clear()
+
+
+def _restart() -> None:
+    """A new process: no in-memory projection survives."""
+    pod_message_feedback._FEEDBACK_PROJECTIONS.clear()
+
+
+async def _history(store: CountingStore, *, ratings: int = 20) -> PodCommitLog:
+    log = PodCommitLog(store, KEY, owner_id=HUSHH_ID)
+    for index in range(HISTORY):
+        if index % (HISTORY // ratings) == 0:
+            await _rate(log, f"msg-{index}", "up")
+        else:
+            await log.append("conversation_fixture", {"index": index, "body": BODY})
+    store.reset()
+    return log
+
+
+async def _rate(log: PodCommitLog, message: str, rating: str, *, owner: str = OWNER) -> None:
+    await pod_message_feedback.record_feedback(
+        log,
+        owner=owner,
+        hushh_id=HUSHH_ID,
+        conversation="conv-1",
+        message=message,
+        rating=rating,
+        report_reason=None,
+    )
+
+
+async def _read(log: PodCommitLog, *, owner: str = OWNER) -> dict[str, str]:
+    result = await pod_message_feedback.read_feedback(
+        log, owner=owner, hushh_id=HUSHH_ID, conversation="conv-1"
+    )
+    return result["ratings"]
+
+
+def _projection(log: PodCommitLog, owner: str = OWNER):
+    return pod_message_feedback._projection_for(log, owner=owner, hushh_id=HUSHH_ID)
+
+
+async def test_restart_downloads_only_records_newer_than_the_checkpoint(tmp_path):
+    store = CountingStore(str(tmp_path))
+    writer = await _history(store)
+
+    first = await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
+    full_reads, full_bytes = store.record_reads, store.record_bytes
+    assert len(first) == 20
+    assert full_reads == HISTORY  # no checkpoint yet: one full verified read
+
+    await writer.append("conversation_fixture", {"index": "new"})
+    await _rate(writer, "msg-new", "down")
+    await writer.append("conversation_fixture", {"index": "newer"})
+    store.reset()
+    _restart()
+
+    second = await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
+    assert second == {**first, "msg-new": "down"}
+    assert store.record_reads == 3  # only the three newer records
+    assert store.record_bytes * 50 < full_bytes
+
+
+async def test_concurrent_full_readers_share_one_download(tmp_path):
+    store = CountingStore(str(tmp_path), delay=0.0005)
+    await _history(store)
+    log = PodCommitLog(store, KEY, owner_id=HUSHH_ID)
+    seen: list[int] = []
+    replayed, _ = await asyncio.gather(
+        log.replay(), log.fold_since(None, lambda record: seen.append(record["seq"]))
+    )
+    assert len(replayed) == len(seen) == HISTORY
+    assert store.record_reads == HISTORY  # not 2 x HISTORY
+
+
+async def test_concurrent_bulk_readers_share_one_download(tmp_path):
+    store = BulkCountingStore(str(tmp_path), delay=0.002)
+    await _history(store)
+    log = PodCommitLog(store, KEY, owner_id=HUSHH_ID)
+    seen: list[int] = []
+    replayed, _ = await asyncio.gather(
+        log.replay(), log.fold_since(None, lambda record: seen.append(record["seq"]))
+    )
+    assert len(replayed) == len(seen) == HISTORY
+    assert store.record_reads <= HISTORY + 2  # the head may be read by each walk
+
+
+async def test_changed_record_after_the_checkpoint_is_refused(tmp_path):
+    store = CountingStore(str(tmp_path))
+    writer = await _history(store)
+    assert len(await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))) == 20
+    await _rate(writer, "msg-late", "up")
+    await writer.append("conversation_fixture", {"index": "after"})
+    victim = next((tmp_path / "records").glob(f"{HISTORY + 1:012d}-*.bin"))
+    blob = bytearray(victim.read_bytes())
+    blob[-1] ^= 1
+    victim.write_bytes(bytes(blob))
+    _restart()
+
+    log = PodCommitLog(store, KEY, owner_id=HUSHH_ID)
+    with pytest.raises(PodLogTampered):
+        await _projection(log).ratings_for("conv-1")
+    assert await _read(log) == {}  # reads fail open, never with unverified data
+
+
+async def test_changed_checkpoint_falls_back_to_the_full_verified_read(tmp_path):
+    store = CountingStore(str(tmp_path))
+    await _history(store)
+    expected = await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
+    slot = tmp_path / pod_message_feedback.CHECKPOINT_KEY
+    blob = bytearray(slot.read_bytes())
+    blob[-5] ^= 1
+    slot.write_bytes(bytes(blob))
+    store.reset()
+    _restart()
+
+    assert await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID)) == expected
+    assert store.record_reads == HISTORY
+
+
+async def test_wrong_owner_checkpoint_is_ignored(tmp_path):
+    store = CountingStore(str(tmp_path))
+    await _history(store)
+    assert len(await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))) == 20
+    store.reset()
+    _restart()
+
+    other = await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID), owner="owner-b")
+    assert other == {}  # owner-a's ratings never leak through owner-a's checkpoint
+    assert store.record_reads == HISTORY
+
+
+async def test_erased_account_ratings_never_return_from_a_checkpoint(tmp_path):
+    from hushh_mcp.services.pod_crypto_erase import ERASED_PROJECTION, _close_fences
+
+    store = CountingStore(str(tmp_path))
+    await _history(store)
+    log = PodCommitLog(store, KEY, owner_id=HUSHH_ID)
+    assert len(await _read(log)) == 20
+    await log.fence_for_erasure(owner_id=HUSHH_ID, attempt_id="erase-1")
+    await _close_fences(store)
+    assert await store.get(pod_message_feedback.CHECKPOINT_KEY) == ERASED_PROJECTION
+    _restart()
+
+    assert await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID)) == {}
+    # The erased slot is never overwritten by a later reader.
+    assert await store.get(pod_message_feedback.CHECKPOINT_KEY) == ERASED_PROJECTION
+
+
+async def test_rolled_back_log_refuses_a_newer_checkpoint(tmp_path):
+    store = CountingStore(str(tmp_path))
+    await _history(store)
+    old_head = await store.get(PodCommitLog.HEAD)
+    writer = PodCommitLog(store, KEY, owner_id=HUSHH_ID)
+    for index in range(70):
+        await writer.append("conversation_fixture", {"index": f"late-{index}"})
+    assert len(await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))) == 20
+    # Restore the older head: a rollback below the checkpoint's verified anchor.
+    _, generation = await store.get_with_generation(PodCommitLog.HEAD)
+    await store.put_if_generation(PodCommitLog.HEAD, old_head, generation)
+    _restart()
+
+    log = PodCommitLog(store, KEY, owner_id=HUSHH_ID)
+    with pytest.raises(PodLogTampered):
+        await _projection(log).ratings_for("conv-1")
+
+
+async def test_two_writers_never_replace_a_newer_checkpoint(tmp_path, monkeypatch):
+    from hushh_mcp.services import pod_fold_checkpoint
+
+    monkeypatch.setattr(pod_message_feedback, "CHECKPOINT_INTERVAL", 1)
+    store = CountingStore(str(tmp_path))
+    writer = await _history(store)
+    await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))  # saved at the head
+    _restart()
+    first = _projection(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
+    second = _projection(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
+    await first._load()
+    await second._load()  # both observed the same checkpoint generation
+
+    await _rate(writer, "msg-a", "up")
+    assert (await first.ratings_for("conv-1"))["msg-a"] == "up"  # first saves
+    winner = await store.get(pod_message_feedback.CHECKPOINT_KEY)
+    await _rate(writer, "msg-b", "down")
+    assert (await second.ratings_for("conv-1"))["msg-b"] == "down"
+    assert await store.get(pod_message_feedback.CHECKPOINT_KEY) == winner  # CAS lost
+    assert second._generation is None  # and it stops writing
+
+    loaded = await pod_fold_checkpoint.load(
+        PodCommitLog(store, KEY, owner_id=HUSHH_ID),
+        key=pod_message_feedback.CHECKPOINT_KEY,
+        owner=OWNER,
+        hushh_id=HUSHH_ID,
+        max_bytes=1 << 22,
+        decode=pod_message_feedback._decode_checkpoint,
+    )
+    assert isinstance(loaded.cursor, PodLogCursor)
+    assert loaded.cursor.seq == HISTORY + 1
+    store.reset()
+    _restart()
+    ratings = await _read(PodCommitLog(store, KEY, owner_id=HUSHH_ID))
+    assert ratings["msg-a"] == "up" and ratings["msg-b"] == "down"
+    assert store.record_reads == 1
