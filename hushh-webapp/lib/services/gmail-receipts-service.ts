@@ -133,6 +133,7 @@ export interface GmailConnectionStatus {
   receipt_storage_message?: string;
   google_email?: string | null;
   google_sub?: string | null;
+  mailbox_grant_revision?: string | null;
   scope_csv: string;
   /** Provider-side draft creation is separate from local composition and sending. */
   compose_permission_granted?: boolean;

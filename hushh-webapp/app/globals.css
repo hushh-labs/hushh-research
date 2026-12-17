@@ -7452,6 +7452,11 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   }
 }
 
+/* Keep Calendar content from showing through the account and tab controls. */
+[data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-top-bar] {
+  background-color: var(--app-layout-surface, var(--background));
+}
+
 /* Unified Symmetric Infinity Display Scroll-Viewport Alpha Masks:
  *   1. Route stages (`[data-infinity-scroll-stage="route"]`) span `top: 0` to
  *      `bottom: 0` across plain and tabbed screens, expanding `--infinity-top-span`

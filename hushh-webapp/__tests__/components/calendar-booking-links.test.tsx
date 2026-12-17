@@ -587,6 +587,23 @@ it.each(["Calendar dialog", "chat review"])(
   },
 );
 
+it("keeps workspace and review bound to the serving pod across an older revision", async () => {
+  const ownerPod = vi.spyOn(ApiService, "ownerPodRequest")
+    .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Not found" }), { status: 404 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ accounts, links: [], schedules: [], bookings: [] })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ accounts, id: "review", event })));
+  onTestFinished(() => { ownerPod.mockRestore(); });
+  fetchMock.mockResolvedValue(response({ private_review_required: { pod_id: "serving-pod" } }));
+
+  await expect(ownerRequest("firebase", { action: "workspace" })).rejects.toThrow("after it updates");
+  await expect(ownerRequest("firebase", { action: "workspace" })).resolves.toMatchObject({ accounts, links: [] });
+  await expect(ownerRequest("firebase", { action: "review", event })).resolves.toMatchObject({ id: "review" });
+  for (const [route, init, , , pod] of ownerPod.mock.calls) {
+    expect([route, pod]).toEqual(["calendar/booking/owner-review", "serving-pod"]);
+    expect(init.method).toBe("POST");
+  }
+});
+
 it("refuses to grant Pod booking authority during a workspace load", async () => {
   const ownerPod = vi.spyOn(ApiService, "ownerPodRequest");
   onTestFinished(() => { ownerPod.mockRestore(); });

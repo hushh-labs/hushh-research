@@ -6,11 +6,9 @@ doors only address a meeting and shape what leaves: a meeting is named by the ke
 earlier day read returned (the pod re-reads that civil day and matches it, so a caller can open
 only a meeting the day already showed), and no provider event or calendar identifier is returned.
 
-Everything here is behind the owner's app session and the ``ONE_PRIVATE_MEETING_FILES_ENABLED``
-rollout gate, because it adds private content to what a private agent sends to its owner's own
-signed-in session: file states and Google open links (``files``, ``library``, ``file-link``), and
-the original notes text and findings read from the notes (``workspace``). The brief door sends
-only One's verified suggestions. See the Calendar private meeting-file security review.
+All reads require the owner's app session. Meeting files and notes also require
+``ONE_PRIVATE_MEETING_FILES_ENABLED``. Calendar activity and archive have their own
+read-only door outside that rollout, and the brief sends only verified suggestions.
 """
 
 from __future__ import annotations
@@ -47,6 +45,11 @@ class _Day(BaseModel):
     account_id: str = Field(default="default", pattern=_ACCOUNT)
     date: str = Field(min_length=10, max_length=10)
     time_zone: str = Field(min_length=1, max_length=128)
+
+
+class CalendarActivityRead(_Day):
+    mode: Literal["activity", "archive"]
+    history_offset: int = Field(default=0, ge=0, le=1199)
 
 
 class MeetingLibraryRead(_Day):
@@ -149,7 +152,9 @@ def _files(detail: dict[str, Any], account: str) -> dict[str, Any]:
     }
 
 
-async def _read_calendar_insights(read: MeetingLibraryRead, **door: Any) -> dict[str, Any]:
+async def _read_calendar_insights(
+    read: CalendarActivityRead | MeetingLibraryRead, **door: Any
+) -> dict[str, Any]:
     """Calendar-only Insights on the bound account, independent of meeting-file access."""
     from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
 
@@ -187,8 +192,10 @@ async def _read_calendar_insights(read: MeetingLibraryRead, **door: Any) -> dict
             response = await CalendarInsightsService(
                 schedule=schedule, account_id=read.account_id
             ).overview(user_id=owner, date=read.date, time_zone=read.time_zone)
-        else:
+        elif isinstance(read, MeetingLibraryRead):
             response = await _history(read, owner, schedule, binding, held.account_subject)
+        else:
+            raise _refuse(422, "CALENDAR_WINDOW_INVALID")
         await _admit(door)
         await calendar._check_read_binding(owner, binding)
         calendar.connections.require_current()
@@ -237,12 +244,10 @@ async def run_meeting_library(read: MeetingLibraryRead, **door: Any) -> dict[str
         return await _read_calendar_insights(read, **door)
     _require_enabled()
     owner = await _admit(door)
-    calendar, schedule, _, account = _artifacts(read.account_id)
+    calendar, _, resolver, account = _artifacts(read.account_id)
     try:
-        from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
-
         held = calendar.connections.require_current()
-        library = await CalendarInsightsService(schedule=schedule, account_id=account).library(
+        library = await resolver.insights.library(
             user_id=owner,
             date=read.date,
             time_zone=read.time_zone,
@@ -480,6 +485,7 @@ def _brief_model() -> type[BaseModel]:
 
 
 _route("/calendar/schedule/brief", _brief_model(), run_schedule_brief)
+_route("/calendar/insights", CalendarActivityRead, _read_calendar_insights)
 _route("/calendar/meetings/library", MeetingLibraryRead, run_meeting_library)
 _route("/calendar/meetings/files", MeetingFilesRead, run_meeting_files)
 _route("/calendar/meetings/file-link", MeetingFileLink, run_meeting_file_link)
