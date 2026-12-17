@@ -790,6 +790,193 @@ export {
 };
 
 const SOURCE_MAIL_REF_PATTERN = /^rs1\.[A-Za-z0-9_-]{32,2048}$/;
+const CONNECTOR_CONTINUATION_DEDUPE_WINDOW_MS = 2_500;
+const SETUP_PROMPT_CONNECTOR_STATUSES = new Set([
+  "connect_required",
+  "connection_required",
+  "not_connected",
+  "reconnect_required",
+  "reconnect_needed",
+  "needs_reauth",
+  "reauth_required",
+  "expired",
+  "permission_required",
+  "read_only",
+]);
+
+function normalizeConnectorCardProvider(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+  return trimmed === "google_drive" ? "drive" : trimmed;
+}
+
+function connectorCardMetaFromSurface(
+  surface: { dataModel?: Record<string, unknown> } | null | undefined,
+): { provider: string; isSetupPrompt: boolean } | null {
+  if (surface?.dataModel?.surfaceKind !== "connector_status") return null;
+  const provider = normalizeConnectorCardProvider(surface.dataModel.provider);
+  if (!provider) return null;
+  const rawStatus =
+    typeof surface.dataModel.status === "string"
+      ? surface.dataModel.status.trim().toLowerCase()
+      : "";
+  return {
+    provider,
+    isSetupPrompt: SETUP_PROMPT_CONNECTOR_STATUSES.has(rawStatus),
+  };
+}
+
+function connectorCardMetaFromExperience(
+  experience: AgentStructuredExperience,
+): { provider: string; isSetupPrompt: boolean } | null {
+  if (experience.type === "one.workspace_connector_setup.v1") {
+    const provider = normalizeConnectorCardProvider(experience.provider);
+    if (!provider) return null;
+    return {
+      provider,
+      isSetupPrompt: experience.status === "connect_required",
+    };
+  }
+  if (experience.type === "one.a2ui_surface.v1") {
+    return connectorCardMetaFromSurface(experience.surface);
+  }
+  return null;
+}
+
+/**
+ * Deduplicate duplicate connector status/setup cards across visible turns and
+ * retire stale connect/reconnect cards once an adjacent continuation answer
+ * has settled. Preserves original message object references when unchanged.
+ */
+export function pruneSupersededConnectorSurfaces(
+  visibleMessages: readonly AgentMessage[],
+  liveNativeVisual?: {
+    assistantMessageId: string;
+    surfaces: import("@/lib/a2ui/surface-store").A2uiSurfaces;
+  } | null,
+): AgentMessage[] {
+  if (visibleMessages.length <= 1) return [...visibleMessages];
+  const result = new Array<AgentMessage>(visibleMessages.length);
+  const newerConnectorProviders = new Set<string>();
+
+  for (let i = visibleMessages.length - 1; i >= 0; i -= 1) {
+    const message = visibleMessages[i]!;
+    if (message.role !== "assistant") {
+      result[i] = message;
+      continue;
+    }
+
+    const nextVisible = visibleMessages[i + 1];
+    const followedBySettledContinuation = Boolean(
+      nextVisible &&
+        nextVisible.role === "assistant" &&
+        nextVisible.status === "done" &&
+        !nextVisible.errorNotice,
+    );
+
+    const effectiveNativeSurfaces =
+      liveNativeVisual?.assistantMessageId === message.id
+        ? liveNativeVisual.surfaces
+        : message.nativeSurfaces;
+
+    const providersInMessage = new Set<string>();
+    const shouldDrop = (meta: { provider: string; isSetupPrompt: boolean }): boolean =>
+      newerConnectorProviders.has(meta.provider) ||
+      (meta.isSetupPrompt && followedBySettledContinuation);
+
+    let nativeChanged = false;
+    let nextNativeSurfaces = message.nativeSurfaces;
+    if (effectiveNativeSurfaces?.size) {
+      for (const [, surface] of effectiveNativeSurfaces.entries()) {
+        const meta = connectorCardMetaFromSurface(surface);
+        if (meta) providersInMessage.add(meta.provider);
+      }
+      if (message.nativeSurfaces?.size && liveNativeVisual?.assistantMessageId !== message.id) {
+        let kept: Map<string, import("@/lib/a2ui/surface-store").A2uiSurface> | null = null;
+        for (const [surfaceId, surface] of message.nativeSurfaces.entries()) {
+          const meta = connectorCardMetaFromSurface(surface);
+          if (meta && shouldDrop(meta)) {
+            if (!kept) {
+              kept = new Map(message.nativeSurfaces);
+            }
+            kept.delete(surfaceId);
+            nativeChanged = true;
+          }
+        }
+        if (nativeChanged) {
+          nextNativeSurfaces = kept && kept.size > 0 ? kept : undefined;
+        }
+      }
+    }
+
+    let experiencesChanged = false;
+    let nextExperiences = message.structuredExperiences;
+    if (message.structuredExperiences?.length) {
+      for (const entry of message.structuredExperiences) {
+        const meta = connectorCardMetaFromExperience(entry.experience);
+        if (meta) providersInMessage.add(meta.provider);
+      }
+      const filtered = message.structuredExperiences.filter((entry) => {
+        const meta = connectorCardMetaFromExperience(entry.experience);
+        if (!meta) return true;
+        return !shouldDrop(meta);
+      });
+      if (filtered.length !== message.structuredExperiences.length) {
+        experiencesChanged = true;
+        nextExperiences = filtered;
+      }
+    }
+
+    let legacyChanged = false;
+    let nextLegacyExperience = message.structuredExperience;
+    if (message.structuredExperience) {
+      const meta = connectorCardMetaFromExperience(message.structuredExperience);
+      if (meta) {
+        providersInMessage.add(meta.provider);
+        if (shouldDrop(meta)) {
+          legacyChanged = true;
+          nextLegacyExperience = null;
+        }
+      }
+    }
+
+    result[i] =
+      nativeChanged || experiencesChanged || legacyChanged
+        ? {
+            ...message,
+            nativeSurfaces: nextNativeSurfaces,
+            structuredExperiences: nextExperiences,
+            structuredExperience: nextLegacyExperience,
+          }
+        : message;
+
+    for (const provider of providersInMessage) {
+      newerConnectorProviders.add(provider);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Pure per-provider cooldown guard preventing duplicate hidden connector
+ * continuation turns when an OAuth grant fires both a DOM grant event and an
+ * inline intent callback within the same settlement window.
+ */
+export function shouldSkipDuplicateConnectorContinuation(
+  provider: ConnectorContinuationProvider,
+  nowMs: number,
+  busyProviders: ReadonlySet<ConnectorContinuationProvider>,
+  lastTriggeredAt: Map<ConnectorContinuationProvider, number>,
+  windowMs: number = CONNECTOR_CONTINUATION_DEDUPE_WINDOW_MS,
+): boolean {
+  if (busyProviders.has(provider)) return true;
+  const previous = lastTriggeredAt.get(provider);
+  if (previous !== undefined && nowMs - previous < windowMs) return true;
+  lastTriggeredAt.set(provider, nowMs);
+  return false;
+}
 const ChatTasksDialog = dynamic(() => import("./chat-tasks-dialog"), { ssr: false });
 const LocationChatActionPanel = dynamic(() => import("@/components/agent/location-chat-action-panel").then((module) => module.LocationChatActionPanel));
 const ComposerPortfolioUploadCard = dynamic(() =>
@@ -1779,6 +1966,7 @@ export function AgentChatWorkspace({
   const connectorInlineConnectRef = useRef<(provider: ConnectorContinuationProvider) => void>(() => undefined);
   const connectorCancelConnectRef = useRef<() => void>(() => undefined);
   const connectorContinueBusyRef = useRef<Set<ConnectorContinuationProvider>>(new Set());
+  const lastConnectorContinuationAtRef = useRef<Map<ConnectorContinuationProvider, number>>(new Map());
   const openConnectorSurface = useCallback((
     provider?: WorkspaceConnectorProvider,
     trigger?: HTMLButtonElement,
@@ -4463,6 +4651,15 @@ export function AgentChatWorkspace({
             settleConnectorMessage(pending);
             setPendingSpecialistDirective(current => ownsDirective(current) ? null : current);
           } else if (!sourceDirective) {
+            const latestAssistant = messagesRef.current.findLast(
+              (entry) => entry.role === "assistant" && !isHiddenContinuationMessage(entry),
+            );
+            if (latestAssistant) {
+              setSettledConnectorMessage({
+                localId: latestAssistant.id,
+                serverId: latestAssistant.serverMessageId,
+              });
+            }
             setPendingSpecialistDirective(null);
           }
           toast.success(kind === "calendar" ? "Calendar access updated." : inPlaceConnectCopy(kind, outcome), kind === "calendar" ? { className: calendarType.toast } : undefined);
@@ -4565,6 +4762,15 @@ export function AgentChatWorkspace({
           if (cancelled || workspaceOwnerIdRef.current !== ownerId) return;
           const label = getConnectorAdapter(provider).label;
           if (outcome === "connected") {
+            const latestAssistant = messagesRef.current.findLast(
+              (entry) => entry.role === "assistant" && !isHiddenContinuationMessage(entry),
+            );
+            if (latestAssistant) {
+              setSettledConnectorMessage({
+                localId: latestAssistant.id,
+                serverId: latestAssistant.serverMessageId,
+              });
+            }
             toast.success(`${label} access connected.`);
             if (conversationIdRef.current) {
               connectorContinueRef.current(provider);
@@ -12018,7 +12224,19 @@ export function AgentChatWorkspace({
       toast.info(`Open the conversation containing your ${adapter.label} request to continue.`, provider === "calendar" ? { className: calendarType.toast } : undefined);
       return;
     }
-    if (connectorContinueBusyRef.current.has(provider) || isChatLoading || isStreaming || isToolWorking) return;
+    if (
+      isChatLoading ||
+      isStreaming ||
+      isToolWorking ||
+      shouldSkipDuplicateConnectorContinuation(
+        provider,
+        Date.now(),
+        connectorContinueBusyRef.current,
+        lastConnectorContinuationAtRef.current,
+      )
+    ) {
+      return;
+    }
     connectorContinueBusyRef.current.add(provider);
     const spec = adapter.buildContinuation();
     // Re-enter the existing typed tools with this conversation's context and typed
@@ -12532,32 +12750,35 @@ export function AgentChatWorkspace({
   const liveNativeVisual = currentNativeTurnVisual(visualTurn, {
     ownerId: applicationOwnerId, vaultEpoch: vaultSessionEpoch, conversationId, vaultUnlocked: isVaultUnlocked,
   });
-  const visibleMessages = dedupeAdjacentAgentMessages(
-    messages.map(message => message.receiptPrivate && !isReceiptPrivateVisible(message.receiptPrivate, {
-      ownerId: applicationOwnerId,
-      isVaultUnlocked,
-      hasVaultKey: Boolean(vaultKey),
-      vaultEpoch: vaultSessionEpoch,
-      conversationId,
-      activeConversationIdRef: conversationIdRef.current,
-    }) ? redactReceiptAnswer(message) : message).filter((message) => {
-      if (message.id === "agent-greeting" || isHiddenContinuationMessage(message)) return false;
-      if (isEmptySettledAssistantMessage(message, liveNativeVisual)) {
-        return false;
-      }
-      if (
-        pendingSpecialistDirective &&
-        message.id !== calendarConnectAnchorId &&
-        message.id !== specialistDirectiveAnchorId &&
-        message.role === "assistant" &&
-        !(typeof message.text === "string" ? message.text : "").trim() &&
-        // An ended answer arrives with empty text and renders "Access ended".
-        !message.consentAccessEnded && !message.locationChatProposal && !message.planningActivity?.goalDraft
-      ) {
-        return false;
-      }
-      return true;
-    }),
+  const visibleMessages = pruneSupersededConnectorSurfaces(
+    dedupeAdjacentAgentMessages(
+      messages.map(message => message.receiptPrivate && !isReceiptPrivateVisible(message.receiptPrivate, {
+        ownerId: applicationOwnerId,
+        isVaultUnlocked,
+        hasVaultKey: Boolean(vaultKey),
+        vaultEpoch: vaultSessionEpoch,
+        conversationId,
+        activeConversationIdRef: conversationIdRef.current,
+      }) ? redactReceiptAnswer(message) : message).filter((message) => {
+        if (message.id === "agent-greeting" || isHiddenContinuationMessage(message)) return false;
+        if (isEmptySettledAssistantMessage(message, liveNativeVisual)) {
+          return false;
+        }
+        if (
+          pendingSpecialistDirective &&
+          message.id !== calendarConnectAnchorId &&
+          message.id !== specialistDirectiveAnchorId &&
+          message.role === "assistant" &&
+          !(typeof message.text === "string" ? message.text : "").trim() &&
+          // An ended answer arrives with empty text and renders "Access ended".
+          !message.consentAccessEnded && !message.locationChatProposal && !message.planningActivity?.goalDraft
+        ) {
+          return false;
+        }
+        return true;
+      }),
+    ),
+    liveNativeVisual,
   );
   const visibleMessageIds = visibleMessages.map((message) => message.id);
   const legacyLocationReviewAction = locationChatReviewEnabled && pendingSpecialistDirective
@@ -14847,6 +15068,25 @@ export function AgentChatWorkspace({
       hasChatAccess && !isStreaming
         ? {
             continueAfterConnectorSync: (continuation: ConnectorContinuationSpec) => {
+              if (
+                shouldSkipDuplicateConnectorContinuation(
+                  continuation.provider,
+                  Date.now(),
+                  connectorContinueBusyRef.current,
+                  lastConnectorContinuationAtRef.current,
+                )
+              ) {
+                return;
+              }
+              const latestAssistant = messagesRef.current.findLast(
+                (entry) => entry.role === "assistant" && !isHiddenContinuationMessage(entry),
+              );
+              if (latestAssistant) {
+                setSettledConnectorMessage({
+                  localId: latestAssistant.id,
+                  serverId: latestAssistant.serverMessageId,
+                });
+              }
               enqueuePromptRef.current(continuation.prompt, undefined, {
                 connectorContinuation: {
                   provider: continuation.provider,

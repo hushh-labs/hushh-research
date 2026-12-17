@@ -166,9 +166,11 @@ describe("Invitations for a private agent's own login", () => {
     load("private", [invite()]);
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Decline Design review" }));
-    const sheet = await screen.findByRole("dialog", { name: "Decline Design review" });
-    fireEvent.change(within(sheet).getByLabelText(/Reason/), { target: { value: "I have another commitment." } });
-    fireEvent.click(within(sheet).getByRole("button", { name: "Decline without email" }));
+    // The reason is asked for on the card itself, and Send Decline waits for it.
+    const form = await screen.findByRole("form", { name: "Decline Design review" });
+    expect(within(form).getByRole("button", { name: "Send Decline" })).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText("Reason for declining"), { target: { value: "I have another commitment." } });
+    fireEvent.click(within(form).getByRole("button", { name: "Send Decline" }));
     await waitFor(() => expect(mock.declineWithoutEmail).toHaveBeenCalledTimes(1));
     expect(mock.declineWithoutEmail.mock.calls[0]![0]).toMatchObject({ custody: "private" });
     expect(mock.declineWithoutEmail.mock.calls[0]![1]).toBe("I have another commitment.");
@@ -223,10 +225,14 @@ describe("Invitations for a shared owner", () => {
     load("shared", [invite({ calendar_id: "primary", id: "evt" })]);
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Decline Design review" }));
-    const sheet = await screen.findByRole("dialog", { name: "Decline Design review" });
-    expect(within(sheet).getByRole("button", { name: "Draft reply" })).toBeDisabled();
-    expect(within(sheet).getByRole("button", { name: "Decline without email" })).toBeInTheDocument();
+    const form = await screen.findByRole("form", { name: "Decline Design review" });
+    // Nothing is sent, and no email is drafted, until the owner has written one line.
+    expect(within(form).getByRole("button", { name: "Send Decline" })).toBeDisabled();
+    expect(within(form).getByRole("button", { name: "Write an email reply instead" })).toBeDisabled();
+    fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("form", { name: "Decline Design review" })).toBeNull();
     expect(mock.declineWithoutEmail).not.toHaveBeenCalled();
+    expect(mock.draftEmail).not.toHaveBeenCalled();
   });
 });
 
@@ -240,6 +246,44 @@ const offerPlan = () => plan({
 });
 const noConsentAsk = () => expect(screen.queryByText(/connect gmail|reconnect mail|allow mail|grant mail|enable mail|sign in to google/i)).not.toBeInTheDocument();
 
+describe("One's suggested time on a clashing invitation", () => {
+  it("leads with the soonest free time and says who is free for it, never calling an unreadable calendar free", async () => {
+    load("shared", [invite({ calendar_id: "primary", id: "evt" })], busy);
+    board();
+    expect(await screen.findByText("Overlaps Client call")).toBeInTheDocument();
+    const trying = await screen.findByRole("button", { name: "Try 11:00 am–11:30 am" });
+    // You and Maya are free at 11:00; Guest One's calendar is not shared, so they are Unknown, not Free.
+    const badge = await screen.findByRole("button", { name: "2 of 3 free, show who" });
+    expect(badge).toHaveTextContent("2/3 free");
+    fireEvent.click(trying);
+    const grid = screen.getByRole("group", { name: "Availability for 11:00 am–11:30 am" });
+    const states = Object.fromEntries(within(grid).getAllByRole("listitem").map(row => [row.firstElementChild!.textContent, row.lastElementChild!.textContent]));
+    expect(states).toEqual({ You: "Free", "Maya Desai": "Free", "Guest One": "Unknown" });
+    expect(mock.readInvitationDayView).toHaveBeenCalledWith(expect.objectContaining({ date: "2030-10-14" }));
+  });
+
+  it("counts a person busy when the suggested time overlaps their meeting", async () => {
+    mock.readInvitationDayView.mockImplementation(async ({ date }: { date: string }) => dayView(date, { people: [
+      { key: "p0", label: "Maya Desai", organizer: true, state: "known", reason: null, busy: [{ start: Date.parse(at("11:15")), end: Date.parse(at("11:45")) }] },
+    ] }));
+    load("shared", [invite({ calendar_id: "primary", id: "evt" })], busy);
+    board();
+    fireEvent.click(await screen.findByRole("button", { name: "1 of 2 free, show who" }));
+    expect(within(screen.getByRole("group", { name: /^Availability for / })).getByText("Busy")).toBeInTheDocument();
+  });
+
+  it("proposes the suggested time in one tap as a reviewed email, sending nothing yet", async () => {
+    mock.draftEmail.mockResolvedValue(offerPlan());
+    load("shared", [invite({ calendar_id: "primary", id: "evt" })], busy);
+    board();
+    fireEvent.click(await screen.findByRole("button", { name: "Try 11:00 am–11:30 am" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Propose 11:00 am–11:30 am" }));
+    await screen.findByRole("dialog", { name: "Review your reply" });
+    expect(mock.draftEmail.mock.calls[0]![1]).toMatchObject({ opening: { start_at: at("11:00"), end_at: at("11:30") } });
+    expect(mock.sendEmailReply).not.toHaveBeenCalled();
+  });
+});
+
 describe("Email, offered times and holds, for either hosting", () => {
   it("turns one line into an editable email and sends exactly what the owner left", async () => {
     mock.draftEmail.mockResolvedValue(plan());
@@ -247,9 +291,11 @@ describe("Email, offered times and holds, for either hosting", () => {
     load("private", [invite()]);
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Decline Design review" }));
+    const form = await screen.findByRole("form", { name: "Decline Design review" });
+    fireEvent.change(within(form).getByLabelText("Reason for declining"), { target: { value: "I have another commitment." } });
+    // Writing to the organizer is still one tap away: it opens the same reviewed email draft.
+    fireEvent.click(within(form).getByRole("button", { name: "Write an email reply instead" }));
     const reason = await screen.findByRole("dialog", { name: "Decline Design review" });
-    expect(within(reason).getByRole("button", { name: "Draft reply" })).toBeDisabled();
-    fireEvent.change(within(reason).getByLabelText(/Reason/), { target: { value: "I have another commitment." } });
     fireEvent.click(within(reason).getByRole("button", { name: "Draft reply" }));
     const review = await screen.findByRole("dialog", { name: "Review your reply" });
     expect(mock.draftEmail.mock.calls[0]![0]).toMatchObject({ custody: "private" });
@@ -270,8 +316,10 @@ describe("Email, offered times and holds, for either hosting", () => {
     load("private", [invite()]);
     board();
     fireEvent.click(await screen.findByRole("button", { name: "Decline Design review" }));
+    const form = await screen.findByRole("form", { name: "Decline Design review" });
+    fireEvent.change(within(form).getByLabelText("Reason for declining"), { target: { value: "Another commitment." } });
+    fireEvent.click(within(form).getByRole("button", { name: "Write an email reply instead" }));
     const sheet = await screen.findByRole("dialog", { name: "Decline Design review" });
-    fireEvent.change(within(sheet).getByLabelText(/Reason/), { target: { value: "Another commitment." } });
     fireEvent.click(within(sheet).getByRole("button", { name: "Draft reply" }));
     expect(await within(sheet).findByRole("alert")).toHaveTextContent("Mail can’t send this email right now, so nothing was changed.");
     noConsentAsk();

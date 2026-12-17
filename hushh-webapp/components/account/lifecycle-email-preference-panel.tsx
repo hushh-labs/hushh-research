@@ -22,9 +22,9 @@ export const ACTION_REMINDERS_TITLE = "Action and request reminders";
 export const ACTION_REMINDERS_DESCRIPTION =
   "Pending location, document, access, wallet, and advisor requests, Circle invites, and expiring calendar holds.";
 
-export const NUDGES_AND_GUIDES_TITLE = "Post-visit and workflow nudges";
+export const NUDGES_AND_GUIDES_TITLE = "Tips and follow-ups";
 export const NUDGES_AND_GUIDES_DESCRIPTION =
-  "Post-visit place rating prompts, ended check-in wrap-ups, unfinished workflow reminders, and subagent guides.";
+  "Rate a place after a visit, wrap up a check-in, finish something you started, and short guides.";
 
 export const QUIET_HOURS_TITLE = "Quiet hours";
 export const QUIET_HOURS_DESCRIPTION =

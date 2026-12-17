@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
-import { CheckCircle2, ChevronDown, Plus } from "@/components/icons";
+import { Check, ChevronDown, Plus, Users } from "@/components/icons";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TaskDialogContent, TaskSurfaceBody, TaskSurfaceFooter } from "@/lib/morphy-ux/ui/task-surfaces";
@@ -13,9 +13,11 @@ import mailStyles from "@/components/gmail/mail-workspace.module.css";
 import own from "./calendar-account-switcher.module.css";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import { verifiedCalendarAccountPhoto, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
+import { ACCOUNT_DOTS, accountSlot } from "@/lib/calendar/calendar-timeline-model";
+import type { CSSProperties } from "react";
 
 const ALL = "all";
-const ROW = `${styles.accountRow} min-h-14 rounded-[16px] px-3.5 text-[16px]`;
+const ROW = `${styles.accountRow} ${own.menuRow} min-h-[52px] rounded-[12px] px-2.5`;
 const RADIO = `${ROW} pl-3.5 [&>span:first-child]:hidden`;
 
 /** What the account is, read from its own address: "gmail.com" is Gmail, "hushh.ai" is Hushh. Nothing is invented. */
@@ -52,7 +54,10 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
   // Said only for the real ceiling, never for an agent that has not listed its accounts.
   const atLimit = accounts.length >= limit && limit >= MAX_CALENDAR_ACCOUNTS;
   const busy = disabled || manage.busy;
-  const checked = <CheckCircle2 aria-label="Selected" className="size-5 text-[color:var(--app-accent)]" />;
+  // The chosen row ends in a filled blue circle with a white tick.
+  const checked = <span className={own.tick} role="img" aria-label="Selected"><Check aria-hidden size={12} strokeWidth={2.5} /></span>;
+  const ids = accounts.map(account => account.account_id);
+  const dotOf = (accountId: string) => ({ "--dot": ACCOUNT_DOTS[accountSlot(ids, accountId)] }) as CSSProperties;
   const accessory = (children: React.ReactNode) => <TopBarRouteAccessory>
     <div className={`${styles.accessory} ${mailStyles.typography}`} data-testid="calendar-account-switcher" data-placement="top-bar">{children}</div>
   </TopBarRouteAccessory>;
@@ -61,35 +66,43 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
   return <>
     {accessory(<DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className={styles.chip} disabled={disabled} aria-label={`${includeAll ? "Show schedule for" : "Manage accounts,"} ${label}`} data-testid="calendar-account-chip">
+        <button type="button" className={`${styles.chip} ${own.pill}`} disabled={disabled} aria-label={`${includeAll ? "Show schedule for" : "Manage accounts,"} ${label}`} data-testid="calendar-account-chip">
+          {chosen ? <i className={own.pillDot} style={dotOf(chosen.account_id)} aria-hidden="true" /> : null}
           <span className={styles.chipEmail}>{label}</span>
           <ChevronDown aria-hidden="true" className={`size-4 shrink-0 ${styles.chevron}`} />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" sideOffset={10} collisionPadding={16} className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu}`} data-one-type-scale="16-14-12">
+      <DropdownMenuContent align="end" sideOffset={10} collisionPadding={16} className={`${mailStyles.typography} ${mailStyles.portal} ${styles.accountMenu} ${own.menu}`} data-one-type-scale="16-14-12">
         <DropdownMenuLabel className={own.menuLabel}>{includeAll ? "Show schedule for" : "Calendar account"}</DropdownMenuLabel>
         <DropdownMenuRadioGroup aria-label="Calendars" value={all ? ALL : chosen?.account_id ?? ""} onValueChange={onSelect}>
           {includeAll && accounts.length > 1 ? <DropdownMenuRadioItem value={ALL} disabled={busy} className={RADIO}>
+            <span className={own.slot} data-tone="all" aria-hidden="true"><Users size={16} strokeWidth={1.75} /></span>
             <span className={own.stack}><strong>All calendars</strong><small>{usable.length} accounts</small></span>
             <span className={styles.accountMeta}>{all ? checked : null}</span>
           </DropdownMenuRadioItem> : null}
           {usable.map(account => <DropdownMenuRadioItem key={account.account_id} value={account.account_id} disabled={busy} className={RADIO}>
-            <CalendarPersonAvatar name={account.google_email || "Google account"} size="sm" source="hussh"
-              photoUrl={people ? verifiedCalendarAccountPhoto(account, account.google_email || "", people) : null} />
+            <span className={own.slot} style={dotOf(account.account_id)}>
+              <CalendarPersonAvatar name={account.google_email || "Google account"} size="sm" source="hussh"
+                photoUrl={people ? verifiedCalendarAccountPhoto(account, account.google_email || "", people) : null} />
+              <i className={own.status} aria-hidden="true" />
+            </span>
             <span className={own.stack}><strong>{account.google_email || "Google account"}</strong><small>{calendarAccountKind(account.google_email)}</small></span>
             <span className={styles.accountMeta}>{!all && account.account_id === chosen?.account_id ? checked : null}</span>
           </DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup>
         {/* An account whose permission lapsed still counts toward the limit. Choosing it opens Google sign-in directly. */}
         {lapsed.map(account => <DropdownMenuItem key={account.account_id} disabled={busy} className={ROW} onSelect={() => manage.onReconnect(account.account_id)}>
+          <span className={own.slot} style={dotOf(account.account_id)} data-lapsed="true" aria-hidden="true">{(account.google_email || "G").charAt(0).toUpperCase()}<i className={own.status} /></span>
           <span className={own.stack}><strong>{account.google_email || "Google account"}</strong><small>Sign in again</small></span>
           <span className={styles.accountMeta}><span className={styles.lapsedDot} aria-hidden="true" /><span className="sr-only">Sign-in needed</span></span>
         </DropdownMenuItem>)}
         <DropdownMenuSeparator className={styles.menuRule} />
-        {canAdd ? <DropdownMenuItem disabled={busy} className={`${ROW} min-h-12 ${styles.addRow}`} onSelect={() => manage.onAddAccount()}>
-          <span className={styles.addIcon} aria-hidden="true"><Plus className="size-4" /></span><span>Add account</span>
+        {canAdd ? <DropdownMenuItem disabled={busy} className={`${ROW} ${styles.addRow}`} onSelect={() => manage.onAddAccount()}>
+          <span className={own.slot} data-tone="add" aria-hidden="true"><Plus size={16} strokeWidth={1.75} /></span>
+          <span className={own.stack}><strong>Add account</strong></span>
+          <span className={own.count} aria-hidden="true">{accounts.length}/{limit}</span>
         </DropdownMenuItem> : null}
-        <DropdownMenuItem disabled={busy} className={`${ROW} min-h-12 ${own.link}`} onSelect={() => setManaging(true)}>Manage calendars</DropdownMenuItem>
+        <DropdownMenuItem disabled={busy} className={`${ROW} ${own.link}`} onSelect={() => setManaging(true)}>Manage calendars</DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>)}
     <Dialog modal open={managing} onOpenChange={setManaging}>

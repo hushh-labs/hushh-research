@@ -1963,10 +1963,19 @@ async def run_one_live_session(
             return
 
     async def _pump_live_events() -> None:
+        from hushh_mcp.one_adk.action_tools import bind_live_voice_owner_scope
         from hushh_mcp.services.product_activity import bind_execution_surface
 
         with bind_execution_surface("voice"):
-            await _pump_live_events_inner()
+            if private is not None:
+                with bind_live_voice_owner_scope(
+                    user_id=private.user_id,
+                    session_id=session_id,
+                    require_access=private.require_access,
+                ):
+                    await _pump_live_events_inner()
+            else:
+                await _pump_live_events_inner()
 
     async def _pump_live_events_inner() -> None:
         nonlocal turn_count, active_resume_ref

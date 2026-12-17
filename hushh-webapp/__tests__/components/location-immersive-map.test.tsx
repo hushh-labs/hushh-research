@@ -1265,10 +1265,13 @@ describe("LocationImmersiveMap demo experience", () => {
     // subtitle reading "Sharing with 1", which is two true statements about
     // two different audiences stacked as though they were one.
     expect(screen.getByText("No one sharing yet")).toBeInTheDocument();
-    // The row below the header is where the audience is named in full.
     expect(
-      screen.getByText("No one is sharing their location"),
+      screen.getByText("Pins appear when someone shares."),
     ).toBeInTheDocument();
+    // Redundant empty row removed per Report 3 (F19/T7/U6).
+    expect(
+      screen.queryByText("No one is sharing their location"),
+    ).not.toBeInTheDocument();
     expect(
       screen.queryByText("0 people sharing with you"),
     ).not.toBeInTheDocument();
@@ -2246,7 +2249,7 @@ describe("LocationImmersiveMap demo experience", () => {
 
     seedConsentedRenderer();
     render(<LocationImmersiveMap surface="check-in" />);
-    expect(screen.getByText("Checking you in…")).toBeInTheDocument();
+    expect(screen.getByText("Finding places near you…")).toBeInTheDocument();
     expect(
       screen.getByText("Getting the map and nearby places ready."),
     ).toBeInTheDocument();
@@ -2258,7 +2261,7 @@ describe("LocationImmersiveMap demo experience", () => {
       );
     });
   });
-  it("keeps Checking you in visible after the map starts until the check-in setup settles", async () => {
+  it("keeps Finding places near you visible after the map starts until the check-in setup settles", async () => {
     experienceHarness.demoMode = false;
     experienceHarness.nearbyAvailable = true;
     experienceHarness.startupHeld = true;
@@ -2267,7 +2270,7 @@ describe("LocationImmersiveMap demo experience", () => {
     seedConsentedRenderer();
     render(<LocationImmersiveMap surface="check-in" />);
     await waitFor(() => expect(mapHarness.map.setOnMarkerClickListener).toHaveBeenCalled());
-    expect(screen.getByText("Checking you in…")).toBeInTheDocument();
+    expect(screen.getByText("Finding places near you…")).toBeInTheDocument();
     expect(screen.getByTestId("nearby-check-in-sheet-mock")).toHaveAttribute("data-open", "false");
     fireEvent.click(screen.getByTestId("finish-check-in-startup"));
     await waitFor(() => expect(screen.queryByTestId("one-location-map-loading")).toBeNull());
@@ -2444,6 +2447,9 @@ describe("LocationImmersiveMap demo experience", () => {
     );
     expect(screen.getByTestId("one-location-map-close")).toHaveAccessibleName(
       "Back to Location",
+    );
+    expect(screen.getByTestId("one-location-map-close")).toHaveTextContent(
+      "Back",
     );
     // Check-in's own route opens the sheet on arrival, and while it is open
     // the pill is the one control on screen with nothing to do -- its whole
@@ -3066,7 +3072,7 @@ describe("LocationImmersiveMap reported map defects", () => {
 
     await waitFor(() => {
       expect(toast.message).toHaveBeenCalledWith(
-        "Ghost Mode is on, and you aren't sharing with anyone yet.", { className: connectTypography.toast },
+        "Your live location stays hidden, and you aren't sharing with anyone yet.", { className: connectTypography.toast },
       );
     });
     expect(serviceHarness.storeEnvelope).not.toHaveBeenCalled();
@@ -3114,20 +3120,18 @@ describe("LocationImmersiveMap reported map defects", () => {
     const ghost = screen.getByTestId("one-location-map-ghost-toggle");
     expect(ghost).toHaveAttribute("role", "switch");
     expect(ghost).toHaveAttribute("data-state", "checked");
-    // The switch is the whole control now: a name and an on/off state, with
-    // no paragraph under it restating what the two rows above already say.
     expect(screen.getByTestId("one-location-map-ghost")).toHaveTextContent(
-      /^Ghost Mode$/,
+      "Hide my location",
+    );
+    expect(screen.getByTestId("one-location-map-ghost")).toHaveTextContent(
+      "Your live location stays hidden.",
     );
 
-    // Check-in is still here and still one tap away -- it is just no longer
-    // the loudest thing on a sheet that is not about it.
     const checkIn = screen.getByTestId("one-location-map-nearby-check-in");
     expect(checkIn).toBeInTheDocument();
     expect(checkIn).toHaveTextContent("Check in");
     expect(checkIn).toHaveAccessibleName("Check in");
-    expect(checkIn.className).toContain("underline");
-    expect(checkIn.className).not.toContain("bg-");
+    expect(checkIn.className).not.toContain("underline");
   });
 
   it("never lets the viewer's own Ghost Mode empty their map", async () => {
@@ -3345,7 +3349,7 @@ describe("LocationImmersiveMap reported map defects", () => {
     const checkIn = screen.getByTestId("one-location-map-nearby-check-in");
     expect(checkIn).toHaveTextContent("Check in");
     expect(checkIn).toHaveAccessibleName("Check in");
-    expect(checkIn.className).toContain("underline");
+    expect(checkIn.className).not.toContain("underline");
     // Inside the tray body, so the sheet's own height math already accounts
     // for it and nothing new has to be measured.
     expect(
@@ -3413,7 +3417,7 @@ describe("LocationImmersiveMap reported map defects", () => {
     expect(screen.getByTestId("one-location-map-locate")).toBeInTheDocument();
   });
 
-  it("answers Everyone instead of sitting disabled when no one shares with you", async () => {
+  it("removes the redundant empty incoming row and offers primary Share my location + secondary Check in", async () => {
     serviceHarness.getState.mockResolvedValue({
       recipients: [],
       ownerGrants: [],
@@ -3425,19 +3429,57 @@ describe("LocationImmersiveMap reported map defects", () => {
 
     await renderReadyMap();
 
-    const everyone = screen.getByTestId("one-location-map-show-everyone");
-    // Never disabled: a disabled control gives no reason, and on a touch screen
-    // is indistinguishable from a broken one.
-    expect(everyone).not.toBeDisabled();
+    expect(screen.getByText("No one sharing yet")).toBeInTheDocument();
+    expect(
+      screen.getByText("Pins appear when someone shares."),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId("one-location-map-show-everyone"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText("No one is sharing their location"),
+    ).not.toBeInTheDocument();
 
-    vi.mocked(toast.message).mockClear();
-    fireEvent.click(everyone);
+    const shareButton = screen.getByTestId("one-location-map-share-location");
+    expect(shareButton).toHaveTextContent("Share my location");
+    fireEvent.click(shareButton);
+    expect(navigationHarness.push).toHaveBeenCalledWith("/one/location?action=share");
+  });
 
-    await waitFor(() => {
-      expect(toast.message).toHaveBeenCalledWith(
-        "No one is sharing a live location with you yet.", { className: connectTypography.toast },
-      );
+  it("shows a dismissible inline LocationPermissionRecoveryCard when locateMe hits permission denial", async () => {
+    serviceHarness.getState.mockResolvedValue({
+      recipients: [],
+      ownerGrants: [],
     });
+    serviceHarness.getMapState.mockResolvedValue({
+      markers: [],
+      preferences: { presenceMode: "ghost" },
+    });
+
+    await renderReadyMap();
+
+    const denied = new Error("Location permission was not granted.");
+    denied.name = "LocationPermissionDeniedError";
+    serviceHarness.captureCurrentPosition.mockRejectedValueOnce(denied);
+    vi.mocked(toast.error).mockClear();
+
+    fireEvent.click(screen.getByTestId("one-location-map-locate"));
+
+    const recovery = await screen.findByTestId(
+      "one-location-map-permission-recovery",
+    );
+    expect(recovery).toBeInTheDocument();
+    expect(
+      within(recovery).getByTestId("location-permission-recovery"),
+    ).toBeInTheDocument();
+    expect(toast.error).not.toHaveBeenCalled();
+
+    fireEvent.click(
+      within(recovery).getByRole("button", { name: "Dismiss location help" }),
+    );
+    expect(
+      screen.queryByTestId("one-location-map-permission-recovery"),
+    ).not.toBeInTheDocument();
   });
 
   it.each([

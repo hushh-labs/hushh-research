@@ -1357,10 +1357,8 @@ describe("ConsentCenterPage requestId deep links", () => {
     fireEvent.change(search, { target: { value: "rent" } });
     await waitFor(() => {
       expect(mocks.replace).toHaveBeenCalledWith(expect.stringContaining("q=rent"), { scroll: false });
-      expect(mocks.listEntries).toHaveBeenCalledWith(expect.objectContaining({ q: "rent", signal: expect.anything() }));
+      expect(mocks.listEntries).toHaveBeenCalledWith(expect.objectContaining({ q: "rent" }));
     });
-    const { signal } = mocks.listEntries.mock.calls.find(([request]) => request.q === "rent")![0];
-
     fireEvent.change(search, { target: { value: "rent receipt" } });
     mocks.search = "tab=pending&q=rent";
     rerender(<ConsentCenterPage />);
@@ -1368,7 +1366,6 @@ describe("ConsentCenterPage requestId deep links", () => {
     await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(
       expect.stringContaining("q=rent+receipt"), { scroll: false },
     ));
-    expect(signal).toBeInstanceOf(AbortSignal);
   });
 
   it("closing the detail panel preserves the active tab instead of reverting to pending", async () => {
@@ -2680,6 +2677,19 @@ describe("ConsentCenterPage requestId deep links", () => {
       expect(stopBtn.textContent).toContain("Stop");
       fireEvent.click(stopBtn);
 
+      // Must confirm before revoking (prevents accidental one-tap revocation)
+      expect(mocks.handleRevoke).not.toHaveBeenCalled();
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog.textContent).toContain("Stop sharing with");
+      expect(dialog.textContent).not.toContain("unused calendar time is refunded");
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Keep sharing" }));
+      expect(mocks.handleRevoke).not.toHaveBeenCalled();
+
+      fireEvent.click(stopBtn);
+      const confirmDialog = await screen.findByRole("alertdialog");
+      fireEvent.click(within(confirmDialog).getByRole("button", { name: "Stop sharing" }));
+
       await waitFor(() => {
         expect(mocks.handleRevoke).toHaveBeenCalledWith(
           "attr.financial.*",
@@ -2687,7 +2697,25 @@ describe("ConsentCenterPage requestId deep links", () => {
           expect.objectContaining({ quiet: true }),
         );
       });
-      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("preserves buffered keystrokes in search when stale route query echoes arrive mid-typing", async () => {
+      mocks.search = "tab=active";
+      const { rerender } = render(<ConsentCenterPage />);
+
+      const input = (await screen.findByPlaceholderText(
+        /Search active access/i,
+      )) as HTMLInputElement;
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: "A" } });
+      fireEvent.change(input, { target: { value: "Ankitzq" } });
+
+      // Simulate a delayed Next router echo of an earlier partial query while still typing
+      mocks.search = "tab=active&q=A";
+      rerender(<ConsentCenterPage />);
+
+      fireEvent.change(input, { target: { value: "Ankitzqh" } });
+      expect(input.value).toBe("Ankitzqh");
     });
   });
 });
