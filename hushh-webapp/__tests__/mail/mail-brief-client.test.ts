@@ -162,6 +162,16 @@ describe("what comes back", () => {
     expect(parsed.updates[0]?.action).toEqual({ kind: "thank", sourceId: id("yes"), draft: "Thank you, Priya." });
   });
 
+  it("uses the optional received address separately from the sender label", () => {
+    const [card] = parseMailBrief(brief({ attention: [attention({ evidence: [
+      evidence({ from: "other@example.test", sender_address: "maya@example.test" }),
+      evidence({ from: "sender@example.test" }),
+      evidence({ direction: "sent", from: "You", sender_address: "owner@example.test" }),
+    ] })] })).attention;
+
+    expect(card?.evidence.map(row => row.senderAddress)).toEqual(["maya@example.test", undefined, undefined]);
+  });
+
   it("treats an answer that does not describe the brief as a failure, never as an empty brief", () => {
     const bad: unknown[] = [
       null,

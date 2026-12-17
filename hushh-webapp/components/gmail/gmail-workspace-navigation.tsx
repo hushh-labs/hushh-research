@@ -6,6 +6,8 @@ import { TopShellTabs } from "@/components/app-ui/top-shell-tabs";
 import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
 import { ROUTES } from "@/lib/navigation/routes";
 
+import styles from "./mail-workspace.module.css";
+
 /**
  * Overview, Follow-ups and Receipts are the three Mail tabs. `kyc` is not one of
  * them: it names the KYC request-and-review screen, which is its own route and
@@ -77,11 +79,12 @@ export function GmailWorkspacePanels({
       panelInset="none"
       viewportMinHeight="fill"
       heightMode="active"
+      className={styles.workspacePanels}
     >
       {OPTIONS.map((option) => (
         // Tabs sit side by side in the pager. Each one is cut off at its own edge, so the soft shadow of a
         // card that reaches the edge never shows as a grey strip inside the tab next to it.
-        <div key={option.value} className="space-y-4 overflow-x-clip">
+        <div key={option.value} className={`space-y-4 overflow-x-clip ${styles.workspacePanel}`}>
           {panels[option.value]}
         </div>
       ))}
