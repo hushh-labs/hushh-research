@@ -7459,6 +7459,8 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
  * solid canvas-coloured strip with a 1px hairline under it, so nothing scrolls through a translucent mask. */
 html:not(.dark) [data-app-shell-root="true"]:has([data-calendar-account-board]) {
   --app-grouped-background: #f6f8fb;
+  /* Declared again here because the :root value was already resolved there and would not follow the line above. */
+  --app-layout-surface: var(--app-grouped-background);
   --calendar-chrome-hairline: #e6eaf0;
 }
 html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) {
