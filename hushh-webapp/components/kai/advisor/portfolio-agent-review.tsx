@@ -209,7 +209,7 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
     return [...model.canonicalModel.positions]
       .filter((p) => !p.isCashEquivalent && p.marketValue > 0)
       .sort((a, b) => b.marketValue - a.marketValue)
-      .slice(0, 6)
+      .slice(0, 5)
       .map((pos) => ({
         symbol: pos.displaySymbol,
         name: pos.name || pos.displaySymbol,
@@ -225,6 +225,7 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
   if (!topPositions.length) return null;
 
   const largest = topPositions[0]!;
+  const listedWeightSum = topPositions.reduce((sum, row) => sum + row.weightPct, 0);
   const spreadAssessment =
     largest.weightPct >= 25
       ? "heavily concentrated in one holding"
@@ -238,7 +239,9 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
       <SurfaceCardContent className="space-y-3 p-4">
         <div className="flex items-center justify-between gap-2">
           <h3 className="ui-text-section-label">Position weights &amp; concentration</h3>
-          <span className="text-xs text-muted-foreground">Top {topPositions.length} holdings</span>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            Top {topPositions.length} holdings · {listedWeightSum.toFixed(1)}%
+          </span>
         </div>
         <p className="text-sm leading-snug text-foreground" data-testid="position-weights-plain-summary">
           Your biggest holding is <strong>{largest.name}</strong> at{" "}
@@ -249,7 +252,7 @@ function PortfolioTopPositionsCard({ model }: { model: DashboardViewModel }) {
             <div key={row.symbol} className="space-y-1">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <div className="flex min-w-0 items-center gap-2">
-                  <SymbolAvatar symbol={row.symbol} name={row.name} size="sm" logo={false} />
+                  <SymbolAvatar symbol={row.symbol} name={row.name} size="sm" logo loading="eager" />
                   <span className="font-semibold text-foreground">{row.symbol}</span>
                   <span className="truncate text-muted-foreground">{row.name}</span>
                 </div>
@@ -303,11 +306,13 @@ export function PortfolioAgentReview({
   initialModel,
   controller,
   onConnectAdvisor,
+  onPersonaSaved,
 }: {
   context: FinanceShareContext;
   initialModel?: DashboardViewModel;
   controller: PortfolioReviewController;
   onConnectAdvisor: () => void;
+  onPersonaSaved?: (preferences: KaiPreferences) => void;
 }) {
   const { state, input, review, refresh } = controller;
   const disclosureId = useId();
@@ -401,6 +406,7 @@ export function PortfolioAgentReview({
                 onOpenChange={setPersonaOpen}
                 onSaved={(value) => {
                   setSavedPreferences(value);
+                  onPersonaSaved?.(value);
                 }}
               />
             ) : null}

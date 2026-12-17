@@ -22,7 +22,7 @@ import { MessagesBackButton } from "@/components/direct-messages/messages-back-b
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Lock, Plus, RefreshCw, Search, UsersRound } from "@/components/icons";
+import { ArrowLeft, Lock, Plus, RefreshCw, Search, UsersRound, X } from "@/components/icons";
 import { EmptyState } from "@/lib/morphy-ux/ui/surface-primitives";
 import styles from "./circle-messages-pane.module.css";
 import peopleStyles from "@/components/direct-messages/direct-messages-page.module.css";
@@ -58,6 +58,7 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
   const loading = loadingScope === directoryScope;
   const error = errorScope === directoryScope;
   const [search, setSearch] = useState("");
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [refreshRevision, setRefreshRevision] = useState(0);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [chatHeaderActionsHost, setChatHeaderActionsHost] = useState<HTMLDivElement | null>(null);
@@ -213,10 +214,23 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
       </header>
       <div className={peopleStyles.inboxSearch}>
         <label className={peopleStyles.inboxSearchField}>
-          <Search className="size-4" aria-hidden="true" />
+          <Search className="size-4 shrink-0" aria-hidden="true" />
           <span className="sr-only">Search circles</span>
-          <input className={styles.searchInput} type="search" value={search} onChange={event => setSearch(event.target.value)}
+          <input ref={searchInputRef} className={styles.searchInput} type="search" value={search} onChange={event => setSearch(event.target.value)}
             placeholder="Search circles" aria-label="Search circles" />
+          {search ? (
+            <button
+              type="button"
+              className={peopleStyles.inboxSearchClear}
+              aria-label="Clear circle search"
+              onClick={() => {
+                setSearch("");
+                searchInputRef.current?.focus();
+              }}
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
         </label>
       </div>
       {laneSwitcher}
