@@ -133,7 +133,8 @@ def findings_for(
         code=snapshot.code,
         findings=None if withheld or not text else text[:FINDINGS_MAX_CHARS],
         findings_withheld=withheld,
-        sources=tuple(sources)[:MAX_SOURCES],
+        # A page link can carry what the person typed, so it is withheld too.
+        sources=() if withheld else tuple(sources)[:MAX_SOURCES],
     )
 
 
