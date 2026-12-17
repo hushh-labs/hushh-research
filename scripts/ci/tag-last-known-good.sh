@@ -105,17 +105,50 @@ if [ -z "$(git config user.name || true)" ]; then
   git config user.name "github-actions[bot]"
 fi
 
+# Retry transient GitHub remote tag push timeouts (e.g. workflow-scope check
+# timeout observed on healthy production run 49965374515) with bounded backoff.
 git tag -a "$TAG" "$SHA" -m "$MESSAGE"
-git push origin "refs/tags/${TAG}"
+attempt=1
+delay=5
+until git push origin "refs/tags/${TAG}"; do
+  if [ "$attempt" -ge 3 ]; then
+    echo "[tag-last-known-good] git push origin refs/tags/${TAG} failed after 3 attempts." >&2
+    exit 1
+  fi
+  echo "[tag-last-known-good] Transient push failure on attempt ${attempt}/3; retrying in ${delay}s..." >&2
+  sleep "$delay"
+  attempt=$((attempt + 1))
+  delay=$((delay * 3))
+done
 
 # Force-move only this one ref, not a general force-push — deliberately
 # scoped so it can never touch a branch or another tag.
 git tag -fa "$LATEST_REF" "$SHA" -m "$MESSAGE"
+attempt=1
+delay=5
 if [ "$ENVIRONMENT" = production ]; then
-  git push origin "refs/tags/${LATEST_REF}" \
-    "--force-with-lease=refs/tags/${LATEST_REF}:${LATEST_EXPECTED_OID}"
+  until git push origin "refs/tags/${LATEST_REF}" \
+    "--force-with-lease=refs/tags/${LATEST_REF}:${LATEST_EXPECTED_OID}"; do
+    if [ "$attempt" -ge 3 ]; then
+      echo "[tag-last-known-good] git push origin refs/tags/${LATEST_REF} failed after 3 attempts." >&2
+      exit 1
+    fi
+    echo "[tag-last-known-good] Transient latest-ref push failure on attempt ${attempt}/3; retrying in ${delay}s..." >&2
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay * 3))
+  done
 else
-  git push origin "refs/tags/${LATEST_REF}" --force
+  until git push origin "refs/tags/${LATEST_REF}" --force; do
+    if [ "$attempt" -ge 3 ]; then
+      echo "[tag-last-known-good] git push origin refs/tags/${LATEST_REF} failed after 3 attempts." >&2
+      exit 1
+    fi
+    echo "[tag-last-known-good] Transient latest-ref push failure on attempt ${attempt}/3; retrying in ${delay}s..." >&2
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay * 3))
+  done
 fi
 
 echo "[tag-last-known-good] Tagged ${SHA8} as ${TAG} and moved ${LATEST_REF} to it."
