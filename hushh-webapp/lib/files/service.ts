@@ -34,6 +34,12 @@ export type FileEntry = {
   revision: number;
   organization?: { state: string; code?: string };
 };
+export type FilesPurgeReceipt = {
+  operation: "purge";
+  files: number;
+  folders: number;
+  alreadyComplete?: boolean;
+};
 export type FilesPage = {
   entries: FileEntry[];
   cursor: string;
@@ -330,6 +336,18 @@ export const FilesService = {
     );
     invalidateFilesMutationCache(filesCacheOwner());
     notifyPodFilesUpdated(operation);
+    return res;
+  },
+  /** Delete a trashed entry for good. Callers ask the owner first. */
+  purge: async (entry: FileEntry, signal?: AbortSignal) => {
+    const res = await json<FilesPurgeReceipt>(
+      "purge",
+      { file_id: entry.id, revision: entry.revision, confirmed: true },
+      "POST",
+      signal,
+    );
+    invalidateFilesMutationCache(filesCacheOwner());
+    notifyPodFilesUpdated("purge");
     return res;
   },
   async upload(

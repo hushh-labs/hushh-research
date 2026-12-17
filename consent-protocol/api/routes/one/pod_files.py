@@ -157,6 +157,23 @@ async def mutate_file(body: Mutation, owner: Owner):
         raise refusal(exc) from exc
 
 
+class PurgeRequest(EntryRequest):
+    revision: int = Field(ge=1)
+    confirmed: bool = False
+
+
+@router.post("/purge")
+async def purge_file(body: PurgeRequest, owner: Owner):
+    """Delete one trashed entry for good. Needs the owner's tap (confirmed)."""
+    if not body.confirmed:
+        raise HTTPException(status_code=403, detail={"code": "FILES_CONFIRMATION_REQUIRED"})
+    try:
+        async with operation(mutation=True) as library:
+            return await library.purge(body.file_id, revision=body.revision)
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc
+
+
 class AnalysisSettings(BaseModel):
     revision: int = Field(ge=0)
     analysis: bool
