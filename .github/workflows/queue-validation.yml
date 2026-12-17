@@ -27,9 +27,12 @@ jobs:
       pull-requests: read
     name: "Merge authority and tested inputs"
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    # Covers the Main permission run's runner wait (AUTHORITY_WAIT_SECONDS).
+    timeout-minutes: 40
     outputs:
       reuse: ${{ steps.plan.outputs.reuse }}
+      # A rerun of only the failed gate keeps this attempt's receipt name.
+      inputs_artifact: queue-inputs-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -70,7 +73,7 @@ jobs:
     needs: [admission, combined-checks]
     if: always()
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
       - name: Require an unambiguous validation result
         env:
@@ -95,7 +98,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          name: queue-inputs-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ needs.admission.outputs.inputs_artifact }}
           path: ${{ runner.temp }}/queue-admission
       - name: Recheck membership, review and validation attempts
         env:

@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from urllib.parse import quote
 
 SHA = re.compile(r"[a-f0-9]{40}")
@@ -340,13 +341,7 @@ def authorize(repository, branch, base, included, *, policy=None, authority_revi
     return included
 
 
-def snapshot():
-    repository, branch, group = event_context()
-    # A replaced queue ref must not retain this run's authority.
-    head_ref = str(group.get("head_ref", ""))
-    require(head_ref.startswith(f"refs/heads/gh-readonly-queue/{branch}/"), "Unexpected queue ref")
-    remote = git("ls-remote", "origin", head_ref).split()
-    require(len(remote) == 2 and remote == [group["head_sha"], head_ref], "Queue group changed during validation")
+def destination_head(branch):
     destination = git("ls-remote", "origin", f"refs/heads/{branch}").split()
     require(
         len(destination) == 2
@@ -354,13 +349,49 @@ def snapshot():
         and SHA.fullmatch(destination[0]),
         "Destination ref could not be verified",
     )
-    live_base = destination[0]
+    return destination[0]
+
+
+def _settle_destination(repository, branch, head, chain, live_base, included,
+                        policy_revision, policy):
+    """Follow only exact in-chain predecessor landings; anything else refuses."""
+    after = destination_head(branch)
+    if after == live_base:
+        return live_base, included, policy_revision, policy
+    require(
+        live_base in chain
+        and after in chain[:-1]
+        and chain.index(after) > chain.index(live_base),
+        "Destination advanced; validate the rebuilt merge group",
+    )
+    included = members(after, head, queue_entries(repository, branch), branch)
+    policy_revision, policy = authority_policy(repository, branch, after)
+    require(bool(policy.get("authorization", {}).get("native_teams")),
+            "Queue authority mode changed while predecessors landed")
+    return after, included, policy_revision, policy
+
+
+def snapshot():
+    repository, branch, group = event_context()
+    # A replaced queue ref must not retain this run's authority.
+    head_ref = str(group.get("head_ref", ""))
+    require(head_ref.startswith(f"refs/heads/gh-readonly-queue/{branch}/"), "Unexpected queue ref")
+    remote = git("ls-remote", "origin", head_ref).split()
+    require(len(remote) == 2 and remote == [group["head_sha"], head_ref], "Queue group changed during validation")
+    live_base = destination_head(branch)
     chain = queue_merge_chain(live_base, group["base_sha"], group["head_sha"])
     included = members(live_base, group["head_sha"], queue_entries(repository, branch), branch)
     policy_revision, policy = authority_policy(repository, branch, live_base)
     if policy.get("authorization", {}).get("native_teams"):
         from github_team_authority import request_queue_authority
         decision = request_queue_authority(dict(os.environ), os.environ.get("QUEUE_AUTHORIZATION_PHASE", "admission"))
+        # The Main permission run can wait minutes for a runner. Predecessors
+        # that land meanwhile advance the destination along this group's own
+        # first-parent chain; settle to that newer base instead of refusing.
+        live_base, included, policy_revision, policy = _settle_destination(
+            repository, branch, group["head_sha"], chain, live_base, included,
+            policy_revision, policy,
+        )
         decision_base = decision.get("base")
         require(
             decision.get("repository") == repository
@@ -902,7 +933,66 @@ def owner_admin_merge(number, expected_head, receipt, apply=False):
     next_step = "Main smoke remains required; " if proof["state"]["branch"] == "main" else ""
     print(f"Owner-approved PR merged at {landed}. {next_step}No deployment requested.")
 
+SUPERSEDED_CANCEL_WAIT_SECONDS = 120
+
+
+def queue_group_superseded():
+    """True only on positive proof that GitHub replaced or deleted this group ref.
+
+    `git ls-remote --exit-code` returns 2 when the ref is absent. Any other
+    failure is unknown and never treated as superseded.
+    """
+    _, _, group = event_context()
+    head_ref = str(group.get("head_ref", ""))
+    if not head_ref.startswith("refs/heads/gh-readonly-queue/"):
+        return False
+    result = subprocess.run(["git", "ls-remote", "--exit-code", "origin", head_ref],
+                            capture_output=True, text=True, timeout=30)
+    if result.returncode == 2 and not result.stdout.strip():
+        return True
+    if result.returncode != 0:
+        return False
+    rows = [line.split() for line in result.stdout.strip().splitlines()]
+    return (len(rows) == 1 and len(rows[0]) == 2 and rows[0][1] == head_ref
+            and SHA.fullmatch(rows[0][0]) is not None and rows[0][0] != group["head_sha"])
+
+
+def cancel_superseded_run(error, *, sleep=None):
+    """End a replaced group as cancelled instead of failed.
+
+    GitHub only merges the current group ref, so this run can no longer admit
+    anything. Cancellation is never an approval: if the cancel request fails
+    or does not take effect, the original refusal is raised unchanged.
+    """
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    repository = os.environ.get("GITHUB_REPOSITORY", "")
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", run_id) or repository != "hushh-labs/hushh-research":
+        raise error
+    print(f"Queue group was replaced by GitHub ({error}); cancelling this superseded run.")
+    result = subprocess.run(["gh", "api", "--method", "POST",
+                             f"repos/{repository}/actions/runs/{run_id}/cancel"],
+                            capture_output=True, text=True, timeout=30)
+    if result.returncode != 0:
+        raise error
+    (sleep or time.sleep)(SUPERSEDED_CANCEL_WAIT_SECONDS)
+    raise error
+
+
 def main():
+    try:
+        _main()
+    except Exception as error:
+        if len(sys.argv) > 1 and sys.argv[1] in {"plan", "finish"}:
+            try:
+                superseded = queue_group_superseded()
+            except Exception:
+                superseded = False
+            if superseded:
+                cancel_superseded_run(error)
+        raise
+
+
+def _main():
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
