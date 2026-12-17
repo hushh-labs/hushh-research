@@ -1,10 +1,14 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  PkmAccessConnectionDetailPanel,
   PkmDataManagerPanel,
   PkmDomainDetailPanel,
 } from "@/components/profile/pkm-data-manager";
+import { buildPkmAccessConnections } from "@/lib/profile/pkm-access-connections";
+import { buildPkmDomainPresentation } from "@/lib/profile/pkm-profile-presentation";
+import type { ConsentCenterEntry } from "@/lib/services/consent-center-service";
 import type { PkmSectionPreviewPresentation } from "@/lib/profile/pkm-section-preview";
 
 vi.mock("@/hooks/use-auth", () => ({
@@ -348,5 +352,46 @@ describe("PkmDataManagerPanel", () => {
     expect(onOpenDomain).toHaveBeenCalledWith(
       expect.objectContaining({ key: "financial" }),
     );
+  });
+});
+
+describe("PkmAccessConnectionDetailPanel", () => {
+  it("revokes the exact access shown, not just its kind of information", () => {
+    const onRevokeAccess = vi.fn(async () => undefined);
+    const domain = buildPkmDomainPresentation({
+      domain: {
+        key: "food",
+        displayName: "Food",
+        icon: "utensils",
+        color: "#000000",
+        attributeCount: 1,
+        summary: {},
+        lastUpdated: null,
+      } as unknown as Parameters<typeof buildPkmDomainPresentation>[0]["domain"],
+      activeGrants: [
+        {
+          id: "grant_alice",
+          request_id: "req_alice",
+          kind: "active_grant",
+          status: "active",
+          action: "CONSENT_GRANTED",
+          counterpart_type: "person",
+          counterpart_id: "alice",
+          counterpart_label: "Alice Person",
+          scope: "attr.food.*",
+        } as ConsentCenterEntry,
+      ],
+    });
+    const [connection] = buildPkmAccessConnections([domain]);
+    render(
+      <PkmAccessConnectionDetailPanel
+        connection={connection!}
+        onRevokeAccess={onRevokeAccess}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Revoke" }));
+
+    expect(onRevokeAccess).toHaveBeenCalledWith("attr.food.*", "req_alice");
   });
 });
