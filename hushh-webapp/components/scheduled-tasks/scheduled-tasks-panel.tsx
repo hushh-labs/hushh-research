@@ -402,23 +402,29 @@ export function ScheduledTasksPanelBody({ model, selectedId, inTasks = false, in
     status?.available && status.templates.includes(ONE_TASK_TEMPLATE);
 
   const actions = (
-    <div className="flex flex-wrap items-center gap-1">
+    <div className="flex flex-wrap items-center gap-1.5">
       {canScheduleAgent && (
         <Button size="compact" disabled={checking || Boolean(busy) || !client} onClick={() => setCreating(true)}>
           Schedule a run
         </Button>
       )}
       <Button
-        variant={inline ? "plain" : "outline"}
+        variant={inline ? "secondary" : "outline"}
         size={inline ? "icon" : "default"}
+        className={inline ? "size-8 [@media(pointer:coarse)]:size-9" : undefined}
         aria-label={inline ? "Refresh scheduled runs" : undefined}
         title={inline ? "Refresh scheduled runs" : undefined}
         disabled={checking || Boolean(busy)}
         onClick={refresh}
       >
-        {inline ? <RefreshCw className="size-4" aria-hidden="true" /> : "Refresh"}
+        {inline ? <RefreshCw className="size-3.5" aria-hidden="true" /> : "Refresh"}
       </Button>
-      <Button variant={inline ? "plain" : "outline"} size={inline ? "compact" : "default"} asChild>
+      <Button
+        variant={inline ? "secondary" : "outline"}
+        size={inline ? "compact" : "default"}
+        className={inline ? "px-3" : undefined}
+        asChild
+      >
         <Link
           href={placementMessage || status && !status.available ? ROUTES.PROFILE_HOSTING : ROUTES.ONE_FILES}
           onClick={close}

@@ -121,6 +121,16 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
       await mutate(async () => { await OneLocationService.removeNamedCircleMember({ vaultOwnerToken: scope.token, circleId: id, memberUserId }); });
       announce("location_circle_member_removed", id);
     },
+    setMemberRole: async (id: string, memberUserId: string, role: "admin" | "member") => {
+      await mutate(async () => {
+        await OneLocationService.setNamedCircleMemberRole({
+          vaultOwnerToken: scope.token,
+          circleId: id,
+          memberUserId,
+          role,
+        });
+      });
+    },
     cancelInvite: async (inviteId: string) => {
       await mutate(async () => { await OneLocationService.cancelNamedCircleMemberInvite({ vaultOwnerToken: scope.token, inviteId }); });
       if (circleId) announce("location_circle_member_invite_cancelled", circleId);
@@ -208,7 +218,7 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
         currentUserId={scope.ownerId} busy={busy} reloadSignal={reload} onBack={close}
         onLoad={ports.load} onLoadOverview={ports.overview} onLoadMembersPage={ports.members}
         onRename={ports.rename} onGenerateCode={ports.generateCode} onCopyCode={ports.copyCode}
-        onShareCode={ports.shareCode} onShareWithMember={ports.shareLocation} onRemoveMember={ports.remove}
+        onShareCode={ports.shareCode} onShareWithMember={ports.shareLocation} onRemoveMember={ports.remove} onSetMemberRole={ports.setMemberRole}
         onConnectMember={ports.connect} onLoadEligibleConnections={ports.eligible}
         onLoadEligibleConnectionsPage={ports.eligiblePage} onInviteConnections={ports.invite}
         onCancelMemberInvite={ports.cancelInvite} onLeave={ports.leave} onDelete={ports.delete} />

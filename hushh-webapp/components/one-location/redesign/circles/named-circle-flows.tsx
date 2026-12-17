@@ -1405,6 +1405,7 @@ function CircleMemberRow({
   busy,
   onShare,
   onRemove,
+  onToggleAdmin,
   onConnect,
   connecting = false,
   onCancelRequest,
@@ -1417,6 +1418,7 @@ function CircleMemberRow({
   busy: boolean;
   onShare: () => void;
   onRemove: () => Promise<void>;
+  onToggleAdmin?: () => Promise<void>;
   /** Sends a connection request to this member. Absent when none is possible. */
   onConnect?: () => Promise<void>;
   connecting?: boolean;
@@ -1471,15 +1473,19 @@ function CircleMemberRow({
   const secondaryLine = isCurrentUser
     ? member.role === "owner"
       ? "You · Owner"
-      : "You"
+      : member.role === "admin"
+        ? "You · Admin"
+        : "You"
     : member.role === "owner"
       ? "Owner"
-      : member.secureLocationReady
-        ? "Connected"
-        : "Location setup needed";
+      : member.role === "admin"
+        ? "Admin"
+        : member.secureLocationReady
+          ? "Connected"
+          : "Location setup needed";
   // The one second line that is asking for something rather than reporting.
   const secondaryNeedsSetup =
-    member.role !== "owner" && !member.secureLocationReady;
+    member.role !== "owner" && member.role !== "admin" && !member.secureLocationReady;
   const hasRelationshipControl = Boolean(pendingLabel || actionCta);
 
   return (
@@ -1629,9 +1635,12 @@ function CircleMemberRow({
           secondaryLine={secondaryLine}
           canShare={canShare}
           canRemove={canRemove}
+          canToggleAdmin={Boolean(canRemove && onToggleAdmin)}
+          isAdmin={member.role === "admin"}
           busy={busy}
           onShare={onShare}
           onRemove={onRemove}
+          onToggleAdmin={onToggleAdmin}
         />
         </div>
       </div>
@@ -1672,6 +1681,7 @@ export function CircleDetailFlow({
   onShareCode,
   onShareWithMember,
   onRemoveMember,
+  onSetMemberRole,
   onConnectMember,
   onCancelMemberRequest,
   reloadSignal = 0,
@@ -1728,6 +1738,11 @@ export function CircleDetailFlow({
   ) => Promise<void>;
   onShareWithMember: (circleId: string, userId: string) => void;
   onRemoveMember: (circleId: string, userId: string) => Promise<void>;
+  onSetMemberRole?: (
+    circleId: string,
+    userId: string,
+    role: "admin" | "member",
+  ) => Promise<void>;
   /**
    * Sends a connection request to a co-member.
    *
@@ -2545,6 +2560,19 @@ export function CircleDetailFlow({
     } catch (error) {
       toast.error(
         circleFlowErrorMessage(error, "Could not remove this member."), { className: connectTypography.toast },
+      );
+    }
+  };
+
+  const setMemberRole = async (memberUserId: string, nextRole: "admin" | "member") => {
+    if (!circle || !onSetMemberRole) return;
+    try {
+      await onSetMemberRole(circle.id, memberUserId, nextRole);
+      await reload();
+    } catch (error) {
+      toast.error(
+        circleFlowErrorMessage(error, "Could not update member admin role."),
+        { className: connectTypography.toast },
       );
     }
   };
@@ -3435,6 +3463,16 @@ export function CircleDetailFlow({
                     onRemove={async () => {
                       await removeMember(member.userId);
                     }}
+                    onToggleAdmin={
+                      onSetMemberRole && member.role !== "owner"
+                        ? async () => {
+                            await setMemberRole(
+                              member.userId,
+                              member.role === "admin" ? "member" : "admin",
+                            );
+                          }
+                        : undefined
+                    }
                     connecting={connectingUserId === member.userId}
                     onConnect={async () => {
                       if (connectingUserId) return;
