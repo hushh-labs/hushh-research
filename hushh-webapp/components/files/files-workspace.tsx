@@ -41,6 +41,7 @@ import {
 } from "./files-media-preview-sheet";
 import { PersonalWikiPanel } from "./personal-wiki-panel";
 import { FilesLinkNotice } from "./files-link-notice";
+import { FilesEmptyTrash } from "./files-delete-forever";
 import {
   classifyFileLinkFailure,
   isFileLinkId,
@@ -1158,6 +1159,14 @@ export function FilesWorkspace({
                     </div>
                   );
                 })}
+                {trash && !loading && !message ? (
+                  <FilesEmptyTrash
+                    entries={visibleEntries}
+                    busy={busy}
+                    act={act}
+                    signal={work.current.signal}
+                  />
+                ) : null}
                 {!visibleEntries.length && !wikiSearchHits.length && !message && !loading ? (
                   <p className="p-6 text-sm text-muted-foreground">
                     {query

@@ -35,6 +35,7 @@ import {
 } from "@/lib/files/service";
 import { isPreviewableTextFilename } from "@/lib/files/files-cache";
 import type { FilesAction } from "./files-settings-panel";
+import { DeleteForeverDialog } from "./files-delete-forever";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ScheduleFileDialog } from "@/components/scheduled-tasks/schedule-file-dialog";
 export type FileEdit = {
@@ -95,6 +96,7 @@ export function FilesEntryRow({
     );
   }, [renaming, entry.id, entry.kind, entry.name]);
   const [confirmTrash, setConfirmTrash] = useState(false);
+  const [confirmPurge, setConfirmPurge] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [downloads, setDownloads] = useState<
     Record<string, DownloadCheckpoint>
@@ -197,6 +199,13 @@ export function FilesEntryRow({
       );
     },
   });
+  if (trash) {
+    actions.push({
+      id: "delete-forever",
+      label: "Delete forever",
+      onSelect: () => setConfirmPurge(true),
+    });
+  }
   const sizeOrTypeLabel =
     entry.kind === "folder" ? "Folder" : formatFileSize(entry.size);
   const statusSuffix = [
@@ -403,6 +412,15 @@ export function FilesEntryRow({
           onOpenChange={setScheduleOpen}
         />
       )}
+      <DeleteForeverDialog
+        open={confirmPurge}
+        onOpenChange={setConfirmPurge}
+        subject={`“${entry.name}”`}
+        busy={busy}
+        onConfirm={() =>
+          void act(() => FilesService.purge(entry, signal), "Deleted forever")
+        }
+      />
       <AlertDialog open={confirmTrash} onOpenChange={setConfirmTrash}>
         <AlertDialogContent data-one-type-scale="16-14-12">
           <AlertDialogHeader>
