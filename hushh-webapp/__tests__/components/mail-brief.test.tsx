@@ -121,7 +121,6 @@ function props(over: Partial<MailBriefSectionsProps> = {}): MailBriefSectionsPro
   return {
     brief: part(briefOf([attention("a")])),
     receiptUpdates: [],
-    ownerInitial: "N",
     draftBusy: null,
     draftFailure: null,
     onWhy: vi.fn(),
