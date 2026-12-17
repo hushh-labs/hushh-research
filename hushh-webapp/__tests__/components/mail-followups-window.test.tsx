@@ -22,7 +22,6 @@ const brief = (): MailBrief => ({
   reminders: [],
 });
 const props = {
-  ownerInitial: "Y",
   draftBusy: null,
   draftFailure: null,
   onWhy: vi.fn(),

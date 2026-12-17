@@ -1071,3 +1071,60 @@ async def test_pod_probe_requires_admitted_owner_without_shared_token_fallback(m
         "status"
     ] == "blocked"
     probe.assert_not_awaited()
+
+
+async def test_known_dead_service_gets_a_short_retry_and_a_full_one_later(registry, monkeypatch):
+    """A service that stopped answering must not charge a later reply the full wait."""
+    monkeypatch.setenv("MCP_DISCOVERY_TIMEOUT_SECONDS", "0.6")
+    monkeypatch.setattr(module, "_DISCOVERY_RETRY_SECONDS", 0.0)
+    monkeypatch.setattr(module, "_DISCOVERY_SHORT_RETRY_SECONDS", 0.05)
+    binding = McpConnectionBinding("owner", "custom", 1, 1, "https://example.com/mcp")
+    tool = SimpleNamespace(name="mcp_custom", description="Read")
+    answers_after = 60.0
+
+    async def list_tools(_context):
+        await asyncio.sleep(answers_after)
+        return [tool]
+
+    async def turn():
+        async with mcp_turn_scope("thread") as scope:
+            scope.acquire = AsyncMock(
+                return_value=SimpleNamespace(binding=binding, get_tools=list_tools)
+            )
+            started = asyncio.get_running_loop().time()
+            tools = await module.RegisteredMcpToolset().get_tools(context())
+            return asyncio.get_running_loop().time() - started, [item.name for item in tools]
+
+    first_wait, _ = await turn()
+    assert first_wait >= 0.5
+    for _ in range(2):
+        wait, names = await turn()
+        assert wait < 0.4
+        assert names[0].startswith("connector_unavailable_")
+
+    # Slow but healthy: too slow for the short retry, so only a full one finds it.
+    answers_after = 0.2
+    _, names = await turn()
+    assert names[0].startswith("connector_unavailable_")
+    failure = module._DISCOVERY_FAILURES[binding]
+    module._DISCOVERY_FAILURES[binding] = failure._replace(full_retry_at=0.0)
+    _, names = await turn()
+    assert names == ["mcp_custom"]
+    assert binding not in module._DISCOVERY_FAILURES
+
+
+async def test_short_retries_do_not_postpone_the_full_one(monkeypatch):
+    now = 1_000.0
+    monkeypatch.setattr(module.time, "monotonic", lambda: now)
+    binding = McpConnectionBinding("owner", "custom", 1, 1, "https://example.com/mcp")
+    module._defer_discovery_retry(binding)
+    full_retry_at = module._DISCOVERY_FAILURES[binding].full_retry_at
+    now += module._DISCOVERY_RETRY_SECONDS
+    assert not module._discovery_retry_deferred(binding)
+    assert module._discovery_budget(binding, 8.0) == module._DISCOVERY_SHORT_RETRY_SECONDS
+    module._defer_discovery_retry(binding)
+    assert module._DISCOVERY_FAILURES[binding].full_retry_at == full_retry_at
+    now = full_retry_at
+    assert module._discovery_budget(binding, 8.0) == 8.0
+    module._defer_discovery_retry(binding)
+    assert module._DISCOVERY_FAILURES[binding].full_retry_at > full_retry_at

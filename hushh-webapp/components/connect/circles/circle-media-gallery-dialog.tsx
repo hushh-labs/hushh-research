@@ -76,7 +76,11 @@ export function CircleMediaGalleryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[82vh] max-w-lg flex-col gap-4 rounded-[18px] p-5">
+      <DialogContent
+        data-one-type-scale="16-14-12"
+        data-messages-type-scale
+        className="flex max-h-[82vh] max-w-lg flex-col gap-4 rounded-[18px] p-5"
+      >
         <DialogHeader className="gap-1 text-left">
           <DialogTitle className="text-[17px] font-semibold tracking-tight">
             {circleName}
