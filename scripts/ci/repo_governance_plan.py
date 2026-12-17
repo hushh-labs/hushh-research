@@ -510,6 +510,10 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ci/test_pr_inbox.py",
             "scripts/ci/watch_ci_window.py",
             "scripts/ci/test_watch_ci_window.py",
+            "scripts/git/sync_base_regenerate.py",
+            "scripts/ci/test_sync_base_regenerate.py",
+            "scripts/ci/database_lane_selection.py",
+            "scripts/ci/test_database_lane_selection.py",
         }:
             return frozenset({"controller"}), None
         if path in {
