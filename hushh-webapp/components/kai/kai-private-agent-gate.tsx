@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
+import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { FullscreenFlowShell } from "@/components/app-ui/fullscreen-flow-shell";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { BodyText, PageTitle, SupportingText } from "@/components/app-ui/typography";
@@ -27,7 +28,7 @@ export function KaiPrivateAgentGate({ children }: { children: ReactNode }) {
 
   const fallback = (
     <section
-      className="mx-auto flex max-w-md flex-col gap-3 px-4 py-16 text-center"
+      className="mx-auto flex max-w-[560px] flex-col gap-3 px-4 py-6 text-center"
       data-kai-placement={placement}
       aria-live="polite"
     >
@@ -53,5 +54,5 @@ export function KaiPrivateAgentGate({ children }: { children: ReactNode }) {
   );
   return resolveAppRouteLayoutMode(pathname ?? "/one/kai") === "flow"
     ? <FullscreenFlowShell width="agent">{fallback}</FullscreenFlowShell>
-    : fallback;
+    : <AppPageShell width="agent" headerContentSpacing="compact">{fallback}</AppPageShell>;
 }

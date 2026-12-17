@@ -1,6 +1,8 @@
 "use client";
 
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+
+import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
 
 /**
  * The one stop-sharing confirmation for every path (Active row, grant detail,
@@ -31,7 +33,7 @@ export function ConsentSharingRevokeDialog({
             open={open}
             onOpenChange={onOpenChange}
           >
-            <AlertDialogContent data-one-type-scale="16-14-12" size="sm" className="consent-presentation-surface">
+            <TaskAlertDialogContent taskSize="confirm" className="consent-presentation-surface">
               <AlertDialogHeader>
                 <AlertDialogTitle>
                   Stop sharing with {counterpartLabel}?
@@ -59,16 +61,16 @@ export function ConsentSharingRevokeDialog({
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel>Keep sharing</AlertDialogCancel>
+                <AlertDialogCancel size="action">Keep sharing</AlertDialogCancel>
                 <AlertDialogAction
                   variant="destructive"
                   onClick={onConfirm}
-                  className="h-11 w-full sm:w-auto"
+                  size="flow"
                 >
                   Stop sharing
                 </AlertDialogAction>
               </AlertDialogFooter>
-            </AlertDialogContent>
+            </TaskAlertDialogContent>
           </AlertDialog>
   );
 }

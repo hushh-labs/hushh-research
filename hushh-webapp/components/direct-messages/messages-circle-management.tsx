@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { TaskDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/lib/morphy-ux/button";
 import { ArrowLeft } from "@/components/icons";
 import {
   CircleDetailFlow, CreateCircleFlowBody, useCreateCircleFlow,
 } from "@/components/one-location/redesign/circles/named-circle-flows";
-import { createConnectCircleActions } from "@/components/connect/circles/connect-circle-actions";
+import { createConnectCircleActions, loadCircleDraftConnections } from "@/components/connect/circles/connect-circle-actions";
 import { useAuth } from "@/hooks/use-auth";
 import {
   getAuthSessionGeneration, isValidatedAuthSessionOwnerCurrent,
@@ -181,7 +182,9 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
   const finishCreation = useCallback((id: string) => { void complete(id); }, [complete]);
   const creation = useCreateCircleFlow({
     active: !circle, resetKey: scope, busy: busy || finishing, pathname: ROUTES.ONE_MESSAGES, backLayerQuery: {},
-    showCircleType: true, onLoadPeople: ports.eligiblePage, onSubmit: ports.create,
+    showCircleType: true,
+    onLoadDraftPeople: options => loadCircleDraftConnections(scope.ownerId, options, current),
+    onLoadPeople: ports.eligiblePage, onSubmit: ports.create,
     onAddPeople: ports.invite, onComplete: finishCreation,
   });
   const close = () => {
@@ -193,9 +196,12 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
     return true;
   });
 
-  return <Dialog open onOpenChange={open => { if (!open) close(); }}>
-    <DialogContent data-messages-type-scale showCloseButton={!circle && !busy && !creation.mutationPending()}
-      className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-xl [&_[data-slot=dialog-close]]:size-11"
+  return <Dialog modal={Boolean(circle)} open onOpenChange={open => { if (!open) close(); }}>
+    <TaskDialogContent size={circle ? "detail" : "form"} data-messages-type-scale showCloseButton={!circle && !busy && !creation.mutationPending()}
+      className="!overflow-y-auto"
+      // Keep this dialog and its scrim below the sheets opened by CircleDetailFlow.
+      overlayStyle={circle ? { zIndex: "calc(var(--z-sheet-overlay) - 2)" } : undefined}
+      style={circle ? { zIndex: "calc(var(--z-sheet-overlay) - 1)" } : undefined}
       onEscapeKeyDown={event => {
         event.preventDefault();
         unwindBackLayer(ROUTES.ONE_MESSAGES, new URLSearchParams(query.toString()));
@@ -223,6 +229,6 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
         <Button type="button" variant="plain" className="min-h-11" disabled={busy || finishing}
           onClick={() => { if (creation.savedCircle) void complete(creation.savedCircle.id); }}>Open circle</Button>
       </div> : null}
-    </DialogContent>
+    </TaskDialogContent>
   </Dialog>;
 }

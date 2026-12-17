@@ -2,7 +2,7 @@
 
 import { FeedPaymentResult } from "./feed-payment-result";
 import { feedPaymentSelection, isFeedPaymentMatch } from "@/lib/feed/payment-result-selection";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { feedResultHref } from "@/lib/feed/result-navigation";
 import { armFeedSearchReturn } from "@/lib/feed/feed-search-memory";
@@ -11,6 +11,18 @@ import { Button } from "@/components/ui/button";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { presentFeedItem, presentFeedMilestone } from "@/lib/feed/feed-item-renderers";
 import { FeedService, type FeedActivityDetail, type FeedItem } from "@/lib/services/feed-service";
+import { withAbortDeadline } from "@/lib/utils/request-timeouts";
+
+const ACTIVITY_READ_DEADLINE_MS = 15_000;
+
+async function readActivity(getToken: () => Promise<string>, itemId: string, current: () => boolean, signal: AbortSignal, beforeId?: string) {
+  return withAbortDeadline(async (readSignal) => {
+    const idToken = await getToken();
+    readSignal.throwIfAborted();
+    if (!current()) return undefined;
+    return FeedService.activityDetail({ idToken, itemId, beforeId, isEffectCurrent: current, signal: readSignal });
+  }, ACTIVITY_READ_DEADLINE_MS, () => undefined, signal);
+}
 
 /** A generic workspace is not an exact result. Keep its dated receipt readable. */
 function resultDestination(item: FeedItem): { href: string; label: string } | null {
@@ -34,33 +46,37 @@ export function FeedActivityDetail({ item, getToken, isCurrent, onClose, routePa
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const [earlierFailed, setEarlierFailed] = useState(false);
   const episode = useRef(0);
-  const invalidateEpisode = useCallback(() => { episode.current++; }, []);
+  const lifetime = useRef<AbortController | null>(null);
   useBackLayer(routePath, 2, () => { onClose(); return true; });
   useEffect(() => {
     const request = ++episode.current;
-    const current = () => request === episode.current && isCurrent();
+    const controller = new AbortController();
+    lifetime.current = controller;
+    const current = () => !controller.signal.aborted && request === episode.current && isCurrent();
     setState({});
+    setLoadingEarlier(false);
+    setEarlierFailed(false);
     void (async () => {
       try {
-        const idToken = await getToken();
-        const value = await FeedService.activityDetail({ idToken, itemId: item.id, isEffectCurrent: current });
-        if (current()) setState({ value });
+        const value = await readActivity(getToken, item.id, current, controller.signal);
+        if (current()) setState(value ? { value } : { failed: true });
       } catch {
         if (current()) setState({ failed: true });
       }
     })();
-    return invalidateEpisode;
-  }, [item.id, getToken, isCurrent, retry, invalidateEpisode]);
+    return () => controller.abort();
+  }, [item.id, getToken, isCurrent, retry]);
   async function loadEarlier() {
-    if (!state.value?.next_cursor || loadingEarlier || !isCurrent()) return;
+    const controller = lifetime.current;
+    if (!controller || !state.value?.next_cursor || loadingEarlier || !isCurrent()) return;
     const beforeId = state.value.next_cursor;
     const request = episode.current;
-    const current = () => request === episode.current && isCurrent();
+    const current = () => !controller.signal.aborted && request === episode.current && isCurrent();
     setLoadingEarlier(true); setEarlierFailed(false);
     try {
-      const idToken = await getToken();
-      const result = await FeedService.activityDetail({ idToken, itemId: item.id, beforeId, isEffectCurrent: current });
+      const result = await readActivity(getToken, item.id, current, controller.signal, beforeId);
       if (!current()) return;
+      if (!result) { setEarlierFailed(true); return; }
       setState(previous => previous.value ? { value: { ...result, milestones: [
         ...new Map([...previous.value.milestones, ...result.milestones].map(step => [step.id, step])).values(),
       ] } } : previous);

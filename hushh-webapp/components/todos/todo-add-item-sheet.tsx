@@ -129,7 +129,7 @@ export function TodoAddItemSheet({
     >
       {presentation === "pane" ? (
         <header className={styles.paneHeader}>
-          <h3 id={titleId} data-one-type-role="title" className={styles.paneTitle}>Add item</h3>
+          <h3 id={titleId} data-one-type-role="title" className={`${styles.paneTitle} [--one-type-title-size:20px] [--one-type-title-line:28px]`}>Add item</h3>
         </header>
       ) : (
         <SheetHeader className="px-5 pb-3 pt-2 text-left">
@@ -281,7 +281,7 @@ export function TodoAddItemSheet({
       <SheetContent
         data-one-type-scale="16-14-12"
         side="bottom"
-        className="mx-auto max-w-none gap-0 rounded-t-[var(--app-card-radius-feature)] border-0 bg-[color:var(--app-card-surface-default-solid)] p-0 sm:bottom-6 sm:max-w-lg sm:rounded-[var(--app-card-radius-feature)]"
+        className="mx-auto max-w-none gap-0 rounded-t-[var(--app-card-radius-feature)] border-0 bg-[color:var(--app-card-surface-default-solid)] p-0 sm:bottom-6 sm:max-w-[560px] sm:rounded-[18px]"
         showCloseButton={!saving}
       >
         {form}

@@ -269,7 +269,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
 
   return <Dialog modal open onOpenChange={open => { if (!open) close(); }}>
     <DialogContent className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
-      <DialogHeader className={styles.header}><DialogTitle>{title}</DialogTitle><DialogDescription>{change ? draft.title : "Review the date, time and guests."}</DialogDescription></DialogHeader>
+      <DialogHeader className={styles.header}><DialogTitle className={styles.title}>{title}</DialogTitle><DialogDescription>{change ? draft.title : "Review the date, time and guests."}</DialogDescription></DialogHeader>
       <div className={styles.body} data-calendar-booking-body aria-busy={busy}>
       <fieldset className={styles.fields} disabled={busy || Boolean(review)}>
         {cancelling ? <label>Cancellation reason<Input autoFocus value={reason} onChange={event => setReason(event.target.value)} maxLength={240} required /></label> : null}

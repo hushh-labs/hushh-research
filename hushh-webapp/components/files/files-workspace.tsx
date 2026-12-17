@@ -27,6 +27,7 @@ import {
   isFilesWakingError,
   transientFilesRead,
 } from "@/lib/files/local-error";
+import { withAbortDeadline } from "@/lib/utils/request-timeouts";
 import { ROUTES } from "@/lib/navigation/routes";
 import { FilesToolbar } from "./files-toolbar";
 import { FilesMoveDialog, FilesDetailsDialog } from "./files-workspace-dialogs";
@@ -82,6 +83,7 @@ const WIKI_FOLDERS = [
 ];
 
 const FILES_WAKE_RETRY_DELAYS_MS = [800, 1500, 2500, 3500, 4500, 5500, 6700, 0] as const;
+const FILES_OPEN_DEADLINE_MS = 30_000;
 const FILES_FAST_RETRY_DELAYS_MS = [600, 1800, 0] as const;
 
 export function FilesWorkspace({
@@ -200,7 +202,7 @@ export function FilesWorkspace({
   }, []);
 
   const load = useCallback(
-    async (next = "") => {
+    async (next = "", signal = work.current.signal) => {
       if (!available) return;
       if (parent === PERSONAL_WIKI_FOLDER_ID) {
         setEntries([]);
@@ -208,7 +210,6 @@ export function FilesWorkspace({
         setMessage("");
         return;
       }
-      const signal = work.current.signal;
       // Existing owner pods may admit one request at a time. Render the
       // library list immediately once it arrives, then hydrate settings softly.
       const page = await FilesService.list(parent, next, trash, signal);
@@ -251,7 +252,6 @@ export function FilesWorkspace({
     actionPending.current = false;
     const signal = work.current.signal;
     let hasRenderedCachedList = Boolean(warmList);
-    let idbHydrationPromise: Promise<void> | null = null;
     if (
       !warmList &&
       canPeekWarm &&
@@ -259,10 +259,11 @@ export function FilesWorkspace({
       parent === "root" &&
       typeof hydrateFilesCacheFromEncryptedCache === "function"
     ) {
-      idbHydrationPromise = hydrateFilesCacheFromEncryptedCache(userId!, vaultKey)
+      void hydrateFilesCacheFromEncryptedCache(userId!, vaultKey)
         .then((hydrated) => {
           if (signal.aborted || !hydrated.rootList) return;
           hasRenderedCachedList = true;
+          setMessage(current => current === "Couldn't reach Files right now." ? "" : current);
           setEntries((current) =>
             current.length > 0 ? current : hydrated.rootList!.entries,
           );
@@ -280,7 +281,7 @@ export function FilesWorkspace({
       parent !== PERSONAL_WIKI_FOLDER_ID &&
       typeof hydrateFilesListFolderFromEncryptedCache === "function"
     ) {
-      idbHydrationPromise = hydrateFilesListFolderFromEncryptedCache(
+      void hydrateFilesListFolderFromEncryptedCache(
         userId!,
         vaultKey,
         parent,
@@ -288,6 +289,7 @@ export function FilesWorkspace({
         .then((hydratedFolder) => {
           if (signal.aborted || !hydratedFolder) return;
           hasRenderedCachedList = true;
+          setMessage(current => current === "Couldn't reach Files right now." ? "" : current);
           setEntries((current) =>
             current.length > 0 ? current : hydratedFolder.entries,
           );
@@ -297,16 +299,16 @@ export function FilesWorkspace({
         .catch(() => undefined);
     }
     if (available)
-      void (async () => {
+      void withAbortDeadline(async (readSignal) => {
         let wokeOnce = false;
         let reconnectedOnce = false;
         let attempt = 0;
         while (true) {
           try {
-            await load();
-            return;
+            await load("", readSignal);
+            return true;
           } catch (error) {
-            signal.throwIfAborted();
+            readSignal.throwIfAborted();
             if (!transientFilesRead(error)) throw error;
             const wakingNow = isFilesWakingError(error);
             const schedule = wakingNow ? wakeRetryDelaysMs : FILES_FAST_RETRY_DELAYS_MS;
@@ -327,7 +329,7 @@ export function FilesWorkspace({
             ) {
               reconnectedOnce = true;
               await ApiService.reconnectOwnerPod().catch(() => undefined);
-              signal.throwIfAborted();
+              readSignal.throwIfAborted();
             }
             if (!delay) {
               if (
@@ -337,22 +339,20 @@ export function FilesWorkspace({
               ) {
                 reconnectedOnce = true;
                 await ApiService.reconnectOwnerPod().catch(() => undefined);
-                signal.throwIfAborted();
-                await load();
-                return;
+                readSignal.throwIfAborted();
+                await load("", readSignal);
+                return true;
               }
               throw error;
             }
             // Retry only idempotent reads while the private library wakes.
             await new Promise((resolve) => setTimeout(resolve, delay));
-            signal.throwIfAborted();
+            readSignal.throwIfAborted();
           }
         }
-      })()
-        .catch(async (error: unknown) => {
-          if (idbHydrationPromise) {
-            await idbHydrationPromise.catch(() => undefined);
-          }
+      }, FILES_OPEN_DEADLINE_MS, () => false, signal)
+        .then(completed => { if (!completed) throw new Error("FILES_OPEN_TIMEOUT"); })
+        .catch((error: unknown) => {
           if (!signal.aborted) {
             setWaking(false);
             if (!hasRenderedCachedList) {
@@ -776,7 +776,7 @@ export function FilesWorkspace({
                       placeholder="Search files and wiki"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
-                      className="h-9 rounded-full border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-4 text-[16px] shadow-none sm:text-[14px]"
+                      className="h-11 rounded-[14px] border-[color:var(--app-card-border-standard)] bg-[color:var(--app-neutral-fill)] pl-9 pr-4 text-[16px] shadow-none sm:text-[14px]"
                     />
                   </div>
                 ) : null}
@@ -1090,7 +1090,7 @@ export function FilesWorkspace({
                           setFolders(WIKI_FOLDERS);
                         }}
                       >
-                        <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
+                        <span className="flex size-11 shrink-0 items-center justify-center rounded-[10px] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)] dark:text-[color:var(--app-accent-bright)]">
                           <BookOpen className="size-4" aria-hidden="true" />
                         </span>
                         <span className="min-w-0 flex-1">

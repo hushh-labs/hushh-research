@@ -283,6 +283,8 @@ describe("PersonalWikiPanel in FilesWorkspace (Phase 5 #9370)", () => {
     fireEvent.click(await screen.findByRole("tab", { name: /Personal wiki/i }));
     const optimizeBtn = await screen.findByTestId("wiki-optimize-memory-button");
     fireEvent.click(optimizeBtn);
+    expect(files.wikiOptimize).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button", { name: "Optimize", exact: true }));
 
     await waitFor(() => expect(files.wikiOptimize).toHaveBeenCalledTimes(1));
     const receipt = await screen.findByTestId("wiki-optimize-memory-receipt");

@@ -51,7 +51,7 @@ export function KycPasteDetailsDialog({
             returnFocusRef.current.focus();
           }
         }}
-        className={`${mailStyles.typography} ${mailStyles.portal} gap-0 p-6 text-center sm:max-w-xl sm:p-8`}
+        className={`${mailStyles.typography} ${mailStyles.portal} gap-0 rounded-[18px] p-[18px] text-center sm:max-w-[560px]`}
       >
         <DialogTitle className="ui-text-navigation-title px-8 text-foreground">
           Paste your profile details
