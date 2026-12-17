@@ -235,3 +235,98 @@ def test_database_http_exception_helper_returns_generic_500_for_unknown_errors()
 
     assert exc.value.status_code == 500
     assert exc.value.detail == "Database error"
+
+
+def test_vault_wrapper_upsert_passphrase_change_revokes_other_sessions(monkeypatch):
+    from hushh_mcp.services.consent_db import ConsentDBService
+
+    app = _build_app()
+    app.dependency_overrides[db_proxy.require_firebase_auth] = lambda: "user_123"
+    app.dependency_overrides[db_proxy.require_vault_owner_consent_header] = lambda: {
+        "user_id": "user_123",
+        "scope": "vault.owner",
+        "token": "caller-owner-token",
+    }
+
+    state = {
+        "wrappers": [
+            {
+                "method": "passphrase",
+                "wrapperId": "default",
+                "encryptedVaultKey": "old-wrapped",
+                "salt": "old-salt",
+                "iv": "old-iv",
+            }
+        ]
+    }
+    revoked_calls: list[dict] = []
+    notice_calls: list[str] = []
+
+    class FakeVaultKeysService:
+        async def get_vault_state(self, _user_id):
+            return state
+
+        async def upsert_wrapper(self, **_kwargs):
+            state["wrappers"][0] = {
+                "method": "passphrase",
+                "wrapperId": "default",
+                "encryptedVaultKey": _kwargs["encrypted_vault_key"],
+                "salt": _kwargs["salt"],
+                "iv": _kwargs["iv"],
+            }
+
+    async def fake_revoke_other(
+        self, user_id, *, preserve_token_id=None, reason="passphrase_changed"
+    ):
+        revoked_calls.append(
+            {"user_id": user_id, "preserve_token_id": preserve_token_id, "reason": reason}
+        )
+        return 1
+
+    async def fake_notice(_user_id, event):
+        notice_calls.append(event)
+
+    monkeypatch.setattr(db_proxy, "VaultKeysService", FakeVaultKeysService)
+    monkeypatch.setattr(ConsentDBService, "revoke_other_owner_sessions", fake_revoke_other)
+    monkeypatch.setattr(db_proxy, "_send_vault_change_notice", fake_notice)
+
+    client = TestClient(app)
+    changed = client.post(
+        "/db/vault/wrapper/upsert",
+        headers={"x-hushh-client-version": "2.0.0"},
+        json={
+            "userId": "user_123",
+            "vaultKeyHash": "hash-1",
+            "method": "passphrase",
+            "wrapperId": "default",
+            "encryptedVaultKey": "new-wrapped",
+            "salt": "new-salt",
+            "iv": "new-iv",
+        },
+    )
+    assert changed.status_code == 200
+    assert revoked_calls == [
+        {
+            "user_id": "user_123",
+            "preserve_token_id": "caller-owner-token",
+            "reason": "passphrase_changed",
+        }
+    ]
+    assert notice_calls == ["passphrase_changed"]
+
+    # Negative control: identical idempotent replay does not revoke other sessions again.
+    replay = client.post(
+        "/db/vault/wrapper/upsert",
+        headers={"x-hushh-client-version": "2.0.0"},
+        json={
+            "userId": "user_123",
+            "vaultKeyHash": "hash-1",
+            "method": "passphrase",
+            "wrapperId": "default",
+            "encryptedVaultKey": "new-wrapped",
+            "salt": "new-salt",
+            "iv": "new-iv",
+        },
+    )
+    assert replay.status_code == 200
+    assert len(revoked_calls) == 1
