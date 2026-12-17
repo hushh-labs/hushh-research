@@ -62,15 +62,20 @@ function subscribeBannerDismissal(listener: () => void) {
   };
 }
 
-function bannerDismissKey(userId: string | null | undefined, reason: FeedPushPromptReason): string {
-  return `${BANNER_DISMISS_PREFIX}${userId?.trim() || "signed-in"}:${reason}`;
+function bannerDismissKey(userId: string | null | undefined, _reason?: FeedPushPromptReason): string {
+  // Stable per-user dismissal key so shifting permission states ("default" -> "denied")
+  // never resurrects a banner the user explicitly dismissed (Report 3 Fix 7 / F10 / I1).
+  return `${BANNER_DISMISS_PREFIX}${userId?.trim() || "signed-in"}`;
 }
 
 function isBannerDismissed(key: string): boolean {
   if (dismissedKeys.has(key)) return true;
   if (typeof window === "undefined") return false;
   try {
-    return window.sessionStorage.getItem(key) === "1";
+    return (
+      window.localStorage.getItem(key) === "1" ||
+      window.sessionStorage.getItem(key) === "1"
+    );
   } catch {
     return false;
   }
@@ -80,9 +85,14 @@ function dismissBanner(key: string): void {
   dismissedKeys.add(key);
   if (typeof window !== "undefined") {
     try {
+      window.localStorage.setItem(key, "1");
+    } catch {
+      // Fall back to sessionStorage / in-memory dismissal when localStorage is unavailable.
+    }
+    try {
       window.sessionStorage.setItem(key, "1");
     } catch {
-      // Fall back to in-memory session dismissal when storage is unavailable.
+      // Ignore storage errors.
     }
   }
   notifyDismissalListeners();
@@ -147,15 +157,17 @@ export function resetOneAppNotificationPermissionPrompt(): void {
 export function resetOneAppNotificationBannerDismissal(): void {
   dismissedKeys.clear();
   if (typeof window !== "undefined") {
-    try {
-      for (let i = window.sessionStorage.length - 1; i >= 0; i -= 1) {
-        const key = window.sessionStorage.key(i);
-        if (key?.startsWith(BANNER_DISMISS_PREFIX)) {
-          window.sessionStorage.removeItem(key);
+    for (const storage of [window.localStorage, window.sessionStorage]) {
+      try {
+        for (let i = storage.length - 1; i >= 0; i -= 1) {
+          const key = storage.key(i);
+          if (key?.startsWith(BANNER_DISMISS_PREFIX)) {
+            storage.removeItem(key);
+          }
         }
+      } catch {
+        // Ignore storage access errors in restricted environments.
       }
-    } catch {
-      // Ignore storage access errors in restricted environments.
     }
   }
   notifyDismissalListeners();
@@ -398,11 +410,11 @@ export function FeedPushPromptView({
         className,
       )}
     >
-      <div className="flex min-w-[165px] flex-1 items-center gap-2.5">
+      <div className="flex min-w-[165px] flex-1 items-start gap-2.5">
         <span
           aria-hidden="true"
           className={cn(
-            "flex size-7 shrink-0 items-center justify-center rounded-full",
+            "mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full",
             muted
               ? "bg-muted text-[color:var(--app-secondary-label)]"
               : "bg-[color:color-mix(in_srgb,var(--app-accent)_12%,transparent)] text-[color:var(--app-accent)]",
@@ -414,12 +426,24 @@ export function FeedPushPromptView({
             <Icon className="size-3.5" />
           )}
         </span>
-        <p
-          data-profile-role="description"
-          className="min-w-0 flex-1 text-[13px] font-medium leading-[18px] text-[color:var(--app-primary-label)]"
-        >
-          {isBusy ? "Reconnecting notifications…" : message}
-        </p>
+        <div className="min-w-0 flex-1">
+          <p
+            data-profile-role="description"
+            className="text-[13px] font-medium leading-[18px] text-[color:var(--app-primary-label)]"
+          >
+            {isBusy ? "Reconnecting notifications…" : message}
+          </p>
+          {permission === "denied" && !Capacitor.isNativePlatform() ? (
+            <ol
+              data-testid="notification-permission-recovery-steps"
+              className="mt-1.5 list-decimal space-y-0.5 pl-4 text-[12px] leading-[17px] text-[color:var(--app-secondary-label)]"
+            >
+              <li>Click the icon just left of the web address, at the top of this window.</li>
+              <li>Turn Notifications on.</li>
+              <li>Come back here or reload this page.</li>
+            </ol>
+          ) : null}
+        </div>
       </div>
       {canAct || onDismiss ? (
         <div className="ms-auto flex shrink-0 items-center gap-1.5">
@@ -443,9 +467,9 @@ export function FeedPushPromptView({
               type="button"
               aria-label="Dismiss notification prompt"
               onClick={onDismiss}
-              className="inline-flex size-7 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="inline-flex size-10 shrink-0 items-center justify-center rounded-full text-[color:var(--app-secondary-label)] transition-colors hover:bg-muted/70 hover:text-[color:var(--app-primary-label)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <X aria-hidden="true" className="size-3.5" />
+              <X aria-hidden="true" className="size-4" />
             </button>
           ) : null}
         </div>
@@ -464,6 +488,8 @@ export function isOneNotificationBannerSuppressedRoute(
     normalizedPath === ROUTES.AGENT ||
     normalizedPath.startsWith(`${ROUTES.AGENT}/`) ||
     normalizedPath === ROUTES.ONE_HOME ||
+    normalizedPath === ROUTES.ONE_LOCATION ||
+    normalizedPath.startsWith(`${ROUTES.ONE_LOCATION}/`) ||
     normalizedPath === ROUTES.CONNECT ||
     normalizedPath.startsWith(`${ROUTES.CONNECT}/`) ||
     normalizedPath === "/connect" ||
