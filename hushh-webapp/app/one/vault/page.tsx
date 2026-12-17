@@ -22,7 +22,7 @@ function OneVaultPageContent() {
 
   return (
     <VaultLockGuard>
-      <AppPageShell as="main" width="reading" density="compact" fitContent>
+      <AppPageShell as="main" width="agent" density="compact" fitContent>
         <NativeTestBeacon
           routeId={ROUTES.ONE_VAULT}
           marker="native-route-one-vault"

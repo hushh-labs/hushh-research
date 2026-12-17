@@ -303,6 +303,7 @@ export function FinanceSharingManager({
         surfaceClassName={`${finance.detail} ${styles.managerSheet}`}
       >
         <SegmentedTabs
+          variant="compact"
           value={direction}
           options={canManageOutgoing ? directionTabs : directionTabs.slice(1)}
           ariaLabel="Sharing direction"

@@ -873,9 +873,10 @@ export function OneSetupHub() {
   return (
     <AppPageShell
       as="main"
-      width="reading"
+      width="agent"
+      headerContentSpacing="compact"
       fitContent
-      className={`relative isolate max-w-[600px] ${memoryImportOpen ? memoryImportStyles.page : styles.hubPage}`}
+      className={`relative isolate ${memoryImportOpen ? memoryImportStyles.page : styles.hubPage}`}
       nativeTest={{
         routeId: "/one/setup",
         marker: "native-route-one-setup",
@@ -891,7 +892,7 @@ export function OneSetupHub() {
           mobile action was retired (its terminal-action contract asserts it is
           gone). */}
       {!storyTakeoverActive ? (
-        <AppPageHeaderRegion>
+        <AppPageHeaderRegion className={styles.hubHeader}>
           {memoryImportOpen ? (
             <MemoryImportHeader busy={dismissing} onSkip={() => void handleMasterAck("")} />
           ) : (
@@ -906,7 +907,7 @@ export function OneSetupHub() {
         </AppPageHeaderRegion>
       ) : null}
 
-      <AppPageContentRegion className={memoryImportOpen ? memoryImportStyles.content : styles.setupContent}>
+      <AppPageContentRegion className={memoryImportOpen ? memoryImportStyles.content : undefined}>
         {localFirstSequenceActive ? (
           localFirstStage === "guided_connection" ||
           localFirstStage === "migrating" ? (

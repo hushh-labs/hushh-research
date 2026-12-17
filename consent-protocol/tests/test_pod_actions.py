@@ -1524,3 +1524,98 @@ async def test_schedule_review_blocks_conflict_on_the_other_private_account(
     assert outcome.status_code == 409, outcome.text
     assert google.calls("POST", EVENTS) == []
     assert google.calls("PATCH", f"{EVENTS}/moving") == []
+
+
+@pytest.mark.parametrize(
+    "case", ["cancel", "account_change", "missing_scope", "duplicate", "uncertain"]
+)
+async def test_overview_trash_claims_only_the_reviewed_message(monkeypatch, case):
+    from fastapi import HTTPException
+
+    from hushh_mcp.services import pod_mail_followups
+    from hushh_mcp.services.gmail_receipts_service import GmailApiError
+    from hushh_mcp.services.pod_gmail_mailbox import PodGmailMailboxActions
+
+    key = b"m" * 32
+    source = pod_mail_followups.Source(
+        account="selected-mailbox",
+        connection="selected-grant",
+        source=pod_mail_followups.seal_source_id(
+            key=key, owner_user_id="owner", account="mailbox-lineage", message_id="one-message"
+        ),
+    )
+    held = SimpleNamespace(
+        credential_id=source.connection,
+        status=credentials.STATUS_CONNECTED,
+        account_subject="selected-google-subject",
+        gmail_mailbox_id="mailbox-lineage",
+    )
+    active = {source.account: held}
+    modify = AsyncMock(return_value="fixture-token")
+    connection = SimpleNamespace(get_modify_access_token=modify)
+
+    def select_connection(owner, *, local_grant):
+        assert owner == "owner"
+        assert local_grant is held
+        return connection
+
+    monkeypatch.setattr(pod_mail_followups, "PodGmailConnection", select_connection)
+    monkeypatch.setattr(pod_mail_followups, "resolve_pod_log_key", lambda: key)
+    monkeypatch.setattr(pod_mail_followups.credentials, "active_mail_account", active.get)
+    monkeypatch.setattr(
+        credentials,
+        "connector_permissions",
+        lambda grant: {"capabilities": {"manage": grant is held and case != "missing_scope"}},
+    )
+    store = SimpleNamespace(
+        issue=AsyncMock(
+            return_value={"proposal_id": "gmod_fixture_", "expires_at_ms": 1893456000000}
+        ),
+        claim=AsyncMock(),
+        settle=AsyncMock(),
+    )
+    service = PodGmailMailboxActions("owner", connection=connection, store=store)
+    apply = AsyncMock(
+        return_value={
+            "status": "outcome_unknown" if case == "uncertain" else "executed",
+            "count": 0 if case == "uncertain" else 1,
+        }
+    )
+    monkeypatch.setattr(service, "_apply", apply)
+    require = AsyncMock()
+    if case == "missing_scope":
+        with pytest.raises(GmailApiError, match="manage access"):
+            await service.propose_message_trash(selection=source, require_access=require)
+        store.issue.assert_not_awaited()
+        apply.assert_not_awaited()
+        return
+
+    review = await service.propose_message_trash(selection=source, require_access=require)
+    assert review["preview"]["source"] == source.source
+    apply.assert_not_awaited()
+    modify.assert_not_awaited()
+    if case == "cancel":
+        store.claim.assert_not_awaited()
+        return
+    store.claim.side_effect = [store.issue.await_args.kwargs["payload"], None]
+    if case == "account_change":
+        active.clear()
+        with pytest.raises(HTTPException):
+            await service.execute(
+                user_id="owner", proposal_id=review["proposal_id"], require_access=require
+            )
+        apply.assert_not_awaited()
+    else:
+        result = await service.execute(
+            user_id="owner", proposal_id=review["proposal_id"], require_access=require
+        )
+        assert result["status"] == ("outcome_unknown" if case == "uncertain" else "executed")
+        apply.assert_awaited_once_with("fixture-token", "trash", ["one-message"], None)
+        modify.assert_awaited_once_with(
+            user_id="owner", expected_google_sub="selected-google-subject"
+        )
+    with pytest.raises(GmailApiError):
+        await service.execute(
+            user_id="owner", proposal_id=review["proposal_id"], require_access=require
+        )
+    assert apply.await_count == (0 if case == "account_change" else 1)

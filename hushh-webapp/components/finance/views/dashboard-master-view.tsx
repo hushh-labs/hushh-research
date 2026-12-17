@@ -77,6 +77,8 @@ import {
   type PortfolioData as CachedPortfolioData,
 } from "@/lib/cache/cache-context";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { Button } from "@/components/ui/button";
+import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
 import { Button as MorphyButton } from "@/lib/morphy-ux/button";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { Input } from "@/components/ui/input";
@@ -86,7 +88,6 @@ import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
-  AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
@@ -1986,7 +1987,7 @@ export function DashboardMasterView({
         setDeleteImportedDialogOpen(open);
       }}
     >
-      <AlertDialogContent data-one-type-scale="16-14-12">
+      <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12">
         <AlertDialogHeader>
           <AlertDialogTitle>
             {activeSource === "plaid"
@@ -2000,12 +2001,13 @@ export function DashboardMasterView({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={isDeletingImportedData}>
+          <AlertDialogCancel size="action" disabled={isDeletingImportedData}>
             Cancel
           </AlertDialogCancel>
           <AlertDialogAction
             disabled={isDeletingImportedData}
-            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            variant="destructive"
+            size="flow"
             onClick={(event) => {
               event.preventDefault();
               void handleDeletePortfolioData();
@@ -2021,7 +2023,7 @@ export function DashboardMasterView({
             )}
           </AlertDialogAction>
         </AlertDialogFooter>
-      </AlertDialogContent>
+      </TaskAlertDialogContent>
     </AlertDialog></NativeFinanceReactOnly>
   );
   const statementSnapshotToDelete =
@@ -2036,7 +2038,7 @@ export function DashboardMasterView({
         if (!open) setStatementSnapshotDeleteId(null);
       }}
     >
-      <AlertDialogContent data-one-type-scale="16-14-12">
+      <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12">
         <AlertDialogHeader>
           <AlertDialogTitle>Delete saved statement?</AlertDialogTitle>
           <AlertDialogDescription>
@@ -2049,12 +2051,13 @@ export function DashboardMasterView({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={isDeletingStatementSnapshot}>
+          <AlertDialogCancel size="action" disabled={isDeletingStatementSnapshot}>
             Cancel
           </AlertDialogCancel>
           <AlertDialogAction
             disabled={isDeletingStatementSnapshot || !statementSnapshotDeleteId}
-            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            variant="destructive"
+            size="flow"
             onClick={(event) => {
               event.preventDefault();
               if (statementSnapshotDeleteId) {
@@ -2072,7 +2075,7 @@ export function DashboardMasterView({
             )}
           </AlertDialogAction>
         </AlertDialogFooter>
-      </AlertDialogContent>
+      </TaskAlertDialogContent>
     </AlertDialog></NativeFinanceReactOnly>
   );
 
@@ -2224,6 +2227,7 @@ export function DashboardMasterView({
       <KaiWorkspaceHeader
         workspace="portfolio"
         title={detailTitle}
+        titleVisuallyHidden={section !== "performance"}
         actions={<PortfolioReportAction presentation={presentation} model={model} source={sourceDisplayLabel} period={model.hero.statementPeriod || "Current portfolio snapshot"} sharingSource={section === "sources" ? undefined : { kind: activeSource, snapshotId: activeSource === "statement" ? activeStatementSnapshotId : null }}
           disabled={!hasShareablePortfolioData} busy={isSharingPortfolioPdf} onExport={() => void handleSharePortfolioPdf()} />}
         actionsInlineMobile
@@ -2447,18 +2451,17 @@ export function DashboardMasterView({
                       </span>
                     </div>
                     {hasHoldingsChanges ? (
-                      <MorphyButton
-                        variant="blue-gradient"
-                        effect="fade"
-                        size="sm"
+                      <Button
+                        size="flow"
                         onClick={() => void persistHoldingsChanges()}
                         disabled={isSavingHoldings}
-                        className="h-9 rounded-full bg-black px-3.5 text-xs font-semibold text-white hover:bg-black/90 dark:bg-white dark:text-black dark:hover:bg-white/90"
                         data-testid="holdings-top-save-btn"
+                        data-voice-control-id="save_holdings_changes"
+                        data-ui-primary=""
                       >
                         <Icon icon={Save} size="sm" className="mr-1.5" />
                         {isSavingHoldings ? "Saving…" : "Save changes"}
-                      </MorphyButton>
+                      </Button>
                     ) : null}
                   </div>
                 </SurfaceInset>
@@ -2490,7 +2493,7 @@ export function DashboardMasterView({
                         className={cn(
                           "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
                           active
-                            ? "border-foreground bg-foreground text-background"
+                            ? "border-[color:var(--app-accent-border)] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent-deep)]"
                             : "border-border/70 bg-background/80 text-muted-foreground hover:text-foreground",
                         )}
                       >
@@ -2642,22 +2645,6 @@ export function DashboardMasterView({
                 />
               </div>
 
-              {isHoldingsEditing && hasHoldingsChanges ? (
-                <MorphyButton
-                  variant="blue-gradient"
-                  effect="fade"
-                  fullWidth
-                  onClick={() => void persistHoldingsChanges()}
-                  disabled={isSavingHoldings}
-                  className="mb-20 bg-black text-white hover:bg-black/90 md:mb-0 dark:bg-white dark:text-black dark:hover:bg-white/90"
-                  data-voice-control-id="save_holdings_changes"
-                >
-                  <Icon icon={Save} size="sm" className="mr-2" />
-                  {isSavingHoldings
-                    ? "Saving holdings..."
-                    : "Save holdings changes"}
-                </MorphyButton>
-              ) : null}
             </section>
           ) : null}
 

@@ -20,8 +20,15 @@ export function buildCheckInHrefFromYourMap(currentQuery: {
   // breadcrumbs. Carrying its param onto the route it redirects to would leave
   // the new screen wearing the query the redirect exists to retire.
   params.delete("action");
-  const query = params.toString();
-  return query
-    ? `${ROUTES.ONE_LOCATION_CHECK_IN}?${query}`
-    : ROUTES.ONE_LOCATION_CHECK_IN;
+  params.set("from", "map");
+  return `${ROUTES.ONE_LOCATION_CHECK_IN}?${params}`;
+}
+
+/** Only the two owning Location routes are eligible return destinations. */
+export function checkInReturnHref(currentQuery: { toString(): string }): string {
+  const params = new URLSearchParams(currentQuery.toString());
+  if (params.get("from") !== "map") return ROUTES.ONE_LOCATION;
+  params.delete("from");
+  params.delete("action");
+  return params.size ? `${ROUTES.ONE_LOCATION_MAP}?${params}` : ROUTES.ONE_LOCATION_MAP;
 }

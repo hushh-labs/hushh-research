@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
 import { Check, ChevronDown, Plus, Users } from "@/components/icons";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { TaskDialogContent, TaskSurfaceBody, TaskSurfaceFooter } from "@/lib/morphy-ux/ui/task-surfaces";
 import { MAX_CALENDAR_ACCOUNTS, calendarMenuAccountLimit } from "@/lib/calendar/calendar-account-status";
 import type { GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import styles from "@/components/gmail/mail-brief.module.css";
@@ -105,30 +106,32 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
       </DropdownMenuContent>
     </DropdownMenu>)}
     <Dialog modal open={managing} onOpenChange={setManaging}>
-      <DialogContent className={`${own.dialog} ${mailStyles.typography} ${mailStyles.portal}`} data-one-type-scale="16-14-12" data-connect-type-scale="page">
+      <TaskDialogContent size="form" className={`${own.dialog} ${mailStyles.typography} ${mailStyles.portal}`} data-one-type-scale="16-14-12" data-connect-type-scale="page">
         <DialogHeader className={own.dialogHead}>
           <DialogTitle>Your calendars</DialogTitle>
           <DialogDescription className="sr-only">Calendars connected to your account. Disconnect one to stop using it.</DialogDescription>
         </DialogHeader>
-        <ul className={own.list}>
-          {accounts.map(account => <li key={account.account_id} className={own.row}>
-            <span className={own.badge} aria-hidden="true">{(calendarAccountKind(account.google_email).charAt(0) || "G").toUpperCase()}</span>
-            <span className={own.stack}>
-              <strong>{calendarAccountKind(account.google_email)}{account.account_id === "default" ? " · Primary" : ""}</strong>
-              <small>{account.google_email || "Google account"}{account.connected ? "" : " · Sign in again"}</small>
-            </span>
-            <span>
-              {!account.connected ? <button type="button" className={own.action} disabled={busy} onClick={() => { setManaging(false); manage.onReconnect(account.account_id); }}>Sign in</button> : null}
-              <button type="button" className={own.action} disabled={busy} aria-label={`Disconnect ${account.google_email || "account"}`} onClick={() => { setManaging(false); manage.onDisconnect(account.account_id); }}>Disconnect</button>
-            </span>
-          </li>)}
-        </ul>
-        {canAdd ? <div className={own.foot}>
+        <TaskSurfaceBody>
+          <ul className={own.list}>
+            {accounts.map(account => <li key={account.account_id} className={own.row}>
+              <span className={own.badge} aria-hidden="true">{(calendarAccountKind(account.google_email).charAt(0) || "G").toUpperCase()}</span>
+              <span className={own.stack}>
+                <strong>{calendarAccountKind(account.google_email)}{account.account_id === "default" ? " · Primary" : ""}</strong>
+                <small>{account.google_email || "Google account"}{account.connected ? "" : " · Sign in again"}</small>
+              </span>
+              <span>
+                {!account.connected ? <button type="button" className={own.action} disabled={busy} onClick={() => { setManaging(false); manage.onReconnect(account.account_id); }}>Sign in</button> : null}
+                <button type="button" className={`${own.action} ${own.destructive}`} disabled={busy} aria-label={`Disconnect ${account.google_email || "account"}`} onClick={() => { setManaging(false); manage.onDisconnect(account.account_id); }}>Disconnect</button>
+              </span>
+            </li>)}
+          </ul>
+        </TaskSurfaceBody>
+        {canAdd ? <TaskSurfaceFooter className={own.foot}>
           <button type="button" className={own.action} disabled={busy} onClick={() => { setManaging(false); manage.onAddAccount(); }}>Add account</button>
-        </div> : atLimit ? <div className={own.foot}>
+        </TaskSurfaceFooter> : atLimit ? <TaskSurfaceFooter className={own.foot}>
           <p role="status" className={own.limit}>Calendar supports up to {limit} accounts. Disconnect one to add another.</p>
-        </div> : null}
-      </DialogContent>
+        </TaskSurfaceFooter> : null}
+      </TaskDialogContent>
     </Dialog>
   </>;
 }

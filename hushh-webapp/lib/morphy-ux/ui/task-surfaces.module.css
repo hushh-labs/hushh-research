@@ -29,12 +29,29 @@
 
 .frame[data-task-size="sm"] { --task-surface-width: 400px; }
 .frame[data-task-size="lg"] { --task-surface-width: 720px; }
+.frame[data-task-size="confirm"],
+.frame[data-task-size="form"],
+.frame[data-task-size="detail"] {
+  --task-surface-pad: 18px;
+  --task-surface-radius: var(--app-radius-lg);
+}
+
+.frame:is([data-task-size="confirm"], [data-task-size="form"], [data-task-size="detail"])
+  :is(:global([data-slot="sheet-title"]), :global([data-slot="dialog-title"]), :global([data-slot="drawer-title"]), :global([data-slot="alert-dialog-title"])) {
+  --one-type-title-size: 1.25rem;
+  --one-type-title-line: 1.75rem;
+  --one-type-title-weight: 600;
+}
+
+.frame[data-task-size="confirm"] { --task-surface-width: 352px; }
+.frame[data-task-size="form"] { --task-surface-width: 560px; }
+.frame[data-task-size="detail"] { --task-surface-width: 720px; }
 .regions { display: contents; }
 
-.sheet[data-sheet-side="bottom"] { border-radius: 24px 24px 0 0; }
+.sheet[data-sheet-side="bottom"] { border-radius: var(--task-surface-radius, 24px) var(--task-surface-radius, 24px) 0 0; }
 .sheet[data-sheet-side="top"] { border-radius: 0 0 24px 24px; }
-.dialog.dialog { max-height: calc(100dvh - 32px - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px) - var(--app-safe-area-bottom-effective, 0px)); width: calc(100% - 32px); max-width: var(--task-surface-width); border-radius: 24px; }
-.drawer[data-vaul-drawer-direction="bottom"] { border-radius: 24px 24px 0 0; }
+.dialog.dialog { max-height: calc(100dvh - 32px - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px) - var(--app-safe-area-bottom-effective, 0px)); width: calc(100% - 32px); max-width: var(--task-surface-width); border-radius: var(--task-surface-radius, 24px); }
+.drawer[data-vaul-drawer-direction="bottom"] { border-radius: var(--task-surface-radius, 24px) var(--task-surface-radius, 24px) 0 0; }
 .drawer[data-vaul-drawer-direction="bottom"] > :global([data-slot="drawer-drag-handle"]) {
   width: 40px;
   height: 4px;
@@ -158,7 +175,8 @@
 .regions[data-task-scroll="frame"] :is(.footer, :global([data-slot="sheet-footer"]), :global([data-slot="dialog-footer"]), :global([data-slot="drawer-footer"]), :global([data-slot="alert-dialog-footer"])) { position: sticky; bottom: 0; z-index: 1; }
 
 @media (min-width: 768px) {
-  .frame.frame { --task-surface-pad: 24px; --type-input-value-size: 14px; }
+  .frame.frame { --type-input-value-size: 14px; }
+  .frame.frame:is([data-task-size="sm"], [data-task-size="md"], [data-task-size="lg"]) { --task-surface-pad: 24px; }
   .adaptive.adaptive[data-sheet-side="bottom"] {
     inset-inline: 0;
     margin-inline: auto;
@@ -173,7 +191,7 @@
     --tw-exit-translate-y: 8px;
     --tw-enter-opacity: 0;
     --tw-exit-opacity: 0;
-    border-radius: 24px;
+    border-radius: var(--task-surface-radius, 24px);
     border: 1px solid var(--app-card-border-standard);
   }
   .adaptive :global([data-slot="sheet-drag-handle"]) { display: none; }
@@ -232,4 +250,8 @@
 .footer button,
 .frame :is(:global([data-slot="sheet-footer"]), :global([data-slot="dialog-footer"]), :global([data-slot="drawer-footer"]), :global([data-slot="alert-dialog-footer"])) > button {
   height: auto; min-height: 44px; max-width: 100%; padding-block: 10px; white-space: normal;
+}
+
+.frame :is(.footer, :global([data-slot="sheet-footer"]), :global([data-slot="dialog-footer"]), :global([data-slot="drawer-footer"]), :global([data-slot="alert-dialog-footer"])) :global(button[data-ui-action-size="flow"]) {
+  min-height: 50px;
 }
