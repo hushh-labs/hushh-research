@@ -33,6 +33,8 @@ TEAM_IDS = {
 }
 LOGIN = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}")
 AUTHORITY_WAIT_SECONDS = 420
+AUTHORITY_QUEUE_WAIT_SECONDS = 1800
+_QUEUED_RUN_STATUSES = frozenset({"queued", "pending", "waiting", "requested"})
 _STRUCTURED_REFUSAL_NAMES = frozenset({
     "QueueEntryRejected",
     "PolicyError",
@@ -818,18 +820,21 @@ def _request_authority(env, request, *, read=cli_read, monotonic=None, sleep=Non
         require(type(identifier) is int and identifier > 0 and dispatched.get("html_url") ==
                 f"https://github.com/{REPOSITORY}/actions/runs/{identifier}", "Permission dispatch response unproved")
         intent.write_text(json.dumps({"request": request, "run_id": identifier, "state": "dispatched"}))
-    deadline = monotonic() + AUTHORITY_WAIT_SECONDS
+    started = monotonic()
+    queue_deadline = started + AUTHORITY_QUEUE_WAIT_SECONDS
+    execution_deadline = None
     unavailable = set()
 
-    def observe_run():
+    def observe_run(phase_deadline):
         # Only this idempotent GET retries; the POST and all identity checks do not.
+        read_deadline = min(phase_deadline, monotonic() + AUTHORITY_WAIT_SECONDS)
         first = True
-        while first or monotonic() < deadline:
+        while first or monotonic() < read_deadline:
             first = False
             try:
                 return read(f"repos/{REPOSITORY}/actions/runs/{identifier}")
             except UnavailableRead as error:
-                remaining = deadline - monotonic()
+                remaining = read_deadline - monotonic()
                 if remaining <= 0:
                     break
                 if error.status not in unavailable:
@@ -842,17 +847,30 @@ def _request_authority(env, request, *, read=cli_read, monotonic=None, sleep=Non
         )
 
     run = {}
-    while monotonic() < deadline:
-        run = observe_run()
+    while True:
+        phase_deadline = execution_deadline if execution_deadline is not None else queue_deadline
+        if monotonic() >= phase_deadline:
+            break
+        run = observe_run(phase_deadline)
         require(run.get("id") == identifier and run.get("run_attempt") == 1 and run.get("path", "").split("@", 1)[0] == WORKFLOW
                 and run.get("head_branch") == "main" and run.get("event") == "workflow_dispatch"
                 and run.get("repository", {}).get("full_name") == REPOSITORY,
                 "Merge permission producer changed")
-        if run.get("status") == "completed":
+        status = run.get("status")
+        if status == "completed":
             break
-        require(run.get("status") in {"queued", "pending", "waiting", "requested", "in_progress"},
-                "Merge permission producer state is unavailable")
-        sleep(5)
+        if status in _QUEUED_RUN_STATUSES:
+            phase_deadline = execution_deadline if execution_deadline is not None else queue_deadline
+        elif status == "in_progress":
+            if execution_deadline is None:
+                execution_deadline = monotonic() + AUTHORITY_WAIT_SECONDS
+            phase_deadline = execution_deadline
+        else:
+            raise Refused("Merge permission producer state is unavailable")
+        remaining = phase_deadline - monotonic()
+        if remaining <= 0:
+            break
+        sleep(min(5, remaining))
     require(run.get("status") == "completed" and run.get("conclusion") == "success",
             f"Merge permission is not successful: https://github.com/{REPOSITORY}/actions/runs/{identifier}")
     ancestry = read(f"repos/{REPOSITORY}/compare/{run['head_sha']}...main?per_page=1&page=2")
@@ -876,7 +894,7 @@ def _request_authority(env, request, *, read=cli_read, monotonic=None, sleep=Non
             "Merge permission publication does not bind this operation")
     require(timestamp(run["run_started_at"]) <= timestamp(receipt["recorded_at"]) <= timestamp(run["updated_at"]),
             "Merge permission publication chronology invalid")
-    require(observe_run() == run,
+    require(observe_run(monotonic() + AUTHORITY_WAIT_SECONDS) == run,
             "Merge permission producer changed after publication")
     verify(read, request)
     return receipt["decision"]
