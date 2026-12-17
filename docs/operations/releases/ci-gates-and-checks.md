@@ -56,6 +56,8 @@ On a pull request to `dev`, the Protocol Database shards run only when the PR to
 
 Backend tests on a pull request to `dev` run only the manifest files its changes can affect, chosen by `scripts/ci/backend_test_selection.py` from the dependency graph. Lint, types, security and generated contracts always run in full. A shared input, an unexplained file or a large selection runs the whole manifest, and the merge queue always does. Replayed on 167 failed backend runs from 21 November to 17 December 2026, the selection still failed 159 of them.
 
+Frontend unit tests follow the same rule: see [CI](./ci.md). A pull request to `dev` that skipped any lane or narrowed any test set is never merge queue or owner admin-merge proof, so it lands through the queue.
+
 The MCP Package and Integration lanes follow the same rule: a pull request to `dev` runs them only when it touches their own inputs (the `mcp_input` and `integration_input` filters in `ci.yml`), and the merge queue always runs them when the product changed. iOS uses the narrower `ios_native` filter for work landing on `dev`, in the pull request and in the queue; pull requests to `uat` and `main` keep the wider `ios` filter, so a package or bridge change is built before a release. Destination sync guidance and Merge Fidelity are advisory and no longer run on ordinary pull requests to `dev`; Merge Fidelity still runs there for `ops/` sync branches.
 
 `test_ci_path_filters_cover_lane_scripts.py` checks the script-to-lane joins

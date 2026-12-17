@@ -900,11 +900,11 @@ def test_database_shards_defer_only_on_explicit_false_selection() -> None:
     expression = record["env"]["QUEUE_LANES_DEFERRED"]
     assert expression.startswith("${{") and expression.endswith("}}")
 
-    def deferred(**outputs: str) -> str:
+    def deferred(base_ref: str = "uat", **outputs: str) -> str:
         text = re.sub(
             r"needs\['preflight-gate'\]\.outputs\.(\w+)",
             lambda match: repr(outputs.get(match.group(1), "")),
-            expression[3:-2],
+            expression[3:-2].replace("github.base_ref", repr(base_ref)),
         )
         text = " ".join(text.split()).replace("&&", "and").replace("||", "or")
         return eval(text, {"__builtins__": {}})  # noqa: S307 - the workflow's own expression
@@ -928,3 +928,7 @@ def test_database_shards_defer_only_on_explicit_false_selection() -> None:
             assert deferred(**{**both, lane: value}) == "true", (lane, value)
     assert deferred(**{**web, "integration_lane": "false"}) == "true"
     assert deferred() == "true"
+    # Frontend unit tests are narrowed on every pull request to dev.
+    assert deferred("dev", **both) == "true"
+    assert deferred("dev", **{**both, "frontend": ""}) == "true"
+    assert deferred("dev", **{**both, "frontend": "false"}) == "false"

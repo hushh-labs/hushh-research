@@ -2632,8 +2632,10 @@ jobs:
           QUEUE_SELECTION_FILE: ${{ runner.temp }}/queue-selection.json
           QUEUE_AUTH_HEALTH_ONLY: ${{ needs.paths.outputs.auth_health_only }}
           # Fail closed: a lane is complete only when it ran or nothing selected it.
+          # Frontend unit tests are narrowed on every pull request to dev.
           QUEUE_LANES_DEFERRED: >-
-            ${{ (needs['preflight-gate'].outputs.backend == 'false' ||
+            ${{ (needs['preflight-gate'].outputs.frontend == 'false' || github.base_ref != 'dev') &&
+                (needs['preflight-gate'].outputs.backend == 'false' ||
                  needs['preflight-gate'].outputs.database == 'true' && needs['preflight-gate'].outputs.backend_tests == 'all' &&
                  needs['preflight-gate'].outputs.mcp_lane == 'true') &&
                 (needs['preflight-gate'].outputs.integration_lane == 'true' ||
