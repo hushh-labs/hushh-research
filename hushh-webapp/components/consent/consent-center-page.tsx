@@ -155,6 +155,7 @@ import { isConnectionRequestEntry } from "@/components/consent/connection-reques
 import {
   consentEntryInformationLabel,
   consentListEmptyMessage,
+  consentOverviewCopy,
   countItems,
   formatConsentDuration,
   formatDecideBy,
@@ -3916,6 +3917,16 @@ export function ConsentCenterPage() {
       query: deferredQuery,
       sentDocumentRequests: surface === "requests" && sentDocumentRequests,
     });
+  const consentOverview =
+    summaryData && !deferredQuery
+      ? consentOverviewCopy({
+          activeCount: summaryData.counts.active,
+          pendingCount: summaryData.counts.pending,
+          activeNames: activeSurfaceItems.map((entry) =>
+            resolveCounterpartLabel(entry),
+          ),
+        })
+      : null;
   const emptyListMessage = emptyMessageFor(
     tab === "requests" || tab === "active" || tab === "history"
       ? tab
@@ -4146,6 +4157,27 @@ export function ConsentCenterPage() {
                 <AccessibilityStatusAnnouncer
                   message={accessibilityStatusMessage}
                 />
+
+                {consentOverview ? (
+                  // The first screen answers who can see my information and
+                  // what needs my decision before any tab is opened.
+                  <SettingsGroup embedded testId="consent-overview">
+                    <SettingsRow
+                      title="Who can see your information"
+                      description={consentOverview.whoCanSee}
+                      chevron
+                      onClick={() => commitConsentTab("active")}
+                      testId="consent-overview-active"
+                    />
+                    <SettingsRow
+                      title="Needs your decision"
+                      description={consentOverview.needsDecision}
+                      chevron
+                      onClick={() => commitConsentTab("requests")}
+                      testId="consent-overview-requests"
+                    />
+                  </SettingsGroup>
+                ) : null}
 
                 {showSessionRecovery ? <SessionExpiryRecovery /> : null}
 
