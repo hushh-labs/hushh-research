@@ -847,7 +847,7 @@ def tested_pr_merge(tmp_path, monkeypatch):
                            "GITHUB_REPOSITORY": "hushh-labs/hushh-research",
                            "GITHUB_SHA": git("rev-parse", "HEAD"), "GITHUB_RUN_ID": "5",
                            "GITHUB_RUN_ATTEMPT": "2", "CI_VALIDATION_LEVEL": "focused",
-                           "QUEUE_AUTH_HEALTH_ONLY": "false",
+                           "QUEUE_AUTH_HEALTH_ONLY": "false", "QUEUE_DATABASE_DEFERRED": "false",
                            "QUEUE_SELECTION_FILE": str(tmp_path / "selection.json")}.items():
             monkeypatch.setenv(key, value)
         paths = ["shared.txt", "renamed.txt"] if rename else ["shared.txt"]
@@ -889,8 +889,11 @@ def test_destination_only_paths_do_not_prevent_tested_merge_reuse(tested_pr_merg
     ("QUEUE_SELECTION_FILES", '[null]'), ("QUEUE_SELECTION_FILES", '["line\\nname"]'),
     ("QUEUE_SELECTION_FILES", '["' + "x" * 500_000 + '"]'),
     ("QUEUE_AUTH_HEALTH_ONLY", "true"), ("QUEUE_AUTH_HEALTH_ONLY", ""),
+    ("QUEUE_DATABASE_DEFERRED", "true"), ("QUEUE_DATABASE_DEFERRED", ""),
+    ("QUEUE_DATABASE_DEFERRED", "False"),
 ], ids=("missing", "malformed", "wrong-shape", "empty", "wrong-path", "rename",
-        "null-path", "newline", "oversized", "pr-only-profile", "unknown-profile"))
+        "null-path", "newline", "oversized", "pr-only-profile", "unknown-profile",
+        "database-deferred", "database-unknown", "database-case-mismatch"))
 def test_missing_ambiguous_or_pr_only_selection_is_not_reusable(tested_pr_merge, monkeypatch, key, value):
     tested_pr_merge()
     if key == "QUEUE_SELECTION_FILES":
@@ -925,7 +928,9 @@ def test_queue_selection_capture_is_wired_without_reclassifying_lanes():
                   if step.get("name") == "Record tested merge inputs")
     assert record["env"] == {
         "QUEUE_SELECTION_FILE": "${{ runner.temp }}/queue-selection.json",
-        "QUEUE_AUTH_HEALTH_ONLY": "${{ needs.paths.outputs.auth_health_only }}"}
+        "QUEUE_AUTH_HEALTH_ONLY": "${{ needs.paths.outputs.auth_health_only }}",
+        "QUEUE_DATABASE_DEFERRED": "${{ (needs['preflight-gate'].outputs.database == 'true' || "
+                                   "needs['preflight-gate'].outputs.backend == 'false') && 'false' || 'true' }}"}
     assert "!github.event.pull_request.draft" in record["if"]
     assert "${{ toJSON(needs.paths.outputs.queue_selection_files) }}" in record["run"]
     assert "<<'HUSSH_QUEUE_SELECTION_JSON'" in record["run"]
@@ -1360,3 +1365,30 @@ def test_gate_rerun_downloads_the_admission_attempt_receipt():
     import github_team_authority as team
     for job in ("admission", "ci-status"):
         assert workflow["jobs"][job]["timeout-minutes"] * 60 > team.AUTHORITY_WAIT_SECONDS + 300
+
+
+@pytest.mark.parametrize("deferred,reusable_expected", [("false", True), ("true", False)])
+def test_pr_run_that_deferred_database_contracts_is_never_queue_or_admin_proof(
+        tested_pr_merge, monkeypatch, deferred, reusable_expected):
+    """reusable() backs both queue reuse and owner admin-merge; a deferred run fails both."""
+    base, head = tested_pr_merge()
+    monkeypatch.setenv("QUEUE_DATABASE_DEFERRED", deferred)
+    receipt = queue.record_receipt()
+    assert receipt["selection_exact"] is reusable_expected
+    import release_artifact_receipts
+    monkeypatch.setattr(release_artifact_receipts, "immutable_archive", lambda *a, **k: b"archive")
+    monkeypatch.setattr(release_artifact_receipts, "_status_bytes",
+                        lambda archive, name: json.dumps(receipt).encode())
+    name = f"ci-combined-inputs-{receipt['run']}-{receipt['attempt']}"
+    artifacts = {"total_count": 1, "artifacts": [{"name": name, "expired": False}]}
+
+    def read(path):
+        assert path.endswith("/artifacts?per_page=100"), path
+        return artifacts
+
+    state = {"repository": receipt["repository"], "base": base, "tree": receipt["tree"]}
+    validation = {"run": receipt["run"], "attempt": receipt["attempt"], "number": 1, "head": head}
+    reasons = []
+    assert queue.reusable(state, [validation], read=read, reasons=reasons) is reusable_expected
+    if not reusable_expected:
+        assert reasons and reasons[0].startswith("combined_inputs_differ")
