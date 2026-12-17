@@ -167,6 +167,9 @@ async def test_selected_owner_information_withholds_findings_text(monkeypatch):
     [item] = await f.runtime.await_findings(f.owner, budget_seconds=0)
     assert item.phase == "completed"
     assert item.findings is None and item.findings_withheld is True
+    # The pages it opened can carry what the person typed, so links stay back too.
+    assert task.sources or task.control.visited_pages
+    assert item.sources == ()
     await f.runtime.drain()
 
 
