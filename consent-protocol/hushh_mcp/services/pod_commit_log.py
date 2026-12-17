@@ -44,7 +44,7 @@ import tempfile
 import threading
 import time
 import urllib.parse
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Optional, Protocol
@@ -1396,7 +1396,8 @@ class PodCommitLog:
         batch_key_tasks: dict[str, asyncio.Task[dict[str, Optional[bytes]]]] = {}
         pending_batches: set[asyncio.Task[dict[str, Optional[bytes]]]] = set()
         batched_blobs: dict[str, Optional[bytes]] = {}
-        prefetch_idx = 0
+        # Keys still to fetch, newest first: the order the chain walk needs them.
+        prefetch_queue: deque[str] = deque(prefetch_keys)
         prefetched_bytes = 0
         aborted = False
         batch_failed = False
@@ -1408,11 +1409,14 @@ class PodCommitLog:
             and callable(get_many_fn)
             and ("get" not in store_dict or "get_many" in store_dict)
         )
-        sem = (
-            asyncio.Semaphore(_PREFETCH_CONCURRENCY)
-            if (prefetch_keys and not use_batch_prefetch)
-            else None
-        )
+        sem = asyncio.Semaphore(_PREFETCH_CONCURRENCY) if prefetch_keys else None
+
+        def _requeue(keys: list[str]) -> None:
+            nonlocal prefetch_queue
+            for key in keys:
+                batch_key_tasks.pop(key, None)
+            # Zero-padded sequences make key order the chain order.
+            prefetch_queue = deque(sorted([*keys, *prefetch_queue], reverse=True))
 
         async def _fetch_speculative(target_key: str) -> Any:
             nonlocal prefetched_bytes
@@ -1428,35 +1432,45 @@ class PodCommitLog:
 
         async def _fetch_batch_speculative(batch_keys: list[str]) -> dict[str, Optional[bytes]]:
             nonlocal prefetched_bytes, batch_failed
-            if aborted or batch_failed or not callable(get_many_fn):
+            if aborted or not callable(get_many_fn):
+                return {}
+            if batch_failed:
+                _requeue(batch_keys)
                 return {}
             if max_bytes is not None and prefetched_bytes > max_bytes:
                 return {}
             try:
                 result = await get_many_fn(batch_keys, prefix="records")
             except Exception:  # noqa: BLE001
-                batch_failed = True
-                return {}
+                result = None
             if not isinstance(result, dict):
                 batch_failed = True
+                _requeue(batch_keys)
                 return {}
             for value in result.values():
                 if isinstance(value, bytes):
                     prefetched_bytes += len(value)
+            omitted = [key for key in batch_keys if key not in result]
+            if omitted:
+                # The store caps a bulk reply by size, so these records are large. A few
+                # large records per bulk call is slower than reading them side by side.
+                batch_failed = True
+                _requeue(omitted)
             return result
 
         def _schedule_prefetch() -> None:
-            nonlocal prefetch_idx
             if aborted:
                 return
             if use_batch_prefetch and not batch_failed:
                 while (
-                    prefetch_idx < len(prefetch_keys)
+                    prefetch_queue
                     and len(pending_batches) < _PREFETCH_BATCH_CONCURRENCY
                     and (max_bytes is None or prefetched_bytes <= max_bytes)
                 ):
-                    chunk = prefetch_keys[prefetch_idx : prefetch_idx + _PREFETCH_BATCH_SIZE]
-                    prefetch_idx += len(chunk)
+                    chunk = [
+                        prefetch_queue.popleft()
+                        for _ in range(min(_PREFETCH_BATCH_SIZE, len(prefetch_queue)))
+                    ]
                     batch_task = asyncio.create_task(_fetch_batch_speculative(chunk))
                     pending_batches.add(batch_task)
                     for chunk_key in chunk:
@@ -1465,12 +1479,11 @@ class PodCommitLog:
             if sem is None:
                 return
             while (
-                prefetch_idx < len(prefetch_keys)
+                prefetch_queue
                 and len(in_flight) < _PREFETCH_LOOKAHEAD
                 and (max_bytes is None or prefetched_bytes <= max_bytes)
             ):
-                next_key = prefetch_keys[prefetch_idx]
-                prefetch_idx += 1
+                next_key = prefetch_queue.popleft()
                 in_flight[next_key] = asyncio.create_task(_fetch_speculative(next_key))
 
         def _remember_fetched(key: str, blob: bytes) -> None:
@@ -1498,8 +1511,7 @@ class PodCommitLog:
                     _remember_fetched(key, batched_val)
                     return batched_val
                 return None
-            batch_task = batch_key_tasks.pop(key, None)
-            if batch_task is not None:
+            while (batch_task := batch_key_tasks.pop(key, None)) is not None:
                 batch_result = await batch_task
                 pending_batches.discard(batch_task)
                 for res_key, res_val in batch_result.items():
@@ -1525,6 +1537,8 @@ class PodCommitLog:
                         return speculative
                     return None
             fetched_remote = True
+            if prefetch_queue and prefetch_queue[0] == key:
+                prefetch_queue.popleft()
             blob = await self._store.get(key)
             if blob is not None:
                 _remember_fetched(key, blob)
