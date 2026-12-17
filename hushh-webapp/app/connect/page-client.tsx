@@ -3595,7 +3595,7 @@ export default function ConnectPageClient() {
                             <div className="flex flex-wrap gap-2">
                               {contactSync.available ? (
                                 <Button type="button" size="compact" disabled={contactSync.syncing}
-                                  aria-busy={contactSync.syncing} data-voice-control-id="connect-empty-sync-contacts"
+                                  aria-busy={contactSync.syncing}
                                   onClick={() => void contactSync.sync()}>
                                   <ContactsBookIcon aria-hidden="true" className="mr-1.5 h-3.5 w-3.5" />
                                   {contactSync.syncing ? "Syncing\u2026" : "Sync contacts"}

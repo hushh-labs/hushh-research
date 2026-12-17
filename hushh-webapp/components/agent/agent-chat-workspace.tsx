@@ -9144,6 +9144,7 @@ export function AgentChatWorkspace({
         return;
       }
       const leftConversationId = conversationIdRef.current;
+      const leftHref = `${window.location.pathname}${window.location.search}`;
       const result = await executeFrontendTool(event);
       if (result.status !== "succeeded") {
         if (result.resultSummary) toast.info(result.resultSummary);
@@ -9154,7 +9155,7 @@ export function AgentChatWorkspace({
         ? leftConversationId && leftConversationId !== conversationIdRef.current
           ? () => void chatControlsRef.current.select(leftConversationId)
           : null
-        : () => router.back();
+        : () => router.push(leftHref);
       const chatTitle = typeof event.slots?.title === "string" ? event.slots.title.trim() : "";
       const place = event.actionId === "chat.switch_conversation"
         ? chatTitle || "that chat"
