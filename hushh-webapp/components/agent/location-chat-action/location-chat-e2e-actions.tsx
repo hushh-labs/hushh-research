@@ -756,7 +756,7 @@ export function LocationChatE2eActions({
         <LocationChatActionCard
           model={{
             phase: "result",
-            title: "Stop all location sharing",
+            title: "Sharing stopped",
             status: status ?? "Stopped all active location shares.",
             error,
           }}

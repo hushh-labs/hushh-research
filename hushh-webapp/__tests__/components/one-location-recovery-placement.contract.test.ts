@@ -39,16 +39,18 @@ describe("blocked-location recovery placement", () => {
     expect(functionBody("SosFlow")).toContain("LocationPermissionRecoveryCard");
   });
 
-  it("is rendered by the Location hub", () => {
-    expect(functionBody("LocationRedesignHub")).toContain(
-      "LocationPermissionRecoveryCard",
-    );
+  it("is rendered by the Location hub, Share flow, and Links hub", () => {
+    for (const fn of ["LocationRedesignHub", "ShareFlow", "LinksHub"]) {
+      expect(functionBody(fn), `${fn} must render LocationPermissionRecoveryCard`).toContain(
+        "LocationPermissionRecoveryCard",
+      );
+    }
   });
 
   it("is gated on an observed block, never shown unconditionally", () => {
     // Telling someone their browser is blocking location when it is not sends
     // them into settings for no reason and teaches them to ignore the message.
-    for (const fn of ["SosFlow", "LocationRedesignHub"]) {
+    for (const fn of ["SosFlow", "LocationRedesignHub", "ShareFlow", "LinksHub"]) {
       const body = functionBody(fn);
       const index = body.indexOf("LocationPermissionRecoveryCard");
       const around = body.slice(Math.max(0, index - 400), index + 400);

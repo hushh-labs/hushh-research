@@ -7535,17 +7535,17 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) {
  * pitch-black dead-zone shelf): continuous monotonic stops from the content-facing
  * feather edge all the way through native system bars to 0px and 100%. */
 :root {
-  --infinity-cut-1: 0.96;
-  --infinity-cut-2: 0.84;
-  --infinity-cut-3: 0.54;
-  --infinity-cut-4: 0.20;
+  --infinity-cut-1: 1;
+  --infinity-cut-2: 1;
+  --infinity-cut-3: 0.92;
+  --infinity-cut-4: 0.45;
 }
 
 .dark {
-  --infinity-cut-1: 0.97;
-  --infinity-cut-2: 0.88;
-  --infinity-cut-3: 0.58;
-  --infinity-cut-4: 0.22;
+  --infinity-cut-1: 1;
+  --infinity-cut-2: 1;
+  --infinity-cut-3: 0.94;
+  --infinity-cut-4: 0.48;
 }
 
 [data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
@@ -14190,4 +14190,28 @@ input[type="password"]::-ms-clear,
   pointer-events: none;
   position: absolute;
   right: 0;
+}
+
+/* Report 3 Fix 6 (I2) & Fix 12 (F26):
+ * 1) Move Sonner toast close cross out of its unlayered top-left overhang to
+ *    a standardized top-right 40px tap target inside the toast frame.
+ * 2) Keep the toast layer above dialogs/sheets so save errors never vanish behind
+ *    a modal backdrop. */
+[data-sonner-toaster] {
+  z-index: 9500 !important;
+}
+
+[data-sonner-toast][data-styled="true"] {
+  padding-right: 2.75rem;
+}
+
+[data-sonner-toast][data-styled="true"] [data-close-button] {
+  left: unset !important;
+  right: 0.375rem !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  width: 40px !important;
+  height: 40px !important;
+  border: none !important;
+  background: transparent !important;
 }
