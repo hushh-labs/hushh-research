@@ -61,13 +61,16 @@ import {
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
 import { chatChangeReady, chatNavigation, chatRenameReceipt, openReviewedChat, runsAfterReply, titleRevision } from "@/lib/agent/chat-navigation";
 import {
-  appActionNeedsTap,
   calendarProposalNeedsTap,
+  forgetsConfirmation,
   repeatedConfirmation,
+  typedYesAllowed,
   typedYesDecision,
+  type ChatActivity,
   type ConfirmedAnswer,
   type PendingCardAnswer,
 } from "@/lib/agent/typed-confirmation";
+import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import { coreFileReplacement, describeDirectiveForOwner, directMessageProposal, nativeActionReview, resolveAdvisorReviewCreateFields } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
@@ -7745,9 +7748,33 @@ export function AgentChatWorkspace({
 
   // The latest card answered by a typed yes, so a second yes repeats its result.
   const lastTypedConfirmationRef = useRef<ConfirmedAnswer | null>(null);
+  const forgetTypedConfirmationOn = (activity: ChatActivity) => {
+    if (forgetsConfirmation(lastTypedConfirmationRef.current, activity)) lastTypedConfirmationRef.current = null;
+  };
+  // A changed chat, a new reply from any source (typed, voice, mirrored), or a
+  // new card each end the repeat window; see forgetsConfirmation for the rules.
+  useEffect(() => { forgetTypedConfirmationOn({ kind: "chat" }); }, [conversationId]);
+  const latestChatMessageId = messages[messages.length - 1]?.id;
+  useEffect(() => {
+    if (latestChatMessageId) forgetTypedConfirmationOn({ kind: "message", id: latestChatMessageId });
+  }, [latestChatMessageId]);
+  useEffect(() => {
+    if (pendingAppAction || pendingSpecialistDirective || pendingMcpReviews.length) {
+      forgetTypedConfirmationOn({ kind: "card" });
+    }
+  }, [pendingAppAction, pendingSpecialistDirective, pendingMcpReviews.length]);
 
-  const replyInChat = (text: string) => appendMessage({
-    id: `msg-${Date.now()}-typed-confirm-${crypto.randomUUID()}`,
+  // New activity ends the repeat window (see forgetsConfirmation).
+  const noteChatActivity = forgetTypedConfirmationOn;
+
+  // Messages the confirmation itself adds belong to it and keep the window open.
+  const claimForConfirmation = (record: ConfirmedAnswer | null, id: string) => {
+    record?.ownMessageIds.add(id);
+    return id;
+  };
+
+  const replyInChat = (text: string, record: ConfirmedAnswer | null = null) => appendMessage({
+    id: claimForConfirmation(record, `msg-${Date.now()}-typed-confirm-${crypto.randomUUID()}`),
     role: "assistant",
     text,
     ...stampNow(),
@@ -7755,13 +7782,21 @@ export function AgentChatWorkspace({
     renderAsPlainAssistantMessage: true,
   });
 
-  const echoTypedReply = (text: string, suffix: string) => appendWorkspaceMessage({
-    id: `msg-${Date.now()}-${suffix}`,
+  const echoTypedReply = (text: string, suffix: string, record: ConfirmedAnswer | null = null) => appendWorkspaceMessage({
+    id: claimForConfirmation(record, `msg-${Date.now()}-${suffix}-${crypto.randomUUID()}`),
     role: "user",
     text,
     ...stampNow(),
     status: "done",
   });
+
+  // Repeats the first result for a second yes, inside the same window.
+  const repeatTypedConfirmation = (text: string, record: ConfirmedAnswer, conversation: string | null) => {
+    echoTypedReply(text, "typed-confirm-repeat", record);
+    void record.result.then(summary => {
+      if (conversationIdRef.current === conversation) replyInChat(summary, record);
+    });
+  };
 
   /**
    * A bare typed yes or no while app or specialist cards wait. The composer
@@ -7775,27 +7810,17 @@ export function AgentChatWorkspace({
     const appAction = pendingAppActionRef.current;
     const affirmative = isBareAffirmativeReviewReply(text);
     const conversation = conversationIdRef.current;
+    const last = lastTypedConfirmationRef.current;
+    const repeat = affirmative && last && repeatedConfirmation(last, conversation, Date.now()) ? last : null;
     if (!directive && !appAction && otherCards === 0) {
-      const repeat = affirmative
-        ? repeatedConfirmation(lastTypedConfirmationRef.current, conversation, Date.now())
-        : null;
       if (!repeat) return false;
-      echoTypedReply(text, "typed-confirm-repeat");
-      void repeat.then(summary => {
-        if (conversationIdRef.current === conversation) replyInChat(summary);
-      });
+      repeatTypedConfirmation(text, repeat, conversation);
       return true;
     }
 
     if (specialistBusyRef.current || appActionBusyRef.current) {
-      const inFlight = affirmative
-        ? repeatedConfirmation(lastTypedConfirmationRef.current, conversation, Date.now())
-        : null;
-      if (inFlight) {
-        echoTypedReply(text, "typed-confirm-repeat");
-        void inFlight.then(summary => {
-          if (conversationIdRef.current === conversation) replyInChat(summary);
-        });
+      if (repeat) {
+        repeatTypedConfirmation(text, repeat, conversation);
         return true;
       }
       pulseActiveReviewCard("Still finishing that action. One moment.");
@@ -7810,8 +7835,12 @@ export function AgentChatWorkspace({
       ...Array.from({ length: otherCards }, (): PendingCardAnswer => "tap_only"),
       ...(directive ? [calendarTyped ? "typed_ok" as const : "tap_only" as const] : []),
       ...(appAction
-        ? [appActionNeedsTap(appAction.event.actionId ?? "", appAction.event.trustedActivationRequired === true)
-            ? "tap_only" as const : "typed_ok" as const]
+        ? [typedYesAllowed(appAction.event.actionId ?? "", {
+            trustedActivationRequired: appAction.event.trustedActivationRequired === true,
+            // No owner means no preference to read: fail closed to a tap.
+            requireTapConfirmation: !applicationOwnerId ||
+              readVoicePreferences(applicationOwnerId).requireTapConfirmation,
+          }) ? "typed_ok" as const : "tap_only" as const]
         : []),
     ];
 
@@ -7859,23 +7888,22 @@ export function AgentChatWorkspace({
           return true;
         }
       }
+      // A second yes while it runs gets the busy note; the directive key
+      // dedupes the run, and Calendar reports its own result.
       echoTypedReply(text, "calendar-confirm-reply");
-      lastTypedConfirmationRef.current = {
-        conversationId: conversation,
-        settledAtMs: Date.now(),
-        result: Promise.resolve("I already confirmed that Calendar change. Its result is shown above."),
-      };
       enqueueCalendarDirective(directive, token, applicationOwnerId);
       return true;
     }
 
     if (appAction) {
-      echoTypedReply(text, "app-action-confirm-reply");
-      const record: ConfirmedAnswer = { conversationId: conversation, settledAtMs: null, result: Promise.resolve("") };
-      record.result = confirmAppActionCard(appAction).finally(() => { record.settledAtMs = Date.now(); });
+      const record: ConfirmedAnswer = {
+        conversationId: conversation, settledAtMs: null, result: Promise.resolve(""), ownMessageIds: new Set(),
+      };
       lastTypedConfirmationRef.current = record;
+      echoTypedReply(text, "app-action-confirm-reply", record);
+      record.result = confirmAppActionCard(appAction).finally(() => { record.settledAtMs = Date.now(); });
       void record.result.then(summary => {
-        if (conversationIdRef.current === conversation) replyInChat(summary);
+        if (conversationIdRef.current === conversation) replyInChat(summary, record);
       });
       return true;
     }
@@ -8067,6 +8095,8 @@ export function AgentChatWorkspace({
       options.source === "typed" && !options.queuedPrompts && attachments.length === 0 &&
       !options.personSelectionHandle && interceptBareReviewReply(text)
     ) return;
+    // Any new turn, typed or queued, ends a typed confirmation's repeat window.
+    noteChatActivity({ kind: "turn" });
     // A person starting a new turn owns the workspace. Invalidate any ambient
     // initial-history restoration so a late warmup cannot replace this turn.
     historyRestoreEpochRef.current += 1;
@@ -10784,6 +10814,8 @@ export function AgentChatWorkspace({
     } = {},
   ): Promise<FollowUpTurnResult> => {
     if (!hasChatAccess || !applicationOwnerId) return "failed";
+    // A hidden continuation is a new turn too.
+    noteChatActivity({ kind: "turn" });
     const chatEpoch = chatSessionRef.current.value;
     const updateMessage: typeof updateWorkspaceMessage = (...args) => {
       if (chatSessionRef.current.isCurrent(chatEpoch)) updateWorkspaceMessage(...args);
@@ -11137,6 +11169,7 @@ export function AgentChatWorkspace({
    * an in-place unlock instead.
    */
   const runIntroTurn = async (textInput: string, replaceAssistantMessageId?: string) => {
+    noteChatActivity({ kind: "turn" });
     const chatEpoch = chatSessionRef.current.value;
     const updateIntroMessage: typeof updateWorkspaceMessage = (...args) => {
       if (chatSessionRef.current.isCurrent(chatEpoch)) updateWorkspaceMessage(...args);
