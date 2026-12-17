@@ -355,6 +355,10 @@ jobs:
       # the Protocol Database shards; the merge queue always runs them.
       database: ${{ github.event_name == 'pull_request' && steps.database.outputs.database || 'true' }}
       database_reason: ${{ steps.database.outputs.database_reason }}
+      # `false` only on a pull request to dev that changes none of the lane's
+      # own inputs. The merge queue, uat, main and dispatch always run both.
+      integration_lane: ${{ steps.resolve.outputs.integration_lane }}
+      mcp_lane: ${{ steps.resolve.outputs.mcp_lane }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -614,6 +618,43 @@ jobs:
               - 'hushh-webapp/package-lock.json'
               - 'hushh-webapp/lib/auth/session-invalidation.ts'
               - 'hushh-webapp/lib/firebase/auth-context.tsx'
+            # Work landing on dev builds iOS only for native project changes.
+            # uat and main keep the wider `ios` list above, so a package or
+            # bridge change is still built before a release.
+            ios_native:
+              - 'hushh-webapp/ios/**'
+              - 'hushh-webapp/capacitor.config.ts'
+              - 'scripts/ci/resolve-ios-packages.sh'
+            # Inputs of the account deletion, PKM upgrade and route contracts.
+            # Other pull requests to dev leave this lane to the merge queue.
+            integration_input:
+              - '.github/workflows/**'
+              - 'scripts/ci/**'
+              - 'deploy/**'
+              - 'consent-protocol/db/**'
+              - 'hushh-webapp/app/api/_utils/backend.ts'
+              - 'hushh-webapp/app/api/ria/**'
+              - 'hushh-webapp/lib/auth/session-invalidation.ts'
+              - 'hushh-webapp/lib/firebase/auth-context.tsx'
+              - '**/*delete-account*'
+              - '**/*account-delet*'
+              - '**/*account_delet*'
+              - '**/*account-cloud-cleanup*'
+              - '**/*account-lifecycle*'
+              - '**/*account_lifecycle*'
+              - '**/*erasure*'
+              - '**/*pkm*upgrade*'
+            # What the published package adds around the backend runtime. Its
+            # copy of hushh_mcp is verified again in the merge queue.
+            mcp_input:
+              - '.github/workflows/**'
+              - 'scripts/ci/**'
+              - 'packages/hushh-mcp/**'
+              - 'consent-protocol/mcp_server.py'
+              - 'consent-protocol/mcp_modules/**'
+              - 'consent-protocol/requirements.txt'
+              - 'consent-protocol/.env.example'
+              - 'consent-protocol/config/managed-ai-runtime.json'
             android:
               - 'hushh-webapp/android/**'
               - 'hushh-webapp/lib/capacitor/**'
@@ -802,7 +843,15 @@ jobs:
           PR_CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           AUTH_HEALTH_FILTER: ${{ steps.filter.outputs.auth_health }}
           NON_AUTH_HEALTH_FILTER: ${{ steps.filter.outputs.non_auth_health }}
+          TARGET_REF: ${{ github.event.merge_group.base_ref || github.base_ref }}
+          IOS_FILTER: ${{ steps.filter.outputs.ios }}
+          IOS_NATIVE_FILTER: ${{ steps.filter.outputs.ios_native }}
+          INTEGRATION_FILTER: ${{ steps.filter.outputs.integration_input }}
+          MCP_FILTER: ${{ steps.filter.outputs.mcp_input }}
         run: |
+          # Every unknown value runs the lane.
+          integration_lane=true
+          mcp_lane=true
           if [ "${{ steps.override.outcome }}" = "success" ]; then
             echo "frontend=${{ steps.override.outputs.frontend }}" >> "$GITHUB_OUTPUT"
             echo "backend=${{ steps.override.outputs.backend }}" >> "$GITHUB_OUTPUT"
@@ -829,7 +878,15 @@ jobs:
               echo "backend=${{ steps.filter.outputs.backend }}" >> "$GITHUB_OUTPUT"
               echo "document=${{ steps.filter.outputs.document }}" >> "$GITHUB_OUTPUT"
             fi
-            echo "ios=${{ steps.filter.outputs.ios }}" >> "$GITHUB_OUTPUT"
+            ios="$IOS_FILTER"
+            case "$EVENT_NAME:${TARGET_REF#refs/heads/}" in
+              pull_request:dev|merge_group:dev) ios="$IOS_NATIVE_FILTER" ;;
+            esac
+            if [ "$EVENT_NAME:$TARGET_REF" = pull_request:dev ]; then
+              if [ "$INTEGRATION_FILTER" = false ]; then integration_lane=false; fi
+              if [ "$MCP_FILTER" = false ]; then mcp_lane=false; fi
+            fi
+            echo "ios=$ios" >> "$GITHUB_OUTPUT"
             echo "android=${{ steps.filter.outputs.android }}" >> "$GITHUB_OUTPUT"
             echo "editor=${{ steps.filter.outputs.editor }}" >> "$GITHUB_OUTPUT"
             if [ "$EVENT_NAME" = "pull_request" ] \
@@ -840,6 +897,8 @@ jobs:
               echo "auth_health_only=false" >> "$GITHUB_OUTPUT"
             fi
           fi
+          echo "integration_lane=$integration_lane" >> "$GITHUB_OUTPUT"
+          echo "mcp_lane=$mcp_lane" >> "$GITHUB_OUTPUT"
         if: always()
 
       # Guarded by scripts/ci/test_database_lane_selection.py.
@@ -928,6 +987,8 @@ jobs:
       editor: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.editor }}
       document: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.document }}
       database: ${{ needs.paths.outputs.database }}
+      integration_lane: ${{ needs.paths.outputs.integration_lane }}
+      mcp_lane: ${{ needs.paths.outputs.mcp_lane }}
     steps:
       - name: Validate cheap authority checks before expensive lanes
         shell: bash
@@ -1790,7 +1851,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.mcp_lane != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -1824,7 +1886,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.frontend == 'true' || needs['preflight-gate'].outputs.backend == 'true' || needs['preflight-gate'].outputs.document == 'true')
+      (needs['preflight-gate'].outputs.frontend == 'true' || needs['preflight-gate'].outputs.backend == 'true' || needs['preflight-gate'].outputs.document == 'true') &&
+      needs['preflight-gate'].outputs.integration_lane != 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -1910,7 +1973,8 @@ jobs:
 
   main-freshness-gate:
     name: "Destination sync guidance"
-    if: github.event_name == 'pull_request'
+    # Nothing reads it on a pull request to dev: the queue tests the combined result.
+    if: github.event_name == 'pull_request' && github.base_ref != 'dev'
     continue-on-error: true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -1947,9 +2011,10 @@ jobs:
   # kept out of ci-status's `needs` and run with continue-on-error so it can
   # never block a merge. Deliberate reverts clear it with the
   # `intentional-revert` label plus a `Merge-Regression-Ack:` line.
+  # Into dev it runs only for `ops/` sync branches, where landed work gets lost.
   merge-fidelity-gate:
     name: "Merge Fidelity Gate (advisory)"
-    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && (github.base_ref == 'main' || github.base_ref == 'integration/pr-train' || github.base_ref == 'dev' || github.base_ref == 'uat' || github.base_ref == 'uat-isolated')
+    if: github.event_name == 'pull_request' && github.event.pull_request.draft != true && (github.base_ref == 'main' || github.base_ref == 'integration/pr-train' || github.base_ref == 'dev' && startsWith(github.head_ref, 'ops/') || github.base_ref == 'uat' || github.base_ref == 'uat-isolated')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     continue-on-error: true
@@ -2097,6 +2162,21 @@ jobs:
           if [ "$BACKEND_SELECTED" = "true" ] && [ "$DATABASE_SELECTED" != "false" ]; then
             DATABASE_REQUIRED=true
           fi
+          # The same rule for the MCP package and integration lanes.
+          MCP_LANE="${{ needs['preflight-gate'].outputs.mcp_lane }}"
+          INTEGRATION_LANE="${{ needs['preflight-gate'].outputs.integration_lane }}"
+          MCP_REQUIRED=false
+          if [ "$BACKEND_SELECTED" = "true" ] && [ "$MCP_LANE" != "false" ]; then
+            MCP_REQUIRED=true
+          fi
+          INTEGRATION_SELECTED=false
+          if [ "$FRONTEND_SELECTED" = "true" ] || [ "$BACKEND_SELECTED" = "true" ] || [ "$DOCUMENT_SELECTED" = "true" ]; then
+            INTEGRATION_SELECTED=true
+          fi
+          INTEGRATION_REQUIRED=false
+          if [ "$INTEGRATION_SELECTED" = "true" ] && [ "$INTEGRATION_LANE" != "false" ]; then
+            INTEGRATION_REQUIRED=true
+          fi
 
           printf 'secret-scan=%s\n' "$SECRET_SCAN"
           printf 'dco-check=%s\n' "$DCO"
@@ -2166,11 +2246,23 @@ jobs:
             echo "Protocol Database contracts did not run on this pull request (${DATABASE_REASON:-no database input changed})."
             echo "They run in the merge queue, which must pass before this PR can land. This run is not reusable as queue proof."
           fi
-          if [ "${{ needs['preflight-gate'].outputs.backend }}" = "true" ] && [ "$MCP_PACKAGE" != "success" ]; then
+          for lane in "mcp_lane=$MCP_LANE" "integration_lane=$INTEGRATION_LANE"; do
+            case "${lane#*=}" in
+              true) ;;
+              false)
+                if [ "$EVENT_NAME" != "pull_request" ] || [ "$BASE_REF" != "dev" ]; then
+                  echo "${lane%%=*} may be deferred only on a pull request to dev; this ${EVENT_NAME} run must run it."
+                  fail=1
+                fi
+                ;;
+              *) echo "Lane selection ${lane%%=*} is '${lane#*=}', not true or false."; fail=1 ;;
+            esac
+          done
+          if [ "$MCP_REQUIRED" = "true" ] && [ "$MCP_PACKAGE" != "success" ]; then
             echo "Changed backend sources require a successful MCP package check."
             fail=1
           fi
-          if { [ "${{ needs['preflight-gate'].outputs.frontend }}" = "true" ] || [ "${{ needs['preflight-gate'].outputs.backend }}" = "true" ] || [ "$DOCUMENT_SELECTED" = "true" ]; } && [ "$INTEGRATION" != "success" ]; then
+          if [ "$INTEGRATION_REQUIRED" = "true" ] && [ "$INTEGRATION" != "success" ]; then
             echo "Changed frontend or backend sources require a successful integration check."
             fail=1
           fi
@@ -2256,10 +2348,6 @@ jobs:
           record_failure "Web Core" "$WEB_CORE" "$FRONTEND_SELECTED"
           record_failure "Web Targeted" "$WEB_TARGETED" "$FRONTEND_SELECTED"
           record_failure "Web Unit Contracts" "$WEB_FULL_SUITE" "$FRONTEND_SELECTED"
-          INTEGRATION_REQUIRED=false
-          if [ "$FRONTEND_SELECTED" = "true" ] || [ "$BACKEND_SELECTED" = "true" ] || [ "$DOCUMENT_SELECTED" = "true" ]; then
-            INTEGRATION_REQUIRED=true
-          fi
           record_failure "iOS Native" "$IOS_NATIVE" "$IOS_SELECTED"
           record_failure "Android Native" "$ANDROID_NATIVE" "$ANDROID_SELECTED"
           record_failure "Protocol" "$PROTOCOL" "$BACKEND_SELECTED"
@@ -2273,7 +2361,7 @@ jobs:
             record_failure "Protocol Database (3/4)" "$PROTOCOL_DATABASE_THREE" "$DATABASE_REQUIRED"
             record_failure "Protocol Database (4/4)" "$PROTOCOL_DATABASE_FOUR" "$DATABASE_REQUIRED"
           fi
-          record_failure "MCP Package" "$MCP_PACKAGE" "$BACKEND_SELECTED"
+          record_failure "MCP Package" "$MCP_PACKAGE" "$MCP_REQUIRED"
           record_failure "Integration" "$INTEGRATION" "$INTEGRATION_REQUIRED"
           for lane in "frontend=$FRONTEND_SELECTED" "backend=$BACKEND_SELECTED" "ios=$IOS_SELECTED" "android=$ANDROID_SELECTED" "editor=$EDITOR_SELECTED"; do
             case "${lane#*=}" in
@@ -2316,6 +2404,12 @@ jobs:
             echo "| Backend | $(selection_state "$BACKEND_SELECTED") | protocol=$PROTOCOL; database=$PROTOCOL_DATABASE; MCP=$MCP_PACKAGE; integration=$INTEGRATION |"
             if [ "$BACKEND_SELECTED" = "true" ] && [ "$DATABASE_SELECTED" = "false" ]; then
               echo "| Database contracts | deferred to the merge queue | ${DATABASE_REASON:-no database input changed} |"
+            fi
+            if [ "$BACKEND_SELECTED" = "true" ] && [ "$MCP_LANE" = "false" ]; then
+              echo "| MCP package | deferred to the merge queue | no package input changed |"
+            fi
+            if [ "$INTEGRATION_SELECTED" = "true" ] && [ "$INTEGRATION_LANE" = "false" ]; then
+              echo "| Integration | deferred to the merge queue | no integration input changed |"
             fi
             echo "| iOS | $(selection_state "$IOS_SELECTED") | native=$IOS_NATIVE |"
             echo "| Android | $(selection_state "$ANDROID_SELECTED") | native=$ANDROID_NATIVE |"
@@ -2376,8 +2470,13 @@ jobs:
         env:
           QUEUE_SELECTION_FILE: ${{ runner.temp }}/queue-selection.json
           QUEUE_AUTH_HEALTH_ONLY: ${{ needs.paths.outputs.auth_health_only }}
-          # Fail closed: only an explicit run or an unselected backend is complete.
-          QUEUE_DATABASE_DEFERRED: ${{ (needs['preflight-gate'].outputs.database == 'true' || needs['preflight-gate'].outputs.backend == 'false') && 'false' || 'true' }}
+          # Fail closed: a lane is complete only when it ran or nothing selected it.
+          QUEUE_LANES_DEFERRED: >-
+            ${{ (needs['preflight-gate'].outputs.backend == 'false' ||
+                 needs['preflight-gate'].outputs.database == 'true' && needs['preflight-gate'].outputs.mcp_lane == 'true') &&
+                (needs['preflight-gate'].outputs.integration_lane == 'true' ||
+                 needs['preflight-gate'].outputs.frontend == 'false' && needs['preflight-gate'].outputs.backend == 'false' && needs['preflight-gate'].outputs.document == 'false') &&
+                'false' || 'true' }}
         if: github.event_name == 'pull_request' && !github.event.pull_request.draft
         # Serialize as a JSON string into a quoted heredoc, never shell code or
         # one large environment value (Linux limits each value to about 128 KiB).
