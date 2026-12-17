@@ -2271,7 +2271,7 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
 }
 
 .inboxSearchClear:active {
-  transform: scale(0.9);
+  opacity: 0.72;
 }
 
 .messageFeedItem article {
@@ -2311,7 +2311,7 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
 }
 
 .latestControl:active:not(:disabled) {
-  transform: translateX(-50%) scale(0.96);
+  opacity: 0.82;
 }
 
 .voiceButton,
@@ -2328,7 +2328,7 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
 .backButton:active:not(:disabled),
 .headerAction:active:not(:disabled),
 .refreshButton:active:not(:disabled) {
-  transform: scale(0.94);
+  opacity: 0.82;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2342,19 +2342,5 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   .headerAction,
   .refreshButton {
     transition: none;
-  }
-
-  .inboxSearchClear:active,
-  .sendButton:active:not(:disabled),
-  .voiceButton:active:not(:disabled),
-  .attachButton:active:not(:disabled),
-  .backButton:active:not(:disabled),
-  .headerAction:active:not(:disabled),
-  .refreshButton:active:not(:disabled) {
-    transform: none;
-  }
-
-  .latestControl:active:not(:disabled) {
-    transform: translateX(-50%);
   }
 }
