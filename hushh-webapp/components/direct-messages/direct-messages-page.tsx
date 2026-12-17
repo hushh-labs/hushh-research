@@ -57,6 +57,7 @@ import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
 import { DirectMessageVoiceRecorder } from "./direct-message-voice-recorder";
 import { DirectMessageVoicePlayer } from "./direct-message-voice-player";
 import { DirectMessageInboxRow } from "./direct-message-inbox-row";
+import { MessageMuteMenuItem } from "./message-mute-menu-item";
 import { MessageInfoDialog } from "./message-info-dialog";
 import { DirectMessageForwardDialog } from "./direct-message-forward-dialog";
 import { shareFile } from "@/lib/share/share-file";
@@ -2450,6 +2451,8 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   archived={Boolean(conversation.archivedAt)}
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
                   onOpen={() => openConversation(conversation)}
+                  actions={user && userId ? <MessageMuteMenuItem key={`${userId}:${conversation.id}`}
+                    ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()} /> : undefined}
                   onTogglePin={() => void updateChatPreference(conversation, { pinned: !conversation.pinnedAt })}
                   onToggleArchive={() => void updateChatPreference(conversation, { archived: !conversation.archivedAt })}
                   onDelete={() => {
