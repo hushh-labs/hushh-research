@@ -9,7 +9,8 @@ export const ONE_LEAF_WORKSPACE_BACK_RULES: BackRule[] = [
       if (pathname !== ROUTES.ONE_FILES) return undefined;
       return {
         backHref: ROUTES.ONE_HOME,
-        width: "profile",
+        // Files shares Location's agent column: header frame, tab strip, search and the list.
+        width: "agent",
         align: "center",
         suppressFallbackTitle: false,
         items: [{ label: "One", href: ROUTES.ONE_HOME }, { label: "Files" }],

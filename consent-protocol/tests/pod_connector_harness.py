@@ -54,11 +54,12 @@ class FakeTokens:
 
     def __init__(self) -> None:
         self.asks: list[tuple[str, str]] = []
+        self.account_asks: list[str] = []
         self.forgotten: list[str] = []
         self.refuse: dict[str, str] = {}
 
     async def access_token(self, service: str, level: str = "read", *, account_id: str = "") -> str:
-        _ = account_id
+        self.account_asks.append(account_id)
         self.asks.append((service, level))
         if service in self.refuse:
             raise pod_connector_tokens.ConnectorTokenError(self.refuse[service])
@@ -76,12 +77,14 @@ def credential(
     generation: int = 1,
     status: str = store.STATUS_CONNECTED,
     mcp: dict | None = None,
+    account_id: str = "",
+    subject: str = SUBJECT,
 ) -> store.ConnectorCredential:
     return store.ConnectorCredential(
         credential_id=credential_id,
         connector_id=connector,
         provider="mcp" if connector.startswith("mcp_") else "google",
-        account_subject=SUBJECT,
+        account_subject=subject,
         granted_scopes=("openid", "email", *scopes),
         client_profile="hussh_native",
         client_id="123456789012-abcdefghijklmnop.apps.googleusercontent.com",
@@ -91,6 +94,7 @@ def credential(
         issued_at_ms=1,
         refresh_token="1//refresh-never-logged",
         mcp=mcp,
+        account_id=account_id,
     )
 
 

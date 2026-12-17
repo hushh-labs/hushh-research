@@ -5,7 +5,7 @@
  * so a provider added later never breaks an older app: an id or method this
  * build cannot configure renders as "available in a newer version", never as
  * a selectable choice. The static catalog is the offline fallback, and it stays
- * conservative (OpenAI coming soon) so only the server can turn a provider on.
+ * conservative (OpenAI and Claude coming soon) so only the server can turn a provider on.
  */
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { ApiService } from "@/lib/services/api-service";
@@ -22,6 +22,7 @@ const MAX_PROVIDERS = 32;
 const CONFIGURABLE_HERE: Readonly<Record<string, readonly string[]>> = {
   gemini: ["own_key"],
   openai: ["own_key"],
+  anthropic: ["own_key"],
 };
 
 export type ResolvedRuntimeProvider = {

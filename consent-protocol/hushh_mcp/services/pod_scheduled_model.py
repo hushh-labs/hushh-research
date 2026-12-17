@@ -86,6 +86,10 @@ def _selected(selection: AiSelection, default_model: str, floor: int) -> Schedul
         from hushh_mcp.runtime_providers.owner_openai import OPENAI_API_BASE_URL
 
         destination = {"endpoint": OPENAI_API_BASE_URL, "transport": "api_key"}
+    elif provider == "anthropic":
+        from hushh_mcp.runtime_providers.owner_anthropic import ANTHROPIC_API_BASE_URL
+
+        destination = {"endpoint": ANTHROPIC_API_BASE_URL, "transport": "api_key"}
     elif provider == "gemini":
         destination = {"transport": transport}
         if transport == "vertex_api_key":

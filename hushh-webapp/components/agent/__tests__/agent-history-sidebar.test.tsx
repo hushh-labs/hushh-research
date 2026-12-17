@@ -731,3 +731,56 @@ describe("predecessor search compatibility", () => {
     hook.unmount();
   });
 });
+
+describe("Puppy chats sidebar visual parity", () => {
+  it("renders a pinned Puppy One + On-device card with horizontal gutter symmetry across mobile drawer and desktop sidebar", () => {
+    const onSelect = vi.fn();
+    const onCreate = vi.fn();
+    const onClose = vi.fn();
+    const view = render(
+      <AgentHistorySidebar
+        conversations={conversations}
+        activeConversationId="conv_1"
+        mode="mobile"
+        surface="puppy"
+        onClose={onClose}
+        onCreateNew={onCreate}
+        onSelectConversation={onSelect}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+
+    const pinned = screen.getByTestId("agent-history-pinned-puppy");
+    expect(pinned).toHaveTextContent("Puppy One");
+    expect(pinned).toHaveTextContent("On-device");
+    const subtitle = screen.getByTestId("agent-history-puppy-subtitle");
+    expect(subtitle).toHaveTextContent("Chats stay on your device.");
+    expect(subtitle.closest("[data-agent-history-controls]")).toHaveClass(
+      "px-[var(--page-inline-gutter-standard)]",
+    );
+
+    fireEvent.click(pinned);
+    expect(onSelect).toHaveBeenCalledWith("conv_1");
+    expect(onClose).toHaveBeenCalledOnce();
+
+    view.rerender(
+      <AgentHistorySidebar
+        conversations={[]}
+        activeConversationId={null}
+        mode="desktop"
+        surface="puppy"
+        onCreateNew={onCreate}
+        onSelectConversation={onSelect}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("agent-history-pinned-puppy")).toHaveTextContent("On-device");
+    expect(screen.getByTestId("agent-history-puppy-subtitle")).toHaveTextContent(
+      "Chats stay on your device.",
+    );
+    fireEvent.click(screen.getByTestId("agent-history-pinned-puppy"));
+    expect(onCreate).toHaveBeenCalledOnce();
+  });
+});

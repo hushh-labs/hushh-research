@@ -70,7 +70,7 @@ export function RiskProfileView({
     <div className="w-full max-w-2xl mx-auto p-6">
       <Card variant="none" effect="glass" showRipple={false}>
         <CardHeader className="text-center">
-          <CardTitle className="text-2xl">Set Your Risk Profile</CardTitle>
+          <CardTitle data-one-type-role="title" className="text-one-title">Set Your Risk Profile</CardTitle>
           <CardDescription>
             This helps Kai tailor recommendations to your investment style.
             You can change this anytime from your profile.

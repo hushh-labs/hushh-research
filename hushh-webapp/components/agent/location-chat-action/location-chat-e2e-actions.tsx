@@ -18,10 +18,11 @@ import {
   dispatchLocationGeofencesChanged,
 } from "@/lib/location/geofence-monitor";
 import { indexRecipientsByUserId } from "@/lib/location/publisher";
+import { formatCircleSkipReason } from "@/lib/one-location/circle-invite-contract";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
+import { readOneLocationControlState, subscribeOneLocationControlState, updateOneLocationControlState } from "@/lib/one-location/location-control-state";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { OneLocationService } from "@/lib/one-location/service";
-import { updateOneLocationControlState } from "@/lib/one-location/location-control-state";
 import { clearSosIncident } from "@/lib/one-location/sos-incident";
 import type {
   EmergencyTestResponse,
@@ -95,155 +96,79 @@ function formatDurationMinutes(hours: number): string {
   return rem ? `${h}h ${rem}m` : h === 1 ? "1 hour" : `${h} hours`;
 }
 
-type CirclePeer = Pick<OneLocationRecipient, "userId" | "displayName">;
-type CircleTarget = Pick<OneLocationCircleSummary, "id" | "name">;
-
-function membershipReceipt(
-  name: string,
-  peers: CirclePeer[],
-  result: Awaited<ReturnType<typeof OneLocationService.addNamedCircleMembers>>,
-) {
-  let verified = true;
-  const text = peers.map(({ userId, displayName }) => {
-    const added = result.added.includes(userId);
-    const invited = result.invited.includes(userId);
-    const skipped = result.skipped.includes(userId);
-    if (Number(added) + Number(invited) + Number(skipped) !== 1) {
-      verified = false;
-      return `Could not verify membership for ${displayName}.`;
-    }
-    if (added) return `Added ${displayName} to ${name}.`;
-    if (invited) return `Invited ${displayName} to ${name}.`;
-    if (result.skippedReasons[userId] === "already_member") return `${displayName} is already in ${name}.`;
-    verified = false;
-    return `Skipped ${displayName}. They could not be added to ${name}.`;
-  }).join(" ");
-  return { text, verified };
-}
-
-function CircleMembershipReview({ proposal, token, onConversationText, onFinished, announce }: Props & { announce: () => void }) {
-  const creating = proposal.circleMemberOp === "create";
-  const name = proposal.circles?.[0]?.trim() || proposal.newCircleName?.trim() || "";
-  const [review, setReview] = useState<{ peers: CirclePeer[]; circle?: CircleTarget }>();
-  const [created, setCreated] = useState<CircleTarget>();
-  const [busy, setBusy] = useState(false);
-  const [receipt, setReceipt] = useState<{ text: string; verified: boolean }>();
-  useEffect(() => { onFinished?.(Boolean(receipt)); }, [onFinished, receipt]);
-  const [problem, setProblem] = useState<string>();
-  const active = useRef(false);
-
-  useEffect(() => {
-    active.current = true;
-    let current = true;
-    async function resolve() {
-      try {
-        const [state, circles] = await Promise.all([
-          OneLocationService.getState(token),
-          creating ? [] : OneLocationService.listCircles(token),
-        ]);
-        if (!current) return;
-        const people = proposal.people ?? [];
-        const peers = new Map<string, CirclePeer>();
-        for (const person of people) {
-          const query = normalizeLabel(person);
-          const matches = state.recipients.filter(rec => {
-            const label = normalizeLabel(rec.displayName);
-            return label === query || label.startsWith(`${query} `) || label.split(" ").includes(query);
-          });
-          if (!query || matches.length !== 1 || !matches[0]?.userId) {
-            setProblem(creating ? "Check the names of your connections and try again." : "Choose one connection by full name.");
-            return;
-          }
-          peers.set(matches[0].userId, matches[0]);
-        }
-        if (!creating && peers.size !== 1) {
-          setProblem("Choose one connection to add at a time.");
-          return;
-        }
-        const circleName = (value: string) => normalizeLabel(value.replace(/\s+circle$/i, ""));
-        const matches = circles.filter(c => circleName(c.name) === circleName(name));
-        if (!name || (proposal.circles?.length ?? 0) > 1 || (!creating && matches.length !== 1)) {
-          setProblem("Choose one Circle by name and try again.");
-          return;
-        }
-        setReview({ peers: [...peers.values()], circle: matches[0] });
-      } catch {
-        if (current) setProblem("Could not check your Circle and connections. Please try again.");
-      }
-    }
-    void resolve();
-    return () => { current = false; active.current = false; };
-  }, [creating, name, proposal.people, proposal.circles, token]);
-
-  if (receipt || problem) {
-    const title = "Circle membership";
-    return <LocationChatActionCard model={receipt?.verified
-      ? { phase: "result", title, status: receipt.text }
-      : { phase: "recovery", title, description: receipt?.text ?? problem }} />;
-  }
-  if (!review) return <p role="status">Checking connections…</p>;
-  const { peers, circle } = review;
-  const label = created?.name ?? circle?.name ?? name;
-  const people = peers.map(p => p.displayName).join(", ");
-  const prefix = created ? `Created ${label}. Membership is unverified. ` : "";
-  const finish = (message: string, verified = false) => {
-    setReceipt({ text: message, verified });
-    onConversationText?.(message);
+function formatCircleMemberAddOutcome(params: {
+  circleName: string;
+  createdNew: boolean;
+  peers: Array<{ userId: string; displayName: string }>;
+  result: {
+    added: string[];
+    invited: string[];
+    skipped: string[];
+    skippedReasons: Record<string, string>;
   };
-  return (
-    <LocationChatActionCard
-      model={{
-        phase: "review",
-        title: creating && !created ? `Create Circle “${label}”` : `Add to ${label}`,
-        description: people
-          ? `${prefix}Adds ${people} to ${label} immediately if eligible. This does not start live location sharing.`
-          : `Creates a new Location Circle named ${label}.`,
-        confirmLabel: created ? "Retry adding members" : creating ? "Create Circle" : "Add to Circle",
-      }}
-      busy={busy}
-      onDismiss={() => finish(created ? prefix.trim() : "Cancelled")}
-      onConfirm={async (_, event) => {
-        if (!event.nativeEvent.isTrusted || busy) return;
-        setBusy(true);
-        let target = created ?? circle;
-        try {
-          if (!target && creating) {
-            target = await OneLocationService.createNamedCircle({ vaultOwnerToken: token, name, kind: "other" });
-            if (!active.current) return;
-            if (!target?.id || !target.name) throw new Error("Circle receipt missing");
-            announce();
-          }
-          if (!target?.id) throw new Error("Circle identity missing");
-          const message = creating ? `Created ${target.name}.` : "";
-          if (peers.length) {
-            const result = await OneLocationService.addNamedCircleMembers({
-              vaultOwnerToken: token,
-              circleId: target.id,
-              inviteeUserIds: peers.map(peer => peer.userId),
-            });
-            if (!active.current) return;
-            announce();
-            const outcome = membershipReceipt(target.name, peers, result);
-            finish([message, outcome.text].filter(Boolean).join(" "), outcome.verified);
-          } else {
-            finish(message, true);
-          }
-        } catch {
-          if (!active.current) return;
-          if (creating && target?.id && target.name) {
-            // The create call succeeded. Only the member add may be retried.
-            setCreated(target);
-          } else if (creating) {
-            finish(`Could not verify whether ${name} was created. Check your Circles before trying again.`);
-          } else {
-            finish(`Could not verify membership for ${people}. Check ${label} before trying again.`);
-          }
-        } finally {
-          if (active.current) setBusy(false);
-        }
-      }}
-    />
-  );
+  unmatchedNames?: string[];
+}): { title: string; message: string } {
+  const { circleName, createdNew, peers, result, unmatchedNames = [] } = params;
+  const nameById = new Map(peers.map((peer) => [peer.userId, peer.displayName]));
+  const nameOf = (userId: string) => nameById.get(userId) || "Someone";
+  const addedNames = result.added.map(nameOf);
+  const invitedNames = result.invited.map(nameOf);
+  const skippedDetails = [
+    ...result.skipped.map(
+      (userId) => `${nameOf(userId)} (${formatCircleSkipReason(result.skippedReasons[userId])})`,
+    ),
+    ...unmatchedNames.map((name) => `${name} (Not found in connections)`),
+  ];
+
+  if (createdNew) {
+    if (addedNames.length > 0 && !invitedNames.length && !skippedDetails.length) {
+      return {
+        title: "Circle created",
+        message: `Created ${circleName} Circle and added ${addedNames.join(", ")}.`,
+      };
+    }
+    const parts: string[] = [];
+    if (addedNames.length > 0) parts.push(`added ${addedNames.join(", ")}`);
+    if (invitedNames.length > 0) {
+      parts.push(`sent an invitation to ${invitedNames.join(", ")} (they join if they accept)`);
+    }
+    if (skippedDetails.length > 0) parts.push(`skipped ${skippedDetails.join(", ")}`);
+    return {
+      title: "Circle created",
+      message: parts.length
+        ? `Created ${circleName} Circle: ${parts.join("; ")}.`
+        : `Created ${circleName} Circle.`,
+    };
+  }
+
+  if (addedNames.length > 0 && !invitedNames.length && !skippedDetails.length) {
+    return {
+      title: "Added to Circle",
+      message: `Added ${addedNames.join(", ")} to ${circleName}.`,
+    };
+  }
+  if (!addedNames.length && invitedNames.length > 0 && !skippedDetails.length) {
+    return {
+      title: "Invitation sent",
+      message: `Sent a Circle invitation to ${invitedNames.join(", ")} for ${circleName}. They join if they accept.`,
+    };
+  }
+  if (!addedNames.length && !invitedNames.length && skippedDetails.length > 0) {
+    return {
+      title: "Could not add to Circle",
+      message: `Could not add anyone to ${circleName}: ${skippedDetails.join(", ")}.`,
+    };
+  }
+  const parts: string[] = [];
+  if (addedNames.length > 0) parts.push(`Added ${addedNames.join(", ")} to ${circleName}`);
+  if (invitedNames.length > 0) {
+    parts.push(`Sent an invitation to ${invitedNames.join(", ")} (they join if they accept)`);
+  }
+  if (skippedDetails.length > 0) parts.push(`Skipped ${skippedDetails.join(", ")}`);
+  return {
+    title: addedNames.length > 0 ? "Added to Circle" : "Circle updated",
+    message: parts.length ? `${parts.join(". ")}.` : `Updated ${circleName}.`,
+  };
 }
 
 function LocationControlReview({
@@ -255,7 +180,15 @@ function LocationControlReview({
   const [busy, setBusy] = useState(false);
   const [receipt, setReceipt] = useState<{ text: string; until?: string }>();
   const [uncertain, setUncertain] = useState(false);
-  useEffect(() => { onFinished?.(!allowReview || Boolean(receipt) || uncertain); }, [allowReview, onFinished, receipt, uncertain]);
+  const invalidPause = pause && (!Number.isFinite(hours) || hours < 0.25 || hours > 24 || proposal.durationMode === "until_stopped");
+  const pausedHere = useRef(false);
+  useLayoutEffect(() => {
+    if (!receipt?.until || !pausedHere.current) return;
+    // Once this pause ends elsewhere, a later device pause belongs to a different action.
+    return subscribeOneLocationControlState(ownerId, state => {
+      if (!state.paused) pausedHere.current = false;
+    });
+  }, [ownerId, receipt]);
   const authority = useRef<{ token: string } | null>(null);
   // Consume the reviewed action before dispatch. Only a verified pause can
   // offer a separate Resume, even while React is still rendering the receipt.
@@ -267,12 +200,16 @@ function LocationControlReview({
     return () => { authority.current = null; };
   }, [allowReview, token]);
 
+  useEffect(() => {
+    onFinished?.(!allowReview || invalidPause || uncertain || Boolean(receipt));
+  }, [allowReview, invalidPause, onFinished, receipt, uncertain]);
+
   if (!allowReview) return null;
   if (uncertain) return <LocationChatActionCard model={{
     phase: "recovery", title: "Change unconfirmed",
     description: "Check Location for the current status.", actions: [],
   }} />;
-  if (pause && (!Number.isFinite(hours) || hours < 0.25 || hours > 24 || proposal.durationMode === "until_stopped")) {
+  if (invalidPause) {
     return <LocationChatActionCard model={{ phase: "result", title, error: "Choose a pause between 15 minutes and 24 hours." }} />;
   }
 
@@ -298,10 +235,17 @@ function LocationControlReview({
         if (settings.user_id !== ownerId || !confirmed) {
           throw new Error("Location pause was not confirmed");
         }
+        // An account-level Resume must not clear an independent device pause.
+        if (!resume) pausedHere.current = !readOneLocationControlState(ownerId).paused;
         LocationAccountSettingsResource.write(ownerId, settings);
-        updateOneLocationControlState(ownerId, current => ({ ...current, paused: !resume }));
+        if (pausedHere.current) {
+          updateOneLocationControlState(ownerId, current => ({ ...current, paused: !resume }));
+        }
         announce();
-        const text = resume ? "Location updates resumed."
+        const text = resume
+          ? readOneLocationControlState(ownerId).paused
+            ? "The timed pause ended. Updates are still paused on this device."
+            : "Location updates resumed."
           : `Location updates paused for ${formatDurationMinutes(hours)}. Active shares remain intact.`;
         setReceipt({ text, until: resume ? undefined : until });
         onConversationText?.(text);
@@ -346,7 +290,7 @@ function LocationControlReview({
     model={{
       phase: "review", title,
       description: pause
-        ? `Pause updates for ${formatDurationMinutes(hours)}. Active shares stay in place and updates resume automatically.`
+        ? `Pause updates for ${formatDurationMinutes(hours)}. Active shares stay in place. The account pause ends automatically.`
         : "End emergency location sharing and notify trusted contacts that you are safe.",
       confirmLabel: pause ? "Pause updates" : "Stop Save My Soul",
     }}
@@ -355,6 +299,7 @@ function LocationControlReview({
       if (available.current !== "confirm" || !canReview(event)) return;
       available.current = null;
       setReceipt({ text: "Cancelled." });
+      onConversationText?.("Cancelled.");
     }}
     onConfirm={(_, event) => void apply(event)}
   />;
@@ -373,9 +318,12 @@ export function LocationChatE2eActions({
   const [error, setError] = useState<string>();
   const [ruleErrors, setRuleErrors] = useState<Record<string, string>>({});
   const [status, setStatus] = useState<string>();
+  const [resultTitle, setResultTitle] = useState<string>();
+  const [createdCircle, setCreatedCircle] = useState<{ id: string; name: string } | null>(null);
   const [historyEvents, setHistoryEvents] = useState<OneLocationActivityEvent[]>([]);
   const [rules, setRules] = useState<OneLocationGeofenceRule[]>([]);
   const [matchedPeers, setMatchedPeers] = useState<OneLocationRecipient[]>([]);
+  const [unmatchedPeople, setUnmatchedPeople] = useState<string[]>([]);
   const [candidatePeers, setCandidatePeers] = useState<OneLocationRecipient[]>([]);
   const [matchedCircle, setMatchedCircle] = useState<OneLocationCircleSummary | null>(null);
   const [activeLinks, setActiveLinks] = useState<OneLocationPublicInvite[]>([]);
@@ -391,8 +339,6 @@ export function LocationChatE2eActions({
   const [settled, setSettled] = useState(false);
   const [emergencyStopped, setEmergencyStopped] = useState(false);
   const [dismissed, setDismissed] = useState(false);
-  const membership = proposal.action === "manage_circles" &&
-    (proposal.circleMemberOp === "add" || proposal.circleMemberOp === "create");
 
   const control = proposal.action === "pause_updates" || proposal.action === "sos_stop";
   const isReadOnlyAction =
@@ -401,9 +347,8 @@ export function LocationChatE2eActions({
     proposal.action === "stop_viewing";
 
   useEffect(() => {
-    if (allowReview && (control || membership)) return;
-    onFinished?.(Boolean(settled || dismissed || !allowReview || isReadOnlyAction));
-  }, [allowReview, control, dismissed, isReadOnlyAction, membership, onFinished, settled]);
+    if (!control) onFinished?.(Boolean(settled || dismissed || !allowReview || isReadOnlyAction));
+  }, [allowReview, control, dismissed, isReadOnlyAction, onFinished, settled]);
 
   const dismiss = useCallback(() => {
     setDismissed(true);
@@ -417,7 +362,7 @@ export function LocationChatE2eActions({
   }, [ownerId]);
 
   useEffect(() => {
-    if (membership || control) return;
+    if (control) return;
     let active = true;
     async function runInitial() {
       setError(undefined);
@@ -537,12 +482,17 @@ export function LocationChatE2eActions({
               : Promise.resolve([] as OneLocationCircleSummary[]),
           ]);
           if (!active) return;
-          const wanted = (proposal.people ?? []).map(normalizeLabel);
+          const rawPeople = (proposal.people ?? [])
+            .map((name) => name.trim())
+            .filter(Boolean);
           const orderedPeers: OneLocationRecipient[] = [];
           const allCandidates: OneLocationRecipient[] = [];
           const seenPeerIds = new Set<string>();
+          const missingPeople: string[] = [];
+          const seenMissing = new Set<string>();
           const seenCandidateIds = new Set<string>();
-          for (const query of wanted) {
+          for (const rawName of rawPeople) {
+            const query = normalizeLabel(rawName);
             const matches = state.recipients.filter((rec) => {
               const norm = normalizeLabel(rec.displayName);
               return norm === query || norm.startsWith(`${query} `) || norm.split(" ").includes(query);
@@ -554,10 +504,15 @@ export function LocationChatE2eActions({
               }
             }
             const exact = matches.filter((rec) => normalizeLabel(rec.displayName) === query);
-            const chosen = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : matches[0];
-            if (chosen && !seenPeerIds.has(chosen.userId)) {
-              seenPeerIds.add(chosen.userId);
-              orderedPeers.push(chosen);
+            const chosen = exact.length === 1 ? exact[0] : matches[0];
+            if (chosen) {
+              if (!seenPeerIds.has(chosen.userId)) {
+                seenPeerIds.add(chosen.userId);
+                orderedPeers.push(chosen);
+              }
+            } else if (!seenMissing.has(query)) {
+              seenMissing.add(query);
+              missingPeople.push(rawName);
             }
           }
           setCandidatePeers(allCandidates);
@@ -595,6 +550,7 @@ export function LocationChatE2eActions({
           }
 
           setMatchedPeers(orderedPeers);
+          setUnmatchedPeople(missingPeople);
 
           if (proposal.action === "refer_location_share") {
             const sourceQuery = normalizeLabel(proposal.sourceOwner ?? "");
@@ -758,7 +714,7 @@ export function LocationChatE2eActions({
     return () => {
       active = false;
     };
-  }, [allowReview, announce, control, membership, onConversationText, ownerId, proposal, token]);
+  }, [allowReview, announce, control, onConversationText, ownerId, proposal, token]);
 
   if (control) {
     return <LocationControlReview
@@ -766,16 +722,6 @@ export function LocationChatE2eActions({
       proposal={proposal} ownerId={ownerId} token={token} allowReview={allowReview}
       onConversationText={onConversationText} onFinished={onFinished} announce={announce}
     />;
-  }
-
-  if (membership) {
-    return allowReview ? (
-      <CircleMembershipReview
-        key={JSON.stringify([ownerId, proposal.id, proposal.circleMemberOp, proposal.circles, proposal.newCircleName, proposal.people])}
-        proposal={proposal} ownerId={ownerId} token={token} allowReview={allowReview}
-        onConversationText={onConversationText} onFinished={onFinished} announce={announce}
-      />
-    ) : null;
   }
 
   if (dismissed) {
@@ -1757,9 +1703,21 @@ export function LocationChatE2eActions({
     );
   }
 
+  // LOC-037, LOC-038, LOC-084, LOC-086: Focused 1-tap Circle create / rename / invite / remove confirmation
   if (proposal.action === "manage_circles") {
-    const isRename = proposal.circleMemberOp === "rename";
+    const op = proposal.circleMemberOp ?? "add";
+    const isCreate = op === "create";
+    const isRename = op === "rename";
+    const isRemove = op === "remove";
     const targetPeer = matchedPeers[0];
+    const matchedPersonLabels = matchedPeers.map((p) => p.displayName).join(", ");
+    const unmatchedLabels = unmatchedPeople.join(", ");
+    const personLabels =
+      matchedPersonLabels ||
+      (unmatchedPeople.length === 0 ? (proposal.people ?? []).join(", ") : "");
+    const unmatchedNotice = unmatchedLabels
+      ? ` Could not find ${unmatchedLabels} in your Location connections, so they won't be added.`
+      : "";
     const circleLabel = matchedCircle?.name || proposal.circles?.[0] || "Trusted Location Circle";
     const newCircleName = proposal.newCircleName?.trim() || proposal.circles?.[0]?.trim() || "";
 
@@ -1768,17 +1726,120 @@ export function LocationChatE2eActions({
         <LocationChatActionCard
           model={{
             phase: "result",
-            title: isRename ? "Circle renamed" : "Removed from Circle",
+            title:
+              resultTitle ??
+              (isCreate
+                ? "Circle created"
+                : isRename
+                  ? "Circle renamed"
+                  : isRemove
+                    ? "Removed from Circle"
+                    : "Added to Circle"),
             status:
               status ??
-              (isRename
-                ? `Renamed ${circleLabel} to ${newCircleName}.`
-                : `${matchedPeers.map((p) => p.displayName).join(", ") || "Member"} removed from ${circleLabel}.`),
+              (isCreate
+                ? `Created ${circleLabel}.`
+                : isRename
+                  ? `Renamed ${circleLabel} to ${newCircleName}.`
+                  : isRemove
+                    ? `${personLabels || "Member"} removed from ${circleLabel}.`
+                    : `Added ${personLabels || "contact"} to ${circleLabel}.`),
           }}
         />
       );
     }
-    if (!isRename && proposal.circleMemberOp !== "remove") return null;
+
+    if (isCreate) {
+      const targetName = createdCircle?.name || proposal.circles?.[0]?.trim() || newCircleName || "New Circle";
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "review",
+            title: createdCircle ? `Add members to “${targetName}”` : `Create Circle “${targetName}”`,
+            facts: [
+              { label: "Circle name", value: targetName },
+              ...(personLabels ? [{ label: "Add", value: personLabels }] : []),
+              ...(unmatchedLabels ? [{ label: "Not found", value: unmatchedLabels }] : []),
+            ],
+            description: createdCircle
+              ? `${targetName} was already created. Retry adding ${personLabels} without creating another Circle.${unmatchedNotice}`
+              : personLabels
+                ? `Creates ${targetName} and adds ${personLabels}.${unmatchedNotice} No live location is shared automatically.`
+                : unmatchedLabels
+                  ? `Creates a new Location Circle named ${targetName}.${unmatchedNotice}`
+                  : `Creates a new Location Circle named ${targetName}.`,
+            confirmLabel: createdCircle ? "Retry adding members" : "Create Circle",
+            error,
+          }}
+          busy={busy}
+          onDismiss={dismiss}
+          onConfirm={async (_, event) => {
+            if (!event.nativeEvent.isTrusted) return;
+            setBusy(true);
+            setError(undefined);
+            let activeCircle = createdCircle;
+            try {
+              if (!activeCircle) {
+                const created = await OneLocationService.createNamedCircle({
+                  vaultOwnerToken: token,
+                  name: targetName,
+                  kind: "other",
+                });
+                activeCircle = { id: created.id, name: created.name };
+                setCreatedCircle(activeCircle);
+              }
+              if (matchedPeers.length > 0) {
+                const membership = await OneLocationService.addNamedCircleMembers({
+                  vaultOwnerToken: token,
+                  circleId: activeCircle.id,
+                  inviteeUserIds: matchedPeers.map((p) => p.userId),
+                });
+                const outcome = formatCircleMemberAddOutcome({
+                  circleName: activeCircle.name,
+                  createdNew: true,
+                  peers: matchedPeers,
+                  result: membership,
+                  unmatchedNames: unmatchedPeople,
+                });
+                announce();
+                setResultTitle(outcome.title);
+                setStatus(outcome.message);
+                setSettled(true);
+                onConversationText?.(outcome.message);
+              } else {
+                const outcome = formatCircleMemberAddOutcome({
+                  circleName: activeCircle.name,
+                  createdNew: true,
+                  peers: [],
+                  result: { added: [], invited: [], skipped: [], skippedReasons: {} },
+                  unmatchedNames: unmatchedPeople,
+                });
+                announce();
+                setResultTitle(outcome.title);
+                setStatus(outcome.message);
+                setSettled(true);
+                onConversationText?.(outcome.message);
+              }
+            } catch (err) {
+              const detail =
+                err instanceof Error && err.message
+                  ? err.message
+                  : "Could not create Circle.";
+              if (activeCircle) {
+                announce();
+                setError(
+                  `Created ${activeCircle.name} Circle, but adding members failed: ${detail}`,
+                );
+              } else {
+                setError(detail);
+              }
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      );
+    }
 
     if (isRename) {
       return (
@@ -1829,28 +1890,33 @@ export function LocationChatE2eActions({
       );
     }
 
-    const personLabel =
-      matchedPeers.map((p) => p.displayName).join(", ") ||
-      targetPeer?.displayName ||
-      proposal.people?.[0] ||
-      "Contact";
+    const personLabel = personLabels || targetPeer?.displayName || proposal.people?.[0] || "Contact";
+    const addSubjectLabel = personLabels || personLabel;
     return (
       <LocationChatActionCard
         model={{
           phase: "review",
-          title: `Remove from ${circleLabel}`,
-          subject: { label: personLabel },
-          description: `Removes ${personLabel} from ${circleLabel} and stops any active location shares with them.`,
-          confirmLabel: "Remove member",
-          confirmTone: "destructive",
+          title: isRemove ? `Remove from ${circleLabel}` : `Add to ${circleLabel}`,
+          subject: { label: isRemove ? personLabel : addSubjectLabel },
+          ...(!isRemove && unmatchedLabels
+            ? { facts: [{ label: "Not found", value: unmatchedLabels }] }
+            : null),
+          description: isRemove
+            ? `Removes ${personLabel} from ${circleLabel} and stops any active location shares with them.`
+            : `Adds ${addSubjectLabel} to ${circleLabel}.${unmatchedNotice} This does not automatically start sharing your live location.`,
+          confirmLabel: isRemove ? "Remove member" : "Add to Circle",
+          confirmTone: isRemove ? "destructive" : "default",
           error,
         }}
         busy={busy}
         onDismiss={dismiss}
         onConfirm={async (_, event) => {
           if (!event.nativeEvent.isTrusted) return;
-          if (!matchedPeers.length) {
-            setError(`Could not find ${personLabel} in your Location connections.`);
+          const targetPeers = matchedPeers.length > 0 ? matchedPeers : targetPeer ? [targetPeer] : [];
+          if (targetPeers.length === 0) {
+            setError(
+              `Could not find ${isRemove ? personLabel : (unmatchedLabels || addSubjectLabel)} in your Location connections.`,
+            );
             return;
           }
           if (!matchedCircle) {
@@ -1864,19 +1930,40 @@ export function LocationChatE2eActions({
           setBusy(true);
           setError(undefined);
           try {
-            for (const peer of matchedPeers) {
-              await OneLocationService.removeNamedCircleMember({
+            if (isRemove) {
+              for (const peer of targetPeers) {
+                await OneLocationService.removeNamedCircleMember({
+                  vaultOwnerToken: token,
+                  circleId: matchedCircle.id,
+                  memberUserId: peer.userId,
+                });
+              }
+              const removedNames = targetPeers.map((p) => p.displayName).join(", ");
+              const msg = `${removedNames} removed from ${matchedCircle.name}.`;
+              announce();
+              setResultTitle("Removed from Circle");
+              setStatus(msg);
+              setSettled(true);
+              onConversationText?.(msg);
+            } else {
+              const membership = await OneLocationService.addNamedCircleMembers({
                 vaultOwnerToken: token,
                 circleId: matchedCircle.id,
-                memberUserId: peer.userId,
+                inviteeUserIds: targetPeers.map((peer) => peer.userId),
               });
+              const outcome = formatCircleMemberAddOutcome({
+                circleName: matchedCircle.name,
+                createdNew: false,
+                peers: targetPeers,
+                result: membership,
+                unmatchedNames: unmatchedPeople,
+              });
+              announce();
+              setResultTitle(outcome.title);
+              setStatus(outcome.message);
+              setSettled(true);
+              onConversationText?.(outcome.message);
             }
-            const removedNames = matchedPeers.map((p) => p.displayName).join(", ");
-            const msg = `${removedNames} removed from ${matchedCircle.name}.`;
-            announce();
-            setStatus(msg);
-            setSettled(true);
-            onConversationText?.(msg);
           } catch (err) {
             setError(err instanceof Error ? err.message : "Could not update Circle membership.");
           } finally {

@@ -25,13 +25,13 @@ import type { BriefPart } from "@/lib/mail/use-mail-brief";
 import { usePrivateMailSession } from "@/lib/mail/private-mail-session";
 import { MailFollowupsService, type DraftObligation, type KnownPromise } from "@/lib/services/mail-followups-service";
 import { ownerSignatureName } from "@/lib/mail/owner-signature-name";
+import type { VerifiedAddressPeople } from "@/lib/profile/verified-address-people";
 import type { PrivateMailAccount } from "@/lib/services/private-google-connections";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import { useVault } from "@/lib/vault/vault-context";
 import type { DraftRequest } from "./mail-brief";
 import { MailBriefPanel } from "./mail-brief-panel";
 import { MailWhySheet, type WhyTarget } from "./mail-brief-why";
-import { MailScanWindowChoice } from "./mail-scan-window";
 import { MailMailboxStatus } from "./mail-mailbox-status";
 import type { CardActions } from "./mail-card-menu";
 import type { ReminderActions } from "./mail-reminders";
@@ -114,6 +114,7 @@ function sourceEvidence(row: ReminderRow): BriefEvidence | null {
  */
 export function PrivateMailOverview({
   mailbox,
+  people,
   onDraft,
   onOpenFollowups,
   onOpenReceipt,
@@ -121,6 +122,7 @@ export function PrivateMailOverview({
   onUnlock,
 }: {
   mailbox: PrivateMailAccount;
+  people?: VerifiedAddressPeople;
   onDraft: (request: PrivateDraftRequest) => void;
   onOpenFollowups: () => void;
   onOpenReceipt: (findingId: string) => void;
@@ -339,7 +341,7 @@ export function PrivateMailOverview({
   const settled = useMemo(
     () =>
       lanes.flatMap((lane) =>
-        lane.brief && !lane.updating && !lane.error && !lane.brief.scanInProgress && !lane.brief.incomplete?.length && !lane.brief.window?.needed
+        lane.brief && !lane.updating && !lane.error && !lane.brief.scanInProgress && !lane.brief.incomplete?.length
           ? [{ box: lane.box, brief: lane.brief }]
           : [],
       ),
@@ -499,8 +501,6 @@ export function PrivateMailOverview({
 
   if (!session || !brief) return null;
   const ownerInitial = (box.address || "").trim().charAt(0).toUpperCase() || "Y";
-  // A mailbox not yet read asks how far back to look, on its own, without holding the others back.
-  const asking = viewAll ? lanes.filter((lane) => lane.brief?.window?.needed) : [];
   return (
     <>
       {viewAll ? (
@@ -511,20 +511,11 @@ export function PrivateMailOverview({
             waiting: cards ? cards.filter((card) => card.origin && sameBox(card.origin, lane.box)).length : null,
             updating: lane.updating,
             failed: lane.error && !lane.brief,
-            window: Boolean(lane.brief?.window?.needed),
           }))}
           onOpen={session.choose}
           onRetry={() => retry?.()}
         />
       ) : null}
-      {asking.map((lane) => (
-        <MailScanWindowChoice
-          key={`${lane.box.account}/${lane.box.connection}`}
-          mailbox={lane.box.address}
-          busy={lane.updating}
-          onChoose={(days) => session.chooseScanWindow(days, { accountId: lane.mailbox.accountId, credentialId: lane.mailbox.credentialId })}
-        />
-      ))}
       <MailBriefPanel
         inlineSuggestions
         brief={brief}
@@ -534,8 +525,9 @@ export function PrivateMailOverview({
         now={now}
         cardActions={cardActions}
         reminders={{ rows, actions: reminderActions, canWrite: persistence !== null }}
-        scanWindow={{ onChoose: session.chooseScanWindow, updating: session.briefUpdating }}
         ownerInitial={ownerInitial}
+        mailboxAddress={box.address}
+        people={people}
         draftBusy={null}
         draftFailure={null}
         onWhy={setWhy}

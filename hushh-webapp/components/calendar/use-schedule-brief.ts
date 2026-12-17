@@ -88,11 +88,14 @@ export function useScheduleBrief(inputs: Omit<BriefInputs, "observed"> & {
 
   return useMemo(() => {
     const current = state.key === key ? state.value : null;
-    if (!key) return IDLE;
-    if (!current) return { status: "loading", items: [], facts: [] };
-    return current.status === "unavailable" ? { ...current, facts: overlapFacts(inputs.events, now, zone) } : current;
+    if (!key) {
+      const facts = enabled ? overlapFacts(inputs.events, now, zone) : [];
+      return facts.length ? { status: "loading", items: [], facts } : IDLE;
+    }
+    if (current?.status === "ready") return current;
+    return { status: current?.status ?? "loading", items: [], facts: overlapFacts(inputs.events, now, zone) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [state, key, inputs.events, Math.floor(now / 60_000), zone]);
+  }, [state, key, enabled, inputs.events, Math.floor(now / 60_000), zone]);
 }
 
 /**

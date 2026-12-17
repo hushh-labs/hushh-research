@@ -564,7 +564,6 @@ export function SwipeViews({
   const renderedHeightRef = useRef<number | null>(null);
   const heightFloorRef = useRef<number | null>(null);
   const measuredValueRef = useRef<string | null>(null);
-  const [heightSettling, setHeightSettling] = useState(false);
   // Bumped on settle so the measurement effect re-runs and releases the floor.
   const [heightSettleTick, setHeightSettleTick] = useState(0);
 
@@ -596,11 +595,9 @@ export function SwipeViews({
    * "the content disappears, then the next content appears" describes.
    *
    * So the height is floored at whatever was already rendered for as long as
-   * the pager is moving, and only comes down once it has settled. Growing
-   * early is harmless (the pager is the last element on the page, so a taller
-   * box just extends the scroll); shrinking early is the defect. The release
-   * eases over `--motion-duration-md`, and Reduce Motion drops that to a cut
-   * via `motion-reduce:transition-none` on the viewport.
+   * the pager is moving, and releases cleanly in one layout pass once the
+   * outgoing pane has cleared the viewport (never animating `height` frame by
+   * frame on the main thread).
    */
   useEffect(() => {
     if (heightMode !== "active") {
@@ -624,10 +621,8 @@ export function SwipeViews({
           heightFloorRef.current ?? 0,
           renderedHeightRef.current,
         );
-        setHeightSettling(false);
       } else {
         heightFloorRef.current = null;
-        setHeightSettling(false);
       }
     }
 
@@ -795,7 +790,6 @@ export function SwipeViews({
   const releaseHeightFloor = useCallback(() => {
     if (heightFloorRef.current === null) return;
     heightFloorRef.current = null;
-    setHeightSettling(true);
     setHeightSettleTick((tick) => tick + 1);
   }, []);
 
@@ -1271,19 +1265,11 @@ export function SwipeViews({
         if (event.key === "Enter" || event.key === " ") releaseDragClick(event);
       } : undefined}
       data-swipe-views-height-mode={heightMode}
-      data-swipe-views-height-settling={
-        heightMode === "active" && heightSettling ? "true" : undefined
-      }
       data-no-auto-fade="true"
       className={cn(
         // Hidden overflow still scrolls when a field gains focus mid-flight,
         // creating a second horizontal offset outside Embla's ownership.
         "w-full min-h-0 overflow-hidden supports-[overflow:clip]:overflow-clip",
-        // Only the release beat eases. Growing has to be instant or the
-        // incoming pane is the one that gets clipped instead.
-        heightMode === "active" &&
-          heightSettling &&
-          "transition-[height] duration-[200ms] ease-[var(--motion-curve-enter,cubic-bezier(0.19,1,0.22,1))] motion-reduce:transition-none",
         className,
       )}
       ref={emblaRef}

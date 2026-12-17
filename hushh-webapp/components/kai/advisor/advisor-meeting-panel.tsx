@@ -159,7 +159,7 @@ export function AdvisorMeetingPanel({ review, context, busy, run }: {
                 <DropdownMenuTrigger asChild>
                   <ShellActionSurface variant="pill" aria-label="More meeting actions" disabled={busy}>More</ShellActionSurface>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent className="rounded-[var(--app-card-radius-compact)]" align="start">
+                <DropdownMenuContent data-one-type-scale="16-14-12" className="rounded-[var(--app-card-radius-compact)]" align="start">
                   <DropdownMenuItem onSelect={() => void checkCalendar()}>Check Calendar status</DropdownMenuItem>
                   {confirmed && !finished && meeting?.id ? <DropdownMenuItem variant="destructive" onSelect={() => setConfirmCancel(meeting.id)}>Cancel meeting</DropdownMenuItem> : null}
                 </DropdownMenuContent>
@@ -211,7 +211,7 @@ export function AdvisorMeetingPanel({ review, context, busy, run }: {
         ) : null}
       </div>
       <AlertDialog open={Boolean(confirmCancel && confirmCancel === meeting?.id)} onOpenChange={(open) => { if (!open) setConfirmCancel(undefined); }}>
-        <AlertDialogContent>
+        <AlertDialogContent data-one-type-scale="16-14-12">
           <AlertDialogHeader>
             <AlertDialogTitle>Cancel meeting?</AlertDialogTitle>
             <AlertDialogDescription>Google Calendar will notify the invitee.</AlertDialogDescription>
