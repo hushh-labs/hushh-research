@@ -2728,3 +2728,224 @@ def test_reschedule_add_meet_link_adds_conference_data_and_version_param():
     )
     assert patch_existing == {"location": "Room B"}
     assert "conferenceData" not in patch_existing
+
+
+async def test_cancellation_receipt_is_sealed_in_the_calendar_review_store(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from hushh_mcp.services import calendar_schedule_service
+    from hushh_mcp.services.calendar_booking_store import Records
+    from hushh_mcp.services.calendar_cancellation_receipts import CancellationReceipts
+
+    monkeypatch.setattr(
+        calendar_schedule_service,
+        "get_core_security_settings",
+        lambda: SimpleNamespace(app_signing_key="calendar-receipt-test-fixture"),
+    )
+    rows = {}
+
+    class Connection:
+        async def execute(self, sql, *args):
+            owner, kind, identifier, *values = args
+            if sql.lstrip().startswith("INSERT"):
+                rows[(owner, kind, identifier)] = values[0]
+            else:
+                rows.pop((owner, kind, identifier), None)
+
+        async def fetch(self, sql, owner, *args):
+            return [
+                {"record_id": identifier, "sealed": sealed}
+                for (custody, kind, identifier), sealed in rows.items()
+                if owner == custody
+                and kind == "review"
+                and (
+                    identifier.startswith(args[0])
+                    if "starts_with" in sql
+                    else identifier == args[1]
+                )
+            ]
+
+    class Store:
+        @asynccontextmanager
+        async def session(self, owner, *, write=False):
+            yield Records(Connection(), owner)
+
+    receipts = CancellationReceipts(Store())
+    reason = "Customer moved the meeting"
+    key = await receipts.prepare(
+        owner="owner",
+        account_id="default",
+        proposal_id="p1",
+        receipt={
+            "id": "provider-event",
+            "provider_subject": "google-a",
+            "cancel_reason": reason,
+        },
+    )
+    assert all(reason not in value for value in rows.values())
+    assert not (await receipts.list(owner="owner", account_id="default", subject="google-a"))[0][
+        "executed"
+    ]
+    await receipts.settle(owner="owner", receipt_id=key, executed=True)
+    assert await receipts.list(owner="owner", account_id="default", subject="google-a") == [
+        {"id": "provider-event", "cancel_reason": reason, "executed": True}
+    ]
+    assert await receipts.list(owner="owner", account_id="default", subject="google-b") == []
+    assert await receipts.list(owner="other", account_id="default", subject="google-a") == []
+
+
+def test_insights_agenda_requires_versioned_review_and_patches_only_description():
+    from hushh_mcp.services.calendar_insights_memory import event_revision
+
+    service, requests, _ = _reschedule_harness(_event(description=None, organizer={"self": True}))
+    proposal = asyncio.run(
+        service.propose(
+            user_id="user-1",
+            action="reschedule",
+            payload={
+                "event_id": "evt-1",
+                "insights_action": "agenda",
+                "insights_revision": event_revision('"etag-1"'),
+                "description": "Discuss next steps",
+            },
+        )
+    )
+    assert proposal["plan"]["review_contract"] == 1
+    asyncio.run(
+        service.execute(
+            user_id="user-1", proposal_id=proposal["proposal_id"], client_review_contract=1
+        )
+    )
+    patches = [request for request in requests if request["method"] == "PATCH"]
+    assert [item["payload"] for item in patches] == [{"description": "Discuss next steps"}]
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"title": "Changed title"}, {"attendees": []}, {"insights_revision": "b" * 64}],
+)
+def test_insights_agenda_rejects_extra_fields_or_stale_revision(extra):
+    from hushh_mcp.services.calendar_insights_memory import event_revision
+
+    service, requests, stored = _reschedule_harness(
+        _event(description=None, organizer={"self": True})
+    )
+    with pytest.raises(GoogleConnectionError, match="Refresh Insights"):
+        asyncio.run(
+            service.propose(
+                user_id="user-1",
+                action="reschedule",
+                payload={
+                    "event_id": "evt-1",
+                    "insights_action": "agenda",
+                    "insights_revision": event_revision('"etag-1"'),
+                    "description": "Discuss next steps",
+                    **extra,
+                },
+            )
+        )
+    assert not stored
+    assert all(item["method"] == "GET" for item in requests)
+
+
+@pytest.mark.parametrize("occupied_at_confirmation", [False, True])
+def test_insights_focus_uses_two_hour_board_review_and_private_busy_event(
+    monkeypatch, occupied_at_confirmation
+):
+    service, requests, _ = _reschedule_harness(_event())
+    checks = []
+
+    async def board_state(*, user_id, plan):
+        checks.append((user_id, plan["checked_account_ids"]))
+        plan["board_accounts"] = [{"account_id": "default"}, {"account_id": "second"}]
+        return [{"account_id": "second"}] if occupied_at_confirmation and len(checks) == 2 else []
+
+    monkeypatch.setattr(service, "_board_booking_state", board_state)
+    proposal = asyncio.run(
+        service.propose(
+            user_id="user-1",
+            action="create",
+            payload={
+                "title": "Focus time",
+                "booking_source": "board",
+                "focus_block": True,
+                "meeting_type": "in_person",
+                "checked_account_ids": ["default", "second"],
+                "selected_date": "2099-12-16",
+                "start_at": "2099-12-16T18:00:00Z",
+                "end_at": "2099-12-16T20:00:00Z",
+                "time_zone": "America/Los_Angeles",
+                "send_updates": False,
+            },
+        )
+    )
+    assert not requests
+    if occupied_at_confirmation:
+        with pytest.raises(GoogleConnectionError, match="no longer free"):
+            asyncio.run(service.execute(user_id="user-1", proposal_id=proposal["proposal_id"]))
+        assert not requests
+        return
+    asyncio.run(service.execute(user_id="user-1", proposal_id=proposal["proposal_id"]))
+    assert checks == [("user-1", ["default", "second"])] * 2
+    create = next(item for item in requests if item["method"] == "POST")["payload"]
+    assert create["visibility"] == "private"
+    assert create["transparency"] == "opaque"
+    assert create["attendees"] == []
+    assert create["extendedProperties"]["private"]["husshFocusBlock"] == "1"
+
+
+def test_insights_shortens_with_a_durable_prechange_snapshot_and_undo(monkeypatch):
+    from hushh_mcp.services.calendar_insights_memory import event_revision
+
+    event = _event(
+        organizer={"self": True},
+        start={"dateTime": "2099-12-16T18:00:00Z", "timeZone": "UTC"},
+        end={"dateTime": "2099-12-16T18:30:00Z", "timeZone": "UTC"},
+    )
+    service, _, _ = _reschedule_harness(event)
+    calls = []
+    saved = {}
+
+    class Memory:
+        async def put(self, kind, **record):
+            calls.append(("store", record["fields"]["pending"]))
+            saved[record["operation_id"]] = {"kind": kind, **record, **record["fields"]}
+
+        async def read(self):
+            return list(saved.values())
+
+    async def memory(*_):
+        return Memory()
+
+    async def provider(**request):
+        if request["method"] == "PATCH":
+            calls.append(("provider", request["headers"]["If-Match"]))
+            event.update(request["payload"])
+            event["etag"] = f'"etag-{len(calls)}"'
+        return copy.deepcopy(event)
+
+    monkeypatch.setattr("hushh_mcp.services.calendar_insights_memory.insights_memory", memory)
+    monkeypatch.setattr(service, "_request", provider)
+
+    async def apply(kind, end_at):
+        review = await service.propose(
+            user_id="user-1",
+            action="reschedule",
+            payload={
+                "event_id": "evt-1",
+                "insights_action": kind,
+                "insights_revision": event_revision(event["etag"]),
+                "start_at": "2099-12-16T18:00:00Z",
+                "end_at": end_at,
+                "time_zone": "UTC",
+            },
+        )
+        await service.execute(user_id="user-1", proposal_id=review["proposal_id"])
+
+    asyncio.run(apply("shorten", "2099-12-16T18:25:00Z"))
+    assert calls[:3] == [("store", True), ("provider", '"etag-1"'), ("store", False)]
+    assert event["end"]["dateTime"] == "2099-12-16T18:25:00Z"
+    with pytest.raises(GoogleConnectionError, match="Refresh Insights"):
+        asyncio.run(apply("undo", "2099-12-16T19:00:00Z"))
+    asyncio.run(apply("undo", "2099-12-16T18:30:00Z"))
+    assert event["end"]["dateTime"] == "2099-12-16T18:30:00Z"

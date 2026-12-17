@@ -71,7 +71,12 @@ export function locationFeedPresentation(item: FeedItem, context: Context): Feed
   if (item.event_type === "location_share_expired") return { ...base, label: emergency ? recipient ? `Emergency alert from ${who} ended` : "Your emergency alert ended" : `${checkIn ? "Check-In" : "Location sharing"} with ${who} expired` };
   if (item.event_type === "location_share_revoked") {
     const noun = checkIn ? "Check-In" : "location sharing";
-    const label = emergency ? recipient ? `Emergency alert from ${who} ended` : "Your emergency alert ended" : reason === "owner_revoke"
+    const replaced = reason === "replaced" || Boolean(text(item, "replaced_by_grant_id"));
+    const label = replaced
+      ? emergency
+        ? recipient ? `Emergency alert from ${who} updated` : "Your emergency alert was updated"
+        : recipient ? `${who} updated their ${noun} with you` : `You updated ${noun} with ${who}`
+      : emergency ? recipient ? `Emergency alert from ${who} ended` : "Your emergency alert ended" : reason === "owner_revoke"
       ? recipient ? `${who} stopped sharing their location with you` : `You stopped sharing your location with ${who}`
       : reason === "recipient_revoke" ? recipient ? `You ended ${noun} with ${who}` : `${who} ended ${noun} with you`
       : `${checkIn ? "Check-In" : "Location sharing"} with ${who} ended`;

@@ -311,8 +311,8 @@ function AllocationSection() {
           {rows.map((row) => (
             <div key={row.label} className="flex items-center gap-[9px]">
               <span className={cn("h-[9px] w-[9px] shrink-0 rounded-[3px]", row.color)} />
-              <span className="min-w-0 flex-1 text-[13px] font-medium text-[color:var(--one-fg)]">{row.label}</span>
-              <span className="text-[13px] font-semibold tabular-nums text-[color:var(--one-fg)]">{row.pct}</span>
+              <span className="min-w-0 flex-1 text-one-label font-medium text-[color:var(--one-fg)]">{row.label}</span>
+              <span className="text-one-heading font-semibold tabular-nums text-[color:var(--one-fg)]">{row.pct}</span>
             </div>
           ))}
         </div>
@@ -388,7 +388,7 @@ function KaiSheet({
             key={question}
             type="button"
             onClick={() => ask(question)}
-            className="rounded-full border border-[color:var(--one-hairline)] px-3 py-2 text-[13px] font-semibold text-[color:var(--one-link)]"
+            className="rounded-full border border-[color:var(--one-hairline)] px-3 py-2 text-one-action font-semibold text-[color:var(--one-link)]"
           >
             {question}
           </button>
@@ -581,7 +581,7 @@ export function KaiAnalysisPreviewView() {
 
           <div className="mt-5 flex items-start justify-between gap-3">
             <div>
-              <p className="text-[13px] font-medium text-[color:var(--one-fg2)]">Portfolio value</p>
+              <p className="text-one-action font-medium text-[color:var(--one-fg2)]">Portfolio value</p>
               <p className="mt-1 ui-text-row-label-emphasized tabular-nums">
                 {rangeMeta.value}
               </p>
@@ -629,7 +629,7 @@ export function KaiAnalysisPreviewView() {
             <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[color:var(--one-blue)] text-white">
               <Bot className="h-4 w-4" />
             </span>
-            <span className="min-w-0 flex-1 text-[13px] leading-snug text-[color:var(--one-fg)]">
+            <span className="min-w-0 flex-1 text-one-caption leading-snug text-[color:var(--one-fg)]">
               <b className="font-semibold">One:</b> Tesla drove most of this week's gain. Concentration is your main risk - ask me for a rebalance plan.
             </span>
             <ChevronRight className="h-[15px] w-[15px] shrink-0 text-[color:var(--one-fg3)]" />
@@ -651,8 +651,8 @@ export function KaiAnalysisPreviewView() {
             <SectionHeader title="Risk" icon={Shield} tone="orange" />
             <div className={analysisCardClassName}>
               <div className="flex items-baseline justify-between gap-3">
-                <span className="text-[13px] font-semibold text-[color:var(--one-fg)]">Diversification score</span>
-                <span className="text-[13px] font-semibold text-[color:var(--one-orange)]">62 / 100</span>
+                <span className="text-one-heading font-semibold text-[color:var(--one-fg)]">Diversification score</span>
+                <span className="text-one-heading font-semibold text-[color:var(--one-orange)]">62 / 100</span>
               </div>
               <div className="mt-2 h-[7px] overflow-hidden rounded-full bg-[color:var(--one-surface)]">
                 <span className="block h-full w-[62%] rounded-full bg-[color:var(--one-orange)]" />
@@ -665,7 +665,7 @@ export function KaiAnalysisPreviewView() {
               </div>
               <div className="mt-3.5 flex items-start gap-2.5 rounded-[13px] bg-[color:var(--one-orange-t)] px-[13px] py-3">
                 <Shield className="mt-0.5 h-4 w-4 shrink-0 text-[color:var(--one-orange)]" />
-                <p className="text-[13px] leading-snug text-[color:var(--one-fg)]">
+                <p className="text-one-caption leading-snug text-[color:var(--one-fg)]">
                   <b className="font-semibold">Tesla is 31% of your portfolio.</b> A single name above 25% drives most of your swings - ask One for a rebalance plan.
                 </p>
               </div>
@@ -698,7 +698,7 @@ export function KaiAnalysisPreviewView() {
                   S&P 500 <b className="font-semibold text-[color:var(--one-fg)]">+11.6%</b>
                 </span>
               </div>
-              <p className="mt-2.5 text-[13px] leading-snug text-[color:var(--one-fg2)]">
+              <p className="mt-2.5 text-one-caption leading-snug text-[color:var(--one-fg2)]">
                 You are <b className="font-semibold text-[color:var(--one-fg)]">3.2% ahead</b> of the index over the past year - most of the edge came from Tesla.
               </p>
             </div>

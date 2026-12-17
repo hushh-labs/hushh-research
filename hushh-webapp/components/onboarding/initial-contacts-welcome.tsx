@@ -334,8 +334,9 @@ function WelcomeForOwner({ user, userId, vaultOwnerToken }: { user: User; userId
       onLoadEligibleConnections={actions.loadEligibleConnections} onLoadEligibleConnectionsPage={actions.loadEligibleConnectionsPage}
       onInviteConnections={async (id, ids) => {
         if (!currentOwner()) throw new Error('session_changed');
-        await actions.inviteConnections(id, ids);
+        const addedIds = await actions.inviteConnections(id, ids, false);
         if (currentOwner()) setRefresh((value) => value + 1);
+        return addedIds;
       }}
       onCancelMemberInvite={actions.cancelMemberInvite} onInvited={() => {
         setPicker(null);

@@ -368,7 +368,7 @@ it("keeps the freshest original when jumping and can leave an empty deleted hist
     ? { items: [target], receipts: [{ id: target.id, recipientCount: 2, readCount: 2 }], hasMore: false }
     : { items: cursor.after ? [] : [child], receipts: [{ id: child.id, recipientCount: 2, readCount: 1 }], replyTargets: [target], hasMore: false });
   api.open.mockImplementation(async (_session, row) => ({ text: row.id === child.id ? "Reply body" : row.revision === 1 ? "Corrected original" : "Original body" }));
-  api.resolve.mockResolvedValue({ items: [{ ...target, revision: 1 }] });
+  api.resolve.mockResolvedValue({ items: [{ ...target, revision: 1, reactions: [{ emoji: "❤️", count: 1, reactedByViewer: true }] }] });
   render(<CircleChat session={session} circleName="Family" initialOpen />);
   const quote = await screen.findByRole("button", { name: "View original message from Bob" });
   api.updates.mockResolvedValue({ states: [{ id: target.id, revision: 1, hidden: false, deletedForEveryoneAt: null }], unavailableIds: [] });
@@ -376,6 +376,7 @@ it("keeps the freshest original when jumping and can leave an empty deleted hist
   await screen.findByText("Corrected original");
   expect(screen.queryByText("Original body")).not.toBeInTheDocument();
   expect(screen.getByLabelText("Seen by everyone")).toBeVisible();
+  expect(screen.getByRole("button", { name: "❤️, 1 reactions, you reacted" })).toBeVisible();
   api.updates.mockResolvedValue({ states: [{ id: target.id, revision: 1, hidden: true, deletedForEveryoneAt: null }], unavailableIds: [] });
   act(() => window.dispatchEvent(new Event("online")));
   await waitFor(() => expect(screen.queryByText("Corrected original")).not.toBeInTheDocument());

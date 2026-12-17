@@ -147,7 +147,7 @@ export function ProfileBasedPicksList({
     <div className="space-y-2">
       <div className="space-y-0.5">
         <h3 className="text-sm font-semibold">Personalized picks</h3>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-one-caption text-muted-foreground">
           Source: Kai risk profile ({riskProfile}) + current holdings context.
         </p>
       </div>
@@ -181,7 +181,7 @@ export function ProfileBasedPicksList({
                         ? ` • ${resolveEquitySector({ symbol: pick.symbol, name: pick.company_name, holdingSector: pick.sector })}`
                         : ""}
                     </p>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-one-caption text-muted-foreground">
                       {formatNativeCurrency(pick.price, inferListingCurrency(pick.symbol))}
                       {change !== null ? (
                         <span

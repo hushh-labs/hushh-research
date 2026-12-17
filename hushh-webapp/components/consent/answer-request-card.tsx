@@ -220,7 +220,13 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
       setState(requestState);
       setEscrowQuote(quote);
       setLoadedIdentity(`${owner ?? ""}:${requestId}`);
-      if (!messagesLane || requestState.role !== "owner" || !inboxFailed) {
+      // Canonical state wins over stale inbox data, including after a failed refresh.
+      const awaitingOwner = requestState.role === "owner" && [
+        "awaiting_owner_engagement", "pending_resolution", "awaiting_owner",
+      ].includes(requestState.requestStatus);
+      if (!awaitingOwner) {
+        setPending(null);
+      } else if (!messagesLane || !inboxFailed) {
         setPending(inbox.find((entry) => entry.requestId === requestId) ?? null);
       }
       setPayment(paid);
@@ -1017,6 +1023,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
                   <div className="flex w-full flex-col items-center gap-1.5">
                     <Button
                       data-consent-role="primary-action"
+                      data-one-type-role="action"
                       type="button"
                       size="prominent"
                       className="min-h-11 w-full rounded-full font-semibold tabular-nums"
@@ -1046,6 +1053,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
                 ) : (
                   <Button
                     data-consent-role="primary-action"
+                    data-one-type-role="action"
                     data-voice-control-id="answer-request-pay"
                     type="button"
                     size="prominent"
@@ -1251,7 +1259,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
               </div>
             )
           ) : (
-            <Button data-consent-role="primary-action"
+            <Button data-consent-role="primary-action" data-one-type-role="action"
               type="button"
               size="prominent"
               disabled={busy}

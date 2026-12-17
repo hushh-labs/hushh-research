@@ -139,7 +139,7 @@ export function PortfolioMetricsCard({
               <span>Diversity</span>
             </div>
             <div className="flex items-baseline gap-1.5">
-              <span className={cn("text-lg font-bold", diversificationColor)}>
+              <span className={cn("text-one-title font-semibold", diversificationColor)}>
                 {diversificationScore}
               </span>
               <span className={cn("text-xs", diversificationColor)}>
@@ -155,7 +155,7 @@ export function PortfolioMetricsCard({
               <span>Sectors</span>
             </div>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-lg font-bold">
+              <span className="text-one-title font-semibold">
                 {sectorCount > 0 ? sectorCount : "—"}
               </span>
             </div>
@@ -168,7 +168,7 @@ export function PortfolioMetricsCard({
                 <Icon icon={Percent} size="md" aria-hidden="true" />
                 <span>Avg Yield</span>
               </div>
-              <span className="text-lg font-bold text-emerald-500">
+              <span className="text-one-title font-semibold text-emerald-500">
                 {formatPercent(avgYield)}
               </span>
             </div>
@@ -181,7 +181,7 @@ export function PortfolioMetricsCard({
                 <Icon icon={DollarSign} size="md" aria-hidden="true" />
                 <span>Cost Basis</span>
               </div>
-              <span className="text-lg font-bold">
+              <span className="text-one-title font-semibold">
                 {formatCurrency(weightedCostBasis)}
               </span>
             </div>

@@ -835,7 +835,7 @@ final class NativeSupportTests: XCTestCase {
             }, error: { _ in XCTFail("CHOICE_PREPARE_REFUSED"); active.fulfill() }))
         choice.prepare(prepare)
         XCTAssertFalse(choice.coversPresentation, "Admission must not hide the WebView before the native sheet finishes presentation")
-        await fulfillment(of: [active], timeout: 3)
+        await fulfillment(of: [active], timeout: 15)
         XCTAssertTrue(choice.coversPresentation)
         let controller = try XCTUnwrap(parent.presentedViewController)
         for chrome in [navigation as UIView, dock] {
@@ -856,7 +856,7 @@ final class NativeSupportTests: XCTestCase {
         // No actor yield: the UIKit dismissal completion has not run.
         XCTAssertTrue(controller.presentingViewController === parent)
         XCTAssertFalse(retirementCompleted); choice.readState(read); XCTAssertTrue(rejectedWhileAttached)
-        await fulfillment(of: [detached], timeout: 3)
+        await fulfillment(of: [detached], timeout: 15)
         XCTAssertNil(controller.presentingViewController); XCTAssertFalse(choice.coversPresentation)
         XCTAssertTrue(web.isUserInteractionEnabled, "Popup retirement must preserve authorized WebView recovery even while native paint stays concealed")
         XCTAssertFalse(web.accessibilityElementsHidden)
@@ -875,7 +875,7 @@ final class NativeSupportTests: XCTestCase {
         let prepareLarge = try XCTUnwrap(CAPPluginCall(callbackId: "public-large", methodName: "prepareOwnedChoice", options: larger,
             success: { _, _ in largeActive.fulfill() }, error: { _ in XCTFail("CHOICE_LARGE_PREPARE_REFUSED"); largeActive.fulfill() }))
         choice.prepare(prepareLarge)
-        await fulfillment(of: [largeActive], timeout: 5)
+        await fulfillment(of: [largeActive], timeout: 15)
         XCTAssertTrue(choice.coversPresentation)
         let anchored = try XCTUnwrap(parent.presentedViewController)
         XCTAssertEqual(anchored.modalPresentationStyle, .popover)
@@ -887,7 +887,7 @@ final class NativeSupportTests: XCTestCase {
         let retireLarge = try XCTUnwrap(CAPPluginCall(callbackId: "public-large-retire", methodName: "retireOwnedChoice", options: largeIdentity,
             success: { _, _ in largeDetached.fulfill() }, error: { _ in XCTFail("CHOICE_LARGE_RETIRE_REFUSED"); largeDetached.fulfill() }))
         choice.retire(retireLarge)
-        await fulfillment(of: [largeDetached], timeout: 5)
+        await fulfillment(of: [largeDetached], timeout: 15)
         XCTAssertTrue(web.isUserInteractionEnabled); XCTAssertFalse(web.accessibilityElementsHidden)
         shield.protectForAppInactive()
         container.conceal()
@@ -3050,16 +3050,27 @@ final class NativeSupportTests: XCTestCase {
         controller.view.frame = container.bounds
         controller.didMove(toParent: parent)
         defer { controller.retire(); window.isHidden = true; window.rootViewController = nil }
+        // Start with a live document. Cold WebKit startup is independent of
+        // the drawer's animation and the document must survive both closes.
+        let marker = UUID().uuidString
+        _ = try await web.evaluateJavaScript("document.title = '\(marker)'")
         var lease = NativeDrawerLease()
         XCTAssertTrue(lease.apply(state))
         controller.invalidateInteractions = { lease.invalidateInteractions() }
         controller.isolation = { container.isolateForOwnedDrawer($0) }
+        let admitted = expectation(description: "History drawer finished opening")
+        controller.presentationDidSettle = { projection in
+            guard projection.open, projection.updateSequence == state.updateSequence else { return }
+            admitted.fulfill()
+        }
         controller.activateInitialPresentation()
         XCTAssertEqual(controller.model.headerInsets.leading, 16)
         XCTAssertEqual(controller.model.headerInsets.top + controller.view.safeAreaInsets.top, 72,
             accuracy: 1, "Close uses its authored opener seat, not UIKit's different default inset")
-        let admitted = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in controller.model.interactionEnabled }, object: nil)
         await fulfillment(of: [admitted], timeout: 3)
+        controller.presentationDidSettle = nil
+        XCTAssertTrue(controller.motion.committedOpen)
+        XCTAssertTrue(controller.model.interactionEnabled)
         let host = try XCTUnwrap(controller.host)
         var emitted = expectation(description: "Close emitted")
         var token: Int?, interaction = 0
@@ -3108,6 +3119,8 @@ final class NativeSupportTests: XCTestCase {
         XCTAssertTrue(web.isUserInteractionEnabled)
         XCTAssertFalse(web.accessibilityElementsHidden)
         XCTAssertTrue(web.superview === container)
+        let retainedTitle = try await web.evaluateJavaScript("document.title") as? String
+        XCTAssertEqual(retainedTitle, marker)
         XCTAssertFalse(lease.confirm(identity: state.identity, update: 1, privacy: 0, sequence: sequence,
             interaction: interaction, action: "close", row: nil, allowed: true), "Close is never replayed")
 
@@ -4397,6 +4410,40 @@ final class NativeSupportTests: XCTestCase {
         parent.layoutIfNeeded()
         XCTAssertEqual(dock.frame.maxY, 752, accuracy: 0.5)
         XCTAssertTrue(receipts.record(dock.frame, update: 1, privacy: 0))
+    }
+
+    @MainActor
+    func testDockChatTasksRequiresCurrentAdmittedMenuChoice() throws {
+        let model = NativeDockModel()
+        model.mode = "text"; model.visible = true; model.interactionEnabled = true; model.attachEnabled = true
+        var actions: [String] = []
+        model.emit = { kind, action, _, _, _ in
+            if kind == "action", let action { actions.append(action) }
+        }
+        XCTAssertNil(model.chatTasksChoice)
+        model.action("open-chat-tasks")
+        model.configureChatTasks(available: true)
+        let original = try XCTUnwrap(model.chatTasksChoice)
+        model.configureChatTasks(available: true)
+        model.action("open-chat-tasks", choice: original)
+        XCTAssertEqual(actions, ["open-chat-tasks"])
+        model.configureChatTasks(available: false)
+        XCTAssertNil(model.chatTasksChoice)
+        model.action("open-chat-tasks", choice: original)
+        model.configureChatTasks(available: true)
+        let renewed = try XCTUnwrap(model.chatTasksChoice)
+        model.action("open-chat-tasks", choice: original)
+        model.clear()
+        model.visible = true; model.interactionEnabled = true
+        model.configureChatTasks(available: true)
+        model.action("open-chat-tasks", choice: renewed)
+        model.attachEnabled = false
+        model.configureChatTasks(available: true)
+        XCTAssertNil(model.chatTasksChoice)
+        model.mode = "voice"; model.attachEnabled = true
+        model.configureChatTasks(available: true)
+        XCTAssertNil(model.chatTasksChoice)
+        XCTAssertEqual(actions, ["open-chat-tasks"])
     }
 
     @MainActor

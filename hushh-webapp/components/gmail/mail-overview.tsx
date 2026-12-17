@@ -61,6 +61,7 @@ export function MailConnectedAccount({
           </MailActionButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent
+          data-one-type-scale="16-14-12"
           align="end"
           sideOffset={8}
           collisionPadding={16}

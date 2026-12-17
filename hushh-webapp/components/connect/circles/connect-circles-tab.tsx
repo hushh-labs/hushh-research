@@ -686,8 +686,11 @@ export function ConnectCirclesTab({
     },
     onAddPeople: async (circleId, userIds) => {
       if (!actions) throw new Error("Unlock One to add people.");
-      await withBusy(() => actions.inviteConnections(circleId, userIds));
-      announceCircleMutation("location_circle_member_added", circleId);
+      const addedIds = await withBusy(() => actions.inviteConnections(circleId, userIds, false));
+      if (addedIds.length > 0) {
+        announceCircleMutation("location_circle_member_added", circleId);
+      }
+      return addedIds;
     },
     onSubmit: async (name, kind, existingCircleId, customTypeLabel) => {
       if (!actions) throw new Error("Unlock One to create a Circle.");
@@ -1081,19 +1084,22 @@ export function ConnectCirclesTab({
         onLoadEligibleConnectionsPage={actions.loadEligibleConnectionsPage}
         onInviteConnections={async (circleId, userIds) => {
           // The detail flow owns scoped success feedback for its batch.
-          await withBusy(() =>
+          const addedIds = await withBusy(() =>
             actions.inviteConnections(circleId, userIds, false),
           );
-          trackOneLocationJourneyAction({
-            action: "circle_member_invited",
-            routeId: "connect",
-            entrySurface: "connect_circles",
-            targetType: "circle",
-            countBucket: oneLocationCountBucket(userIds.length),
-          });
-          // The roster on screen is stale the moment somebody is added. It
-          // used to stay stale until the person navigated away and back.
-          announceCircleMutation("location_circle_member_added", circleId);
+          if (addedIds.length > 0) {
+            trackOneLocationJourneyAction({
+              action: "circle_member_invited",
+              routeId: "connect",
+              entrySurface: "connect_circles",
+              targetType: "circle",
+              countBucket: oneLocationCountBucket(addedIds.length),
+            });
+            // The roster on screen is stale the moment somebody is added. It
+            // used to stay stale until the person navigated away and back.
+            announceCircleMutation("location_circle_member_added", circleId);
+          }
+          return addedIds;
         }}
         onCancelMemberInvite={async (inviteId) => {
           await actions.cancelMemberInvite(inviteId);

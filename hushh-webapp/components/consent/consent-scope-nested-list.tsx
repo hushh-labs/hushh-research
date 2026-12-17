@@ -234,13 +234,15 @@ export function ConsentScopeNestedList({
       className={cn("consent-presentation-surface space-y-3", className)}
       data-testid={testIdPrefix}
       data-consent-scope-level="true"
+      data-one-type-scale="16-14-12"
     >
       {!atRoot ? (
         <button
           type="button"
           onClick={() => setPathStack((stack) => stack.slice(0, -1))}
-          className="-ml-1 inline-flex min-h-11 items-center gap-1 text-[15px] font-normal text-muted-foreground transition-colors hover:text-foreground"
+          className="-ml-1 inline-flex min-h-11 items-center gap-1 text-one-caption font-normal text-muted-foreground transition-colors hover:text-foreground"
           data-consent-role="utility"
+          data-one-type-role="action"
           data-testid={`${testIdPrefix}-back`}
         >
           <ChevronLeft className="h-4 w-4" aria-hidden />
@@ -251,13 +253,14 @@ export function ConsentScopeNestedList({
       {!atRoot ? (
         <div className="space-y-1">
           <p
-            className="text-[13px] font-medium uppercase tracking-wide text-muted-foreground"
+            className="text-one-action font-medium uppercase tracking-wide text-muted-foreground"
             data-consent-scope-breadcrumb="true"
             data-consent-role="helper"
+            data-one-type-role="caption"
           >
             {level.crumbs.slice(0, -1).join(" › ")}
           </p>
-          <h2 data-consent-role="task-title" className="text-[22px] font-semibold leading-tight tracking-tight text-foreground">
+          <h2 data-consent-role="task-title" data-one-type-role="title" className="text-one-title font-semibold leading-[22px] tracking-tight text-foreground">
             {level.title}
           </h2>
           {categorySelectionInDetail && pathStack.length === 1 && selection && currentBranchSelectableIds.length > 0 ? (
@@ -292,7 +295,7 @@ export function ConsentScopeNestedList({
                 {domainFilter !== "__all" ? <span className="sr-only">Filter active</span> : null}
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="consent-presentation-surface">
+            <DropdownMenuContent data-one-type-scale="16-14-12" align="end" className="consent-presentation-surface">
               <DropdownMenuRadioGroup value={domainFilter} onValueChange={(value) => { setDomainFilter(value); setPathStack([]); }}>
                 <DropdownMenuRadioItem value="__all">All categories</DropdownMenuRadioItem>
                 {domains.map(([key, label]) => <DropdownMenuRadioItem key={key} value={key}>{label}</DropdownMenuRadioItem>)}
@@ -344,7 +347,7 @@ export function ConsentScopeNestedList({
                 testId={`${testIdPrefix}-group-${entry.key}`}
                 trailing={
                   <span className="flex items-center gap-3">
-                    <span data-consent-role="body" className="text-[15px] tabular-nums text-muted-foreground">
+                    <span data-consent-role="body" className="text-one-body tabular-nums text-muted-foreground">
                       {selection && chosen ? `${chosen}/${entry.childCount}` : entry.childCount}
                     </span>
                     {selection && !(categorySelectionInDetail && atRoot) ? (
