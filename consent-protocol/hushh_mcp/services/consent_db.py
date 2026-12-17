@@ -1823,7 +1823,7 @@ class ConsentDBService:
                     WHERE user_id = :user_id AND agent_id = 'self'
                       AND scope = 'vault.owner' AND action = 'REVOKED'
                       AND id > :prior_id
-                      AND COALESCE(request_id, '') <> ('except_grant:' || CAST(:prior_id AS TEXT))
+                      AND COALESCE(token_id, '') NOT LIKE ('REVOKED_EXCEPT_GRANT:' || CAST(:prior_id AS TEXT) || ':%')
                     LIMIT 1
                 """),
                     {"user_id": user_id, "prior_id": prior_id},
@@ -1843,7 +1843,7 @@ class ConsentDBService:
                         WHERE revoked.user_id = grant_event.user_id
                           AND revoked.agent_id = 'self' AND revoked.scope = 'vault.owner'
                           AND revoked.action = 'REVOKED' AND revoked.id > grant_event.id
-                          AND COALESCE(revoked.request_id, '') <> ('except_grant:' || CAST(grant_event.id AS TEXT))
+                          AND COALESCE(revoked.token_id, '') NOT LIKE ('REVOKED_EXCEPT_GRANT:' || CAST(grant_event.id AS TEXT) || ':%')
                       )
                     ORDER BY grant_event.id DESC LIMIT 1
                 """),
@@ -1945,7 +1945,11 @@ class ConsentDBService:
                 request_id = (
                     f"except_grant:{caller_grant_id}" if caller_grant_id is not None else None
                 )
-                revoke_token_id = f"REVOKED_OTHER_SESSIONS_{now_ms}"
+                revoke_token_id = (
+                    f"REVOKED_EXCEPT_GRANT:{caller_grant_id}:{now_ms}"
+                    if caller_grant_id is not None
+                    else f"REVOKED_OTHER_SESSIONS_{now_ms}"
+                )
                 metadata_payload: dict[str, Any] = {"reason": reason}
                 if caller_grant_id is not None:
                     metadata_payload["except_grant_id"] = caller_grant_id
