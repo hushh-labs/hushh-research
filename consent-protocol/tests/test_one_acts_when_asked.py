@@ -190,3 +190,20 @@ async def test_chat_navigation_is_typed_chat_only():
     with pod_chat_tools.pod_chat_session_scope(_access()):
         assert (await pod_chat_tools.switch_chat("conv_tax", ctx))["status"] == "blocked"
     assert (await pod_chat_tools.start_new_chat(ctx))["status"] == "blocked"
+
+
+def test_gmail_skill_opens_the_connection_with_the_real_action():
+    from pathlib import Path
+
+    from hushh_mcp.services.action_gateway import get_action_gateway_action
+
+    skill = (
+        Path(__file__).resolve().parents[1]
+        / "hushh_mcp/agents/one/skills/gmail-correspondence/SKILL.md"
+    ).read_text(encoding="utf-8")
+    assert 'run_app_action("route.mail_connections")' in skill
+    assert "Connections -> Gmail" not in skill
+    entry = get_action_gateway_action("route.mail_connections")
+    assert entry is not None
+    assert entry["execution_policy"] == "allow_direct"
+    assert entry["execution_target"]["status"] == "wired"
