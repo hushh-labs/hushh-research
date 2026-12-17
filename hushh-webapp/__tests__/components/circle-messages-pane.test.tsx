@@ -344,7 +344,7 @@ describe("CircleMessagesPane saved selection", () => {
     const create = await screen.findByRole("dialog", { name: "Create circle", exact: true });
     fireEvent.change(within(create).getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
     mocks.listCircles.mockRejectedValue(new Error("synthetic directory failure"));
-    fireEvent.click(within(create).getByRole("button", { name: "Next", exact: true }));
+    fireEvent.click(within(create).getByRole("button", { name: "Create circle", exact: true }));
     expect(mocks.create).not.toHaveBeenCalled();
     fireEvent.click(await within(create).findByRole("button", { name: "Create without people" }));
     expect(await within(create).findByRole("alert")).toHaveTextContent("Your circle was saved");
@@ -366,7 +366,7 @@ describe("CircleMessagesPane saved selection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create circle", exact: true }));
     const create = await screen.findByRole("dialog", { name: "Create circle", exact: true });
     fireEvent.change(within(create).getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(within(create).getByRole("button", { name: "Next", exact: true }));
+    fireEvent.click(within(create).getByRole("button", { name: "Create circle", exact: true }));
     await within(create).findByRole("button", { name: "Create without people" });
     act(() => { expect(unwindBackLayer(ROUTES.ONE_MESSAGES, new URLSearchParams())).toBe(true); });
     expect(within(create).getByRole("textbox", { name: "Circle name" })).toHaveValue("Roommates");
@@ -409,7 +409,7 @@ describe("CircleMessagesPane saved selection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create circle", exact: true }));
     const create = await screen.findByRole("dialog", { name: "Create circle", exact: true });
     fireEvent.change(within(create).getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(within(create).getByRole("button", { name: "Next", exact: true }));
+    fireEvent.click(within(create).getByRole("button", { name: "Create circle", exact: true }));
     const save = await within(create).findByRole("button", { name: "Create without people" });
     expect(mocks.create).not.toHaveBeenCalled();
     let finish!: (items: OneLocationCircleSummary[]) => void;

@@ -3,7 +3,7 @@ import { OneLocationService } from "@/lib/one-location/service";
 import { isForeignSmsSystemCircle } from "@/lib/one-location/system-circles";
 import { settleMainLocationBatch } from "./main-chat-location-batch";
 import type {
-  OneLocationAccessRequest, OneLocationCircleSummary, OneLocationEncryptedEnvelope, OneLocationGrant, OneLocationState,
+  OneLocationAccessRequest, OneLocationCircleSummary, OneLocationEncryptedEnvelope, OneLocationGrant, OneLocationPublicInvite, OneLocationState,
 } from "@/lib/one-location/types";
 
 import type { LocationRecoveryAction, LocationSafetyAction, LocationWorkspaceAction, MainLocationAction, MainLocationProposal } from "./main-chat-location-contract";
@@ -18,6 +18,8 @@ export type MainLocationTarget = {
   grantId?: string;
   requestId?: string;
   circleId?: string;
+  publicInviteId?: string;
+  nearbyCheckInId?: string;
   grant?: OneLocationGrant;
   request?: OneLocationAccessRequest;
 };
@@ -200,13 +202,35 @@ function isPending(request: OneLocationAccessRequest) {
 }
 
 function grantTargets(grants: OneLocationGrant[], incoming: boolean): MainLocationTarget[] {
-  return grants.filter(active).map((grant) => ({
-    label: (incoming ? grant.ownerDisplayName : grant.recipientDisplayName) || "Location share",
-    detail: grant.expiresAt ? `Until ${new Date(grant.expiresAt).toLocaleString()}` : "Until stopped",
-    grantId: grant.id, grant,
-    personUserId: incoming ? grant.ownerUserId : grant.recipientUserId,
-    circleId: grant.sourceCircleId ?? undefined,
-  }));
+  return grants.filter(active).map((grant) => {
+    const windowDetail = grant.expiresAt ? `Until ${new Date(grant.expiresAt).toLocaleString()}` : "Until stopped";
+    const detail = grant.shareKind === "check_in" ? `Check-in · ${windowDetail}` : windowDetail;
+    return {
+      label: (incoming ? grant.ownerDisplayName : grant.recipientDisplayName) || "Location share",
+      detail,
+      grantId: grant.id, grant,
+      personUserId: incoming ? grant.ownerUserId : grant.recipientUserId,
+      circleId: grant.sourceCircleId ?? undefined,
+    };
+  });
+}
+
+function publicLinkTargets(invites: OneLocationPublicInvite[], ownerId: string): MainLocationTarget[] {
+  const nowMs = Date.now();
+  return invites
+    .filter(
+      (invite) =>
+        invite.ownerUserId === ownerId &&
+        invite.status === "active" &&
+        (!invite.expiresAt || Date.parse(invite.expiresAt) > nowMs),
+    )
+    .map((invite) => ({
+      label: "Temporary public link",
+      detail: invite.expiresAt
+        ? `Anyone with link · Until ${new Date(invite.expiresAt).toLocaleString()}`
+        : "Anyone with link · Active",
+      publicInviteId: invite.id,
+    }));
 }
 
 function requestTargets(requests: OneLocationAccessRequest[], ownerId: string, filterPending: boolean) {
@@ -274,10 +298,38 @@ export async function resolveMainLocationChoices(params: {
       targets = outgoing.filter((item) => item.grant?.shareKind !== "pin" &&
         (proposal.action !== "extend" || Boolean(item.grant?.expiresAt)));
       break;
-    case "list_shares":
-      targets = proposal.direction === "incoming" ? incoming
-        : proposal.direction === "outgoing" ? outgoing : [...outgoing, ...incoming];
+    case "list_shares": {
+      const publicLinks = proposal.direction === "incoming" ? [] : publicLinkTargets(state.publicInvites ?? [], ownerId);
+      let checkIns: MainLocationTarget[] = [];
+      if (proposal.direction !== "incoming" && typeof OneLocationService.getNearbyPresence === "function") {
+        const nearby = await Promise.resolve(
+          OneLocationService.getNearbyPresence({ vaultOwnerToken: token }),
+        ).catch(() => null);
+        const presence = nearby?.presence;
+        if (
+          presence &&
+          presence.status === "active" &&
+          (!presence.expiresAt || Date.parse(presence.expiresAt) > Date.now())
+        ) {
+          const place = presence.placeLabel?.trim();
+          checkIns = [
+            {
+              label: place ? `Nearby check-in (${place})` : "Nearby check-in",
+              detail: presence.expiresAt
+                ? `Visible nearby · Until ${new Date(presence.expiresAt).toLocaleString()}`
+                : "Visible nearby · Active",
+              nearbyCheckInId: presence.id || `nearby:${presence.checkedInAt}`,
+            },
+          ];
+        }
+      }
+      targets = proposal.direction === "incoming"
+        ? incoming
+        : proposal.direction === "outgoing"
+          ? [...outgoing, ...publicLinks, ...checkIns]
+          : [...outgoing, ...publicLinks, ...checkIns, ...incoming];
       break;
+    }
     case "approve":
     case "decline":
       targets = requestTargets(requestRows.filter((row) => row.ownerUserId === ownerId), ownerId, true);

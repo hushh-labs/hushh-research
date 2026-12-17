@@ -15,7 +15,7 @@ import { nativePrivacyObservation } from "@/lib/capacitor/session-privacy";
 import { puppyAccessError } from "@/lib/trusted-device/puppy-access-error";
 import { useVault } from "@/lib/vault/vault-context";
 import { ApiService } from "@/lib/services/api-service";
-import { CACHE_KEYS, CacheService } from "@/lib/services/cache-service";
+import { CACHE_KEYS, CACHE_TTL, CacheService } from "@/lib/services/cache-service";
 import { readCurrentBrowserSubjectId } from "@/lib/services/owner-pod-endpoint";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import type { DeviceSyncFields } from "@/lib/trusted-device/sync-display";
@@ -72,6 +72,7 @@ export function useTrustedDevicesModel(ownerId: string | null, enabled: boolean,
   const resource = useStaleResource<TrustedDevice[]>({
     cacheKey, enabled: !!ownerId && enabled, requestScope: `${visit}:${scope.request}`, resourceLabel: "trusted-devices",
     retainOnInvalidate: true,
+    cacheTtlMs: CACHE_TTL.MEDIUM,
     load: async () => {
       if (!current()) throw new Error("Devices unavailable.");
       const read = ++scope.readStarted;

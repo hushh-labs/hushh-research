@@ -22,11 +22,139 @@ import { MessagesBackButton } from "@/components/direct-messages/messages-back-b
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, Lock, Plus, RefreshCw, Search, UsersRound, X } from "@/components/icons";
+import { ArrowLeft, Archive, ArchiveRestore, Lock, LogOut, MoreHorizontal, Pin, PinOff, Plus, RefreshCw, Search, Trash2, UsersRound, X } from "@/components/icons";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
 import { EmptyState } from "@/lib/morphy-ux/ui/surface-primitives";
+import { dispatchOneLocationStateChanged } from "@/lib/one-location/one-location-state-events";
+import { toast } from "sonner";
 import styles from "./circle-messages-pane.module.css";
 import peopleStyles from "@/components/direct-messages/direct-messages-page.module.css";
 import quietStyles from "@/components/direct-messages/messages-quiet-action.module.css";
+
+type CircleRowPrefs = { pinnedIds: string[]; archivedIds: string[] };
+const CIRCLE_ROW_PREFS_PREFIX = "one.messages.circle-row-prefs.v1:";
+
+function readCircleRowPrefs(ownerId: string | null | undefined): CircleRowPrefs {
+  if (!ownerId || typeof window === "undefined") return { pinnedIds: [], archivedIds: [] };
+  try {
+    const raw = window.localStorage.getItem(`${CIRCLE_ROW_PREFS_PREFIX}${encodeURIComponent(ownerId)}`);
+    if (!raw) return { pinnedIds: [], archivedIds: [] };
+    const parsed = JSON.parse(raw) as Partial<CircleRowPrefs>;
+    return {
+      pinnedIds: Array.isArray(parsed.pinnedIds) ? parsed.pinnedIds.filter((id): id is string => typeof id === "string") : [],
+      archivedIds: Array.isArray(parsed.archivedIds) ? parsed.archivedIds.filter((id): id is string => typeof id === "string") : [],
+    };
+  } catch {
+    return { pinnedIds: [], archivedIds: [] };
+  }
+}
+
+function writeCircleRowPrefs(ownerId: string | null | undefined, prefs: CircleRowPrefs): void {
+  if (!ownerId || typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(`${CIRCLE_ROW_PREFS_PREFIX}${encodeURIComponent(ownerId)}`, JSON.stringify(prefs));
+  } catch { /* Ignore when storage is unavailable. */ }
+}
+
+function CircleInboxRow({
+  circle,
+  selected,
+  pinned,
+  archived,
+  disabled,
+  onSelect,
+  onTogglePin,
+  onToggleArchive,
+  onRequestRetire,
+}: {
+  circle: OneLocationCircleSummary;
+  selected: boolean;
+  pinned: boolean;
+  archived: boolean;
+  disabled: boolean;
+  onSelect: () => void;
+  onTogglePin: () => void;
+  onToggleArchive: () => void;
+  onRequestRetire: () => void;
+}) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const held = useRef(false);
+  const hold = useLongPress(disabled || menuOpen, true);
+  const isOwner = circle.role === "owner";
+
+  return (
+    <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
+      <div className={peopleStyles.conversationItem} role="group" aria-label={`${circle.name} circle`}>
+        <button
+          type="button"
+          className={`${styles.row} ${peopleStyles.conversationRow}`}
+          aria-current={selected ? "true" : undefined}
+          data-selected={selected || undefined}
+          disabled={disabled}
+          onPointerDown={(event) => {
+            held.current = false;
+            hold.start(event, () => {
+              held.current = true;
+              setMenuOpen(true);
+            });
+          }}
+          onPointerMove={hold.move}
+          onPointerUp={hold.cancel}
+          onPointerCancel={hold.cancel}
+          onPointerLeave={hold.cancel}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            hold.cancel();
+            if (!disabled) {
+              held.current = true;
+              setMenuOpen(true);
+            }
+          }}
+          onClick={(event) => {
+            if (held.current && event.detail !== 0) {
+              event.preventDefault();
+              held.current = false;
+              return;
+            }
+            onSelect();
+          }}
+        >
+          <GroupAvatar photoUrl={circle.photoUrl} />
+          <span className={styles.rowText}>
+            <strong className="flex items-center gap-1.5">
+              <span className="truncate">{circle.name}</span>
+              {pinned && !archived ? <Pin className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" /> : null}
+            </strong>
+            <span>{circle.memberCount} {circle.memberCount === 1 ? "member" : "members"}</span>
+          </span>
+        </button>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className={peopleStyles.conversationOptions} aria-label="Circle options" disabled={disabled}>
+            <MoreHorizontal className="size-5" aria-hidden="true" />
+          </button>
+        </DropdownMenuTrigger>
+      </div>
+      <DropdownMenuContent align="end" data-one-type-scale="16-14-12" data-messages-type-scale>
+        {!archived ? (
+          <DropdownMenuItem disabled={disabled} onSelect={onTogglePin}>
+            {pinned ? <PinOff className="size-4" aria-hidden="true" /> : <Pin className="size-4" aria-hidden="true" />}
+            {pinned ? "Unpin circle" : "Pin circle"}
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuItem disabled={disabled} onSelect={onToggleArchive}>
+          {archived ? <ArchiveRestore className="size-4" aria-hidden="true" /> : <Archive className="size-4" aria-hidden="true" />}
+          {archived ? "Unarchive circle" : "Archive circle"}
+        </DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" disabled={disabled} onSelect={onRequestRetire}>
+          {isOwner ? <Trash2 className="size-4" aria-hidden="true" /> : <LogOut className="size-4" aria-hidden="true" />}
+          {isOwner ? "Delete circle" : "Leave circle"}
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 function GroupAvatar({ photoUrl, header = false }: { photoUrl?: string | null; header?: boolean }) {
   return <span className={`${styles.groupAvatar} ${header ? styles.headerAvatar : ""}`} aria-hidden="true">
@@ -59,6 +187,22 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
   const error = errorScope === directoryScope;
   const [search, setSearch] = useState("");
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const [showArchivedCircles, setShowArchivedCircles] = useState(false);
+  const [rowPrefsState, setRowPrefsState] = useState<{ ownerId: string | null; prefs: CircleRowPrefs }>(() => ({
+    ownerId: ownerId ?? null,
+    prefs: readCircleRowPrefs(ownerId),
+  }));
+  const rowPrefs = useMemo(
+    () => (rowPrefsState.ownerId === (ownerId ?? null) ? rowPrefsState.prefs : readCircleRowPrefs(ownerId)),
+    [ownerId, rowPrefsState],
+  );
+  const updateRowPrefs = (updater: (current: CircleRowPrefs) => CircleRowPrefs) => {
+    const next = updater(rowPrefs);
+    setRowPrefsState({ ownerId: ownerId ?? null, prefs: next });
+    writeCircleRowPrefs(ownerId, next);
+  };
+  const [retireRequest, setRetireRequest] = useState<OneLocationCircleSummary | null>(null);
+  const [retiringCircle, setRetiringCircle] = useState(false);
   const [refreshRevision, setRefreshRevision] = useState(0);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [chatHeaderActionsHost, setChatHeaderActionsHost] = useState<HTMLDivElement | null>(null);
@@ -146,7 +290,80 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
   const circles = useMemo(() => loaded?.scope === directoryScope ? loaded.circles : [], [loaded, directoryScope]);
   useEffect(() => { onCircleCountChange?.(directoryReady ? circles.length : null); }, [directoryReady, circles.length, onCircleCountChange]);
   const normalizedSearch = search.trim().toLocaleLowerCase();
-  const visibleCircles = circles.filter(circle => circle.name.toLocaleLowerCase().includes(normalizedSearch));
+  const pinnedSet = useMemo(() => new Set(rowPrefs.pinnedIds), [rowPrefs.pinnedIds]);
+  const archivedSet = useMemo(() => new Set(rowPrefs.archivedIds), [rowPrefs.archivedIds]);
+  const archivedCircleCount = useMemo(
+    () => circles.filter((circle) => archivedSet.has(circle.id)).length,
+    [circles, archivedSet],
+  );
+  const visibleCircles = useMemo(() => {
+    const filtered = circles.filter((circle) => {
+      if (normalizedSearch) {
+        return circle.name.toLocaleLowerCase().includes(normalizedSearch);
+      }
+      return showArchivedCircles ? archivedSet.has(circle.id) : !archivedSet.has(circle.id);
+    });
+    return [...filtered].sort((left, right) => {
+      const leftPinned = !archivedSet.has(left.id) && pinnedSet.has(left.id) ? 1 : 0;
+      const rightPinned = !archivedSet.has(right.id) && pinnedSet.has(right.id) ? 1 : 0;
+      return rightPinned - leftPinned;
+    });
+  }, [circles, normalizedSearch, showArchivedCircles, archivedSet, pinnedSet]);
+  const togglePinCircle = (circleId: string) => {
+    updateRowPrefs((current) => {
+      const nextPinned = current.pinnedIds.includes(circleId)
+        ? current.pinnedIds.filter((id) => id !== circleId)
+        : [circleId, ...current.pinnedIds];
+      return { ...current, pinnedIds: nextPinned };
+    });
+  };
+  const toggleArchiveCircle = (circleId: string) => {
+    const willArchive = !archivedSet.has(circleId);
+    updateRowPrefs((current) => ({
+      pinnedIds: willArchive ? current.pinnedIds.filter((id) => id !== circleId) : current.pinnedIds,
+      archivedIds: willArchive
+        ? [circleId, ...current.archivedIds.filter((id) => id !== circleId)]
+        : current.archivedIds.filter((id) => id !== circleId),
+    }));
+    if (willArchive && selectedId === circleId) {
+      closeThread();
+    }
+  };
+  const confirmRetireCircle = async () => {
+    if (!retireRequest || !token || !ownerId || retiringCircle) return;
+    const target = retireRequest;
+    const isOwner = target.role === "owner";
+    setRetiringCircle(true);
+    try {
+      if (isOwner) {
+        await OneLocationService.deleteNamedCircle({ vaultOwnerToken: token, circleId: target.id });
+      } else {
+        await OneLocationService.leaveNamedCircle({ vaultOwnerToken: token, circleId: target.id });
+      }
+      updateRowPrefs((current) => ({
+        pinnedIds: current.pinnedIds.filter((id) => id !== target.id),
+        archivedIds: current.archivedIds.filter((id) => id !== target.id),
+      }));
+      if (selectedId === target.id) {
+        closeThread();
+      }
+      dispatchOneLocationStateChanged(ownerId, ["circles"], {
+        notificationType: isOwner ? "location_circle_deleted" : "location_circle_member_removed",
+        circleId: target.id,
+      });
+      setRetireRequest(null);
+      setRefreshRevision((current) => current + 1);
+    } catch (err) {
+      const message = err instanceof Error && err.message.trim()
+        ? err.message
+        : isOwner
+          ? "Could not delete this circle."
+          : "Could not leave this circle.";
+      toast.error(message);
+    } finally {
+      setRetiringCircle(false);
+    }
+  };
   const selected = circles.find((circle) => circle.id === selectedId) ?? null;
   const managedCircle = management?.scope === directoryScope && management.circleId
     ? circles.find(circle => circle.id === management.circleId) : undefined;
@@ -235,6 +452,25 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
       </div>
       {laneSwitcher}
       <div className={styles.rows}>
+      {!normalizedSearch && (archivedCircleCount > 0 || showArchivedCircles) ? (
+        <div className="px-3 pb-1.5 pt-1">
+          <button
+            type="button"
+            onClick={() => setShowArchivedCircles((value) => !value)}
+            className="flex w-full items-center justify-between rounded-[12px] px-3 py-2 text-[13px] font-medium text-foreground transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+          >
+            <span className="flex items-center gap-2">
+              <Archive className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+              <span>{showArchivedCircles ? "Back to active circles" : "Archived"}</span>
+            </span>
+            {!showArchivedCircles ? (
+              <span className="text-[12px] tabular-nums text-muted-foreground">
+                {archivedCircleCount}
+              </span>
+            ) : null}
+          </button>
+        </div>
+      ) : null}
       {!token || !vault?.vaultKey ? <div className={styles.empty}>
         <Lock aria-hidden="true" className="size-7" />
         <p>Unlock One to view your circles.</p>
@@ -268,15 +504,23 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
           </div>}
         />
       ) : null}
-      {visibleCircles.map((circle) => <button key={circle.id} type="button" className={styles.row}
-        aria-current={selectedId === circle.id ? "true" : undefined}
-        data-selected={selectedId === circle.id || undefined} onClick={() => {
-          setSelectedId(circle.id);
-          writeLastMessagesSelection(ownerId, { lane: "circles", circleId: circle.id });
-        }}>
-        <GroupAvatar photoUrl={circle.photoUrl} />
-        <span className={styles.rowText}><strong>{circle.name}</strong><span>{circle.memberCount} {circle.memberCount === 1 ? "member" : "members"}</span></span>
-      </button>)}
+      {visibleCircles.map((circle) => (
+        <CircleInboxRow
+          key={circle.id}
+          circle={circle}
+          selected={selectedId === circle.id}
+          pinned={pinnedSet.has(circle.id)}
+          archived={archivedSet.has(circle.id)}
+          disabled={retiringCircle}
+          onSelect={() => {
+            setSelectedId(circle.id);
+            writeLastMessagesSelection(ownerId, { lane: "circles", circleId: circle.id });
+          }}
+          onTogglePin={() => togglePinCircle(circle.id)}
+          onToggleArchive={() => toggleArchiveCircle(circle.id)}
+          onRequestRetire={() => setRetireRequest(circle)}
+        />
+      ))}
       </div>
     </aside>
     <section className={styles.thread} data-thread-open={Boolean(selected) || undefined} aria-label={selected ? `${selected.name} messages` : "Circle messages"}>
@@ -346,6 +590,41 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
           setManagement(null);
         }} />
     ) : null}
+    <AlertDialog open={Boolean(retireRequest)} onOpenChange={(open) => { if (!open && !retiringCircle) setRetireRequest(null); }}>
+      <AlertDialogContent data-one-type-scale="16-14-12" data-messages-type-scale>
+        <AlertDialogHeader>
+          <AlertDialogTitle>
+            {retireRequest?.role === "owner"
+              ? `Delete “${retireRequest.name}”?`
+              : `Leave “${retireRequest?.name ?? "this circle"}”?`}
+          </AlertDialogTitle>
+          <AlertDialogDescription>
+            {retireRequest?.role === "owner"
+              ? "This removes the circle for everyone. Circle shares will stop. Direct shares stay unchanged."
+              : "Circle shares with you will stop. Direct shares stay unchanged."}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={retiringCircle}>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            disabled={retiringCircle}
+            onClick={(event) => {
+              event.preventDefault();
+              void confirmRetireCircle();
+            }}
+          >
+            {retiringCircle
+              ? retireRequest?.role === "owner"
+                ? "Deleting…"
+                : "Leaving…"
+              : retireRequest?.role === "owner"
+                ? "Delete circle"
+                : "Leave circle"}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
     {user && unlockOpen ? (
       <VaultUnlockDialog
         user={user}

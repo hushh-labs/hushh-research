@@ -294,14 +294,7 @@ function ColdPodGoalsWorkspace({
             </li>
           ))}
         </ul>
-      ) : (
-        <SurfaceCard className="space-y-1 p-4 sm:p-5">
-          <h2 className="font-medium">No goals yet</h2>
-          <HelperText>
-            Create a goal, then add its steps.
-          </HelperText>
-        </SurfaceCard>
-      )}
+      ) : null}
     </GoalsShell>
   );
 }

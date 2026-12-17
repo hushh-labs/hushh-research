@@ -82,15 +82,19 @@ class CalendarInsightsService:
                 continue
             token, seen = None, set()
             for _ in range(20):
-                page = await self.calendar.list_events(
-                    user_id=user_id,
-                    start_at=start.isoformat(),
-                    end_at=end.isoformat(),
-                    calendar_id=source["id"],
-                    max_results=250,
-                    page_token=token,
-                    expected_binding=binding,
-                )
+                try:
+                    page = await self.calendar.list_events(
+                        user_id=user_id,
+                        start_at=start.isoformat(),
+                        end_at=end.isoformat(),
+                        calendar_id=source["id"],
+                        max_results=250,
+                        page_token=token,
+                        expected_binding=binding,
+                    )
+                except GoogleConnectionError:
+                    complete = False
+                    break
                 events.extend(
                     {
                         **event,
@@ -111,9 +115,8 @@ class CalendarInsightsService:
                         complete = False
                     break
                 if token in seen:
-                    raise GoogleConnectionError(
-                        "Calendar pagination changed. Refresh Insights.", status_code=502
-                    )
+                    complete = False
+                    break
                 seen.add(token)
             else:
                 complete = False

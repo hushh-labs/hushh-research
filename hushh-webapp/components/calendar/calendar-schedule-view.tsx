@@ -1,28 +1,30 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { CalendarJoinLink } from "./calendar-join-link";
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Layers, Play, Plus, RefreshCw } from "@/components/icons";
+import { useMemo, useState, type ReactNode } from "react";
+import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock, Plus, RefreshCw } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { MorphyCombobox, type MorphyComboboxOption } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
 import { isCountedBoardEvent, boardOccasionKind } from "@/lib/calendar/calendar-board-event";
 import {
-  bookedLabel, clockLabel, dayBounds, dedupeOccurrences, eventInterval, isAllDayEvent, isBusyMeeting, longestOpening, meetingCountLabel,
-  meetingPhase, openingSlots, overlappingEvents, rangeLabel, ribbonKind, shiftDate, shiftMonth, sortByStart, summarizeDay,
+  clockLabel, dayBounds, dedupeOccurrences, eventInterval, isAllDayEvent, isBusyMeeting, meetingCountLabel,
+  meetingPhase, openingSlots, rangeLabel, shiftDate, shiftMonth, sortByStart, summarizeDay,
   timeSensitiveMeetings, occurrenceKey, type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
+import { freeWindows, layoutTimeline, slotWithin, type FreeWindow } from "@/lib/calendar/calendar-timeline-model";
 import type { BriefItem } from "@/lib/calendar/calendar-schedule-brief";
 import type { BriefState } from "./use-schedule-brief";
 import type { CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary, CalendarOpening, GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
-import { CalendarMeetingIcon, calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
-import { declineLabel } from "@/lib/calendar/calendar-decline-label";
+import { calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
+import { CalendarDayTimeline } from "./calendar-day-timeline";
+import { CalendarFreeTimeCard } from "./calendar-free-time-card";
+import { canChangeMeeting } from "./calendar-meeting-inspector";
 import { MonthGrid, WeekBoard, WeekStrip } from "./calendar-schedule-periods";
 import styles from "./calendar-schedule-view.module.css";
+import sideStyles from "./calendar-schedule-side.module.css";
 
 export type SchedulePeriod = "day" | "week" | "month" | "free";
 export type { ScheduleFileKinds } from "./use-schedule-files";
-import type { ScheduleFileKinds } from "./use-schedule-files";
 const DURATIONS = [15, 30, 60] as const;
 const SCHEDULE_VIEW_OPTIONS: readonly MorphyComboboxOption[] = [
   { value: "day", label: "Day" },
@@ -35,10 +37,6 @@ function dateText(date: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...options }).format(new Date(`${date}T12:00:00Z`));
 }
 
-function VideoGlyph() {
-  return <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="6" width="14" height="12" rx="3" /><path d="m16 10 6-3v10l-6-3" /></svg>;
-}
-
 /** The accounts the Schedule is showing: one, or every connected account. */
 export function scopeAccounts(board: CalendarBoardDay | null, scope: string): CalendarBoardAccount[] {
   const accounts = board?.accounts ?? [];
@@ -49,14 +47,18 @@ export type CalendarScheduleViewProps = {
   date: string; today: string; zone: string; now: number; period: SchedulePeriod; disabled: boolean;
   onPeriod: (period: SchedulePeriod) => void; onDate: (date: string) => void;
   onAdd?: (trigger: HTMLButtonElement) => void;
-  onChangeMeeting?: (event: CalendarEventSummary, kind: "reschedule" | "cancel", trigger: HTMLButtonElement) => void;
   onReviewClash?: () => void;
   scope: string; onScope: (scope: string) => void;
   status: GoogleCalendarStatus; accounts: GoogleCalendarAccount[];
   board: CalendarBoardDay | null; loading: boolean; error: string | null; onRetry: () => void;
   range: CalendarBoardRange | null; rangeError: string | null;
   brief: BriefState; briefKey: string; onBriefAction: (item: BriefItem, trigger: HTMLButtonElement) => void; briefBusy: boolean;
-  fileKinds: (event: CalendarEventSummary) => ScheduleFileKinds | null;
+  /** Identity of the picked meeting and the inspector that describes it (built by the board, which owns the selection). */
+  selectedKey: string | null; inspector: ReactNode;
+  /** True on a tablet or laptop: the inspector sits beside the day timeline instead of rising as a sheet. */
+  inline: boolean;
+  onMoveHere: (event: CalendarEventSummary, window: FreeWindow, trigger: HTMLButtonElement) => void;
+  onProtectFocus: (slot: ScheduleInterval, accountId: string | null, trigger: HTMLButtonElement) => void;
   onOpenEvent: (event: CalendarEventSummary, trigger: HTMLButtonElement | null, file?: "notes" | "recording") => void;
   onOpenGroup: (events: CalendarEventSummary[], trigger: HTMLButtonElement) => void;
   onOpenOccasion: (accountId: string) => void;
@@ -112,62 +114,6 @@ function BriefPanel({ state, selectedKey, onSelect, onAction, busy }: { state: B
   </section>;
 }
 
-function MeetingCard({ event, events, account, now, zone, nextKey, multiAccount, files, onOpen, onChange }: {
-  event: CalendarEventSummary; events: CalendarEventSummary[]; account: CalendarBoardAccount | undefined; now: number; zone: string; nextKey: string | null; multiAccount: boolean;
-  onChange?: CalendarScheduleViewProps["onChangeMeeting"];
-  files: ScheduleFileKinds | null; onOpen: (event: CalendarEventSummary, trigger: HTMLButtonElement | null, file?: "notes" | "recording") => void;
-}) {
-  const interval = eventInterval(event)!;
-  const phase = meetingPhase(event, now);
-  const provider = meetingProvider(event);
-  const clashes = overlappingEvents(event, events);
-  const email = account?.google_email || event.account_email || "";
-  const response = calendarResponse(event, email) ?? (event as { self_response?: string }).self_response;
-  const declinedBy = declineLabel(event, email, response);
-  const dimmed = Boolean(event.decline_view) || response === "declined" || event.status === "cancelled";
-  const sourceIncluded = account?.calendar_options?.find(calendar => calendar.id === (event.source_calendar_id || event.calendar_id))?.availability_default_included !== false;
-  const venue = provider || event.location || event.calendar_name || "Calendar";
-  const timing = phase === "live" ? "Live now" : phase === "soon" ? `In ${Math.max(1, Math.ceil((interval.start - now) / 60_000))} min` : occurrenceKey(event) === nextKey ? "Up next" : "";
-  const clashText = clashes.length > 1 ? `${clashes.length} overlaps` : clashes.length === 1 ? `Overlaps ${clashes[0]!.title}${clashes[0]!.account_email ? ` · ${clashes[0]!.account_email}` : ""}` : "";
-  const status = event.status === "cancelled" ? "Cancelled" : declinedBy ?? (event.transparency === "transparent" ? "Shown as free time"
-    : !sourceIncluded ? "This calendar is not used for your free time" : response === "tentative" ? "You said maybe" : "");
-  const range = rangeLabel(interval.start, interval.end, zone);
-  const label = [event.title, phase === "ended" ? "Ended" : timing, range, venue, clashText, status, multiAccount ? event.account_email : ""].filter(Boolean).join(", ");
-  const minutes = Math.round((interval.end - interval.start) / 60_000);
-  const guests = event.attendees?.filter(guest => !guest.self) || [];
-  const guestCount = event.attendees ? guests.length : (event.attendee_count ?? 0);
-  return <li className={styles.card} data-ribbon={ribbonKind(event)} data-phase={phase} data-declined={dimmed || undefined} data-ended={phase === "ended" || undefined} data-event={occurrenceKey(event)}>
-    <button type="button" className={styles.cardMain} aria-haspopup="dialog" aria-label={label} title={multiAccount ? event.account_email : undefined} onClick={click => onOpen(event, click.currentTarget)}>
-      <span className={styles.meetingTime} title={range}><strong>{clockLabel(interval.start, zone)}</strong><small>{minutes} min</small></span>
-      <span className={styles.cardInfo}>
-        {email ? <span className={styles.accountBadge}>{email}</span> : null}
-        <strong>{event.title}</strong>
-        <small className={styles.venue}>{provider ? <CalendarMeetingIcon provider={provider} /> : <VideoGlyph />}<span>{venue}</span></small>
-      </span>
-    </button>
-    <div className={styles.meetingActions}>
-      {event.conference_url && phase !== "ended" ? <CalendarJoinLink url={event.conference_url} accountEmail={email} label="Join" className={styles.fileLink} /> : null}
-      {guestCount > 0 ? <span className={styles.guestCount} title={guests.map(guest => guest.display_name || guest.email).filter(Boolean).join(", ")}>
-        {guests.slice(0, 3).map((guest, index) => <span className={styles.guestChip} aria-hidden="true" key={index}>{(guest.display_name || guest.email || "?").slice(0, 1).toUpperCase()}</span>)}
-        {guestCount} {guestCount === 1 ? "attendee" : "attendees"}
-      </span> : null}
-      {onChange && event.id && !dimmed && phase !== "ended" && (event.can_manage ?? event.organizer?.self) ? <div className={styles.writeActions}>
-        <button type="button" className={styles.rowAction} aria-label={`Move ${event.title}`} onClick={click => onChange(event, "reschedule", click.currentTarget)}>Move</button>
-        <button type="button" className={styles.rowAction} aria-label={`Cancel ${event.title}`} onClick={click => onChange(event, "cancel", click.currentTarget)}>Cancel</button>
-      </div> : null}
-    </div>
-    {timing || clashText || status || (phase === "ended" && files) ? <div className={styles.cardFoot}>
-      {timing ? <span className={`${styles.timing} ${phase === "live" ? styles.live : phase === "soon" ? styles.soon : ""}`}>{timing}</span> : null}
-      {clashText ? <span className={styles.overlap} title={clashText}><Layers aria-hidden />{clashText}</span> : null}
-      {status ? <span className={styles.notice}>{status}</span> : null}
-      {phase === "ended" && files && (files.notes || files.recording) ? <div className={styles.files} role="group" aria-label="Meeting files">
-        {files.notes ? <button type="button" className={styles.fileLink} aria-haspopup="dialog" aria-label={`Open notes for ${event.title}`} onClick={click => onOpen(event, click.currentTarget, "notes")}><FileText aria-hidden /><span>Notes</span></button> : null}
-        {files.recording ? <button type="button" className={styles.fileLink} aria-haspopup="dialog" aria-label={`Play recording for ${event.title}`} onClick={click => onOpen(event, click.currentTarget, "recording")}><Play aria-hidden /><span>Recording</span></button> : null}
-      </div> : null}
-    </div> : null}
-  </li>;
-}
-
 function FreeTime({ props, events, openings, complete, accountId, scoped }: { props: CalendarScheduleViewProps; events: CalendarEventSummary[]; openings: CalendarOpening[]; complete: boolean; accountId: string | null; scoped: CalendarBoardAccount[] }) {
   const [minutes, setMinutes] = useState<number>(30);
   const { now, zone, date, today } = props;
@@ -217,7 +163,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const scoped = useMemo(() => scopeAccounts(board, props.scope), [board, props.scope]);
   const multiAccount = scoped.length > 1;
   const dayEvents = useMemo(() => scopedDayEvents(board, props.scope), [board, props.scope]);
-  const meetings = dayEvents.filter(event => isCountedBoardEvent(event) && !isAllDayEvent(event) && eventInterval(event));
+  const meetings = useMemo(() => dayEvents.filter(event => isCountedBoardEvent(event) && !isAllDayEvent(event) && eventInterval(event)), [dayEvents]);
   const otherItems = dayEvents.filter(event => isAllDayEvent(event) || (!isCountedBoardEvent(event) && boardOccasionKind(event) !== null));
   const bounds = dayBounds(date, zone);
   const summary = summarizeDay(dayEvents, bounds);
@@ -225,24 +171,39 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
     (props.range?.accounts ?? []).filter(account => props.scope === "all" || account.account_id === props.scope).flatMap(account => account.events))), [props.range, props.scope]);
   const stripEvents = rangeEvents.length || !props.range ? rangeEvents : dayEvents;
   const complete = Boolean(board?.complete) && (props.scope !== "all" || scoped.every(account => account.status === "complete"));
-  const openings: CalendarOpening[] = props.scope === "all" ? (board?.shared_free_windows ?? []) : (scoped[0]?.free_windows ?? []);
+  const sharedWindows = board?.shared_free_windows;
+  const ownWindows = scoped[0]?.free_windows;
+  const openings = useMemo<CalendarOpening[]>(() => (props.scope === "all" ? sharedWindows : ownWindows) ?? [], [props.scope, sharedWindows, ownWindows]);
   const accountId = props.scope === "all" ? (scoped.length === 1 ? scoped[0]!.account_id : null) : props.scope;
-  const open = complete ? longestOpening(openings.filter(window => Date.parse(window.end_at) > now).map(window => ({ ...window, start_at: new Date(Math.max(Date.parse(window.start_at), Math.ceil(now / 60_000) * 60_000)).toISOString() })), 30) : null;
+  const windows = useMemo(() => complete ? freeWindows(openings, { now, date, today }) : [], [complete, openings, now, date, today]);
+  const accountIds = useMemo(() => (props.accounts.length ? props.accounts : board?.accounts ?? []).map(account => account.account_id), [props.accounts, board]);
+  const layout = useMemo(() => layoutTimeline(meetings, date, zone, now, today), [meetings, date, zone, now, today]);
   const nextMeeting = date < today ? null : meetings.find(event => isBusyMeeting(event) && eventInterval(event)!.start > now && meetingPhase(event, now) === "scheduled");
-  const phaseSummary = `${meetingCountLabel(summary.count)}${summary.bookedMinutes ? ` · ${bookedLabel(summary.bookedMinutes)} booked` : ""}`;
+  const picked = props.selectedKey ? meetings.find(event => occurrenceKey(event) === props.selectedKey) : undefined;
+  const split = props.inline && Boolean(picked && props.inspector);
+  const pickedInterval = picked ? eventInterval(picked) : null;
+  const pickedMinutes = pickedInterval ? Math.round((pickedInterval.end - pickedInterval.start) / 60_000) : undefined;
+  const phaseSummary = meetingCountLabel(summary.count);
   const stepUnit = period === "month" ? "month" : period === "week" ? "week" : "day";
   const step = (direction: 1 | -1) => props.onDate(period === "month" ? shiftMonth(date, direction) : shiftDate(date, direction * (period === "week" ? 7 : 1)));
   const select = period === "free" ? "free" : period;
   const incomplete = scoped.filter(account => account.status !== "complete");
   const selectedTopic = topic.key === props.briefKey ? topic.topic : "";
+  const bookWindow = (window: FreeWindow, trigger: HTMLButtonElement) => props.onBook(slotWithin(window, 30), accountId, trigger);
+  const freeCard = (contextual: boolean) => <CalendarFreeTimeCard windows={windows} complete={complete} zone={zone} date={date} today={today}
+    disabled={props.disabled} contextual={contextual} moveMinutes={contextual ? pickedMinutes : undefined}
+    onBook={bookWindow} onMoveHere={picked && canChangeMeeting(picked, now, zone) ? (window, trigger) => props.onMoveHere(picked, window, trigger) : undefined}
+    onProtect={(window, trigger) => props.onProtectFocus(slotWithin(window, 120), accountId, trigger)} onSeeAll={() => props.onPeriod("free")} />;
 
-  return <div className={styles.schedule} data-calendar-schedule data-period={period}>
+  return <div className={styles.schedule} data-calendar-schedule data-period={period} data-split={split || undefined}>
     <section className={styles.sheet} aria-labelledby="schedule-heading">
       <header className={styles.dateHeader}>
-        <h2 id="schedule-heading"><time dateTime={date.slice(0, 7)}>{dateText(date, { month: "long", year: "numeric" })}</time></h2>
-        <div className={styles.controls}>
-          <MorphyCombobox aria-label="Calendar view" size="sm" variant="pill" value={select}
+        <div className={styles.titleGroup}>
+          <h2 id="schedule-heading"><time dateTime={date.slice(0, 7)}>{dateText(date, { month: "long", year: "numeric" })}</time></h2>
+          <MorphyCombobox aria-label="Calendar view" size="sm" variant="ghost" value={select} className={styles.viewMenu}
             disabled={props.disabled} onValueChange={val => props.onPeriod(val as SchedulePeriod)} options={SCHEDULE_VIEW_OPTIONS} />
+        </div>
+        <div className={styles.controls}>
           <div className={styles.stepper}>
             <button type="button" className={styles.step} disabled={props.disabled} aria-label={`Previous ${stepUnit}`} onClick={() => step(-1)}><ChevronLeft aria-hidden className="size-4" /></button>
             <button type="button" className={styles.today} disabled={props.disabled} aria-label="Go to today" onClick={() => props.onDate(today)}>Today</button>
@@ -252,12 +213,12 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
       </header>
       {period === "month" ? <MonthGrid date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} />
         : period === "week" ? <WeekBoard date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} onOpenEvent={(event, trigger) => props.onOpenEvent(event, trigger)} onOpenGroup={props.onOpenGroup} />
-        : <WeekStrip date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} />}
+        : <WeekStrip date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} open />}
       {period !== "free" ? <header className={styles.agendaHead}>
         <div><h2>{date === today ? "Today's schedule" : dateText(date, { weekday: "long", day: "numeric", month: "long" })}</h2>
           {board ? <span>{phaseSummary} · {new Intl.DateTimeFormat("en", { timeZone: zone, timeZoneName: "short" }).formatToParts(new Date(now)).find(part => part.type === "timeZoneName")?.value || zone}</span> : null}
         </div>
-        {props.onAdd ? <button type="button" className={styles.addMeeting} disabled={props.disabled} onClick={click => props.onAdd?.(click.currentTarget)}><Plus aria-hidden className="size-4" />Add</button> : null}
+        {props.onAdd ? <button type="button" className={styles.addMeeting} disabled={props.disabled} onClick={click => props.onAdd?.(click.currentTarget)}><Plus aria-hidden size={14} strokeWidth={1.75} />Add</button> : null}
       </header> : null}
       {props.rangeError && !props.range ? <div className={styles.state} data-tone="warn" role="status"><p>Booked days could not be checked.</p></div> : null}
       {loading && !board ? <div className={styles.agenda} role="status" aria-label="Checking all connected calendars"><ul className={styles.grid}>{[0, 1, 2].map(index => <li key={index} className={styles.skeleton} />)}</ul></div>
@@ -278,19 +239,19 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
             : <section className={styles.agenda} aria-label="Selected day agenda">
               {otherItems.length ? <ul className={styles.allDay} aria-label="All-day and occasions">{otherItems.map(event => <li key={occurrenceKey(event)}>
                 <button type="button" className={styles.chipButton} onClick={click => boardOccasionKind(event) ? props.onOpenOccasion(event.account_id || "default") : props.onOpenEvent(event, click.currentTarget)}>{event.title}</button></li>)}</ul> : null}
-              {meetings.length ? <ol className={styles.grid}>{meetings.map(event => <MeetingCard key={occurrenceKey(event)} event={event} events={meetings} account={scoped.find(account => account.account_id === event.account_id)} now={now} zone={zone} nextKey={nextMeeting ? occurrenceKey(nextMeeting) : null} multiAccount={multiAccount} files={props.fileKinds(event)} onOpen={props.onOpenEvent} onChange={props.disabled ? undefined : props.onChangeMeeting} />)}</ol>
-                : <p className={styles.empty}>{date === today ? "No meetings today." : "No meetings scheduled."}</p>}
-              {open ? <button type="button" className={styles.open} aria-haspopup="dialog" disabled={props.disabled}
-                aria-label={`${bookedLabel(open.minutes)} free, ${rangeLabel(Date.parse(open.start_at), Date.parse(open.end_at), zone)}. Review a 30-minute booking.`}
-                onClick={click => props.onBook({ start: Date.parse(open.start_at), end: Date.parse(open.start_at) + 30 * 60_000 }, accountId, click.currentTarget)}>
-                <span className={styles.openMark} aria-hidden="true"><Clock /></span>
-                <span className={styles.openCopy}><strong>{bookedLabel(open.minutes)} free</strong><small>{rangeLabel(Date.parse(open.start_at), Date.parse(open.end_at), zone)}</small></span>
-                {(() => { const next = meetings.find(event => eventInterval(event)!.start === Date.parse(open.end_at)); return next ? <span className={styles.openContext}>Before {next.title}</span> : null; })()}
-                <ChevronRight aria-hidden />
-              </button> : null}
+              {/* Open, the timeline is the whole width; picking a meeting slides the inspector in beside it. */}
+              <div className={styles.dayLayout} data-split={split || undefined}>
+                <div className={styles.dayMain}>
+                  <CalendarDayTimeline layout={layout} accounts={scoped} accountIds={accountIds} now={now} zone={zone} nextKey={nextMeeting ? occurrenceKey(nextMeeting) : null}
+                    multiAccount={multiAccount} selectedKey={props.selectedKey} onOpen={props.onOpenEvent} emptyText={date === today ? "No meetings today." : "No meetings scheduled."} />
+                </div>
+                <aside className={styles.daySide} aria-label={split ? "Selected meeting" : undefined} inert={!split}>
+                  {split ? <div className={sideStyles.side}>{props.inspector}{freeCard(true)}</div> : null}
+                </aside>
+              </div>
+              {split ? null : <div className={styles.freeBelow}>{freeCard(false)}</div>}
             </section>}
         </> : null}
     </section>
   </div>;
 }
-

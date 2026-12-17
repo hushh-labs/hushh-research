@@ -21,7 +21,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import Any, cast
@@ -476,6 +476,28 @@ class TurnTiming:
         tool_name = str(getattr(event, "tool_call_name", "") or "")
         if tool_name.startswith(_SPECIALIST_TOOL_PREFIX):
             self.specialist_calls += 1
+
+    def observe_native(self, event: Any) -> None:
+        """Count one event of the native private chat stream. Reads no text."""
+        self.events += 1
+        now = time.perf_counter()
+        if getattr(event, "error_code", None) or getattr(event, "error_message", None):
+            self.outcome = OUTCOME_ERROR
+            self.error_class = "model"
+        for part in getattr(getattr(event, "content", None), "parts", None) or ():
+            call = getattr(part, "function_call", None)
+            if call is not None and not getattr(event, "partial", False):
+                if self.first_tool_call_at is None:
+                    self.first_tool_call_at = now
+                self.tool_calls += 1
+                if str(getattr(call, "name", "") or "").startswith(_SPECIALIST_TOOL_PREFIX):
+                    self.specialist_calls += 1
+            answer = bool(getattr(part, "text", None)) and not getattr(part, "thought", False)
+            if answer and getattr(event, "author", None) != "user":
+                if self.first_answer_token_at is None:
+                    self.first_answer_token_at = now
+                if self.first_visible_at is None:
+                    self.first_visible_at = now
 
     def request_build_ms(self) -> int | None:
         """Agent start to first model call: instruction, history, tools, discovery."""
@@ -1082,6 +1104,42 @@ def _request_text(value: Any) -> str:
 def mark_turn_path_warmed() -> None:
     """Record that this process already ran the One turn path once at startup."""
     _TURN_PATH_WARMED.set()
+
+
+@contextlib.contextmanager
+def native_turn_timing(run_id: str) -> Iterator[TurnTiming]:
+    """Time one private chat turn that runs on ADK directly, then log its one line.
+
+    Private agents do not go through ``TimedADKAgent``, so without this their turns
+    leave no timing, prompt size or cache record at all.
+    """
+    timing = TurnTiming(
+        head=HEAD_ONE,
+        run=str(run_id or "")[:_RUN_LABEL_LENGTH],
+        started_at=time.perf_counter(),
+        process_turn=next(_PROCESS_TURNS),
+        path_warmed=_TURN_PATH_WARMED.is_set(),
+    )
+    token = _CURRENT_TURN.set(timing)
+    try:
+        yield timing
+    except (asyncio.CancelledError, GeneratorExit):
+        if timing.outcome == OUTCOME_FINISHED:
+            timing.outcome = OUTCOME_CLIENT_DISCONNECT
+        raise
+    except Exception:
+        timing.outcome = OUTCOME_ERROR
+        timing.error_class = "escaped_exception"
+        raise
+    finally:
+        # Measurement must never change the result of the turn.
+        try:
+            timing.log()
+        except Exception:
+            logger.warning("one_agent_chat_turn_timing_failed")
+        # A finalizer may close the stream from another Context.
+        with contextlib.suppress(ValueError):
+            _CURRENT_TURN.reset(token)
 
 
 def record_instruction_build(elapsed_ms: float) -> None:

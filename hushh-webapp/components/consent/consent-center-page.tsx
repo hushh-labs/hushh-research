@@ -13,7 +13,6 @@ import { customNativePresentationEnabled } from "@/lib/capacitor/native-presenta
 import { nativePrivacyCanInteract, nativePrivacyObservation } from "@/lib/capacitor/session-privacy";
 import { normalizeStaticExportPathname } from "@/lib/navigation/routes";
 
-import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { SessionExpiryRecovery } from "@/components/system/session-expiry-recovery";
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { StaleCacheTimestamp } from "@/components/system/stale-cache-timestamp";
@@ -21,7 +20,7 @@ import Link from "next/link";
 import {
   Fragment,
   useCallback,
-  useId,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -839,6 +838,18 @@ function ConsentEntryRow({
   );
 }
 
+function isPaidCalendarConsentEntry(entry?: ConsentCenterEntry | null): boolean {
+  if (!entry || entry.metadata?.commercial_required !== true) return false;
+  const scope = String(entry.scope || "").toLowerCase();
+  const domain = String(entry.metadata?.domain || "").toLowerCase();
+  const kind = String(entry.kind || "").toLowerCase();
+  return (
+    scope.includes("calendar") ||
+    domain === "calendar" ||
+    kind.includes("calendar")
+  );
+}
+
 /**
  * One Active row per request ("Food preferences and Dietary constraints").
  * Each item stays its own revocable access, so opening the row lists them,
@@ -851,6 +862,7 @@ function ConsentActiveRequestRow({
   selectedId,
   onSelectEntry,
   onStopEntry,
+  onStopEntries,
   isEntryStopBusy,
 }: {
   label: string;
@@ -859,6 +871,7 @@ function ConsentActiveRequestRow({
   selectedId: string | null;
   onSelectEntry: (entry: ConsentCenterEntry) => void;
   onStopEntry?: (entry: ConsentCenterEntry) => void;
+  onStopEntries?: (entries: ConsentCenterEntry[]) => void;
   isEntryStopBusy?: (entry: ConsentCenterEntry) => boolean;
 }) {
   const head = members[0]!;
@@ -923,6 +936,10 @@ function ConsentActiveRequestRow({
                 title={`Stop sharing with ${resolveCounterpartLabel(head)}`}
                 onClick={(event) => {
                   event.stopPropagation();
+                  if (onStopEntries) {
+                    onStopEntries(revocableMembers);
+                    return;
+                  }
                   for (const member of revocableMembers) {
                     onStopEntry(member);
                   }
@@ -1895,6 +1912,7 @@ function ConsentEntryDetail({
             onOpenChange={setRevokeDialogOpen}
             counterpartLabel={resolveCounterpartLabel(entry)}
             isPaid={entry.metadata?.commercial_required === true}
+            isPaidCalendar={isPaidCalendarConsentEntry(entry)}
             onConfirm={() => onRevoke(entry)}
           />
         </SettingsGroup>
@@ -2031,6 +2049,7 @@ function ConsentSurfaceListSection({
   groupByRequest = false,
   decisionFor,
   onStopEntry,
+  onStopEntries,
   isEntryStopBusy,
 }: {
   loading: boolean;
@@ -2045,6 +2064,7 @@ function ConsentSurfaceListSection({
   /** Requests: the ✗ / ✓ a row carries, or null when it cannot decide inline. */
   decisionFor?: (entry: ConsentCenterEntry) => ConsentRowDecision | null;
   onStopEntry?: (entry: ConsentCenterEntry) => void;
+  onStopEntries?: (entries: ConsentCenterEntry[]) => void;
   isEntryStopBusy?: (entry: ConsentCenterEntry) => boolean;
   pagination: {
     page: number;
@@ -2078,6 +2098,7 @@ function ConsentSurfaceListSection({
                   selectedId={selectedId}
                   onSelectEntry={onSelectEntry}
                   onStopEntry={onStopEntry}
+                  onStopEntries={onStopEntries}
                   isEntryStopBusy={isEntryStopBusy}
                 />
               ) : (
@@ -2292,47 +2313,16 @@ export function ConsentCenterPage() {
   const [panelCloseRequested, setPanelCloseRequested] = useState(false);
   const [, startPanelUrlSync] = useTransition();
   const routeQuery = searchParams.get("q") || "";
-  const searchScope = JSON.stringify([pathname, userId, apiActor, mode, tab, sentDocumentRequests]);
-  const [searchDraft, setSearchDraft] = useState({ scope: searchScope, routeQuery, value: routeQuery });
-  const searchValue = searchDraft.scope === searchScope ? searchDraft.value : routeQuery;
-  const setSearchValue = (value: string) => setSearchDraft({ scope: searchScope, routeQuery, value });
-  const deferredQuery = useDebouncedValue(searchValue.trim(), 180);
-  const [searchNavigationPending, startSearchNavigation] = useTransition();
-  const issuedSearch = useRef<{ scope: string; query: string } | null>(null);
-  const searchReadId = useId();
-  const searchReadKey = JSON.stringify([searchScope, deferredQuery]);
-  const [searchRead, setSearchRead] = useState({ key: searchReadKey, revision: 0 });
-  if (searchRead.key !== searchReadKey) {
-    setSearchRead({ key: searchReadKey, revision: searchRead.revision + 1 });
-  }
-  const searchRequestScope = `${searchReadId}:${searchRead.revision}`;
-  const currentSearchScope = useRef<string | null>(searchRequestScope);
-  const searchRequests = useRef(new Set<AbortController>());
-  useLayoutEffect(() => {
-    currentSearchScope.current = searchRequestScope;
-    const requests = searchRequests.current;
-    return () => {
-      currentSearchScope.current = null;
-      for (const request of requests) request.abort();
-      requests.clear();
-    };
-  }, [searchRequestScope]);
-  const readConsentList = async (options: Parameters<typeof ConsentCenterService.listEntries>[0]) => {
-    if (!options.q) return ConsentCenterService.listEntries(options);
-    if (currentSearchScope.current !== searchRequestScope) {
-      throw new DOMException("Search superseded", "AbortError");
-    }
-    const request = new AbortController();
-    searchRequests.current.add(request);
-    try {
-      return await ConsentCenterService.listEntries({
-        ...options,
-        signal: request.signal,
-      });
-    } finally {
-      searchRequests.current.delete(request);
-    }
-  };
+  const [searchValue, setSearchValue] = useState(routeQuery);
+  const searchInputFocusedRef = useRef(false);
+  const pendingRouteQueriesRef = useRef<Set<string>>(new Set());
+  const deferredQuery = useDeferredValue(searchValue.trim());
+  const [pendingStopDialog, setPendingStopDialog] = useState<{
+    counterpartLabel: string;
+    isPaid: boolean;
+    isPaidCalendar: boolean;
+    onConfirm: () => void;
+  } | null>(null);
   const [mutationTick, setMutationTick] = useState(0);
   const retryConsentCenter = () => {
     setMutationTick((value) => value + 1);
@@ -2380,15 +2370,23 @@ export function ConsentCenterPage() {
     [locallyRevokedScopes, stoppingScopes],
   );
   useEffect(() => {
-    const issued = issuedSearch.current;
-    const ownNavigation = issued?.scope === searchScope && issued.query === routeQuery;
-    issuedSearch.current = null;
-    setSearchDraft(current => {
-      if (current.scope === searchScope && current.routeQuery === routeQuery) return current;
-      // An acknowledgement of an older edit must not replace a newer draft.
-      return { scope: searchScope, routeQuery, value: ownNavigation ? current.value : routeQuery };
-    });
-  }, [routeQuery, searchScope]);
+    const normalizedRouteQuery = routeQuery.trim();
+    if (pendingRouteQueriesRef.current.has(normalizedRouteQuery)) {
+      pendingRouteQueriesRef.current.delete(normalizedRouteQuery);
+      return;
+    }
+    // Never let a stale async URL echo overwrite buffered keystrokes while the
+    // search input is focused; external navigation/clears still sync when idle.
+    if (searchInputFocusedRef.current) {
+      return;
+    }
+    if (routeQuery !== searchValue) {
+      setSearchValue(routeQuery);
+    }
+    // searchValue is intentionally omitted: local input should not be reset
+    // while its deferred URL update is still pending.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeQuery]);
 
   useEffect(() => {
     if (searchParams.get("mode") !== "connections") return;
@@ -3027,15 +3025,14 @@ export function ConsentCenterPage() {
         )
       : "consent_center_list_guest_pending",
     refreshKey: `${consentScopeKey}:${mode}:pending:${sentDocumentRequests ? "sent" : "received"}:${deferredQuery}:${pendingPage}`,
-    enabled: Boolean(userId) && visitedSurfaces.has("requests") && (!deferredQuery || tab === "requests"),
-    requestScope: deferredQuery ? searchRequestScope : undefined,
+    enabled: Boolean(userId) && visitedSurfaces.has("requests"),
     retainOnInvalidate: true,
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
         throw new Error("Sign in to review consents");
       }
-      return readConsentList({
+      return ConsentCenterService.listEntries({
         idToken,
         userId,
         actor: apiActor,
@@ -3061,15 +3058,14 @@ export function ConsentCenterPage() {
         )
       : "consent_center_list_guest_active",
     refreshKey: `${consentScopeKey}:${mode}:active:${deferredQuery}:${activePage}`,
-    enabled: Boolean(userId) && visitedSurfaces.has("active") && (!deferredQuery || tab === "active"),
-    requestScope: deferredQuery ? searchRequestScope : undefined,
+    enabled: Boolean(userId) && visitedSurfaces.has("active"),
     retainOnInvalidate: true,
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
         throw new Error("Sign in to review consents");
       }
-      return readConsentList({
+      return ConsentCenterService.listEntries({
         idToken,
         userId,
         actor: apiActor,
@@ -3094,15 +3090,14 @@ export function ConsentCenterPage() {
         )
       : "consent_center_list_guest_previous",
     refreshKey: `${consentScopeKey}:${mode}:previous:${deferredQuery}:${previousPage}`,
-    enabled: Boolean(userId) && visitedSurfaces.has("history") && (!deferredQuery || tab === "history"),
-    requestScope: deferredQuery ? searchRequestScope : undefined,
+    enabled: Boolean(userId) && visitedSurfaces.has("history"),
     retainOnInvalidate: true,
     load: async (options) => {
       const idToken = await idTokenLoader();
       if (!userId || !idToken) {
         throw new Error("Sign in to review consents");
       }
-      return readConsentList({
+      return ConsentCenterService.listEntries({
         idToken,
         userId,
         actor: apiActor,
@@ -3865,14 +3860,24 @@ export function ConsentCenterPage() {
   }, [setParam, startPanelUrlSync]);
 
   useEffect(() => {
-    if (searchNavigationPending || searchDraft.scope !== searchScope ||
-        searchDraft.routeQuery !== routeQuery || deferredQuery !== searchValue.trim() ||
-        deferredQuery === routeQuery.trim()) return;
-    issuedSearch.current = { scope: searchScope, query: deferredQuery };
-    startSearchNavigation(() => {
-      setParam({ q: deferredQuery || null, page: "1", requestId: null, selected: null });
-    });
-  }, [deferredQuery, routeQuery, searchDraft, searchNavigationPending, searchScope, searchValue, setParam]);
+    const normalizedRoute = routeQuery.trim();
+    if (deferredQuery === normalizedRoute) return;
+    const syncUrl = () => {
+      pendingRouteQueriesRef.current.add(deferredQuery);
+      setParam({
+        q: deferredQuery || null,
+        page: "1",
+        requestId: null,
+        selected: null,
+      });
+    };
+    if (!deferredQuery) {
+      syncUrl();
+      return;
+    }
+    const timer = window.setTimeout(syncUrl, 180);
+    return () => window.clearTimeout(timer);
+  }, [deferredQuery, routeQuery, setParam]);
 
   // When the selected request changes (deep link, list selection, or after the
   // URL finishes clearing), drop the local close override so the panel can open
@@ -4082,6 +4087,12 @@ export function ConsentCenterPage() {
                       onChange={(event) => {
                         setSearchValue(event.target.value);
                       }}
+                      onFocus={() => {
+                        searchInputFocusedRef.current = true;
+                      }}
+                      onBlur={() => {
+                        searchInputFocusedRef.current = false;
+                      }}
                       aria-label={searchPlaceholder}
                       placeholder={searchPlaceholder}
                       className="h-11 rounded-[14px] pl-9"
@@ -4245,7 +4256,37 @@ export function ConsentCenterPage() {
                       onSelectEntry={(entry) =>
                         setParam({ requestId: consentSelectionId(entry) })
                       }
-                      onStopEntry={revokeEntryCalmly}
+                      onStopEntry={(entry) =>
+                        setPendingStopDialog({
+                          counterpartLabel: resolveCounterpartLabel(entry),
+                          isPaid: entry.metadata?.commercial_required === true,
+                          isPaidCalendar: isPaidCalendarConsentEntry(entry),
+                          onConfirm: () => {
+                            setPendingStopDialog(null);
+                            revokeEntryCalmly(entry);
+                          },
+                        })
+                      }
+                      onStopEntries={(entries) => {
+                        const head = entries[0];
+                        if (!head) return;
+                        setPendingStopDialog({
+                          counterpartLabel: resolveCounterpartLabel(head),
+                          isPaid: entries.some(
+                            (member) =>
+                              member.metadata?.commercial_required === true,
+                          ),
+                          isPaidCalendar: entries.some(
+                            isPaidCalendarConsentEntry,
+                          ),
+                          onConfirm: () => {
+                            setPendingStopDialog(null);
+                            for (const member of entries) {
+                              revokeEntryCalmly(member);
+                            }
+                          },
+                        });
+                      }}
                       isEntryStopBusy={(entry) =>
                         Boolean(
                           (entry.scope &&
@@ -4507,7 +4548,26 @@ export function ConsentCenterPage() {
                 revokeEntryCalmly(entry);
               }}
 
-              onRevokeScope={(scope) => void handleRevoke(scope)}
+              onRevokeScope={(scope) => {
+                const counterpart = selectedEntry
+                  ? resolveCounterpartLabel(selectedEntry)
+                  : "this person";
+                const isPaid =
+                  selectedEntry?.metadata?.commercial_required === true;
+                const isPaidCalendar =
+                  isPaid &&
+                  (String(scope).toLowerCase().includes("calendar") ||
+                    isPaidCalendarConsentEntry(selectedEntry));
+                setPendingStopDialog({
+                  counterpartLabel: counterpart,
+                  isPaid,
+                  isPaidCalendar,
+                  onConfirm: () => {
+                    setPendingStopDialog(null);
+                    void handleRevoke(scope);
+                  },
+                });
+              }}
               activeAction={activeAction}
               isRequestBusy={isRequestBusy}
               isScopeBusy={isScopeBusy}
@@ -4515,6 +4575,16 @@ export function ConsentCenterPage() {
           )}
           </div>
         </SettingsDetailPanel>
+        <ConsentSharingRevokeDialog
+          open={Boolean(pendingStopDialog)}
+          onOpenChange={(open) => {
+            if (!open) setPendingStopDialog(null);
+          }}
+          counterpartLabel={pendingStopDialog?.counterpartLabel ?? "this person"}
+          isPaid={pendingStopDialog?.isPaid ?? false}
+          isPaidCalendar={pendingStopDialog?.isPaidCalendar ?? false}
+          onConfirm={() => pendingStopDialog?.onConfirm()}
+        />
         <OwnerConsentUnlockPrompt prompt={rowUnlockPrompt} />
       </SettingsPresentationProvider>
       </>}

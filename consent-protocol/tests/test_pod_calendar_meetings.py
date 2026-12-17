@@ -2,8 +2,10 @@
 
 import json
 
+import httpx
 import pytest
 
+from api.middlewares.pod_ingress import is_app_surface
 from api.routes.one import pod_calendar_meetings, pod_calendar_schedule
 from tests import pod_connector_harness as h
 from tests.test_pod_calendar_schedule import (
@@ -22,6 +24,7 @@ from tests.test_pod_calendar_schedule import (
     two_accounts as two_accounts,
 )
 
+INSIGHTS = "/api/one/pod/calendar/insights"
 LIBRARY = "/api/one/pod/calendar/meetings/library"
 FILES = "/api/one/pod/calendar/meetings/files"
 LINK = "/api/one/pod/calendar/meetings/file-link"
@@ -196,7 +199,7 @@ def test_the_workspace_returns_notes_and_findings_from_the_shared_workspace_buil
     ]
 
 
-@pytest.mark.parametrize("path", [LIBRARY, FILES, LINK, WORKSPACE, BRIEF])
+@pytest.mark.parametrize("path", [INSIGHTS, LIBRARY, FILES, LINK, WORKSPACE, BRIEF])
 @pytest.mark.parametrize(
     "headers", [{}, {"X-Consent-Token": "hub-token"}, {"Authorization": "Bearer foreign"}]
 )
@@ -206,7 +209,7 @@ def test_every_door_refuses_a_non_owner_before_reading_the_body_or_google(served
     assert served.tokens.asks == [] and served.google.requests == []
 
 
-@pytest.mark.parametrize("path", [LIBRARY, FILES, LINK, WORKSPACE, BRIEF])
+@pytest.mark.parametrize("path", [INSIGHTS, LIBRARY, FILES, LINK, WORKSPACE, BRIEF])
 @pytest.mark.parametrize("kind", ["device", "status", "foreign", "fenced"])
 def test_every_door_refuses_wrong_role_scope_owner_or_a_stale_session(served, path, kind):
     if kind == "device":
@@ -407,8 +410,14 @@ def test_activity_selects_each_grant_and_requests_deleted_only_for_history(
         },
     )
     params = {"date": DAY, "time_zone": "UTC"}
-    first = _post(two_accounts, LIBRARY, {**params, "mode": "activity"})
-    other = _post(two_accounts, LIBRARY, {**params, "mode": "archive", "account_id": SECOND})
+    assert is_app_surface(INSIGHTS)
+    denied = two_accounts.client.post(INSIGHTS, json={**params, "mode": "activity"})
+    assert denied.status_code == 401
+    unsupported = _post(two_accounts, INSIGHTS, {**params, "mode": "files"})
+    assert unsupported.status_code == 422
+    assert not two_accounts.google.requests
+    first = _post(two_accounts, INSIGHTS, {**params, "mode": "activity"})
+    other = _post(two_accounts, INSIGHTS, {**params, "mode": "archive", "account_id": SECOND})
     assert first.status_code == other.status_code == 200, (first.text, other.text)
     assert other.json()["account_id"] == SECOND
     assert first.json()["events"][0]["id"] != other.json()["events"][0]["id"]
@@ -419,6 +428,9 @@ def test_activity_selects_each_grant_and_requests_deleted_only_for_history(
         request for request in two_accounts.google.requests if request.url.path.endswith("/events")
     ]
     assert [request.url.params.get("showDeleted") for request in calls] == [None, "true"]
+    legacy = _post(two_accounts, LIBRARY, {**params, "mode": "archive", "account_id": SECOND})
+    assert legacy.status_code == 200, legacy.text
+    assert legacy.json() == other.json()
 
 
 @pytest.mark.parametrize(
@@ -428,8 +440,70 @@ def test_activity_refuses_unheld_account_without_falling_back(two_accounts, acco
     two_accounts.client.app.include_router(pod_calendar_meetings.router)
     result = _post(
         two_accounts,
-        LIBRARY,
+        INSIGHTS,
         {"date": DAY, "time_zone": "UTC", "account_id": account_id, "mode": "activity"},
     )
     assert result.status_code == status, result.text
     assert not two_accounts.google.requests
+
+
+def test_activity_keeps_working_provider_calendars_when_another_fails(served):
+    served.google.on(
+        "GET",
+        f"{h.CALENDAR}/users/me/calendarList",
+        {
+            "items": [
+                {"id": OWNER_CALENDAR, "primary": True, "summary": "Owner", "accessRole": "owner"},
+                {
+                    "id": "work-calendar",
+                    "summary": "Work",
+                    "accessRole": "reader",
+                    "selected": True,
+                },
+            ]
+        },
+    )
+    served.google.on(
+        "GET", f"{h.CALENDAR}/calendars/{OWNER_CALENDAR}/events", {"items": [_event()]}
+    )
+    served.google.on(
+        "GET",
+        f"{h.CALENDAR}/calendars/work-calendar/events",
+        {"error": {"message": "Calendar unavailable"}},
+        status=503,
+    )
+    result = _post(served, INSIGHTS, {"date": DAY, "time_zone": "UTC", "mode": "activity"})
+    assert result.status_code == 200, result.text
+    assert result.json()["complete"] is False
+    assert [event["title"] for event in result.json()["events"]] == ["Planning meeting"]
+    assert served.google.calls("GET", f"{h.CALENDAR}/calendars/work-calendar/events")
+
+
+def test_archive_keeps_the_first_page_when_the_next_page_fails(served):
+    from datetime import UTC, datetime, timedelta
+
+    yesterday = (datetime.now(UTC) - timedelta(days=1)).date().isoformat()
+    event = {
+        **_event(),
+        "start": {"dateTime": f"{yesterday}T10:00:00Z"},
+        "end": {"dateTime": f"{yesterday}T10:30:00Z"},
+    }
+    path = f"{h.CALENDAR}/calendars/{OWNER_CALENDAR}/events"
+
+    def list_events(request):
+        if request.url.params.get("pageToken") == "page-two":
+            return httpx.Response(503, json={"error": {"message": "Page unavailable"}})
+        return httpx.Response(
+            200,
+            json={"items": [event], "nextPageToken": "page-two"},
+        )
+
+    served.google.routes["GET", path] = list_events
+    result = _post(served, INSIGHTS, {"date": DAY, "time_zone": "UTC", "mode": "archive"})
+    assert result.status_code == 200, result.text
+    assert result.json()["complete"] is False
+    assert [event["title"] for event in result.json()["events"]] == ["Planning meeting"]
+    assert all(
+        request.url.params.get("showDeleted") == "true"
+        for request in served.google.calls("GET", path)
+    )
