@@ -302,14 +302,27 @@ class ConsentLifecycleService:
         all_active_tokens = [*internal_tokens, *active_tokens]
         logger.info("consent.revoke_active_token_count=%s", len(all_active_tokens))
 
-        token_to_revoke = None
-        for token in all_active_tokens:
-            if scope and token.get("scope") != scope:
-                continue
-            if request_id and token.get("request_id") != request_id:
-                continue
-            token_to_revoke = token
-            break
+        matches = [
+            token
+            for token in all_active_tokens
+            if (not scope or token.get("scope") == scope)
+            and (not request_id or token.get("request_id") == request_id)
+        ]
+        if not request_id and len(matches) > 1:
+            # Live tokens are one per holder and scope, so several matches on a
+            # bare scope mean several people hold this access. Taking the first
+            # could end someone else's sharing and leave the intended one live.
+            holders = {
+                str(token.get("agent_id") or token.get("request_id") or token.get("id") or "")
+                for token in matches
+            }
+            if len(holders) > 1:
+                raise ConsentLifecycleError(
+                    "CONSENT_GRANT_AMBIGUOUS",
+                    "More than one person has this access. Choose which one to stop.",
+                    status_code=409,
+                )
+        token_to_revoke = matches[0] if matches else None
         if not token_to_revoke:
             raise ConsentLifecycleError(
                 "CONSENT_GRANT_NOT_FOUND",
