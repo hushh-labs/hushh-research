@@ -4848,7 +4848,8 @@ class OneLocationAgentService:
               ORDER BY created_at DESC
               LIMIT 1
             ) k ON TRUE
-            WHERE BTRIM(a.user_id) <> BTRIM(:owner_user_id)
+            WHERE a.user_id <> :owner_user_id
+              AND BTRIM(a.user_id) <> BTRIM(:owner_user_id)
               AND NOT EXISTS (
                 SELECT 1
                 FROM actor_identity_cache owner_identity
@@ -5011,7 +5012,8 @@ class OneLocationAgentService:
                   ELSE 'Verified user'
                 END) AS normalized_name
               FROM actor_identity_cache identity
-              WHERE BTRIM(identity.user_id) <> BTRIM(:owner_user_id)
+              WHERE identity.user_id <> :owner_user_id
+                AND BTRIM(identity.user_id) <> BTRIM(:owner_user_id)
                 AND NOT EXISTS (
                   SELECT 1
                   FROM actor_identity_cache owner_identity
