@@ -578,7 +578,6 @@ import {
   retireReceiptAnswer,
   withoutSyncingReceiptCard,
 } from "@/lib/agent/receipt-answer-redaction";
-import { humanizeConsentDescription } from "@/lib/consent/consent-display";
 import { cn } from "@/lib/utils";
 import {
   useConsentActions,
@@ -685,6 +684,8 @@ import {
 } from "@/lib/services/gmail-information-requests-service";
 
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
+import { feedDismissOutcome } from "@/lib/agent/feed-dismiss-outcome";
+import { sharedAccessStreamItem } from "@/lib/agent/one-stream-shared-access";
 import {
   AGENT_PKM_CAPTURE_DEADLINE_MS,
   AGENT_PKM_EXPLICIT_SAVE_DEADLINE_MS,
@@ -3894,6 +3895,8 @@ export function AgentChatWorkspace({
     conversationId,
     visiblePrompts: welcomePrompts,
   });
+  // Until onboarding is finished (or known not to be due) the chat stays onboarding.
+  const chatOnboardingPending = !chatOnboarding.resolved;
   const onboardingToken = useCallback(() => user?.getIdToken() ?? Promise.resolve(""), [user]);
   const onboardingGmail = useGmailConnectorStatus({
     userId: applicationOwnerId,
@@ -5670,6 +5673,8 @@ export function AgentChatWorkspace({
           );
         }
 
+        // The first chat is onboarding. Feed cards wait until it is finished.
+        if (chatOnboardingPending) return;
         const feed = await FeedService.list({
           idToken,
           userId: applicationOwnerId,
@@ -5679,69 +5684,11 @@ export function AgentChatWorkspace({
         for (const item of feed.items) {
           if (!item?.id || item.read) continue;
           if (item.event_type === "consent_granted") {
-            const meta = (item.metadata ?? {}) as Record<string, unknown>;
-            const actor =
-              item.actor_label?.trim() ||
-              (typeof meta.owner_name === "string" && meta.owner_name.trim()) ||
-              (typeof meta.actor_name === "string" && meta.actor_name.trim()) ||
-              (typeof meta.requester_name === "string" && meta.requester_name.trim()) ||
-              null;
-            const actorPhotoUrl =
-              typeof meta.actor_photo_url === "string" && meta.actor_photo_url.trim()
-                ? meta.actor_photo_url.trim()
-                : null;
-            const rawScopeLabel =
-              (typeof meta.scope_label === "string" && meta.scope_label.trim()) ||
-              (typeof meta.scope_name === "string" && meta.scope_name.trim()) ||
-              (typeof meta.bundle_label === "string" && meta.bundle_label.trim()) ||
-              (typeof meta.scope_description === "string" && meta.scope_description.trim()) ||
-              null;
-            const scopeLabel = humanizeConsentDescription(rawScopeLabel);
-            const durationLabel =
-              typeof meta.duration_label === "string" && meta.duration_label.trim()
-                ? meta.duration_label.trim()
-                : null;
-            const feedTitle =
-              typeof meta.title === "string" && meta.title.trim() ? meta.title.trim() : null;
-            const rawFeedBody =
-              typeof meta.summary === "string" && meta.summary.trim()
-                ? meta.summary.trim()
-                : typeof meta.body === "string" && meta.body.trim()
-                  ? meta.body.trim()
-                  : null;
-            const feedBody = humanizeConsentDescription(rawFeedBody);
-            const isPersonalAgentStanding = Boolean(
-              (rawScopeLabel && /personal agent standing read|nav-governed/i.test(rawScopeLabel)) ||
-                (rawFeedBody && /personal agent standing read|nav-governed/i.test(rawFeedBody)) ||
-                (feedTitle && /personal agent standing read|nav-governed/i.test(feedTitle)),
+            const card = sharedAccessStreamItem(
+              item,
+              `${ROUTES.CONSENTS}?tab=active&from=${pathname || ROUTES.ONE_HOME}`,
             );
-            if (isPersonalAgentStanding) continue;
-            const headline =
-              actor && scopeLabel
-                ? `${actor} shared ${scopeLabel}`
-                : actor
-                  ? `${actor} approved your request`
-                  : feedTitle || "Information shared with you";
-            const detailParts = [
-              !headline.includes(scopeLabel ?? "\u0000") ? scopeLabel : null,
-              durationLabel,
-              feedBody && feedBody !== headline ? feedBody : null,
-              "Available to view on this device",
-            ].filter(Boolean);
-            appendStreamItem(
-              {
-                id: `feed:${item.id}`,
-                eventKind: "shared_access_unlocked",
-                actorLabel: actor || "Connection",
-                actorPhotoUrl,
-                headline,
-                detail: detailParts.join(" · "),
-                href: `${ROUTES.CONSENTS}?tab=active&from=${pathname || ROUTES.ONE_HOME}`,
-                status: "pending",
-              },
-              "",
-              item.created_at ?? null,
-            );
+            if (card) appendStreamItem(card, "", item.created_at ?? null);
           } else if (item.event_type === "funding_transfer_status") {
             const summary =
               typeof item.metadata?.summary === "string"
@@ -5792,6 +5739,7 @@ export function AgentChatWorkspace({
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [
+    chatOnboardingPending,
     getVaultOwnerToken,
     isCanonicalChatRoute,
     isPuppySurface,
@@ -8687,37 +8635,30 @@ export function AgentChatWorkspace({
           };
         }
         const { FeedService } = await import("@/lib/services/feed-service");
-        const dismissal = await FeedService.dismiss({ idToken, userId, itemId });
-        if (!dismissal) {
-          return {
-            status: "failed",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary: "Could not dismiss that Feed item right now.",
-          };
-        }
-        toast.success("Feed item dismissed.", {
-          action: {
-            label: "Undo",
-            onClick: () => {
-              void FeedService.restore({
-                idToken,
-                userId,
-                itemId,
-                dismissalToken: dismissal.token,
-              }).then(() => {
-                toast.success("Feed item restored.");
-              });
+        const outcome = feedDismissOutcome(await FeedService.dismiss({ idToken, userId, itemId }));
+        if (outcome.kind === "dismissed") {
+          toast.success("Feed item dismissed.", {
+            action: {
+              label: "Undo",
+              onClick: () => {
+                void FeedService.restore({
+                  idToken,
+                  userId,
+                  itemId,
+                  dismissalToken: outcome.undoToken,
+                }).then(() => {
+                  toast.success("Feed item restored.");
+                });
+              },
             },
-          },
-        });
+          });
+        }
         return {
           status: "succeeded",
           actionId: toolEvent.actionId,
           label: toolEvent.label,
           routeBefore: pathname,
-          resultSummary: "Dismissed that Feed item.",
+          resultSummary: outcome.summary,
         };
       }
 

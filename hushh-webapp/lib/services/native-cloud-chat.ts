@@ -1,4 +1,5 @@
 import { readNativeAdkTurn, type NativeAdkTurnOutput } from "@/lib/a2ui/native-adk-visual-stream";
+import { isAgentKnownAwake } from "@/lib/agent/agent-known-awake";
 import { PodNotReachedError, sendWhileAgentWakes, waitForOwnerPod } from "@/lib/agent/owner-pod-wake";
 import { isGmailTodoReview } from "@/lib/agent/gmail-todo-directive-runtime";
 import { browserTaskProgress } from "@/lib/computer-use/chat-progress";
@@ -38,7 +39,7 @@ export async function admitsNativeCloudChat(
         headers, signal, cache: "no-store",
       }, false, undefined, undefined, active);
     },
-    { signal, isOwnerAgent: async () => active(), onWaking: () => onWaking?.() },
+    { signal, isOwnerAgent: async () => active(), isAlreadyAwake: () => isAgentKnownAwake(), onWaking: () => onWaking?.() },
   );
   if (!response.ok) {
     void response.body?.cancel().catch(() => undefined);
@@ -76,7 +77,12 @@ export async function streamNativeCloudChat(input: {
     () => sendWhileAgentWakes(
       () => ApiService.ownerPodRequest("agent-chat", { ...request, signal }, true,
         hushhId => { admittedPod = hushhId; }, admittedPod, active),
-      { signal, isOwnerAgent: async () => active(), onWaking: () => handlers.onStreamHealth?.({ kind: "waking" }) },
+      {
+        signal,
+        isOwnerAgent: async () => active(),
+        isAlreadyAwake: () => isAgentKnownAwake(),
+        onWaking: () => handlers.onStreamHealth?.({ kind: "waking" }),
+      },
     ),
     () => watchdog.abort(),
     () => handlers.onStreamHealth?.({ kind: "bytes" }),
