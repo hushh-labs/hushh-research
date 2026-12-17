@@ -464,6 +464,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
       </section> : <section className={styles.secondary} aria-label="Calendar insights">
         <CalendarInsightsActivity key={`${userId}:${scope}:${zone}`} userId={userId} accounts={status.accounts || []}
           scope={scope} today={today} zone={zone} now={now} revision={insightsRefreshRevision + (connectionRevision || 0)}
+          coverageLimited={Boolean(status.over_limit || unsupportedAccountCount)}
           getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken}
           onReconnect={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)} onChanged={() => notifyCalendarChanged(userId)}
           initialFiles={Boolean(restored?.accountId === insightsAccount || followupIntent?.accountId === insightsAccount)}

@@ -1,12 +1,14 @@
 import type { InsightEvent } from "@/lib/calendar/calendar-insights-model";
 import { sessionUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
 import { CalendarInsightsService } from "./calendar-insights-service";
-import { GoogleCalendarService, privateScheduleRead } from "./google-calendar-service";
-import { scheduleRequest } from "./google-calendar-transport";
+import { GoogleCalendarService, privateScheduleRead, type CalendarDailyResponse } from "./google-calendar-service";
+import { GoogleCalendarError, scheduleRequest } from "./google-calendar-transport";
+import { shiftDate, weekDays } from "@/lib/calendar/calendar-schedule-model";
 import { ApiService } from "./api-service";
 import { boardBookingPayload } from "@/lib/calendar/calendar-board-booking";
 
-type ActivityPage = { account_id: string; events: Omit<InsightEvent, "account_id">[]; complete: boolean; memory_complete: boolean; next_offset: number | null };
+type ActivityMode = "activity" | "archive";
+type ActivityPage = { account_id: string; events: Omit<InsightEvent, "account_id">[]; complete: boolean; memory_complete: boolean; next_offset: number | null; schedule_only?: boolean };
 
 export async function readCalendarActivity({
   accountId, accountEmail, today, timeZone, getIdToken, mode, offset = 0, signal,
@@ -14,15 +16,65 @@ export async function readCalendarActivity({
   accountId: string; accountEmail: string | null; today: string; timeZone: string;
   getIdToken: () => Promise<string>; mode: "activity" | "history"; offset?: number; signal: AbortSignal;
 }) {
-  const params = { date: today, time_zone: timeZone, account_id: accountId, mode: mode === "history" ? "archive" : mode, history_offset: offset };
+  const wireMode: ActivityMode = mode === "history" ? "archive" : mode;
+  const params = { date: today, time_zone: timeZone, account_id: accountId, mode: wireMode, history_offset: offset };
   const value = await sessionUsesPrivateConnectorCustody()
-    ? await privateScheduleRead<ActivityPage>("calendar/meetings/library", params, { signal })
+    ? await privateCalendarActivity(params, signal)
     : await CalendarInsightsService.read<ActivityPage>("meetings", params, await getIdToken(), signal);
   if (value?.account_id !== accountId || !Array.isArray(value.events) || typeof value.complete !== "boolean" ||
       !(value.next_offset === null || value.next_offset === offset + 1)) {
     throw new Error("This calendar returned incomplete information.");
   }
   return { ...value, events: value.events.map(event => ({ ...event, account_id: accountId, account_email: accountEmail || undefined })) };
+}
+
+async function privateCalendarActivity(
+  params: { date: string; time_zone: string; account_id: string; mode: ActivityMode; history_offset: number },
+  signal: AbortSignal,
+): Promise<ActivityPage> {
+  try {
+    return await privateScheduleRead<ActivityPage>("calendar/insights", params, { signal });
+  } catch (error) {
+    if (!(error instanceof GoogleCalendarError) || error.reasonCode || ![404, 405].includes(error.status)) throw error;
+  }
+
+  // A prior agent can already support these modes through its older route.
+  try {
+    return await privateScheduleRead<ActivityPage>("calendar/meetings/library", params, { signal });
+  } catch (error) {
+    const unsupported = error instanceof GoogleCalendarError && (
+      (!error.reasonCode && [404, 405].includes(error.status)) ||
+      (error.status === 404 && error.reasonCode === "calendar_meeting_files_not_enabled") ||
+      (error.status === 422 && error.reasonCode === "calendar_window_invalid")
+    );
+    if (!unsupported) throw error;
+    if (params.mode !== "activity") {
+      throw new GoogleCalendarError(
+        "This private agent cannot read Insights history until it updates.",
+        "calendar_insights_update_required", error.status,
+      );
+    }
+  }
+
+  // The Schedule range works on older agents. It cannot verify Insights history,
+  // supply action revisions, or establish complete coverage for conflict writes.
+  const days = weekDays(params.date);
+  const date = shiftDate(days[0]!, -7), through = days[6]!;
+  const range = await privateScheduleRead<CalendarDailyResponse & { through?: string }>(
+    "calendar/schedule/today",
+    { date, through, time_zone: params.time_zone, ...(params.account_id === "default" ? {} : { account_id: params.account_id }) },
+    { signal },
+  );
+  if (range?.date !== date || range.through !== through || range.time_zone !== params.time_zone ||
+      !Array.isArray(range.events)) {
+    throw new Error("This calendar returned incomplete information.");
+  }
+  const events = range.events.flatMap(event => typeof event.id === "string" && event.id && event.self_response !== "declined"
+    ? [{ id: event.id, calendar_id: event.calendar_id ?? "", title: event.title, start: event.start, end: event.end,
+        status: event.status, event_type: event.event_type, transparency: event.transparency,
+        occurrence_ref: event.occurrence_ref }]
+    : []);
+  return { account_id: params.account_id, events, complete: false, memory_complete: false, next_offset: null, schedule_only: true };
 }
 
 type ActionBase = {

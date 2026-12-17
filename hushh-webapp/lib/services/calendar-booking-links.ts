@@ -164,6 +164,9 @@ async function privateOwnerRequest<T>(
     body: JSON.stringify(body),
   }, false, undefined, podId);
   const data = await response.json().catch(() => null);
+  if (response.status === 404 || response.status === 405) {
+    throw new Error("Booking links are unavailable on this private agent. Try again after it updates.");
+  }
   if (!response.ok || data == null) {
     throw new Error("Your private agent could not complete this booking link request. Try again.");
   }
