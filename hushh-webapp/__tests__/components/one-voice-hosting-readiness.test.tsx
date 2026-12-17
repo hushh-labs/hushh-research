@@ -1,7 +1,10 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  ONE_VOICE_READINESS_TTL_MS,
   OneVoiceReadinessProvider,
+  confirmOneVoiceReadiness,
+  resetOneVoiceReadinessForTests,
   useOneVoiceReadiness,
 } from "@/lib/one-voice/readiness";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
@@ -66,9 +69,13 @@ function podReadinessResponse(body: Record<string, unknown>, ok = true) {
 }
 
 describe("voice compute follows verified owner hosting with ADK-native pod live", () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
   beforeEach(() => {
     vi.resetAllMocks();
+    resetOneVoiceReadinessForTests();
     window.sessionStorage.clear();
     state.uid = "owner-a";
     publishValidatedAuthSessionOwner(null);
@@ -110,18 +117,85 @@ describe("voice compute follows verified owner hosting with ADK-native pod live"
     },
   );
 
-  it("refreshes placement after focus without consulting any Hub voice readiness cache", async () => {
+  it("reuses one answer across focus and pushes, and asks again only once it has expired", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
     hosting
       .mockResolvedValueOnce({ hostingMode: "unplaced" })
       .mockResolvedValue({ hostingMode: "byoc", deploymentTarget: "user_gcp" });
     render(view());
     await screen.findByText("none");
+    expect(hosting).toHaveBeenCalledTimes(1);
+    act(() => {
+      for (let tap = 0; tap < 20; tap += 1) {
+        window.dispatchEvent(new Event("focus"));
+        document.dispatchEvent(new Event("visibilitychange"));
+        dispatchFeedStateChanged("arrived");
+        dispatchFeedStateChanged("read");
+      }
+    });
+    await act(async () => {});
+    expect(hosting).toHaveBeenCalledTimes(1);
+    expect(ownerPodRequest).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.now() + ONE_VOICE_READINESS_TTL_MS + 1);
     act(() => {
       window.dispatchEvent(new Event("focus"));
+      document.dispatchEvent(new Event("visibilitychange"));
     });
     await screen.findByText("pod_live");
     expect(hosting).toHaveBeenCalledTimes(2);
+    expect(ownerPodRequest).toHaveBeenCalledTimes(1);
     expect(readiness).not.toHaveBeenCalled();
+  });
+
+  it("shares one check across every reader of the app", async () => {
+    hosting.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace" });
+    render(
+      <OneVoiceReadinessProvider>
+        <Probe />
+        <Probe />
+        <Probe />
+      </OneVoiceReadinessProvider>,
+    );
+    await waitFor(() => expect(screen.getAllByText("pod_live")).toHaveLength(3));
+    expect(hosting).toHaveBeenCalledTimes(1);
+    expect(ownerPodRequest).toHaveBeenCalledTimes(1);
+  });
+
+  it("never opens voice on an expired ready answer: opening checks again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    hosting.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace" });
+    render(view());
+    await screen.findByText("pod_live");
+    expect(ownerPodRequest).toHaveBeenCalledTimes(1);
+    // Within the reuse window, opening voice does not ask the agent again.
+    await expect(confirmOneVoiceReadiness()).resolves.toMatchObject({ liveEnabled: true });
+    expect(ownerPodRequest).toHaveBeenCalledTimes(1);
+    // Expired, and the agent now reports voice off: opening must see that, not the old "ready".
+    vi.setSystemTime(Date.now() + ONE_VOICE_READINESS_TTL_MS + 1);
+    ownerPodRequest.mockResolvedValue(
+      podReadinessResponse({ enabled: false, status: "voice_disabled" }),
+    );
+    await expect(confirmOneVoiceReadiness()).resolves.toMatchObject({
+      liveEnabled: false,
+      microphoneOwner: "none",
+    });
+    expect(ownerPodRequest).toHaveBeenCalledTimes(2);
+    await screen.findByText("none");
+  });
+
+  it("a new signed-in owner never reuses the last owner's answer", async () => {
+    hosting.mockResolvedValue({ hostingMode: "hussh_pods", deploymentTarget: "ace" });
+    const mounted = render(view());
+    await screen.findByText("pod_live");
+    expect(hosting).toHaveBeenCalledTimes(1);
+    state.uid = "owner-b";
+    publishValidatedAuthSessionOwner("owner-b");
+    hosting.mockResolvedValue({ hostingMode: "unplaced" });
+    mounted.rerender(view());
+    expect(screen.getByText("checking")).toBeTruthy();
+    await screen.findByText("none");
+    expect(hosting).toHaveBeenCalledTimes(2);
+    await expect(confirmOneVoiceReadiness()).resolves.toMatchObject({ liveEnabled: false });
   });
 
   it("refuses unavailable placement without arming either microphone", async () => {
