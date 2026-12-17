@@ -754,7 +754,13 @@ def record_receipt():
             and git("rev-parse", "HEAD") == os.environ["GITHUB_SHA"]
             and len(parents) == 2 and parents[1] == head,
             "Receipt requires the actual tested PR merge")
-    exact = parents[0] == base and exact_selection(base)
+    # A PR to dev may defer the Protocol Database shards to the merge queue.
+    # That run proved less than the queue requires, so it can never stand in
+    # for combined validation. Missing or unknown values fail closed.
+    database_complete = os.environ.get("QUEUE_DATABASE_DEFERRED") == "false"
+    exact = parents[0] == base and database_complete and exact_selection(base)
+    if not database_complete:
+        print("Protocol Database shards were deferred to the merge queue; this run is not queue proof.")
     print("PR selection matches the tested combined inputs." if exact else
           "PR selection is not reusable; queue will validate its combined inputs.")
     return {"version": 2, "repository": os.environ["GITHUB_REPOSITORY"],
