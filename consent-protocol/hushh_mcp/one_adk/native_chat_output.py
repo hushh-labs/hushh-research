@@ -19,6 +19,11 @@ from hushh_mcp.one_adk.file_schedule_proposal import (
     FILE_SCHEDULE_TOOL,
     file_schedule_proposal_from_result,
 )
+from hushh_mcp.one_adk.follow_up_suggestions import (
+    FOLLOW_UP_TOOL_NAME,
+    MIN_SUGGESTIONS,
+    normalize_follow_ups,
+)
 from hushh_mcp.one_adk.goal_plan_proposal import (
     GOAL_PLAN_TOOL,
     SAVED_GOALS_TOOL,
@@ -26,6 +31,7 @@ from hushh_mcp.one_adk.goal_plan_proposal import (
 )
 from hushh_mcp.one_adk.location_chat_proposal import TOOL_NAME, location_chat_proposal_from_result
 from hushh_mcp.one_adk.morphy_a2ui import (
+    build_advisor_review_brief_surface,
     build_browser_live_preview_surface,
     build_calendar_proposal_surface,
     build_calendar_schedule_surface,
@@ -44,6 +50,7 @@ from hushh_mcp.one_adk.morphy_a2ui import (
     build_portfolio_picker_surface,
     build_portfolio_upload_surface,
     build_sensitive_code_surface,
+    build_stock_decision_surface,
     build_stock_preview_surface,
     build_vault_blob_release_surface,
     build_verified_advisors_surface,
@@ -88,6 +95,7 @@ _CLIENT_DIRECTIVE_PREFIXES: tuple[str, ...] = (
     "advisor_reviews.",
     "earnings.",
     "schedules.",
+    "location.",
 )
 _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
     {
@@ -99,6 +107,14 @@ _CLIENT_DIRECTIVE_EXACT_IDS = frozenset(
         "drive.connect",
         "contacts.connect",
         "consent.cancel_request",
+        "finance.review_portfolio_import",
+        "finance.commit_portfolio_artifact",
+    }
+)
+_STATE_PROVENANCE_DIRECTIVE_ACTIONS = frozenset(
+    {
+        "finance.review_portfolio_import",
+        "finance.commit_portfolio_artifact",
     }
 )
 _CLIENT_DIRECTIVE_ACTION_ID_RE = re.compile(r"^[a-z][a-z0-9_.-]{1,127}$")
@@ -204,6 +220,7 @@ def _validate_client_directive(
     # Mail metadata belongs only to the private review staged by the tool. Never
     # accept this capability from an inline model result or a generic action.
     mail_review = payload.get("type") == "gmail.create_todos"
+    action_key: str | None = None
     if mail_review:
         if (
             state_key != STATE_GMAIL_TODO_REVIEW
@@ -212,8 +229,17 @@ def _validate_client_directive(
             or "actionId" in payload
         ):
             return None
-    elif _extract_directive_action_key(payload) is None:
-        return None
+    else:
+        action_key = _extract_directive_action_key(payload)
+        if action_key is None:
+            return None
+        # Finance statement review and commit directives must originate strictly
+        # from server-authored session state_delta keys, never from inline MCP
+        # or tool function_response payloads.
+        if action_key in _STATE_PROVENANCE_DIRECTIVE_ACTIONS:
+            expected_state_key = f"{STATE_PENDING_DIRECTIVE}:{action_key}"
+            if state_key != expected_state_key or kind != "action":
+                return None
     try:
         sanitized = _sanitize_directive_value(payload)
     except ValueError:
@@ -1032,6 +1058,9 @@ def _format_change_pct(raw_change: Any) -> str | None:
     return None
 
 
+_INTERNAL_CARD_TIERS = frozenset({"ACE", "KING", "QUEEN", "JACK", "CORE"})
+
+
 def _finance_tool_a2ui_surfaces(
     tool_name: str, payload: dict[str, Any], status: str
 ) -> list[dict[str, Any]]:
@@ -1116,7 +1145,17 @@ def _finance_tool_a2ui_surfaces(
     elif tool_name == "get_market_movers" and status == "ok":
         raw_view = str(payload.get("view") or "movers").strip().lower()
         view: Any = raw_view if raw_view in _VALID_MARKET_VIEWS else "movers"
-        surfaces.append(build_market_movers_surface(view=view))
+        surfaces.append(
+            build_market_movers_surface(
+                view=view,
+                gainers=payload.get("gainers")
+                if isinstance(payload.get("gainers"), list)
+                else None,
+                losers=payload.get("losers") if isinstance(payload.get("losers"), list) else None,
+                active=payload.get("active") if isinstance(payload.get("active"), list) else None,
+                session_label=str(payload.get("session_label") or "") or None,
+            )
+        )
 
     elif tool_name == "run_portfolio_optimizer" and status == "ok":
         surfaces.append(
@@ -1134,6 +1173,33 @@ def _finance_tool_a2ui_surfaces(
             )
         )
 
+    elif (
+        tool_name == "run_stock_debate"
+        and status == "ok"
+        and isinstance(payload.get("artifact_version"), int)
+        and str(payload.get("artifact_id") or "").startswith("kai_committee_")
+        and str(payload.get("decision") or "").upper() in {"BUY", "HOLD", "REDUCE"}
+    ):
+        # Promote only real persisted Wave 2 AlphaAgents ADK committee receipts;
+        # legacy synthetic payloads (e.g. kai_decision_*) stay refused.
+        ticker = str(payload.get("ticker") or "").strip().upper()
+        if ticker:
+            as_of = str(payload.get("as_of") or "").strip()[:19]
+            surfaces.append(
+                build_stock_decision_surface(
+                    ticker=ticker,
+                    decision=str(payload.get("decision") or "HOLD").upper(),
+                    conviction=float(payload.get("conviction") or 0.65),
+                    company_name=str(payload.get("company_name") or ticker),
+                    price_label=_format_spot_price(payload.get("price")),
+                    change_label=_format_change_pct(payload.get("change_percent_today")),
+                    as_of_label=f"As of {as_of}" if as_of else None,
+                    summary=str(payload.get("summary") or ""),
+                    pillars=payload.get("pillars") or (),
+                    artifact_id=str(payload.get("artifact_id") or "") or None,
+                )
+            )
+
     elif (tool_name in _FINANCE_VERDICT_TOOLS and status == "ok") or (
         tool_name == "run_stock_debate" and status in {"preview_only", "partial"}
     ):
@@ -1147,13 +1213,25 @@ def _finance_tool_a2ui_surfaces(
             screening: dict[str, Any] = raw_screening if isinstance(raw_screening, dict) else {}
             quality_badge: str | None = None
             tier = screening.get("tier")
+            rec_bias = str(screening.get("recommendation_bias") or "").strip().upper()
             verdict = str(
                 screening.get("quality_verdict")
                 or payload.get("decision")
                 or payload.get("verdict")
                 or ""
             ).strip()
-            if tier:
+            if isinstance(tier, str) and tier.strip().upper() in _INTERNAL_CARD_TIERS:
+                if rec_bias in {"BUY", "STRONG_BUY"}:
+                    quality_badge = "Buy"
+                elif rec_bias == "HOLD":
+                    quality_badge = "Hold"
+                elif rec_bias in {"REDUCE", "SELL"}:
+                    quality_badge = "Reduce"
+                elif rec_bias == "AVOID":
+                    quality_badge = "Avoid"
+                elif verdict:
+                    quality_badge = verdict.replace("_", " ").title()
+            elif tier:
                 quality_badge = f"Tier {tier}"
             elif verdict:
                 quality_badge = verdict.replace("_", " ").title()
@@ -1205,7 +1283,30 @@ def _finance_tool_a2ui_surfaces(
             if isinstance(raw_advisors, list)
             else []
         )
-        if tool_name in {"search_verified_advisors", "list_verified_advisors"} and named_advisors:
+        if tool_name == "prepare_advisor_review_brief" and isinstance(payload.get("brief"), dict):
+            brief = payload["brief"]
+            raw_adv = payload.get("advisor")
+            adv: dict[str, Any] = raw_adv if isinstance(raw_adv, dict) else {}
+            brief_kwargs: dict[str, Any] = {
+                "advisor_name": str(adv.get("name") or "Verified RIA (to be selected)"),
+                "advisor_crd": str(adv.get("crd") or "") or None,
+                "focus_topics": brief.get("focus_topics") or (),
+                "portfolio_snapshot": brief.get("portfolio_snapshot")
+                if isinstance(brief.get("portfolio_snapshot"), dict)
+                else None,
+                "consent_will_share": brief.get("consent_will_share") or (),
+                "consent_will_not_share": brief.get("consent_will_not_share") or (),
+                "questions": brief.get("questions_to_confirm") or (),
+                "call_script": str(brief.get("call_script") or "") or None,
+            }
+            clean_access_terms = str(brief.get("access_terms") or "").strip()
+            if clean_access_terms:
+                brief_kwargs["access_terms"] = clean_access_terms
+            clean_fee_terms = str(brief.get("fee_confirmation_terms") or "").strip()
+            if clean_fee_terms:
+                brief_kwargs["fee_terms"] = clean_fee_terms
+            surfaces.append(build_advisor_review_brief_surface(**brief_kwargs))
+        elif tool_name in {"search_verified_advisors", "list_verified_advisors"} and named_advisors:
             surfaces.append(
                 build_verified_advisors_surface(
                     advisors=named_advisors,
@@ -1313,6 +1414,23 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
             parts.append({"text": part.text})
         response = part.function_response
         if event.partial or response is None:
+            continue
+        if response.name == FOLLOW_UP_TOOL_NAME:
+            raw_follow = response.response if isinstance(response.response, dict) else {}
+            if raw_follow.get("status") == "shown":
+                clean_items = normalize_follow_ups(raw_follow.get("suggestions"))
+                if len(clean_items) >= MIN_SUGGESTIONS:
+                    parts.append(
+                        {
+                            "functionResponse": {
+                                "name": FOLLOW_UP_TOOL_NAME,
+                                "response": {
+                                    "status": "shown",
+                                    "suggestions": clean_items,
+                                },
+                            }
+                        }
+                    )
             continue
         if response.name == "start_browser_task":
             if receipt := _browser_task_receipt(event, response):

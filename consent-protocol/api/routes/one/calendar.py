@@ -90,6 +90,12 @@ class CalendarProposal(_UserRequest):
     send_updates: bool = True
     account_id: str = Field(default="default", min_length=1, max_length=128)
     booking_source: Literal["board"] | None = None
+    named_conflicts: StrictBool = False
+    cancel_reason: str | None = Field(default=None, max_length=240)
+
+    focus_block: StrictBool = False
+    insights_revision: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    insights_action: Literal["agenda", "shorten", "undo"] | None = None
     checked_account_ids: list[str] | None = Field(
         default=None, min_length=1, max_length=CALENDAR_ACCOUNT_LIMIT
     )
@@ -97,7 +103,7 @@ class CalendarProposal(_UserRequest):
         default=None, max_length=CALENDAR_ACCOUNT_LIMIT
     )
     selected_date: str | None = Field(default=None, min_length=10, max_length=10)
-    meeting_type: Literal["google_meet", "external_link", "in_person"] | None = None
+    meeting_type: Literal["google_meet", "external_link", "in_person", "phone"] | None = None
     meeting_link: str | None = Field(default=None, max_length=2048)
 
 
@@ -323,11 +329,14 @@ async def availability(payload: CalendarRange, token: dict = Depends(hub_content
 async def proposal(payload: CalendarProposal, token: dict = Depends(hub_content_owner)):
     verify_user_id_match(token["user_id"], payload.user_id)
     try:
-        return await _selected_calendar(payload.account_id).propose(
+        review = await _selected_calendar(payload.account_id).propose(
             user_id=token["user_id"],
             action=payload.action,
             payload=payload.model_dump(exclude={"user_id", "action"}, exclude_unset=True),
         )
+        if review.get("plan", {}).get("review_contract") == 2:
+            review["plan"].pop("review_connection_binding", None)
+        return review
     except Exception as exc:
         raise _http(exc) from exc
 

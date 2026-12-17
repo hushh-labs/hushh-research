@@ -651,6 +651,37 @@ def receipt_before_model(callback_context: Any, llm_request: Any) -> None:
     )
 
 
+def _in_pod_mirror_covers_call(state: Any, call: Any) -> bool:
+    """Return True only when the active in-pod mirror can serve this portfolio call without bounce."""
+    from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
+    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+
+    if not one_finance_chat_semantic_brain_enabled():
+        return False
+    mirror = state.get(STATE_IN_POD_PORTFOLIO_MIRROR)
+    if not isinstance(mirror, dict):
+        return False
+    snapshot = mirror.get("portfolio_snapshot")
+    if not isinstance(snapshot, dict):
+        return False
+    args = getattr(call, "args", None)
+    if not isinstance(args, dict):
+        return False
+    if args.get("source") != "active" or args.get("detail") != "expanded":
+        return False
+    section = args.get("section")
+    if not isinstance(section, str) or not section:
+        return False
+    section_data = snapshot.get(section)
+    if section_data is None:
+        return False
+    if section == "holdings" and (
+        not isinstance(section_data, dict) or not section_data.get("positions")
+    ):
+        return False
+    return True
+
+
 def receipt_after_model(callback_context: Any, llm_response: Any) -> None:
     if getattr(llm_response, "partial", False):
         return
@@ -658,16 +689,36 @@ def receipt_after_model(callback_context: Any, llm_response: Any) -> None:
     # value-free bindings with the model FunctionCall event, before the proxy
     # defers, so sealed session reload can authorize the device continuation.
     content = getattr(llm_response, "content", None)
-    if callback_context.state.get(STATE_NATIVE_PORTFOLIO_READ) is True:
-        calls = [
-            part.function_call
-            for part in getattr(content, "parts", None) or []
-            if part.function_call
+    deferred_portfolio: list[Any] = []
+    if callback_context.state.get(STATE_NATIVE_PORTFOLIO_READ) is True and content is not None:
+        call_parts = [
+            part for part in (getattr(content, "parts", None) or []) if part.function_call
         ]
-        if len(calls) > 1 and any(call.name == PORTFOLIO_CONTEXT_TOOL for call in calls):
-            raise ValueError("A native portfolio read must be the only tool call in its step.")
+        portfolio_parts = [
+            part for part in call_parts if part.function_call.name == PORTFOLIO_CONTEXT_TOOL
+        ]
+        if len(call_parts) > 1 and portfolio_parts:
+            non_portfolio_parts = [
+                part for part in call_parts if part.function_call.name != PORTFOLIO_CONTEXT_TOOL
+            ]
+            if len(portfolio_parts) == 1 and _in_pod_mirror_covers_call(
+                callback_context.state, portfolio_parts[0].function_call
+            ):
+                # In-pod encrypted mirror handles this read without an SSE bounce;
+                # parallel batching with independent market/advisor tools is safe.
+                pass
+            elif non_portfolio_parts:
+                # Execute independent server/market/advisor tools first so the
+                # device-bridge portfolio read runs alone as the final tool call
+                # (avoiding AGENT_ERROR and receipt_result_turn_is_read_only).
+                deferred_portfolio.extend(portfolio_parts)
+            else:
+                # Multiple portfolio reads emitted together; keep only the first.
+                deferred_portfolio.extend(portfolio_parts[1:])
     invalid = []
     for part in getattr(content, "parts", None) or []:
+        if any(part is deferred for deferred in deferred_portfolio):
+            continue
         call = part.function_call
         if not call or call.name not in PRIVATE_DEVICE_READ_TOOLS:
             continue
@@ -708,12 +759,36 @@ def receipt_after_model(callback_context: Any, llm_response: Any) -> None:
             "issued_at": time.time(),
         }
         callback_context.state[STATE_RECEIPT_PENDING] = pending
-    if invalid and content is not None:
+    dropped = [*invalid, *deferred_portfolio]
+    if dropped and content is not None:
+        # Preserve Gemini's thought_signature when dropping a leading parallel
+        # function_call part: ADK attaches thought_signature only to the first
+        # function_call in a parallel batch, so removing it without transferring
+        # the signature causes HTTP 400 (missing thought_signature) on the next step.
+        dropped_sig = next(
+            (
+                getattr(part, "thought_signature", None)
+                for part in dropped
+                if getattr(part, "thought_signature", None)
+            ),
+            None,
+        )
         # A call that fails the closed schema leaves the response before the bridge
         # defers it to the device, where it would also hide One's corrected call as
         # a replay (UAT, 2026-10-29). With nothing else to say, the turn fails closed.
-        content.parts = [part for part in content.parts if all(part is not bad for bad in invalid)]
-        logger.info("one.receipt_call outcome=invalid_dropped")
+        surviving = [part for part in content.parts if all(part is not bad for bad in dropped)]
+        if dropped_sig is not None:
+            for part in surviving:
+                if part.function_call and not getattr(part, "thought_signature", None):
+                    part.thought_signature = dropped_sig
+                    break
+        content.parts = surviving
+        if invalid:
+            logger.info("one.receipt_call outcome=invalid_dropped")
+        if deferred_portfolio:
+            logger.info(
+                "one.portfolio_call outcome=deferred_parallel count=%d", len(deferred_portfolio)
+            )
         if not any(
             part.function_call or (part.text and not part.thought) for part in content.parts
         ):

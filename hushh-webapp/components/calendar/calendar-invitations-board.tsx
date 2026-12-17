@@ -36,7 +36,7 @@ import { dayBounds, shiftDate, todayIn } from "@/lib/calendar/calendar-schedule-
 
 type Props = {
   userId: string; accountId?: string; accountEmail?: string | null; zone: string; now: number; getIdToken: () => Promise<string>;
-  busy?: boolean; connectionRevision?: number;
+  busy?: boolean; connectionRevision?: number; sharedDate?: string;
   onConnect: (access: "read" | "manage", includeCalendarList?: boolean) => void;
   /** Sign one of the owner's accounts in again, by its account id. Without it only this account can be offered. */
   onReconnectAccount?: (accountId: string) => void;
@@ -71,7 +71,8 @@ export function CalendarInvitationsBoard(props: Props) {
   const nativeEnabled = useNativeCalendarEnabled();
   const today = todayIn(now, zone);
   // The day on screen. It starts on today and is kept through replies, refreshes and every sheet.
-  const [date, setDate] = useState(today);
+  const [ownDate, setDate] = useState(today);
+  const date = props.sharedDate ?? ownDate;
   // One read covers the next 60 days, so moving between those days is instant. A day outside it
   // (an earlier day, or one far ahead) reads its own window, never more than the server allows.
   const window_ = useMemo<InvitationWindow>(() => {
@@ -308,14 +309,14 @@ export function CalendarInvitationsBoard(props: Props) {
     }
   })();
 
-  const failure = error ? <div role="alert" className={styles.problem}><p>Invitations could not be loaded.</p><p className={styles.notice}>{error.message}</p>
+  const failure = error ? <div role="alert" className={styles.problem}><p>{accountEmail ? `Invitations for ${accountEmail} could not be loaded.` : "Invitations could not be loaded."}</p><p className={styles.notice}>{error.message}</p>
     {error instanceof GoogleCalendarError && error.recovery !== "retry" ? <CalendarCompactAction disabled={busy} onClick={recover}>Allow Calendar access</CalendarCompactAction> : <CalendarCompactAction onClick={() => void load()}>Retry</CalendarCompactAction>}</div> : null;
 
-  const content = <section className={styles.board} aria-label="Invitations" aria-busy={loading}>
+  const content = <section className={styles.board} aria-label={props.sharedDate ? accountEmail || "Calendar invitations" : "Invitations"} aria-busy={loading}>
     <h1 className="sr-only">Invitations</h1>
     {failure ?? <>
       {/* The same compact day control as Schedule: Today by default, a day at a time, or a date picked. */}
-      <div className={styles.dateNav}><CalendarDateNavigation date={date} today={today} disabled={working || Boolean(busy)} onChange={setDate} label="Invitation date" /></div>
+      {!props.sharedDate ? <div className={styles.dateNav}><CalendarDateNavigation date={date} today={today} disabled={working || Boolean(busy)} onChange={setDate} label="Invitation date" /></div> : null}
       {!data || reading ? <CalendarLoading label="Invitations loading" /> : <>
         {data.unreadable_calendars.length ? <p className={styles.notice}>Some calendars allow only free/busy access. Their invitation details and conflicts could not be checked.</p> : null}
         {!dayRows.length && !waiting.length && !dayEmail.length ? <p className={styles.empty}>No invitations {date === today ? "today" : "on this day"}.</p> : null}
@@ -330,7 +331,7 @@ export function CalendarInvitationsBoard(props: Props) {
     {sheetView}
   </section>;
 
-  if (!nativeEnabled) return content;
+  if (!nativeEnabled || props.sharedDate) return content;
   const sections: CalendarNativeSection[] = [];
   if (error) sections.push({ key: "invitation-error", rows: [{ key: "error", label: "Invitations could not be loaded.", detail: error.message }, error instanceof GoogleCalendarError && error.recovery !== "retry" ? { key: "access", label: "Allow Calendar access", enabled: !busy, web: true, run: recover } : { key: "retry", label: "Retry", run: () => load() }] });
   else if (!data || reading) sections.push(calendarNativeDayControls({ previous: () => setDate(shiftDate(date, -1)), today: () => setDate(today), next: () => setDate(shiftDate(date, 1)), enabled: !working }), { key: "invitation-loading", rows: [{ key: "loading", label: "Invitations loading", pending: true }] });

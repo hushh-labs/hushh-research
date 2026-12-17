@@ -15,8 +15,8 @@
   margin-inline: auto;
   min-width: 0;
   --onboarding-ease: cubic-bezier(0.32, 0.72, 0, 1);
-  --foundation-title1-size: 28px;
-  --foundation-title1-line: 36px;
+  --foundation-title1-size: var(--one-type-title-size);
+  --foundation-title1-line: 22px;
   --foundation-title1-weight: 600;
   --foundation-title1-tracking: normal;
 }
@@ -33,11 +33,11 @@
   outline-offset: 4px;
 }
 .surface .title {
-  font-family: var(--font-app-display);
-  font-size: 28px;
-  line-height: 36px;
+  font-family: var(--font-app-body);
+  font-size: var(--one-type-title-size);
+  line-height: 22px;
   font-weight: 600;
-  letter-spacing: normal;
+  letter-spacing: -0.02em;
   margin: 4px 0 8px;
 }
 .description {
@@ -75,9 +75,9 @@
   border-radius: 999px;
   background: var(--foreground);
   color: var(--background);
-  font-size: 17px;
-  line-height: 22px;
-  font-weight: 650;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
+  font-weight: 550;
   padding: 14px 24px;
 }
 .utility,

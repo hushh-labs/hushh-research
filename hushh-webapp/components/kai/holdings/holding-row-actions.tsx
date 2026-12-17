@@ -76,6 +76,7 @@ export function HoldingRowActions({
             </MorphyButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent
+            data-one-type-scale="16-14-12"
             ref={menuRef}
             align="start"
             sideOffset={6}

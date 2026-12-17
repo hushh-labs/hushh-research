@@ -388,6 +388,8 @@ jobs:
         if: inputs.source_branch == 'uat' || inputs.source_branch == 'uat-isolated'
         run: |
           cp scripts/ci/resolve-cloud-run-serving-state.py "$RUNNER_TEMP/testflight-serving-state.py"
+          mkdir -p "$RUNNER_TEMP/testflight-authority/scripts/ci"
+          cp scripts/ci/{export-ios-distribution,verify-ios-push-entitlements,verify-uat-bundle}.py "$RUNNER_TEMP/testflight-authority/scripts/ci/"
           cp consent-protocol/scripts/generate_capability_graph.py "$RUNNER_TEMP/testflight-capability-graph.py"
       - name: Check out exact release SHA
         uses: actions/checkout@v6
@@ -693,10 +695,16 @@ jobs:
               | jq -e --argjson attempt "$ISOLATED_ATTEMPT" \
                   '.run_attempt == $attempt and .status == "completed" and .conclusion == "success"' >/dev/null
           fi
+          set --
+          if [[ "$SOURCE_BRANCH" == uat || "$SOURCE_BRANCH" == uat-isolated ]]; then
+            cd "$RUNNER_TEMP/testflight-authority"
+            set -- --uat-build "${{ steps.build_number.outputs.next_build }}"
+          fi
           python3 scripts/ci/export-ios-distribution.py \
+            "$@" \
             --archive "$RUNNER_TEMP/App.xcarchive" \
             --export-path "$RUNNER_TEMP/export" \
-            --options hushh-webapp/ios/ExportOptions/AppStoreConnect.plist \
+            --options "$GITHUB_WORKSPACE/hushh-webapp/ios/ExportOptions/AppStoreConnect.plist" \
             --p8-path "$RUNNER_TEMP/asc.p8" \
             --key-id "$ASC_KEY_ID" \
             --issuer-id "$ASC_ISSUER_ID" \

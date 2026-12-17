@@ -97,7 +97,13 @@ from scripts.eval_one_first_tool_context import (  # noqa: E402
     _EmptyReadonlyContext as _EmptyReadonlyContext,
 )
 from scripts.eval_one_first_tool_context import (  # noqa: E402
+    case_inputs_sha256 as _case_inputs_sha256,
+)
+from scripts.eval_one_first_tool_context import (  # noqa: E402
     parse_case as _parse_case,
+)
+from scripts.eval_one_first_tool_context import (  # noqa: E402
+    prompt_with_screen as _prompt_with_screen,
 )
 
 SCHEMA_VERSION = "one.first_tool_evals.v1"
@@ -336,12 +342,6 @@ def _rate(hits: int, total: int) -> float:
     return round(hits / total, 4) if total else 0.0
 
 
-def _prompt_with_screen(case: Case) -> str:
-    if not case.screen:
-        return case.prompt
-    return f"[App route context] Current screen: {case.screen}\n\n{case.prompt}"
-
-
 @cache
 def _legacy_grade_labels() -> set[str]:
     # Older probes (including Azure replay) provide a single graded label.
@@ -524,7 +524,10 @@ def first_tool_from_response(response: Any) -> str | None:
         if call.name == RUN_APP_ACTION:
             action_id = (call.args or {}).get("action_id", "?")
             return f"{RUN_APP_ACTION}:{action_id}"
-        return call.name
+        name = call.name
+        if not isinstance(name, str) or not name.strip():
+            raise RuntimeError("model_response_missing_tool_name")
+        return name
     if has_answer_text:
         return None
     raise RuntimeError("model_response_missing_answer")
@@ -833,6 +836,12 @@ def run_eval(
             family_gates=family_gates,
             roster_tools=roster_tools,
         )
+        # The source SHA identifies the checkout, never the Pod serving a request.
+        report["measurement_scope"] = (
+            "direct_model_only" if first_tool is None else "injected_probe"
+        )
+        report["serving_execution_verified"] = False
+        report["case_inputs_sha256"] = _case_inputs_sha256(cases)
         report["stopped_after_infrastructure_failure"] = stop_reason
         report["case_instructions"] = instruction_fingerprints(
             cases, instruction, overrides, custom=bool(instruction_files)

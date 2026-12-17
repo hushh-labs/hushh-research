@@ -8,6 +8,7 @@ import {
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { buildPersonalKnowledgeModelStructureArtifacts } from "@/lib/personal-knowledge-model/manifest";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
+import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import type { PkmRequestedWorkflowAuthorization } from "@/lib/personal-knowledge-model/mutation-plan";
 import type { LocationPkmFinalizeAuthorizationV1 } from "@/lib/services/one-location-onboarding-run-client";
 import type { OneLocationPreVaultDraft } from "@/lib/services/one-location-pre-vault-draft-service";
@@ -268,6 +269,16 @@ async function mutateSavedLocations(params: {
   let previousLocations: SavedLocation[] = [];
   let persistedLocations: SavedLocation[] = [];
 
+  const sharingImpact =
+    typeof PersonalKnowledgeModelService.getMutationSharingImpact === "function"
+      ? await PersonalKnowledgeModelService.getMutationSharingImpact({
+          userId: params.context.userId,
+          domain: LOCATION_PKM_DOMAIN,
+          scopePath: SAVED_PLACES_KEY,
+          vaultOwnerToken: params.context.vaultOwnerToken,
+        }).catch(() => undefined)
+      : undefined;
+
   const result = await PkmWriteCoordinator.saveMergedDomain({
     userId: params.context.userId,
     domain: LOCATION_PKM_DOMAIN,
@@ -277,6 +288,12 @@ async function mutateSavedLocations(params: {
       confirmedByUser: true,
       surface: "web",
       source: params.source,
+      ...(sharingImpact
+        ? {
+            sharingImpact,
+            sharingImpactAcknowledged: sharingImpact.activeRecipientCount > 0,
+          }
+        : {}),
     },
     beforeEffect: params.context.beforeEffect,
     build: (writeContext) => {

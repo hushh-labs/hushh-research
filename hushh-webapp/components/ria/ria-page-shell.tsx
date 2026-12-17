@@ -85,7 +85,7 @@ export function RiaPrimaryWorkspaceShell({
 
   const body = (
     <RiaPrimaryWorkspaceContext.Provider value>
-      <AppPageShell as="main" ref={frame} fitContent width="agent" headerContentSpacing="compact">
+      <AppPageShell as="main" ref={frame} fitContent width="agent" headerContentSpacing="compact" data-one-type-scale="16-14-12">
         <AppPageHeaderRegion className="space-y-[var(--page-header-section-gap)]">
           <PageHeader
             title="Advisor"
@@ -222,6 +222,7 @@ export function RiaPageShell({
       headerContentSpacing={titleRole === "agent" ? "compact" : "standard"}
       className={className}
       nativeTest={nativeTest}
+      data-one-type-scale="16-14-12"
     >
       <AppPageHeaderRegion className={cn(titleRole === "agent" ? "space-y-[var(--page-header-section-gap)]" : "pt-2 sm:pt-3", headerClassName)}>
         <PageHeader
@@ -333,9 +334,9 @@ export function MetricTile({
 }) {
   return (
     <SurfaceInset className="p-4">
-      <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">{label}</p>
-      <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground">{value}</p>
-      {helper ? <p className="mt-1 text-xs text-muted-foreground">{helper}</p> : null}
+      <p data-one-type-role="caption" className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">{label}</p>
+      <p data-one-type-role="title" className="mt-2 text-one-title font-semibold tracking-tight text-foreground">{value}</p>
+      {helper ? <p data-one-type-role="caption" className="mt-1 text-one-caption text-muted-foreground">{helper}</p> : null}
     </SurfaceInset>
   );
 }
@@ -385,16 +386,16 @@ export function RiaStatusPanel({
             <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-[18px] border border-[color:var(--app-card-border-strong)] bg-[color:var(--app-card-surface-compact)] text-foreground shadow-[var(--shadow-xs)]">
               <ShieldCheck className="h-4 w-4" />
             </span>
-            <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">
+            <p data-one-type-role="caption" className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">
               {eyebrow}
             </p>
           </div>
           <div className="space-y-1">
-            <h2 className="text-[14px] font-semibold tracking-tight leading-[1.08] text-foreground sm:text-[16px]">
+            <h2 data-one-type-role="heading" className="text-one-heading font-semibold tracking-tight leading-[22px] text-foreground">
               {title}
             </h2>
             {description ? (
-              <p className="max-w-2xl text-[13px] leading-5 text-muted-foreground sm:text-[14px]">
+              <p data-one-type-role="caption" className="max-w-2xl text-one-caption text-muted-foreground">
                 {description}
               </p>
             ) : null}
@@ -412,11 +413,11 @@ export function RiaStatusPanel({
               STATUS_TONE_STYLES[item.tone || "neutral"]
             )}
           >
-            <p className="text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground">
+            <p data-one-type-role="caption" className="text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground">
               {item.label}
             </p>
-            <p className="mt-1.5 text-[17px] font-semibold tracking-tight text-foreground">{item.value}</p>
-            {item.helper ? <p className="mt-1 text-[11px] leading-4 text-muted-foreground">{item.helper}</p> : null}
+            <p data-one-type-role="label" className="mt-1.5 text-one-heading font-semibold tracking-tight text-foreground">{item.value}</p>
+            {item.helper ? <p data-one-type-role="caption" className="mt-1 text-one-caption text-muted-foreground">{item.helper}</p> : null}
           </div>
         ))}
       </div>
@@ -444,28 +445,29 @@ export function RiaVerificationGate({ children }: { children: ReactNode }) {
         </div>
 
         {/* Eyebrow */}
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[color:var(--ria-gold,var(--app-accent))]">
+        <p data-one-type-role="caption" className="text-one-action font-semibold uppercase tracking-[0.18em] text-[color:var(--ria-gold,var(--app-accent))]">
           {RIA_COPY.clients.verifyGate.eyebrow}
         </p>
 
         {/* Title */}
-        <h2 className="mt-2 text-2xl font-bold tracking-tight text-foreground sm:text-3xl">
+        <h2 data-one-type-role="title" className="mt-2 text-one-title font-semibold tracking-tight text-foreground">
           {RIA_COPY.clients.verifyGate.title}
         </h2>
 
         {/* Description */}
-        <p className="mt-3 max-w-md text-base leading-relaxed text-muted-foreground">
+        <p data-one-type-role="body" className="mt-3 max-w-md text-one-body leading-relaxed text-muted-foreground">
           {RIA_COPY.clients.verifyGate.description}
         </p>
 
         {/* Status Note */}
-        <p className="mt-3 text-xs font-medium text-muted-foreground/70">
+        <p data-one-type-role="caption" className="mt-3 text-one-action font-medium text-muted-foreground/70">
           {RIA_COPY.clients.verifyGate.body}
         </p>
 
         {/* Action CTA Button */}
         <Button
-          className="mt-6 h-11 rounded-full bg-[color:var(--ria-gold,var(--app-accent))] px-8 text-sm font-semibold text-[color:var(--app-accent-fg)] shadow-lg transition-[background-color,color,transform,box-shadow] duration-150 hover:bg-[color:var(--app-accent-hover)] cursor-pointer"
+          data-one-type-role="action"
+          className="mt-6 h-11 rounded-full bg-[color:var(--ria-gold,var(--app-accent))] px-8 text-one-action font-semibold text-[color:var(--app-accent-fg)] shadow-lg transition-[background-color,color,transform,box-shadow] duration-150 hover:bg-[color:var(--app-accent-hover)] cursor-pointer"
           onClick={() => router.push(ROUTES.RIA_ONBOARDING)}
           data-testid="ria-clients-verify-gate-cta"
         >

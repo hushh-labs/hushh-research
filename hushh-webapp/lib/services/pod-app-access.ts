@@ -1,7 +1,9 @@
 import { Capacitor } from "@capacitor/core";
-import { resolveAppEnvironment } from "@/lib/app-env";
+import { resolveAppEnvironment, resolveDiagnosticEnvironment } from "@/lib/app-env";
 import { isPrivateHostingMode } from "@/lib/one/owner-cloud";
 import { AuthService } from "./auth-service";
+import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
+import type { ApiFetchOptions } from "./api-service";
 import { hasAuthSessionIdentity, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
 import {
@@ -141,6 +143,8 @@ const OWNER_POD_ROUTES = new Set([
   "tasks/review",
   "tasks/continue",
   "calendar/events",
+  "calendar/booking/owner-grant",
+  "calendar/booking/owner-review",
   "calendar/schedule/today",
   "calendar/schedule/availability",
   "calendar/schedule/event",
@@ -221,7 +225,14 @@ const OWNER_POD_AGENT_ROUTES = new Set([
 ]);
 
 /** The only pod routes this app reaches directly. */
+const FIRST_TOOL_REPLAY = "first-tool-replay";
+
 export function isOwnerPodRoute(route: string): boolean {
+  if (route === FIRST_TOOL_REPLAY) {
+    return typeof window !== "undefined" && window.location.origin === "https://uat.one.hussh.ai" &&
+      process.env.NEXT_PUBLIC_APP_ENV === "uat" && resolveDiagnosticEnvironment() === "uat" &&
+      !Capacitor.isNativePlatform();
+  }
   if (route === PLAID_CHAT_RESULT) return resolveAppEnvironment() === "development";
   if (OWNER_POD_ROUTES.has(route) || OWNER_POD_AGENT_ROUTES.has(route))
     return true;
@@ -266,6 +277,9 @@ export async function ownerPodRequest(
   const route = path.split("?")[0] ?? "";
   if (!isOwnerPodRoute(route) || path.includes("#"))
     throw new Error("POD_APP_ROUTE_REFUSED");
+  if (route === FIRST_TOOL_REPLAY && (path !== route || init.method !== "POST")) {
+    throw new Error("POD_APP_ROUTE_REFUSED");
+  }
   const admittedOwner = capturePodOwner();
   const uid = admittedOwner.ownerId;
   if (expectedUserId && expectedUserId !== uid)
@@ -279,6 +293,19 @@ export async function ownerPodRequest(
   // Admission is shared, so a cancelled caller stops waiting without cancelling it.
   const connect = async () => {
     const pinned = await ownerPod.loadPinnedEndpoint(uid);
+    if (route === FIRST_TOOL_REPLAY) {
+      if (!pinned || pinned.environment !== "uat" || pinned.verificationVersion !== 1 ||
+          !pinned.url.startsWith("https://"))
+        throw new Error("POD_APP_ROUTE_REFUSED");
+      const origin = new URL(pinned.url).origin;
+      if (pinned.url !== origin && pinned.url !== `${origin}/u/${encodeURIComponent(pinned.hushhId)}`)
+        throw new Error("POD_APP_ROUTE_REFUSED");
+      const bound = await untilCancelled(ownerPod.currentPodConnection(uid, transport), init.signal);
+      if (bound.endpoint.hushhId !== pinned.hushhId || bound.endpoint.url !== pinned.url ||
+          bound.endpoint.endpointVersion !== pinned.endpointVersion || bound.endpoint.podKeyId !== pinned.podKeyId)
+        throw new Error("POD_APP_ROUTE_REFUSED");
+      return bound;
+    }
     if (!pinned) {
       await untilCancelled(
         ownerPod.refreshEndpointFromHub(uid, transport),
@@ -341,6 +368,38 @@ export async function ownerPodRequest(
     throw new Error("POD_DIRECT_OWNER_MISMATCH");
   if (!podOwnerIsCurrent(admittedOwner))
     throw new Error("POD_OWNER_CHANGED");
+  if (route === FIRST_TOOL_REPLAY) {
+    // No chat grants, session-refresh replay, redirects or caller-defined headers.
+    const key = new Headers(init.headers).get("X-Hussh-Chat-Key");
+    const replayBody = init.body;
+    const { validReplayBody } = await import("./pod-first-tool-replay");
+    refuseCancelled();
+    refuseRetiredOwner(ports.isCurrent);
+    if (!isOwnerPodRoute(route) || !podOwnerIsCurrent(admittedOwner) ||
+        !isVaultSessionEpochCurrent(vaultEpoch) || endpoint.environment !== "uat" ||
+        endpoint.verificationVersion !== 1 || !endpoint.url.startsWith("https://") ||
+        session.role !== "app" || !session.session?.startsWith("pst1.") || !Array.isArray(session.scopes) ||
+        !session.scopes.includes("pkm.read") || !session.scopes.includes("pod.status") ||
+        !key || !/^hck1\.[a-f0-9]{64}$/.test(key) || !validReplayBody(replayBody)) {
+      throw new Error("POD_APP_ROUTE_REFUSED");
+    }
+    const request: ApiFetchOptions = {
+      timeoutMs: 100_000,
+      method: "POST", body: replayBody, signal: init.signal, credentials: "omit",
+      cache: "no-store", redirect: "error", authRefreshRetry: "never",
+      headers: {
+        Authorization: `Bearer ${session.session}`,
+        "Content-Type": "application/json",
+        "X-Hussh-Chat-Key": key,
+      },
+    };
+    const response = await ports.fetch(`${endpoint.url}/api/one/pod/${FIRST_TOOL_REPLAY}`, request);
+    refuseCancelled();
+    refuseRetiredOwner(ports.isCurrent);
+    if (!podOwnerIsCurrent(admittedOwner) || !isVaultSessionEpochCurrent(vaultEpoch))
+      throw new Error("POD_OWNER_CHANGED");
+    return response;
+  }
   let body = init.body;
   let liveConsentToken: string | null = null;
   if (chatTurn) {
@@ -407,6 +466,11 @@ export async function ownerPodRequest(
     headers.set("X-Consent-Token", liveConsentToken);
   }
   const method = (init.method ?? "GET").toUpperCase();
+  if (["calendar/booking/owner-grant", "calendar/booking/owner-review"].includes(route) &&
+      (path !== route || method !== "POST" || session.role !== "app" ||
+       !session.scopes.includes("pod.act"))) {
+    throw new Error("POD_CALENDAR_BOOKING_APPROVAL_REFUSED");
+  }
   if (route === "information-exchange/prepare" &&
       (path !== route || method !== "POST" || session.role !== "app" ||
        !session.scopes.includes("pkm.read"))) {
@@ -716,7 +780,11 @@ export async function ownerPodRequest(
         ? await untilCancelled(
             ownerPod.refreshEndpointFromHub(uid, transport),
             init.signal,
-          ).catch(() => null)
+          ).catch((error: unknown) => {
+            // Reopening after a refused refresh would submit the same enrollment again.
+            if (error instanceof OwnerPodEnrollmentError) throw error;
+            return null;
+          })
         : null;
     const versionAdvanced = Boolean(
       refreshed &&

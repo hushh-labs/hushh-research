@@ -12,10 +12,13 @@ proposals backed by ``advisor_reviews``.
 from __future__ import annotations
 
 import asyncio
+import logging
+import re
 import secrets
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any, Literal, Protocol
+from urllib.parse import quote, unquote
 
 from google.adk.agents.readonly_context import ReadonlyContext
 from google.adk.tools import FunctionTool
@@ -26,6 +29,8 @@ from google.adk.tools.tool_context import ToolContext
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.runtime_settings import pod_mode
+
+logger = logging.getLogger(__name__)
 
 AdvisorActionKind = Literal["enquiry", "consultation_booking"]
 REGULATOR_VERIFY_REMINDER = (
@@ -165,7 +170,149 @@ def _find_advisor_by_crd(advisors: list[dict[str, Any]], advisor_crd: str) -> di
     return None
 
 
-def _fit_rationale(adv: dict[str, Any], query: str, specialty: str) -> str:
+def _extract_state_context(
+    tool_context: ToolContext, owner: str
+) -> tuple[dict[str, Any] | None, str, str]:
+    """Read optional owner-bound in-pod portfolio mirror, investor persona, and locality."""
+    state = getattr(tool_context, "state", None)
+    getter = getattr(state, "get", None)
+    mirror: dict[str, Any] | None = None
+    persona = ""
+    locality = ""
+    if callable(getter):
+        from hushh_mcp.one_adk.native_portfolio_context import (
+            STATE_IN_POD_PORTFOLIO_MIRROR,
+            STATE_PORTFOLIO_THREAD_ID,
+            get_ephemeral_portfolio_mirror,
+        )
+
+        raw_mirror = getter(STATE_IN_POD_PORTFOLIO_MIRROR)
+        if isinstance(raw_mirror, dict):
+            mirror = dict(raw_mirror)
+        else:
+            thread_id = str(getter(STATE_PORTFOLIO_THREAD_ID) or "").strip()
+            if not thread_id:
+                inv_ctx = getattr(tool_context, "_invocation_context", None)
+                session = getattr(inv_ctx, "session", None)
+                thread_id = str(getattr(session, "id", "") or "").strip()
+            if thread_id:
+                ephemeral = get_ephemeral_portfolio_mirror(owner, thread_id)
+                if isinstance(ephemeral, dict):
+                    mirror = dict(ephemeral)
+
+        raw_persona = getter("temp:kai_risk_profile") or getter("hussh:risk_profile") or ""
+        if not raw_persona and isinstance(mirror, dict):
+            raw_persona = mirror.get("risk_profile") or ""
+        persona = str(raw_persona or "").strip().lower()
+
+        voice_ctx = getter("hussh:voice_context")
+        if isinstance(voice_ctx, dict):
+            if not persona:
+                persona = (
+                    str(voice_ctx.get("investor_persona") or voice_ctx.get("risk_profile") or "")
+                    .strip()
+                    .lower()
+                )
+            locality = str(
+                voice_ctx.get("locality")
+                or voice_ctx.get("city")
+                or voice_ctx.get("location")
+                or ""
+            ).strip()
+        if not locality:
+            locality = str(getter("hussh:locality") or "").strip()
+    return mirror, persona, locality
+
+
+_SAFE_ADVISOR_ID_RE = re.compile(r"^[A-Za-z0-9_.:-]{1,64}$")
+_SAFE_PROFILE_URL_RE = re.compile(
+    r"^/(?:marketplace(?:/ria\?riaId=[A-Za-z0-9_.%:-]{1,128})?|people/[A-Za-z0-9_.%:-]{1,128})$"
+)
+
+
+def _safe_advisor_id(raw: Any) -> str | None:
+    text = str(raw or "").strip()
+    if not text or text in {".", ".."} or not _SAFE_ADVISOR_ID_RE.fullmatch(text):
+        return None
+    return text
+
+
+def _safe_advisor_profile_url(
+    raw_url: Any,
+    *,
+    ria_profile_id: str | None,
+    person_ref: str | None,
+) -> str:
+    candidate = str(raw_url or "").strip()
+    if candidate and _SAFE_PROFILE_URL_RE.fullmatch(candidate):
+        if candidate == "/marketplace":
+            return candidate
+        if candidate.startswith("/marketplace/ria?riaId="):
+            decoded = unquote(candidate[len("/marketplace/ria?riaId=") :])
+            if _safe_advisor_id(decoded) is not None:
+                return candidate
+        elif candidate.startswith("/people/"):
+            decoded = unquote(candidate[len("/people/") :])
+            if _safe_advisor_id(decoded) is not None:
+                return candidate
+    if ria_profile_id:
+        return f"/marketplace/ria?riaId={quote(ria_profile_id, safe='')}"
+    if person_ref:
+        return f"/people/{quote(person_ref, safe='')}"
+    return "/marketplace"
+
+
+def _is_synthetic_mirror(mirror: dict[str, Any] | None) -> bool:
+    if not isinstance(mirror, dict):
+        return False
+    if mirror.get("is_synthetic_test") is True:
+        return True
+    nested = mirror.get("portfolio_snapshot")
+    return isinstance(nested, dict) and nested.get("is_synthetic_test") is True
+
+
+def _advisor_locality_label(adv: dict[str, Any]) -> str:
+    parts = [
+        str(adv.get(key) or "").strip()
+        for key in ("city", "state", "locality", "location")
+        if str(adv.get(key) or "").strip()
+    ]
+    deduped = list(dict.fromkeys(parts))
+    if deduped:
+        return ", ".join(deduped[:2])
+    if adv.get("servesVirtual") or adv.get("virtual") or adv.get("remote"):
+        return "Virtual / Nationwide"
+    return ""
+
+
+def _advisor_call_script(
+    adv: dict[str, Any],
+    *,
+    focus: str,
+    is_synthetic: bool = False,
+) -> str:
+    topic = focus or "portfolio concentration, losing holdings, and a hold, trim, or exit plan"
+    synthetic_clause = (
+        " I am currently using a sample file for planning and will share my real brokerage statement after engagement."
+        if is_synthetic
+        else " I will share my scoped portfolio brief only after we agree on fit and fees."
+    )
+    return (
+        f"Hi {adv.get('name') or 'Advisor'}, I need a fiduciary review focused on {topic}. "
+        f"Before we proceed, please confirm your fiduciary duty, all-in fee schedule, and initial deliverables.{synthetic_clause}"
+    )
+
+
+def _fit_rationale(
+    adv: dict[str, Any],
+    query: str,
+    specialty: str,
+    *,
+    persona: str = "",
+    locality: str = "",
+    tech_pct: float = 0.0,
+    focus_ticker: str = "",
+) -> str:
     specialties = [str(s) for s in (adv.get("specialties") or []) if s]
     reasons: list[str] = []
     if adv.get("verified"):
@@ -176,6 +323,34 @@ def _fit_rationale(adv: dict[str, Any], query: str, specialty: str) -> str:
         matched_spec = [s for s in specialties if specialty.lower() in s.lower()]
         if matched_spec:
             reasons.append(f"covers {', '.join(matched_spec[:2])}")
+    searchable = " ".join([str(adv.get("bio") or ""), " ".join(specialties)]).lower()
+    if focus_ticker and any(
+        kw in searchable for kw in ("equity", "concentration", "tax", "stock", "portfolio")
+    ):
+        reasons.append(
+            f"strong fit for reviewing {focus_ticker} concentration and tax-aware options"
+        )
+    elif tech_pct >= 35.0 and any(
+        kw in searchable for kw in ("concentration", "equity", "tax", "rsu", "growth")
+    ):
+        reasons.append(f"fits a tech-heavy portfolio (~{tech_pct:.0f}% look-through tech)")
+    if persona:
+        if any(p in persona for p in ("aggressive", "growth")) and any(
+            kw in searchable for kw in ("equity", "growth", "concentration", "tax", "rsu")
+        ):
+            reasons.append("aligned with growth-oriented equity risk management")
+        elif any(p in persona for p in ("conservative", "income", "retire")) and any(
+            kw in searchable
+            for kw in ("retirement", "income", "estate", "preservation", "planning")
+        ):
+            reasons.append("aligned with conservative capital preservation and income planning")
+        elif any(p in persona for p in ("cross", "nri", "global", "intl", "india")) and any(
+            kw in searchable for kw in ("cross-border", "international", "nri", "global", "tax")
+        ):
+            reasons.append("covers cross-border and multi-jurisdiction equity planning")
+    loc_text = _advisor_locality_label(adv).lower()
+    if locality and locality.lower() in loc_text:
+        reasons.append(f"matches your locality ({locality})")
     if query and not reasons:
         reasons.append(f"matches '{query}'")
     if not reasons and specialties:
@@ -190,7 +365,11 @@ async def get_advisor_setup_status(tool_context: ToolContext) -> dict[str, Any]:
         return err or {"status": "blocked", "code": "ADVISOR_AUTH_REQUIRED"}
     try:
         state = await _load_advisors_state(owner)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "one.advisor.load_failed op=setup_status err=%s",
+            type(exc).__name__,
+        )
         return {
             "status": "unavailable",
             "code": "ADVISORS_UNAVAILABLE",
@@ -216,8 +395,11 @@ async def search_verified_advisors(
     query: str = "",
     specialty: str = "",
     max_results: int = 5,
+    investor_persona: str = "",
+    portfolio_focus: str = "",
+    locality: str = "",
 ) -> dict[str, Any]:
-    """Search verified Financial Advisors (RIAs) with CRD/SEC numbers, fee models, profile links, and fit rationale."""
+    """Search verified Financial Advisors (RIAs) ranked by persona, holdings, specialty, and locality."""
     owner, err = _admit_owner(tool_context)
     if err is not None or owner is None:
         return err or {"status": "blocked", "code": "ADVISOR_AUTH_REQUIRED"}
@@ -226,19 +408,58 @@ async def search_verified_advisors(
     bounded_max = max(1, min(int(max_results or 5), 15))
     try:
         state = await _load_advisors_state(owner)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "one.advisor.load_failed op=search_verified_advisors err=%s",
+            type(exc).__name__,
+        )
         return {
             "status": "unavailable",
             "code": "ADVISORS_UNAVAILABLE",
             "message": "The verified advisor directory is temporarily unavailable right now.",
         }
 
+    mirror, state_persona, state_locality = _extract_state_context(tool_context, owner)
+    eff_persona = _clean_text(investor_persona, limit=60).lower() or state_persona
+    eff_locality = _clean_text(locality, limit=80) or state_locality
+    eff_focus = _clean_text(portfolio_focus, limit=80)
+
+    tech_pct = 0.0
+    is_synthetic = False
+    if isinstance(mirror, dict):
+        from hushh_mcp.one_adk.finance_domain_toolset import (
+            _normalize_financial_mirror,
+            compute_portfolio_analytics,
+        )
+
+        norm_mirror = _normalize_financial_mirror(mirror)
+        analytics = compute_portfolio_analytics(norm_mirror)
+        tech_pct = float(analytics.get("lookthrough_tech_pct") or 0.0)
+        is_synthetic = _is_synthetic_mirror(mirror)
+        if not eff_focus:
+            top_losses = analytics.get("losers_summary", {}).get("top_losses_by_amount") or []
+            if top_losses and isinstance(top_losses[0], dict):
+                eff_focus = str(top_losses[0].get("symbol") or "").strip().upper()
+
     raw_advisors = [a for a in (state.get("advisors") or []) if isinstance(a, dict)]
     q_lower = clean_query.lower()
     spec_lower = clean_specialty.lower()
+    loc_lower = eff_locality.lower()
 
-    scored: list[tuple[int, dict[str, Any]]] = []
+    aggressive_kws = ("equity", "concentration", "rsu", "stock", "tax", "growth", "direct indexing")
+    conservative_kws = (
+        "retirement",
+        "income",
+        "estate",
+        "fixed income",
+        "preservation",
+        "planning",
+    )
+    cross_border_kws = ("cross-border", "international", "nri", "global", "india", "lrs", "tax")
+
+    scored: list[tuple[int, list[str], dict[str, Any]]] = []
     for adv in raw_advisors:
+        loc_label = _advisor_locality_label(adv)
         searchable = " ".join(
             [
                 str(adv.get("name") or ""),
@@ -246,6 +467,7 @@ async def search_verified_advisors(
                 str(adv.get("crd") or ""),
                 str(adv.get("secNumber") or ""),
                 str(adv.get("bio") or ""),
+                loc_label,
                 " ".join(str(s) for s in (adv.get("specialties") or [])),
             ]
         ).lower()
@@ -257,39 +479,95 @@ async def search_verified_advisors(
             if not all(tok in searchable for tok in tokens):
                 continue
         score = 0
+        factors: list[str] = []
         if adv.get("connected"):
-            score += 30
+            score += 25
+            factors.append("Existing One connection")
         if adv.get("ready"):
-            score += 10
+            score += 8
         if spec_lower and spec_lower in spec_text:
-            score += 20
+            score += 22
+            factors.append(f"Specialty match ({clean_specialty})")
         if q_lower and q_lower in str(adv.get("name") or "").lower():
             score += 15
-        scored.append((score, adv))
 
-    scored.sort(key=lambda item: (item[0], str(item[1].get("name") or "")), reverse=True)
+        # Multi-factor persona + portfolio concentration + locality ranking (#9451).
+        # Evaluate explicit investor personas BEFORE falling back to tech_pct >= 35.0
+        # so conservative/retirement investors are never overridden on tech-heavy books.
+        if any(
+            p in eff_persona for p in ("cross", "nri", "intl", "international", "global", "india")
+        ):
+            hits = sum(1 for kw in cross_border_kws if kw in searchable)
+            if hits:
+                score += min(32, hits * 11)
+                factors.append("Cross-border / global fit")
+        elif any(p in eff_persona for p in ("conservative", "income", "retire")):
+            hits = sum(1 for kw in conservative_kws if kw in searchable)
+            if hits:
+                score += min(28, hits * 9)
+                factors.append("Retirement & capital-preservation fit")
+        elif any(p in eff_persona for p in ("aggressive", "growth")) or tech_pct >= 35.0:
+            hits = sum(1 for kw in aggressive_kws if kw in searchable)
+            if hits:
+                score += min(28, hits * 9)
+                factors.append("Equity concentration & tax fit")
+
+        if eff_focus and any(
+            kw in searchable for kw in ("equity", "tax", "concentration", "portfolio")
+        ):
+            score += 8
+            factors.append(f"Holdings review fit ({eff_focus})")
+
+        if loc_lower:
+            if loc_lower in loc_label.lower():
+                score += 18
+                factors.append(f"Locality match ({eff_locality})")
+            elif "virtual" in loc_label.lower() or "nationwide" in loc_label.lower():
+                score += 6
+                factors.append("Virtual availability")
+
+        scored.append((score, factors, adv))
+
+    scored.sort(key=lambda item: (item[0], str(item[2].get("name") or "")), reverse=True)
     results: list[dict[str, Any]] = []
-    for _, adv in scored[:bounded_max]:
+    for _, factors, adv in scored[:bounded_max]:
         crd = adv.get("crd")
-        person_ref = adv.get("personRef")
-        profile_url = adv.get("profileUrl") or (
-            f"/one/finance/advisors/{crd}"
-            if crd
-            else (f"/one/connect/person/{person_ref}" if person_ref else None)
+        person_ref = _safe_advisor_id(adv.get("personRef"))
+        ria_profile_id = _safe_advisor_id(adv.get("riaProfileId") or adv.get("ria_profile_id"))
+        profile_url = _safe_advisor_profile_url(
+            adv.get("profileUrl"),
+            ria_profile_id=ria_profile_id,
+            person_ref=person_ref,
         )
+        locality_label = _advisor_locality_label(adv)
+        focus_label = eff_focus or clean_specialty or "portfolio review"
         results.append(
             {
                 "name": adv.get("name"),
                 "firm": adv.get("firm"),
                 "crd": crd,
+                "ria_profile_id": ria_profile_id,
                 "sec_number": adv.get("secNumber"),
                 "verified": bool(adv.get("verified", True)),
                 "specialties": list(adv.get("specialties") or []),
+                "locality": locality_label or None,
                 "fee_structure": adv.get("feeStructure")
                 or "Disclosed in advisor plan prior to engagement",
                 "commission_disclosure": adv.get("commissionDisclosure")
                 or "Review Form ADV and FINRA BrokerCheck disclosures before engaging",
-                "fit_rationale": _fit_rationale(adv, clean_query, clean_specialty),
+                "fit_rationale": _fit_rationale(
+                    adv,
+                    clean_query,
+                    clean_specialty,
+                    persona=eff_persona,
+                    locality=eff_locality,
+                    tech_pct=tech_pct,
+                    focus_ticker=eff_focus,
+                ),
+                "ranking_factors": factors or ["Verified RIA directory match"],
+                "call_script": _advisor_call_script(
+                    adv, focus=focus_label, is_synthetic=is_synthetic
+                ),
                 "profile_url": profile_url,
                 "regulator_verify_url": _regulator_url(crd),
                 "person_ref": person_ref,
@@ -302,6 +580,8 @@ async def search_verified_advisors(
         "status": "ok",
         "query": clean_query,
         "specialty": clean_specialty,
+        "investor_persona": eff_persona or None,
+        "locality": eff_locality or None,
         "count": len(results),
         "advisors": results,
         "regulator_verify_reminder": REGULATOR_VERIFY_REMINDER,
@@ -314,7 +594,7 @@ async def prepare_advisor_review_brief(
     tool_context: ToolContext,
     include_portfolio_summary: bool = True,
 ) -> dict[str, Any]:
-    """Draft a structured Advisor Review Brief with plain-English consent scope and fee-before-payment terms.
+    """Draft a grounded Advisor Review Brief with real portfolio metrics, Allow/Deny consent scope, and 6 questions.
 
     Never shares portfolio data or submits an enquiry silently.
     """
@@ -327,7 +607,7 @@ async def prepare_advisor_review_brief(
         return {
             "status": "invalid_argument",
             "code": "ADVISOR_CRD_REQUIRED",
-            "message": "Provide the advisor's CRD number or identifier to prepare a review brief.",
+            "message": "Provide the advisor's CRD number or identifier (or 'general' before choosing an advisor) to prepare a review brief.",
         }
     if not clean_topics_raw:
         return {
@@ -340,16 +620,22 @@ async def prepare_advisor_review_brief(
         part.strip() for part in clean_topics_raw.replace(";", ",").split(",") if part.strip()
     ][:10]
 
+    is_general = clean_crd.lower() in {"general", "tbd", "unassigned", "any"}
     matched_advisor: dict[str, Any] | None = None
-    try:
-        state = await _load_advisors_state(owner)
-        matched_advisor = _find_advisor_by_crd(list(state.get("advisors") or []), clean_crd)
-    except Exception:  # noqa: BLE001
-        matched_advisor = None
+    if not is_general:
+        try:
+            state = await _load_advisors_state(owner)
+            matched_advisor = _find_advisor_by_crd(list(state.get("advisors") or []), clean_crd)
+        except Exception:  # noqa: BLE001
+            matched_advisor = None
 
-    advisor_name = str((matched_advisor or {}).get("name") or f"Advisor CRD {clean_crd}")
-    advisor_firm = (matched_advisor or {}).get("firm")
-    resolved_crd = str((matched_advisor or {}).get("crd") or clean_crd)
+    advisor_name = (
+        "Verified RIA (to be selected)"
+        if is_general
+        else str((matched_advisor or {}).get("name") or f"Advisor CRD {clean_crd}")
+    )
+    advisor_firm = None if is_general else (matched_advisor or {}).get("firm")
+    resolved_crd = None if is_general else str((matched_advisor or {}).get("crd") or clean_crd)
     fee_structure = str(
         (matched_advisor or {}).get("feeStructure")
         or "Written fee schedule must be disclosed and approved before any payment."
@@ -359,10 +645,127 @@ async def prepare_advisor_review_brief(
         or "Confirm fiduciary duty and any commission or product conflicts in Form ADV."
     )
 
+    mirror, _, _ = _extract_state_context(tool_context, owner)
+    portfolio_snapshot: dict[str, Any] | None = None
+    top_loss_symbols: list[str] = []
+    lookthrough_tech_pct = 0.0
+    is_synthetic = False
+    if include_portfolio_summary and isinstance(mirror, dict):
+        from hushh_mcp.one_adk.finance_domain_toolset import (
+            _normalize_financial_mirror,
+            compute_portfolio_analytics,
+        )
+
+        norm = _normalize_financial_mirror(mirror)
+        analytics = compute_portfolio_analytics(norm)
+        is_synthetic = _is_synthetic_mirror(mirror)
+        lookthrough_tech_pct = float(analytics.get("lookthrough_tech_pct") or 0.0)
+        holdings_sorted = sorted(
+            [row for row in (norm.get("holdings") or []) if isinstance(row, dict)],
+            key=lambda h: float(h.get("market_value") or 0.0),
+            reverse=True,
+        )
+        total_val = norm.get("total_value")
+        top_5 = [
+            {
+                "symbol": row.get("symbol"),
+                "name": row.get("name"),
+                "market_value": row.get("market_value"),
+                "weight_pct": round(
+                    (float(row.get("market_value") or 0.0) / float(total_val)) * 100.0, 2
+                )
+                if isinstance(total_val, (int, float)) and total_val > 0
+                else None,
+                "unrealized_gain_loss": row.get("unrealized_gain_loss"),
+                "unrealized_gain_loss_pct": row.get("unrealized_gain_loss_pct"),
+            }
+            for row in holdings_sorted[:5]
+        ]
+        losers_summary = analytics.get("losers_summary") or {}
+        top_losses = list(losers_summary.get("top_losses_by_amount") or [])[:5]
+        worst_pct_losses = list(losers_summary.get("worst_losses_by_pct") or [])[:5]
+        top_loss_symbols = [
+            str(row.get("symbol") or "").upper()
+            for row in top_losses[:2]
+            if str(row.get("symbol") or "").strip()
+        ]
+        portfolio_snapshot = {
+            "currency": norm.get("currency") or "USD",
+            "observation_date": norm.get("observation_date"),
+            "is_stale_gt_30d": bool(norm.get("is_stale_gt_30d")),
+            "is_synthetic_test": is_synthetic,
+            "total_value": total_val,
+            "cost_basis_total": analytics.get("cost_basis_total"),
+            "cash_value": norm.get("cash_value"),
+            "total_unrealized_gain_loss": analytics.get("total_unrealized_gain_loss"),
+            "holding_count": norm.get("holding_count") or len(holdings_sorted),
+            "losing_count": int(losers_summary.get("losing_count") or 0),
+            "total_loss_amount": losers_summary.get("total_loss_amount"),
+            "losing_portfolio_weight_pct": losers_summary.get("losing_portfolio_weight_pct"),
+            "lookthrough_tech_pct": lookthrough_tech_pct,
+            "single_stock_pct": analytics.get("single_stock_pct"),
+            "etf_pct": analytics.get("etf_pct"),
+            "top_5_holdings": top_5,
+            "biggest_losses_by_amount": top_losses,
+            "worst_losses_by_pct": worst_pct_losses,
+            **(
+                {
+                    "data_note": (
+                        "Figures come from an uploaded synthetic QA test file; replace with a real "
+                        "brokerage statement before taking any advisory action."
+                    )
+                }
+                if is_synthetic
+                else {}
+            ),
+        }
+
     consent_scope = (
         "Scoped read-only portfolio summary for this advisor review only (no raw account credentials or trade authority)."
         if include_portfolio_summary
         else "Introductory goals and focus topics only (no portfolio holdings shared)."
+    )
+    consent_will_share = (
+        [
+            "This advisor review brief",
+            "Selected holdings list with cost basis and unrealized gain/loss",
+            "Sector, asset-class, and concentration split",
+            "Your stated goals and focus topics",
+        ]
+        if include_portfolio_summary
+        else [
+            "This advisor review brief",
+            "Your stated goals and focus topics (no portfolio holdings shared)",
+        ]
+    )
+    consent_will_not_share = [
+        "Your email, messages, personal files, or calendar",
+        "Your location history or saved Wallet cards",
+        "Brokerage passwords, account numbers, or trading authority",
+    ]
+
+    loss_question = (
+        f"Should we hold, trim, or exit {', '.join(top_loss_symbols)} given loss size, breakeven distance, and position weight?"
+        if top_loss_symbols
+        else f"Which positions deserve priority review for {topics[0]}?"
+    )
+    concentration_question = (
+        f"With estimated look-through tech exposure around {lookthrough_tech_pct:.0f}%, what single-stock and sector caps fit my goals?"
+        if lookthrough_tech_pct >= 25.0
+        else "What maximum single-stock weight and asset-class mix fit my risk tolerance and timeline?"
+    )
+    questions = [
+        "Are you acting as a fiduciary at all times for this engagement?",
+        "What is the total all-in fee structure (flat, hourly, or AUM) and are any commissions involved?",
+        "What exact deliverables and timeline are included in the initial review?",
+        loss_question,
+        concentration_question,
+        "How should we sequence any rebalancing or tax-loss harvesting to minimize unnecessary capital gains tax?",
+    ]
+    call_script = _advisor_call_script(
+        matched_advisor or {"name": advisor_name},
+        focus=", ".join(topics[:3]),
+        is_synthetic=is_synthetic,
     )
 
     return {
@@ -375,10 +778,26 @@ async def prepare_advisor_review_brief(
             "name": advisor_name,
             "firm": advisor_firm,
             "crd": resolved_crd,
-            "sec_number": (matched_advisor or {}).get("secNumber"),
-            "person_ref": (matched_advisor or {}).get("personRef"),
-            "profile_url": (matched_advisor or {}).get("profileUrl")
-            or f"/one/finance/advisors/{resolved_crd}",
+            "ria_profile_id": None
+            if is_general
+            else _safe_advisor_id(
+                (matched_advisor or {}).get("riaProfileId")
+                or (matched_advisor or {}).get("ria_profile_id")
+            ),
+            "sec_number": None if is_general else (matched_advisor or {}).get("secNumber"),
+            "person_ref": None
+            if is_general
+            else _safe_advisor_id((matched_advisor or {}).get("personRef")),
+            "profile_url": None
+            if is_general
+            else _safe_advisor_profile_url(
+                (matched_advisor or {}).get("profileUrl"),
+                ria_profile_id=_safe_advisor_id(
+                    (matched_advisor or {}).get("riaProfileId")
+                    or (matched_advisor or {}).get("ria_profile_id")
+                ),
+                person_ref=_safe_advisor_id((matched_advisor or {}).get("personRef")),
+            ),
             "regulator_verify_url": _regulator_url(resolved_crd),
             "fee_structure": fee_structure,
             "commission_disclosure": commission_disclosure,
@@ -386,20 +805,22 @@ async def prepare_advisor_review_brief(
         "brief": {
             "focus_topics": topics,
             "include_portfolio_summary": bool(include_portfolio_summary),
+            "portfolio_snapshot": portfolio_snapshot,
             "consent_scope_plain_english": consent_scope,
+            "consent_will_share": consent_will_share,
+            "consent_will_not_share": consent_will_not_share,
+            "access_terms": "Read-only access for 7 days, revocable at any time.",
             "fee_confirmation_terms": (
                 "No payment is collected now. Any consultation or advisory fee must be "
                 "presented in writing and explicitly confirmed by you before payment."
             ),
-            "questions_to_confirm": [
-                "Are you acting as a fiduciary at all times for this engagement?",
-                "What is the total all-in fee structure (flat, hourly, or AUM) and are any commissions involved?",
-                "What exact deliverables and timeline are included in the initial review?",
-            ],
+            "questions_to_confirm": questions,
+            "call_script": call_script,
         },
         "regulator_verify_reminder": REGULATOR_VERIFY_REMINDER,
         "next_step": (
-            "Review this brief. When ready, call propose_advisor_enquiry_or_booking to stage "
+            "Review this brief. Nothing has been shared yet. Choose a verified advisor via "
+            "search_verified_advisors or call propose_advisor_enquiry_or_booking to stage "
             "a confirmation-gated enquiry or consultation booking directly in Chat."
         ),
     }
@@ -451,7 +872,15 @@ async def propose_advisor_enquiry_or_booking(
 
     advisor_name = str((matched_advisor or {}).get("name") or f"Advisor CRD {clean_crd}")
     resolved_crd = str((matched_advisor or {}).get("crd") or clean_crd)
-    person_ref = (matched_advisor or {}).get("personRef")
+    person_ref = _safe_advisor_id((matched_advisor or {}).get("personRef"))
+    ria_profile_id = _safe_advisor_id(
+        (matched_advisor or {}).get("riaProfileId") or (matched_advisor or {}).get("ria_profile_id")
+    )
+    resolved_profile_url = _safe_advisor_profile_url(
+        (matched_advisor or {}).get("profileUrl"),
+        ria_profile_id=ria_profile_id,
+        person_ref=person_ref,
+    )
     proposal_id = f"adv_rev_{secrets.token_hex(10)}"
     confirm_label = (
         "Send advisor enquiry" if action_kind == "enquiry" else "Request consultation booking"
@@ -467,6 +896,7 @@ async def propose_advisor_enquiry_or_booking(
             "advisorCrd": resolved_crd,
             "advisorName": advisor_name,
             "advisorPersonRef": person_ref,
+            "advisorRiaId": ria_profile_id,
             "message": clean_msg,
             "preferredSlot": clean_slot or None,
             "feeConfirmedBeforePayment": True,
@@ -483,8 +913,8 @@ async def propose_advisor_enquiry_or_booking(
         "advisor_crd": resolved_crd,
         "advisor_name": advisor_name,
         "advisor_person_ref": person_ref,
-        "profile_url": (matched_advisor or {}).get("profileUrl")
-        or f"/one/finance/advisors/{resolved_crd}",
+        "advisor_ria_id": ria_profile_id,
+        "profile_url": resolved_profile_url,
         "regulator_verify_url": _regulator_url(resolved_crd),
         "message_text": clean_msg,
         "preferred_slot": clean_slot or None,

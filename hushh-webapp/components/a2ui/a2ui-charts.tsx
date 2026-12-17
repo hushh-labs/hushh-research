@@ -42,6 +42,34 @@ function formatCompactChartNumber(value: number, unit?: string): string {
   return `${formatted} ${unit}`;
 }
 
+export function formatCompactAxisNumber(value: number, unit?: string): string {
+  if (!Number.isFinite(value)) return "";
+  const abs = Math.abs(value);
+  const sign = value < 0 ? "-" : "";
+  const prefix = unit === "$" || unit === "USD" ? "$" : "";
+  const suffix = unit === "%" ? "%" : unit && !prefix ? ` ${unit}` : "";
+  if (abs >= 1_000_000_000) {
+    const scaled = (abs / 1_000_000_000).toFixed(abs >= 10_000_000_000 ? 0 : 1).replace(/\.0$/, "");
+    return `${sign}${prefix}${scaled}B${suffix}`;
+  }
+  if (abs >= 1_000_000) {
+    const scaled = (abs / 1_000_000).toFixed(abs >= 10_000_000 ? 1 : 2).replace(/\.?0+$/, "");
+    return `${sign}${prefix}${scaled}M${suffix}`;
+  }
+  if (abs >= 10_000) {
+    const scaled = (abs / 1_000).toFixed(abs >= 100_000 ? 0 : 1).replace(/\.0$/, "");
+    return `${sign}${prefix}${scaled}k${suffix}`;
+  }
+  if (abs >= 1_000) {
+    const scaled = (abs / 1_000).toFixed(1).replace(/\.0$/, "");
+    return `${sign}${prefix}${scaled}k${suffix}`;
+  }
+  const formatted = Number.isInteger(abs)
+    ? abs.toLocaleString()
+    : abs.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  return `${sign}${prefix}${formatted}${suffix}`;
+}
+
 export function A2uiTimeSeriesChart({
   label,
   unit,
@@ -89,7 +117,7 @@ export function A2uiTimeSeriesChart({
         </div>
       </div>
       <ChartContainer config={SERIES_CONFIG} className="h-[188px] w-full">
-        <AreaChart data={points} margin={{ top: 10, right: 8, bottom: 0, left: 0 }}>
+        <AreaChart data={points} margin={{ top: 10, right: 12, bottom: 0, left: 8 }}>
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--color-value)" stopOpacity={0.28} />
@@ -109,9 +137,10 @@ export function A2uiTimeSeriesChart({
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={52}
+            width={76}
+            tickCount={4}
             domain={["dataMin", "dataMax"]}
-            tickFormatter={(v) => formatCompactChartNumber(Number(v), unit)}
+            tickFormatter={(v) => formatCompactAxisNumber(Number(v), unit)}
             tick={{ fontSize: 11, style: { fontVariantNumeric: "tabular-nums" } }}
           />
           <ChartTooltip
@@ -163,7 +192,7 @@ export function A2uiBarChart({
         </span>
       </div>
       <ChartContainer config={SERIES_CONFIG} className="h-[188px] w-full">
-        <RechartsBarChart data={bars} margin={{ top: 10, right: 8, bottom: 0, left: 0 }}>
+        <RechartsBarChart data={bars} margin={{ top: 10, right: 12, bottom: 0, left: 8 }}>
           <defs>
             <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--color-value)" stopOpacity={0.96} />
@@ -181,8 +210,9 @@ export function A2uiBarChart({
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={52}
-            tickFormatter={(v) => formatCompactChartNumber(Number(v), unit)}
+            width={76}
+            tickCount={4}
+            tickFormatter={(v) => formatCompactAxisNumber(Number(v), unit)}
             tick={{ fontSize: 11, style: { fontVariantNumeric: "tabular-nums" } }}
           />
           <ChartTooltip

@@ -333,12 +333,6 @@ class Model:
 
 
 def sync(box, store, *, credential="grant", subject="subject", **options):
-    # A mailbox's first read waits for the owner's one-time choice of how far back to look. These
-    # tests are about how the scan runs, so they choose the long-standing 21 days (made a valid
-    # choice by the fixture below) unless a test says otherwise. The choice itself is covered in the
-    # sections on the window below.
-    options.setdefault("window_days", 21)
-
     async def run():
         return [
             frame
@@ -367,8 +361,10 @@ def pod():
 
 @pytest.fixture(autouse=True)
 def _forget_volatile_mail(monkeypatch):
-    for module in (batches, state):
-        monkeypatch.setattr(module, "WINDOW_CHOICES", (1, 7, 21, 30, 90))
+    # These tests are about how the scan runs, so a new mailbox starts at the long-standing 21 days
+    # unless a test asks for `shipped_default`. The default window itself is covered in the section
+    # on the window below.
+    monkeypatch.setattr(state, "DEFAULT_WINDOW_DAYS", 21)
     batches.forget_assessments()
     yield
     batches.forget_assessments()
@@ -937,14 +933,58 @@ async def test_what_is_stored_is_findings_and_positions_never_message_text(monke
 
 
 @pytest.mark.asyncio
-async def test_a_fenced_log_is_not_written_and_the_check_still_works(monkeypatch):
+async def test_an_unreadable_saved_window_never_starts_a_wider_scan(monkeypatch):
+    model = Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    await keep_window(store, 1)
+    questions(box, 3)
+    log.open = False
+
+    with pytest.raises(RuntimeError, match="the log is fenced"):
+        await sync(box, store)
+
+    assert not box.calls and model.messages == 0
+    assert saved_window(log) == 1
+
+
+@pytest.mark.asyncio
+async def test_revocation_during_a_saved_window_load_prevents_a_saved_mail_frame(monkeypatch):
+    model = Model(monkeypatch)
+    box, (_, store) = Mailbox(), pod()
+    questions(box, 1, days=0.5)
+    await sync(box, store)
+    revoked = AsyncMock(side_effect=[None, HTTPException(409)])
+    stream = batches.brief_batches(
+        box.reader, revoked, "owner", "slot", "grant", KEY, "consent", object,
+        subject="subject", store=store,
+    )  # fmt: skip
+
+    with pytest.raises(HTTPException):
+        await anext(stream)
+    assert model.messages == 1
+
+
+@pytest.mark.asyncio
+async def test_an_unconfirmed_first_window_write_never_starts_reading(monkeypatch, shipped_default):
     model = Model(monkeypatch)
     box, (log, store) = Mailbox(), pod()
     questions(box, 3)
-    log.open = False
-    frames = await sync(box, store)
-    assert len(frames[-1]["attention"]) == 3 and model.messages == 3
-    assert LEDGER_KEY not in log._store.data
+    monkeypatch.setattr(log._store, "put_if_generation", AsyncMock(return_value=None))
+
+    with pytest.raises(RuntimeError, match="MAIL_SYNC_WINDOW_NOT_STORED"):
+        await sync(box, store)
+
+    assert not box.calls and model.messages == 0
+
+
+@pytest.mark.asyncio
+async def test_concurrent_first_window_writes_keep_the_first_saved_range(shipped_default):
+    _, store = pod()
+    signature = state.fingerprint(state.model_identity())
+    original = await store.load("grant", "subject", signature, NOW)
+    concurrent = await store.load("grant", "subject", signature, NOW)
+    assert (await state.ensure_window(store, original, NOW, 1)).window_days() == 1
+    assert (await state.ensure_window(store, concurrent, NOW, 7)).window_days() == 1
 
 
 @pytest.mark.asyncio
@@ -1122,7 +1162,7 @@ async def test_a_provider_that_is_busy_is_tried_once_more_and_a_revoked_grant_st
     questions(box2, 18)
     stream = batches.brief_batches(
         box2.reader, revoked, "owner", "slot", "grant", KEY, "consent", object,
-        subject="subject", store=store2, window_days=21,
+        subject="subject", store=store2,
     )  # fmt: skip
     with pytest.raises(HTTPException):
         _ = [frame async for frame in stream]
@@ -1398,7 +1438,7 @@ async def test_the_check_says_what_it_covered_and_never_a_whole_mailbox_total(mo
     frames = await sync(box, store)
     for frame in frames:
         assert frame["scan"]["total"] is None
-        assert frame["coverage"]["window_days"] == batches.FIRST_SCAN_DAYS == 21
+        assert frame["coverage"]["window_days"] == 21
 
 
 def _open_request_from(pick):
@@ -1557,7 +1597,7 @@ async def test_a_batch_that_fails_stops_the_others_and_fails_as_itself(monkeypat
     assert failure.value.code == "BRIEF_INVALID"
 
 
-# -- the owner's one-time choice of how far back to look ----------------------------------------
+# -- how far back a mailbox is read: 7 days, unless it already has a window ---------------------
 
 
 def aged(box, count, *, days, start=0, text="Synthetic question"):
@@ -1566,144 +1606,264 @@ def aged(box, count, *, days, start=0, text="Synthetic question"):
 
 
 @pytest.fixture
-def real_choices(monkeypatch):
-    """The four windows the product offers, as shipped (the rest of this file also allows 21)."""
-    for module in (batches, state):
-        monkeypatch.setattr(module, "WINDOW_CHOICES", (1, 7, 30, 90))
+def shipped_default(monkeypatch):
+    """A new mailbox starts at the 7 days the product ships with (the rest of this file uses 21)."""
+    monkeypatch.setattr(state, "DEFAULT_WINDOW_DAYS", 7)
 
 
-async def ask(box, store, **options):
-    """A run that makes no choice: what a client does before the owner has answered."""
-    options["window_days"] = None
-    return await sync(box, store, **options)
+async def keep_window(store, days, *, credential="grant", subject="subject"):
+    """A mailbox that already has a window: an owner's earlier pick of one of the old four."""
+    ledger = await store.load(credential, subject, state.fingerprint(state.model_identity()), NOW)
+    ledger.window = {"days": days, "at": NOW}
+    assert await store.save(ledger)
+
+
+def saved_window(log, credential="grant"):
+    return json.loads(log._store.data[LEDGER_KEY])["mailboxes"][credential]["window"]["days"]
 
 
 @pytest.mark.asyncio
-async def test_a_new_mailbox_asks_how_far_back_to_look_and_reads_nothing_until_answered(
-    monkeypatch, real_choices
+async def test_a_new_mailbox_is_read_over_7_days_at_once_and_nobody_is_asked(
+    monkeypatch, shipped_default
 ):
     model = Model(monkeypatch)
     box, (log, store) = Mailbox(), pod()
-    questions(box, 20)
+    aged(box, 4, days=3)
+    aged(box, 4, days=20, start=10)
 
-    frames = await ask(box, store)
+    frames = await sync(box, store, wall=lambda: NOW)
 
-    assert len(frames) == 1
-    only = frames[0]
-    assert only["window"] == {"days": None, "needed": True, "choices": [1, 7, 30, 90]}
-    assert not only["scan"]["complete"] and only["attention"] == [] and only["reminders"] == []
-    assert box.calls == Counter() and model.messages == 0
-    assert (
-        LEDGER_KEY not in log._store.data
-    )  # nothing is saved for a question that was not answered
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("days", [1, 7, 30, 90])
-async def test_the_scan_reads_exactly_as_far_back_as_the_owner_chose(monkeypatch, days):
-    model = Model(monkeypatch)
-    box, (_log, store) = Mailbox(), pod()
-    aged(box, 4, days=0.5)  # inside every choice
-    aged(box, 4, days=5, start=10)
-    aged(box, 4, days=20, start=20)
-    aged(box, 4, days=60, start=30)
-    aged(box, 4, days=200, start=40)
-    expected = {1: 4, 7: 8, 30: 12, 90: 16}[days]
-
-    last = (await sync(box, store, window_days=days, wall=lambda: NOW))[-1]
-
-    assert last["scan"]["complete"] and last["window"]["days"] == days
-    assert last["coverage"]["window_days"] == days and last["coverage"]["messages"] == expected
-    assert model.messages == expected and len(last["attention"]) == expected
-    assert int(box.queries[0].split("after:")[1].split()[0]) == int(NOW - days * DAY)
-
-
-@pytest.mark.asyncio
-async def test_the_choice_is_saved_before_anything_is_read_and_is_never_asked_again(
-    monkeypatch, real_choices
-):
-    model = Model(monkeypatch)
-    box, (log, store) = Mailbox(), pod()
-    questions(box, 5)
-    box.fail["scan_page"] = GmailMetadataError("invalid_response")
-    with pytest.raises(GmailMetadataError):
-        await sync(box, store, window_days=7)
-    saved = json.loads(log._store.data[LEDGER_KEY])["mailboxes"]["grant"]
-    assert saved["window"]["days"] == 7
-
-    # Another device, no choice sent: it carries on with 7 days and is not asked.
-    box.fail.pop("scan_page")
-    restarted = SealedStore(log, owner="owner", hushh_id="hid")
-    last = (await ask(box, restarted))[-1]
-    assert last["scan"]["complete"] and last["window"] == {
-        "days": 7,
-        "needed": False,
-        "choices": [1, 7, 30, 90],
-    }
-    assert model.messages == 5
+    # No frame asks anything: there is no question to answer and no window to wait for.
+    assert all("window" not in frame for frame in frames)
+    last = frames[-1]
+    assert last["scan"]["complete"] and last["coverage"]["window_days"] == 7
+    assert last["coverage"]["messages"] == 4 and model.messages == 4
+    assert int(box.queries[0].split("after:")[1].split()[0]) == int(NOW - 7 * DAY)
+    assert saved_window(log) == 7
 
 
 @pytest.mark.asyncio
 async def test_the_screen_is_told_the_check_has_begun_before_anything_is_read(
-    monkeypatch, real_choices
+    monkeypatch, shipped_default
 ):
-    # Choosing how far back to look must leave the question at once. The first frame says the window
-    # is set and the check is under way, and it is sent before Gmail is asked for anything.
+    # A mailbox with nothing saved shows that the check is under way from the first frame, which is
+    # sent before Gmail is asked for anything.
     Model(monkeypatch)
     box, (_log, store) = Mailbox(), pod()
     questions(box, 5)
     frames = []
     stream = batches.brief_batches(
-        box.reader,
-        AsyncMock(),
-        "owner",
-        "slot",
-        "grant",
-        KEY,
-        "consent",
-        object,
-        subject="subject",
-        store=store,
-        window_days=7,
-    )
+        box.reader, AsyncMock(), "owner", "slot", "grant", KEY, "consent", object,
+        subject="subject", store=store,
+    )  # fmt: skip
     async for frame in stream:
         frames.append(frame)
         if len(frames) == 1:
             assert box.calls["scan_page"] == 0
-            assert frame["window"] == {"days": 7, "needed": False, "choices": [1, 7, 30, 90]}
             assert frame["scan"]["complete"] is False and not frame["scan"]["paused"]
             assert frame["scan"]["checked"] == 0 and frame["attention"] == []
     assert frames[-1]["scan"]["complete"]
 
 
 @pytest.mark.asyncio
-async def test_a_later_choice_never_widens_a_scan_that_has_begun(monkeypatch):
+@pytest.mark.parametrize("days", [1, 7, 30, 90])
+async def test_a_mailbox_with_a_window_is_read_exactly_that_far_back_and_keeps_it(
+    monkeypatch, shipped_default, days
+):
     model = Model(monkeypatch)
-    box, (_log, store) = Mailbox(), pod()
-    aged(box, 5, days=3)
-    aged(box, 5, days=60, start=10)
-    first = (await sync(box, store, window_days=7, wall=lambda: NOW))[-1]
-    assert first["coverage"]["messages"] == 5 and model.messages == 5
+    box, (log, store) = Mailbox(), pod()
+    aged(box, 4, days=0.5)  # inside every window
+    aged(box, 4, days=5, start=10)
+    aged(box, 4, days=20, start=20)
+    aged(box, 4, days=60, start=30)
+    aged(box, 4, days=200, start=40)
+    expected = {1: 4, 7: 8, 30: 12, 90: 16}[days]
+    await keep_window(store, days)
 
-    # A client that sends 90 days afterwards changes nothing: One never silently reads more.
-    again = (await sync(box, store, window_days=90, wall=lambda: NOW))[-1]
-    assert again["window"]["days"] == 7 and again["coverage"]["messages"] == 5
+    last = (await sync(box, store, wall=lambda: NOW))[-1]
+
+    assert last["scan"]["complete"] and last["coverage"]["window_days"] == days
+    assert last["coverage"]["messages"] == expected
+    assert model.messages == expected and len(last["attention"]) == expected
+    assert int(box.queries[0].split("after:")[1].split()[0]) == int(NOW - days * DAY)
+    assert saved_window(log) == days  # the default never replaced it
+
+
+@pytest.mark.asyncio
+async def test_the_default_is_saved_before_anything_is_read_and_a_second_run_does_not_start_over(
+    monkeypatch, shipped_default
+):
+    model = Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    questions(box, 5)
+    box.fail["scan_page"] = GmailMetadataError("invalid_response")
+    with pytest.raises(GmailMetadataError):
+        await sync(box, store)
+    assert saved_window(log) == 7
+
+    # Another device carries on with the same 7 days and reads each conversation once.
+    box.fail.pop("scan_page")
+    restarted = SealedStore(log, owner="owner", hushh_id="hid")
+    last = (await sync(box, restarted))[-1]
+    assert last["scan"]["complete"] and last["coverage"]["window_days"] == 7
     assert model.messages == 5
 
+    # A reload after that is an update, not a second first scan.
+    again = (await sync(box, restarted))[-1]
+    assert again["scan"]["mode"] == "update" and model.messages == 5 and saved_window(log) == 7
+
 
 @pytest.mark.asyncio
-async def test_a_choice_that_is_not_one_of_the_four_is_not_a_choice(monkeypatch, real_choices):
+@pytest.mark.parametrize("stored_days", [1, 7, 30, 90])
+async def test_reconnecting_the_verified_mailbox_rotates_the_grant_without_a_first_scan(
+    monkeypatch, tmp_path, shipped_default, stored_days
+):
+    from dataclasses import replace
+
+    from hushh_mcp.services import pod_connector_connect as connect_service
+    from hushh_mcp.services import pod_connector_credentials as credentials
+    from hushh_mcp.services import pod_mail_followups as followups
+    from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
+    from hushh_mcp.services.pod_connector_credential_seal import OpenedConnectorCredential
+    from hushh_mcp.services.pod_mail_accounts import public_account_id
+
+    model = Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    questions(box, 4, days=0.5)
+    journal = PodCommitLog(LocalObjectStore(str(tmp_path / "journal")), KEY, owner_id="hid")
+    monkeypatch.setattr(credentials, "_ACTIVE", {})
+    scopes = ("https://www.googleapis.com/auth/gmail.readonly",)
+
+    async def connect(credential, issued, mail_account=None):
+        return await credentials.record_connector_credential(
+            journal,
+            hushh_id="hid",
+            opened=OpenedConnectorCredential(
+                kind="authorization_code",
+                connector_id="gmail",
+                provider="google",
+                credential_id=credential,
+                issued_at_ms=issued,
+                client_profile="hussh_ios",
+                scopes=scopes,
+                mail_account=mail_account,
+            ),
+            account_subject="subject",
+            granted_scopes=scopes,
+            refresh_token="fixture",  # noqa: S106
+        )
+
+    original = await connect("original-grant", 1)
+    # A predecessor pod stored only a credential ID. Reconnect must adopt that existing ledger.
+    legacy = replace(original, gmail_mailbox_lineage="")
+    await journal.append(credentials.RECORD_KIND, credentials._payload("hid", legacy))
+    await keep_window(store, stored_days, credential=legacy.credential_id)
+    first = (await sync(box, store, credential=original.credential_id))[-1]
+    assert first["scan"]["complete"] and first["attention"]
+    account = public_account_id(original)
+    current = original
+    for next_id, issued in (("rotated-grant", 2), ("latest-grant", 3)):
+        current = await connect(
+            next_id,
+            issued,
+            {"mode": "reconnect", "accountId": account, "credentialId": current.credential_id},
+        )
+    replayed, _ = await credentials.read_connector_credentials(journal, hushh_id="hid")
+    assert replayed["gmail"].credential_id == "latest-grant"
+    assert replayed["gmail"].gmail_mailbox_id == "original-grant"
+
+    monkeypatch.setattr(credentials, "active_mail_account", lambda _: replayed["gmail"])
+    monkeypatch.setattr(state, "resolve_store", lambda _owner, **_: store)
+    monkeypatch.setattr(followups, "resolve_pod_log_key", lambda: KEY)
+    monkeypatch.setattr(
+        "hushh_mcp.services.mail_overview.OverviewMailReader", lambda **_: box.reader()
+    )
+
+    async def brief(connection):
+        return await followups.run_mail(
+            "brief",
+            followups.BriefSelection(account=account, connection=connection),
+            owner="owner",
+            check=AsyncMock(),
+            consent_token="consent",  # noqa: S106
+            model_factory=object,
+            progressive=True,
+        )
+
+    box.calls.clear()
+    with pytest.raises(HTTPException, match="MAIL_CONNECTION_CHANGED"):
+        await brief(original.credential_id)
+    frames = [frame async for frame in await brief(current.credential_id)]
+
+    assert frames[0]["scan"]["saved"] and frames[0]["scan"]["mode"] == "update"
+    assert frames[-1]["scan"]["complete"] and frames[-1]["coverage"]["window_days"] == stored_days
+    assert frames[-1]["attention"] == first["attention"]
+    assert not box.calls["scan_page"] and model.messages == 4
+    assert saved_window(log, credential=original.credential_id) == stored_days
+
+    monkeypatch.setattr("hushh_mcp.services.pod_owner_cloud.pod_owner_user_id", lambda: "owner")
+    monkeypatch.setattr(connect_service, "_revoke_unless_shared", AsyncMock(return_value=True))
+    stale_clear = await connect_service.disconnect(
+        journal, hushh_id="hid", connector_id="gmail", expected_credential_id=original.credential_id
+    )
+    assert stale_clear is None and saved_window(log, original.credential_id) == stored_days
+
+    assert await connect_service.disconnect(
+        journal, hushh_id="hid", connector_id="gmail", expected_credential_id=current.credential_id
+    )
+    assert original.credential_id not in json.loads(log._store.data[LEDGER_KEY])["mailboxes"]
+    readded = await connect(original.credential_id, 4)
+    # Reusing the old OAuth envelope ID cannot revive the previous mailbox identity.
+    assert readded.gmail_mailbox_id != legacy.gmail_mailbox_id
+    fresh = await store.load(
+        readded.gmail_mailbox_id, "subject", state.fingerprint(state.model_identity()), NOW
+    )
+    assert fresh.window["days"] is None and fresh.scan["state"] == "first"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("existing", [None, 1, 30, 90])
+async def test_an_old_tabs_choice_is_acknowledged_without_replacing_a_saved_range(
+    monkeypatch, shipped_default, existing
+):
+    from hushh_mcp.services import pod_mail_followups as followups
+
+    selection = followups.BriefSelection.model_validate(
+        {"account": "slot", "connection": "grant", "scan_window_days": 7}
+    )
     Model(monkeypatch)
-    box, (_log, store) = Mailbox(), pod()
-    questions(box, 3)
-    for bogus in (0, 2, 14, 365, -7, "7", True):
-        frames = await sync(box, store, window_days=bogus)
-        assert frames[-1]["window"]["needed"] and box.calls == Counter()
+    box, (log, store) = Mailbox(), pod()
+    questions(box, 2, days=0.5)
+    if existing is not None:
+        await keep_window(store, existing)
+
+    frames = await sync(box, store, window_days=selection.scan_window_days)
+    effective = existing or 7
+    assert frames[-1]["scan"]["complete"]
+    assert frames[-1]["window"] == {"days": effective, "needed": False}
+    assert saved_window(log) == effective
+    assert box.calls["scan_page"] > 0
 
 
 @pytest.mark.asyncio
-async def test_a_mailbox_read_before_the_choice_existed_keeps_its_window_and_is_never_asked(
-    monkeypatch,
+async def test_a_second_run_never_widens_or_resets_the_window_of_a_scan_that_has_begun(
+    monkeypatch, shipped_default
+):
+    model = Model(monkeypatch)
+    box, (log, store) = Mailbox(), pod()
+    aged(box, 5, days=3)
+    aged(box, 5, days=60, start=10)
+    first = (await sync(box, store, wall=lambda: NOW))[-1]
+    assert first["coverage"]["messages"] == 5 and model.messages == 5
+
+    again = (await sync(box, store, wall=lambda: NOW))[-1]
+    assert again["coverage"]["window_days"] == 7 and again["coverage"]["messages"] == 5
+    assert model.messages == 5 and saved_window(log) == 7
+
+
+@pytest.mark.asyncio
+async def test_a_mailbox_read_before_it_had_a_window_keeps_it_and_is_never_given_the_default(
+    monkeypatch, shipped_default
 ):
     model = Model(monkeypatch)
     box, (log, store) = Mailbox(), pod()
@@ -1716,30 +1876,35 @@ async def test_a_mailbox_read_before_the_choice_existed_keeps_its_window_and_is_
     box.calls.clear()
 
     restarted = SealedStore(log, owner="owner", hushh_id="hid")
-    frames = await ask(box, restarted)
+    frames = await sync(box, restarted)
 
     assert frames[0]["scan"]["saved"] and len(frames[0]["attention"]) == 6
-    assert frames[-1]["window"]["days"] == 21 and frames[-1]["window"]["needed"] is False
+    assert frames[-1]["coverage"]["window_days"] == 21
     assert frames[-1]["scan"]["complete"] and model.messages == 6  # nothing was read or asked twice
 
 
 @pytest.mark.asyncio
-async def test_a_mailbox_with_no_mail_in_the_window_still_records_the_choice(monkeypatch):
+async def test_a_mailbox_with_no_mail_in_the_window_is_not_read_for_the_first_time_again(
+    monkeypatch, shipped_default
+):
     Model(monkeypatch)
-    box, (_log, store) = Mailbox(), pod()
+    box, (log, store) = Mailbox(), pod()
     aged(box, 3, days=50)
-    last = (await sync(box, store, window_days=7))[-1]
-    assert last["scan"]["complete"] and last["attention"] == []
-    assert (await ask(box, store))[-1]["window"]["needed"] is False
+    first = await sync(box, store)
+    assert first[0]["scan"]["mode"] == "first"
+    assert first[-1]["scan"]["complete"] and first[-1]["attention"] == []
+    assert (await sync(box, store))[0]["scan"]["mode"] == "update" and saved_window(log) == 7
 
 
 @pytest.mark.asyncio
-async def test_a_lost_history_position_never_reads_further_back_than_the_window(monkeypatch):
+async def test_a_lost_history_position_never_reads_further_back_than_the_window(
+    monkeypatch, shipped_default
+):
     model = Model(monkeypatch)
     box, (_log, store) = Mailbox(), pod()
     aged(box, 4, days=2)
     aged(box, 4, days=40, start=10)
-    await sync(box, store, window_days=7, wall=lambda: NOW)
+    await sync(box, store, wall=lambda: NOW)
     spent = model.messages
     assert spent == 4
 
@@ -1748,7 +1913,7 @@ async def test_a_lost_history_position_never_reads_further_back_than_the_window(
     box.queries.clear()
     recovered = (await sync(box, store, wall=lambda: NOW))[-1]
 
-    assert recovered["scan"]["complete"] and recovered["window"]["days"] == 7
+    assert recovered["scan"]["complete"] and recovered["coverage"]["window_days"] == 7
     assert recovered["coverage"]["messages"] == 5 and model.messages == spent + 1
     lows = [int(q.split("after:")[1].split()[0]) for q in box.queries if "after:" in q]
     assert lows and all(low >= int(NOW - 7 * DAY) - 1 for low in lows)
@@ -1818,13 +1983,13 @@ async def test_reading_archiving_and_categorizing_cost_no_gmail_read_and_no_mode
 
 @pytest.mark.asyncio
 async def test_a_conversation_older_than_the_window_that_is_starred_later_is_read_by_a_targeted_sync(
-    monkeypatch,
+    monkeypatch, shipped_default
 ):
     model = Model(monkeypatch)
     box, (_log, store) = Mailbox(), pod()
     box.add("old", "tOld", days=60, text="Synthetic question")
     aged(box, 3, days=2)
-    first = (await sync(box, store, window_days=7, wall=lambda: NOW))[-1]
+    first = (await sync(box, store, wall=lambda: NOW))[-1]
     assert first["coverage"]["messages"] == 3 and model.messages == 3
     box.calls.clear()
 
@@ -1833,7 +1998,7 @@ async def test_a_conversation_older_than_the_window_that_is_starred_later_is_rea
 
     # Only that conversation was read: no listing, no widening of the scan.
     assert box.calls["scan_page"] == 0 and box.calls["thread_states"] == 1
-    assert after["window"]["days"] == 7 and len(after["attention"]) == 4
+    assert after["coverage"]["window_days"] == 7 and len(after["attention"]) == 4
     assert [c for c in after["attention"] if c.get("signals", {}).get("starred")]
 
 
@@ -1994,24 +2159,26 @@ async def test_a_reminder_for_a_date_the_message_does_not_state_is_never_shown(m
 
 
 @pytest.mark.asyncio
-async def test_reminders_and_the_window_are_kept_per_mailbox_and_never_cross_accounts(monkeypatch):
+async def test_reminders_and_the_window_are_kept_per_mailbox_and_never_cross_accounts(
+    monkeypatch, shipped_default
+):
     Model(monkeypatch)
     one, two = Mailbox(), Mailbox()
     log, store = pod()
     text, _iso = _on(25)
     one.add("p", "tP", days=1, text=f"Please renew by {text}.")
     two.add("q", "tQ", days=1, text="Synthetic question")
-    first = (await sync(one, store, credential="grant-one", subject="one", window_days=30))[-1]
+    await keep_window(store, 30, credential="grant-one", subject="one")
+    first = (await sync(one, store, credential="grant-one", subject="one"))[-1]
     other = SealedStore(log, owner="owner", hushh_id="hid")
-    second = (await ask(two, other, credential="grant-two", subject="two"))[-1]
+    second = (await sync(two, other, credential="grant-two", subject="two"))[-1]
 
-    assert len(first["reminders"]) == 1
-    # The second mailbox has made no choice of its own, so it is asked and reads nothing.
-    assert second["window"]["needed"] and second["reminders"] == [] and two.calls == Counter()
-    third = (await sync(two, other, credential="grant-two", subject="two", window_days=7))[-1]
-    assert third["reminders"] == [] and third["window"]["days"] == 7
-    saved = json.loads(log._store.data[LEDGER_KEY])["mailboxes"]
-    assert saved["grant-one"]["window"]["days"] == 30 and saved["grant-two"]["window"]["days"] == 7
+    assert len(first["reminders"]) == 1 and first["coverage"]["window_days"] == 30
+    # A second mailbox added later has no window of its own, so it starts at 7 days and is read at
+    # once; the first keeps its 30.
+    assert second["reminders"] == [] and second["coverage"]["window_days"] == 7
+    assert two.calls["scan_page"] > 0
+    assert saved_window(log, "grant-one") == 30 and saved_window(log, "grant-two") == 7
 
 
 # -- a message that settles a request is read before the request ---------------------------------
