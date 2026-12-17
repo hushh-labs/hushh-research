@@ -26,6 +26,11 @@ import {
 } from "@/lib/consent/financial-plaid-export-refresh";
 import { ROUTES } from "@/lib/navigation/routes";
 import { OwnerFacingConsentError, ownerFacingConsentError } from "@/lib/consent/consent-owner-copy";
+import { AuthService } from "@/lib/services/auth-service";
+import {
+  ConsentCenterService,
+  type ConsentCenterEntry,
+} from "@/lib/services/consent-center-service";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { approvePaidOwnerTerms, isPkmScope, usePaidApprovalState } from "@/lib/consent/paid-owner-approval";
 import type { NegativeNetAcknowledgement } from "@/lib/services/scope-commerce-service";
@@ -178,12 +183,67 @@ const APPROVE_FAILED = "Could not allow this. Nothing was shared.";
 const DENY_FAILED = "Could not decline this. Try again.";
 const REVOKE_FAILED = "Could not stop sharing. Try again.";
 const REVOKE_ALREADY_ENDED = "This access had already ended. Nothing more to stop.";
+const REVOKE_STILL_ON = "Sharing is still on. Try again.";
+const REVOKE_UNCONFIRMED =
+  "We could not confirm whether sharing stopped. Check Active, then try again.";
+
+/** The lifecycle's stable error code, peeled from the route's envelopes. */
+function envelopeCode(body: string): string | null {
+  let current: unknown = body;
+  for (let depth = 0; depth < 3; depth += 1) {
+    if (typeof current !== "string") break;
+    try {
+      current = JSON.parse(current);
+    } catch {
+      return null;
+    }
+    const record = current as { error?: unknown; detail?: unknown; code?: unknown } | null;
+    const detail = record?.detail as { code?: unknown } | undefined;
+    if (detail && typeof detail === "object" && typeof detail.code === "string") return detail.code;
+    if (typeof record?.code === "string") return record.code;
+    current = record?.error ?? record?.detail;
+  }
+  return null;
+}
+
+/**
+ * The live grants for this scope (and person, when known), read from the
+ * server without any cache. `null` when the read itself failed.
+ */
+async function readLiveGrants(
+  userId: string,
+  scope: string,
+  counterpartId?: string | null,
+): Promise<ConsentCenterEntry[] | null> {
+  try {
+    const idToken = await AuthService.getIdToken();
+    if (!idToken) return null;
+    const page = await ConsentCenterService.listEntries({
+      idToken,
+      userId,
+      surface: "active",
+      limit: 100,
+      force: true,
+    });
+    if (page.has_more) return null;
+    return page.items.filter(
+      (entry) =>
+        entry.scope === scope &&
+        (!counterpartId || entry.counterpart_id === counterpartId),
+    );
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Why a stop failed, in words the owner can act on. A missing or expired
  * unlock is the common cause; anything else keeps the generic sentence.
  */
-export function revokeFailureSentence(status: number): string | null {
+export function revokeFailureSentence(status: number, code?: string | null): string | null {
+  if (status === 409 && code === "CONSENT_GRANT_AMBIGUOUS") {
+    return "More than one person has this access, so nothing was stopped. Open the person in Consent and stop it there.";
+  }
   if (status === 401) {
     return "Your unlock expired, so sharing did not stop. Unlock One, then try again.";
   }
@@ -934,44 +994,63 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
     (
       scope: string,
       requestId?: string | null,
-      options?: { quiet?: boolean },
+      options?: {
+        quiet?: boolean;
+        /** Whose access this is; lets a stale request id be re-targeted safely. */
+        counterpartId?: string | null;
+      },
     ): Promise<void> => {
       const normalizedScope = scope.trim();
-      const actionKey = `revoke:${normalizedScope}`;
+      const normalizedRequestId = String(requestId || "").trim() || undefined;
+      // Two people can hold the same scope; the lock is per grant, not per scope.
+      const actionKey = `revoke:${normalizedScope}:${normalizedRequestId ?? ""}`;
       return runWithActionLock(
         { key: actionKey, kind: "revoke", scope: normalizedScope },
         async () => {
       if (!userId) return;
 
-      const promise = (async () => {
-        const vaultOwnerToken = getVaultOwnerToken();
-        const response = await ApiService.revokeConsent({
+      const sendRevoke = (targetRequestId: string | undefined) =>
+        ApiService.revokeConsent({
           userId,
           scope: normalizedScope,
-          requestId: String(requestId || "").trim() || undefined,
+          requestId: targetRequestId,
           // Revoke is consent-gated; always include the VAULT_OWNER token explicitly.
           // (On native builds, relying on sessionStorage can be flaky across webview lifecycles.)
-          token: vaultOwnerToken || "",
+          token: getVaultOwnerToken() || "",
         });
+      const failure = async (response: Response): Promise<never> => {
+        const errorText = await response.text();
+        const detail = new Error(extractConsentActionError(errorText, REVOKE_FAILED));
+        const sentence = revokeFailureSentence(response.status, envelopeCode(errorText));
+        if (sentence) throw new OwnerFacingConsentError(sentence, { cause: detail });
+        throw detail;
+      };
 
-        if (response.status === 404) {
-          // Nothing active matched: the access already ended (stopped on
-          // another screen, or expired). The owner's goal is met, so this is
-          // an idempotent success that refreshes every list, not a failure.
-          await response.text().catch(() => "");
-          return { lockVault: false, alreadyEnded: true };
+      const promise = (async (): Promise<{ lockVault?: boolean; alreadyEnded?: boolean }> => {
+        const response = await sendRevoke(normalizedRequestId);
+        if (response.ok) return response.json();
+        const errorText = await response.clone().text().catch(() => "");
+        // Only the lifecycle's own "no live grant matched" may lead to "already
+        // ended", and only after the server confirms nothing live remains. A
+        // bare 404 (missing route or proxy) is an ordinary failure.
+        if (response.status !== 404 || envelopeCode(errorText) !== "CONSENT_GRANT_NOT_FOUND") {
+          return failure(response);
         }
-        if (!response.ok) {
-          const errorText = await response.text();
-          const detail = new Error(extractConsentActionError(errorText, REVOKE_FAILED));
-          const sentence = revokeFailureSentence(response.status);
-          if (sentence) throw new OwnerFacingConsentError(sentence, { cause: detail });
-          throw detail;
+        const live = await readLiveGrants(userId, normalizedScope, options?.counterpartId);
+        if (live === null) {
+          throw new OwnerFacingConsentError(REVOKE_UNCONFIRMED);
         }
-
-        // Check if backend signals to lock vault (for VAULT_OWNER revocation)
-        const data = await response.json();
-        return data;
+        if (live.length === 0) return { lockVault: false, alreadyEnded: true };
+        const renewed = live.length === 1 ? String(live[0]?.request_id || "").trim() : "";
+        // A renewed grant for the same person keeps the scope with a new
+        // request id. Stop that exact grant once, and only when the person is
+        // known; otherwise say plainly that sharing is still on.
+        if (options?.counterpartId && renewed && renewed !== normalizedRequestId) {
+          const retry = await sendRevoke(renewed);
+          if (retry.ok) return retry.json();
+          return failure(retry);
+        }
+        throw new OwnerFacingConsentError(REVOKE_STILL_ON);
       })();
 
       if (!options?.quiet) {

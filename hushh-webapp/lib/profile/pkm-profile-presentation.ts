@@ -39,6 +39,10 @@ export type PkmDomainAccessPresentation = NaturalAccessEntry & {
   scope: string;
   counterpartType: ConsentCenterEntry["counterpart_type"];
   counterpartUserId?: string | null;
+  /** The exact grant to stop; a scope alone can match several people. */
+  requestId: string | null;
+  /** Paid access carries refund wording in the stop confirmation. */
+  isPaid: boolean;
   domainKey: string;
   domainTitle: string;
 };
@@ -327,6 +331,8 @@ export function buildPkmDomainPresentation(params: {
       scope: String(grant?.scope || ""),
       counterpartType: grant?.counterpart_type || "developer",
       counterpartUserId: grant?.counterpart_id || null,
+      requestId: grant?.request_id || null,
+      isPaid: grant?.metadata?.commercial_required === true,
       domainKey: params.domain.key,
       domainTitle: params.domain.displayName,
     };

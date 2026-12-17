@@ -579,6 +579,9 @@ function ProfilePageContent({
   // Every stop confirms first, here as in the Consent list, detail and History.
   const [pendingAccessStop, setPendingAccessStop] = useState<{
     scope: string;
+    requestId: string | null;
+    counterpartId: string | null;
+    isPaid: boolean;
     counterpartLabel: string;
     informationLabel: string | null;
   } | null>(null);
@@ -1318,7 +1321,7 @@ function ProfilePageContent({
       if (!handleEditFinancialContextEntry(entity)) return;
       setNativeContextError(null); setNativeContextOpen(true);
     },
-    revoke: scope => handleRevoke(scope, undefined, { quiet: true }),
+    revoke: grant => handleRevoke(grant.scope, grant.requestId, { quiet: true, counterpartId: grant.counterpartUserId ?? null }),
   });
   useBackLayer(pathname, nativeMemoryActive && !nativeMemoryWebBody && nativeMemory.nested ? 3 : 0, nativeMemory.back,
     isPanePresentation ? { profile_pane: "1" } : undefined);
@@ -4626,6 +4629,9 @@ function ProfilePageContent({
                 );
                 setPendingAccessStop({
                   scope,
+                  requestId: grant?.requestId ?? null,
+                  counterpartId: grant?.counterpartUserId ?? null,
+                  isPaid: grant?.isPaid === true,
                   counterpartLabel: selectedConnection.requesterLabel,
                   informationLabel:
                     grant?.readableAccessLabel || grant?.domainTitle || null,
@@ -4639,10 +4645,15 @@ function ProfilePageContent({
               }}
               counterpartLabel={pendingAccessStop?.counterpartLabel ?? "this person"}
               informationLabel={pendingAccessStop?.informationLabel ?? null}
+              isPaid={pendingAccessStop?.isPaid ?? false}
               onConfirm={() => {
                 const stop = pendingAccessStop;
                 setPendingAccessStop(null);
-                if (stop) void handleRevoke(stop.scope);
+                if (stop) {
+                  void handleRevoke(stop.scope, stop.requestId, {
+                    counterpartId: stop.counterpartId,
+                  });
+                }
               }}
             />
           </div>
