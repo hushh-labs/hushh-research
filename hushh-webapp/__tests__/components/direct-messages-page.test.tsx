@@ -50,6 +50,8 @@ const mocks = vi.hoisted(() => {
     search: "person=person-1",
     signedIn: true,
     listConversations: vi.fn(),
+    getChatPreferences: vi.fn(),
+    setChatMuted: vi.fn(),
     listConnectionsPage: vi.fn(),
     getConversationWithPerson: vi.fn(),
     getConversationMessages: vi.fn(),
@@ -123,6 +125,10 @@ vi.mock("@/hooks/use-auth", () => ({
     userId: mocks.signedIn ? mocks.user.uid : null,
     loading: false,
   }),
+}));
+
+vi.mock("@/lib/services/direct-message-preferences-service", () => ({
+  DirectMessagePreferencesService: { get: mocks.getChatPreferences, setMuted: mocks.setChatMuted },
 }));
 
 vi.mock("@/components/app-ui/app-page-shell", () => ({
@@ -296,6 +302,8 @@ describe("DirectMessagesPage", () => {
       canSend: true,
       disconnectedNotice: null,
     });
+    mocks.getChatPreferences.mockReset().mockResolvedValue({ conversationId: mocks.conversation.id, muted: false });
+    mocks.setChatMuted.mockReset().mockResolvedValue({ conversationId: mocks.conversation.id, muted: true });
     mocks.getConversationMessages.mockResolvedValue({
       conversation: mocks.conversation,
       items: [],
@@ -390,6 +398,18 @@ describe("DirectMessagesPage", () => {
     return { create, revoke, enterViewport, decode };
   }
 
+  it("saves People mute from the existing chat menu with its current conversation", async () => {
+    renderConnectionThread();
+    const group = await screen.findByRole("group", { name: "Ankit Kumar Singh chat" });
+    fireEvent.keyDown(within(group).getByRole("button", { name: "Chat options" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Mute chat" }));
+    expect(await screen.findByRole("menuitem", { name: "Unmute chat" })).toBeVisible();
+    expect(mocks.setChatMuted).toHaveBeenCalledWith(expect.objectContaining({
+      idToken: "test-token", conversationId: "conversation-1", muted: true,
+    }));
+    expect(mocks.deleteConversation).not.toHaveBeenCalled();
+  });
+
   it("keeps message info current through receipt refresh and hides it when the row is removed", async () => {
     mocks.liveMessageEvents = true;
     let stream!: ReadableStreamDefaultController<Uint8Array>;
@@ -401,11 +421,11 @@ describe("DirectMessagesPage", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
     const dialog = screen.getByRole("dialog", { name: "Message info" });
     expect(dialog).toHaveTextContent("Awaiting receipt");
-    const updated = { ...outgoing, deliveredAt: "2026-10-06T10:02:00Z", readAt: "2026-10-06T10:03:00Z" };
+    const updated = { ...outgoing, deliveredAt: "2026-10-06T10:02:00Z", deliveryAcknowledgedAt: "2026-10-06T10:02:00Z", readAt: "2026-10-06T10:03:00Z" };
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [updated], canSend: true, nextBefore: null });
     await act(async () => stream.enqueue(new TextEncoder().encode("event: direct_message\ndata: {\"conversationId\":\"conversation-1\"}\n\n")));
-    await waitFor(() => expect(dialog).toHaveTextContent("Confirmed"));
-    expect(dialog.querySelectorAll("time")).toHaveLength(2);
+    await waitFor(() => expect(dialog.querySelectorAll("time")).toHaveLength(3));
+    expect(dialog.querySelector('time[datetime="2026-10-06T10:02:00.000Z"]')).not.toBeNull();
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [{ ...updated, deletedForEveryoneAt: "2026-10-06T10:04:00Z" }], canSend: true, nextBefore: null });
     await act(async () => stream.enqueue(new TextEncoder().encode("event: direct_message\ndata: {\"conversationId\":\"conversation-1\"}\n\n")));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Message info" })).not.toBeInTheDocument());
