@@ -644,6 +644,7 @@ def _evidence_out(
     account: str,
     seal: Callable[..., str] = seal_source_id,
     every_quote: bool = False,
+    include_sender_address: bool = False,
 ) -> list[dict[str, Any]]:
     """One entry per message, or (every_quote) one per distinct quote: an update that rests on two
     lines of one message shows both."""
@@ -660,6 +661,13 @@ def _evidence_out(
                     owner_user_id=owner_user_id, account=account, message_id=message.message_id
                 ),
                 "from": "You" if message.direction == "sent" else message.person,
+                **(
+                    {"sender_address": message.from_address}
+                    if include_sender_address
+                    and message.direction == "received"
+                    and message.from_address
+                    else {}
+                ),
                 "on": message.at.date().isoformat(),
                 "direction": message.direction,
                 "quote": quote,
@@ -1062,7 +1070,11 @@ def _verify_obligation(
         "status": status,
         "draft": draft,
         "evidence": _evidence_out(
-            evidence, owner_user_id=owner_user_id, account=account, seal=seal
+            evidence,
+            owner_user_id=owner_user_id,
+            account=account,
+            seal=seal,
+            include_sender_address=True,
         ),
         "resolution": (
             _evidence_out([settled], owner_user_id=owner_user_id, account=account, seal=seal)[0]
