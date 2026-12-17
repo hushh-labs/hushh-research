@@ -486,7 +486,8 @@ function BriefLane({ owner, vaultKey, epoch, scope: briefScope, account, connect
       }).catch((error: unknown) => {
         if (!current()) return;
         const failures = (backoff.current.get(briefScope)?.failures ?? 0) + 1;
-        if (isMailAccessChanged(error)) {
+        // A connection that changed mid-read settles by itself; one that must be reconnected does not.
+        if (isMailAccessChanged(error) && error.code !== "MAIL_CONNECTION_CHANGED") {
           backoff.current.set(briefScope, { failures, retryAt: Number.POSITIVE_INFINITY, blocked: true });
           summarize(false, true);
           return;
