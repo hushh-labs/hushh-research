@@ -2251,7 +2251,7 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   background: color-mix(in srgb, var(--chat-muted, var(--muted-foreground)) 22%, transparent);
   color: var(--chat-surface, var(--background));
   cursor: pointer;
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
+  transition: background-color 140ms ease, opacity 140ms ease;
 }
 
 .inboxSearchClear:hover,
@@ -2265,7 +2265,7 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
 }
 
 .inboxSearchClear:active {
-  transform: scale(0.9);
+  opacity: 0.78;
 }
 
 .messageFeedItem article {
@@ -2301,11 +2301,11 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease;
+  transition: background-color 140ms ease, opacity 140ms ease;
 }
 
 .latestControl:active:not(:disabled) {
-  transform: translateX(-50%) scale(0.96);
+  opacity: 0.82;
 }
 
 .voiceButton,
@@ -2313,16 +2313,15 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
 .backButton,
 .headerAction,
 .refreshButton {
-  transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, color 140ms ease;
+  transition: background-color 140ms ease, color 140ms ease, opacity 140ms ease;
 }
 
-.sendButton:active:not(:disabled),
 .voiceButton:active:not(:disabled),
 .attachButton:active:not(:disabled),
 .backButton:active:not(:disabled),
 .headerAction:active:not(:disabled),
 .refreshButton:active:not(:disabled) {
-  transform: scale(0.94);
+  opacity: 0.82;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2336,19 +2335,5 @@ article[data-message-role="user"] .reactionChip { justify-items: end; }
   .headerAction,
   .refreshButton {
     transition: none;
-  }
-
-  .inboxSearchClear:active,
-  .sendButton:active:not(:disabled),
-  .voiceButton:active:not(:disabled),
-  .attachButton:active:not(:disabled),
-  .backButton:active:not(:disabled),
-  .headerAction:active:not(:disabled),
-  .refreshButton:active:not(:disabled) {
-    transform: none;
-  }
-
-  .latestControl:active:not(:disabled) {
-    transform: translateX(-50%);
   }
 }
