@@ -177,6 +177,21 @@ function quietConsentError(error: unknown, fallback: string): Error {
 const APPROVE_FAILED = "Could not allow this. Nothing was shared.";
 const DENY_FAILED = "Could not decline this. Try again.";
 const REVOKE_FAILED = "Could not stop sharing. Try again.";
+const REVOKE_ALREADY_ENDED = "This access had already ended. Nothing more to stop.";
+
+/**
+ * Why a stop failed, in words the owner can act on. A missing or expired
+ * unlock is the common cause; anything else keeps the generic sentence.
+ */
+export function revokeFailureSentence(status: number): string | null {
+  if (status === 401) {
+    return "Your unlock expired, so sharing did not stop. Unlock One, then try again.";
+  }
+  if (status === 429) {
+    return "Too many changes at once, so sharing did not stop. Wait a moment, then try again.";
+  }
+  return null;
+}
 const NOTHING_TO_SHARE = "There is nothing to share for this yet. Nothing was shared.";
 
 // ============================================================================
@@ -939,9 +954,19 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
           token: vaultOwnerToken || "",
         });
 
+        if (response.status === 404) {
+          // Nothing active matched: the access already ended (stopped on
+          // another screen, or expired). The owner's goal is met, so this is
+          // an idempotent success that refreshes every list, not a failure.
+          await response.text().catch(() => "");
+          return { lockVault: false, alreadyEnded: true };
+        }
         if (!response.ok) {
           const errorText = await response.text();
-          throw new Error(extractConsentActionError(errorText, REVOKE_FAILED));
+          const detail = new Error(extractConsentActionError(errorText, REVOKE_FAILED));
+          const sentence = revokeFailureSentence(response.status);
+          if (sentence) throw new OwnerFacingConsentError(sentence, { cause: detail });
+          throw detail;
         }
 
         // Check if backend signals to lock vault (for VAULT_OWNER revocation)
@@ -953,7 +978,8 @@ export function useConsentActions(options: UseConsentActionsOptions = {}) {
         toast.promise(promise, {
           id: actionKey,
           loading: "Stopping...",
-          success: () => "Sharing stopped.",
+          success: (result: { alreadyEnded?: boolean } | undefined) =>
+            result?.alreadyEnded ? REVOKE_ALREADY_ENDED : "Sharing stopped.",
           error: (err) => ownerFacingConsentError(err, REVOKE_FAILED),
           duration: 3000,
         });

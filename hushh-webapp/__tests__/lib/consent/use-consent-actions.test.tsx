@@ -606,7 +606,7 @@ describe("useConsentActions owner-facing toasts", () => {
     );
     const shown = renderError(options, error as Error);
     expect(shown).not.toMatch(/token/i);
-    expect(shown).toBe("Could not stop sharing. Try again.");
+    expect(shown).toBe("Your unlock expired, so sharing did not stop. Unlock One, then try again.");
   });
 
   it("falls back when the revoke route hands over an envelope it cannot unwrap", async () => {
@@ -717,10 +717,55 @@ describe("useConsentActions quiet rejections", () => {
       result.current.handleRevoke("attr.profile.city", null, { quiet: true }),
     );
 
-    expect(error.message).toBe("Could not stop sharing. Try again.");
+    expect(error.message).toBe(
+      "Your unlock expired, so sharing did not stop. Unlock One, then try again.",
+    );
     expect(error.message).not.toMatch(/[{}"]|detail|token/i);
-    expect((error.cause as Error).message).toBe("Token validation failed.");
+    expect(((error.cause as Error).cause as Error).message).toBe("Token validation failed.");
     expect(mocks.toastPromise).not.toHaveBeenCalled();
+  });
+
+  it("treats a stop of access that already ended as done and refreshes the lists", async () => {
+    mocks.revokeConsent.mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: "No active consent found for the requested scope" }), {
+        status: 404,
+      }),
+    );
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+
+    await act(async () => {
+      await result.current.handleRevoke("attr.profile.city", null, { quiet: true });
+    });
+
+    expect(mocks.onConsentMutated).toHaveBeenCalledWith("user-1");
+  });
+
+  it("says the stop already happened when the grant had ended", async () => {
+    mocks.revokeConsent.mockResolvedValueOnce(new Response("{}", { status: 404 }));
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+
+    await act(async () => {
+      await result.current.handleRevoke("attr.profile.city");
+    });
+
+    const { promise, options } = lastToastPromise();
+    expect(renderSuccess(options, await promise)).toBe(
+      "This access had already ended. Nothing more to stop.",
+    );
+  });
+
+  it("keeps the generic stop failure for a server error", async () => {
+    mocks.revokeConsent.mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: "Internal error" }), { status: 500 }),
+    );
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+
+    const error = await rejection(() =>
+      result.current.handleRevoke("attr.profile.city", null, { quiet: true }),
+    );
+
+    expect(error.message).toBe("Could not stop sharing. Try again.");
+    expect(mocks.onConsentMutated).not.toHaveBeenCalled();
   });
 
   it("refreshes live Plaid projection before standard PKM financial approval and surfaces relink guidance", async () => {
