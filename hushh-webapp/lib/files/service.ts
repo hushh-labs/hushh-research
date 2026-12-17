@@ -32,6 +32,8 @@ export type FileEntry = {
   receivedHash: string;
   state: "uploading" | "ready" | "trashed";
   revision: number;
+  /** Milliseconds; present on the owner's own agent. */
+  updatedAt?: number;
   organization?: { state: string; code?: string };
 };
 export type FilesSearchHit = FileEntry & {
@@ -343,6 +345,9 @@ export const FilesService = {
     notifyPodFilesUpdated(operation);
     return res;
   },
+  /** Recently changed files across folders (own agent). */
+  recent: async (signal?: AbortSignal) =>
+    (await json<{ entries: FileEntry[] }>("recent", undefined, "GET", signal)).entries,
   /** Owner search over names and words inside small text files (own agent). */
   search: async (query: string, signal?: AbortSignal) => {
     const res = await json<{ entries: FilesSearchHit[] }>(

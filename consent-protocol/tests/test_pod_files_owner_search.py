@@ -53,3 +53,21 @@ async def test_search_skips_trashed_files_and_empty_queries(library):
     await library.mutate(entry["id"], revision=entry["revision"], operation="trash", confirmed=True)
     assert (await pod_files.search_files(owner={}, q="launch"))["entries"] == []
     assert (await pod_files.search_files(owner={}, q="  "))["entries"] == []
+
+
+async def test_recent_lists_ready_files_from_every_folder_newest_first(library, monkeypatch):
+    clock = iter(range(1_000, 10_000, 10))
+    monkeypatch.setattr("time.time", lambda: next(clock))
+    folder = await library.create(
+        name="Receipts", parent="root", size=0, request_id="req-folder", folder=True
+    )
+    await _upload(library, "old.txt", b"a")
+    await _upload(library, "nested.txt", b"b", parent=folder["id"])
+    trashed = await _upload(library, "gone.txt", b"c")
+    await library.mutate(
+        trashed["id"], revision=trashed["revision"], operation="trash", confirmed=True
+    )
+
+    names = [item["name"] for item in (await pod_files.recent_files(owner={}))["entries"]]
+
+    assert names == ["nested.txt", "old.txt"]

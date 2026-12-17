@@ -45,6 +45,8 @@ import { FilesEmptyTrash } from "./files-delete-forever";
 import { useFileTextSave } from "@/lib/files/use-file-text-save";
 import { useFilesContentSearch } from "@/lib/files/use-files-content-search";
 import { FilesSearchResults } from "./files-search-results";
+import { useFilesRecent } from "@/lib/files/use-files-recent";
+import { FilesRecent } from "./files-recent";
 import {
   classifyFileLinkFailure,
   isFileLinkId,
@@ -182,6 +184,12 @@ export function FilesWorkspace({
     owner: userId,
     entries,
     enabled: available && !trash && !inWikiFolder,
+  });
+  const recentItems = useFilesRecent({
+    hosting,
+    owner: userId,
+    entries,
+    enabled: available && !trash && parent === "root",
   });
   const switchFilesSection = useCallback((value: "files" | "wiki") => {
     setSelectMode(false);
@@ -1049,6 +1057,16 @@ export function FilesWorkspace({
                     onChange={(value) => setEdit({ ...edit, value })}
                     onSave={saveEdit}
                     onCancel={() => setEdit(null)}
+                  />
+                ) : null}
+                {parent === "root" && !trimmedQuery ? (
+                  <FilesRecent
+                    items={recentItems}
+                    onOpenFile={(entryItem) => openEntryRef.current(entryItem)}
+                    onOpenWiki={(page) => {
+                      setSelectedWikiPageFromSearch(page.pageId);
+                      setFolders(WIKI_FOLDERS);
+                    }}
                   />
                 ) : null}
                 <FilesSearchResults
