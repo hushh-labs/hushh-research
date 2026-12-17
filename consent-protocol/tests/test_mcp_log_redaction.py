@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 import httpx
 import pytest
@@ -186,10 +187,63 @@ def test_sdk_failure_keeps_provider_status_but_never_its_message() -> None:
 
     assert SensitiveLogFilter().filter(record)
 
-    assert record.getMessage() == (
-        "SDK failure type=ClientError status_code=400 status=INVALID_ARGUMENT"
+    message = record.getMessage()
+    assert message.startswith(
+        "SDK failure type=ClientError status_code=400 status=INVALID_ARGUMENT at="
     )
+    assert "PRIVATE_PROMPT" not in message
     assert record.exc_info is None
+
+
+def test_sdk_failure_names_where_it_was_raised_but_never_its_message() -> None:
+    """65 UAT chat turns ended as a bare ``ValueError`` that no log could place."""
+    import sys
+
+    from hushh_mcp.one_adk.plaid_connector_tools import validate_plaid_tool_request
+
+    def failure(call) -> str:
+        try:
+            call()
+        except Exception:
+            record = logging.LogRecord(
+                name="google_adk.google.adk.workflow._node_runner",
+                level=logging.ERROR,
+                pathname=__file__,
+                lineno=1,
+                msg="Node execution failed with exception",
+                args=(),
+                exc_info=sys.exc_info(),
+            )
+        assert SensitiveLogFilter().filter(record)
+        return record.getMessage()
+
+    ours = failure(lambda: validate_plaid_tool_request("PRIVATE_TOOL_NAME", {}))
+    assert re.fullmatch(r"SDK failure type=ValueError at=plaid\.connector\.tools:\d+", ours), ours
+
+    # Raised inside a library: name that line and the last line of ours before it.
+    library = failure(lambda: redact_log_value_through_json("PRIVATE_BODY"))
+    assert re.fullmatch(
+        r"SDK failure type=JSONDecodeError at=decoder:\d+ via=test\.mcp\.log\.redaction:\d+",
+        library,
+    ), library
+
+
+def redact_log_value_through_json(body: str) -> object:
+    return json.loads(body)
+
+
+def test_sdk_failure_without_a_traceback_still_logs_its_type() -> None:
+    record = logging.LogRecord(
+        name="google_adk.google.adk.runners",
+        level=logging.ERROR,
+        pathname=__file__,
+        lineno=1,
+        msg="failed",
+        args=(),
+        exc_info=(ValueError, ValueError("PRIVATE"), None),
+    )
+    assert SensitiveLogFilter().filter(record)
+    assert record.getMessage() == "SDK failure type=ValueError"
 
 
 def test_sensitive_log_record_factory_redacts_third_party_logs() -> None:
