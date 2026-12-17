@@ -506,6 +506,72 @@ class ExplicitOperationTeamTest(unittest.TestCase):
                 with self.assertRaises(team.Refused): team._request_authority(env, request, read=read)
             self.assertEqual(dispatch.call_count, 1)
 
+    def test_explicit_broker_separates_runner_queue_wait_from_active_execution_deadline(self):
+        import subprocess
+        import github_team_authority as team
+        import github_security_receipt as transport
+        repository, sha = team.REPOSITORY, "a" * 40
+        request = {"kind": "operation", "surface": "uat", "id": 99, "run_attempt": 1, "head_sha": sha}
+        base_run = {"id": 11, "run_attempt": 1, "path": team.WORKFLOW, "head_branch": "main",
+                    "event": "workflow_dispatch", "repository": {"full_name": repository}, "head_sha": sha,
+                    "run_started_at": "2026-11-08T01:00:00Z", "updated_at": "2026-11-08T01:01:00Z"}
+        artifact = {"id": 12, "name": "deployment-security-11-1", "expired": False,
+                    "workflow_run": {"id": 11}, "size_in_bytes": 3, "digest": "sha256:" + "b" * 64}
+        receipt = {"schema_version": 1, "request": request, "producer": {"repository": repository,
+                   "run_id": 11, "attempt": 1, "workflow_path": team.WORKFLOW, "workflow_sha": sha},
+                   "recorded_at": "2026-11-08T01:00:30Z", "decision": {"surface": "uat"}}
+        response = subprocess.CompletedProcess([], 0, json.dumps({"workflow_run_id": 11,
+                   "html_url": f"https://github.com/{repository}/actions/runs/11"}), "")
+        self.assertEqual(team.AUTHORITY_QUEUE_WAIT_SECONDS, 1800)
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(team, "operation_source", return_value={}), \
+             patch.object(team.subprocess, "run", return_value=response) as dispatch, \
+             patch.object(transport, "archive_read", return_value=b"zip"), patch.object(transport, "unpack", return_value=receipt):
+            env = {"GITHUB_REPOSITORY": repository, "RUNNER_TEMP": folder}
+            clock = [0.0]
+            def advance(seconds):
+                clock[0] += seconds
+            # 1. Queued for 600s (> 420s active SLA) under runner congestion, then completes in 30s -> succeeds.
+            def queued_then_complete(path):
+                if path.endswith("/artifacts?per_page=100"): return {"total_count": 1, "artifacts": [artifact]}
+                if "/compare/" in path: return {"status": "identical", "merge_base_commit": {"sha": sha}}
+                current = copy.deepcopy(base_run)
+                if clock[0] < 600:
+                    current.update(status="queued", conclusion=None)
+                elif clock[0] < 630:
+                    current.update(status="in_progress", conclusion=None)
+                else:
+                    current.update(status="completed", conclusion="success")
+                return current
+            self.assertEqual(
+                team._request_authority(env, request, read=queued_then_complete, monotonic=lambda: clock[0], sleep=advance),
+                receipt["decision"],
+            )
+            self.assertEqual(clock[0], 630)
+            self.assertEqual(dispatch.call_count, 1)
+
+            # 2. Stays queued past AUTHORITY_QUEUE_WAIT_SECONDS (1800s) -> fails closed.
+            clock[0] = 0.0
+            def stuck_queued(path):
+                current = copy.deepcopy(base_run)
+                current.update(status="queued", conclusion=None)
+                return current
+            with self.assertRaisesRegex(team.Refused, "not successful"):
+                team._request_authority(env, request, read=stuck_queued, monotonic=lambda: clock[0], sleep=advance)
+            self.assertEqual(clock[0], team.AUTHORITY_QUEUE_WAIT_SECONDS)
+            self.assertEqual(dispatch.call_count, 1)
+
+            # 3. Queued 600s then hangs in_progress past AUTHORITY_WAIT_SECONDS (420s) -> fails closed at 1020s.
+            clock[0] = 0.0
+            def queued_then_hung(path):
+                current = copy.deepcopy(base_run)
+                current.update(status="queued" if clock[0] < 600 else "in_progress", conclusion=None)
+                return current
+            with self.assertRaisesRegex(team.Refused, "not successful"):
+                team._request_authority(env, request, read=queued_then_hung, monotonic=lambda: clock[0], sleep=advance)
+            self.assertEqual(clock[0], 600 + team.AUTHORITY_WAIT_SECONDS)
+            self.assertEqual(dispatch.call_count, 1)
+
     def test_broker_api_reads_classify_transport_without_exposing_response_or_retrying_denial(self):
         import subprocess
         import github_team_authority as team
