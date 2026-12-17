@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const themeState = {
   theme: "light" as string | undefined,
@@ -21,6 +21,13 @@ describe("ThemeToggleLean", () => {
     themeState.theme = "light";
     themeState.resolvedTheme = "dark";
     themeState.setTheme.mockReset();
+  });
+
+  afterEach(async () => {
+    // The previous transition can still reapply its palette on the next frame.
+    await waitFor(() => {
+      expect(document.documentElement.dataset.themeTransitioning).toBeUndefined();
+    });
   });
 
   it("uses the persisted preference while the provider is unavailable", async () => {

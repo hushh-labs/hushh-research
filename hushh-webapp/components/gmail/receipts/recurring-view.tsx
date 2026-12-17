@@ -127,22 +127,22 @@ export function RecurringView({ rows, onOpenReceipt }: { rows: readonly RecentRe
     <div className="space-y-4" data-testid="recurring-view" role="tabpanel" id="receipts-panel-recurring" aria-labelledby="receipts-view-recurring">
       <div className="space-y-2">
         <h3 className={cn(styles.chooserTitle, "text-foreground")}>Choose your bills</h3>
-        <p className="text-[15px] leading-[22px] text-muted-foreground">
+        <p className="text-one-body text-muted-foreground">
           One tracks the bills you pick and shows each next date. If a bill rises by more than 20%, One flags it for your review. It doesn’t pay bills.
         </p>
       </div>
 
       {status === "error" ? (
-        <p className="flex items-center justify-between gap-3 rounded-2xl bg-[color:var(--app-warning-tint)] px-4 py-3 text-[13px] leading-[19px] text-foreground" role="alert" data-testid="tracking-error">
+        <p className="flex items-center justify-between gap-3 rounded-2xl bg-[color:var(--app-warning-tint)] px-4 py-3 text-one-caption text-foreground" role="alert" data-testid="tracking-error">
           {tracking?.error}
           <button type="button" onClick={tracking?.retry} className={cn(styles.secondaryPill, "!w-auto shrink-0")}>Try again</button>
         </p>
       ) : null}
-      {tracking?.saveError ? <p className="rounded-2xl bg-[color:var(--app-warning-tint)] px-4 py-3 text-[13px] leading-[19px] text-foreground" role="alert">{tracking.saveError}</p> : null}
-      {notice && !tracking?.saveError ? <p className="rounded-2xl bg-muted/60 px-4 py-3 text-[13px] leading-[19px] text-foreground" role="status" data-testid="recurring-notice">{notice}</p> : null}
+      {tracking?.saveError ? <p className="rounded-2xl bg-[color:var(--app-warning-tint)] px-4 py-3 text-one-caption text-foreground" role="alert">{tracking.saveError}</p> : null}
+      {notice && !tracking?.saveError ? <p className="rounded-2xl bg-muted/60 px-4 py-3 text-one-caption text-foreground" role="status" data-testid="recurring-notice">{notice}</p> : null}
 
       <div className="flex items-center justify-between gap-3">
-        <p className="text-[17px] leading-[24px] font-semibold text-foreground" data-testid="bill-count">
+        <p className="text-one-heading font-semibold text-foreground" data-one-type-role="heading" data-testid="bill-count">
           {status === "loading" && !cards.length ? "Looking for recurring bills…" : `${cards.length} recurring ${cards.length === 1 ? "payment" : "payments"}`}
         </p>
         <button type="button" onClick={() => setSheet({ kind: "add" })} disabled={!ready} className={cn(styles.secondaryPill, "!w-auto shrink-0")}>
@@ -180,7 +180,7 @@ export function RecurringView({ rows, onOpenReceipt }: { rows: readonly RecentRe
                     </label>
                   )}
                   <button type="button" onClick={() => setSheet({ kind: "detail", bill: item })} className={styles.billName} data-testid="bill-open">
-                    <span className="block truncate text-[16px] leading-[22px] font-semibold text-foreground">{item.name}</span>
+                    <span className="block truncate text-one-heading font-semibold text-foreground">{item.name}</span>
                     {item.priceRise ? <span className="block text-[12px] leading-[18px] font-medium text-[color:var(--app-warning-deep)]" data-testid="row-price-rise">Up {item.priceRise.percent}% from usual</span>
                       : item.tracked ? <span className="block text-[12px] leading-[18px] text-muted-foreground">Tracking</span> : null}
                   </button>
@@ -195,7 +195,7 @@ export function RecurringView({ rows, onOpenReceipt }: { rows: readonly RecentRe
                     <DropdownMenuTrigger asChild>
                       <button type="button" aria-label={`More for ${item.name}`} className={styles.billMenu} data-testid="bill-menu"><MoreHorizontal aria-hidden="true" className="size-5" /></button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="min-w-[210px]">
+                    <DropdownMenuContent align="end" data-one-type-scale="16-14-12" className="min-w-[210px]">
                       {!item.tracked ? <DropdownMenuItem disabled={!ready} onSelect={() => void track(item)}>Track bill</DropdownMenuItem> : null}
                       <DropdownMenuItem onSelect={() => setSheet({ kind: "detail", bill: item })}>See why and receipts</DropdownMenuItem>
                       {item.tracked ? (
@@ -223,7 +223,7 @@ export function RecurringView({ rows, onOpenReceipt }: { rows: readonly RecentRe
 
       {chosenCount ? (
         <div className={styles.selectionBar} role="region" aria-label="Selected bills" data-testid="bill-selection-bar">
-          <p className="text-[16px] leading-[22px] font-medium text-foreground" role="status">
+          <p className="text-one-label font-medium text-foreground" role="status">
             {chosenCount} {chosenCount === 1 ? "bill" : "bills"} selected
           </p>
           <button type="button" className={cn(styles.primaryPill, "!w-auto shrink-0")} disabled={!ready} onClick={() => void trackSelected()} data-testid="track-selected">
@@ -235,7 +235,7 @@ export function RecurringView({ rows, onOpenReceipt }: { rows: readonly RecentRe
       {stopped.length ? (
         <section className={cn(card, "overflow-hidden")} aria-label="Stopped bills">
           <button type="button" aria-expanded={showStopped} onClick={() => setShowStopped((value) => !value)} className="flex min-h-11 w-full items-center justify-between px-4 text-[14px] font-semibold text-foreground">
-            Stopped ({stopped.length})<span className="text-[13px] font-medium text-[color:var(--app-accent)]">{showStopped ? "Hide" : "Show"}</span>
+            Stopped ({stopped.length})<span className="text-one-action font-medium text-[color:var(--app-accent)]">{showStopped ? "Hide" : "Show"}</span>
           </button>
           {showStopped ? (
             <ul className="divide-y divide-border/60 border-t border-border/60">

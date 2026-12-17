@@ -55,15 +55,13 @@ def test_an_explicit_presence_choice_outranks_the_vault_rule_on_postgres(
     _presence(connection, "enrolled", listed=None, role="Retired teacher")
     service = _Directory(connection)
 
-    listed = service.search_directory_candidates(owner_user_id=OWNER, limit=50)
+    listed = service.search_directory_candidates(
+        owner_user_id=OWNER, limit=50, rotation_seed="presence-seed"
+    )
 
-    assert [item["userId"] for item in listed["items"]] == [
-        "enrolled",
-        "hidden-friend",
-        "hidden-asked-me",
-        "placeholder-listed",
-        "web-listed",
-    ]
+    listed_ids = [item["userId"] for item in listed["items"]]
+    assert set(listed_ids[:2]) == {"hidden-friend", "hidden-asked-me"}
+    assert set(listed_ids[2:]) == {"enrolled", "placeholder-listed", "web-listed"}
     assert {item["userId"]: item["roleLabel"] for item in listed["items"]} == {
         "enrolled": "Retired teacher",
         "hidden-friend": None,

@@ -606,8 +606,12 @@ function dynamicImportRisk(repoRoot, changedFiles) {
   }
 
   const reverseEdges = new Map();
+  const allReverseEdges = new Map();
   for (const [repoPath, node] of scan.nodes) {
     for (const edge of node.edges) {
+      const allParents = allReverseEdges.get(edge.repoPath) ?? [];
+      allParents.push(repoPath);
+      allReverseEdges.set(edge.repoPath, allParents);
       if (!edge.source) continue;
       const parents = reverseEdges.get(edge.repoPath) ?? [];
       parents.push(repoPath);
@@ -669,7 +673,21 @@ function dynamicImportRisk(repoRoot, changedFiles) {
     }
     if (!owned) return { reason: "dynamic_import_dependency", directTests: [] };
   }
-  return { reason: null, directTests: [...directTests].sort() };
+  const reverseQueue = changedFiles.map((file) => `hushh-webapp/${file.split(path.sep).join("/")}`);
+  const reverseVisited = new Set();
+  const reverseUnitTests = new Set();
+  while (reverseQueue.length > 0) {
+    const current = reverseQueue.pop();
+    if (reverseVisited.has(current)) continue;
+    reverseVisited.add(current);
+    if (unitRootSet.has(current)) reverseUnitTests.add(relativeWebPath(current));
+    for (const parent of allReverseEdges.get(current) ?? []) reverseQueue.push(parent);
+  }
+  return {
+    reason: null,
+    directTests: [...directTests].sort(),
+    estimatedRelatedTests: reverseUnitTests.size,
+  };
 }
 
 function sourceRisk(repoRoot, files, level) {
@@ -697,11 +715,11 @@ function sourceRisk(repoRoot, files, level) {
   }
   const sourceFiles = files.filter((file) =>
     isRuntimeModule(file) || isRegisteredContractInput(file) || isTestFixtureInput(file));
-  if (sourceFiles.length === 0) return { reason: null, directTests: [] };
+  if (sourceFiles.length === 0) return { reason: null, directTests: [], estimatedRelatedTests: 0 };
   if (level === "focused" || level === "release") {
     return dynamicImportRisk(repoRoot, sourceFiles);
   }
-  return { reason: null, directTests: [] };
+  return { reason: null, directTests: [], estimatedRelatedTests: 0 };
 }
 
 function committedTestDeletion(repoRoot, file, base) {
@@ -759,6 +777,9 @@ function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
 
   const directTests = [...new Set([
     ...unitFiles.filter(isVitestFile),
+    // This contract reads and transpiles the workspace via fs, outside Vitest's import graph.
+    ...(unitFiles.includes("components/agent/agent-chat-workspace.tsx")
+      ? ["components/agent/__tests__/agent-chat-email-draft-layout.contract.test.ts"] : []),
     ...risk.directTests,
   ])].sort();
   const relatedFiles = unitFiles.filter(
@@ -788,6 +809,10 @@ function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
     }
   }
 
+  const estimatedRelatedTests = risk.estimatedRelatedTests ?? 0;
+  const estimatedTotalTests = estimatedRelatedTests + changedTests.length + coreFiles.length;
+  const sharded = estimatedTotalTests >= 24;
+
   return {
     ...base,
     effectiveLevel: requestedLevel,
@@ -800,6 +825,8 @@ function buildPlan({ env = process.env, repoRoot = REPO_ROOT } = {}) {
     excludeFiles: [...new Set(excluded)].sort(),
     accountDeletionClientOwner: accountOwner,
     noUnitImpact: requestedLevel === "focused" && relatedFiles.length === 0 && changedTests.length === 0 && accountOwner,
+    estimatedRelatedTests,
+    sharded,
   };
 }
 
@@ -865,17 +892,24 @@ function executePlan(plan, {
     return 0;
   }
 
+  const shardMatch = /^([1-9][0-9]*)\/([1-9][0-9]*)$/.exec(shard || "");
+  const shardIndex = shardMatch ? Number(shardMatch[1]) : 1;
+  const shardCount = shardMatch ? Number(shardMatch[2]) : 1;
+  const shardedPlan = plan.sharded === true && shardCount > 1 && shardIndex <= shardCount;
+  const shardRelated = shardedPlan && (plan.estimatedRelatedTests ?? 0) >= shardCount;
+
   const excludes = plan.excludeFiles.flatMap((file) => ["--exclude", `**/${file}`]);
   let relatedTestsRan = false;
   let relatedTestFiles = [];
   let failureStatus = 0;
-  if (plan.relatedFiles.length > 0) {
+  if (plan.relatedFiles.length > 0 && (!shardedPlan || shardRelated || shardIndex === 1)) {
     const tempDir = mkdtempSync(path.join(os.tmpdir(), "hushh-vitest-related-"));
     const reportPath = path.join(tempDir, "related.json");
     try {
-      console.log(`Running ${plan.effectiveLevel} Vitest selection for ${plan.relatedFiles.length} changed file(s).`);
+      console.log(`Running ${plan.effectiveLevel} Vitest selection for ${plan.relatedFiles.length} changed file(s)${shardRelated ? ` [shard ${shard}]` : ""}.`);
       const result = runVitestCommand([
         "exec", "--", "vitest", "related", "--run", "--passWithNoTests",
+        ...(shardRelated ? [`--shard=${shard}`] : []),
         `--maxWorkers=${maxWorkers}`, "--reporter=default", "--reporter=json",
         `--outputFile.json=${reportPath}`,
         ...excludes,
@@ -889,7 +923,7 @@ function executePlan(plan, {
       if (!report?.hasTests) {
         if (failureStatus) return failureStatus;
         console.log("Vitest related selected no test files; running the full diagnostic suite.");
-        const full = runFullSuite({ maxWorkers, shard: "" });
+        const full = runFullSuite({ maxWorkers, shard: shardRelated ? shard : "" });
         return full.status ?? 1;
       }
 
@@ -898,33 +932,41 @@ function executePlan(plan, {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  } else if (shardedPlan && plan.relatedFiles.length > 0) {
+    relatedTestsRan = true;
   }
 
-  const selectedFiles = [...new Set([
+  const allExplicitFiles = [...new Set([
     ...(plan.effectiveLevel === "release" ? plan.coreFiles : []),
     ...plan.directFiles,
-  ])].filter((file) => !relatedTestFiles.includes(file)).sort();
+  ])].sort();
+  const explicitForShard = shardedPlan
+    ? allExplicitFiles.filter((_, index) => (index % shardCount) + 1 === shardIndex)
+    : allExplicitFiles;
+  const selectedFiles = explicitForShard.filter((file) => !relatedTestFiles.includes(file));
   if (selectedFiles.length > 0) {
     if (plan.effectiveLevel === "release" && plan.coreFiles.length === 0) {
       console.log("Release core selection was empty; running the full diagnostic suite.");
-      const full = runFullSuite({ maxWorkers, shard: "" });
+      const full = runFullSuite({ maxWorkers, shard: shardedPlan ? shard : "" });
       return full.status ?? 1;
     }
-    console.log(`Running ${selectedFiles.length} selected core or directly changed Vitest file(s).`);
+    console.log(`Running ${selectedFiles.length} selected core or directly changed Vitest file(s)${shardedPlan ? ` [shard ${shard}]` : ""}.`);
     const result = runVitestCommand([
       "run", "test:ci", "--", `--maxWorkers=${maxWorkers}`, ...selectedFiles,
     ], { cwd: WEB_ROOT });
     return failureStatus || (result.status ?? 1);
   }
-  if (relatedTestsRan) return failureStatus;
+  if (relatedTestsRan || (shardedPlan && allExplicitFiles.length > 0)) return failureStatus;
   console.log("Affected Vitest selection was empty; running the full diagnostic suite.");
   const full = runFullSuite({ maxWorkers, shard: "" });
   return full.status ?? 1;
 }
 
 function unitShardMatrix(plan) {
-  return { shard: ["focused", "release"].includes(plan?.effectiveLevel)
-    ? ["1/1"] : ["1/3", "2/3", "3/3"] };
+  if (["focused", "release"].includes(plan?.effectiveLevel)) {
+    return { shard: plan?.sharded === true ? ["1/3", "2/3", "3/3"] : ["1/1"] };
+  }
+  return { shard: ["1/3", "2/3", "3/3"] };
 }
 
 function main(argv) {

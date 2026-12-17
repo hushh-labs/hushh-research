@@ -15,6 +15,9 @@ export const ENVIRONMENT_BOUNDARY_INDEXED_DBS = [
   "hushh-one-location-keys",
   "hushh-one-marketplace-keys",
   "hussh-chat-preview-v1",
+  "hussh-location-presentation-v1",
+  "hussh-chat-presentation-v1",
+  "firebaseLocalStorageDb",
 ] as const;
 
 const PRODUCTION_BACKEND_HOSTS = new Set([
@@ -103,6 +106,51 @@ function purgeIndexedDatabases(): void {
     } catch {
       // best-effort cleanup
     }
+  }
+}
+
+/**
+ * Best-effort bounded wipe of all app and Firebase IndexedDB databases on logout
+ * (CASA AL2 6.6.1). Never blocks sign-out beyond the timeout budget.
+ */
+export async function purgeLogoutIndexedDatabases(timeoutMs = 1_500): Promise<void> {
+  if (typeof indexedDB === "undefined" || typeof indexedDB.deleteDatabase !== "function") {
+    return;
+  }
+  const names = new Set<string>(ENVIRONMENT_BOUNDARY_INDEXED_DBS);
+  try {
+    if (typeof indexedDB.databases === "function") {
+      const existing = await indexedDB.databases();
+      for (const entry of existing) {
+        if (entry?.name) names.add(entry.name);
+      }
+    }
+  } catch {
+    // Fallback to static DB list in browsers without indexedDB.databases()
+  }
+  const deletions = Array.from(names).map(
+    (dbName) =>
+      new Promise<void>((resolve) => {
+        try {
+          const req = indexedDB.deleteDatabase(dbName);
+          req.onsuccess = () => resolve();
+          req.onerror = () => resolve();
+          req.onblocked = () => resolve();
+        } catch {
+          resolve();
+        }
+      }),
+  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      Promise.allSettled(deletions),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 

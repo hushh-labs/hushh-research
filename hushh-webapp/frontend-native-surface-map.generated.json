@@ -5615,6 +5615,7 @@
         "messages.ask_question",
         "messages.copy_text",
         "messages.request_card",
+        "messages.retry_shared_card",
         "messages.start_voice_call",
         "route.messages_connections"
       ],
@@ -11916,5 +11917,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "d81f55c25a5a3b0562c23af783f0fb37e616bc2d6a87b57d3ccc6fde446ee985"
+  "content_sha256": "a1c9744381a147bad80a88769c616e52d066a4b8ed5dbfa0462b070722ace73f"
 }

@@ -17,6 +17,15 @@ def _collect_degraded_agents(
         degraded_agents.append("market sources")
 
 
+def _is_specialist_unavailable(insight) -> bool:
+    if insight is None:
+        return True
+    if bool(getattr(insight, "analysis_degraded", False)):
+        return True
+    recommendation = str(getattr(insight, "recommendation", "") or "").strip().lower()
+    return recommendation == "unavailable"
+
+
 def _analysis_measurements(
     fundamental_insight,
     sentiment_insight,
@@ -27,7 +36,10 @@ def _analysis_measurements(
     _derive_fair_value,
     _derive_company_strength_score,
 ):
-    sentiment_score_value = _safe_float(sentiment_insight.sentiment_score)
+    sentiment_unavailable = _is_specialist_unavailable(sentiment_insight)
+    sentiment_score_value = (
+        None if sentiment_unavailable else _safe_float(sentiment_insight.sentiment_score)
+    )
     market_trend_label, market_trend_score = _derive_market_trend(
         sentiment_score_value,
         debate_result.decision,
@@ -39,12 +51,21 @@ def _analysis_measurements(
         provider_snapshot=valuation_insight.market_snapshot,
         price_target_consensus=valuation_insight.price_target_consensus,
     )
+    fundamental_confidence = (
+        None
+        if _is_specialist_unavailable(fundamental_insight)
+        else _safe_float(fundamental_insight.confidence)
+    )
+    valuation_confidence = (
+        None
+        if _is_specialist_unavailable(valuation_insight)
+        else _safe_float(valuation_insight.confidence)
+    )
+    debate_confidence_value = _safe_float(debate_result.confidence)
     company_strength_score = _derive_company_strength_score(
-        fundamental_confidence=_safe_float(fundamental_insight.confidence),
-        valuation_confidence=_safe_float(valuation_insight.confidence),
-        debate_confidence=_safe_float(debate_result.confidence)
-        if _safe_float(debate_result.confidence) is not None
-        else 0.5,
+        fundamental_confidence=fundamental_confidence,
+        valuation_confidence=valuation_confidence,
+        debate_confidence=debate_confidence_value if debate_confidence_value is not None else 0.5,
         sentiment_score=sentiment_score_value,
         fair_value_score=fair_value_score if fair_value_score is not None else 5.0,
         market_trend_score=market_trend_score,

@@ -17,6 +17,7 @@ type Props = {
   loadState: () => Promise<OneLocationState>;
   onChanged: () => void;
   onBack: () => void;
+  onFinished?: (finished: boolean) => void;
   onCreate: () => void;
 } & LocationConversationProps;
 
@@ -24,7 +25,7 @@ function isActive(invite: OneLocationPublicInvite, now: number) {
   return invite.status === "active" && Boolean(invite.expiresAt && Date.parse(invite.expiresAt) > now);
 }
 
-export function LocationChatPublicLinks({ token, ownerId, loadState, onChanged, onBack, onCreate, onConversationReply, onConversationText }: Props) {
+export function LocationChatPublicLinks({ token, ownerId, loadState, onChanged, onBack, onFinished, onCreate, onConversationReply, onConversationText }: Props) {
   const now = useCoarseClock(15_000);
   const [links, setLinks] = useState<OneLocationPublicInvite[] | null>(null);
   const [error, setError] = useState<string>();
@@ -136,19 +137,46 @@ export function LocationChatPublicLinks({ token, ownerId, loadState, onChanged, 
   const active = owned.filter(invite => isActive(invite, now));
   const target = reviewed && active.length === 1 && active[0]?.id === reviewed.id &&
     active[0].expiresAt === reviewed.expiresAt ? reviewed : null;
+  const isFinished = Boolean(feedback) || Boolean(links && !active.length);
+  useEffect(() => {
+    onFinished?.(isFinished);
+  }, [isFinished, onFinished]);
   const question = feedback || (error ? `${error} Type “retry” to check your links.`
     : busyId ? "Checking your public location link…"
     : !links ? "Checking your public links…"
     : !active.length ? "You have no active public location links."
-    : active.length > 1 ? `You have ${active.length} active public links. I can’t identify a single link to stop.`
+    : active.length > 1 ? `You have ${active.length} active public links. Reply “stop all” to revoke all of them, or “no” to keep them.`
     : !target ? "Your public link changed. Ask me to review your current links."
     : `Your public location link expires ${new Date(target.expiresAt!).toLocaleString()}. Stop access for everyone with this link? Reply yes to stop it or no to keep it.`);
   useLocationConversationTurn({ onConversationReply, onConversationText }, conversational ? question : null, (reply) => {
     if (!liveReply.current || currentIdentity.current !== identity || operation.current || feedback) return false;
     const answer = reply.trim().toLowerCase().replace(/[.!]+$/, "");
     if (error && answer === "retry") { void refresh(); return true; }
-    if (error || !target) return false;
-    if (locationReviewDecision(reply) === "cancel") { setFeedback("Kept your public link active."); return true; }
+    if (error) return false;
+    if (locationReviewDecision(reply) === "cancel") { setFeedback("Kept your public links active."); return true; }
+    if (active.length > 1 && ["stop all", "revoke all", "yes", "yes stop all"].includes(answer)) {
+      void (async () => {
+        if (operation.current) return;
+        operation.current = true;
+        setBusyId("all");
+        setError(undefined);
+        try {
+          for (const link of active) {
+            await OneLocationService.revokePublicInvite({ vaultOwnerToken: token, inviteId: link.id });
+          }
+          onChanged();
+          setFeedback(`Stopped all ${active.length} public links.`);
+          await refresh();
+        } catch {
+          setError("Couldn’t stop all public links. Try again.");
+        } finally {
+          operation.current = false;
+          setBusyId(null);
+        }
+      })();
+      return true;
+    }
+    if (!target) return false;
     if (!["yes", "yes please", "confirm", "yes, stop it", "yes stop it"].includes(answer)) return false;
     void act(target, "stop");
     return true;

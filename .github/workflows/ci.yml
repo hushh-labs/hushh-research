@@ -110,7 +110,8 @@ jobs:
       - name: Install gitleaks OSS CLI (license-free)
         run: |
           # Keep CI independent from licensed action wrappers by using the OSS binary directly.
-          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${{ env.GITLEAKS_VERSION }}/gitleaks_${{ env.GITLEAKS_VERSION }}_linux_x64.tar.gz" \
+          curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${{ env.GITLEAKS_VERSION }}/gitleaks_${{ env.GITLEAKS_VERSION }}_linux_x64.tar.gz" \
             | tar -xz
           sudo mv gitleaks /usr/local/bin/gitleaks
           gitleaks version
@@ -1156,6 +1157,7 @@ jobs:
         run: |
           printf 'Acquire::Retries "6";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
             | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
 
       # Native reviewer-resolution contracts execute the authored Zsh runner;
       # Ubuntu does not guarantee that interpreter is preinstalled.
@@ -1525,13 +1527,15 @@ jobs:
   # ============================================================================
   protocol-check:
     name: "Protocol (Python)"
+    env:
+      CI_PROTOCOL_SHARD: "1"
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.backend == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
-    services:
+    services: &protocol_services
       command-postgres:
         # PostgreSQL 17 / pgvector 0.8.6: identical upstream OCI index via Google's public cache.
         # Digest pin avoids tag drift and shared-runner Docker Hub pull throttling.
@@ -1547,7 +1551,7 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
-    steps:
+    steps: &protocol_steps
       - uses: actions/checkout@v6
         with:
           # The capability graph check diffs against the PR base ref, which a
@@ -1568,7 +1572,7 @@ jobs:
       # version or options differ and rechecks every module whose source hash
       # changed. The key follows the locked toolchain and the mypy config.
       - name: Cache mypy incremental state
-        if: inputs.production_recovery_sha == ''
+        if: inputs.production_recovery_sha == '' && env.CI_PROTOCOL_SHARD == '1'
         uses: actions/cache@v5
         with:
           path: consent-protocol/.mypy_cache
@@ -1578,6 +1582,7 @@ jobs:
         run: |
           printf 'Acquire::Retries "6";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
             | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
 
       - name: Prepare native migration replay prerequisites
         # These tests own disposable clusters, separate from the PG17 service.
@@ -1603,6 +1608,8 @@ jobs:
         env:
           PYTEST_ADDOPTS: "--durations=20 --durations-min=1"
           PROTOCOL_TEST_PARTITION: parallel
+          PROTOCOL_PARALLEL_SHARD_COUNT: "3"
+          PROTOCOL_PARALLEL_SHARD_INDEX: "${{ env.CI_PROTOCOL_SHARD }}"
           CAPABILITY_GRAPH_BASE_REF: *application_capability_graph_base
           ONE_COMMAND_TEST_DATABASE_URL: "postgresql+psycopg2://command_test:command_test@127.0.0.1:5432/command_test"
           TESTING: "true"
@@ -1610,8 +1617,34 @@ jobs:
           VAULT_DATA_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
           HUSHH_DEVELOPER_TOKEN: "test_hushh_developer_token_for_ci"
 
+  protocol-check-two:
+    needs: [preflight-gate]
+    if: >-
+      inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
+      (needs['preflight-gate'].outputs.backend == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    services: *protocol_services
+    steps: *protocol_steps
+    name: "Protocol (Python) (2/3)"
+    env:
+      CI_PROTOCOL_SHARD: "2"
+
+  protocol-check-three:
+    needs: [preflight-gate]
+    if: >-
+      inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
+      (needs['preflight-gate'].outputs.backend == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    services: *protocol_services
+    steps: *protocol_steps
+    name: "Protocol (Python) (3/3)"
+    env:
+      CI_PROTOCOL_SHARD: "3"
+
   protocol-database-check:
-    name: "Protocol Database (1/2)"
+    name: "Protocol Database (1/4)"
     env:
       CI_DATABASE_SHARD: "1"
     needs: [preflight-gate]
@@ -1652,6 +1685,7 @@ jobs:
         run: |
           printf 'Acquire::Retries "6";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
             | sudo tee /etc/apt/apt.conf.d/80-ci-retries >/dev/null
+          sudo rm -f /etc/apt/sources.list.d/microsoft*.list /etc/apt/sources.list.d/microsoft*.sources
       - name: Prepare native migration replay prerequisites
         shell: bash
         timeout-minutes: 4
@@ -1674,7 +1708,7 @@ jobs:
           PYTEST_ADDOPTS: "--durations=20 --durations-min=1"
           PROTOCOL_TEST_PARTITION: database
           # The pinned recovery runner predates sharding and runs this entire partition.
-          PROTOCOL_DATABASE_SHARD_COUNT: "2"
+          PROTOCOL_DATABASE_SHARD_COUNT: "4"
           PROTOCOL_DATABASE_SHARD_INDEX: "${{ env.CI_DATABASE_SHARD }}"
           CAPABILITY_GRAPH_BASE_REF: *application_capability_graph_base
           ONE_COMMAND_TEST_DATABASE_URL: "postgresql+psycopg2://command_test:command_test@127.0.0.1:5432/command_test"
@@ -1694,9 +1728,39 @@ jobs:
       contents: read
     services: *database_services
     steps: *database_steps
-    name: "Protocol Database (2/2)"
+    name: "Protocol Database (2/4)"
     env:
       CI_DATABASE_SHARD: "2"
+
+  protocol-database-check-three:
+    needs: [preflight-gate]
+    if: >-
+      inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
+      (needs['preflight-gate'].outputs.backend == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    services: *database_services
+    steps: *database_steps
+    name: "Protocol Database (3/4)"
+    env:
+      CI_DATABASE_SHARD: "3"
+
+  protocol-database-check-four:
+    needs: [preflight-gate]
+    if: >-
+      inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
+      (needs['preflight-gate'].outputs.backend == 'true')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+    services: *database_services
+    steps: *database_steps
+    name: "Protocol Database (4/4)"
+    env:
+      CI_DATABASE_SHARD: "4"
 
   mcp-package-check:
     name: "MCP Package"
@@ -1953,8 +2017,12 @@ jobs:
       - ios-native-check
       - android-native-check
       - protocol-check
+      - protocol-check-two
+      - protocol-check-three
       - protocol-database-check
       - protocol-database-check-two
+      - protocol-database-check-three
+      - protocol-database-check-four
       - mcp-package-check
       - integration-check
     if: always()
@@ -1982,8 +2050,12 @@ jobs:
           IOS_NATIVE="${{ needs['ios-native-check'].result }}"
           ANDROID_NATIVE="${{ needs['android-native-check'].result }}"
           PROTOCOL="${{ needs['protocol-check'].result }}"
+          PROTOCOL_TWO="${{ needs['protocol-check-two'].result }}"
+          PROTOCOL_THREE="${{ needs['protocol-check-three'].result }}"
           PROTOCOL_DATABASE="${{ needs['protocol-database-check'].result }}"
           PROTOCOL_DATABASE_TWO="${{ needs['protocol-database-check-two'].result }}"
+          PROTOCOL_DATABASE_THREE="${{ needs['protocol-database-check-three'].result }}"
+          PROTOCOL_DATABASE_FOUR="${{ needs['protocol-database-check-four'].result }}"
           MCP_PACKAGE="${{ needs['mcp-package-check'].result }}"
           INTEGRATION="${{ needs['integration-check'].result }}"
           DOCUMENT_SELECTED="${{ needs['preflight-gate'].outputs.document }}"
@@ -2006,7 +2078,12 @@ jobs:
           printf 'ios-native-check=%s\n' "$IOS_NATIVE"
           printf 'android-native-check=%s\n' "$ANDROID_NATIVE"
           printf 'protocol-check=%s\n' "$PROTOCOL"
+          printf 'protocol-check-two=%s\n' "$PROTOCOL_TWO"
+          printf 'protocol-check-three=%s\n' "$PROTOCOL_THREE"
           printf 'protocol-database-check=%s\n' "$PROTOCOL_DATABASE"
+          printf 'protocol-database-check-two=%s\n' "$PROTOCOL_DATABASE_TWO"
+          printf 'protocol-database-check-three=%s\n' "$PROTOCOL_DATABASE_THREE"
+          printf 'protocol-database-check-four=%s\n' "$PROTOCOL_DATABASE_FOUR"
           printf 'mcp-package-check=%s\n' "$MCP_PACKAGE"
           printf 'integration-check=%s\n' "$INTEGRATION"
 
@@ -2081,12 +2158,16 @@ jobs:
             fail=1
           fi
           if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
+            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_TWO" != success ]; then fail=1; fi
+            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_THREE" != success ]; then fail=1; fi
             if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_DATABASE_TWO" != success ]; then fail=1; fi
-          elif [[ "$SCOPE:$FRONTEND_SELECTED:$BACKEND_SELECTED:$DOCUMENT_SELECTED:$PROTOCOL_DATABASE_TWO" != all:true:true:true:skipped ]]; then
+            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_DATABASE_THREE" != success ]; then fail=1; fi
+            if [ "$BACKEND_SELECTED" = true ] && [ "$PROTOCOL_DATABASE_FOUR" != success ]; then fail=1; fi
+          elif [[ "$SCOPE:$FRONTEND_SELECTED:$BACKEND_SELECTED:$DOCUMENT_SELECTED:$PROTOCOL_TWO:$PROTOCOL_THREE:$PROTOCOL_DATABASE_TWO:$PROTOCOL_DATABASE_THREE:$PROTOCOL_DATABASE_FOUR" != all:true:true:true:skipped:skipped:skipped:skipped:skipped ]]; then
             echo "Recovery requires full application checks and the complete historical database partition."
             fail=1
           fi
-          for result in "$SECRET_SCAN" "$DCO" "$PR_BASE_POLICY" "$REPO_GOVERNANCE" "$PATHS" "$PREFLIGHT" "$WEB_CORE" "$WEB_TARGETED" "$WEB_FULL_SUITE" "$IOS_NATIVE" "$ANDROID_NATIVE" "$PROTOCOL" "$PROTOCOL_DATABASE" "$PROTOCOL_DATABASE_TWO" "$MCP_PACKAGE" "$INTEGRATION"; do
+          for result in "$SECRET_SCAN" "$DCO" "$PR_BASE_POLICY" "$REPO_GOVERNANCE" "$PATHS" "$PREFLIGHT" "$WEB_CORE" "$WEB_TARGETED" "$WEB_FULL_SUITE" "$IOS_NATIVE" "$ANDROID_NATIVE" "$PROTOCOL" "$PROTOCOL_TWO" "$PROTOCOL_THREE" "$PROTOCOL_DATABASE" "$PROTOCOL_DATABASE_TWO" "$PROTOCOL_DATABASE_THREE" "$PROTOCOL_DATABASE_FOUR" "$MCP_PACKAGE" "$INTEGRATION"; do
             case "$result" in
               failure|cancelled|timed_out|abandoned|"") fail=1 ;;
             esac
@@ -2138,7 +2219,16 @@ jobs:
           record_failure "iOS Native" "$IOS_NATIVE" "$IOS_SELECTED"
           record_failure "Android Native" "$ANDROID_NATIVE" "$ANDROID_SELECTED"
           record_failure "Protocol" "$PROTOCOL" "$BACKEND_SELECTED"
+          if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
+            record_failure "Protocol (2/3)" "$PROTOCOL_TWO" "$BACKEND_SELECTED"
+            record_failure "Protocol (3/3)" "$PROTOCOL_THREE" "$BACKEND_SELECTED"
+          fi
           record_failure "Protocol Database" "$PROTOCOL_DATABASE" "$BACKEND_SELECTED"
+          if [ -z "$PRODUCTION_RECOVERY_SHA" ]; then
+            record_failure "Protocol Database (2/4)" "$PROTOCOL_DATABASE_TWO" "$BACKEND_SELECTED"
+            record_failure "Protocol Database (3/4)" "$PROTOCOL_DATABASE_THREE" "$BACKEND_SELECTED"
+            record_failure "Protocol Database (4/4)" "$PROTOCOL_DATABASE_FOUR" "$BACKEND_SELECTED"
+          fi
           record_failure "MCP Package" "$MCP_PACKAGE" "$BACKEND_SELECTED"
           record_failure "Integration" "$INTEGRATION" "$INTEGRATION_REQUIRED"
           for lane in "frontend=$FRONTEND_SELECTED" "backend=$BACKEND_SELECTED" "ios=$IOS_SELECTED" "android=$ANDROID_SELECTED" "editor=$EDITOR_SELECTED"; do
