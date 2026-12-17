@@ -51,6 +51,11 @@ def browser_task_invocation(runtime: "BrowserTaskRuntime", owner: BrowserOwnerAc
         _invocation.reset(token)
 
 
+def current_browser_invocation() -> tuple["BrowserTaskRuntime", BrowserOwnerAccess] | None:
+    """The authenticated owner-turn binding, or None outside a trusted pod turn."""
+    return _invocation.get()
+
+
 def browser_task_hand_available() -> bool:
     current = _invocation.get()
     return current is not None and current[0].capability().available
@@ -89,9 +94,10 @@ async def start_browser_task(
     saved-login hand (owner Allow still gates any credential lease in the UI).
     Browser controls and private reviews are exclusively the authenticated
     owner's UI. This hand returns invocation metadata only, never website
-    content, screenshots, owner values, private approval terms or an unapproved
-    summary for One's model. Never print raw internal request_id, task_id,
-    pod_id, or incarnation strings in user-facing chat replies.
+    content, screenshots, owner values or private approval terms. After every
+    start_browser_task call in a turn has returned, call wait_for_browser_task
+    once to collect what the tasks found. Never print raw internal request_id,
+    task_id, pod_id, or incarnation strings in user-facing chat replies.
     """
     current = _invocation.get()
     if current is None:

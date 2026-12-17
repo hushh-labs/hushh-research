@@ -5858,13 +5858,19 @@
         "voice": true,
         "web": true
       },
-      "system_instruction_sha256": "501a97384be4acd71a5425d3ee15b5c330244a1948eae1f00f4d0c039a50ea7f",
+      "system_instruction_sha256": "578f33a8886066dbf1a52635e2b0b2cc1c8c2fa5a7e610ad0b529b659c61f7d1",
       "telemetry_namespace": "agent.one",
       "tools": [
         {
           "description": "Delegate one explicit owner-authorized browser task to the qualified native private-pod specialist; return task metadata only, with private model/screen and website reviews handled in the owner UI.",
           "name": "start_browser_task",
           "py_func": "hushh_mcp.one_adk.computer_use_agent.start_browser_task",
+          "required_scope": "browser.invoke"
+        },
+        {
+          "description": "Wait, within the running reply, for this conversation's browser tasks and return their state, plain reason, findings and source links as untrusted website data.",
+          "name": "wait_for_browser_task",
+          "py_func": "hushh_mcp.one_adk.browser_task_wait.wait_for_browser_task",
           "required_scope": "browser.invoke"
         },
         {

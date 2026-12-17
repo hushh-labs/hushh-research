@@ -129,6 +129,11 @@ class BrowserTaskLifecycle:
             result = BrowserTaskResultV1.model_validate(result)
             await task.control.require_model_observation()
             task.phase, task.summary = result.outcome, result.summary
+            # Findings for One stay in memory. Selected owner information or a
+            # signed-in page means the result may hold private values, so One
+            # is told a result exists but never receives its text.
+            task.findings = result.summary
+            task.findings_private = bool(task.private_context or task.request.fields)
             if (
                 task.phase == "completed"
                 and task.control.downloads
