@@ -24,7 +24,12 @@ EXPECTED_MAX_DEPTH = 6
 EXPECTED_MAX_WARM_SPECIALISTS = 2
 CHILD_STATES = ("running", "idle", "stalled", "cleanup-failed", "unclosed")
 MODEL_TIER_ORDER = ("hydrogen", "neon", "carbon")
-THINKING_TIER_ORDER = ("minimal", "low", "medium", "high", "xhigh")
+THINKING_TIER_ORDER = ("low", "medium", "high", "xhigh")
+MODEL_SUPPORTED_THINKING: dict[str, tuple[str, ...]] = {
+    "carbon": ("medium", "high"),
+    "neon": ("medium", "high", "xhigh"),
+    "hydrogen": ("low", "medium", "high"),
+}
 MODEL_TIER_ALIASES = {
     "hydrogen": "hydrogen",
     "flash_lite": "hydrogen",
@@ -85,6 +90,19 @@ def validate_monotonic_delegation(
 
     assert p_model is not None and c_model is not None
     assert p_think is not None and c_think is not None
+    p_supported = MODEL_SUPPORTED_THINKING[p_model]
+    c_supported = MODEL_SUPPORTED_THINKING[c_model]
+    if p_think not in p_supported:
+        errors.append(
+            f"unsupported parent thinking for {p_model}: allowed {p_supported}, got {p_think}"
+        )
+    if c_think not in c_supported:
+        errors.append(
+            f"unsupported child thinking for {c_model}: allowed {c_supported}, got {c_think}"
+        )
+    if errors:
+        return errors
+
     p_m_rank, c_m_rank = MODEL_TIER_RANK[p_model], MODEL_TIER_RANK[c_model]
     p_t_rank, c_t_rank = THINKING_TIER_RANK[p_think], THINKING_TIER_RANK[c_think]
 
@@ -92,21 +110,17 @@ def validate_monotonic_delegation(
         errors.append(
             f"monotonic model violation: child {c_model} (rank {c_m_rank}) exceeds parent {p_model} (rank {p_m_rank})"
         )
-    if c_t_rank > p_t_rank:
-        errors.append(
-            f"monotonic thinking violation: child {c_think} (rank {c_t_rank}) exceeds parent {p_think} (rank {p_t_rank})"
-        )
-    if depth >= 2 and c_m_rank == p_m_rank and c_t_rank == p_t_rank:
-        errors.append(
-            f"non-decaying sub-orchestration at depth {depth}: ({c_model}, {c_think}) must step down from ({p_model}, {p_think})"
-        )
-    if c_model == "hydrogen":
-        if c_t_rank > THINKING_TIER_RANK["low"]:
+    elif c_m_rank == p_m_rank:
+        if c_t_rank > p_t_rank:
             errors.append(
-                f"hydrogen terminal leaf tier supports minimal or low thinking; got {c_think}"
+                f"monotonic thinking violation on {p_model}: child {c_think} (rank {c_t_rank}) exceeds parent {p_think} (rank {p_t_rank})"
             )
-        if child_can_delegate:
-            errors.append("hydrogen is a terminal leaf tier and must not enable subagent delegation")
+        elif depth >= 2 and c_t_rank == p_t_rank:
+            errors.append(
+                f"non-decaying sub-orchestration at depth {depth}: ({c_model}, {c_think}) must step down from ({p_model}, {p_think})"
+            )
+    if c_model == "hydrogen" and child_can_delegate:
+        errors.append("hydrogen is a terminal leaf tier and must not enable subagent delegation")
     return errors
 
 
@@ -374,9 +388,9 @@ def parse_args() -> argparse.Namespace:
         help="Set after a close_agent call hangs/freezes in the current turn.",
     )
     parser.add_argument("--parent-model", help="Parent model tier (carbon, neon, hydrogen or host alias).")
-    parser.add_argument("--parent-thinking", help="Parent thinking tier (xhigh, high, medium, low, minimal).")
+    parser.add_argument("--parent-thinking", help="Parent thinking tier (xhigh, high, medium, low).")
     parser.add_argument("--child-model", help="Proposed child model tier (carbon, neon, hydrogen or host alias).")
-    parser.add_argument("--child-thinking", help="Proposed child thinking tier (xhigh, high, medium, low, minimal).")
+    parser.add_argument("--child-thinking", help="Proposed child thinking tier (xhigh, high, medium, low).")
     parser.add_argument("--depth", type=int, help="Proposed hop depth (1..6).")
     parser.add_argument(
         "--child-can-delegate",

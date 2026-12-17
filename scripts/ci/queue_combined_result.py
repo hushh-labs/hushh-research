@@ -95,6 +95,20 @@ def queue_entries(repository, branch):
     return entries
 
 
+def first_parent_chain(base, head, parents=git):
+    """Return [base, M_1, ..., M_k=head] along first-parent synthetic queue commits."""
+    current, chain, seen = head, [head], set()
+    while current != base:
+        require(len(chain) <= MAX_MEMBERS and current not in seen, "Queue merge chain is unbounded")
+        seen.add(current)
+        row = parents("show", "-s", "--format=%P", current).split()
+        require(len(row) == 2 and all(SHA.fullmatch(item) for item in row),
+                "Queue strategy or merge shape is unsupported")
+        current = row[0]
+        chain.append(current)
+    return list(reversed(chain))
+
+
 def members(base, head, entries, branch, parents=git):
     """Walk each synthetic merge, not just the last PR encoded in its ref."""
     current, result, seen = head, [], set()
@@ -173,6 +187,44 @@ def policy_fingerprint(policy, branch):
                             if key != "restrict_writes_to_merge_users"}
     return hashlib.sha256(json.dumps(material, sort_keys=True, separators=(",", ":"),
                                      allow_nan=False).encode()).hexdigest()
+
+
+def settled_queue_state(recorded, observed):
+    """Accept exact unchanged state or an exact first-parent predecessor prefix settlement."""
+    if same_queue_state(recorded, observed):
+        return True
+    if not all(SHA.fullmatch(str(state.get("policy_revision", ""))) for state in (recorded, observed)):
+        return False
+    fingerprint = recorded.get("policy_fingerprint")
+    if not isinstance(fingerprint, str) or not re.fullmatch(r"[a-f0-9]{64}", fingerprint):
+        return False
+    if any(
+        recorded.get(key) != observed.get(key)
+        for key in ("repository", "branch", "policy_fingerprint", "head", "tree")
+    ):
+        return False
+    rec_members = recorded.get("members")
+    obs_members = observed.get("members")
+    if not (isinstance(rec_members, list) and isinstance(obs_members, list) and obs_members):
+        return False
+    split_idx = len(rec_members) - len(obs_members)
+    if not 1 <= split_idx < len(rec_members):
+        return False
+    return (
+        rec_members[split_idx - 1].get("combined") == observed.get("base")
+        and rec_members[split_idx:] == obs_members
+    )
+
+
+def settled_validations(recorded_state, recorded_validations, observed_state, observed_validations):
+    if recorded_state.get("base") == observed_state.get("base"):
+        return recorded_validations == observed_validations
+    obs_members = observed_state.get("members")
+    if not (isinstance(obs_members, list) and isinstance(recorded_validations, list)):
+        return False
+    remaining = {m.get("number") for m in obs_members if isinstance(m, dict)}
+    expected = [v for v in recorded_validations if isinstance(v, dict) and v.get("number") in remaining]
+    return len(expected) == len(obs_members) and expected == observed_validations
 
 
 def same_queue_state(recorded, observed):
@@ -269,26 +321,67 @@ def authorize(repository, branch, base, included, *, policy=None, authority_revi
 
 def snapshot():
     repository, branch, group = event_context()
-    included = members(group["base_sha"], group["head_sha"], queue_entries(repository, branch), branch)
-    policy_revision, policy = authority_policy(repository, branch, group["base_sha"])
-    if policy.get("authorization", {}).get("native_teams"):
-        from github_team_authority import request_queue_authority
-        decision = request_queue_authority(dict(os.environ), os.environ.get("QUEUE_AUTHORIZATION_PHASE", "admission"))
-        require(all(decision.get(key) == value for key, value in {
-            "repository": repository, "branch": branch, "base": group["base_sha"], "head": group["head_sha"]}.items()),
-            "Main merge permission does not match this combined source")
-        included = decision["members"]
-    else:
-        authorize(repository, branch, group["base_sha"], included, policy=policy, authority_revision=policy_revision)
     # A replaced queue ref must not retain this run's authority.
     head_ref = str(group.get("head_ref", ""))
     require(head_ref.startswith(f"refs/heads/gh-readonly-queue/{branch}/"), "Unexpected queue ref")
     remote = git("ls-remote", "origin", head_ref).split()
     require(len(remote) == 2 and remote == [group["head_sha"], head_ref], "Queue group changed during validation")
     destination = git("ls-remote", "origin", f"refs/heads/{branch}").split()
-    require(destination == [group["base_sha"], f"refs/heads/{branch}"],
-            "Destination advanced; validate the rebuilt merge group")
-    return {"repository": repository, "branch": branch, "base": group["base_sha"],
+    require(
+        len(destination) == 2
+        and destination[1] == f"refs/heads/{branch}"
+        and SHA.fullmatch(destination[0]),
+        "Destination ref could not be verified",
+    )
+    chain = first_parent_chain(group["base_sha"], group["head_sha"])
+    live_base = destination[0]
+    require(
+        live_base in chain[:-1],
+        "Destination advanced; validate the rebuilt merge group",
+    )
+    included = members(live_base, group["head_sha"], queue_entries(repository, branch), branch)
+    policy_revision, policy = authority_policy(repository, branch, live_base)
+    if policy.get("authorization", {}).get("native_teams"):
+        from github_team_authority import request_queue_authority
+        decision = request_queue_authority(dict(os.environ), os.environ.get("QUEUE_AUTHORIZATION_PHASE", "admission"))
+        decision_base = decision.get("base")
+        require(
+            decision.get("repository") == repository
+            and decision.get("branch") == branch
+            and decision.get("head") == group["head_sha"]
+            and decision_base in chain[: chain.index(live_base) + 1],
+            "Main merge permission does not match this combined source",
+        )
+        decision_members = decision["members"]
+        if decision_base == live_base:
+            included = decision_members
+        else:
+            split_idx = next(
+                (idx + 1 for idx, item in enumerate(decision_members) if item.get("combined") == live_base),
+                None,
+            )
+            require(
+                split_idx is not None
+                and 0 < split_idx < len(decision_members)
+                and [
+                    (m["entry"], m["number"], m["head"], m["combined"], m["requester"])
+                    for m in decision_members[split_idx:]
+                ]
+                == [
+                    (m["entry"], m["number"], m["head"], m["combined"], m["requester"])
+                    for m in included
+                ],
+                "Main merge permission does not match settled predecessor prefix",
+            )
+            included = decision_members[split_idx:]
+    else:
+        authorize(repository, branch, live_base, included, policy=policy, authority_revision=policy_revision)
+    after_destination = git("ls-remote", "origin", f"refs/heads/{branch}").split()
+    require(
+        after_destination == [live_base, f"refs/heads/{branch}"],
+        "Destination advanced; validate the rebuilt merge group",
+    )
+    return {"repository": repository, "branch": branch, "base": live_base,
             "policy_revision": policy_revision,
             "policy_fingerprint": policy_fingerprint(policy, branch),
             "head": group["head_sha"], "tree": git("rev-parse", "HEAD^{tree}"),
@@ -827,14 +920,15 @@ def main():
             value = json.loads(args.receipt.read_text())
             changed = sorted(key for key in value["state"].keys() | state.keys()
                              if value["state"].get(key) != state.get(key))
-            require(same_queue_state(value["state"], state),
+            require(settled_queue_state(value["state"], state),
                     f"Queue inputs changed ({', '.join(changed)}); rebuild the group")
-            require(value["validations"] == validations,
+            require(settled_validations(value["state"], value["validations"], state, validations),
                     "Latest PR validation run or attempt changed; rebuild the group")
             if value["state"]["policy_revision"] != state["policy_revision"]:
                 print(f"Main advanced to {state['policy_revision']}; queue policy inputs are unchanged.")
             if value["reuse"]:
-                require(reusable(state, validations), "Combined-input proof changed")
+                require(value["state"].get("base") == state.get("base") and reusable(state, validations),
+                        "Combined-input proof changed")
             else:
                 require(
                     os.environ.get("COMBINED_RESULT") == "success",
