@@ -7280,8 +7280,8 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 
 /* Seamless edge-to-edge top dimming veil unified with Agent Chat (.agent-chat-header::before):
  * 0% dim at rest (scrollTop = 0), transitioning smoothly into a noticeably darker
- * color-neutral dissolve (zero white emission in Light, deep atmospheric dim in Dark)
- * so scrolled cards fade cleanly behind floating pills and native system bars. */
+ * color-neutral scrim (0.38 neutral dim in Light, 0.92 deep obsidian dim in Dark)
+ * so scrolled cards recede and floating navbar controls maintain crisp contrast. */
 .ambient-chrome-mask--top::after {
   content: "";
   position: absolute;
@@ -7289,18 +7289,18 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  --top-chrome-dim: 0.24;
+  --top-chrome-dim: 0.38;
   background: linear-gradient(
     to bottom,
     rgb(0 0 0 / var(--top-chrome-dim)) 0%,
-    rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.78)) 38%,
-    rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.36)) 72%,
+    rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.82)) 42%,
+    rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.42)) 76%,
     rgb(0 0 0 / 0) 100%
   );
 }
 
 .dark .ambient-chrome-mask--top::after {
-  --top-chrome-dim: 0.82;
+  --top-chrome-dim: 0.92;
 }
 
 .ambient-chrome-mask--top-with-tabs {
@@ -7611,13 +7611,14 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   border-radius: 9999px;
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 84%,
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 90%,
     transparent
   );
-  border: 1px solid rgba(15, 23, 42, 0.065);
-  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.10);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.14);
   -webkit-backdrop-filter: blur(20px) saturate(125%);
   backdrop-filter: blur(20px) saturate(125%);
 }
@@ -7630,11 +7631,11 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
 .dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"]::before {
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 76%,
-    rgba(34, 34, 40, 0.20)
+    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 84%,
+    rgba(34, 34, 40, 0.24)
   );
-  border-color: rgba(255, 255, 255, 0.09);
-  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.72);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.78);
 }
 
 html.native-android [data-app-top-bar] [data-testid="top-app-bar-breadcrumb-trail"]::before,
@@ -12531,12 +12532,12 @@ html.native-android [data-agent-settled-row="true"] {
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  --chat-header-dim: 0.24;
+  --chat-header-dim: 0.38;
   background: linear-gradient(
     to bottom,
     rgb(0 0 0 / var(--chat-header-dim)) 0%,
-    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.78)) 38%,
-    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.36)) 72%,
+    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.82)) 42%,
+    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.42)) 76%,
     rgb(0 0 0 / 0) 100%
   );
 }
@@ -12546,7 +12547,7 @@ html.native-android [data-agent-settled-row="true"] {
 }
 
 .dark [data-one-chat-split-section="true"] > .agent-chat-header::before {
-  --chat-header-dim: 0.82;
+  --chat-header-dim: 0.92;
 }
 
 [data-one-chat-split-section="true"] > .agent-chat-header > :first-child,
@@ -12567,11 +12568,11 @@ html.native-android [data-agent-settled-row="true"] {
   pointer-events: auto;
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 82%,
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 90%,
     transparent
   );
-  border-color: rgba(15, 23, 42, 0.065);
-  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.10);
+  border-color: rgba(15, 23, 42, 0.09);
+  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.14);
   -webkit-backdrop-filter: blur(20px) saturate(125%);
   backdrop-filter: blur(20px) saturate(125%);
 }
@@ -12580,11 +12581,11 @@ html.native-android [data-agent-settled-row="true"] {
 .dark [data-app-top-bar] .shell-action-surface:not([data-agent-chat-one-profile-trigger]) {
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 72%,
-    rgba(34, 34, 40, 0.18)
+    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 84%,
+    rgba(34, 34, 40, 0.24)
   );
-  border-color: rgba(255, 255, 255, 0.09);
-  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.72);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.78);
 }
 html.native-android [data-one-chat-split-section="true"] > .agent-chat-header [data-agent-chat-identity-pill],
 html.native-android [data-one-chat-split-section="true"] > .agent-chat-header .shell-action-surface:not([data-agent-chat-one-profile-trigger]),
