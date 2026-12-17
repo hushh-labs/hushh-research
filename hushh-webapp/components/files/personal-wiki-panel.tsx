@@ -58,6 +58,8 @@ import {
 } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
 import type { FilesAction } from "./files-settings-panel";
+import { PendingMemoryReview, memoryAreaLabel } from "./personal-wiki-pending-review";
+import type { WikiCandidateItem } from "@/lib/files/service";
 
 function formatIsoDate(statusAsOf?: string, updatedAt?: number): string {
   if (statusAsOf && /^\d{4}-\d{2}-\d{2}/.test(statusAsOf)) {
@@ -156,6 +158,7 @@ export function PersonalWikiPanel({
     }
   }, [ownerId, vaultKey, vaultOwnerToken]);
 
+  const [reviewing, setReviewing] = useState<WikiCandidateItem | null>(null);
   const loadOverview = useCallback(async (activeSignal: AbortSignal) => {
     const next = await FilesService.wikiOverview(activeSignal);
     activeSignal.throwIfAborted();
@@ -918,50 +921,53 @@ export function PersonalWikiPanel({
               key={item.receiptId}
               className="flex min-w-0 items-center justify-between gap-3 px-3 py-2"
             >
-              <div className="min-w-0 flex-1">
+              <button
+                type="button"
+                className="min-w-0 flex-1 text-left"
+                aria-label={`Review update: ${item.statement || memoryAreaLabel(item.domain)}`}
+                onClick={() => setReviewing(item)}
+              >
                 <p className="truncate text-xs font-medium">
-                  {item.statement || `Pending update in ${item.domain}`}
+                  {item.statement || `Pending update in ${memoryAreaLabel(item.domain)}`}
                 </p>
                 <p className="truncate text-one-caption text-muted-foreground">
                   {item.state === "private_candidate"
                     ? (item.activeRecipientCount ?? 0) > 0
-                      ? `${item.domain}/ · shared with ${item.activeRecipientCount} active ${item.activeRecipientCount === 1 ? "recipient" : "recipients"}`
-                      : `${item.domain}/`
-                    : `Differs from verified ${item.domain} details`}
+                      ? `${memoryAreaLabel(item.domain)} · shared with ${item.activeRecipientCount} ${item.activeRecipientCount === 1 ? "person" : "people"}`
+                      : memoryAreaLabel(item.domain)
+                    : `Differs from your verified ${memoryAreaLabel(item.domain).toLowerCase()} details`}
                 </p>
-              </div>
-              {item.state === "private_candidate" ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="compact"
-                  disabled={disabled}
-                  onClick={() => {
-                    const activeSignal = getActiveSignal();
-                    void act(
-                      async () => {
-                        await FilesService.wikiConfirmCandidate(
-                          item.receiptId,
-                          activeSignal,
-                        );
-                        await loadOverview(activeSignal);
-                      },
-                      "Update confirmed",
-                      false,
-                    );
-                  }}
-                >
-                  Confirm
-                </Button>
-              ) : (
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  Needs review
-                </span>
-              )}
+              </button>
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                disabled={disabled}
+                onClick={() => setReviewing(item)}
+              >
+                Review
+              </Button>
             </div>
           ))}
         </div>
       ) : null}
+      <PendingMemoryReview
+        item={reviewing}
+        disabled={disabled}
+        onClose={() => setReviewing(null)}
+        onConfirm={(item) => {
+          setReviewing(null);
+          const activeSignal = getActiveSignal();
+          void act(
+            async () => {
+              await FilesService.wikiConfirmCandidate(item.receiptId, activeSignal);
+              await loadOverview(activeSignal);
+            },
+            "Update confirmed",
+            false,
+          );
+        }}
+      />
 
       {/* Secondary Migration & Recovery Disclosure */}
       {overview ? (
