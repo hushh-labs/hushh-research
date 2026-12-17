@@ -1387,6 +1387,47 @@ test("F15 & F16: expired review shows Try again preserving recipient/duration an
   expect(await screen.findByRole("button", { name: "Share live location" })).toBeVisible();
 });
 
+test("typing yes on an expired review prepares a fresh one and sends nothing", async () => {
+  vi.clearAllMocks();
+  const ownerId = "typed-yes-owner";
+  forgetOneLocationControlPreference(ownerId);
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
+  const publicKeyJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const expired = {
+    planId: "plan-old", action: "share_live" as const, status: "pending" as const, personUserId: "maya",
+    personDisplayLabel: "Maya", durationHours: 2, durationMode: "timed" as const,
+    expiresAt: new Date(Date.now() - 10_000).toISOString(), recipientKey: { keyId: "maya-key", publicKeyJwk },
+  };
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([]);
+  vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([
+    { label: "Maya", targets: [{ label: "Maya", personUserId: "maya" }] },
+  ]);
+  vi.mocked(getLocationAccountSettings).mockResolvedValue({
+    sharing_state: "on", precision: "precise",
+  } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  vi.mocked(prepareMainLocationPlan).mockResolvedValueOnce(expired).mockResolvedValueOnce({
+    ...expired, planId: "plan-fresh", expiresAt: new Date(Date.now() + 600_000).toISOString(),
+  });
+  vi.mocked(OneLocationService.captureCurrentPosition).mockResolvedValue({
+    latitude: 18.52, longitude: 73.85, capturedAt: new Date().toISOString(), sourcePlatform: "web",
+  });
+  const text = vi.fn();
+  let reply: ((text: string) => boolean) | null = null;
+  render(
+    <LocationChatActionPanel
+      proposal={{ id: "typed-yes", action: "share_live", people: ["Maya"], durationHours: 2, conversation: true }}
+      ownerId={ownerId} token="token" allowReview onUnlock={() => {}} onConversationText={text}
+      onConversationReply={(_id, handler) => { reply = handler; }}
+    />,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Share live location" }));
+  await waitFor(() => expect(text.mock.lastCall?.[1]).toContain("This Location review expired."));
+  act(() => { expect(reply!("yes")).toBe(true); });
+  await waitFor(() => expect(prepareMainLocationPlan).toHaveBeenCalledTimes(2));
+  expect(await screen.findByRole("button", { name: "Share live location" })).toBeVisible();
+  expect(executeMainLocationPlan).not.toHaveBeenCalled();
+});
+
 test("F30: self-location card displays resolved place/address in words above the map", async () => {
   vi.clearAllMocks();
   vi.mocked(getLocationAccountSettings).mockResolvedValue({
