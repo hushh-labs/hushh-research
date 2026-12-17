@@ -140,6 +140,8 @@ it("attaches baseline OWASP security headers on web responses", () => {
   expect(csp).toContain("object-src 'none'");
   expect(csp).toContain("base-uri 'self'");
   expect(csp).toContain("frame-ancestors 'self'");
+  expect(csp).toContain("https://*.run.app");
+  expect(csp).toContain("wss://*.run.app");
   expect(csp).toContain("https://*.azurecontainerapps.io");
   expect(csp).toContain("wss://*.azurecontainerapps.io");
   expect(csp).toContain("upgrade-insecure-requests");
