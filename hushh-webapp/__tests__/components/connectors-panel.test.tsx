@@ -298,12 +298,12 @@ describe("supported connector catalog", () => {
         render={value => { model = value; return value.webBody; }} />);
       const row = await screen.findByTestId("private-connector-row-calendar");
       await waitFor(() => expect(screen.getByTestId("private-connector-row-gmail"))
-        .toHaveTextContent("changes allowed after your confirmation"));
-      expect(row).not.toHaveTextContent("changes allowed");
+        .toHaveTextContent("can make changes you approve"));
+      expect(row).not.toHaveTextContent("can make changes");
       expect(nativeSummary()).toBe("Checking accounts…");
       await act(async () => finish(mode === "failed" ? Response.json({}, { status: 503 })
         : Response.json({ accounts: mode === "missing" ? [other] : [primary, other] })));
-      const summary = mode === "verified" ? "changes allowed after your confirmation"
+      const summary = mode === "verified" ? "can make changes you approve"
         : mode === "read-only" ? "reading only" : "Could not verify accounts";
       await waitFor(() => expect(row).toHaveTextContent(summary));
       expect(nativeSummary()).toContain(summary);
@@ -343,7 +343,7 @@ describe("supported connector catalog", () => {
     });
     const first = render(<ConnectorsPanel open surface="profile" {...callbacks} />);
     const row = await screen.findByTestId("private-connector-row-calendar");
-    await waitFor(() => expect(row).toHaveTextContent("changes allowed"));
+    await waitFor(() => expect(row).toHaveTextContent("can make changes"));
     first.unmount();
     state.ownerPodRequest.mockClear();
     render(<ConnectorsPanel open surface="profile" {...callbacks} />);
@@ -374,10 +374,10 @@ describe("supported connector catalog", () => {
     render(<ConnectorsPanel open surface="profile" {...callbacks}
       render={value => { model = value; return value.webBody; }} />);
     const row = await screen.findByTestId("private-connector-row-calendar");
-    await waitFor(() => expect(row).toHaveTextContent("changes allowed"));
+    await waitFor(() => expect(row).toHaveTextContent("can make changes"));
     let refreshed!: Promise<boolean>;
     await act(async () => { refreshed = model!.catalog.retry(); });
-    expect(row).not.toHaveTextContent("changes allowed");
+    expect(row).not.toHaveTextContent("can make changes");
     await act(async () => {
       finish(Response.json({ accounts: [{ ...primary, capabilities: { read: true, manage: false } }] }));
       await refreshed;
@@ -476,6 +476,9 @@ describe("supported connector catalog", () => {
     refresh();
     expect(await detail.findByText("Primary · Reading only")).toBeVisible();
     expect(detail.getByRole("switch", { name: /Calendar background preparation/ })).toBeChecked();
+    // Plain words, and no "On" beside a switch that already shows it (UAT-11).
+    expect(detail.getByText("Prepares drafts and saves useful information while you’re away.")).toBeVisible();
+    expect(detail.queryByText(/durable takeaways|^On ·/)).toBeNull();
     expect(detail.queryByText("Allowed · review required")).toBeNull();
     expect(detail.getByRole("button", { name: "Allow changes" })).toBeEnabled();
     refresh();

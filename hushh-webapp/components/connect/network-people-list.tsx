@@ -243,7 +243,7 @@ function NetworkListSession({ mode, personRef, visitKey, embedded, retainedPages
     return () => { cancelAnimationFrame(frame); cancel?.(); };
   }, [result, busy]);
 
-  const title = mode === "discovery" ? "Explore your network" : mode === "mutuals" ? `${result?.totalCount ?? ""} mutual ${result?.totalCount === 1 ? "connection" : "connections"}`.trim() : result?.person ? `${connectPersonName(result.person)}’s connections` : "Connections";
+  const title = mode === "discovery" ? "Explore the network" : mode === "mutuals" ? `${result?.totalCount ?? ""} mutual ${result?.totalCount === 1 ? "connection" : "connections"}`.trim() : result?.person ? `${connectPersonName(result.person)}’s connections` : "Connections";
   const remember = (personRef: string, focusControl: "profile" | "mutual" | "request" | "connect" = "profile") => {
     const scrollTop = root.current?.closest<HTMLElement>("[data-network-scroll-owner]")?.scrollTop ?? connectListScrollTop();
     snapshot.current = { query: draftQuery, degree, page: result?.page ?? page, scrollTop, focusRef: personRef, focusControl };

@@ -7,6 +7,7 @@ import remarkGfm from "remark-gfm";
 import { AgentChatActionContext, ChatMarkdownLink, useCopyConfirmation } from "@/components/agent/chat-markdown-link";
 import { Check, Copy } from "@/components/icons";
 import { chatUrlTransform, remarkChatPhoneLinks } from "@/lib/agent/chat-links";
+import { remarkChatTextSpacing } from "@/lib/agent/chat-text-spacing";
 import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
 import { cn } from "@/lib/utils";
 
@@ -416,7 +417,7 @@ export const AgentMarkdown = memo(function AgentMarkdown({
         className={cn("agent-markdown min-w-0 break-words", className)}
       >
         <ReactMarkdown
-          remarkPlugins={[remarkGfm, remarkChatPhoneLinks]}
+          remarkPlugins={[remarkGfm, remarkChatTextSpacing, remarkChatPhoneLinks]}
           remarkRehypeOptions={{
             clobberPrefix,
             footnoteLabel: "Sources",
