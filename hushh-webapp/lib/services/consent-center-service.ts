@@ -678,7 +678,9 @@ export class ConsentCenterService {
     top?: number;
     force?: boolean;
     sourceRead?: boolean;
+    signal?: AbortSignal;
   }): Promise<ConsentCenterPageListResponse> {
+    options.signal?.throwIfAborted();
     const actor = options.actor;
     const cacheActor = consentCenterCacheActor(actor);
     const mode = options.mode || "consents";
@@ -731,6 +733,7 @@ export class ConsentCenterService {
       `/api/consent/center/list?${query.toString()}`,
       {
         method: "GET",
+        signal: options.signal,
         isEffectCurrent: () => generation === getAuthSessionGeneration(),
         headers: {
           Authorization: `Bearer ${options.idToken}`,
@@ -743,6 +746,7 @@ export class ConsentCenterService {
     const payload = (await response
       .json()
       .catch(() => ({}))) as ConsentCenterPageListResponse & ErrorPayload;
+    options.signal?.throwIfAborted();
     if (!response.ok) {
       throw new Error(
         payload.detail || payload.error || `Request failed: ${response.status}`,

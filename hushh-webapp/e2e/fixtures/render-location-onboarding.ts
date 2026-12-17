@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./browser-fixture-module";
 import { expect, type Page } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
@@ -7,7 +8,7 @@ import { awaitProductFont, productFontStyle, stripAppFontFaces } from "./product
 // Render production components and styles; replace only device/map/telemetry
 // and authentication boundaries. Handwritten card markup previously hid the reported regressions.
 let fixtureCss: string;
-let fixtureScript: string;
+let fixtureScript: BrowserFixtureModule;
 
 export async function buildOnboardingFixture() {
   const root = process.cwd();
@@ -40,9 +41,9 @@ export async function buildOnboardingFixture() {
     oxc: { jsx: { runtime: "automatic", development: false } },
     resolve: { alias: [...Object.keys(stubs).map(find => ({ find, replacement: `\0${find}` })), { find: "@", replacement: root }] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
-    build: { outDir, emptyOutDir: false, minify: false, lib: { entry: path.join(root, "e2e/fixtures/location-onboarding.tsx"), name: "OnboardingFixture", formats: ["iife"], fileName: () => "fixture.js" } },
+    build: { outDir, emptyOutDir: false, minify: false, lib: { entry: path.join(root, "e2e/fixtures/location-onboarding.tsx"), name: "OnboardingFixture", formats: ["es"], fileName: () => "fixture.js" } },
   });
-  fixtureScript = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  fixtureScript = readBrowserFixtureModule(outDir);
   } finally {
     const script = path.join(outDir, "fixture.js");
     if (fs.existsSync(script)) fs.unlinkSync(script);
@@ -67,7 +68,7 @@ export async function openFixture(page: Page, { ready = false, dark = false, ban
   await page.route("**/one-location/onboarding/check-in-location-pin.svg", route => route.fulfill({ contentType: "image/svg+xml", body: fs.readFileSync("public/one-location/onboarding/check-in-location-pin.svg") }));
   await page.setContent(`<html class="${dark ? "dark" : ""}"><head><base href="http://fixture.invalid/"><style>${fixtureCss}</style></head><body><div id="root"></div></body></html>`);
   await page.evaluate(flags => { window.onboardingFixture = flags; }, { ready, banner });
-  await page.addScriptTag({ content: fixtureScript });
+  await mountBrowserFixtureModule(page, fixtureScript);
   await expect.poll(() => errors.length ? errors : page.getByTestId(banner ? "saved-places-banner" : "one-location-onboarding").count()).toBe(1);
   await awaitProductFont(page);
 }

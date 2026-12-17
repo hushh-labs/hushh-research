@@ -29,6 +29,7 @@ import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import styles from "./person-profile-page.module.css";
 import { Button } from "@/lib/morphy-ux/button";
+import { navigateDirectMessage } from "@/lib/direct-messages/navigate-direct-message";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -1123,8 +1124,17 @@ function PersonProfileSession({ personRef, initialProfile, embedded = false, cal
           ) : null}
           </>}
           primaryActions={<>
+            {canRequest && !embedded ? (
+              <Button type="button" size="prominent" variant="blue-gradient" effect="fill"
+                className="h-[50px] min-h-[50px]"
+                onClick={() => void navigateDirectMessage(router, { personRef: resolvedPersonRef })}>
+                <MessageCircle className="size-5" aria-hidden="true" />
+                Message
+              </Button>
+            ) : null}
             {viewerProfile ? (
-              <Button type="button" size="compact" variant="blue-gradient" effect="fill" aria-label="Browse available information" onClick={() => availableSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>
+              <Button type="button" size="standard" variant={canRequest && !embedded ? "none" : "blue-gradient"}
+                effect={canRequest && !embedded ? "fade" : "fill"} className="min-h-11" aria-label="Browse available information" onClick={() => availableSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>
                 <FileText className="h-5 w-5" aria-hidden="true" />
                 Browse
               </Button>

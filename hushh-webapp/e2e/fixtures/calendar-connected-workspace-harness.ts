@@ -38,6 +38,7 @@ export function registerCalendarConnectedFixture() {
         { find: "@/hooks/use-effective-avatar-url", replacement: identityBoundary },
         { find: /^(?:@\/lib\/services\/|\.\/)api-service$/, replacement: boundary },
         { find: /^(?:@\/lib\/services\/|\.\/)auth-service$/, replacement: boundary },
+        { find: "@/lib/services/private-agent-specialist-chat", replacement: boundary },
         { find: "next/navigation", replacement: boundary },
         { find: "@", replacement: root },
       ] },

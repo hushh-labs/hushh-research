@@ -5983,37 +5983,12 @@ describe("OneLocationAgentPage", () => {
     const createLinkButton = await screen.findByRole("button", {
       name: /Create link/i,
     });
-    expect(createLinkButton).toHaveClass(
-      "h-[50px]",
-      "min-h-[50px]",
-      "w-auto",
-      "self-start",
-      "rounded-full",
-    );
-    expect(createLinkButton.className).not.toContain("mx-auto");
-    expect(createLinkButton.parentElement).toHaveClass(
-      "w-full",
-      "max-w-[420px]",
-      "items-stretch",
-      "px-4",
-    );
-    expect(screen.getByRole("combobox", { name: "Duration" })).toHaveClass(
-      "h-12",
-      "rounded-full",
-    );
-    expect(screen.getByText("Share by link")).toBeTruthy();
-    expect(
-      screen.getByText(
-        "Anyone with the link can see your live location until the link ends.",
-      ),
-    ).toBeTruthy();
-    expect(screen.getByText("Duration")).toBeTruthy();
-    const durationSelect = screen.getByRole("combobox", { name: "Duration" });
-    expect(durationSelect).toBeTruthy();
-    expect(durationSelect.parentElement).toHaveClass("w-full");
-    expect(durationSelect.parentElement?.className).not.toContain(
-      "max-w-[260px]",
-    );
+    expect(createLinkButton).toHaveClass("h-11", "min-h-11", "self-start", "rounded-full");
+    const invite = screen.getByRole("button", { name: "Invite", exact: true });
+    expect(invite.parentElement).toBe(createLinkButton.parentElement);
+    expect(screen.getByRole("combobox", { name: "Duration" })).toHaveClass("h-11");
+    expect(screen.getByText("Share by link")).toBeVisible();
+    expect(screen.getByText("Anyone with the link can see your live location until the link ends.")).toBeVisible();
     const createLinkSummaryRow = screen
       .getByText("Share by link")
       .closest('[data-testid="settings-row"]');
@@ -8624,6 +8599,15 @@ describe("OneLocationAgentPage", () => {
     const createLink = await screen.findByRole("button", {
       name: /^Create link$/i,
     });
+    const linksCard = screen.getByTestId("one-location-links-temporary-link");
+    expect(linksCard).toContainElement(createLink);
+    expect(createLink).toHaveAttribute("data-ui-action-size", "action");
+    expect(createLink).toHaveAttribute("data-ui-primary");
+    expect(createLink).toHaveClass("bg-[color:var(--app-accent)]");
+    const invite = within(linksCard).getByRole("button", { name: "Invite", exact: true });
+    expect(invite).toHaveAttribute("data-ui-action-size", "action");
+    expect(invite).not.toHaveAttribute("data-ui-primary");
+    expect(screen.queryByTestId("one-location-links-invite-link")).toBeNull();
     await waitFor(() => expect(createLink).toBeEnabled());
     await act(async () => {
       fireEvent.click(createLink);
