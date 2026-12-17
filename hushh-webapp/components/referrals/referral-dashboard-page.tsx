@@ -423,7 +423,7 @@ function ShellRoot({
           ) : undefined}
         />
         {!showHowItWorks ? (
-          <TopBarRouteExtension width="reading">
+          <TopBarRouteExtension width="agent">
             <div data-top-chrome-collapse-consumer="" className="referral-tab-row">
               <SegmentedTabs
                 value={tab}

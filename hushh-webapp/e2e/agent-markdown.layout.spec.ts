@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
@@ -26,7 +27,7 @@ import {
  */
 
 let css: string;
-let script: string;
+let script: BrowserFixtureModule;
 let outDir: string;
 
 test.beforeAll(async () => {
@@ -53,7 +54,7 @@ test.beforeAll(async () => {
     resolve: {
       alias: [
         ...[
-          /^@\/lib\/firebase$/,
+          /^@\/lib\/firebase(?:\/(?:auth-context|config))?$/,
           /^@\/lib\/services\/auth-service$/,
           /^@\/lib\/services\/api-service$/,
           /^@\/lib\/hermes\/use-puppy-link$/,
@@ -82,12 +83,12 @@ test.beforeAll(async () => {
       lib: {
         entry: path.join(root, "e2e/fixtures/agent-markdown.tsx"),
         name: "Fixture",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  script = readBrowserFixtureModule(outDir);
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs
@@ -123,7 +124,7 @@ for (const width of [390, 1280]) for (const theme of ["light", "dark"] as const)
         weight: style.fontWeight, tracking: style.letterSpacing };
     };
     const openingCopy = await opening.locator("p").first().evaluate(typeMetrics);
-    expect(openingCopy.family).toContain("Plus Jakarta Sans");
+    expect(openingCopy.family).toContain("Google Sans Flex");
     expect(openingCopy.size).toBe(width < 640 ? "16px" : "17px");
     expect(openingCopy.line).toBe("28px");
     expect(await puppy.getByText("A local model on your trusted machine.", { exact: false }).evaluate(typeMetrics)).toEqual(openingCopy);
@@ -192,7 +193,7 @@ async function mount(
     if (!request.url().startsWith("http://localhost/")) remoteRequests.push(request.url());
   });
   await page.goto(`http://localhost/agent-markdown${soul ? "?document=soul" : activity ? "?document=activity" : puppy ? "?document=puppy" : ""}`);
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   await expect(page.getByTestId("transcript"), JSON.stringify(errors)).toBeVisible();
   return { errors, remoteRequests };
@@ -215,7 +216,7 @@ for (const width of [375, 1440]) {
           bodyInk: style.color, bulletGap: parseFloat(bullet.marginBottom),
           scrollWidth: window.document.documentElement.scrollWidth };
       });
-      expect(metrics.font).toContain("Plus Jakarta Sans");
+      expect(metrics.font).toContain("Google Sans Flex");
       expect(metrics.bodySize).toBe(17);
       expect(metrics.lineHeight).toBe(22);
       expect(metrics.headingSize).toBe(17);

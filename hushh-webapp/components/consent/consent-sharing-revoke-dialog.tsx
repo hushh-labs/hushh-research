@@ -1,6 +1,8 @@
 "use client";
 
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+
+import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
 
 /** Consent revocation confirmation; shows refund and processing-cost details only for paid access. */
 export function ConsentSharingRevokeDialog({
@@ -21,7 +23,7 @@ export function ConsentSharingRevokeDialog({
             open={open}
             onOpenChange={onOpenChange}
           >
-            <AlertDialogContent data-one-type-scale="16-14-12" size="sm" className="consent-presentation-surface">
+            <TaskAlertDialogContent taskSize="confirm" className="consent-presentation-surface">
               <AlertDialogHeader>
                 <AlertDialogTitle>
                   Stop sharing with {counterpartLabel}?
@@ -41,16 +43,16 @@ export function ConsentSharingRevokeDialog({
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel>Keep sharing</AlertDialogCancel>
+                <AlertDialogCancel size="action">Keep sharing</AlertDialogCancel>
                 <AlertDialogAction
                   variant="destructive"
                   onClick={onConfirm}
-                  className="h-11 w-full sm:w-auto"
+                  size="flow"
                 >
                   Stop sharing
                 </AlertDialogAction>
               </AlertDialogFooter>
-            </AlertDialogContent>
+            </TaskAlertDialogContent>
           </AlertDialog>
   );
 }

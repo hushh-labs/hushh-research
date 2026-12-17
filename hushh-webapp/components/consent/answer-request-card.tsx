@@ -42,6 +42,7 @@ import { decryptMarketplaceEnvelope } from "@/lib/one-marketplace/encryption";
 import { useAnswerRequestAction, useAnswerRequestReceiving } from "@/components/consent/use-answer-request-actions";
 import { AnswerRequestReview } from "@/components/consent/answer-request-review";
 import { Button } from "@/lib/morphy-ux/button";
+import { Button as ActionButton } from "@/components/ui/button";
 import { BodyText, HelperText } from "@/components/app-ui/typography";
 import { SettingsRow } from "@/components/app-ui/settings-ui";
 import {
@@ -76,6 +77,7 @@ export interface AnswerRequestCardProps {
   requestId: string;
   embedded?: boolean;
   messagesLane?: boolean;
+  onClose?: () => void;
 }
 
 type RefreshLease = { pending: boolean; current: () => boolean; before: string | null };
@@ -98,7 +100,7 @@ function latestNegotiationNote(
   return null;
 }
 
-export function AnswerRequestCard({ requestId, embedded = false, messagesLane = false }: AnswerRequestCardProps) {
+export function AnswerRequestCard({ requestId, embedded = false, messagesLane = false, onClose }: AnswerRequestCardProps) {
   const router = useRouter();
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
@@ -283,6 +285,13 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
     </Button>
     {currentManualRefresh?.notice ? <HelperText role="status">{currentManualRefresh.notice}</HelperText> : null}
   </div>;
+
+  const detailRefreshActions = onClose ? (
+    <div className="flex flex-wrap items-center gap-2">
+      <ActionButton variant="secondary" size="action" onClick={onClose}>Close</ActionButton>
+      <ActionButton size="flow" disabled={busy} onClick={() => void load()}>Refresh question</ActionButton>
+    </div>
+  ) : null;
 
   useEffect(() => {
     if (!messagesLane) return;
@@ -774,7 +783,9 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
             </Button>
           </div>
         ) : (
-          messagesLane ? refreshControl : <Button data-consent-role="compact-action" size="standard" variant="none" disabled={busy} onClick={() => void load()}>Refresh question</Button>
+          messagesLane ? refreshControl : (!ownerCanRevoke && detailRefreshActions) || (
+            <Button data-consent-role="compact-action" size="standard" variant="none" disabled={busy} onClick={() => void load()}>Refresh question</Button>
+          )
         )}
       </div>
     );
@@ -1322,18 +1333,20 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
             </Button>}
           </div>
         ) : (
-          messagesLane ? refreshControl : <Button
-            data-consent-role="compact-action"
-            type="button"
-            size="standard"
-            variant="none"
-            className="rounded-full border border-border/80"
-            data-consent-quiet-action="true"
-            disabled={busy}
-            onClick={() => void load()}
-          >
-            Refresh question
-          </Button>
+          messagesLane ? refreshControl : (payment.requestStatus !== "answered" && detailRefreshActions) || (
+            <Button
+              data-consent-role="compact-action"
+              type="button"
+              size="standard"
+              variant="none"
+              className="rounded-full border border-border/80"
+              data-consent-quiet-action="true"
+              disabled={busy}
+              onClick={() => void load()}
+            >
+              Refresh question
+            </Button>
+          )
         )}
         {user ? <VaultUnlockDialog user={user} open={unlockOpen}
           onOpenChange={(open) => { setUnlockOpen(open); if (!open) setPendingOpen(null); }}
@@ -1346,7 +1359,9 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
 
   return (
     <div className="consent-presentation-surface"><SettingsRow title="Request unavailable" description={error || "Open this question from the list again."} />
-      {messagesLane ? refreshControl : <Button data-consent-role="compact-action" size="standard" variant="none" data-consent-quiet-action="true" onClick={() => void load()}>Refresh question</Button>}
+      {messagesLane ? refreshControl : detailRefreshActions ?? (
+        <Button data-consent-role="compact-action" size="standard" variant="none" data-consent-quiet-action="true" onClick={() => void load()}>Refresh question</Button>
+      )}
     </div>
   );
 }

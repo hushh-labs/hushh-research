@@ -71,8 +71,7 @@ export function PortfolioPersona({
         bodyClassName="px-4"
         mobilePresentation="sheet"
         showMobileCloseButton
-        desktopMaxWidthClassName="sm:!max-w-[34rem]"
-        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus={(event) => {
           event.preventDefault();
           trigger.current?.focus();
         }}

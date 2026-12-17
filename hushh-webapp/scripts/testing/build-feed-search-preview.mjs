@@ -29,7 +29,7 @@ export async function buildFeedSearchPreview(outDir, beforeSource) {
       if(clean.endsWith("/node_modules/next/link.js"))return `export {default} from ${JSON.stringify(boundary)};`;
     },
     transform(source,id){if(!id.includes("node_modules")&&/\.[tj]sx?$/.test(id))for(const token of scanner.scanFiles([{content:source,extension:"tsx"}]))candidates.add(token);},
-  }],build:{outDir,emptyOutDir:false,lib:{entry:path.join(root,"e2e/fixtures/feed-search.tsx"),name:"FeedPreview",formats:["iife"],fileName:()=>"fixture.js"}}});
+  }],build:{outDir,emptyOutDir:false,lib:{entry:path.join(root,"e2e/fixtures/feed-search.tsx"),name:"FeedPreview",formats:["es"],fileName:()=>"fixture.js"}}});
   const compiler=await compile(fs.readFileSync(path.join(root,"app/globals.css"),"utf8").replace(/^@source\s+[^;]+;\s*$/gm,""),{base:path.join(root,"app"),async loadStylesheet(id,base){const file=id==="tailwindcss"?path.join(root,"node_modules/tailwindcss/index.css"):id==="tw-animate-css"?path.join(root,"node_modules/tw-animate-css/dist/tw-animate.css"):path.resolve(base,id);return {path:file,base:path.dirname(file),content:fs.readFileSync(file,"utf8")};}});
-  return {script:fs.readFileSync(path.join(outDir,"fixture.js"),"utf8"),css:compiler.build([...candidates])};
+  return {css:compiler.build([...candidates])};
 }

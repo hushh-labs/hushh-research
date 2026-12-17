@@ -450,7 +450,7 @@ function OneMarketplaceDisabledView() {
         authState="authenticated"
         dataState="empty-valid"
       />
-      <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed p-10 text-center text-sm text-muted-foreground">
+      <div className="flex flex-col items-center gap-3 rounded-[18px] border border-dashed p-[18px] text-center text-sm text-muted-foreground">
         <Store className="h-6 w-6 opacity-60" aria-hidden />
         <p>The Information Marketplace is temporarily disabled.</p>
       </div>

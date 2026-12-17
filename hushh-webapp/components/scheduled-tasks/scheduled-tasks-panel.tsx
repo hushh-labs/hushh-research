@@ -30,6 +30,7 @@ import {
 } from "@/lib/services/pod-scheduled-tasks";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { localScheduleInput } from "@/lib/agent/file-schedule-proposal";
+import { withAbortDeadline } from "@/lib/utils/request-timeouts";
 import { ROUTES } from "@/lib/navigation/routes";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { oneTypeClass } from "@/lib/morphy-ux/tokens/one-typography";
@@ -42,6 +43,8 @@ import { MediumRowLabel, SectionLabel } from "@/components/app-ui/typography";
 import { CalendarClock, ChevronRight, RefreshCw } from "@/components/icons";
 import { ScheduleAgentRunDialog } from "./schedule-agent-run-dialog";
 import { ScheduleOccurrenceDialog } from "./schedule-occurrence-dialog";
+
+const SCHEDULED_WORK_READ_DEADLINE_MS = 12_000;
 
 export const scheduledTaskLabels: Record<ScheduledTask["state"], string> = {
   pending_delivery: "Scheduling",
@@ -142,17 +145,20 @@ export function useScheduledTasksModel(
     setMessage("");
     setPlacementMessage("");
     const current = () => !request.signal.aborted && isFirebaseSessionOwnerCurrent(owner);
-    void ApiService.getPersonalAgentStatus({ signal: request.signal })
-      .then(async (hosting) => {
-        if (!current()) return null;
-        if (hosting.hostingMode !== "byoc" && hosting.hostingMode !== "hussh_pods") {
-          setPlacementMessage("Finish setting up Agent One to schedule work.");
-          return null;
-        }
-        return client.status(request.signal);
-      })
+    void withAbortDeadline(async (signal) => {
+      const hosting = await ApiService.getPersonalAgentStatus({ signal });
+      signal.throwIfAborted();
+      if (!current()) return null;
+      if (hosting.hostingMode !== "byoc" && hosting.hostingMode !== "hussh_pods") {
+        setPlacementMessage("Finish setting up Agent One to schedule work.");
+        return null;
+      }
+      return client.status(signal);
+    }, SCHEDULED_WORK_READ_DEADLINE_MS, () => undefined, request.signal)
       .then((value) => {
-        if (current() && value) setReview({ client, status: value });
+        if (!current()) return;
+        if (value === undefined) setMessage("Scheduled work could not load. Try again.");
+        else if (value) setReview({ client, status: value });
       })
       .catch((error: unknown) => {
         if (current()) {

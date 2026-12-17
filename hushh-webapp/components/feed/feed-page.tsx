@@ -1059,7 +1059,7 @@ function FeedPageSession({
   return (
     <AppPageShell
       as="main"
-      width="reading"
+      width="agent"
       data-profile-type-scale="page"
       data-feed-page=""
       className="pb-[calc(var(--app-screen-footer-pad)+16px)]"

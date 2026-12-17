@@ -78,6 +78,22 @@ it("keeps legacy refresh behavior when the Messages option is omitted", async ()
   expect(screen.getByRole("button", { name: "Refresh question" })).toBeEnabled();
 });
 
+it("offers a primary refresh and a dismiss action for a closed Consent request", async () => {
+  const onClose = vi.fn();
+  m.state.mockResolvedValue({ role: "owner", requestStatus: "revoked", question: "Fixture question" });
+  render(<AnswerRequestCard requestId={REQUEST} onClose={onClose} />);
+
+  const refresh = await screen.findByRole("button", { name: "Refresh question" });
+  expect(refresh).toHaveAttribute("data-ui-primary");
+  expect(refresh).toHaveAttribute("data-ui-action-size", "flow");
+  const close = screen.getByRole("button", { name: "Close", exact: true });
+  expect(close).toHaveAttribute("data-ui-action-size", "action");
+  expect(close).not.toHaveAttribute("data-ui-primary");
+  fireEvent.click(close);
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(m.state).toHaveBeenCalledOnce();
+});
+
 it.each(["auth", "vault"])("retires a held Messages refresh on %s events without a parent render", async boundary => {
   const state = { role: "owner", requestStatus: "answered", question: "Fixture question" };
   m.state.mockResolvedValue(state);

@@ -648,18 +648,21 @@ export function NearbyCheckInSheet({
   vaultKey = null,
   captureCurrentPosition,
   onOpenChange,
+  onExit,
   onStateChange,
   onSearchAreaChange,
   onPlaceFocusChange,
   presentationReady = true,
   onStartupReadyChange,
   rendererAccess,
+  portalContainer,
 }: {
   open: boolean;
   /** Bootstrap can run before the parent reveals the map and sheet together. */
   presentationReady?: boolean;
   onStartupReadyChange?: (ready: boolean) => void;
   rendererAccess?: ReactNode;
+  portalContainer?: HTMLElement | null;
   ownerId: string | null;
   vaultOwnerToken: string | null;
   /**
@@ -675,6 +678,7 @@ export function NearbyCheckInSheet({
     requireMeasurement?: boolean;
   }) => Promise<PlainLocationPoint>;
   onOpenChange: (open: boolean) => void;
+  onExit?: () => void;
   onStateChange?: (state: OneLocationNearbyPresenceState, confirmedCheckIn?: true) => void;
   /** Transient renderer hint; never persisted or published. */
   onSearchAreaChange?: (point: PlainLocationPoint | null) => void;
@@ -2593,6 +2597,8 @@ export function NearbyCheckInSheet({
           // with no affordance to put it away.
           contentDragDismiss={false}
           showOverlay={false}
+          portalContainer={portalContainer}
+          onCloseButtonClick={onExit}
           onInteractOutside={(event) => event.preventDefault()}
           // The map is a native view below the WebView, so a tap that lands on it
           // never reaches Radix as a normal outside-pointer event on some
@@ -2614,7 +2620,7 @@ export function NearbyCheckInSheet({
               "--check-in-rail-width": `${CHECK_IN_PANEL_DESKTOP_WIDTH_REM}rem`,
             } as CSSProperties
           }
-          className={cn(sheetStyles.rail, "max-h-[calc(100dvh-env(safe-area-inset-top)-8.5rem-var(--kb-height,0px))] md:inset-y-0 md:left-auto md:right-0 md:h-full md:max-h-none md:w-[var(--check-in-rail-width)] md:border-l md:border-t-0 md:data-[state=closed]:slide-out-to-right md:data-[state=open]:slide-in-from-right")}
+          className={cn(sheetStyles.rail, "max-h-[calc(100dvh-env(safe-area-inset-top)-8.5rem-var(--kb-height,0px))] md:inset-y-0 md:left-auto md:right-0 md:h-full md:max-h-none md:w-[var(--check-in-rail-width)] md:border-l md:border-t-0 md:data-[state=closed]:slide-out-to-right md:data-[state=open]:slide-in-from-right", portalContainer && cn(sheetStyles.framedRail, "absolute max-h-[calc(100%-8.5rem-var(--kb-height,0px))] md:max-h-none"))}
           data-testid="one-location-nearby-check-in-sheet"
           data-one-location-nearby-check-in-sheet=""
         >

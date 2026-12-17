@@ -43,7 +43,7 @@ export function ReviewEntriesSheet({
       surfaceClassName={financeStyles.detail}
       bodyClassName="px-0 pb-6"
       mobilePresentation="sheet" showMobileCloseButton
-      desktopMaxWidthClassName="sm:!max-w-[32.5rem]"
+      desktopMaxWidthClassName="sm:!max-w-[560px]"
       footer={<div className="flex w-full items-center justify-between gap-3">
         <p className="ui-text-helper-text text-muted-foreground">
           Changes stay staged until you save holdings.

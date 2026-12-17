@@ -92,6 +92,7 @@ export default function OneLocationCheckInPage() {
       <LocationImmersiveMap
         key={auth.userId ?? "anonymous"}
         surface="check-in"
+        frameOnWeb
       />
     </>
   );
