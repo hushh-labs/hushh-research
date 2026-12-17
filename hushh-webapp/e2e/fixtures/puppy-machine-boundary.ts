@@ -9,6 +9,8 @@ export async function fetchPuppyResources() {
 }
 export async function fetchPuppyJobs() { return { configured: true, reachable: true, jobs: [] }; }
 export async function refreshPuppyLink() {}
+export const puppyConnectCommand = () => "/hussh-one connect dev";
+export const PUPPY_ONE_INSTALL_URL = "https://example.test/puppy-one";
 export async function setPuppyJobPaused() { return { ok: true }; }
 
 export async function fetchPuppyModelOptions() { throw new Error("Model execution is outside this layout fixture"); }
