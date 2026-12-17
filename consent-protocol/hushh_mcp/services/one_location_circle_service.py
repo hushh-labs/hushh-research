@@ -6495,7 +6495,17 @@ class OneLocationCircleService:
         with `LOCATION_PEER_UNAVAILABLE`.
         """
         has_tombstones = conn.execute(
-            text("SELECT to_regclass('public.account_deletion_tombstones') IS NOT NULL")
+            text(
+                """
+                SELECT EXISTS (
+                  SELECT 1
+                  FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'account_deletion_tombstones'
+                    AND column_name = 'erasure_phase'
+                )
+                """
+            )
         ).scalar()
         if not has_tombstones:
             return
