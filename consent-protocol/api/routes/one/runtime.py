@@ -27,6 +27,12 @@ from hushh_mcp.runtime_providers.factory import (
     ManagedGeminiRuntimeBinding,
     build_runtime_client,
 )
+from hushh_mcp.runtime_providers.owner_anthropic import (
+    OWNER_ANTHROPIC_MODE,
+    OwnerAnthropicModeMismatch,
+    build_owner_anthropic_transport,
+    owner_anthropic_model,
+)
 from hushh_mcp.runtime_providers.owner_openai import (
     OWNER_OPENAI_MODE,
     OwnerOpenAIModeMismatch,
@@ -80,6 +86,15 @@ class OpenAICredentialValidationResponse(BaseModel):
     status: Literal["ready"]
 
 
+class AnthropicCredentialValidationRequest(BaseModel):
+    credential: SecretStr = Field(min_length=1, max_length=12_000)
+    model: str | None = Field(default=None, max_length=128)
+
+
+class AnthropicCredentialValidationResponse(BaseModel):
+    status: Literal["ready"]
+
+
 class ManagedGeminiReadinessResponse(BaseModel):
     status: Literal["ready"]
     model: str
@@ -116,6 +131,7 @@ def _safe_failure_code(exc: Exception) -> str:
             "resource exhausted",
             "resource_exhausted",
             "too many requests",
+            "credit balance is too low",
             "429",
         )
     ):
@@ -593,6 +609,62 @@ async def validate_openai_credential(
     )
     logger.info("runtime.ai_connection_verified provision=%s", verdict.get("reason"))
     return OpenAICredentialValidationResponse(status="ready")
+
+
+@router.post("/anthropic/validate", response_model=AnthropicCredentialValidationResponse)
+@limiter.limit(RateLimits.AGENT_CHAT)
+async def validate_anthropic_credential(
+    request: Request,
+    body: AnthropicCredentialValidationRequest,
+    _firebase_uid: str = Depends(require_firebase_auth),
+) -> AnthropicCredentialValidationResponse:
+    """Bounded stateless Anthropic probe; the credential is never stored server-side."""
+    try:
+        model = owner_anthropic_model(body.model)
+    except OwnerAnthropicModeMismatch:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "ANTHROPIC_CREDENTIAL_VALIDATION_FAILED",
+                "status": "unsupported_model",
+            },
+        ) from None
+    credential = body.credential.get_secret_value()
+    transport: Any = None
+    try:
+        transport = build_owner_anthropic_transport(
+            runtime_provider="anthropic",
+            runtime_mode=OWNER_ANTHROPIC_MODE,
+            credential=credential,
+        )
+        await asyncio.wait_for(
+            transport.aio.models.generate_content(
+                model=model,
+                contents="Reply OK.",
+                config=genai_types.GenerateContentConfig(max_output_tokens=16),
+            ),
+            timeout=_PROBE_TIMEOUT_SECONDS,
+        )
+    except Exception as exc:  # noqa: BLE001 - preserve a safe public taxonomy
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "ANTHROPIC_CREDENTIAL_VALIDATION_FAILED",
+                "status": _safe_failure_code(exc),
+            },
+        ) from None
+    finally:
+        credential = ""
+        if transport is not None and hasattr(transport, "aclose"):
+            try:
+                await transport.aclose()
+            except Exception:  # noqa: BLE001 - best-effort transport cleanup
+                pass
+    verdict = await on_ai_connection_verified(
+        user_id=_firebase_uid, provider="anthropic", transport="developer_api"
+    )
+    logger.info("runtime.ai_connection_verified provision=%s", verdict.get("reason"))
+    return AnthropicCredentialValidationResponse(status="ready")
 
 
 # --- BYOC: naming and creating the project a person's pod will live in --------------

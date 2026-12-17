@@ -3,12 +3,35 @@ import type { Holding } from "@/components/kai/types/portfolio";
 export type HoldingValidationField = "symbol" | "name" | "quantity" | "price" | "market_value" | "cost_basis" | "acquisition_date";
 export type HoldingValidationIssue = { field: HoldingValidationField; message: string };
 
+const CRYPTO_ASSET_SYMBOLS = new Set([
+  "BTC",
+  "ETH",
+  "SOL",
+  "DOGE",
+  "ADA",
+  "XRP",
+  "LTC",
+  "AVAX",
+  "MATIC",
+  "DOT",
+  "LINK",
+  "BCH",
+]);
+
 /** Preserve statement cash/sweep compatibility without inventing shares or a price. */
 export function isCashEquivalentHolding(holding: Holding): boolean {
-  if (holding.is_cash_equivalent === true) return true;
-  if (["CASH", "MMF", "SWEEP", "QACDS"].includes(String(holding.symbol || "").trim().toUpperCase())) return true;
+  const sym = String(holding.symbol || "").trim().toUpperCase();
   const kind = String(holding.asset_type || "").toLowerCase();
   const name = String(holding.name || "").toLowerCase();
+  if (
+    CRYPTO_ASSET_SYMBOLS.has(sym) ||
+    kind.includes("crypto") ||
+    /\b(bitcoin|ethereum|solana|dogecoin|cryptocurrency)\b/i.test(name)
+  ) {
+    return false;
+  }
+  if (holding.is_cash_equivalent === true) return true;
+  if (["CASH", "MMF", "SWEEP", "QACDS"].includes(sym)) return true;
   return ["cash", "money market", "sweep"].some(value => kind.includes(value) || name.includes(value));
 }
 

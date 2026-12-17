@@ -357,14 +357,14 @@ Owners: [coordinator](../../components/onboarding/setup/setup-capability-coordin
 | Path/control | Actual operation, cancel and acknowledgement boundary |
 | --- | --- |
 | Connect/reconnect/upgrade | Ignore without user or while busy. Preserve existing manage and list grants; do not silently downgrade. Capture owner/generation before awaiting token and reject old-owner completions. |
-| Web click | Opens blank consent popup/tab synchronously inside tap, then `GoogleCalendarService.startConnect` with `F,user_id,access_level,redirect_uri`. Navigate only to returned authorization URL. Provider captions and grant options are owned by Google. |
+| Hub web click | Opens blank consent popup/tab synchronously inside tap, then `GoogleCalendarService.startConnect` with `F,user_id,access_level,redirect_uri`. Navigate only to returned authorization URL. Provider captions and grant options are owned by Google. |
 | Popup correlation | Exact `calendar` service plus attempt ID. `popup.closed` is not success/cancellation proof because opener policy may sever WindowProxy. Wait bounded120seconds; root unmount aborts lifetime. |
 | Popup waiting | **Finish signing in with Google in the window that opened.** and **Cancel sign-in**. Cancel aborts only current attempt, then refreshes status; if connection actually completed, acknowledge it. Otherwise explicit cancel ends quietly. |
 | Popup expiry | Reconcile live status first. Matching connected/manage evidence succeeds; otherwise **Calendar connection is taking too long. Check your connection and try again.** |
 | Callback success | Parent applies verified connected status, requested access and list flag, superseding older status reads; **Google Calendar connected.** Failed settlement shows supplied message or **Google Calendar could not be connected.** Cancelled settlement adds no page error toast. |
 | No popup/tab | Persist redacted same-window attempt before `location.assign(authorize_url)`. Failure **Calendar sign-in could not be started safely. Please try again.** No uncorrelated authorization attempt. |
 | Native | `/connect/native/start` → `HushhAuth.connectCalendar` → `/connect/native/complete`. Bind signed state and server auth code. Require connected, not needs_reauth, manage if requested, optional list grant if requested. Only verified status becomes connected. |
-| Private-owner route | When `ownerContentIsPrivate` is true, require current vault/key/owner token and use `connectGoogleConnector` rather than the shared web/native Calendar endpoint. The connector intent can enter an in-place phone/QR handoff, `unlock_required`, or `cleanup_unconfirmed` state. The Calendar-scoped phone/transition dialogs retain their own portal context; no private credential is copied into a route or screenshot. |
+| Private-owner route | When `ownerContentIsPrivate` is true, require current vault/key/owner token and use `connectGoogleConnector` rather than the shared web/native Calendar endpoint. The connector intent can enter an in-place phone/QR handoff, `unlock_required`, or `cleanup_unconfirmed` state. Hosted web preloads Google Identity Services and uses its sign-in popup without a shared placeholder window. When the browser blocks it, the original Connect action retries the same short-lived attempt directly with Google. Phone handoff retains its own portal context. Private credentials stay in the private-agent flow. |
 | Native verification failure | **Calendar authorization did not grant meeting management access.** or **Calendar authorization did not create an active connection.** |
 | Connect catch | Actual Error message or **Unable to connect Calendar.** Native `USER_CANCELLED` is classified expected-error analytically but still passes through the source's error-toast catch. |
 | Error query | `?calendar=error` adds **Google Calendar was not connected. Please try again.** The page does not remove this query. |
@@ -615,27 +615,44 @@ and `actions/calendar/invitation-response`), naming an invitation by a keyed dig
 Mounted owner: [BookingLinksCard](../../components/calendar/booking-links-card.tsx), through
 [BookingWorkspace](../../components/calendar/booking-workspace.tsx), above the invitations and in the
 same column as the three tabs. One row names Booking Links and offers New link. Created links list
-under it with their title, a line such as "30 min · Google Meet", Copy link and a More menu (Open guest
+under it with their title, a line such as "30 min · Google Meet", Copy link, Share and a More menu (Open guest
 page, Copy single-use link, Pause or Resume). With no links the card stays one row, so Needs your reply
 is not pushed down. Guest requests that need approval show under the links with Approve and Decline;
 guest words are shown as plain text and nothing is sent until the owner decides.
 
+For linked Calendars held by a managed private agent, **Create link** and Chat's
+**Confirm** approve the same reviewed settings through the owner app session.
+Guests can see open times and reserve one meeting. On those links the receipt
+shows the meeting and its Google Meet URL when ready. It offers **Copy receipt
+link**. The host continues to manage the event in Google Calendar. Changing the
+reviewed hours stops the private link from offering slots until the owner
+reviews the link again.
+
 New link opens [BookingLinkDialog](../../components/calendar/booking-link-dialog.tsx) with three
 choices: Title (it follows the duration until the owner types one), Duration (15, 30, 45 or 60 minutes)
 and Location (Google Meet, Phone or In person). Phone and In person add one line for the number or place,
-because the server will not accept a link without it. Create & copy link makes the link, copies its guest
-address on the same tap, closes the dialog and shows Copied on that link.
+because the server requires it. Create link keeps the dialog open and shows Booking link ready,
+the meeting summary and a selectable guest URL. Copy shows Copied for two seconds. Share opens
+WhatsApp, X, LinkedIn and Email. More uses the native device share sheet on iOS and Android, and Web Share in browsers that support it.
+Each saved link that guests can still use opens this same view from its Share button. Done dismisses
+the dialog and returns focus to its trigger.
 
 The card never asks for an account, conflict calendars or hours. A link books into the account chosen at
 the top of the page when that account can be written to; otherwise the server picks the primary writable
-account. The server checks every healthy connected account for busy time and applies its own defaults:
+account. The booking workspace supplies the accounts that can receive public bookings. A private
+agent may hold separate Calendar credentials for its owner-only work. The server requires Calendar
+list access for each selected conflict account before it makes the link. Guest availability checks
+use those reviewed accounts and the server applies its own defaults:
 every day from 08:00 to 22:00 in the owner's time zone until the owner sets hours, 15 minutes notice, no
 buffers, 30 days ahead and instant booking. Hours stay editable through One in chat; the review One
 prepares there is [BookingReview](../../components/calendar/booking-review.tsx). It keeps its fields. Location
 and Destination Account are labeled searchable combobox controls, never native selects: Location is fixed and
 Destination Account is disabled while a confirm is running. Its limit line says Single use for exactly one use,
 a count such as 3 uses, and otherwise Reusable. Confirming a one-use review offers Copy Link only when the
-saved link still has one use, is active and is unused; otherwise it asks the owner to check Booking Links.
+saved link still has one use, is active and is unused. When Google is still generating a Meet link,
+the guest receipt checks for it using the booking-specific manage capability. If a single-use insert
+has an uncertain result, Check booking looks for the original event. The original use stays reserved
+until that event can be verified.
 
 Copy single-use link asks for exactly one use. The card checks that the review carries a limit of 1 before it
 confirms, and checks that the saved link has a limit of 1, is active and is unused before its address can reach

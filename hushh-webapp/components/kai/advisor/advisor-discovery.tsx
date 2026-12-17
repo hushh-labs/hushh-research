@@ -204,16 +204,23 @@ export function AdvisorDiscovery({ context, onChoose }: {
     : browseRows.length;
 
   const renderPersonRow = ({ person, description }: { person: AdvisorCandidate; description: string }) => {
+    const notCurrentlyRegistered = /\bnot\s+currently\s+registered\b|\bunregistered\b|\binactive\b/i.test(
+      `${person.firmName || ""} ${(person as { regulatorStatus?: string | null }).regulatorStatus || ""}`,
+    );
     const regLabel = person.crd
       ? `CRD ${person.crd}`
-      : person.regulator
-        ? `${person.regulator} verified`
-        : "Verified advisor";
+      : notCurrentlyRegistered
+        ? "IAPD record"
+        : person.regulator
+          ? `${person.regulator} verified`
+          : "Verified advisor";
     const feeLabel = person.feeSummary || (person.feeStructure?.length ? person.feeStructure.join(", ") : "Fee schedule per Form ADV");
     const ratingLabel =
       typeof person.rating === "number" && Number.isFinite(person.rating) && (person.reviewCount ?? 0) > 0
         ? `★ ${person.rating.toFixed(1)} (${person.reviewCount})`
-        : "Verified · No reviews yet";
+        : notCurrentlyRegistered
+          ? "No reviews yet"
+          : "Verified · No reviews yet";
     const trustParts = [
       person.firmName || null,
       regLabel,
@@ -227,14 +234,24 @@ export function AdvisorDiscovery({ context, onChoose }: {
         key={person.personRef}
         testId="advisor-person-row"
         leadingInteractive
-        leading={<ConnectionPersonAvatar label={person.name} personRef={person.personRef} verified={person.verified} size="compact" />}
+        leading={
+          <ConnectionPersonAvatar
+            label={person.name}
+            personRef={person.personRef}
+            verified={person.verified && !notCurrentlyRegistered}
+            size="compact"
+          />
+        }
         title={person.name}
         description={
-          <span className="block space-y-1">
-            <span className="block text-[11px] font-medium text-foreground/80" data-testid="advisor-trust-metadata">
+          <span className="block space-y-1 whitespace-normal break-words">
+            <span
+              className="block whitespace-normal break-words leading-snug text-[11px] font-medium text-foreground/80"
+              data-testid="advisor-trust-metadata"
+            >
               {trustParts.join(" · ")}
             </span>
-            <span className="block ui-text-helper-text">
+            <span className="block whitespace-normal break-words ui-text-helper-text">
               {person.ready ? description : "Secure introduction unavailable"}
             </span>
           </span>

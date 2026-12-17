@@ -21,10 +21,10 @@ import { isScheduledTaskId, isScheduleOccurrenceId } from "@/lib/navigation/sche
 
 import {
   ChevronDown,
-  Lock,
   Plus,
   RefreshCw,
 } from "@/components/icons";
+import { GoalUnlockAction } from "@/components/goals/goal-unlock-action";
 import {
   AppPageContentRegion,
   AppPageHeaderRegion,
@@ -178,6 +178,7 @@ function OwnerTodoListPage({
   const goalScoped = requestedGoalRaw !== null;
   const [scopeGoal, setScopeGoal] = useState<Goal | null>(null);
   const [query, setQuery] = useState("");
+  const [quickTitle, setQuickTitle] = useState("");
   const [editorId, setEditorId] = useState<string | null>(null);
   const editorIdRef = useRef<string | null>(null);
   const editorOpen = editorId !== null;
@@ -454,6 +455,48 @@ function OwnerTodoListPage({
     }
   };
 
+  const saveGoalStep = async (title: string) => {
+    const trimmed = title.trim();
+    if (!trimmed || !activeGoal || !isCurrent() || !writeReady || !userId || !vaultKey || !vaultOwnerToken || createPending.current) return false;
+    createPending.current = true;
+    setCreatingTask(true);
+    const operation = GoalsPkmService.savePlan({
+      userId,
+      vaultKey,
+      vaultOwnerToken,
+      confirmedByUser: true,
+      isCurrent,
+      goalId: activeGoal.id,
+      expectedRevision: activeGoal.revision,
+      plan: { ...activeGoal, taskIds: activeGoal.taskIds, steps: [trimmed] },
+    }).then(requireSaved);
+    void morphyToast.promise(operation, {
+      loading: "Adding step…",
+      success: "Step added.",
+      error: "Step couldn’t be added. Try again.",
+    });
+    try {
+      await operation;
+      if (!isCurrent()) return false;
+      await loadItems();
+      return true;
+    } catch {
+      return false;
+    } finally {
+      createPending.current = false;
+      if (isCurrent()) setCreatingTask(false);
+    }
+  };
+
+  const submitQuickAdd = async () => {
+    const trimmed = quickTitle.trim();
+    if (!trimmed || creatingTask) return;
+    const saved = goalScoped
+      ? await saveGoalStep(trimmed)
+      : await saveTask({ title: trimmed, date: null, time: null, notes: null });
+    if (saved && isCurrent()) setQuickTitle("");
+  };
+
   const toggleTask = async (task: TodoItem, complete: boolean) => {
     if (!writeReady || !userId || !vaultKey || !vaultOwnerToken) return;
     const token = beginTaskWrite(task.id);
@@ -572,6 +615,7 @@ function OwnerTodoListPage({
   const fallback = (
     <AppPageShell
       as="main"
+      data-one-type-scale="16-14-12"
       data-profile-type-scale="page"
       data-todo-list-page="true"
       width="reading"
@@ -663,9 +707,12 @@ function OwnerTodoListPage({
           <HelperText as="p" role="status">Some Calendar events aren’t shown. <Link href="/one/calendar">Open Calendar</Link></HelperText>
         ) : null}
         {coldProjectedActive ? (
-          <HelperText as="p" role="status" data-profile-role="description">
-            Synced from your private agent. Unlock your vault to add or edit items.
-          </HelperText>
+          <div className="mt-3" role="status">
+            <GoalUnlockAction
+              message="Synced from your private agent. Unlock your vault to add or edit items."
+              description="Unlock to add or edit your tasks."
+            />
+          </div>
         ) : null}
         {writeReady && !itemsLoading && totalToday > 0 ? (
           <CaptionText as="p" aria-live="polite" data-profile-role="description" className="mt-5 tabular-nums !text-[color:var(--app-secondary-label)]">
@@ -675,6 +722,32 @@ function OwnerTodoListPage({
       </AppPageHeaderRegion>
 
       <AppPageContentRegion className="space-y-6 pb-6">
+        {writeReady && itemsLoaded && !itemsLoading && !itemsLoadError && (!goalScoped || activeGoal?.status === "active") ? (
+          <form
+            className="flex items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submitQuickAdd();
+            }}
+          >
+            <Input
+              aria-label={goalScoped ? "Add a step" : "Add a task"}
+              placeholder={goalScoped ? "Add a step" : "Add a task"}
+              maxLength={240}
+              value={quickTitle}
+              disabled={creatingTask}
+              onChange={(event) => setQuickTitle(event.target.value)}
+            />
+            <Button
+              type="submit"
+              size="compact"
+              disabled={creatingTask || !quickTitle.trim()}
+              loading={creatingTask}
+            >
+              Add
+            </Button>
+          </form>
+        ) : null}
         {(writeReady || coldProjectedActive) ? <Input aria-label="Search tasks" placeholder="Search tasks" value={query} onChange={event => setQuery(event.target.value)} /> : null}
         {goalScoped && (writeReady || coldProjectedActive) && (writeReady ? itemsLoaded : coldProjectedActive) && !itemsLoading && !itemsLoadError && !activeGoal ? <SurfaceCard className="space-y-2 p-4">
           <HelperText>This goal is no longer available.</HelperText>
@@ -682,16 +755,11 @@ function OwnerTodoListPage({
         </SurfaceCard> : null}
         {inlineSchedules ? <ScheduledTasksPanelBody model={schedules} selectedId={selectedSchedule} inTasks inline onOpen={openScheduleDetail} /> : null}
         {!writeReady && !coldProjectedActive ? (
-          <SurfaceCard>
-            <div className="flex items-center gap-3 px-4 py-5">
-              <Lock
-                className="size-5 shrink-0 text-muted-foreground"
-                aria-hidden="true"
-              />
-              <HelperText as="p" data-profile-role="description">
-                Unlock your vault to see your list.
-              </HelperText>
-            </div>
+          <SurfaceCard className="p-4">
+            <GoalUnlockAction
+              message="Unlock your vault to see your list."
+              description="Unlock to see and edit your tasks."
+            />
           </SurfaceCard>
         ) : writeReady && (!itemsLoaded || itemsLoading) ? (
           <div role="status" className="flex items-center gap-2 px-1">
@@ -721,7 +789,7 @@ function OwnerTodoListPage({
               </MediumRowLabel>
               <HelperText as="p" data-profile-role="description" className="mt-1">
                 {writeReady && liveTasks.sourceLoading
-                  ? "Checking connected task sources…"
+                  ? "Checking your tasks…"
                   : effectiveTasks.every(task => task.status === "deleted")
                   ? writeReady
                     ? "Add an item to get started."
@@ -814,6 +882,7 @@ function OwnerTodoListPage({
           }}
         >
           <AlertDialogContent
+            data-one-type-scale="16-14-12"
             onCloseAutoFocus={(event) => {
               event.preventDefault();
               const trigger = deleteTriggerRef.current;
@@ -857,7 +926,7 @@ function OwnerTodoListPage({
     }} onRemove={task => { void deleteTask(task).then(() => setDetail(null)); }} />
   ) : null;
   const content = webChild ? (
-    <AppPageShell as="main" width="reading" fitContent><AppPageContentRegion>{webChild}</AppPageContentRegion></AppPageShell>
+    <AppPageShell as="main" data-one-type-scale="16-14-12" width="reading" fitContent><AppPageContentRegion>{webChild}</AppPageContentRegion></AppPageShell>
   ) : fallback;
   return <NativeTodoWorkspace model={{
     owner: userId, current: isCurrent, ready: (writeReady || coldProjectedActive) && (!goalScoped || !!activeGoal), canAdd: !goalScoped && writeReady && !itemsLoading,

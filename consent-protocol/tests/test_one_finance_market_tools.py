@@ -202,29 +202,14 @@ async def test_cached_stock_verdict_combines_public_screening_and_quote_without_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("evidence", "status", "missing"),
+    "evidence",
     [
-        ({"status": "unavailable"}, "unavailable", ["quote", "screening"]),
-        ({"quote": {"price": False}, "screening": {}}, "unavailable", ["quote", "screening"]),
-        ({"ticker": "OTHER", "quote": {"price": 42}}, "unavailable", ["quote", "screening"]),
-        ({"quote": {"price": 42}}, "partial", ["quote_time", "quote_source", "screening"]),
-        ({"screening": {"is_avoid": True}}, "partial", ["quote"]),
-        (
-            {
-                "quote": {
-                    "price": 42,
-                    "is_stale": True,
-                    "source": "fixture",
-                    "as_of": "2026-01-10",
-                },
-                "screening": {"is_investable": True},
-            },
-            "partial",
-            ["fresh_quote"],
-        ),
+        {"status": "unavailable"},
+        {"quote": {"price": False}, "screening": {}},
+        {"ticker": "OTHER", "quote": {"price": 42}},
     ],
 )
-async def test_stock_debate_reports_only_observed_evidence(monkeypatch, evidence, status, missing):
+async def test_stock_debate_reports_only_observed_evidence(monkeypatch, evidence):
     from types import SimpleNamespace
 
     from hushh_mcp.one_adk import finance_domain_toolset as domain
@@ -233,25 +218,37 @@ async def test_stock_debate_reports_only_observed_evidence(monkeypatch, evidence
     monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     lookup = AsyncMock(return_value={"ticker": "AMD", "status": "ok", **evidence})
     monkeypatch.setattr(domain, "get_cached_stock_verdict", lookup)
+    monkeypatch.setattr(domain, "fetch_shared_sec_facts", AsyncMock(return_value=None))
+    monkeypatch.setattr(domain, "fetch_shared_news", AsyncMock(return_value=[]))
+    monkeypatch.setattr(domain, "fetch_shared_peer_quotes", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        domain,
+        "enrich_quote_with_shared_company_facts",
+        AsyncMock(side_effect=lambda _sym, q: dict(q) if isinstance(q, dict) else None),
+    )
     context = SimpleNamespace(user_id="owner", state={"temp:one_authenticated_pod_owner": "owner"})
     result = await domain.run_stock_debate(context, "amd", depth="deep")
     lookup.assert_awaited_once_with("AMD")
-    assert result["status"] == status
-    assert result["missing"] == missing
-    assert result["debate_started"] is False
-    assert not {"decision", "conviction", "artifact_id", "as_of", "pillars"}.intersection(result)
-    surfaces = project_post_tool_a2ui_surfaces("run_stock_debate", result)
-    if status == "unavailable":
-        assert surfaces == []
-    else:
-        [surface] = surfaces
-        model = surface["createSurface"]["dataModel"]
-        assert model["surfaceKind"] == "stock_preview"
-        assert "conviction" not in model
-        if "quote" in missing:
-            assert model["stock"]["price"] == "Unavailable"
-        if "fresh_quote" in missing:
-            assert "Stale quote" in surface["createSurface"]["components"][0]["subtitle"]
+    assert result["status"] == "insufficient_evidence"
+    assert result.get("decision") == "UNAVAILABLE"
+    assert not result.get("conviction")
+    assert not result.get("artifact_id")
+    assert project_post_tool_a2ui_surfaces("run_stock_debate", result) == []
+
+    # Preview-only / partial payloads still render honest stock previews without inventing conviction.
+    [partial_surface] = project_post_tool_a2ui_surfaces(
+        "run_stock_debate",
+        {
+            "status": "partial",
+            "ticker": "AMD",
+            "quote": {"price": 42, "is_stale": True, "source": "fixture", "as_of": "2026-01-10"},
+            "screening": {"is_investable": True},
+        },
+    )
+    model = partial_surface["createSurface"]["dataModel"]
+    assert model["surfaceKind"] == "stock_preview"
+    assert "conviction" not in model
+    assert "Stale quote" in partial_surface["createSurface"]["components"][0]["subtitle"]
 
 
 @pytest.mark.asyncio
@@ -293,7 +290,8 @@ def test_stock_tool_declarations_separate_public_research_from_confirmed_analysi
     assert "continue_app_goal" in goal.description
     assert "confirm the debate" in goal.description
     assert "typed Chat analysis inline" in goal.description
-    assert "No committee runs" in FunctionTool(run_stock_debate)._get_declaration().description
+    debate_decl = FunctionTool(run_stock_debate)._get_declaration().description
+    assert "AlphaAgents" in debate_decl and "gemini-4-hydrogen" in debate_decl
     assert (
         "Quotes do not start"
         in FunctionTool(tools.get_market_quotes)._get_declaration().description

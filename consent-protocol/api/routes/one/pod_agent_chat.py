@@ -52,10 +52,7 @@ from hushh_mcp.one_adk.conversation_search import (
     search_conversations,
 )
 from hushh_mcp.one_adk.encrypted_session_service import ConversationTitleConflict, title_revision
-from hushh_mcp.one_adk.finance_a2ui import (
-    STATE_DEV_FINANCE_VISUALS,
-    dev_finance_presentation_enabled,
-)
+from hushh_mcp.one_adk.finance_a2ui import STATE_DEV_FINANCE_VISUALS
 from hushh_mcp.one_adk.finance_chat_cards import STATE_PORTFOLIO_SWITCH_ENABLED
 from hushh_mcp.one_adk.history_descriptors import (
     _event_text,
@@ -88,9 +85,11 @@ from hushh_mcp.one_adk.native_portfolio_context import (
 )
 from hushh_mcp.one_adk.nws_turn_context import STATE_NWS_REPORT, admit_nws_report
 from hushh_mcp.one_adk.plaid_connector_tools import (
+    STATE_PLAID_AUTHORITATIVE_CONNECTED,
     STATE_PLAID_CLIENT_READY,
     STATE_PLAID_POSTURE,
     STATE_PLAID_RESULT,
+    is_plaid_fast_unconnected,
 )
 from hushh_mcp.one_adk.plaid_turn_admission import (
     admit_plaid_continuation,
@@ -263,11 +262,6 @@ async def capabilities(owner: PodChatContext = Depends(context)):
             "nativeLocationChatReview": location_enabled,
             "nativeLocationChatConversation": location_enabled,
         }
-        if dev_finance_presentation_enabled():
-            native.update(
-                nativeLocationChatReview=True,
-                nativeLocationChatConversation=True,
-            )
     else:
         native = {}
 
@@ -548,6 +542,9 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
         and (
             isinstance(in_pod_financial_mirror.get("financial.derived_v1"), dict)
             or isinstance(in_pod_financial_mirror.get("nws_report"), dict)
+            or isinstance(in_pod_financial_mirror.get("financial.accounts"), dict)
+            or isinstance(in_pod_financial_mirror.get("accounts"), dict)
+            or isinstance(in_pod_financial_mirror.get("cashflow"), dict)
         )
         else None
     )
@@ -570,12 +567,17 @@ async def _native_chat(input: NativePodChatRequest, owner: PodChatContext) -> Ev
         from hushh_mcp.one_adk.native_plaid_context import NativePlaidContext
 
         state[STATE_PLAID_CLIENT_READY] = True
+        if plaid_mirror is not None:
+            state[STATE_PLAID_AUTHORITATIVE_CONNECTED] = True
+        elif isinstance(in_pod_financial_mirror, dict):
+            state[STATE_PLAID_AUTHORITATIVE_CONNECTED] = False
         plaid = NativePlaidContext(
             owner.owner,
             input.thread_id,
             input.run_id,
             _portfolio_binding(owner),
             prefetched_mirror=plaid_mirror,
+            fast_unconnected=is_plaid_fast_unconnected(state),
         )
     turn = AdmittedNativePodTurn(
         input.thread_id, input.run_id, state, input.message, decision, portfolio, plaid
@@ -1130,7 +1132,10 @@ async def stop_agent_turn(conversation_id: str, owner: PodChatContext = Depends(
     """End the running turn at its next step; queued messages come back unsent."""
     settlement = queued_input_registry.request_stop(owner.owner, conversation_id)
     if settlement is None:
-        return {"stopped": stop_preparing_turn(owner.owner, conversation_id), "returned": []}
+        stopped = stop_preparing_turn(
+            owner.owner, conversation_id
+        ) or queued_input_registry.has_settled_conversation(owner.owner, conversation_id)
+        return {"stopped": stopped, "returned": []}
     mark_turn_stopping(owner.owner, conversation_id)
     return {"stopped": True, "returned": list(settlement.returned)}
 

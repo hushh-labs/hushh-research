@@ -13,10 +13,10 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 from email.utils import getaddresses
 from functools import partial
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from hushh_mcp.agents.email.runtime import FREE_JSON, run_email_gene
 from hushh_mcp.services import mail_delegate, mail_roles
@@ -57,9 +57,15 @@ class Selection(BaseModel):
 
 
 class BriefSelection(Selection):
-    # How far back a newly connected mailbox is read, once, as the owner chose it. Ignored for a
-    # mailbox that is already being read or that was read before the choice existed.
+    # Keep accepting submitted choices until old tabs and old pod images have drained.
     scan_window_days: Literal[1, 7, 30, 90] | None = None
+
+    @field_validator("scan_window_days", mode="before")
+    @classmethod
+    def _a_whole_number(cls, value: Any) -> Any:
+        if value is not None and type(value) is not int:
+            raise ValueError("scan_window_days must be a whole number")
+        return value
 
 
 class Search(Selection):
@@ -455,6 +461,8 @@ async def run_mail(
         if (
             not active
             or active.credential_id != held.credential_id
+            or active.gmail_mailbox_id != held.gmail_mailbox_id
+            or active.account_subject != held.account_subject
             or active.status != credentials.STATUS_CONNECTED
         ):
             raise _refuse(409, "MAIL_CONNECTION_CHANGED")
@@ -489,7 +497,7 @@ async def run_mail(
         if cached is None or now - cached[0] > _SAVED_FINDINGS_SECONDS:
             try:
                 saved = await resolve_store(owner).load(
-                    held.credential_id,
+                    held.gmail_mailbox_id,
                     held.account_subject,
                     fingerprint(model_identity()),
                     now,
@@ -511,12 +519,12 @@ async def run_mail(
             current,
             owner,
             selection.account,
-            held.credential_id,
+            held.gmail_mailbox_id,
             await asyncio.to_thread(resolve_pod_log_key),
             consent_token,
             model_factory,
             subject=held.account_subject,
-            store=resolve_store(owner),
+            store=resolve_store(owner, require_durable=True),
             window_days=getattr(selection, "scan_window_days", None),
         )
 
@@ -898,35 +906,23 @@ def _known_promise(selection, row, reader, owner_email: str, source_ref):
     }
 
 
-async def _brief_window_days(selection, owner, credential_id, delivery_context) -> int:
-    """How far back a single-pass brief reads.
+async def _brief_window_days(owner, mailbox_id, delivery_context, initial_days=None) -> int:
+    """Resolve the same durable window as the progressive brief before reading Mail."""
+    from hushh_mcp.services.pod_mail_sync_state import (
+        ensure_window,
+        fingerprint,
+        model_identity,
+        resolve_store,
+    )
 
-    The owner's choice in this request wins. Otherwise the mailbox's own saved window, which the
-    sealed scan uses, so the two ways of reading one mailbox never disagree. A mailbox with no
-    saved window, or a store that cannot be read, reads the default window.
-    """
-    from hushh_mcp.services import mail_overview_brief as brief
-
-    chosen = getattr(selection, "scan_window_days", None)
-    if chosen is not None:
-        return brief.window_days_of(chosen)
     held = delivery_context[1] if delivery_context else None
-    try:
-        from hushh_mcp.services.pod_mail_sync_state import (
-            fingerprint,
-            model_identity,
-            resolve_store,
-        )
-
-        ledger = await resolve_store(owner).load(
-            credential_id,
-            getattr(held, "account_subject", None) or credential_id,
-            fingerprint(model_identity()),
-            time.time(),
-        )
-        return brief.window_days_of(ledger.window_days())
-    except Exception:
-        return brief.BRIEF_WINDOW_DAYS
+    subject = getattr(held, "account_subject", None) or mailbox_id
+    store = resolve_store(owner, require_durable=True)
+    signature = fingerprint(model_identity())
+    now = time.time()
+    ledger = await store.load(mailbox_id, subject, signature, now)
+    ledger = await ensure_window(store, ledger, now, initial_days)
+    return ledger.window_days()
 
 
 async def assess_mail(
@@ -954,11 +950,13 @@ async def assess_mail(
         }
 
     key = await asyncio.to_thread(key_resolver)
+    held = delivery_context[1] if delivery_context else None
+    mailbox_id = getattr(held, "gmail_mailbox_id", credential_id)
 
+    # References identify mail within an uninterrupted, verified mailbox lineage.
+    # run_mail admits only the current OAuth credential and rechecks it at provider access.
     def source_ref(identity):
-        return seal_source_id(
-            key=key, owner_user_id=owner, account=credential_id, message_id=identity
-        )
+        return seal_source_id(key=key, owner_user_id=owner, account=mailbox_id, message_id=identity)
 
     if operation == "recent":
         page = await reader.list_rows(query="", limit=12)
@@ -978,8 +976,11 @@ async def assess_mail(
         from hushh_mcp.services.pod_ai_selection import ai_selection_revision
 
         revision = ai_selection_revision()
-        # The same window the sealed scan reads: the one chosen in this request, else the mailbox's own.
-        days = await _brief_window_days(selection, owner, credential_id, delivery_context)
+        # The same window the sealed scan reads: the mailbox's own.
+        choice = getattr(selection, "scan_window_days", None)
+        await reader.require_current()
+        days = await _brief_window_days(owner, mailbox_id, delivery_context, choice)
+        await reader.require_current()
         try:
             rows = await reader.brief_window(days=days, limit=brief.BRIEF_MAX_MESSAGES)
         except GmailMetadataError as error:
@@ -1001,7 +1002,7 @@ async def assess_mail(
                 raw,
                 packet,
                 owner_user_id=owner,
-                account=credential_id,
+                account=mailbox_id,
                 seal=partial(seal_source_id, key=key),
             )
         await reader.require_current()
@@ -1015,6 +1016,7 @@ async def assess_mail(
                 "window_days": days,
                 "may_be_partial": reader.brief_has_more,
             },
+            **({"window": {"days": days, "needed": False}} if choice is not None else {}),
             "incomplete": verified.get("incomplete", []),
             "attention": verified["attention"],
             "updates": verified["updates"],
@@ -1036,7 +1038,7 @@ async def assess_mail(
         )
     else:
         source = open_source_id(selection.source, owner_user_id=owner, key=key)
-        if source.account != credential_id:
+        if source.account != mailbox_id:
             raise _refuse(409, "MAIL_ACCOUNT_CHANGED")
         if operation == "document":
             result = await reader.get_attachment_bytes(

@@ -346,8 +346,12 @@ function SurfaceTable({
   });
   return (
     <div className="min-w-0 space-y-2" data-slot="a2ui-data-table">
-      <SurfaceDataTableShell className="rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-transparent shadow-none">
-        <Table id={tableId} aria-label={label} className="w-full min-w-0 table-auto">
+      <SurfaceDataTableShell className="max-w-full overflow-x-auto rounded-[12px] border border-[color:var(--app-card-border-standard)] bg-transparent shadow-none">
+        <Table
+          id={tableId}
+          aria-label={label}
+          className="w-full min-w-0 table-auto"
+        >
           <TableHeader>
             <TableRow className="bg-foreground/[0.025] dark:bg-white/[0.03]">
               {columns.map((column, index) => (
@@ -786,7 +790,14 @@ export function renderA2uiDisplayPrimitive(
           {node.items.map((item, idx) => {
             const val = humanizeA2uiCellValue(readA2uiString(surface, item.value) ?? "");
             const delta = humanizeA2uiCopy(readA2uiString(surface, item.delta));
-            const role = item.semanticRole ? resolveSemanticRoleClasses(item.semanticRole) : null;
+            const inferredRole =
+              item.semanticRole ??
+              (delta && /^\+/.test(delta.trim())
+                ? "success"
+                : delta && /^[-−]/.test(delta.trim()) && !/^--/.test(delta.trim())
+                  ? "danger"
+                  : undefined);
+            const role = inferredRole ? resolveSemanticRoleClasses(inferredRole) : null;
             return (
               <div
                 key={`${item.label}-${idx}`}
@@ -795,7 +806,15 @@ export function renderA2uiDisplayPrimitive(
                 <p className="text-[12px] font-normal leading-[1.35] text-muted-foreground [overflow-wrap:anywhere]">
                   {humanizeA2uiKeyLabel(item.label)}
                 </p>
-                <div className="mt-1.5 text-[20px] font-semibold leading-[1.2] tracking-[-0.025em] text-foreground tabular-nums [overflow-wrap:anywhere]">
+                <div
+                  className={cn(
+                    "mt-1.5 font-semibold leading-[1.2] tracking-[-0.025em] text-foreground tabular-nums",
+                    val.trim().length <= 10 &&
+                      /^[$€£¥₹+\-−]?[\d,]+(?:\.\d+)?[%kKmMbB]?$/.test(val.trim())
+                      ? "whitespace-nowrap text-[17px] sm:text-[19px]"
+                      : "break-words text-[18px] sm:text-[20px]",
+                  )}
+                >
                   {val}
                 </div>
                 {delta ? (

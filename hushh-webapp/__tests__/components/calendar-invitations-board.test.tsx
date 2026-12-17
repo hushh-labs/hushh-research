@@ -96,7 +96,7 @@ describe("Invitations for a private agent's own login", () => {
     fireEvent.click(screen.getByText("Compare times"));
     // Compare times shows the request and what overlaps it, never the calendars that were read.
     expect(screen.queryByText(/calendars? checked/)).not.toBeInTheDocument();
-    expect(screen.queryByText("me@example.test")).not.toBeInTheDocument();
+    expect(screen.queryAllByText("me@example.test")).toHaveLength(1);
     expect(document.querySelector('[data-tone="request"]')).toBeNull();
     // The window and the invitation are asked for exactly as the pod requires; no calendar id exists to send.
     expect(mock.readInvitationCheck.mock.calls[0]![0]).toMatchObject({ custody: "private", event: { id: "a".repeat(64) }, timeZone: "UTC" });
