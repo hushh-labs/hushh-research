@@ -175,7 +175,7 @@ export function BookingReview({ getIdToken, reviewId, close }: {
                 <p>{event.description}</p>
                 <p>
                   {event.is_active ? "Active" : "Paused"} · {event.requires_owner_confirmation ? "Requires approval" : "Instant booking"} ·{" "}
-                  {limitLabel(event.max_uses)} · {event.expires_at ? new Date(event.expires_at).toLocaleString() : "No expiry"}
+                  <span className={isOneUse(event) ? "rounded-full bg-[color:var(--app-accent-tint)] px-2 py-0.5 font-medium text-[color:var(--app-accent)]" : undefined}>{limitLabel(event.max_uses)}</span> · {event.expires_at ? new Date(event.expires_at).toLocaleString() : "No expiry"}
                 </p>
                 <p>
                   {event.minimum_notice_minutes} min notice · {event.booking_window_days} days ahead · {event.before_buffer_minutes} / {event.after_buffer_minutes} min buffers ·{" "}
