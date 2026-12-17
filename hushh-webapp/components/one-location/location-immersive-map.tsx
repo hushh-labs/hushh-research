@@ -30,11 +30,13 @@ import {
   MapPin,
   Search,
   UsersRound,
+  X,
 } from "@/components/icons";
 import { useRouter, useSearchParams } from "next/navigation";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 import { LocationMapCloseControl, LocationMapCheckInControl, LocationMapLocateControl } from "./location-map-stationary-controls";
+import { LocationPermissionRecoveryCard } from "./location-permission-recovery-card";
 import {
   MAP_RENDERER_CLASSNAME,
   MAP_SURFACE_CLASSNAME,
@@ -961,6 +963,7 @@ export function LocationImmersiveMap({
     setMapRetryToken((token) => token + 1);
   }, []);
   const [busy, setBusy] = useState<"presence" | "locate" | null>(null);
+  const [locatePermissionBlocked, setLocatePermissionBlocked] = useState(false);
   const [nearbyConnectionBusyAlias, setNearbyConnectionBusyAlias] = useState<
     string | null
   >(null);
@@ -3384,7 +3387,7 @@ export function LocationImmersiveMap({
         }));
         toast.success(
           nextMode === "ghost"
-            ? "Demo Ghost Mode is on."
+            ? "Demo location hiding is on."
             : "Demo visibility is on.", { className: connectTypography.toast },
         );
         return;
@@ -3397,17 +3400,11 @@ export function LocationImmersiveMap({
         return;
       setPreferences(next);
       if (auth.userId) publishOneLocationMapPreferences(auth.userId, next);
-      // "Nobody sees you on their map" was the old copy, and it described the
-      // old bug rather than the feature: it was true only because Ghost Mode
-      // was silently cancelling private shares the person had deliberately
-      // started. It says what it actually does now, and names the audience it
-      // does NOT touch -- the toggle sits directly above that count on the
-      // sheet, so the two lines have to agree.
       toast.success(
         nextMode === "ghost"
           ? privateShareCount > 0
-            ? `Ghost Mode is on. The ${privateShareCount === 1 ? "person" : `${privateShareCount} people`} you share with privately can still see you.`
-            : "Ghost Mode is on. You are hidden from your connections."
+            ? `Your live location is hidden. The ${privateShareCount === 1 ? "person" : `${privateShareCount} people`} you share with privately can still see you.`
+            : "Your live location stays hidden from your connections."
           : "You are visible to your connections again.", { className: connectTypography.toast },
       );
     } catch {
@@ -3466,15 +3463,14 @@ export function LocationImmersiveMap({
     let point: PlainLocationPoint;
     try {
       point = await captureCurrentLocation();
+      setLocatePermissionBlocked(false);
     } catch (error) {
-      // captureCurrentLocation now answers from the shared store when the
-      // device declines, so reaching here means there is genuinely nothing to
-      // centre on — worth saying, unlike a refresh that merely failed.
-      toast.error(
-        isLocationPermissionDeniedError(error)
-          ? LOCATION_COPY.denied
-          : LOCATION_COPY.noFix, { className: connectTypography.toast },
-      );
+      if (isLocationPermissionDeniedError(error)) {
+        setLocatePermissionBlocked(true);
+        setBusy(null);
+        return;
+      }
+      toast.error(LOCATION_COPY.noFix, { className: connectTypography.toast });
       setBusy(null);
       return;
     }
@@ -3522,7 +3518,7 @@ export function LocationImmersiveMap({
       if (grants.length === 0) {
         toast.message(
           preferences.presenceMode === "ghost"
-            ? "Ghost Mode is on, and you aren't sharing with anyone yet."
+            ? "Your live location stays hidden, and you aren't sharing with anyone yet."
             : "You aren't sharing your location with anyone yet.", { className: connectTypography.toast },
         );
         return;
@@ -4089,7 +4085,7 @@ export function LocationImmersiveMap({
         className="pointer-events-none absolute inset-x-0 top-0 z-30 grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-2 p-4 pt-[max(1rem,env(safe-area-inset-top))] sm:grid-cols-[1fr_auto_1fr]"
       >
         <div className="col-start-1 row-start-1 flex min-w-0 items-center">
-          <LocationMapCloseControl owner={auth.userId} toneClassName={MAP_ACCENT_CONTROL_CLASSNAME} closing={closing} onClose={closeMap} />
+          <LocationMapCloseControl owner={auth.userId} surface={surface} toneClassName={MAP_ACCENT_CONTROL_CLASSNAME} closing={closing} onClose={closeMap} />
         </div>
         {/*
           Hidden on a phone while the check-in sheet is open.
@@ -4226,6 +4222,40 @@ export function LocationImmersiveMap({
           </div>
         ) : null}
       </header>
+      {locatePermissionBlocked ? (
+        <div
+          className="pointer-events-auto absolute inset-x-4 z-30 mx-auto max-w-md"
+          style={{
+            top: "calc(max(1rem, env(safe-area-inset-top)) + 4.5rem)",
+          }}
+          data-testid="one-location-map-permission-recovery"
+        >
+          <div className="relative rounded-2xl bg-background/95 shadow-xl backdrop-blur-md">
+            <button
+              type="button"
+              aria-label="Dismiss location help"
+              onClick={() => setLocatePermissionBlocked(false)}
+              className="absolute right-2 top-2 z-10 inline-flex h-8 w-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <LocationPermissionRecoveryCard
+              blocked={locatePermissionBlocked}
+              busy={busy === "locate"}
+              onRetry={() => void locateMe()}
+              onOpenSettings={
+                isNative()
+                  ? () => {
+                      void OneLocationService.openAppSettings().catch(() => {
+                        toast.error("Settings could not be opened. Please open them manually.", { className: connectTypography.toast });
+                      });
+                    }
+                  : undefined
+              }
+            />
+          </div>
+        </div>
+      ) : null}
       {/*
         Two markers on one map need naming, or the owner cannot tell which is
         "me" and which is "the place I'm checking in to" -- and those are
@@ -4338,7 +4368,7 @@ export function LocationImmersiveMap({
           {isCheckInSurface ? (
             <>
               <p data-location-type-role="row-title" className="relative text-[17px] font-semibold leading-[22px] text-foreground">
-                Checking you in…
+                Finding places near you…
               </p>
               <p data-location-type-role="row-description" className="relative -mt-1.5 text-sm font-normal leading-5 text-muted-foreground">
                 Getting the map and nearby places ready.
@@ -4792,43 +4822,36 @@ export function LocationImmersiveMap({
                   aria-label="Who can see you, and who you can see"
                   data-testid="one-location-map-visibility"
                 >
-                  {/* Incoming. Keeps the `show-everyone` id: this IS the old
-                    Everyone control, finally saying what it frames. */}
-                  <button
-                    type="button"
-                    className="flex min-h-[52px] w-full items-center gap-3 rounded-2xl bg-muted/70 px-3 py-2 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
-                    data-testid="one-location-map-show-everyone"
-                    aria-label={
-                      markers.length > 0
-                        ? `${incomingShareLabel}. Fit them all on the map.`
-                        : incomingShareLabel
-                    }
-                    onClick={() => void showEveryone()}
-                  >
-                    <span
-                      className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--app-accent-surface)] text-[var(--app-accent-deep)] dark:text-[var(--app-accent-bright)]"
-                      aria-hidden="true"
+                  {/* Incoming. Only shown when someone is sharing; empty state
+                    already says "No one sharing yet" + "Pins appear when someone shares." */}
+                  {markers.length > 0 ? (
+                    <button
+                      type="button"
+                      className="flex min-h-[52px] w-full items-center gap-3 rounded-2xl bg-muted/70 px-3 py-2 text-left transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+                      data-testid="one-location-map-show-everyone"
+                      aria-label={`${incomingShareLabel}. Fit them all on the map.`}
+                      onClick={() => void showEveryone()}
                     >
-                      <UsersRound className="h-[18px] w-[18px]" />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span data-location-type-role="row-title" className="block truncate text-sm font-medium">
-                        {incomingShareLabel}
+                      <span
+                        className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[var(--app-accent-surface)] text-[var(--app-accent-deep)] dark:text-[var(--app-accent-bright)]"
+                        aria-hidden="true"
+                      >
+                        <UsersRound className="h-[18px] w-[18px]" />
                       </span>
-                      {/* Only when it adds something the title cannot. The
-                        empty state has nothing to fit on the map, so it says
-                        nothing rather than restating the line above it. */}
-                      {markers.length > 0 ? (
+                      <span className="min-w-0 flex-1">
+                        <span data-location-type-role="row-title" className="block truncate text-sm font-medium">
+                          {incomingShareLabel}
+                        </span>
                         <span data-location-type-role="row-description" className="block truncate text-xs text-muted-foreground">
                           Tap to fit everyone on the map
                         </span>
-                      ) : null}
-                    </span>
-                    <ChevronDown
-                      className="h-4 w-4 shrink-0 -rotate-90 text-muted-foreground"
-                      aria-hidden="true"
-                    />
-                  </button>
+                      </span>
+                      <ChevronDown
+                        className="h-4 w-4 shrink-0 -rotate-90 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                    </button>
+                  ) : null}
 
                   {/* Outgoing. Hidden in demo, where the count is never fetched
                     and a number would be fiction. */}
@@ -4916,10 +4939,15 @@ export function LocationImmersiveMap({
                       )}
                     </span>
                     <label data-location-type-role="form-label"
-                      className="min-w-0 flex-1 cursor-pointer text-sm font-medium"
+                      className="min-w-0 flex-1 cursor-pointer"
                       htmlFor="one-location-map-ghost-toggle"
                     >
-                      Ghost Mode
+                      <span data-location-type-role="row-title" className="block truncate text-sm font-medium">
+                        Hide my location
+                      </span>
+                      <span data-location-type-role="row-description" className="block truncate text-xs text-muted-foreground">
+                        Your live location stays hidden.
+                      </span>
                     </label>
                     <Switch
                       id="one-location-map-ghost-toggle"
@@ -4930,19 +4958,25 @@ export function LocationImmersiveMap({
                   </div>
                 </section>
 
-                {/*
-                Check in and Demo: occasional actions, not map state.
+                {!demoMode && markers.length === 0 ? (
+                  <div className="mt-3">
+                    <Button
+                      type="button"
+                      size="standard"
+                      variant="default"
+                      data-location-type-role="primary-action"
+                      data-testid="one-location-map-share-location"
+                      className="w-full"
+                      onClick={() => router.push(`${ROUTES.ONE_LOCATION}?action=share`)}
+                    >
+                      Share my location
+                    </Button>
+                  </div>
+                ) : null}
 
-                Check-in used to be the filled full-width button at the bottom
-                of this sheet, which made the whole sheet read as a check-in
-                page. It is a separate, one-time share -- it does not change
-                who can see your live location and it is not undone by Ghost
-                Mode -- so it sits with Demo as a secondary action, and the
-                sheet above it is now the part that answers "who can see me".
-              */}
                 {checkInActionAvailable || demoAvailable ? (
                   <div
-                    className={`mt-3 flex items-center gap-3 ${
+                    className={`mt-2.5 flex items-center gap-2.5 ${
                       checkInActionAvailable && demoAvailable
                         ? "justify-between"
                         : "justify-center"
@@ -4951,7 +4985,7 @@ export function LocationImmersiveMap({
                     {demoAvailable ? (
                       <Button
                         size="standard"
-                        className={`min-w-0 px-2 ${
+                        className={`min-w-0 px-3 ${
                           demoMode ? MAP_ACCENT_ACTIVE_CLASSNAME : ""
                         }`}
                         variant="secondary"
@@ -4967,9 +5001,10 @@ export function LocationImmersiveMap({
                     ) : null}
                     {checkInActionAvailable ? (
                       <Button
-                        size="compact"
-                        className="h-auto min-h-11 min-w-0 px-1 py-1 underline underline-offset-4"
-                        variant="link"
+                        type="button"
+                        size="standard"
+                        className="min-w-0 flex-1"
+                        variant="secondary"
                         aria-label={
                           nearbyPresenceState.presence
                             ? `View check-in${
@@ -4979,7 +5014,7 @@ export function LocationImmersiveMap({
                               }`
                             : "Check in"
                         }
-                data-testid="one-location-map-nearby-check-in"
+                        data-testid="one-location-map-nearby-check-in"
                         onClick={openNearbyCheckIn}
                       >
                         <span data-location-type-role="compact-action" className="truncate">

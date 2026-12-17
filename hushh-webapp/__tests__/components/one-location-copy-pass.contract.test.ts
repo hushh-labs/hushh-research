@@ -113,7 +113,9 @@ describe("One Location — link durations stay inside the server's ceiling", () 
     expect(HUB_SOURCE).not.toContain("The link stops on its own.");
     expect(HUB_SOURCE).not.toContain("<WarningCard");
     // The surviving statement, on the live link's own card.
-    expect(HUB_SOURCE).toContain("Anyone with this link can see your location.");
+    expect(HUB_SOURCE).toContain(
+      "Anyone with this link can see your live location until it ends.",
+    );
   });
 
   it("drops the Request sent banner in favour of the toast that already fired", () => {
@@ -214,11 +216,13 @@ describe("One Location — the Ask for location trail agrees with the screen", (
     );
     // …and the hub row that opens it names the same thing.
     expect(HUB_SOURCE).toContain(`title="${last}"`);
-    // The selected-recipient rail is an action label, not a competing screen
-    // title. Product copy calls this read-back "Request Location" while the
-    // breadcrumb, page heading, and hub entry remain "Ask for location".
-    expect(HUB_SOURCE).toMatch(
+    // Ask Step 2 drops the competing "Request Location" label on the recipient
+    // rail while Share Step 2 labels its rail "Sharing with" so Edit never floats.
+    expect(HUB_SOURCE).not.toMatch(
       /<SelectedRecipientsRail\s+title="Request Location"/,
+    );
+    expect(HUB_SOURCE).toMatch(
+      /<SelectedRecipientsRail\s+title="Sharing with"/,
     );
   });
 });
