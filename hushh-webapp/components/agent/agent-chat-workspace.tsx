@@ -615,7 +615,9 @@ import { dedupeAdjacentAgentMessages } from "@/lib/agent/agent-chat-turn-safety"
 import {
   canJoinAgentTurn,
   combineQueuedPromptText,
+  composerSendRoute,
   editQueuedAgentPrompt,
+  offerQueuedPromptsInOrder,
   removeQueuedAgentPrompt,
   SerialAgentOperationQueue,
   type QueuedAgentPrompt,
@@ -8343,6 +8345,33 @@ export function AgentChatWorkspace({
         };
       }
 
+      if (toolEvent.actionId === "preferences.set_queue_while_replying") {
+        const nextEnabled = toolEvent.slots?.enabled === true;
+        const previousEnabled = appSettings?.queueWhileReplying === true;
+        await updateAppSettings({ queueWhileReplying: nextEnabled });
+        toast.success(
+          nextEnabled
+            ? "Messages now wait while One is replying."
+            : "Messages now reach One right away.",
+          {
+            duration: 6000,
+            action: {
+              label: "Undo",
+              onClick: () => void updateAppSettings({ queueWhileReplying: previousEnabled }),
+            },
+          },
+        );
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: nextEnabled
+            ? "Messages sent while One is replying now wait."
+            : "Messages sent while One is replying now go right away.",
+        };
+      }
+
       if (toolEvent.actionId === "preferences.enable_notifications") {
         if (Capacitor.isNativePlatform()) {
           const { FirebaseMessaging } = await import("@capacitor-firebase/messaging");
@@ -9708,6 +9737,8 @@ export function AgentChatWorkspace({
               : {}),
             screen_state: {
               ...context.one_voice_context?.screen_state,
+              // Lets "turn queueing off" carry an exact Undo.
+              queue_while_replying_enabled: appSettings?.queueWhileReplying === true,
               ...(isVaultUnlocked && cachedFinancial
                 ? {
                     plaid_connected: plaidCount > 0,
@@ -11365,6 +11396,20 @@ export function AgentChatWorkspace({
   };
 
   /**
+   * The one place queued text is offered to the running turn. Text reaches it
+   * only from enqueuePrompt, which the secret guard screens first.
+   */
+  const offerQueuedPromptToTurn = async (
+    queue: LiveTurnQueue,
+    prompt: QueuedAgentPrompt,
+    isCurrent: () => boolean,
+  ): Promise<"joining" | "waiting"> => {
+    const placement = await queue.offer(prompt.id, prompt.text);
+    if (placement === "joining" && isCurrent()) setQueuedPlacement([prompt.id], "joining");
+    return placement;
+  };
+
+  /**
    * Offer waiting messages to the running turn, oldest first, one request at a
    * time so the server receives them in queue order. A message may join only
    * when every message ahead of it is joining too; otherwise it would overtake
@@ -11393,9 +11438,8 @@ export function AgentChatWorkspace({
         if (queuedPromptsCount > 1 || prompt.text.includes("?")) return;
         if (!canJoinAgentTurn(prompt) || queue.liveConversationId === null) return;
         if (queue.liveConversationId !== conversationIdRef.current) return;
-        const placement = await queue.offer(prompt.id, prompt.text);
+        const placement = await offerQueuedPromptToTurn(queue, prompt, isCurrent);
         if (!isCurrent() || placement !== "joining") return;
-        setQueuedPlacement([prompt.id], "joining");
       }
     }).catch(() => undefined);
   };
@@ -11620,6 +11664,29 @@ export function AgentChatWorkspace({
     }
   };
 
+  /**
+   * Hand every queued message to the running reply, in order, so One reads
+   * them at its next step without stopping. True only when all of them are
+   * now with the reply; anything held when the caller then stops comes back
+   * through Stop's receipt, so nothing is lost or sent twice.
+   */
+  const joinRunningReply = async (queue: LiveTurnQueue, isCurrent: () => boolean): Promise<boolean> => {
+    let allJoined = false;
+    queuedOfferChainRef.current = queuedOfferChainRef.current.then(async () => {
+      const live = () => isCurrent() && queue.liveConversationId !== null &&
+        queue.liveConversationId === conversationIdRef.current;
+      if (!live()) return;
+      const result = await offerQueuedPromptsInOrder(
+        operationQueueRef.current.snapshot().map((operation) => operation.prompt),
+        (prompt) => offerQueuedPromptToTurn(queue, prompt, isCurrent),
+        live,
+      );
+      allJoined = result.allJoined;
+    }).catch(() => undefined);
+    await queuedOfferChainRef.current;
+    return allJoined && isCurrent();
+  };
+
   const canInterruptAndSend = Boolean(
     stoppableTurn &&
     (isStreaming || isChatLoading) &&
@@ -11630,8 +11697,9 @@ export function AgentChatWorkspace({
   );
 
   // Admit the replacement before stopping. Existing queued messages retain
-  // their own receipts and FIFO order.
-  const sendImmediately = async (nativeText?: string, trustedComposer = false) => {
+  // their own receipts and FIFO order. A queued row's Send now leaves the
+  // composer draft alone (`includeDraft` false).
+  const sendImmediately = async (nativeText?: string, trustedComposer = false, includeDraft = true) => {
     if (sendingImmediatelyRef.current || !canInterruptAndSend) return;
     const stop = stopActiveTurnRef.current;
     if (!stop) return;
@@ -11644,7 +11712,7 @@ export function AgentChatWorkspace({
     const editorText = nativeText ?? input;
     const draftText = attachment?.isExpanded ? "" : editorText;
     const attachmentText = attachment?.isExpanded ? editorText : attachment?.text ?? "";
-    const hasDraft = Boolean(draftText.trim() || attachmentText.trim() || readyMediaAttachments.length);
+    const hasDraft = includeDraft && Boolean(draftText.trim() || attachmentText.trim() || readyMediaAttachments.length);
     const hasPendingEdit = Boolean(editingQueuedPromptId && editingQueuedPromptText.trim());
     const hasQueued = operationQueueRef.current.snapshot().some((item) => Boolean(item.prompt));
     if (!hasDraft && !hasPendingEdit && !hasQueued) return;
@@ -11678,6 +11746,10 @@ export function AgentChatWorkspace({
           return;
         }
       }
+      if (!currentReply()) { release(); return; }
+      // First choice: the running reply takes them at its next step and keeps
+      // going. Otherwise stop it; the queue then sends them next, in order.
+      if (queue && await joinRunningReply(queue, currentReply)) { release(); return; }
       if (!currentReply()) { release(); return; }
       queue?.stopAccepting();
       await queuedOfferChainRef.current;
@@ -12536,7 +12608,7 @@ export function AgentChatWorkspace({
 
   const queueWhileReplying = appSettings?.queueWhileReplying === true;
   const sendComposer = (nativeText: string | undefined, trustedComposer: boolean) =>
-    canInterruptAndSend && !queueWhileReplying
+    composerSendRoute({ replyRunning: canInterruptAndSend, queueWhileReplying }) === "send-now"
       ? sendImmediately(nativeText, trustedComposer)
       : submitComposerText(nativeText, { trustedComposer });
 
@@ -17590,7 +17662,12 @@ export function AgentChatWorkspace({
                   onRemove={(id) => {
                     void removeQueuedPrompt(id);
                   }}
-                  onSendNow={canInterruptAndSend ? () => { void sendImmediately(); } : undefined}
+                  onSendNow={() => {
+                    // Nothing running to interrupt (starting or offline): the
+                    // queue already sends as soon as One is ready.
+                    if (canInterruptAndSend) void sendImmediately(undefined, false, false);
+                    else void drainOperationQueue();
+                  }}
                 />
                 {activeDriveSearchSelection && !nativeDockPorts?.owned ? (
                   <div className="mb-2 px-0.5">

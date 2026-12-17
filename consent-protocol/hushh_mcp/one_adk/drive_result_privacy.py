@@ -195,6 +195,7 @@ def _trace_provider_for_tool(tool_name: str, result: dict[str, Any]) -> str | No
         "set_accent_color",
         "set_agent_name",
         "set_reasoning_trace",
+        "set_queue_while_replying",
         "check_or_enable_notifications",
     }:
         return "memory"

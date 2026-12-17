@@ -7116,6 +7116,7 @@ from hushh_mcp.one_adk.preferences_tools import (  # noqa: E402, F401
     check_or_enable_notifications,
     set_accent_color,
     set_agent_name,
+    set_queue_while_replying,
     set_reasoning_trace,
     set_theme,
 )

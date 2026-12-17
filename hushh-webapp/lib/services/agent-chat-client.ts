@@ -520,6 +520,7 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "preferences.set_accent_color": "Switch accent color",
   "preferences.set_agent_name": "Rename agent",
   "preferences.set_reasoning_trace": "Toggle reasoning trace",
+  "preferences.set_queue_while_replying": "Queue messages while One is replying",
   "preferences.enable_notifications": "Enable notifications",
   "chat.rename_conversation": "Refresh chat title",
   "chat.switch_conversation": "Switch chat",
@@ -1515,6 +1516,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Preferences",
     message: "Updating your reasoning display preference.",
     activity: "Updating reasoning display",
+  },
+  set_queue_while_replying: {
+    label: "Preferences",
+    message: "Updating how messages send while One replies.",
+    activity: "Updating message sending",
   },
   check_or_enable_notifications: {
     label: "Notifications",
