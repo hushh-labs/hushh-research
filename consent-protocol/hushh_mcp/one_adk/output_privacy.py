@@ -365,12 +365,12 @@ def drop_replayed_tool_placeholders(llm_request: Any) -> int:
     }
     removed = invalid_results
     kept_contents = []
-    dropped_model_since_last_user = False
+    dropped_private_portfolio_since_last_user = False
     for content in contents:
         parts = getattr(content, "parts", None)
         if not isinstance(parts, list):
             kept_contents.append(content)
-            dropped_model_since_last_user = False
+            dropped_private_portfolio_since_last_user = False
             continue
         role = getattr(content, "role", None)
         drop = [_replay_placeholder(part, role, answered) for part in parts]
@@ -381,14 +381,19 @@ def drop_replayed_tool_placeholders(llm_request: Any) -> int:
         kept = [part for gone, part in pairs if not gone]
         removed += len(parts) - len(kept)
         if not kept:
-            if role == "model":
-                dropped_model_since_last_user = True
+            if role == "model" and any(
+                getattr(part, "text", None) == PRIVATE_PORTFOLIO_ANSWER
+                or getattr(getattr(part, "function_call", None), "name", None)
+                == "read_portfolio_context"
+                for part in parts
+            ):
+                dropped_private_portfolio_since_last_user = True
             continue
         next_content = (
             content if len(kept) == len(parts) else content.model_copy(update={"parts": kept})
         )
         if (
-            dropped_model_since_last_user
+            dropped_private_portfolio_since_last_user
             and kept_contents
             and _is_plain_user_text_content(kept_contents[-1])
             and _is_plain_user_text_content(next_content)
@@ -402,7 +407,7 @@ def drop_replayed_tool_placeholders(llm_request: Any) -> int:
                 )
             )
         kept_contents.append(next_content)
-        dropped_model_since_last_user = False
+        dropped_private_portfolio_since_last_user = False
     llm_request.contents = kept_contents
     if removed:
         logger.info("one.history_hygiene removed=%d", removed)

@@ -125,8 +125,7 @@ export function AdvisorDiscovery({
     failed.current = null;
     if (page === 1) setResult(null);
     try {
-      const requestPayload = persona ? { ...criteria, page, persona } : { ...criteria, page };
-      const value = await advisorRequest<Result>(context, "/candidates", "POST", requestPayload, controller.signal);
+      const value = await advisorRequest<Result>(context, "/candidates", "POST", { ...criteria, page }, controller.signal);
       if (context.isCurrent() && run.current === version && !controller.signal.aborted) {
         setResult(previous => ({
           ...value,
@@ -147,7 +146,7 @@ export function AdvisorDiscovery({
         setBusy(false);
       }
     }
-  }, [context, dedupeAdvisors, persona]);
+  }, [context, dedupeAdvisors]);
   useEffect(() => {
     reset();
     if (!recommendations.enabled) {
@@ -198,16 +197,23 @@ export function AdvisorDiscovery({
   const failure = recommending ? recommendations.error : error;
 
   const primaryMatchedRows = recommending
-    ? dedupeAdvisors(recommendations.matches.map(match => match.advisor)).map(advisor => {
+    ? rankAdvisorsForPersona(
+        dedupeAdvisors(recommendations.matches.map(match => match.advisor)),
+        persona,
+        portfolioSignals,
+      ).map(advisor => {
         const match = recommendations.matches.find(item => item.advisor.personRef === advisor.personRef);
         return { person: advisor, description: match?.reason || advisor.bio || "Verified advisor" };
       })
     : [];
   const primaryRefSet = new Set(primaryMatchedRows.map(item => item.person.personRef));
   const fallbackRecommendedRows = recommending
-    ? dedupeAdvisors(recommendations.fallbackMatches.map(match => match.advisor))
-        .filter(advisor => !primaryRefSet.has(advisor.personRef))
-        .map(advisor => {
+    ? rankAdvisorsForPersona(
+        dedupeAdvisors(recommendations.fallbackMatches.map(match => match.advisor))
+          .filter(advisor => !primaryRefSet.has(advisor.personRef)),
+        persona,
+        portfolioSignals,
+      ).map(advisor => {
           const match = recommendations.fallbackMatches.find(item => item.advisor.personRef === advisor.personRef);
           return { person: advisor, description: match?.reason || advisor.bio || "Verified advisor" };
         })
