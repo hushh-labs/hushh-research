@@ -78,8 +78,13 @@ export function StockDetailContent({ row, facts = row.company_facts, factsLoadin
                 : "Hold"
             : null;
   const peVal = typeof facts?.pe_ratio === "number" && Number.isFinite(facts.pe_ratio) && facts.pe_ratio > 0 ? facts.pe_ratio : null;
-  const thesisFirstSentence = row.investment_thesis?.trim()
+  const rawThesisFirstSentence = row.investment_thesis?.trim()
     ? row.investment_thesis.trim().split(/(?<=[.!?])\s+/)[0]
+    : null;
+  const thesisFirstSentence = rawThesisFirstSentence
+    ? /[.!?]$/.test(rawThesisFirstSentence)
+      ? rawThesisFirstSentence
+      : `${rawThesisFirstSentence}.`
     : null;
   const soWhatLine: string | null = verdictAction
     ? thesisFirstSentence
