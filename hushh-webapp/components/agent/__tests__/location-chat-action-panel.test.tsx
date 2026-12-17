@@ -1183,3 +1183,66 @@ test("setup-required first-use proposal clears placeholder conversation text whi
   );
 });
 
+
+test("an expired share review offers Try again that keeps the person, mode and duration", async () => {
+  vi.clearAllMocks();
+  const ownerId = "expired-owner";
+  forgetOneLocationControlPreference(ownerId);
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
+  const publicKeyJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const target = { label: "Maya", personUserId: "maya" };
+  const base = { action: "share_live" as const, status: "pending" as const, personDisplayLabel: "Maya",
+    personUserId: "maya", durationHours: 0.5, durationMode: "timed" as const, recipientKey: { keyId: "maya-key", publicKeyJwk } };
+  const expired = { ...base, planId: "expired-plan", expiresAt: new Date(Date.now() - 1_000).toISOString() };
+  const fresh = { ...base, planId: "fresh-plan", expiresAt: new Date(Date.now() + 600_000).toISOString() };
+  vi.mocked(OneLocationService.getPermissionState).mockResolvedValue({ state: "granted", precise: true } as Awaited<ReturnType<typeof OneLocationService.getPermissionState>>);
+  vi.mocked(getLocationAccountSettings).mockResolvedValue({ sharing_state: "on", precision: "precise" } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([]);
+  vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([{ label: "Maya", targets: [target] }]);
+  vi.mocked(prepareMainLocationPlan).mockResolvedValueOnce(expired).mockResolvedValueOnce(fresh);
+  const text = vi.fn();
+  render(<LocationChatActionPanel proposal={{ id: "expiring", action: "share_live", people: ["Maya"], durationHours: 0.5 }}
+    ownerId={ownerId} token="token" allowReview onUnlock={() => {}} onConversationText={text} onConversationReply={() => {}} />);
+  try {
+    fireEvent.click(await screen.findByRole("button", { name: "Share live location" }));
+    await waitFor(() => expect(text.mock.lastCall?.[1]).toBe(
+      "This Location review expired. Tap Try again or reply yes for a fresh review."));
+    expect(executeMainLocationPlan).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Share live location" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await screen.findByRole("button", { name: "Share live location" });
+    expect(prepareMainLocationPlan).toHaveBeenCalledTimes(2);
+    expect(prepareMainLocationPlan).toHaveBeenLastCalledWith("token",
+      expect.objectContaining({ action: "share_live", durationHours: 0.5 }), target);
+    expect(text.mock.lastCall?.[1]).not.toContain("send the request again");
+  } finally {
+    forgetOneLocationControlPreference(ownerId);
+  }
+});
+
+test("after a failed send in chat the button and the text both say Try again", async () => {
+  vi.clearAllMocks();
+  forgetOneLocationControlPreference("retry-owner");
+  const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveKey"]);
+  const key = await crypto.subtle.exportKey("jwk", pair.publicKey);
+  const target = { label: "Kushal", personUserId: "kushal" };
+  const plan = { planId: "chat-share", action: "share_live" as const, status: "pending" as const,
+    personDisplayLabel: "Kushal", personUserId: "kushal", durationHours: 1, durationMode: "timed" as const,
+    expiresAt: new Date(Date.now() + 600_000).toISOString(), recipientKey: { keyId: "kushal-key", publicKeyJwk: key } };
+  vi.mocked(restoreMainLocationPlans).mockResolvedValueOnce([]);
+  vi.mocked(resolveMainLocationChoices).mockResolvedValueOnce([{ label: "Kushal", targets: [target] }]);
+  vi.mocked(getLocationAccountSettings).mockResolvedValue({ sharing_state: "on", precision: "precise" } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
+  vi.mocked(prepareMainLocationPlan).mockResolvedValueOnce(plan);
+  vi.mocked(executeMainLocationPlan).mockResolvedValueOnce({ ...plan, status: "executed" });
+  vi.mocked(OneLocationService.captureCurrentPosition).mockRejectedValueOnce(Object.assign(new Error("Denied"), { name: "LocationPermissionDeniedError" }));
+  const text = vi.fn();
+  render(<LocationChatActionPanel proposal={{ id: "chat-share", action: "share_live", people: ["Kushal"], durationHours: 1 }}
+    ownerId="retry-owner" token="owner-token" allowReview onUnlock={() => {}} onConversationText={text} onConversationReply={() => {}} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Share live location" }));
+  const retry = await screen.findByRole("button", { name: "Try again" });
+  expect(text.mock.lastCall?.[1]).toMatch(/Tap Try again or reply yes\.$/);
+  expect(text.mock.lastCall?.[1]).not.toContain("Reply yes to try again");
+  fireEvent.click(retry);
+  await waitFor(() => expect(executeMainLocationPlan).toHaveBeenCalledOnce());
+  expect(prepareMainLocationPlan).toHaveBeenCalledOnce();
+});
