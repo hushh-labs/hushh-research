@@ -236,6 +236,7 @@ POST /api/one/mail/overview/reply-source
 POST /api/one/mail/overview/brief
 POST /api/one/mail/overview/brief/stream
 POST /api/one/mail/overview/completed
+POST /api/one/mail/overview/mailbox-portrait
 POST /api/one/voice/mail/open
 GET /api/one/voice/pending-actions
 POST /api/one/voice/pending-actions/{pending_action_id}/cancel
