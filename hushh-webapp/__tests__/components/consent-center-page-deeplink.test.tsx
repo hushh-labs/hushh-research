@@ -2313,6 +2313,97 @@ describe("ConsentCenterPage requestId deep links", () => {
     return list;
   }
 
+  /** Two people holding the same kind of information. */
+  function mockSharedScopeGrants() {
+    mocks.search = "tab=active";
+    mocks.handleRevoke.mockResolvedValue(undefined);
+    mocks.getSummary.mockResolvedValue({
+      ...summaryResponse(),
+      counts: { pending: 0, active: 2, previous: 0 },
+    });
+    const grant = (name: string) => ({
+      id: `grant_${name}`,
+      request_id: `req_${name}`,
+      kind: "active_grant",
+      status: "active",
+      action: "CONSENT_GRANTED",
+      counterpart_type: "person",
+      counterpart_id: `user-${name}`,
+      counterpart_label: `${name} Person`,
+      scope: "attr.food.preferences.*",
+      scope_description: "Food preferences",
+      issued_at: "2026-09-28T23:20:00.000Z",
+      expires_at: "2027-10-05T23:20:00.000Z",
+    });
+    mocks.listEntries.mockResolvedValue({
+      ...emptyListResponse(),
+      surface: "active",
+      total: 2,
+      items: [grant("Alice"), grant("Bob")],
+    });
+  }
+
+  it("keeps the other person in Active when one of two holders is stopped", async () => {
+    mockSharedScopeGrants();
+    render(<ConsentCenterPage />);
+    const list = screen.getByTestId("consent-manager-list");
+    await waitFor(() => expect(list).toHaveTextContent("Bob Person"));
+
+    fireEvent.click(screen.getByTitle("Stop sharing with Alice Person"));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop sharing" }));
+
+    await waitFor(() => expect(list).not.toHaveTextContent("Alice Person"));
+    expect(list).toHaveTextContent("Bob Person");
+    expect(mocks.handleRevoke).toHaveBeenCalledTimes(1);
+    expect(mocks.handleRevoke.mock.calls[0]!.slice(0, 2)).toEqual([
+      "attr.food.preferences.*",
+      "req_Alice",
+    ]);
+  });
+
+  it("keeps other people listed when the stopped access has no request id", async () => {
+    mockSharedScopeGrants();
+    render(<ConsentCenterPage />);
+    const list = screen.getByTestId("consent-manager-list");
+    await waitFor(() => expect(list).toHaveTextContent("Bob Person"));
+
+    act(() => {
+      mocks.consentActionOptions?.onActionComplete?.({
+        action: "revoke",
+        scope: "attr.food.preferences.*",
+      });
+      window.dispatchEvent(
+        new CustomEvent("consent-state-changed", {
+          detail: { action: "revoke", scope: "attr.food.preferences.*" },
+        }),
+      );
+    });
+
+    // Which grant ended is unknown, so the server's next answer decides.
+    await waitFor(() => expect(list).toHaveTextContent("Bob Person"));
+  });
+
+  it("stops the exact access named by a history entry", async () => {
+    mocks.search = "tab=history&requestId=identifier:macy";
+    mocks.handleRevoke.mockResolvedValue(undefined);
+    mocks.getSummary.mockResolvedValue({
+      ...summaryResponse(),
+      counts: { pending: 0, active: 0, previous: 1 },
+    });
+    mocks.listEntries.mockResolvedValue(groupedHistoryListResponse());
+    render(<ConsentCenterPage />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Stop sharing" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop sharing" }));
+
+    expect(mocks.handleRevoke.mock.calls[0]!.slice(0, 2)).toEqual([
+      "attr.shopping.profile.*",
+      "req_profile",
+    ]);
+  });
+
   it("takes the access out of Active on the confirming tap, before the server agrees", async () => {
     let finishStop: () => void = () => undefined;
     const list = await stopSharingFoodAccess(

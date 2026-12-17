@@ -762,7 +762,10 @@ export function PkmAccessConnectionDetailPanel({
   onRevokeAccess,
 }: {
   connection: PkmAccessConnectionPresentation;
-  onRevokeAccess: (scope: string) => Promise<void>;
+  onRevokeAccess: (
+    scope: string,
+    requestId?: string | null,
+  ) => Promise<void>;
 }) {
   return (
     <SurfaceCard>
@@ -814,7 +817,7 @@ export function PkmAccessConnectionDetailPanel({
                 Expires {formatTimestamp(grant.expiresAt)}
               </p>
             </div>
-            <ActionButton type="button" variant="danger" size="action" onClick={() => void onRevokeAccess(grant.scope)}>
+            <ActionButton type="button" variant="danger" size="action" onClick={() => void onRevokeAccess(grant.scope, grant.requestId)}>
               Revoke
             </ActionButton>
           </div>
