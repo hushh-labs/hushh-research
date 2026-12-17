@@ -41,7 +41,18 @@ export async function readInvitations(params: ReadAuth & InvitationWindow & { ti
     const result = await GoogleCalendarService.invitations({ ...params, startAt: params.startAt, endAt: params.endAt });
     return { ...result, custody: "shared" };
   }
-  const result = await privateScheduleRead<PrivateInvitationsResponse>("calendar/invitations", { time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, ...invitationAccountField(params.accountId) }, params);
+  const result = await privateScheduleRead<PrivateInvitationsResponse>("calendar/invitations", {
+    time_zone: params.timeZone, start_at: params.startAt, end_at: params.endAt, ...invitationAccountField(params.accountId),
+  }, params).catch((error: unknown) => {
+    if (params.accountId && params.accountId !== "default" &&
+        error instanceof GoogleCalendarError && error.status === 422 && error.reasonCode === "calendar_window_invalid") {
+      throw new GoogleCalendarError(
+        "This private agent could not check the selected account. If the dates are correct, try again after the agent updates.",
+        error.reasonCode, error.status,
+      );
+    }
+    throw error;
+  });
   if (!result || !Array.isArray(result.events) || !Array.isArray(result.unreadable_calendars)
     || result.events.some(event => typeof event.id !== "string" || !PRIVATE_ID.test(event.id) || !REPLIES.includes(event.response_status) || !Array.isArray(event.conflicts))) {
     throw invalid("Invitations could not be checked.");

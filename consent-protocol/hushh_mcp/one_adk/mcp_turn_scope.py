@@ -59,7 +59,8 @@ def admit_turn_configurations(forwarded: dict, *, owner_id: str, conversation_id
                 "configurations": list(records.values()),
             }
         ),
-        ttl_seconds=60,
+        # Loading a long history can outlast a minute before the turn takes these.
+        ttl_seconds=240,
     )
 
 
@@ -472,24 +473,22 @@ async def private_chat_mcp_resources(
 ) -> McpTurnResources:
     """Compose the request's device and pod-custody credentials under one owner."""
     from hushh_mcp.one_adk.pod_custody_mcp import (
-        custody_configuration_admissions,
-        custody_configurations,
-        merge_turn_configurations,
+        private_turn_connectors,
     )
     from hushh_mcp.services.pod_owner_cloud import private_pod_runtime
 
     await require_access()
-    private = private_pod_runtime()
-    custody = await custody_configurations() if private else []
+    records: list[dict] = configurations or []
+    admissions: dict[str, Callable[[dict], None]] = {}
+    if private_pod_runtime():
+        records, admissions = await private_turn_connectors(records)
     await require_access()
     return McpTurnResources(
         conversation_id,
         owner_id=owner_id,
-        configurations=merge_turn_configurations(configurations or [], custody)
-        if private
-        else configurations or [],
+        configurations=records,
         owner_admission=owner_admission,
-        configuration_admissions=custody_configuration_admissions(custody),
+        configuration_admissions=admissions,
         vault_only=True,
     )
 

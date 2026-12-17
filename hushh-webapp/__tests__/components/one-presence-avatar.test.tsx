@@ -5,12 +5,14 @@ import {
   OnePresenceAvatar,
   ONE_PRESENCE_STATES,
   resolveOnePresenceState,
+  supportsNativeAlphaPresenceVideo,
   type OnePresenceState,
 } from "@/components/agent/one-presence-avatar";
 import {
   ONE_PRESENCE_MOTION,
   ONE_PRESENCE_ONE_SHOT,
   ONE_PRESENCE_VIDEO,
+  onePresenceAlphaVideoSrc,
   onePresencePosterSrc,
   onePresenceVideoSrc,
 } from "@/lib/motion/one-presence-motion";
@@ -301,16 +303,50 @@ describe("One mascot video", () => {
     expect(filter!.querySelector("feComposite")?.getAttribute("operator")).toBe("in");
   });
 
-  it("shows the static reference image and no video under reduced motion", async () => {
+  it("uses native HEVC-with-Alpha video without SVG filter or bg-white on iOS WKWebView and Safari", async () => {
+    expect(
+      supportsNativeAlphaPresenceVideo(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+        5,
+      ),
+    ).toBe(true);
+    expect(
+      supportsNativeAlphaPresenceVideo(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15",
+        0,
+      ),
+    ).toBe(true);
+    expect(
+      supportsNativeAlphaPresenceVideo(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
+        0,
+      ),
+    ).toBe(false);
+
+    vi.stubGlobal("Capacitor", { getPlatform: () => "ios" });
+    const view = mount("connected");
+    setViewport(true);
+    await advance();
+    const surface = view.container.querySelector<HTMLElement>("[data-one-presence-state]")!;
+    expect(surface.dataset.onePresenceAlpha).toBe("hevc");
+    expect(surface.style.filter).toBe("");
+    expect(view.container.querySelector("filter#one-presence-white-key")).toBeNull();
+    const video = view.video("connected");
+    expect(video.getAttribute("src")).toBe(onePresenceAlphaVideoSrc("connected"));
+    expect(video.className).toContain("bg-transparent");
+    expect(video.className).not.toContain("bg-white");
+  });
+
+  it("shows the pre-keyed transparent reference image and no video under reduced motion", async () => {
     media.matches = true;
     const view = mount("thinking");
     setViewport(true);
     await advance();
     expect(view.videos()).toHaveLength(0);
-    // The still is the first frame of the pose's own clip, keyed like the video.
+    // The still is the first frame of the pose's own clip, pre-keyed to RGBA transparency.
     const still = () => view.container.querySelector("img")?.getAttribute("src") ?? "";
     expect(decodeURIComponent(still())).toContain("/one-presence/poster/compact/thinking.png");
-    expect(view.container.querySelector<HTMLElement>("[data-one-presence-state]")!.style.filter).toBe("url(#one-presence-white-key)");
+    expect(view.container.querySelector<HTMLElement>("[data-one-presence-state]")!.style.filter).toBe("");
     view.pose("working");
     await advance();
     expect(view.current()).toBe("working");

@@ -657,3 +657,62 @@ async def test_prefix_gateway_cold_replay_uses_batched_get_many_and_falls_back_o
         )
         fallback_log = PodCommitLog(fallback_store, b"B" * 32, owner_id="ha1_batch_01")
         assert len(await fallback_log.replay()) == 135
+
+
+def test_a_full_batch_reply_stops_reading_and_names_every_unserved_key_by_omission(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from api.routes.one import pod_prefix_storage_gateway as gateway
+
+    monkeypatch.setenv("ENVIRONMENT", "test")
+    monkeypatch.setenv("PERSONAL_AGENT_ENABLED", "1")
+    monkeypatch.setenv(BROKER_SEAL_SECRET_ENV, "prefix_gateway_full_reply_secret_32b")
+    monkeypatch.setattr(gateway, "_MAX_BATCH_RESPONSE_BYTES", 3_000)
+    reads: list[str] = []
+
+    class _CountingStore(LocalObjectStore):
+        async def get_with_generation(self, key: str):
+            reads.append(key)
+            return await super().get_with_generation(key)
+
+    store = _CountingStore(str(tmp_path / "bucket"))
+    keys = [f"records/{index:012d}-aaaa1111.bin" for index in range(100)]
+    for key in keys:
+        path = store._path(f"pods/ha1_full_01/{key}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"r" * 1_000)
+    set_storage_gateway_overrides_for_tests(
+        store_factory=lambda: store,
+        registry_factory=lambda: _FakeRegistry(
+            {
+                "user_id": "owner-full-01",
+                "hushh_id": "ha1_full_01",
+                "placement_epoch": 1,
+                "status": "provisioned",
+                "backend_metadata": {},
+            }
+        ),
+    )
+    try:
+        app = FastAPI()
+        app.include_router(gateway_router)
+        token, _ = mint_prefix_gateway_token(
+            owner_id="owner-full-01",
+            hushh_id="ha1_full_01",
+            placement_epoch=1,
+            ttl_seconds=600,
+        )
+        with TestClient(app) as client:
+            reply = client.post(
+                "/api/one/pod/storage-gateway/pods/ha1_full_01/records?batch=get",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"keys": keys},
+            )
+    finally:
+        set_storage_gateway_overrides_for_tests()
+
+    assert reply.status_code == 200
+    assert list(reply.json()["items"]) == keys[:3]
+    # A left-out record is never reported as missing: that would read as lost history.
+    assert reply.json()["missing"] == []
+    assert len(reads) <= gateway._BATCH_GET_CONCURRENCY

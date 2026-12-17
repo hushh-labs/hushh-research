@@ -7279,25 +7279,28 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
 }
 
 /* Seamless edge-to-edge top dimming veil unified with Agent Chat (.agent-chat-header::before):
- * zero white emission in Light (12% neutral dim), zero heavy black wall in Dark (28% neutral dim),
- * allowing scrolled content to glide edge-to-edge right behind floating pills and native system bars. */
+ * 0% dim at rest (scrollTop = 0), transitioning smoothly into a noticeably darker
+ * color-neutral scrim (0.38 neutral dim in Light, 0.92 deep obsidian dim in Dark)
+ * so scrolled cards recede and floating navbar controls maintain crisp contrast. */
 .ambient-chrome-mask--top::after {
   content: "";
   position: absolute;
   inset: 0;
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
-  --top-chrome-dim: 0.12;
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  --top-chrome-dim: 0.38;
   background: linear-gradient(
     to bottom,
     rgb(0 0 0 / var(--top-chrome-dim)) 0%,
-    rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.48)) 48%,
+    rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.82)) 42%,
+    rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.42)) 76%,
     rgb(0 0 0 / 0) 100%
   );
 }
 
 .dark .ambient-chrome-mask--top::after {
-  --top-chrome-dim: 0.28;
+  --top-chrome-dim: 0.92;
 }
 
 .ambient-chrome-mask--top-with-tabs {
@@ -7452,6 +7455,11 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   }
 }
 
+/* Keep Calendar content from showing through the account and tab controls. */
+[data-app-shell-root="true"]:has([data-calendar-account-board]) [data-app-top-bar] {
+  background-color: var(--app-layout-surface, var(--background));
+}
+
 /* Unified Symmetric Infinity Display Scroll-Viewport Alpha Masks:
  *   1. Route stages (`[data-infinity-scroll-stage="route"]`) span `top: 0` to
  *      `bottom: 0` across plain and tabbed screens, expanding `--infinity-top-span`
@@ -7518,17 +7526,17 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
  * pitch-black dead-zone shelf): continuous monotonic stops from the content-facing
  * feather edge all the way through native system bars to 0px and 100%. */
 :root {
-  --infinity-cut-1: 0.72;
-  --infinity-cut-2: 0.48;
-  --infinity-cut-3: 0.24;
-  --infinity-cut-4: 0.08;
+  --infinity-cut-1: 0.96;
+  --infinity-cut-2: 0.84;
+  --infinity-cut-3: 0.54;
+  --infinity-cut-4: 0.20;
 }
 
 .dark {
-  --infinity-cut-1: 0.76;
-  --infinity-cut-2: 0.52;
-  --infinity-cut-3: 0.28;
-  --infinity-cut-4: 0.10;
+  --infinity-cut-1: 0.97;
+  --infinity-cut-2: 0.88;
+  --infinity-cut-3: 0.58;
+  --infinity-cut-4: 0.22;
 }
 
 [data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]:not(:has(.fixed.inset-0)),
@@ -7539,51 +7547,51 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   -webkit-mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge))) 0px,
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.72) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-span, 40px) * 0.18),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.48) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-span, 40px) * 0.40),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.24) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-span, 40px) * 0.60),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.08) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-span, 40px) * 0.80),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.24),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.48),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.72),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.88),
     #000
       var(--infinity-top-span, 40px),
     #000
       calc(100% - var(--infinity-bottom-span, 40px)),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.08) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-span, 40px) * 0.80),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.24) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-span, 40px) * 0.60),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.48) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-span, 40px) * 0.40),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.72) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-span, 40px) * 0.18),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.88),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.72),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.48),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.24),
     rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%
   );
   mask-image: linear-gradient(
     to bottom,
     rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge))) 0px,
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.72) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-span, 40px) * 0.18),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.48) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-span, 40px) * 0.40),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.24) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-span, 40px) * 0.60),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.08) * var(--infinity-mask-top-edge)))
-      calc(var(--infinity-top-span, 40px) * 0.80),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.24),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.48),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.72),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-mask-top-edge)))
+      calc(var(--infinity-top-span, 40px) * 0.88),
     #000
       var(--infinity-top-span, 40px),
     #000
       calc(100% - var(--infinity-bottom-span, 40px)),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.08) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-span, 40px) * 0.80),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.24) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-span, 40px) * 0.60),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.48) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-span, 40px) * 0.40),
-    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.72) * var(--infinity-bottom-edge, 0)))
-      calc(100% - var(--infinity-bottom-span, 40px) * 0.18),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-4, 0.20) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.88),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-3, 0.54) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.72),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-2, 0.84) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.48),
+    rgba(0, 0, 0, calc(1 - var(--infinity-cut-1, 0.96) * var(--infinity-bottom-edge, 0)))
+      calc(100% - var(--infinity-bottom-span, 40px) * 0.24),
     rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%
   );
 }
@@ -7608,13 +7616,14 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
   border-radius: 9999px;
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 84%,
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 90%,
     transparent
   );
-  border: 1px solid rgba(15, 23, 42, 0.065);
-  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.10);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.14);
   -webkit-backdrop-filter: blur(20px) saturate(125%);
   backdrop-filter: blur(20px) saturate(125%);
 }
@@ -7627,11 +7636,11 @@ html.native-android .ambient-chrome-mask.ambient-chrome-mask--bottom {
 .dark [data-app-top-bar] [data-testid="top-app-bar-one-brand"]::before {
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 76%,
-    rgba(34, 34, 40, 0.20)
+    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 84%,
+    rgba(34, 34, 40, 0.24)
   );
-  border-color: rgba(255, 255, 255, 0.09);
-  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.72);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.78);
 }
 
 html.native-android [data-app-top-bar] [data-testid="top-app-bar-breadcrumb-trail"]::before,
@@ -12527,11 +12536,13 @@ html.native-android [data-agent-settled-row="true"] {
   z-index: 0;
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
-  --chat-header-dim: 0.12;
+  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  --chat-header-dim: 0.38;
   background: linear-gradient(
     to bottom,
     rgb(0 0 0 / var(--chat-header-dim)) 0%,
-    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.48)) 48%,
+    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.82)) 42%,
+    rgb(0 0 0 / calc(var(--chat-header-dim) * 0.42)) 76%,
     rgb(0 0 0 / 0) 100%
   );
 }
@@ -12541,7 +12552,7 @@ html.native-android [data-agent-settled-row="true"] {
 }
 
 .dark [data-one-chat-split-section="true"] > .agent-chat-header::before {
-  --chat-header-dim: 0.28;
+  --chat-header-dim: 0.92;
 }
 
 [data-one-chat-split-section="true"] > .agent-chat-header > :first-child,
@@ -12562,11 +12573,11 @@ html.native-android [data-agent-settled-row="true"] {
   pointer-events: auto;
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 82%,
+    var(--one-chat-canvas, var(--app-grouped-background, #f2f2f7)) 90%,
     transparent
   );
-  border-color: rgba(15, 23, 42, 0.065);
-  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.10);
+  border-color: rgba(15, 23, 42, 0.09);
+  box-shadow: 0 6px 20px -12px rgba(15, 23, 42, 0.14);
   -webkit-backdrop-filter: blur(20px) saturate(125%);
   backdrop-filter: blur(20px) saturate(125%);
 }
@@ -12575,11 +12586,11 @@ html.native-android [data-agent-settled-row="true"] {
 .dark [data-app-top-bar] .shell-action-surface:not([data-agent-chat-one-profile-trigger]) {
   background: color-mix(
     in srgb,
-    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 72%,
-    rgba(34, 34, 40, 0.18)
+    var(--one-chat-canvas, var(--app-grouped-background, #0e0e10)) 84%,
+    rgba(34, 34, 40, 0.24)
   );
-  border-color: rgba(255, 255, 255, 0.09);
-  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.72);
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 24px -14px rgba(0, 0, 0, 0.78);
 }
 html.native-android [data-one-chat-split-section="true"] > .agent-chat-header [data-agent-chat-identity-pill],
 html.native-android [data-one-chat-split-section="true"] > .agent-chat-header .shell-action-surface:not([data-agent-chat-one-profile-trigger]),

@@ -884,16 +884,22 @@ the selected account to a different Google identity never exposes prior receipts
 
 ## Calendar Insights workspace
 
-The Calendar account switcher applies one scope to Schedule and Insights.
-Insights reads up to three selected Google accounts concurrently and shows
-incomplete coverage on the affected account. On the hub, the owner-bound
-`POST /api/one/calendar/meetings` request accepts `mode: activity | archive` for the Insights workspace.
-The private agent serves the same view over its existing
-`POST /api/one/pod/calendar/meetings/library` door. The optional private
-`account_id` defaults to `default`. A malformed identifier is refused with
-422 and a well-formed identifier without a held grant is refused with 409.
-Both modes use the selected Calendar grant. Existing file-library requests
-keep their previous response and optional permission requirements.
+The Calendar account switcher applies one scope to Schedule, Invitations and
+Insights. Insights reads up to three Google accounts concurrently and displays
+weekly activity and history as each becomes available. It identifies the account
+and section whose coverage is incomplete. On the Hub, the owner-bound
+`POST /api/one/calendar/meetings` accepts `mode: activity | archive`.
+The private agent serves these Calendar-only reads through
+`POST /api/one/pod/calendar/insights`, which requires a held owner app session
+with `pkm.read`. The optional `account_id` defaults to `default`.
+Malformed identifiers are refused with 422. An identifier without a held grant
+is refused with 409. Both modes use the selected Calendar grant.
+
+Older agents can still answer supported private Insights reads at
+`POST /api/one/pod/calendar/meetings/library`. When that door is also unavailable,
+the web client can show partial activity from the same account's Schedule range.
+That range supplies neither cancellation history nor verified coverage for focus
+writes. Meeting-file requests retain their dedicated rollout and permissions.
 
 Activity covers the prior week, current week and upcoming health window.
 History requests include Google Calendar deletions and page backwards using

@@ -295,6 +295,11 @@ class _LocalStandbyClaimClient(SandboxClaimPort):
                     **pub_payload,
                 }
 
+            @pod_app.post("/api/one/pod/calendar/insights", status_code=401)
+            def insights() -> dict[str, str]:
+                # The Pod route's owner admission is tested separately.
+                return {"detail": "owner session required"}
+
             @pod_app.websocket("/api/one/puppy/relay")
             async def relay(websocket: WebSocket) -> None:
                 await websocket.accept()
@@ -616,7 +621,12 @@ async def test_edge_gateway_refuses_private_meeting_file_doors_for_every_pod_whi
             assert refused.status_code == 404
             assert refused.json()["detail"]["reason_code"] == "calendar_meeting_files_not_enabled"
             assert refused.headers["cache-control"] == "private, no-store"
-            # Only the file doors: the rest of the Calendar surface is untouched.
+            # The Calendar-only route crosses the Edge, and the Pod still rejects
+            # requests that do not carry the owner's app session.
+            insights_door = door.replace("/meetings/library", "/insights")
+            insights = await client.post(insights_door, json={})
+            assert insights.status_code == 401
+            assert "calendar_meeting_files_not_enabled" not in insights.text
             other = await client.get(f"http://127.0.0.1:{gw_port}/u/owner_flag/health")
             assert other.status_code == 200
             assert claim_client.counter == 1
