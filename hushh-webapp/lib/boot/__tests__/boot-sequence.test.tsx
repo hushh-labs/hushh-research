@@ -16,6 +16,7 @@ import {
   launchBootState,
   nextBootDeadline,
   reduceBoot,
+  shouldRotateBootWakeMessages,
   type BootStage,
   type BootState,
 } from "@/lib/boot/boot-sequence";
@@ -402,6 +403,25 @@ describe("boot surface with real guards", () => {
     expect(screen.getByRole("status")).toHaveTextContent(BOOT_TITLE);
     expect(followUps).toContain(thirdShown);
     expect(thirdShown).not.toBe(secondShown);
+  });
+
+  it("keeps pre-vault boot stages on the steady title without rotating agent-wake messages", async () => {
+    expect(shouldRotateBootWakeMessages("workspace")).toBe(true);
+    for (const preVaultStage of [null, "session", "redirect", "reconnect", "vault", "phone", "setup"] as const) {
+      expect(shouldRotateBootWakeMessages(preVaultStage)).toBe(false);
+    }
+
+    const view = render(<App stage="vault" />);
+    await advance(showAfterMs + 20);
+    const surface = screen.getByTestId("boot-surface");
+    const visibleLine = () => surface.querySelector("[data-boot-title]")?.textContent ?? "";
+    expect(visibleLine()).toBe(BOOT_TITLE);
+    await advance(BOOT_WAKE_ROTATE_START_MS + BOOT_WAKE_ROTATE_INTERVAL_MS * 2);
+    expect(visibleLine()).toBe(BOOT_TITLE);
+
+    view.rerender(<App stage="session" />);
+    await advance(BOOT_WAKE_ROTATE_START_MS + BOOT_WAKE_ROTATE_INTERVAL_MS);
+    expect(visibleLine()).toBe(BOOT_TITLE);
   });
 
   it("holds the cold document's surface until the route has committed", async () => {

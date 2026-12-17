@@ -14,6 +14,7 @@ import { IntroStep } from "@/components/onboarding/IntroStep";
 import { INVITE_TO_ONE_PATH, ROUTES } from "@/lib/navigation/routes";
 import { PostAuthRouteService } from "@/lib/services/post-auth-route-service";
 import { AuthService } from "@/lib/services/auth-service";
+import { VaultService } from "@/lib/services/vault-service";
 import { VaultLockGuard } from "@/components/vault/vault-lock-guard";
 import { PhoneMandateGuard } from "@/components/auth/phone-mandate-guard";
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
@@ -53,6 +54,7 @@ function HomeContent() {
   const [routingAttempt, setRoutingAttempt] = useState(0);
   const [authenticatedRootReady, setAuthenticatedRootReady] = useState(false);
   const [hasSessionHint, setHasSessionHint] = useState(false);
+  const [cachedVaultOwnerId, setCachedVaultOwnerId] = useState<string | null>(null);
   const activeResolutionRef = useRef<string | null>(null);
   const hasExplicitRedirect = Boolean(
     redirectPath && redirectPath !== ROUTES.HOME,
@@ -62,6 +64,16 @@ function HomeContent() {
     setHasSessionHint(hasPriorWebAuthSessionHint());
   }, []);
 
+  useIsomorphicLayoutEffect(() => {
+    if (!ownerId) {
+      setCachedVaultOwnerId(null);
+      return;
+    }
+    setCachedVaultOwnerId(
+      VaultService.peekVaultPresence(ownerId) === true ? ownerId : null,
+    );
+  }, [ownerId]);
+
   // Only hold the full-screen wake splash during auth initialization when this
   // browser is restoring a prior session (or arriving via an invitation /
   // explicit deep link). Fresh signed-out visitors land straight on IntroStep
@@ -69,12 +81,24 @@ function HomeContent() {
   const shouldHoldSessionBoot =
     isOneInvitation || hasExplicitRedirect || hasSessionHint;
   // The admission read remains authoritative and continues in the background,
-  // but an already-unlocked owner does not need to stare at a full-screen
-  // loader while that read settles. VaultLockGuard and PhoneMandateGuard still
-  // wrap the workspace below, so this is only a paint fast path—not an access
-  // bypass. Explicit deep links keep the blocking route-resolution behavior.
+  // but an already-unlocked owner OR a returning locked owner with cached
+  // positive vault presence does not need to stare at a full-screen loader
+  // while that read settles. VaultLockGuard still blocks all protected
+  // children until the owner unlocks the vault, and background redirects or
+  // admission errors still take over fail-closed. Explicit deep links keep
+  // the blocking route-resolution behavior.
   const canRenderAuthenticatedChatImmediately = Boolean(
     user && isVaultUnlocked && !hasExplicitRedirect,
+  );
+  const canRenderVaultUnlockImmediately = Boolean(
+    user &&
+      !isVaultUnlocked &&
+      !hasExplicitRedirect &&
+      ownerId &&
+      cachedVaultOwnerId === ownerId,
+  );
+  const canRenderAuthenticatedRootImmediately = Boolean(
+    canRenderAuthenticatedChatImmediately || canRenderVaultUnlockImmediately,
   );
 
   // Debug helper opens the public introduction with the One invitation context.
@@ -197,8 +221,12 @@ function HomeContent() {
         />
       );
     }
-    if (!authenticatedRootReady && !canRenderAuthenticatedChatImmediately) {
-      return <HushhLoader stage="workspace" label="Opening chat…" />;
+    if (!authenticatedRootReady && !canRenderAuthenticatedRootImmediately) {
+      return isVaultUnlocked ? (
+        <HushhLoader stage="workspace" label="Opening chat…" />
+      ) : (
+        <HushhLoader stage="vault" label="Checking vault…" />
+      );
     }
     return (
       <>

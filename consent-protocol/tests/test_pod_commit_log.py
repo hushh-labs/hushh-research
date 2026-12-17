@@ -1536,3 +1536,96 @@ async def test_gcs_write_retries_rate_limited_and_transient_responses(monkeypatc
     assert transport.attempts == 3
     assert transport.closed_statuses == [429, 503]
     assert len(sleeps) == 2
+
+
+class _CappedBatchStore:
+    """A remote store whose bulk read stops at a byte cap, like the prefix gateway."""
+
+    def __init__(self, *, cap: int) -> None:
+        self.objects: dict[str, bytes] = {}
+        self.cap = cap
+        self.reading = 0
+        self.most_at_once = 0
+        self.single_reads: list[str] = []
+        self.batches: list[tuple[int, int]] = []
+
+    async def get_with_generation(self, key: str):
+        data = self.objects.get(key)
+        return data, len(data or b"")
+
+    async def get(self, key: str) -> Optional[bytes]:
+        self.single_reads.append(key)
+        self.reading += 1
+        self.most_at_once = max(self.most_at_once, self.reading)
+        await asyncio.sleep(0.001)
+        self.reading -= 1
+        return self.objects.get(key)
+
+    async def put(self, key: str, data: bytes) -> None:
+        self.objects[key] = data
+
+    async def put_if_generation(self, key: str, data: bytes, expected: Any):
+        self.objects[key] = data
+        return len(data)
+
+    async def list_page(self, prefix: str, cursor: str = "", limit: int = 100):
+        keys = sorted(k for k in self.objects if k.startswith(prefix + "/") and k > cursor)
+        page = keys[:limit]
+        return page, (page[-1] if len(keys) > limit else "")
+
+    async def get_many(self, keys, *, prefix: str = "records") -> dict[str, Optional[bytes]]:
+        await asyncio.sleep(0)
+        out: dict[str, Optional[bytes]] = {}
+        total = 0
+        for key in keys:
+            data = self.objects.get(key)
+            if data is None:
+                out[key] = None
+                continue
+            if out and total + len(data) > self.cap:
+                continue
+            out[key] = data
+            total += len(data)
+        self.batches.append((len(keys), len(out)))
+        return out
+
+
+async def _capped_history(count: int, *, cap_records: int) -> _CappedBatchStore:
+    store = _CappedBatchStore(cap=1 << 40)
+    writer = PodCommitLog(store, KEY)
+    for index in range(count):
+        await writer.append("note", {"index": index, "body": "x" * 4_000})
+    largest = max(len(v) for k, v in store.objects.items() if k.startswith("records/"))
+    store.cap = largest * cap_records
+    store.single_reads.clear()
+    return store
+
+
+async def test_large_records_left_out_of_a_bulk_read_are_read_side_by_side():
+    store = await _capped_history(400, cap_records=13)
+
+    records = await PodCommitLog(store, KEY).replay()
+
+    assert [record["payload"]["index"] for record in records] == list(range(400))
+    # Each left-out record is read once, many at a time, and bulk reads stop.
+    assert len(store.single_reads) == len(set(store.single_reads))
+    assert store.most_at_once >= 8
+    assert len(store.batches) <= 3
+
+
+async def test_records_that_fit_still_use_only_bulk_reads():
+    store = await _capped_history(250, cap_records=1_000)
+
+    assert len(await PodCommitLog(store, KEY).replay()) == 250
+    assert store.single_reads == []
+
+
+async def test_side_by_side_reads_still_refuse_a_changed_record():
+    store = await _capped_history(120, cap_records=13)
+    victim = next(key for key in store.objects if key.startswith("records/000000000040-"))
+    blob = bytearray(store.objects[victim])
+    blob[-1] ^= 1
+    store.objects[victim] = bytes(blob)
+
+    with pytest.raises(PodLogTampered):
+        await PodCommitLog(store, KEY).replay()
