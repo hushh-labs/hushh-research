@@ -5,8 +5,8 @@
  * `ApiService.agentChatRequest`; a direct failure never falls back to the hub.
  */
 import { sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
+import { isAgentKnownAwake } from "@/lib/agent/agent-known-awake";
 import { ApiService } from "@/lib/services/api-service";
-import { hasRecentAgentAnswer } from "@/lib/services/pod-chat-turn-transport";
 
 export function wakingChatTransport(
   init: RequestInit | undefined,
@@ -19,7 +19,7 @@ export function wakingChatTransport(
     {
       signal: init?.signal,
       onWaking,
-      isAlreadyAwake: () => hasRecentAgentAnswer(),
+      isAlreadyAwake: () => isAgentKnownAwake(),
       isOwnerAgent: async () => {
         const { usesOwnerPod } = await import("@/lib/services/pod-app-access");
         if (isCurrent && !isCurrent()) return false;

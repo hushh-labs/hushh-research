@@ -500,7 +500,7 @@ async def create_task(
         return {
             "status": "invalid_argument",
             "code": "TASK_DUE_AT_INVALID",
-            "message": "Provide due_at as an ISO 8601 date or timestamp (or leave empty).",
+            "message": "That due date was not understood. Try a date such as December 20, or leave it empty.",
         }
     clean_notes = _clean_text(notes, limit=500)
     task = await _active_tasks_port().create_task(
@@ -543,7 +543,7 @@ async def complete_task(
         return {
             "status": "invalid_argument",
             "code": "TASK_ID_REQUIRED",
-            "message": "Provide the task_id to update.",
+            "message": "Which task should change? Choose one from the task list.",
         }
     port = _active_tasks_port()
     before = await port.get_task(owner, clean_id)
@@ -605,7 +605,7 @@ async def propose_remove_task(
         return {
             "status": "invalid_argument",
             "code": "TASK_ID_REQUIRED",
-            "message": "Provide the task_id to remove.",
+            "message": "Which task should be removed? Choose one from the task list.",
         }
     existing = await _active_tasks_port().get_task(owner, clean_id)
     if existing is None:
@@ -810,7 +810,7 @@ async def dismiss_feed_item(
         return {
             "status": "invalid_argument",
             "code": "FEED_ITEM_ID_INVALID",
-            "message": "Provide a valid positive numeric Feed item_id.",
+            "message": "Which Feed item? Choose one from the Feed list.",
         }
     numeric_id = int(raw_id)
     port = _feed_port.get()
@@ -830,33 +830,46 @@ async def dismiss_feed_item(
             "message": "Could not dismiss that Feed item right now.",
         }
 
-    dismissal_token = str(result.get("dismissal_token") or "") if isinstance(result, dict) else ""
-    dismissed = bool(result.get("dismissed", True)) if isinstance(result, dict) else True
-    if not dismissed:
+    payload = result if isinstance(result, dict) else {}
+    dismissal_token = str(payload.get("dismissal_token") or "")
+    if not bool(payload.get("dismissed", True)):
         return {
             "status": "not_found",
             "code": "FEED_ITEM_NOT_FOUND",
             "message": "That Feed item is no longer active.",
         }
-    directive = {
-        "kind": "action",
-        "payload": {
-            "actionId": "feed.dismiss_item",
-            "type": "feed.item_dismissed",
-            "itemId": numeric_id,
-            "dismissalToken": dismissal_token or None,
-            "undoable": bool(dismissal_token),
-        },
-    }
-    tool_context.state[f"{STATE_PENDING_DIRECTIVE}:feed_dismiss"] = directive
+    if payload.get("client_handoff") is True:
+        # The signed pod Feed is read-only: the person's confirmation card is
+        # the dismissal, so nothing is reported as done before they tap it.
+        directive = {
+            "kind": "action",
+            "payload": {
+                "actionId": "feed.dismiss_item",
+                "type": "feed.item_dismissed",
+                "itemId": numeric_id,
+            },
+        }
+        tool_context.state[f"{STATE_PENDING_DIRECTIVE}:feed_dismiss"] = directive
+        return {
+            "status": "confirmation_required",
+            "item_id": numeric_id,
+            "dismissed": False,
+            "directive": directive,
+            "message": "Confirm in chat to dismiss it.",
+        }
+    # Already dismissed here. No card: a second dismissal has nothing to do, and
+    # a row hidden earlier (or on another device) returns no new Undo token.
     return {
         "status": "ok",
         "item_id": numeric_id,
         "dismissed": True,
         "dismissal_token": dismissal_token or None,
         "undoable": bool(dismissal_token),
-        "directive": directive,
-        "message": "Dismissed that Feed item.",
+        "message": (
+            "Dismissed that Feed item."
+            if dismissal_token
+            else "That Feed item was already dismissed."
+        ),
     }
 
 

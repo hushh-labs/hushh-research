@@ -705,7 +705,8 @@ async def test_tasks_and_feed_toolset_crud_confirmation_and_feed_dismiss(
         assert dismissed["dismissed"] is True
         assert dismissed["dismissal_token"] == "tok_undo_101"
         assert dismissed["undoable"] is True
-        assert f"{STATE_PENDING_DIRECTIVE}:feed_dismiss" in ctx.state
+        # Already done on the server: no confirmation card follows.
+        assert f"{STATE_PENDING_DIRECTIVE}:feed_dismiss" not in ctx.state
 
 
 # ---------------------------------------------------------------------------
@@ -1378,8 +1379,9 @@ async def test_owner_feed_pod_feed_port_reads_signed_feed_without_postgres(
             assert "PRIVATE_DM_PREVIEW" not in str(res)
 
             dismissed = await tasks_feed_tools.dismiss_feed_item("501", ctx)
-            assert dismissed["status"] == "ok"
-            assert dismissed["dismissed"] is True
+            # The signed pod Feed is read-only: the card is the dismissal.
+            assert dismissed["status"] == "confirmation_required"
+            assert dismissed["dismissed"] is False
             assert (
                 ctx.state[f"{STATE_PENDING_DIRECTIVE}:feed_dismiss"]["payload"]["actionId"]
                 == "feed.dismiss_item"

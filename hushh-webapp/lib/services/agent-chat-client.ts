@@ -1851,6 +1851,23 @@ function formatFailedAdkTraceSummary(trace: AdkToolTrace): string {
   return `Could not finish checking ${providerLabel} right now. Try again.`;
 }
 
+const TRACE_DAY_FORMAT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+function traceDay(value: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(value)) return null;
+  const date = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(date.getTime()) ? null : TRACE_DAY_FORMAT.format(date);
+}
+
+/** The searched period in words ("over 7 days", "from Dec 1 to Dec 7"), never "7d" or raw ISO dates. */
+export function traceWindowNote(window: AdkToolTraceWindow | undefined): string {
+  if (window?.days) return window.days === 1 ? " over 1 day" : ` over ${window.days} days`;
+  const start = window?.start_date ? traceDay(window.start_date) : null;
+  const end = window?.end_date ? traceDay(window.end_date) : null;
+  if (!start || !end) return "";
+  return start === end ? ` on ${start}` : ` from ${start} to ${end}`;
+}
+
 export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
   if (trace.status === "blocked") {
     if (trace.provider === "calendar") return "Needs Google Calendar access.";
@@ -1872,11 +1889,7 @@ export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
   }
   if (typeof trace.item_count !== "number") return null;
   const count = trace.item_count;
-  const windowNote = trace.window?.days
-    ? ` (${trace.window.days}d)`
-    : trace.window?.start_date && trace.window?.end_date
-      ? ` (${trace.window.start_date} to ${trace.window.end_date})`
-      : "";
+  const windowNote = traceWindowNote(trace.window);
   if (trace.tool === "calendar_free_slots" || trace.tool === "calendar_shared_free_slots") {
     return `${count} ${count === 1 ? "slot" : "slots"} found${windowNote}.`;
   }
@@ -2123,7 +2136,8 @@ export function formatAgentChatErrorMessage(message: string, code?: string): str
     return "One's configured model is not available for this runtime.";
   }
   if (code === "AGENT_RUNTIME_EMPTY_RESPONSE") {
-    return "One did not receive a response from the configured model. Please try again.";
+    // The pod already asked the model once more when nothing had run yet.
+    return "The reply did not finish. Try again.";
   }
   if (code === "DATABASE_UNAVAILABLE" || code === "DATABASE_EXECUTION_ERROR") {
     return "One's conversation history is temporarily unavailable. Please try again.";

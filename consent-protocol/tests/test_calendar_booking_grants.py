@@ -150,7 +150,7 @@ async def test_brokered_single_use_review(booking):
         "type": "calendar.review_booking",
         "reviewId": "review",
     }
-    assert result["link"]["uses"] == "Works for one booking"
+    assert result["link"]["Uses"] == "Works for one booking"
     assert "max_uses" not in str(result) and "event" not in result
     assert "in this chat" in result["message"] and "in Calendar" not in result["message"]
     local.assert_not_called()
@@ -172,11 +172,11 @@ async def test_review_and_links_speak_plain_words(booking):
     )
     result = await booking_tools.propose_calendar_booking_link(ctx)
     assert result["link"] == {
-        "title": "30 Min Meeting",
-        "length": "30 minutes",
-        "meeting": "Google Meet",
-        "uses": "Can be booked more than once",
-        "approval": "You approve each booking",
+        "Title": "30 Min Meeting",
+        "Length": "30 minutes",
+        "Meeting": "Google Meet",
+        "Uses": "Can be booked more than once",
+        "Approval": "You approve each booking",
     }
     links = {
         "links": [{"id": "l1", "event": event | {"max_uses": 1}, "url": "https://x"}],
@@ -184,7 +184,7 @@ async def test_review_and_links_speak_plain_words(booking):
     }
     post.return_value = SimpleNamespace(status_code=200, json=lambda: {"data": links})
     listed = await booking_tools.calendar_booking_links(ctx)
-    assert listed["links"][0]["uses"] == "Works for one booking"
+    assert listed["links"][0]["link"]["Uses"] == "Works for one booking"
     assert listed["links"][0]["id"] == "l1" and listed["links"][0]["url"] == "https://x"
     assert "max_uses" not in str(listed) and "slug" not in str(listed)
 
@@ -255,7 +255,7 @@ async def test_signed_chat_stages_private_review_only_after_custody_handshake(bo
     result = await booking_tools.propose_calendar_booking_link(ctx, settings=EventType(max_uses=1))
 
     assert result["directive"]["payload"]["reviewId"] == "pod-review"
-    assert result["link"] == {"uses": "Works for one booking"}
+    assert result["link"] == {"Uses": "Works for one booking"}
     inventory.assert_awaited_once_with("owner")
     first, second = (call.kwargs["json"] for call in post.call_args_list)
     assert first["calendar_review"] == second["calendar_review"]

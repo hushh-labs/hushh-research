@@ -1882,3 +1882,15 @@ tests/services/test_subagent_discovery_email_service.py
 tests/services/test_one_lifecycle_reminder_service.py
 tests/services/test_one_lifecycle_reminder_postgres.py
 tests/test_consent_revoke_targets_one_person.py
+
+# One reports a Feed dismissal truthfully and never asks to dismiss twice.
+tests/test_feed_dismiss_tool_outcomes.py
+
+# At the chat limit One names it and offers the way on.
+tests/test_chat_limit_reached.py
+
+# An empty first model step is asked once more; nothing that ran repeats.
+tests/test_empty_reply_retry.py
+
+# Booking link tools describe links in plain words.
+tests/test_booking_tool_plain_words.py
