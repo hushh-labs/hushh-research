@@ -21,12 +21,12 @@ import { useHostname } from "@/lib/hooks/use-hostname";
 import { KAI_MARKET_PATH, ROUTES } from "@/lib/navigation/routes";
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { TaskDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 interface VaultMethodPromptProps {
@@ -200,7 +200,7 @@ export function VaultMethodPrompt({ enabled }: VaultMethodPromptProps) {
 
   return (
     <Dialog open={open} onOpenChange={setOpen} modal>
-      <DialogContent className="sm:max-w-md">
+      <TaskDialogContent size="form" data-testid="vault-method-prompt">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Icon
@@ -240,7 +240,7 @@ export function VaultMethodPrompt({ enabled }: VaultMethodPromptProps) {
             {busy ? "Enabling..." : "Enable now"}
           </Button>
         </DialogFooter>
-      </DialogContent>
+      </TaskDialogContent>
     </Dialog>
   );
 }

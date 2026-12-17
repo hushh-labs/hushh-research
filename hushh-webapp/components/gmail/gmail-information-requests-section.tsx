@@ -8,6 +8,7 @@ import { Loader2, MailCheck, RefreshCw } from "@/components/icons";
 import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { AdaptiveDetailSurface } from "@/components/app-ui/settings-ui";
 import { Badge } from "@/components/ui/badge";
+import { Button as ActionButton } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   AlertDialog,
@@ -1229,11 +1230,11 @@ function GmailInformationRequestsWorkspace({
       </Button>
     </>
   ) : (
-    <Button
+    <ActionButton
       type="button"
-      size="prominent"
-      className={`${mailStyles.wideAction} w-full justify-center`}
-      variant="blue-gradient"
+      size="action"
+      variant="secondary"
+      className="w-full justify-center"
       disabled={updating || loading || scanningInbox || preference === null}
       onClick={() => {
         if (vaultKey && vaultOwnerToken) {
@@ -1249,13 +1250,13 @@ function GmailInformationRequestsWorkspace({
       {vaultKey && vaultOwnerToken
         ? "Start monitoring"
         : "Unlock to start"}
-    </Button>
+    </ActionButton>
   );
   const fallback = (
     <SurfaceInset className="consent-presentation-surface space-y-4 !border-0 !bg-transparent !p-0 text-sm !shadow-none">
       <div className={enabled ? "flex items-start justify-between gap-3" : "mx-auto max-w-md pt-8 text-center"}>
         <div className="space-y-1">
-          <h2 data-one-type-role={enabled ? "heading" : "title"} className={enabled ? "text-one-heading font-semibold tracking-tight text-foreground" : "text-one-title font-semibold tracking-tight text-foreground"}>KYC requests</h2>
+          <h2 className={`${mailStyles.sectionTitle} text-foreground`}>KYC requests</h2>
           <p className="text-sm leading-relaxed text-muted-foreground">
             {enabled
               ? "Review requests and approve every reply before it sends."

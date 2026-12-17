@@ -895,7 +895,6 @@ export function AdvisorRecommendations({
       description="Choose one area and optionally add your location. We scan your network, nearby directory, and verified advisors."
       surfaceClassName={finance.detail}
       headerTextOverflow="wrap"
-      desktopMaxWidthClassName="sm:!max-w-[34rem]"
     >
       <div className="space-y-4">
         {controller.error ? (

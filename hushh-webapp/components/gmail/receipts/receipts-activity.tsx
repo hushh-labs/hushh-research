@@ -29,7 +29,7 @@ export function ReceiptsActivitySheet({
       description={mode === "activity" ? "Receipt updates and the choices you made, newest first." : "Every choice about your recurring bills, newest first."}
       surfaceClassName={`${mailStyles.typography} ${mailStyles.portal}`}
       mobilePresentation="sheet"
-      desktopMaxWidthClassName="sm:!max-w-[520px]"
+      taskSize="form"
     >
       <div className="space-y-3" data-testid={`${mode}-sheet`}>
         {mode === "activity" && syncLine ? <p className="rounded-xl bg-muted/60 px-4 py-3 text-one-caption text-foreground" role="status">{syncLine}</p> : null}
@@ -44,7 +44,7 @@ export function ReceiptsActivitySheet({
             ))}
           </ol>
         ) : (
-          <p className="text-[14px] leading-[21px] text-muted-foreground" role="status">
+          <p className={`text-[14px] leading-[21px] text-muted-foreground ${mode === "history" ? "rounded-[18px] bg-[var(--app-card-surface-compact)] p-[18px]" : ""}`} role="status">
             Nothing yet. When you track a bill, move its date, skip one or review a plan, it appears here.
           </p>
         )}

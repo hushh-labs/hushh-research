@@ -38,8 +38,8 @@
 .grantSummary { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .grantActionsInline { display: flex; flex: none; gap: 8px; }
 .grantActions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding-top: 8px; }
-.sharedSheet.sharedSheet { width: min(100%, 728px); margin-inline: auto; height: min(620px, calc(94dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px))) !important; max-height: calc(94dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px)) !important; }
-.managerSheet.managerSheet { width: min(100%, 728px); margin-inline: auto; height: min(620px, calc(94dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px))) !important; max-height: calc(94dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px)) !important; }
+.sharedSheet.sharedSheet { width: min(100%, 720px); margin-inline: auto; height: min(620px, calc(94dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px))) !important; max-height: calc(94dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px)) !important; }
+.managerSheet.managerSheet { width: min(100%, 720px); margin-inline: auto; height: min(620px, calc(94dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px))) !important; max-height: calc(94dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px)) !important; }
 @media (min-width: 640px) {
   :is(.managerSheet, .sharedSheet):is(.managerSheet, .sharedSheet):has(> :global([data-slot="sheet-drag-handle"])) :global([data-slot="sheet-close"]) { top: 10px; }
   :is(.managerSheet, .sharedSheet):is(.managerSheet, .sharedSheet):has(> :global([data-slot="sheet-drag-handle"])) :global([data-slot="sheet-header"]) { padding-top: 20px; }
@@ -64,7 +64,7 @@
 }
 
 /* One task frame: only each step's content scrolls; the footer stays put. */
-.flowSurface.flowSurface { width: min(100%, 728px); margin-inline: auto; height: min(720px, calc(94dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px))) !important; max-height: calc(100dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px)) !important; --foundation-title3-size: 20px; --foundation-title3-line: 28px; }
+.flowSurface.flowSurface { width: min(100%, 560px); margin-inline: auto; height: min(720px, calc(94dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px))) !important; max-height: calc(100dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px)) !important; --foundation-title3-size: 20px; --foundation-title3-line: 28px; }
 @media (min-width: 640px) {
   .flowSurface:has(> :global([data-slot="sheet-drag-handle"])) :global([data-slot="sheet-close"]) { top: 10px; }
   .flowSurface:has(> :global([data-slot="sheet-drag-handle"])) :global([data-slot="sheet-header"]) { padding-top: 20px; }
@@ -105,6 +105,8 @@
   .reviewSummary > div + div { border-inline-start: 1px solid var(--border); }
   .compactSections { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 }
+.managerSheet :global([data-slot="sheet-close"]) { min-width: 44px; min-height: 44px; }
+
 @media (max-width: 639px) {
   .reviewFrame.reviewFrame { height: auto !important; max-height: min(78dvh, calc(100dvh - var(--kb-height, 0px) - var(--app-safe-area-top-effective, 0px))) !important; }
 }

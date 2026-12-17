@@ -227,14 +227,12 @@ describe("OneAppNotificationBanner", () => {
       rerender(<OneAppNotificationBanner pathname={pathname} />);
       return (await screen.findByTestId("one-app-notification-banner")).className;
     };
-    // Agent-column pages (excluding Location, where global banner is suppressed from card flow).
-    for (const pathname of ["/one/gmail", "/one/calendar", "/one/wallet", "/one/files"]) {
+    // Agent-column pages: Mail, Calendar, Wallet, Files and Feed (Location suppresses the banner).
+    for (const pathname of ["/one/gmail", "/one/calendar", "/one/wallet", "/one/files", "/one/feed"]) {
       const className = await column(pathname);
       expect(className, pathname).toContain("max-w-[var(--app-shell-agent)]");
       expect(className, pathname).not.toContain("max-w-[var(--app-shell-reading)]");
     }
-    // Everything else keeps the reading column.
-    expect(await column("/one/feed")).toContain("max-w-[var(--app-shell-reading)]");
   });
 
   it("renders compactly on eligible One routes, stays suppressed on /one/location, and persists dismissal", async () => {

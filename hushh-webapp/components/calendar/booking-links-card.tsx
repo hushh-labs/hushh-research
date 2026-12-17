@@ -228,7 +228,7 @@ export function BookingLinksCard({ getIdToken, status, preferredAccountId, close
         <p className={`text-one-caption ${secondary}`}>Share a link so guests can book a time</p>
       </div>
       {close ? <Button variant="outline" size="compact" onClick={close}>Close</Button> : null}
-      <Button size="compact" aria-haspopup="dialog" disabled={busy} onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}><Plus aria-hidden="true" />New link</Button>
+      <Button size="flow" aria-haspopup="dialog" disabled={busy} onClick={event => { trigger.current = event.currentTarget; setFormError(""); setCreating(true); }}><Plus aria-hidden="true" />New link</Button>
     </div>
     {manageBody}
     {dialog}
