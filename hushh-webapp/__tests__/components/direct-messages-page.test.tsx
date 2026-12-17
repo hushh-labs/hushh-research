@@ -463,11 +463,11 @@ describe("DirectMessagesPage", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Message info" }));
     const dialog = screen.getByRole("dialog", { name: "Message info" });
     expect(dialog).toHaveTextContent("Awaiting receipt");
-    const updated = { ...outgoing, deliveredAt: "2026-10-06T10:02:00Z", readAt: "2026-10-06T10:03:00Z" };
+    const updated = { ...outgoing, deliveredAt: "2026-10-06T10:02:00Z", deliveryAcknowledgedAt: "2026-10-06T10:02:00Z", readAt: "2026-10-06T10:03:00Z" };
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [updated], canSend: true, nextBefore: null });
     await act(async () => stream.enqueue(new TextEncoder().encode("event: direct_message\ndata: {\"conversationId\":\"conversation-1\"}\n\n")));
-    await waitFor(() => expect(dialog).toHaveTextContent("Confirmed"));
-    expect(dialog.querySelectorAll("time")).toHaveLength(2);
+    await waitFor(() => expect(dialog.querySelectorAll("time")).toHaveLength(3));
+    expect(dialog.querySelector('time[datetime="2026-10-06T10:02:00.000Z"]')).not.toBeNull();
     mocks.getConversationMessages.mockResolvedValue({ conversation: mocks.conversation, items: [{ ...updated, deletedForEveryoneAt: "2026-10-06T10:04:00Z" }], canSend: true, nextBefore: null });
     await act(async () => stream.enqueue(new TextEncoder().encode("event: direct_message\ndata: {\"conversationId\":\"conversation-1\"}\n\n")));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Message info" })).not.toBeInTheDocument());

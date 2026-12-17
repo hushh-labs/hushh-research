@@ -11,7 +11,9 @@
         "one_messages"
       ],
       "hidden_navigable": true,
-      "navigation_prerequisites": ["Signed-in user; destination retains its existing access checks."]
+      "navigation_prerequisites": [
+        "Signed-in user; destination retains its existing access checks."
+      ]
     },
     "guard_ids": [
       "auth_signed_in"
@@ -23,8 +25,17 @@
       "action_id": "messages.filter_people_chats",
       "label": "Filter People chats",
       "meaning": "Shows All, Unread or Favorites while keeping the selected conversation open.",
-      "aliases": ["Unread chats", "Favorite chats"],
-      "search_keywords": ["messages", "all", "unread", "favorites", "filter"],
+      "aliases": [
+        "Unread chats",
+        "Favorite chats"
+      ],
+      "search_keywords": [
+        "messages",
+        "all",
+        "unread",
+        "favorites",
+        "filter"
+      ],
       "risk_level": "medium",
       "execution_policy": "manual_only",
       "execution_target": {
@@ -32,16 +43,25 @@
         "reason": "The visible People filters require the user's choice and current account.",
         "intended_handler": "People chat filters"
       },
-      "control_ids": ["messages-people-chat-filters"],
+      "control_ids": [
+        "messages-people-chat-filters"
+      ],
       "state_exposure": [],
-      "guard_ids": ["auth_signed_in", "manual_user_execution"]
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
     },
     {
       "action_id": "messages.people_favorite_chat",
       "label": "Add or remove a favorite chat",
       "meaning": "Changes only this account's saved favorite for the selected People chat.",
       "aliases": [],
-      "search_keywords": ["messages", "favorite", "chat"],
+      "search_keywords": [
+        "messages",
+        "favorite",
+        "chat"
+      ],
       "risk_level": "medium",
       "execution_policy": "manual_only",
       "execution_target": {
@@ -49,16 +69,26 @@
         "reason": "The current chat menu reads the saved setting before accepting an explicit change.",
         "intended_handler": "MessageMuteMenuItem"
       },
-      "control_ids": ["messages-people-favorite-chat"],
+      "control_ids": [
+        "messages-people-favorite-chat"
+      ],
       "state_exposure": [],
-      "guard_ids": ["auth_signed_in", "manual_user_execution"]
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
     },
     {
       "action_id": "messages.people_mute_chat",
       "label": "Mute or unmute a People chat",
       "meaning": "Changes only this account's saved notifications for a participant chat after reading its current server setting.",
       "aliases": [],
-      "search_keywords": ["messages", "mute", "unmute", "chat notifications"],
+      "search_keywords": [
+        "messages",
+        "mute",
+        "unmute",
+        "chat notifications"
+      ],
       "risk_level": "medium",
       "execution_policy": "manual_only",
       "execution_target": {
@@ -66,16 +96,25 @@
         "reason": "The open People chat menu requires a verified account, current chat and explicit user selection.",
         "intended_handler": "MessageMuteMenuItem"
       },
-      "control_ids": ["messages-people-mute-chat"],
+      "control_ids": [
+        "messages-people-mute-chat"
+      ],
       "state_exposure": [],
-      "guard_ids": ["auth_signed_in", "manual_user_execution"]
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
     },
     {
       "action_id": "messages.retry_shared_card",
       "label": "Retry unavailable message card",
       "meaning": "Explicitly retries rendering one failed document, information or location card in the current conversation. The card rechecks its existing participant, vault and consent guards; retry does not resend a request or change sharing permissions.",
       "aliases": [],
-      "search_keywords": ["messages", "retry", "unavailable card"],
+      "search_keywords": [
+        "messages",
+        "retry",
+        "unavailable card"
+      ],
       "risk_level": "medium",
       "execution_policy": "manual_only",
       "execution_target": {
@@ -83,8 +122,13 @@
         "reason": "The visible failed card owns its local recovery and existing authorization checks.",
         "intended_handler": "SharedCardErrorBoundary"
       },
-      "guard_ids": ["auth_signed_in", "manual_user_execution"],
-      "control_ids": ["messages-retry-shared-card"],
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ],
+      "control_ids": [
+        "messages-retry-shared-card"
+      ],
       "state_exposure": []
     },
     {
@@ -116,7 +160,10 @@
       "label": "Start voice call",
       "meaning": "Starts an encrypted voice call to the selected accepted People connection when calling is available.",
       "aliases": [],
-      "search_keywords": ["messages", "voice call"],
+      "search_keywords": [
+        "messages",
+        "voice call"
+      ],
       "risk_level": "high",
       "execution_policy": "manual_only",
       "execution_target": {
@@ -124,16 +171,24 @@
         "reason": "The selected People header owns the explicit call gesture, connection admission and microphone permission.",
         "intended_handler": "DirectCallTrigger"
       },
-      "control_ids": ["messages-start-voice-call"],
+      "control_ids": [
+        "messages-start-voice-call"
+      ],
       "state_exposure": [],
-      "guard_ids": ["auth_signed_in", "manual_user_execution"]
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
     },
     {
       "action_id": "messages.copy_text",
       "label": "Copy message text",
       "meaning": "Explicitly copies readable plain text from the current message menu to the local clipboard; opaque shares are excluded.",
       "aliases": [],
-      "search_keywords": ["message", "copy text"],
+      "search_keywords": [
+        "message",
+        "copy text"
+      ],
       "risk_level": "medium",
       "execution_policy": "manual_only",
       "execution_target": {
@@ -141,9 +196,15 @@
         "reason": "The visible message menu owns the user gesture and current-message clipboard scope.",
         "intended_handler": "Message context menu"
       },
-      "control_ids": ["messages-people-copy-text", "messages-circles-copy-text"],
+      "control_ids": [
+        "messages-people-copy-text",
+        "messages-circles-copy-text"
+      ],
       "state_exposure": [],
-      "guard_ids": ["auth_signed_in", "manual_user_execution"]
+      "guard_ids": [
+        "auth_signed_in",
+        "manual_user_execution"
+      ]
     }
   ],
   "search": {}
