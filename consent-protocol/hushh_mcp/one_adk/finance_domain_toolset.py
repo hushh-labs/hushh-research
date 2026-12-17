@@ -56,6 +56,7 @@ from hushh_mcp.one_adk.native_portfolio_context import (
 )
 from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
+from hushh_mcp.one_adk.portfolio_sectors import compute_canonical_sector_breakdown
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE as _STATE_PENDING_DIRECTIVE
 from hushh_mcp.one_adk.statement_artifact_staging import (
     commit_staged_statement_artifact,
@@ -555,6 +556,7 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
         else "Check account tax status (taxable vs IRA/401k) before selling or harvesting losses."
     )
 
+    sector_breakdown = compute_canonical_sector_breakdown(holdings)
     return {
         "single_stock_pct": pct(single_stock_val),
         "etf_pct": pct(etf_val),
@@ -580,6 +582,7 @@ def compute_portfolio_analytics(mirror: dict[str, Any]) -> dict[str, Any]:
             "top_losses_by_amount": top_losses_by_amount[:8],
             "worst_losses_by_pct": worst_losses_by_pct[:6],
         },
+        **({"sector_breakdown": sector_breakdown} if sector_breakdown is not None else {}),
         "taxable_rebalancing_note": taxable_note,
     }
 
@@ -615,6 +618,11 @@ async def read_portfolio_snapshot(
     analytics = compute_portfolio_analytics(mirror)
     return {
         "status": "ok",
+        "authoritative_live_portfolio": True,
+        "grounding_note": (
+            "Use ONLY these live portfolio totals, positions, cash, sectors, and unrealized "
+            "gains/losses; never substitute older portfolio figures from AGENT MEMORY."
+        ),
         "section": (
             section
             if section in {"holdings", "allocation", "performance", "sources"}
@@ -650,10 +658,13 @@ async def read_plaid_financial_posture(
             "institution_count": 0,
             "account_count": 0,
             "has_nws_report": False,
+            "next_tool": "read_portfolio_context",
             "note": (
                 "Plaid is not linked; the owner may still have an imported brokerage statement "
-                "in their unlocked vault. Call read_portfolio_context alone before stating "
-                "there is no portfolio."
+                "with cash balance in their unlocked vault. Call "
+                "read_portfolio_context(section='holdings', source='active', detail='expanded') "
+                "alone BEFORE answering cash, liquidity, or affordability questions so you report "
+                "exact saved brokerage cash alongside offering Plaid for bank checking/savings."
             ),
         }
     raw_derived = mirror.get("financial_derived_v1")
@@ -667,11 +678,33 @@ async def read_plaid_financial_posture(
     institutions: list[Any] = raw_institutions if isinstance(raw_institutions, list) else []
     raw_accounts = derived_v1.get("accounts")
     accounts: list[Any] = raw_accounts if isinstance(raw_accounts, list) else []
+    inst_count = int(derived_v1.get("institution_count") or len(institutions))
+    acct_count = int(derived_v1.get("account_count") or len(accounts))
+    if not derived_v1 and inst_count == 0 and acct_count == 0 and nws_report is None:
+        return {
+            "status": "not_connected",
+            "connected": False,
+            "institution_count": 0,
+            "account_count": 0,
+            "has_nws_report": False,
+            "saved_brokerage_cash_value": _safe_float(mirror.get("cash_value")),
+            "saved_portfolio_total_value": _safe_float(mirror.get("total_value")),
+            "saved_portfolio_currency": str(mirror.get("currency") or "USD").strip().upper()
+            or "USD",
+            "saved_portfolio_observation_date": mirror.get("observation_date"),
+            "note": (
+                "No Plaid bank account is linked yet, but saved brokerage portfolio cash is "
+                "available above. Answer cash/goal affordability directly from "
+                "saved_brokerage_cash_value while noting that checking/savings accounts are not "
+                "linked via Plaid yet."
+            ),
+            "mirror_source": "pod_pkm_store",
+        }
     return {
         "status": "ok",
         "connected": True,
-        "institution_count": int(derived_v1.get("institution_count") or len(institutions)),
-        "account_count": int(derived_v1.get("account_count") or len(accounts)),
+        "institution_count": inst_count,
+        "account_count": acct_count,
         "observation_date": mirror.get("observation_date"),
         "is_stale_gt_30d": bool(mirror.get("is_stale_gt_30d", False)),
         "financial_derived_v1": derived_v1,
@@ -926,6 +959,11 @@ def _compute_portfolio_optimizer_payload(
 
     return {
         "status": "ok",
+        "authoritative_live_portfolio": True,
+        "grounding_note": (
+            "Use ONLY these live portfolio totals, positions, cash, losers, and analytics; "
+            "never cite older portfolio totals or holdings from AGENT MEMORY."
+        ),
         "risk_profile": risk_profile,
         "currency": currency,
         "observation_date": observation_date,
@@ -1192,13 +1230,15 @@ async def search_verified_advisors(
         extra_kwargs["investor_persona"] = investor_persona.strip()
     if locality.strip():
         extra_kwargs["locality"] = locality.strip()
-    if holding_loss.strip() and getattr(_search_verified_advisors, "__module__", "").startswith(
-        "hushh_mcp."
-    ):
-        extra_kwargs["portfolio_focus"] = holding_loss.strip()
+    effective_query = query.strip()
+    if holding_loss.strip():
+        if getattr(_search_verified_advisors, "__module__", "").startswith("hushh_mcp."):
+            extra_kwargs["portfolio_focus"] = holding_loss.strip()
+        else:
+            effective_query = f"{effective_query} {holding_loss.strip()}".strip()
     result = await _search_verified_advisors(
         tool_context=tool_context,
-        query=query.strip(),
+        query=effective_query,
         specialty=specialty,
         max_results=max_results,
         **extra_kwargs,
