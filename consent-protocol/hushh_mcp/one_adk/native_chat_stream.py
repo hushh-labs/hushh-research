@@ -83,6 +83,10 @@ def _extract_finance_follow_up_meta(tool_name: str, payload: Any) -> dict[str, A
     return meta
 
 
+# A new chat did not fit: the owner already keeps the most chats a pod holds.
+_CHAT_LIMIT = b'event: error\ndata: {"code":"CHAT_LIMIT_REACHED"}\n\n'
+
+
 async def native_chat_frames(
     open_source: Callable[[], AsyncGenerator[Event, None]],
     *,
@@ -226,6 +230,8 @@ async def native_chat_frames(
         yield _REVIEW_REQUIRED if awaiting_review else _FINISHED
 
     async def admitted() -> AsyncGenerator[bytes, None]:
+        from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionCapacityReached
+
         await require_access()
         try:
             permit = await admission.acquire_turn(incarnation=incarnation or pod_incarnation())
@@ -236,6 +242,9 @@ async def native_chat_frames(
             async with aclosing(projected()) as stream:
                 async for frame in stream:
                     yield frame
+        except PodAdkSessionCapacityReached:
+            # No chat was created and nothing ran: say so and how to go on.
+            yield _CHAT_LIMIT
         finally:
             await permit.release()
 

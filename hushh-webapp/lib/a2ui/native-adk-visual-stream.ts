@@ -10,6 +10,7 @@ import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 const ONE_ROOT = "one";
 const A2UI_TOOL = "send_a2ui_json_to_client";
 const NATIVE_ERROR_CODES = [
+  "CHAT_LIMIT_REACHED",
   "POD_CHAT_BUSY", "POD_CHAT_UPDATING", "AGENT_ERROR", "PUPPY_NOT_CONFIGURED",
   "PUPPY_SESSION_UNAVAILABLE", "PUPPY_KEY_REFUSED", "PUPPY_UNAVAILABLE",
 ] as const;
