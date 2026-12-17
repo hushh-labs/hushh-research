@@ -773,6 +773,14 @@ async def vault_wrapper_upsert(
             passkey_provider=request.passkeyProvider,
             passkey_device_label=request.passkeyDeviceLabel,
             passkey_last_used_at=request.passkeyLastUsedAt,
+            revoke_other_sessions_token=(
+                vault_owner_token.get("token") if request.method == "passphrase" else None
+            ),
+            revoke_other_sessions_agent_id=(
+                str(vault_owner_token.get("agent_id") or "self")
+                if request.method == "passphrase"
+                else None
+            ),
         )
         if _is_passkey_method(request.method) and previous_wrapper is None:
             await _send_vault_change_notice(request.userId, "passkey_added")
