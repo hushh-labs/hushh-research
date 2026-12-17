@@ -238,12 +238,11 @@ def test_database_http_exception_helper_returns_generic_500_for_unknown_errors()
 
 
 def test_vault_wrapper_upsert_passphrase_change_revokes_other_sessions(monkeypatch):
-    from hushh_mcp.services.consent_db import ConsentDBService
-
     app = _build_app()
     app.dependency_overrides[db_proxy.require_firebase_auth] = lambda: "user_123"
     app.dependency_overrides[db_proxy.require_vault_owner_consent_header] = lambda: {
         "user_id": "user_123",
+        "agent_id": "self",
         "scope": "vault.owner",
         "token": "caller-owner-token",
     }
@@ -259,35 +258,27 @@ def test_vault_wrapper_upsert_passphrase_change_revokes_other_sessions(monkeypat
             }
         ]
     }
-    revoked_calls: list[dict] = []
+    upsert_calls: list[dict] = []
     notice_calls: list[str] = []
 
     class FakeVaultKeysService:
         async def get_vault_state(self, _user_id):
             return state
 
-        async def upsert_wrapper(self, **_kwargs):
+        async def upsert_wrapper(self, **kwargs):
+            upsert_calls.append(kwargs)
             state["wrappers"][0] = {
                 "method": "passphrase",
                 "wrapperId": "default",
-                "encryptedVaultKey": _kwargs["encrypted_vault_key"],
-                "salt": _kwargs["salt"],
-                "iv": _kwargs["iv"],
+                "encryptedVaultKey": kwargs["encrypted_vault_key"],
+                "salt": kwargs["salt"],
+                "iv": kwargs["iv"],
             }
-
-    async def fake_revoke_other(
-        self, user_id, *, preserve_token_id=None, reason="passphrase_changed"
-    ):
-        revoked_calls.append(
-            {"user_id": user_id, "preserve_token_id": preserve_token_id, "reason": reason}
-        )
-        return 1
 
     async def fake_notice(_user_id, event):
         notice_calls.append(event)
 
     monkeypatch.setattr(db_proxy, "VaultKeysService", FakeVaultKeysService)
-    monkeypatch.setattr(ConsentDBService, "revoke_other_owner_sessions", fake_revoke_other)
     monkeypatch.setattr(db_proxy, "_send_vault_change_notice", fake_notice)
 
     client = TestClient(app)
@@ -305,16 +296,11 @@ def test_vault_wrapper_upsert_passphrase_change_revokes_other_sessions(monkeypat
         },
     )
     assert changed.status_code == 200
-    assert revoked_calls == [
-        {
-            "user_id": "user_123",
-            "preserve_token_id": "caller-owner-token",
-            "reason": "passphrase_changed",
-        }
-    ]
+    assert upsert_calls[0]["revoke_other_sessions_token"] == "caller-owner-token"
+    assert upsert_calls[0]["revoke_other_sessions_agent_id"] == "self"
     assert notice_calls == ["passphrase_changed"]
 
-    # Negative control: identical idempotent replay does not revoke other sessions again.
+    # Negative control: identical idempotent replay does not emit duplicate notice.
     replay = client.post(
         "/db/vault/wrapper/upsert",
         headers={"x-hushh-client-version": "2.0.0"},
@@ -329,4 +315,154 @@ def test_vault_wrapper_upsert_passphrase_change_revokes_other_sessions(monkeypat
         },
     )
     assert replay.status_code == 200
-    assert len(revoked_calls) == 1
+    assert notice_calls == ["passphrase_changed"]
+
+
+@pytest.mark.asyncio
+async def test_passphrase_upsert_rolls_back_atomically_when_revocation_fails_and_recovers_on_retry(
+    monkeypatch,
+):
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.pool import StaticPool
+
+    from db.db_client import DatabaseClient
+    from hushh_mcp.consent.token import is_token_revoked, issue_token
+    from hushh_mcp.services import consent_db
+    from hushh_mcp.services.consent_db import ConsentDBService
+    from hushh_mcp.services.vault_keys_service import VaultKeysService
+
+    engine = create_engine(
+        "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
+    )
+    with engine.begin() as conn:
+        conn.execute(
+            text("CREATE TABLE vault_keys (user_id TEXT PRIMARY KEY, vault_key_hash TEXT NOT NULL)")
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE vault_key_wrappers ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, "
+                "method TEXT NOT NULL, wrapper_id TEXT NOT NULL, "
+                "encrypted_vault_key TEXT NOT NULL, salt TEXT NOT NULL, iv TEXT NOT NULL, "
+                "passkey_credential_id TEXT, passkey_prf_salt TEXT, passkey_rp_id TEXT, "
+                "passkey_provider TEXT, passkey_device_label TEXT, passkey_last_used_at BIGINT, "
+                "created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, "
+                "UNIQUE (user_id, method, wrapper_id))"
+            )
+        )
+        conn.execute(
+            text(
+                "CREATE TABLE internal_access_events ("
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, token_id TEXT, user_id TEXT, "
+                "agent_id TEXT, scope TEXT, action TEXT, issued_at BIGINT, expires_at BIGINT, "
+                "scope_description TEXT, metadata TEXT, request_id TEXT)"
+            )
+        )
+        conn.execute(
+            text("INSERT INTO vault_keys (user_id, vault_key_hash) VALUES ('u-atomic', 'hash-ok')")
+        )
+        conn.execute(
+            text(
+                "INSERT INTO vault_key_wrappers "
+                "(user_id, method, wrapper_id, encrypted_vault_key, salt, iv, created_at, updated_at) "
+                "VALUES ('u-atomic', 'passphrase', 'default', 'old-ct', 'old-salt', 'old-iv', 1, 1)"
+            )
+        )
+
+    db_client = DatabaseClient(engine=engine)
+    vault_svc = VaultKeysService()
+    consent_svc = ConsentDBService()
+    monkeypatch.setattr(vault_svc, "_get_db", lambda: db_client)
+    monkeypatch.setattr(consent_svc, "_get_db", lambda: db_client)
+    monkeypatch.setattr(consent_db, "append_event_receipt", AsyncMock())
+
+    tok_a = issue_token("u-atomic", "self", "vault.owner", expires_in_ms=600_000)
+    tok_b = issue_token("u-atomic", "self", "vault.owner", expires_in_ms=601_000)
+    tok_dev = issue_token("u-atomic", "device:mobile-1", "vault.owner", expires_in_ms=600_000)
+    with engine.begin() as conn:
+        for tok in (tok_a, tok_b, tok_dev):
+            conn.execute(
+                text(
+                    "INSERT INTO internal_access_events "
+                    "(token_id, user_id, agent_id, scope, action, issued_at, expires_at) "
+                    "VALUES (:tok, 'u-atomic', :agent, 'vault.owner', 'CONSENT_GRANTED', :iat, :exp)"
+                ),
+                {
+                    "tok": tok.token,
+                    "agent": str(tok.agent_id),
+                    "iat": tok.issued_at,
+                    "exp": tok.expires_at,
+                },
+            )
+
+    real_revoke = consent_db.revoke_other_owner_sessions_on_connection
+    attempts = {"count": 0}
+
+    def fail_once(*args, **kwargs):
+        attempts["count"] += 1
+        if attempts["count"] == 1:
+            raise RuntimeError("transient ledger outage")
+        return real_revoke(*args, **kwargs)
+
+    monkeypatch.setattr(consent_db, "revoke_other_owner_sessions_on_connection", fail_once)
+
+    # Attempt 1 fails during revocation -> wrapper write must roll back atomically!
+    with pytest.raises(RuntimeError, match="transient ledger outage"):
+        await vault_svc.upsert_wrapper(
+            user_id="u-atomic",
+            vault_key_hash="hash-ok",
+            method="passphrase",
+            wrapper_id="default",
+            encrypted_vault_key="new-ct",
+            salt="new-salt",
+            iv="new-iv",
+            revoke_other_sessions_token=tok_a.token,
+            revoke_other_sessions_agent_id="self",
+        )
+    with engine.connect() as conn:
+        saved_ct = conn.execute(
+            text(
+                "SELECT encrypted_vault_key FROM vault_key_wrappers "
+                "WHERE user_id='u-atomic' AND method='passphrase'"
+            )
+        ).scalar_one()
+    assert saved_ct == "old-ct"
+    assert is_token_revoked(tok_b.token) is False
+
+    # Attempt 2 (identical retry) atomically commits BOTH new passphrase wrapper AND revocations.
+    assert (
+        await vault_svc.upsert_wrapper(
+            user_id="u-atomic",
+            vault_key_hash="hash-ok",
+            method="passphrase",
+            wrapper_id="default",
+            encrypted_vault_key="new-ct",
+            salt="new-salt",
+            iv="new-iv",
+            revoke_other_sessions_token=tok_a.token,
+            revoke_other_sessions_agent_id="self",
+        )
+        is True
+    )
+    with engine.connect() as conn:
+        saved_ct = conn.execute(
+            text(
+                "SELECT encrypted_vault_key FROM vault_key_wrappers "
+                "WHERE user_id='u-atomic' AND method='passphrase'"
+            )
+        ).scalar_one()
+    assert saved_ct == "new-ct"
+    assert await consent_svc.is_token_active(
+        "u-atomic", "vault.owner", "self", token_id=tok_a.token
+    )
+    assert not await consent_svc.is_token_active(
+        "u-atomic", "vault.owner", "self", token_id=tok_b.token
+    )
+    assert not await consent_svc.is_token_active(
+        "u-atomic", "vault.owner", "device:mobile-1", token_id=tok_dev.token
+    )
+    assert is_token_revoked(tok_b.token) is True
+    assert is_token_revoked(tok_dev.token) is True
+    engine.dispose()

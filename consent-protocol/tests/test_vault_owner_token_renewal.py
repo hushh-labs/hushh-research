@@ -339,3 +339,75 @@ async def test_passphrase_change_revokes_other_owner_sessions_and_blocks_their_r
     assert not await service.is_token_active(
         "renewal-owner", "vault.owner", "self", token_id=renewed["token"]
     )
+
+
+async def test_passphrase_change_revokes_trusted_device_owner_sessions_too(
+    ledger, owner_proof, monkeypatch
+):
+    from hushh_mcp.consent.token import is_token_revoked
+    from hushh_mcp.services import consent_db
+
+    service, _, grant, _ = ledger
+    monkeypatch.setattr(consent_db, "append_event_receipt", AsyncMock())
+
+    browser_a = owner_proof(agent_id="self", ttl=600_000)
+    device_1 = owner_proof(agent_id="device:phone-1", ttl=600_000)
+    device_2 = owner_proof(agent_id="device:ipad-2", ttl=600_000)
+    grant(browser_a)
+    grant(device_1)
+    grant(device_2)
+
+    assert await service.is_token_active(
+        "renewal-owner", "vault.owner", "device:phone-1", token_id=device_1.token
+    )
+    assert await service.is_token_active(
+        "renewal-owner", "vault.owner", "device:ipad-2", token_id=device_2.token
+    )
+
+    # Browser A changes passphrase -> both trusted devices must lose access immediately.
+    await service.revoke_other_owner_sessions(
+        "renewal-owner",
+        preserve_token_id=browser_a.token,
+        preserve_agent_id="self",
+        reason="passphrase_changed",
+    )
+    assert await service.is_token_active(
+        "renewal-owner", "vault.owner", "self", token_id=browser_a.token
+    )
+    assert is_token_revoked(device_1.token) is True
+    assert is_token_revoked(device_2.token) is True
+    assert not await service.is_token_active(
+        "renewal-owner", "vault.owner", "device:phone-1", token_id=device_1.token
+    )
+    assert not await service.is_token_active(
+        "renewal-owner", "vault.owner", "device:ipad-2", token_id=device_2.token
+    )
+
+
+async def test_self_vault_unlock_issues_session_distinct_tokens(ledger, monkeypatch):
+    from api.routes import consent
+
+    service, _, _, _ = ledger
+    monkeypatch.setattr(consent, "ConsentDBService", lambda: service)
+    monkeypatch.setattr(consent, "stamp_environment_enrollment", AsyncMock())
+
+    first = await consent._issue_or_reuse_vault_owner_token(user_id="renewal-owner")
+    second = await consent._issue_or_reuse_vault_owner_token(user_id="renewal-owner")
+    assert first["token"] != second["token"]
+
+    # Revoking other sessions for first terminates second while preserving first.
+    from hushh_mcp.services import consent_db
+
+    monkeypatch.setattr(consent_db, "append_event_receipt", AsyncMock())
+    await service.revoke_other_owner_sessions(
+        "renewal-owner",
+        preserve_token_id=first["token"],
+        preserve_agent_id="self",
+        reason="passphrase_changed",
+    )
+    assert await service.is_token_active(
+        "renewal-owner", "vault.owner", "self", token_id=first["token"]
+    )
+    assert not await service.is_token_active(
+        "renewal-owner", "vault.owner", "self", token_id=second["token"]
+    )
