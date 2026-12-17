@@ -235,16 +235,25 @@ class BrowserTaskLifecycle:
                 await asyncio.sleep(1)
                 if task.closed or task.access is None:
                     return
+                # Revocation, loss of the browser, the time limit and idling
+                # each stop the task at once, with its own true reason.
                 try:
                     await task.access.check()
-                    if not self._capability().available:
-                        raise BrowserRefused("BROWSER_QUALIFICATION_ENDED")
-                    if task.binding.expires_at <= self._clock():
-                        raise BrowserRefused("BROWSER_AUTHORIZATION_EXPIRED")
-                    if task.control and await task.control.close_if_idle():
-                        raise BrowserRefused("BROWSER_IDLE_CLOSED")
                 except Exception:
                     await self.close(task, phase="cancelled", code="BROWSER_AUTHORIZATION_ENDED")
+                    return
+                stop: tuple[Phase, str] | None = None
+                try:
+                    if not self._capability().available:
+                        stop = ("unavailable", "BROWSER_QUALIFICATION_ENDED")
+                    elif task.binding.expires_at <= self._clock():
+                        stop = ("unavailable", "BROWSER_TIME_LIMIT")
+                    elif task.control and await task.control.close_if_idle():
+                        stop = ("unavailable", "BROWSER_IDLE_CLOSED")
+                except Exception:
+                    stop = ("cancelled", "BROWSER_AUTHORIZATION_ENDED")
+                if stop is not None:
+                    await self.close(task, phase=stop[0], code=stop[1])
                     return
         except asyncio.CancelledError:
             raise

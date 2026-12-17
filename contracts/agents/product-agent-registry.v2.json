@@ -976,7 +976,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "f30f59879fa7d33c7f9936685d10a64aa54dad9ea9f5372ccf0d26447652d8ee",
+      "system_instruction_sha256": "e2e90e5b4a81560165d469dd78c3f1ca5517a340f14cf3ff568fde21d249a8c3",
       "telemetry_namespace": "agent.computer_use",
       "tools": [],
       "ui_type": "chat",

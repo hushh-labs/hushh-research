@@ -302,3 +302,97 @@ def test_result_contract_caps_findings():
     BrowserTaskResultV1(outcome="completed", summary="x" * 6000)
     with pytest.raises(ValidationError):
         BrowserTaskResultV1(outcome="completed", summary="x" * 6001)
+
+
+@pytest.mark.parametrize("paused", [False, True])
+async def test_revocation_stops_a_running_and_a_paused_task_at_once(monkeypatch, paused):
+    f = _conversation_fixture(monkeypatch)
+    snapshot = await approved_task(f)
+    task = f.runtime._tasks[snapshot.binding.task_id]
+    if paused:
+        await f.runtime.control(
+            f.owner, snapshot.binding.task_id, "takeover", task.control.control_epoch
+        )
+        assert task.control.control_owner == "owner"
+    f.auth.revoked = True
+    await asyncio.wait_for(task.finished.wait(), 3)
+    assert (task.phase, task.code) == ("cancelled", "BROWSER_AUTHORIZATION_ENDED")
+    assert task.control is None  # browser torn down, no private ports retained
+    f.auth.revoked = False
+    [item] = await f.runtime.await_findings(f.owner, budget_seconds=0)
+    assert item.reason == "Browser access for this task ended, so it stopped."
+    assert item.findings is None
+    await f.runtime.drain()
+
+
+async def test_time_limit_reports_its_true_reason(monkeypatch):
+    f = _conversation_fixture(monkeypatch)
+    snapshot = await approved_task(f)
+    task = f.runtime._tasks[snapshot.binding.task_id]
+    f.runtime._lifecycle._clock = lambda: task.binding.expires_at + 1
+    await asyncio.wait_for(task.finished.wait(), 3)
+    assert (task.phase, task.code) == ("unavailable", "BROWSER_TIME_LIMIT")
+    [item] = await f.runtime.await_findings(f.owner, budget_seconds=0)
+    assert item.reason == "The task reached its time limit before finishing."
+    await f.runtime.drain()
+
+
+async def test_model_segment_past_the_wall_clock_is_the_time_limit(monkeypatch):
+    """Real pinned ADK run; a provider that never answers ends as BROWSER_TIME_LIMIT."""
+    from pathlib import Path
+
+    from google.adk.models import Gemini
+
+    from hushh_mcp.hushh_adk.manifest import ManifestLoader
+    from hushh_mcp.services.pod_browser.adk_task import NativeAdkBrowserModel
+    from hushh_mcp.services.pod_browser.contracts import BrowserRefused
+    from hushh_mcp.services.pod_browser.information import (
+        BrowserInformation,
+        BrowserModelProcessing,
+    )
+    from tests.helpers.pod_browser import (
+        Authority,
+        Executor,
+        _BrowserConsent,
+        approve_browser_processing,
+        binding,
+        control,
+        readiness,
+    )
+
+    monkeypatch.setenv("POD_COMPUTER_USE_ENABLED", "true")
+    manifest = ManifestLoader.load(
+        str(Path(__file__).resolve().parents[1] / "hushh_mcp/agents/computer_use/agent.yaml")
+    )
+    consent = _BrowserConsent()
+    runtime = control(
+        ready=readiness(model_name="gemini-4-hydrogen"),
+        auth=Authority(approved=True),
+        driver=Executor(),
+        bound=binding(expires_at=1001),  # 1 s left on the task's wall clock
+    )
+    process = BrowserModelProcessing(
+        BrowserInformation(SimpleNamespace(), consent),
+        runtime.binding,
+        (),
+        "gemini-4-hydrogen",
+        readiness().model_transport,
+        ("https://example.com",),
+        "Compare prices.",
+    )
+    approve_browser_processing(consent, process)
+
+    async def never_answers(**request):
+        await asyncio.sleep(30)
+
+    model = Gemini(model=process.model_name)
+    model.__dict__["api_client"] = SimpleNamespace(
+        vertexai=False, aio=SimpleNamespace(models=SimpleNamespace(generate_content=never_answers))
+    )
+    with pytest.raises(BrowserRefused, match="BROWSER_TIME_LIMIT"):
+        await asyncio.wait_for(
+            NativeAdkBrowserModel(manifest, model).run(
+                control=runtime, processing=process, goal="Compare prices."
+            ),
+            10,
+        )
