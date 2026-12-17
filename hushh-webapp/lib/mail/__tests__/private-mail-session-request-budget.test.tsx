@@ -92,6 +92,17 @@ it("stops asking when the mailbox must be reconnected, and reads again once the 
   expect(screen.getByText("error:false")).toBeDefined();
 });
 
+it("a connection that only changed mid-read is read again by itself", async () => {
+  mocks.brief.mockRejectedValueOnce(new MailAccessChangedError("MAIL_CONNECTION_CHANGED"));
+  mocks.brief.mockResolvedValue({ account: "A", attention: [], updates: [], coverage: { messages: 1 } });
+  render(<PrivateMailSessionProvider><Watch /></PrivateMailSessionProvider>);
+  await settle(10);
+  expect(mocks.brief).toHaveBeenCalledTimes(1);
+  await settle(31_000);
+  expect(mocks.brief).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("brief:A")).toBeDefined();
+});
+
 it("a reconnect with a new grant reads the new connection at once", async () => {
   mocks.brief.mockRejectedValue(new MailAccessChangedError("MAIL_RECONNECT_REQUIRED"));
   render(<PrivateMailSessionProvider><Watch /></PrivateMailSessionProvider>);

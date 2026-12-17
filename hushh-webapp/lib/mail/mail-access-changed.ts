@@ -6,7 +6,8 @@ export const MAIL_ACCESS_CHANGED_CODES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Asking again cannot help until the connection changes, so automatic reads stop.
+ * The mailbox's connection is not the one this read was for. When `code` says it must be
+ * connected again, asking cannot help until then, so automatic reads stop.
  * The message stays the one the screens already show.
  */
 export class MailAccessChangedError extends Error {
