@@ -5505,16 +5505,14 @@ function NotificationsPreferenceGroup() {
 
 function ChatSendPreference() {
   const [settings, updateSettings] = useSettings();
-  const [saving, setSaving] = useState(false);
+  // The settings service flips the cached value at once and rolls back on a
+  // failed save, so the switch never waits or disables itself.
   const change = async (queueWhileReplying: boolean) => {
-    if (!settings || saving) return;
-    setSaving(true);
+    if (!settings) return;
     try {
       await updateSettings({ queueWhileReplying });
     } catch {
       morphyToast.error("Couldn’t save the chat preference.");
-    } finally {
-      setSaving(false);
     }
   };
   return (
@@ -5522,11 +5520,11 @@ function ChatSendPreference() {
       <SettingsRow
         icon={PROFILE_ICONS.message}
         iconTone="capability"
-        title="Queue follow-up messages"
-        description="Let One finish before sending. Turn off to interrupt and send immediately on this device."
+        title="Queue messages while One is replying"
+        description="Off: messages reach One right away."
         trailing={
-          <Switch size="ios" aria-label="Queue follow-up messages"
-            checked={settings?.queueWhileReplying === true} disabled={!settings || saving}
+          <Switch size="ios" aria-label="Queue messages while One is replying"
+            checked={settings?.queueWhileReplying === true} disabled={!settings}
             onCheckedChange={(next) => void change(next)} />
         }
       />

@@ -256,6 +256,7 @@ def test_zero_dead_letter_client_directives_across_backend_and_frontend() -> Non
         "preferences.set_accent_color",
         "preferences.set_agent_name",
         "preferences.set_reasoning_trace",
+        "preferences.set_queue_while_replying",
         "preferences.enable_notifications",
         "chat.switch_conversation",
         "chat.start_new",
