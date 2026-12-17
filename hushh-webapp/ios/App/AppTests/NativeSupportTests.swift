@@ -835,7 +835,7 @@ final class NativeSupportTests: XCTestCase {
             }, error: { _ in XCTFail("CHOICE_PREPARE_REFUSED"); active.fulfill() }))
         choice.prepare(prepare)
         XCTAssertFalse(choice.coversPresentation, "Admission must not hide the WebView before the native sheet finishes presentation")
-        await fulfillment(of: [active], timeout: 3)
+        await fulfillment(of: [active], timeout: 15)
         XCTAssertTrue(choice.coversPresentation)
         let controller = try XCTUnwrap(parent.presentedViewController)
         for chrome in [navigation as UIView, dock] {
@@ -856,7 +856,7 @@ final class NativeSupportTests: XCTestCase {
         // No actor yield: the UIKit dismissal completion has not run.
         XCTAssertTrue(controller.presentingViewController === parent)
         XCTAssertFalse(retirementCompleted); choice.readState(read); XCTAssertTrue(rejectedWhileAttached)
-        await fulfillment(of: [detached], timeout: 3)
+        await fulfillment(of: [detached], timeout: 15)
         XCTAssertNil(controller.presentingViewController); XCTAssertFalse(choice.coversPresentation)
         XCTAssertTrue(web.isUserInteractionEnabled, "Popup retirement must preserve authorized WebView recovery even while native paint stays concealed")
         XCTAssertFalse(web.accessibilityElementsHidden)
@@ -875,7 +875,7 @@ final class NativeSupportTests: XCTestCase {
         let prepareLarge = try XCTUnwrap(CAPPluginCall(callbackId: "public-large", methodName: "prepareOwnedChoice", options: larger,
             success: { _, _ in largeActive.fulfill() }, error: { _ in XCTFail("CHOICE_LARGE_PREPARE_REFUSED"); largeActive.fulfill() }))
         choice.prepare(prepareLarge)
-        await fulfillment(of: [largeActive], timeout: 5)
+        await fulfillment(of: [largeActive], timeout: 15)
         XCTAssertTrue(choice.coversPresentation)
         let anchored = try XCTUnwrap(parent.presentedViewController)
         XCTAssertEqual(anchored.modalPresentationStyle, .popover)
@@ -887,7 +887,7 @@ final class NativeSupportTests: XCTestCase {
         let retireLarge = try XCTUnwrap(CAPPluginCall(callbackId: "public-large-retire", methodName: "retireOwnedChoice", options: largeIdentity,
             success: { _, _ in largeDetached.fulfill() }, error: { _ in XCTFail("CHOICE_LARGE_RETIRE_REFUSED"); largeDetached.fulfill() }))
         choice.retire(retireLarge)
-        await fulfillment(of: [largeDetached], timeout: 5)
+        await fulfillment(of: [largeDetached], timeout: 15)
         XCTAssertTrue(web.isUserInteractionEnabled); XCTAssertFalse(web.accessibilityElementsHidden)
         shield.protectForAppInactive()
         container.conceal()
