@@ -85,7 +85,6 @@ import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
-  AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
@@ -98,6 +97,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/lib/morphy-ux/button";
+import { Button as AppButton } from "@/components/ui/button";
+import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   Archive,
@@ -153,6 +154,7 @@ import { requestAgentConversationAfterRoute } from "@/lib/agent/agent-voice-sett
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { EmptyState } from "@/lib/morphy-ux/ui/surface-primitives";
 import { cn } from "@/lib/utils";
 
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
@@ -2438,6 +2440,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     );
   }
 
+  const openNewChat = () => {
+    setNewChatQuery("");
+    setNewChatPage(1);
+    setNewChatPeople([]);
+    setNewChatHasMore(false);
+    setNewChatOpen(true);
+  };
   const hasPeopleCount = isCurrentInbox && successfulInboxOwner.current === userId;
   const peopleBadge = hasPeopleCount ? nextInboxCursor ? `${inboxItems.length}+` : inboxItems.length : "—";
   const peopleCountLabel = !hasPeopleCount ? "People count unavailable" : nextInboxCursor
@@ -2445,6 +2454,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const laneSwitcher = (
     <div className={styles.inboxLaneSwitcher}>
       <SegmentedTabs
+        variant="compact"
         value={lane}
         onValueChange={(next) => chooseLane(next as "people" | "circles")}
         ariaLabel="Message lanes"
@@ -2514,9 +2524,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             </div>
             <div className={styles.inboxHeaderActions}>
               {themeToggle}
-              <button type="button" className={styles.refreshButton} aria-label="New chat" onClick={() => {
-                setNewChatQuery(""); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false); setNewChatOpen(true);
-              }}><Plus className="h-5 w-5" aria-hidden="true" /></button>
+              <button type="button" className={styles.refreshButton} aria-label="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
               <button type="button" className={styles.refreshButton}
                 aria-label="Refresh conversations" aria-busy={refreshingInbox}
                 onClick={() => void loadInbox({ preserveItems: true })} disabled={loadingInbox || refreshingInbox}>
@@ -2593,14 +2601,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </div>
             ) : null}
             {!loadingInbox && !inboxError && !nextInboxCursor && visibleConversations.length === 0 && (!normalizedInboxSearch || !connectedSearch.loading && !connectedSearch.error && !connectedSearch.tooLong && !connectedSearch.hasMore && connectedPeople.length === 0) ? (
-              <div className={styles.emptyInbox}>
-                <MessageCircle className="h-7 w-7" aria-hidden="true" />
-                <h2>{inboxSearch ? "No matching chats" : "No chats yet"}</h2>
-                <p>{inboxSearch ? "Try another name or message." : "Choose a connection to start chatting."}</p>
-                {!inboxSearch ? <Button type="button" variant="none" effect="fade" className={cn(styles.newChatAction, quietStyles.action)} onClick={() => {
-                  setNewChatQuery(""); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false); setNewChatOpen(true);
-                }}>New chat</Button> : null}
-              </div>
+              <EmptyState
+                className={styles.inboxEmptyCard}
+                icon={<MessageCircle className="size-5" aria-hidden="true" />}
+                title={inboxSearch ? "No matching chats" : "No chats yet"}
+                description={inboxSearch ? "Try another name or message." : "Choose a connection to start chatting."}
+                action={!inboxSearch ? (
+                  <AppButton size="flow" className={styles.inboxEmptyAction} onClick={openNewChat}>
+                    Start a new chat
+                  </AppButton>
+                ) : null}
+              />
             ) : null}
             {visibleConversations.map((conversation) => {
               const email = inboxChoiceDetails.get(`chat:${conversation.id}`);
@@ -2702,24 +2713,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         <main className={styles.thread} aria-live="polite">
           {!hasRouteSelection ? (
             <section className={styles.selectThread} aria-label="Select a conversation">
-              <MessageCircle className="h-9 w-9" aria-hidden="true" />
-              <h2>Your messages</h2>
-              <p>Select a conversation to see the chat here.</p>
-              <Button
-                type="button"
-                variant="none"
-                effect="fade"
-                className={cn(styles.newChatAction, quietStyles.action)}
-                onClick={() => {
-                  setNewChatQuery("");
-                  setNewChatPage(1);
-                  setNewChatPeople([]);
-                  setNewChatHasMore(false);
-                  setNewChatOpen(true);
-                }}
-              >
-                Start a new chat
-              </Button>
+              <EmptyState
+                className={styles.emptyCard}
+                icon={<MessageCircle className="size-6" aria-hidden="true" />}
+                title="Your messages"
+                description="Select a conversation to see the chat here."
+                action={<AppButton size="flow" onClick={openNewChat}>Start a new chat</AppButton>}
+              />
             </section>
           ) : null}
           {hasRouteSelection ? (
@@ -3607,7 +3607,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   if (!open) setDeleteRequest(null);
                 }}
               >
-                <AlertDialogContent size="sm" data-one-type-scale="16-14-12" data-messages-type-scale>
+                <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12" data-messages-type-scale>
                   <AlertDialogHeader>
                     <AlertDialogTitle>
                       {deleteRequest?.scope === "everyone"
@@ -3626,7 +3626,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       Yes, delete
                     </AlertDialogAction>
                   </AlertDialogFooter>
-                </AlertDialogContent>
+                </TaskAlertDialogContent>
               </AlertDialog>
         </main>
         <CircleMessagesPane active={lane === "circles"} theme={isDark ? "dark" : "light"}
@@ -3636,7 +3636,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       </section>
       <AlertDialog open={Boolean(chatDeleteRequest && chatDeleteRequest.ownerId === userId)}
         onOpenChange={open => { if (!open && !deletingChat) setChatDeleteRequest(null); }}>
-        <AlertDialogContent size="sm" data-one-type-scale="16-14-12" data-messages-type-scale>
+        <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12" data-messages-type-scale>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete chat with {chatDeleteRequest ? conversationLabel(chatDeleteRequest.conversation) : "this person"} for you only?</AlertDialogTitle>
             <AlertDialogDescription className="sr-only">Deletes this chat for you only.</AlertDialogDescription>
@@ -3647,49 +3647,51 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               {deletingChat ? "Deleting…" : "Delete chat"}
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
       <Dialog modal open={newChatOpen} onOpenChange={setNewChatOpen}>
-        <DialogContent aria-modal="true" className={styles.newChatDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Choose a connection to message.">
+        <TaskDialogContent size="form" aria-modal="true" className={styles.newChatDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Choose a connection to message.">
           <DialogHeader><DialogTitle>New chat</DialogTitle></DialogHeader>
-          <input type="search" aria-label="Search connections" placeholder="Search connections"
-            className={styles.newChatSearch} value={newChatQuery} onChange={(event) => {
-              setNewChatQuery(event.target.value); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false);
-            }} />
-          <div className={styles.newChatResults}>
-            {newChatLoading && !newChatPeople.length ? <p role="status">Loading connections…</p> : null}
-            {newChatError ? <p role="alert">Connections are unavailable. Try your search again.</p> : null}
-            {!newChatLoading && !newChatError && !newChatPeople.length ? (
-              <div className={styles.newChatEmpty}>
-                <p>No connections found.</p>
-                <Link
-                  href={ROUTES.CONNECT}
-                  className={quietStyles.action}
-                  onClick={() => setNewChatOpen(false)}
-                >
-                  Find people in Connect
-                </Link>
-              </div>
-            ) : null}
-            {newChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
-              aria-label={`Message ${person.displayName || "connection"}${newChatChoiceDetails.has(person.userId) ? `, ${newChatChoiceDetails.get(person.userId)}` : ""}`}
-              disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
-              <ConnectionPersonAvatar
-                userId={person.userId}
-                label={person.displayName || "Connection"}
-                photoUrl={person.photoUrl}
-                verified={person.isRia}
-                fromContacts={person.connectedFromContacts}
-                size="list"
-              />
-              <span><span className="block">{person.displayName || "Connection"}</span>
-                {newChatChoiceDetails.has(person.userId) ? <span className="block text-xs text-muted-foreground">{newChatChoiceDetails.get(person.userId)}</span> : null}
-              </span>
-            </PersonSelectionSurface>)}
-            {newChatHasMore ? <Button type="button" variant="none" effect="fade" className={cn(styles.newChatMore, quietStyles.action)} disabled={newChatLoading}
-              onClick={() => setNewChatPage((page) => page + 1)}>Load more</Button> : null}
-          </div>
-        </DialogContent>
+          <TaskSurfaceBody>
+            <input type="search" aria-label="Search connections" placeholder="Search connections"
+              className={styles.newChatSearch} value={newChatQuery} onChange={(event) => {
+                setNewChatQuery(event.target.value); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false);
+              }} />
+            <div className={styles.newChatResults}>
+              {newChatLoading && !newChatPeople.length ? <p role="status">Loading connections…</p> : null}
+              {newChatError ? <p role="alert">Connections are unavailable. Try your search again.</p> : null}
+              {!newChatLoading && !newChatError && !newChatPeople.length ? (
+                <div className={styles.newChatEmpty}>
+                  <p>No connections found.</p>
+                  <Link
+                    href={ROUTES.CONNECT}
+                    className={quietStyles.action}
+                    onClick={() => setNewChatOpen(false)}
+                  >
+                    Find people in Connect
+                  </Link>
+                </div>
+              ) : null}
+              {newChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
+                aria-label={`Message ${person.displayName || "connection"}${newChatChoiceDetails.has(person.userId) ? `, ${newChatChoiceDetails.get(person.userId)}` : ""}`}
+                disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
+                <ConnectionPersonAvatar
+                  userId={person.userId}
+                  label={person.displayName || "Connection"}
+                  photoUrl={person.photoUrl}
+                  verified={person.isRia}
+                  fromContacts={person.connectedFromContacts}
+                  size="list"
+                />
+                <span><span className="block">{person.displayName || "Connection"}</span>
+                  {newChatChoiceDetails.has(person.userId) ? <span className="block text-xs text-muted-foreground">{newChatChoiceDetails.get(person.userId)}</span> : null}
+                </span>
+              </PersonSelectionSurface>)}
+              {newChatHasMore ? <Button type="button" variant="none" effect="fade" className={cn(styles.newChatMore, quietStyles.action)} disabled={newChatLoading}
+                onClick={() => setNewChatPage((page) => page + 1)}>Load more</Button> : null}
+            </div>
+          </TaskSurfaceBody>
+        </TaskDialogContent>
       </Dialog>
       <DirectMessageMediaGalleryDialog
         open={mediaGalleryOpen}

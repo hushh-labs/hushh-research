@@ -274,7 +274,9 @@ function VaultFlowHeader({
       <div
         role="heading"
         aria-level={2}
-        className="text-[26px] font-extrabold leading-tight tracking-[-0.6px] text-foreground"
+        className={title === "Unlock One"
+          ? "text-xl font-semibold leading-7 text-foreground"
+          : "text-[26px] font-extrabold leading-tight tracking-[-0.6px] text-foreground"}
       >
         {title}
       </div>
@@ -2408,7 +2410,7 @@ function OwnerVaultFlow({
                     effect="fill"
                     size="default"
                     fullWidth
-                    className="h-12 rounded-full type-headline border-0 !bg-[var(--app-accent)] !text-[var(--app-accent-fg)] transition-[background-color,transform] duration-[var(--motion-duration-sm)] ease-[var(--motion-ease-standard)] hover:!bg-[var(--app-accent-hover)] motion-reduce:transition-none disabled:!opacity-100 disabled:!bg-black/[0.07] disabled:!text-black/42 disabled:!shadow-none dark:disabled:!bg-white/[0.11] dark:disabled:!text-white/48"
+                    className="h-[50px] rounded-full type-headline border-0 !bg-[var(--app-accent)] !text-[var(--app-accent-fg)] transition-[background-color,transform] duration-[var(--motion-duration-sm)] ease-[var(--motion-ease-standard)] hover:!bg-[var(--app-accent-hover)] motion-reduce:transition-none disabled:!opacity-100 disabled:!bg-black/[0.07] disabled:!text-black/42 disabled:!shadow-none dark:disabled:!bg-white/[0.11] dark:disabled:!text-white/48"
                     onClick={() => void handleUnlockPassphrase()}
                     disabled={isUnlocking || !passphrase || passphraseComposing}
                   >

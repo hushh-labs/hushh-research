@@ -106,7 +106,7 @@ describe("nearby check-in destination", () => {
     // The retired `action` is dropped rather than carried onto the route that
     // exists to retire it; everything else the map was showing survives.
     expect(buildCheckInHrefFromYourMap(params)).toBe(
-      `${ROUTES.ONE_LOCATION_CHECK_IN}?demo=people`,
+      `${ROUTES.ONE_LOCATION_CHECK_IN}?demo=people&from=map`,
     );
   });
 

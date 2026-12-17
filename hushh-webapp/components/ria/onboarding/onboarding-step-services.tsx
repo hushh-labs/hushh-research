@@ -53,7 +53,6 @@ function TextRow({
   inputMode,
   prefix,
   autoComplete,
-  dense,
 }: {
   label: string;
   value: string;
@@ -62,13 +61,12 @@ function TextRow({
   inputMode?: "numeric" | "text";
   prefix?: string;
   autoComplete?: string;
-  dense?: boolean;
 }) {
   return (
     <label
       className={cn(
         "flex items-center gap-4 px-[18px] py-2",
-        dense ? "min-h-[46px]" : "min-h-[56px]"
+        "min-h-11"
       )}
     >
       <span
@@ -211,7 +209,7 @@ export function OnboardingStepServices({
                 }
               >
                 <span
-                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[13px]"
+                  className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px]"
                   style={{ backgroundColor: "var(--ria-nav-active)" }}
                 >
                   <Icon
@@ -236,7 +234,7 @@ export function OnboardingStepServices({
         {showServiceError ? (
           <p
             role="alert"
-            className="text-one-caption text-[color:var(--ria-warning-text)]"
+            className="text-one-caption text-[color:var(--ria-danger-text)]"
           >
             Select at least one service to continue.
           </p>
@@ -254,7 +252,7 @@ export function OnboardingStepServices({
                 type="button"
                 aria-pressed={selected}
                 onClick={() => toggleFee(fee)}
-                className="flex h-[46px] flex-1 items-center justify-center rounded-[16px] border text-[14px] transition-colors"
+                className="flex h-11 flex-1 items-center justify-center rounded-[16px] border text-[14px] transition-colors"
                 style={
                   selected
                     ? {
@@ -280,14 +278,14 @@ export function OnboardingStepServices({
         {showFeeError ? (
           <p
             role="alert"
-            className="text-one-caption text-[color:var(--ria-warning-text)]"
+            className="text-one-caption text-[color:var(--ria-danger-text)]"
           >
             Select at least one fee structure to continue.
           </p>
         ) : null}
       </div>
 
-      <div className="flex h-[56px] items-center rounded-[16px] border border-[color:var(--ria-divider-outer)] bg-[color:var(--card)] px-[18px]">
+      <div className="flex h-11 items-center rounded-[14px] border border-[color:var(--ria-divider-outer)] bg-[color:var(--card)] px-[18px]">
         <span className="text-one-body text-[color:var(--ria-muted)]">
           Min. Engagement
         </span>
@@ -345,7 +343,6 @@ export function OnboardingStepServices({
             onChange={onFullStreetAddressChange}
             placeholder="Building, floor, street"
             autoComplete="street-address"
-            dense
           />
           <div className="h-px bg-[color:var(--ria-divider-inner)]" />
           <TextRow
@@ -354,7 +351,6 @@ export function OnboardingStepServices({
             onChange={onAreaLocalityChange}
             placeholder="Area or state"
             autoComplete="address-level1"
-            dense
           />
           <div className="h-px bg-[color:var(--ria-divider-inner)]" />
           <TextRow
@@ -363,7 +359,6 @@ export function OnboardingStepServices({
             onChange={onCityChange}
             placeholder="City"
             autoComplete="address-level2"
-            dense
           />
           <div className="h-px bg-[color:var(--ria-divider-inner)]" />
           <TextRow
@@ -373,7 +368,6 @@ export function OnboardingStepServices({
             placeholder="PIN / ZIP"
             inputMode="numeric"
             autoComplete="postal-code"
-            dense
           />
         </SettingsGroup>
 
