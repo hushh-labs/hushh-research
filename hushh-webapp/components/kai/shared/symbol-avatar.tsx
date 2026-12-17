@@ -131,7 +131,78 @@ export function symbolAvatarFallback(symbol: string): { glyph: string; hue: numb
   return { glyph: getMarkerGlyph(symbol, false), hue: hashText(symbol || "holding") % 360 };
 }
 
+/** Authentic brand colors for instant fallback monograms (zero blank white squares). */
+const BRAND_MONOGRAM_COLORS: Record<string, { bg: string; fg: string; border: string }> = {
+  AAPL: { bg: "#1D1D1F", fg: "#FFFFFF", border: "rgba(255,255,255,0.2)" },
+  ABBV: { bg: "#071D49", fg: "#FFFFFF", border: "rgba(7,29,73,0.35)" },
+  ABNB: { bg: "#FF5A5F", fg: "#FFFFFF", border: "rgba(255,90,95,0.35)" },
+  ADBE: { bg: "#EB1000", fg: "#FFFFFF", border: "rgba(235,16,0,0.35)" },
+  AMD: { bg: "#111111", fg: "#FFFFFF", border: "rgba(255,255,255,0.2)" },
+  AMZN: { bg: "#FF9900", fg: "#111111", border: "rgba(255,153,0,0.4)" },
+  AVGO: { bg: "#CC092F", fg: "#FFFFFF", border: "rgba(204,9,47,0.35)" },
+  AXP: { bg: "#016FD0", fg: "#FFFFFF", border: "rgba(1,111,208,0.35)" },
+  BA: { bg: "#0039A6", fg: "#FFFFFF", border: "rgba(0,57,166,0.35)" },
+  BAC: { bg: "#012169", fg: "#FFFFFF", border: "rgba(1,33,105,0.35)" },
+  "BRK.B": { bg: "#1B365D", fg: "#FFFFFF", border: "rgba(27,54,93,0.35)" },
+  "BRK-B": { bg: "#1B365D", fg: "#FFFFFF", border: "rgba(27,54,93,0.35)" },
+  CAT: { bg: "#FFCD11", fg: "#111111", border: "rgba(255,205,17,0.45)" },
+  COST: { bg: "#E31837", fg: "#FFFFFF", border: "rgba(227,24,55,0.35)" },
+  CRM: { bg: "#00A1E0", fg: "#FFFFFF", border: "rgba(0,161,224,0.35)" },
+  CSCO: { bg: "#049FD9", fg: "#FFFFFF", border: "rgba(4,159,217,0.35)" },
+  CVX: { bg: "#0054A4", fg: "#FFFFFF", border: "rgba(0,84,164,0.35)" },
+  DIS: { bg: "#0057B8", fg: "#FFFFFF", border: "rgba(0,87,184,0.35)" },
+  DUK: { bg: "#007481", fg: "#FFFFFF", border: "rgba(0,116,129,0.35)" },
+  GOOG: { bg: "#4285F4", fg: "#FFFFFF", border: "rgba(66,133,244,0.35)" },
+  GOOGL: { bg: "#4285F4", fg: "#FFFFFF", border: "rgba(66,133,244,0.35)" },
+  GS: { bg: "#4B7BB6", fg: "#FFFFFF", border: "rgba(75,123,182,0.35)" },
+  HD: { bg: "#F96302", fg: "#FFFFFF", border: "rgba(249,99,2,0.35)" },
+  IBM: { bg: "#0F62FE", fg: "#FFFFFF", border: "rgba(15,98,254,0.35)" },
+  INTC: { bg: "#0071C5", fg: "#FFFFFF", border: "rgba(0,113,197,0.35)" },
+  IWM: { bg: "#111111", fg: "#FFFFFF", border: "rgba(255,255,255,0.2)" },
+  JNJ: { bg: "#D51900", fg: "#FFFFFF", border: "rgba(213,25,0,0.35)" },
+  JPM: { bg: "#117ACA", fg: "#FFFFFF", border: "rgba(17,122,202,0.35)" },
+  KO: { bg: "#F40009", fg: "#FFFFFF", border: "rgba(244,0,9,0.35)" },
+  LLY: { bg: "#D52B1E", fg: "#FFFFFF", border: "rgba(213,43,30,0.35)" },
+  MA: { bg: "#EB001B", fg: "#FFFFFF", border: "rgba(235,0,27,0.35)" },
+  MCD: { bg: "#DA291C", fg: "#FFC72C", border: "rgba(218,41,28,0.35)" },
+  META: { bg: "#0866FF", fg: "#FFFFFF", border: "rgba(8,102,255,0.35)" },
+  MSFT: { bg: "#00A4EF", fg: "#FFFFFF", border: "rgba(0,164,239,0.35)" },
+  NFLX: { bg: "#E50914", fg: "#FFFFFF", border: "rgba(229,9,20,0.35)" },
+  NKE: { bg: "#111111", fg: "#FFFFFF", border: "rgba(255,255,255,0.2)" },
+  NVDA: { bg: "#76B900", fg: "#FFFFFF", border: "rgba(118,185,0,0.35)" },
+  ORCL: { bg: "#C74634", fg: "#FFFFFF", border: "rgba(199,70,52,0.35)" },
+  PEP: { bg: "#004B93", fg: "#FFFFFF", border: "rgba(0,75,147,0.35)" },
+  PG: { bg: "#003DA5", fg: "#FFFFFF", border: "rgba(0,61,165,0.35)" },
+  PLTR: { bg: "#101113", fg: "#FFFFFF", border: "rgba(255,255,255,0.2)" },
+  PYPL: { bg: "#003087", fg: "#FFFFFF", border: "rgba(0,48,135,0.35)" },
+  QCOM: { bg: "#3253DC", fg: "#FFFFFF", border: "rgba(50,83,220,0.35)" },
+  QQQ: { bg: "#0033A0", fg: "#FFFFFF", border: "rgba(0,51,160,0.35)" },
+  SCHD: { bg: "#00A0DF", fg: "#FFFFFF", border: "rgba(0,160,223,0.35)" },
+  SPOT: { bg: "#1DB954", fg: "#FFFFFF", border: "rgba(29,185,84,0.35)" },
+  SPY: { bg: "#006B54", fg: "#FFFFFF", border: "rgba(0,107,84,0.35)" },
+  T: { bg: "#00A8E0", fg: "#FFFFFF", border: "rgba(0,168,224,0.35)" },
+  TSLA: { bg: "#CC0000", fg: "#FFFFFF", border: "rgba(204,0,0,0.35)" },
+  UBER: { bg: "#000000", fg: "#FFFFFF", border: "rgba(255,255,255,0.2)" },
+  UNH: { bg: "#002677", fg: "#FFFFFF", border: "rgba(0,38,119,0.35)" },
+  UPS: { bg: "#351C15", fg: "#FFB500", border: "rgba(53,28,21,0.35)" },
+  V: { bg: "#1A1F71", fg: "#FFFFFF", border: "rgba(26,31,113,0.35)" },
+  VOO: { bg: "#96151D", fg: "#FFFFFF", border: "rgba(150,21,29,0.35)" },
+  VTI: { bg: "#96151D", fg: "#FFFFFF", border: "rgba(150,21,29,0.35)" },
+  WMT: { bg: "#0071CE", fg: "#FFFFFF", border: "rgba(0,113,206,0.35)" },
+  XOM: { bg: "#ED1B2D", fg: "#FFFFFF", border: "rgba(237,27,45,0.35)" },
+  ZTS: { bg: "#FF6400", fg: "#FFFFFF", border: "rgba(255,100,0,0.35)" },
+};
+
 function getIconStyle(key: string, isCash: boolean): CSSProperties {
+  const normalized = String(key || "").trim().toUpperCase();
+  if (!isCash && BRAND_MONOGRAM_COLORS[normalized]) {
+    const brand = BRAND_MONOGRAM_COLORS[normalized]!;
+    return {
+      background: brand.bg,
+      color: brand.fg,
+      borderColor: brand.border,
+    };
+  }
   const baseHue = isCash ? 145 : hashText(key || "holding") % 360;
   const accentHue = (baseHue + 38) % 360;
   return {
@@ -184,14 +255,14 @@ export function SymbolAvatar({
   const state = useArtworkState(source);
   const markerGlyph = getMarkerGlyph(symbol, isCash);
   const sizeClasses = SIZE_CLASSES[size];
-  const isFallback = !source || state === "fallback";
   const isLoaded = Boolean(source && state === "loaded");
 
-  // Only arm a stall timeout for eager images. Browser `loading="lazy"` intentionally
-  // defers offscreen fetches until scroll; timing them out from mount kills below-the-fold logos.
+  // Arm a stall timeout so slow or blocked artwork cleanly settles to the
+  // brand-colored initial without ever leaving an empty placeholder.
   useEffect(() => {
-    if (!source || state !== "pending" || loading !== "eager") return;
-    const timer = window.setTimeout(() => settleArtwork(source, false), 8_000);
+    if (!source || state !== "pending") return;
+    const timeoutMs = loading === "eager" ? 5_000 : 8_000;
+    const timer = window.setTimeout(() => settleArtwork(source, false), timeoutMs);
     return () => window.clearTimeout(timer);
   }, [loading, source, state]);
 
@@ -211,17 +282,15 @@ export function SymbolAvatar({
           ? !localMark && DARK_BACKING_LOGO_SYMBOLS.has(normalizedSymbol)
             ? "border-slate-700/60 bg-slate-900"
             : "border-white/25 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
-          : isFallback
-            ? "font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]"
-            : "border-border/50 bg-muted/60",
+          : "font-bold uppercase tracking-wide text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.18)]",
         sizeClasses.shell,
         sizeClasses.text,
         className,
       )}
-      style={isFallback ? getIconStyle(symbol || name || "holding", isCash) : undefined}
+      style={!isLoaded ? getIconStyle(normalizedSymbol || name || "holding", isCash) : undefined}
       aria-hidden="true"
     >
-      {isFallback ? <span>{markerGlyph}</span> : null}
+      {!isLoaded ? <span>{markerGlyph}</span> : null}
       {source && state !== "fallback" ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
