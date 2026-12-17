@@ -76,7 +76,7 @@ describe("native resumed-session privacy shield contract", () => {
     const nativeJob = between(workflow, "  ios-native-check:", "  protocol-check:");
     const finalGate = workflow.slice(workflow.indexOf("  ci-status:"));
     expect(preflight).not.toContain("$IOS_NATIVE");
-    expect(nativeJob).toContain("needs: [preflight-gate]");
+    expect(nativeJob).toContain("needs: [preflight-gate, ios-web-export]");
     expect(nativeJob).toMatch(
       /if: >-\s+!cancelled\(\) && needs\['preflight-gate'\]\.result == 'success' &&\s+\(needs\['preflight-gate'\]\.outputs\.ios == 'true'\)/,
     );
