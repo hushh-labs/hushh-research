@@ -1199,7 +1199,7 @@ export function KaiAnalysisPageContent() {
               <SurfaceCardContent className="px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3">
-                  <SymbolAvatar symbol={activeTicker} name={activeCompanyName || activeTicker} size="lg" />
+                  <SymbolAvatar symbol={activeTicker} name={activeCompanyName || activeTicker} size="lg" loading="eager" />
                   <div className="min-w-0">
                     <div
                       role="heading"
@@ -1279,22 +1279,63 @@ export function KaiAnalysisPageContent() {
                 ) : liveStreamState !== "error" &&
                   (activeRunTask ?? focusedRunTask)?.status !== "failed" &&
                   (activeRunTask ?? focusedRunTask)?.status !== "canceled" ? (
-                  <SurfaceCard>
-                    <SurfaceCardContent className="flex items-start gap-3 p-4">
-                      <Icon
-                        icon={Loader2}
-                        size="sm"
-                        className="mt-0.5 shrink-0 animate-spin text-muted-foreground"
-                        aria-hidden="true"
-                      />
-                      <div className="space-y-1">
-                        <p className="text-sm font-semibold text-foreground">
-                          Analyzing {activeTicker || "stock"} across 3 specialist desks
-                        </p>
-                        <p className="text-xs leading-relaxed text-muted-foreground">
-                          Fundamentals, Market Sentiment, and Valuation are weighing the available evidence below.
-                        </p>
-                      </div>
+                  <SurfaceCard data-testid="analysis-initial-verdict-first">
+                    <SurfaceCardContent className="space-y-3 p-4">
+                      {(() => {
+                        const rawBias = String(stockPreview?.list_match?.recommendation_bias || "").trim().toLowerCase();
+                        const initialAction: "Buy" | "Hold" | "Sell" =
+                          rawBias.includes("buy") || rawBias.includes("bull") || rawBias.includes("outperform")
+                            ? "Buy"
+                            : rawBias.includes("sell") || rawBias.includes("reduce") || rawBias.includes("bear") || rawBias.includes("avoid")
+                              ? "Sell"
+                              : "Hold";
+                        const initialThesis =
+                          stockPreview?.list_match?.investment_thesis?.trim() ||
+                          (headerChangePct !== null
+                            ? `${activeCompanyName || activeTicker} is trading at ${headerPriceLabel} (${headerChangePct >= 0 ? "+" : ""}${headerChangePct.toFixed(2)}% today). Wait for the 3 specialist desks below to confirm fair value and risk sizing.`
+                            : `${activeCompanyName || activeTicker} is currently at ${headerPriceLabel}. The 3 specialist desks are verifying fundamentals, sentiment, and valuation below.`);
+                        return (
+                          <div className="space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="space-y-0.5">
+                                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                                  Initial Verdict · {activeTicker || "Stock"}
+                                </p>
+                                <p className="text-base font-semibold leading-snug text-foreground">
+                                  {initialAction === "Buy"
+                                    ? `Lean Buy on ${activeTicker || "this stock"}`
+                                    : initialAction === "Sell"
+                                      ? `Lean Sell on ${activeTicker || "this stock"}`
+                                      : `Hold ${activeTicker || "this stock"} while specialists verify`}
+                                </p>
+                              </div>
+                              <span
+                                data-testid="analysis-initial-verdict-badge"
+                                className={cn(
+                                  "inline-flex shrink-0 items-center rounded-full border px-3 py-1 text-xs font-bold tracking-wide",
+                                  initialAction === "Buy" && "border-emerald-500/30 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+                                  initialAction === "Sell" && "border-rose-500/30 bg-rose-500/15 text-rose-700 dark:text-rose-300",
+                                  initialAction === "Hold" && "border-amber-500/30 bg-amber-500/15 text-amber-800 dark:text-amber-300",
+                                )}
+                              >
+                                {initialAction}
+                              </span>
+                            </div>
+                            <p className="text-sm leading-relaxed text-foreground/90">{initialThesis}</p>
+                            <div className="flex items-center gap-2 border-t border-border/60 pt-2 text-xs text-muted-foreground">
+                              <Icon
+                                icon={Loader2}
+                                size="xs"
+                                className="shrink-0 animate-spin text-muted-foreground"
+                                aria-hidden="true"
+                              />
+                              <span>
+                                Analyzing {activeTicker || "stock"} across 3 specialist desks — full detail streaming below.
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </SurfaceCardContent>
                   </SurfaceCard>
                 ) : null}
