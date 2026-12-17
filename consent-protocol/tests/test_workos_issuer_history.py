@@ -692,6 +692,58 @@ def test_published_emergency_branch_shas_reads_packed_and_loose_refs(tmp_path):
     assert found == frozenset({loose_sha, packed_sha})
 
 
+def test_is_published_production_or_emergency_source_admits_hotfix_ancestors_only(tmp_path):
+    import subprocess
+
+    import emergency_admission
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(  # noqa: S603
+            ["git", *args], cwd=tmp_path, text=True, stderr=subprocess.DEVNULL
+        ).strip()
+
+    git("init")
+    git("config", "user.email", "test@hushh.ai")
+    git("config", "user.name", "Test")
+    (tmp_path / "f.txt").write_text("base\n")
+    git("add", "f.txt")
+    git("commit", "-m", "base")
+    base_sha = git("rev-parse", "HEAD")
+
+    (tmp_path / "f.txt").write_text("hotfix-deployed\n")
+    git("commit", "-am", "hotfix deployed")
+    deployed_hotfix_sha = git("rev-parse", "HEAD")
+
+    (tmp_path / "f.txt").write_text("hotfix-followup\n")
+    git("commit", "-am", "hotfix followup")
+    hotfix_tip_sha = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/hotfix/casa-al2-dast-security-headers", hotfix_tip_sha)
+
+    # Negative control: commit only reachable from feat/* or local HEAD must fail closed.
+    git("checkout", "-b", "feat-branch", base_sha)
+    (tmp_path / "f.txt").write_text("feat-only\n")
+    git("commit", "-am", "feat only")
+    feat_sha = git("rev-parse", "HEAD")
+    git("update-ref", "refs/remotes/origin/feat/unrelated", feat_sha)
+
+    (tmp_path / "f.txt").write_text("unpushed\n")
+    git("commit", "-am", "unpushed")
+    unpushed_sha = git("rev-parse", "HEAD")
+
+    assert emergency_admission.is_published_production_or_emergency_source(tmp_path, hotfix_tip_sha)
+    assert emergency_admission.is_published_production_or_emergency_source(
+        tmp_path, deployed_hotfix_sha
+    )
+    assert not emergency_admission.is_published_production_or_emergency_source(tmp_path, feat_sha)
+    assert not emergency_admission.is_published_production_or_emergency_source(
+        tmp_path, unpushed_sha
+    )
+    assert not emergency_admission.is_published_production_or_emergency_source(tmp_path, "9" * 40)
+    assert not emergency_admission.is_published_production_or_emergency_source(
+        tmp_path, "not-a-sha"
+    )
+
+
 @pytest.mark.parametrize(
     "defect",
     [
