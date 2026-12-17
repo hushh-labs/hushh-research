@@ -10,7 +10,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 
-from hushh_mcp.one_adk.computer_use_agent import BrowserTaskResultV1
+from hushh_mcp.one_adk.computer_use_agent import OWNER_SUMMARY_MAX_CHARS, BrowserTaskResultV1
 
 from .contracts import BrowserRefused
 from .control import BrowserControl
@@ -41,6 +41,12 @@ _RECOVERABLE_OWNER_PAUSE_CODES: frozenset[str] = frozenset(
         "BROWSER_CONTINUATION_LIMIT",
     }
 )
+
+
+def _owner_summary(text: str) -> str:
+    if len(text) <= OWNER_SUMMARY_MAX_CHARS:
+        return text
+    return text[: OWNER_SUMMARY_MAX_CHARS - 1].rstrip() + "\u2026"
 
 
 class BrowserTaskLifecycle:
@@ -128,7 +134,15 @@ class BrowserTaskLifecycle:
                 return
             result = BrowserTaskResultV1.model_validate(result)
             await task.control.require_model_observation()
-            task.phase, task.summary = result.outcome, result.summary
+            # The owner card and sealed log keep their existing 2000-character
+            # contract, so an older build can still replay this log.
+            task.phase = result.outcome
+            task.summary = _owner_summary(result.summary)
+            # Findings for One stay in memory. Selected owner information or a
+            # signed-in page means the result may hold private values, so One
+            # is told a result exists but never receives its text.
+            task.findings = result.summary
+            task.findings_private = bool(task.private_context or task.request.fields)
             if (
                 task.phase == "completed"
                 and task.control.downloads
@@ -221,16 +235,25 @@ class BrowserTaskLifecycle:
                 await asyncio.sleep(1)
                 if task.closed or task.access is None:
                     return
+                # Revocation, loss of the browser, the time limit and idling
+                # each stop the task at once, with its own true reason.
                 try:
                     await task.access.check()
-                    if not self._capability().available:
-                        raise BrowserRefused("BROWSER_QUALIFICATION_ENDED")
-                    if task.binding.expires_at <= self._clock():
-                        raise BrowserRefused("BROWSER_AUTHORIZATION_EXPIRED")
-                    if task.control and await task.control.close_if_idle():
-                        raise BrowserRefused("BROWSER_IDLE_CLOSED")
                 except Exception:
                     await self.close(task, phase="cancelled", code="BROWSER_AUTHORIZATION_ENDED")
+                    return
+                stop: tuple[Phase, str] | None = None
+                try:
+                    if not self._capability().available:
+                        stop = ("unavailable", "BROWSER_QUALIFICATION_ENDED")
+                    elif task.binding.expires_at <= self._clock():
+                        stop = ("unavailable", "BROWSER_TIME_LIMIT")
+                    elif task.control and await task.control.close_if_idle():
+                        stop = ("unavailable", "BROWSER_IDLE_CLOSED")
+                except Exception:
+                    stop = ("cancelled", "BROWSER_AUTHORIZATION_ENDED")
+                if stop is not None:
+                    await self.close(task, phase=stop[0], code=stop[1])
                     return
         except asyncio.CancelledError:
             raise
