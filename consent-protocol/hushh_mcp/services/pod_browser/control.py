@@ -25,6 +25,7 @@ from .downloads import BrowserDownloads
 from .geometry import require_frame_geometry, viewport_for_action
 from .network import public_origin
 from .session_state import RememberedState
+from .source_links import source_link
 
 
 class BrowserControl:
@@ -59,6 +60,7 @@ class BrowserControl:
         self._initialized = False
         self._frame: BrowserFrame | None = None
         self._visited_origins: list[str] = []
+        self._visited_pages: list[str] = []
         self._revision = 1
         self._outcome_uncertain = False
         self._viewport = BrowserViewport()
@@ -186,9 +188,19 @@ class BrowserControl:
     def visited_origins(self) -> tuple[str, ...]:
         return tuple(self._visited_origins)
 
+    @property
+    def visited_pages(self) -> tuple[str, ...]:
+        """Sanitized page links in first-seen order, bounded; rendered frames only."""
+        return tuple(self._visited_pages)
+
     def _record_frame_origin(self, frame: BrowserFrame) -> None:
         if frame.url == "about:blank":
             return
+        link = source_link(frame.url)
+        if link is not None and link not in self._visited_pages:
+            self._visited_pages.append(link)
+            if len(self._visited_pages) > 12:
+                del self._visited_pages[0]
         try:
             parsed = urlsplit(frame.url)
             origin = public_origin(f"{parsed.scheme}://{parsed.netloc}")

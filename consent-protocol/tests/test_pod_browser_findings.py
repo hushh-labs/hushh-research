@@ -55,7 +55,7 @@ async def test_finished_task_findings_and_sources_are_returned_once(monkeypatch)
     item = results[0]
     assert (item.phase, item.still_working, item.findings_withheld) == ("completed", False, False)
     assert item.findings == "Model X is $899 at https://example.com/x"
-    assert item.sources == ("https://example.com",)
+    assert item.sources == ("https://example.com/",)
     assert item.reason == "Finished."
     # Delivered once: a later wait in the same conversation has nothing new.
     assert await f.runtime.await_findings(f.owner, budget_seconds=0) == []
@@ -239,3 +239,66 @@ def test_browser_is_a_typed_hidden_continuation_provider():
     assert admit_connector_continuation(
         {"connectorContinuation": {"provider": "browser", "hidden": True}}
     ) == {"provider": "browser", "hidden": True}
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "https://shop.example.com/p/sony-wh-1000xm5?ref=ad&utm_source=x#reviews",
+            "https://shop.example.com/p/sony-wh-1000xm5",
+        ),
+        (
+            "https://www.example.com/s?k=noise+cancelling+headphones&session=abc",
+            "https://www.example.com/s?k=noise+cancelling+headphones",
+        ),
+        ("https://user:secret@example.com/account", "https://example.com/account"),
+        (
+            "https://example.com/item?id=ABCDEFGHIJKLMNOPQRSTUVWXYZ123456",
+            "https://example.com/item",
+        ),
+        (
+            "https://example.com/reset/Zx9QmT4kLp2Vn8Rb7Yc1Wd6Hs3Jf5Ga0Ke",
+            "https://example.com/reset",
+        ),
+        ("https://example.com/login?token=eyJhbGciOi&next=/home", "https://example.com/login"),
+        ("http://localhost:8000/admin", None),
+        ("http://10.0.0.5/internal", None),
+        ("file:///etc/passwd", None),
+        ("javascript:alert(1)", None),
+    ],
+)
+def test_source_links_drop_credentials_tokens_and_private_hosts(raw, expected):
+    from hushh_mcp.services.pod_browser.source_links import source_link
+
+    assert source_link(raw) == expected
+
+
+async def test_findings_allow_a_multi_product_comparison_with_page_links(monkeypatch):
+    comparison = "\n".join(
+        f"Product {n}: price ${100 + n}, battery {20 + n} h, weight {200 + n} g, "
+        f"rating 4.{n} from {n * 1000} reviews. " + "Detail " * 60
+        for n in range(1, 9)
+    )
+    assert 2000 < len(comparison) <= 6000
+    f = _conversation_fixture(monkeypatch, summary=comparison)
+    snapshot = await approved_task(f)
+    await _finish(f, snapshot.binding.task_id)
+    [item] = await f.runtime.await_findings(f.owner, budget_seconds=0)
+    assert item.findings == comparison
+    assert item.sources == ("https://example.com/",)
+    owner_card = await f.runtime.read(f.owner, snapshot.binding.task_id)
+    assert owner_card.summary is not None and len(owner_card.summary) <= 2000
+    closed = [r for r in f.log.records if r["kind"] == "browser_task_closed_v1"]
+    assert closed and len(closed[-1]["payload"]["snapshot"]["summary"]) <= 2000
+    await f.runtime.drain()
+
+
+def test_result_contract_caps_findings():
+    from pydantic import ValidationError
+
+    from hushh_mcp.one_adk.computer_use_agent import BrowserTaskResultV1
+
+    BrowserTaskResultV1(outcome="completed", summary="x" * 6000)
+    with pytest.raises(ValidationError):
+        BrowserTaskResultV1(outcome="completed", summary="x" * 6001)

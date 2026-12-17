@@ -19,7 +19,11 @@ from opentelemetry.instrumentation.utils import suppress_instrumentation
 
 from hushh_mcp.hushh_adk.manifest import AgentManifestV2
 from hushh_mcp.hushh_adk.telemetry import private_telemetry
-from hushh_mcp.one_adk.computer_use_agent import BrowserTaskResultV1, build_computer_use_agent
+from hushh_mcp.one_adk.computer_use_agent import (
+    FINDINGS_MAX_CHARS,
+    BrowserTaskResultV1,
+    build_computer_use_agent,
+)
 from hushh_mcp.runtime_providers.azure_browser_adk import AzureBrowserAdkModel
 from hushh_mcp.runtime_providers.lifecycle import close_owned_adk_model
 
@@ -292,7 +296,7 @@ class NativeAdkBrowserModel:
                 await control.require_model_observation()
                 result = BrowserTaskResultV1(
                     outcome="completed",
-                    summary=last_model_text[:1950],
+                    summary=last_model_text[: FINDINGS_MAX_CHARS - 50],
                 )
             if result is None:
                 raise BrowserRefused("BROWSER_MODEL_RESULT_MISSING")
