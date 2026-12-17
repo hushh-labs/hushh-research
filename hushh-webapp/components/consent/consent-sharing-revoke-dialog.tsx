@@ -8,12 +8,14 @@ export function ConsentSharingRevokeDialog({
   onOpenChange,
   counterpartLabel,
   isPaid = false,
+  isPaidCalendar = false,
   onConfirm,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   counterpartLabel: string;
   isPaid?: boolean;
+  isPaidCalendar?: boolean;
   onConfirm: () => void;
 }) {
   return (
@@ -29,12 +31,19 @@ export function ConsentSharingRevokeDialog({
                 <AlertDialogDescription>
                   They lose this access right away. The change stays visible in
                   History.
-                  {isPaid ? (
+                  {isPaid && isPaidCalendar ? (
                     <>
                       {" "}
-                      For paid access, unused calendar time is refunded. You
-                      bear processing costs that are not returned; a refund can
-                      reduce your earnings below zero. Revocation remains
+                      For paid calendar bookings, unused calendar time is
+                      refunded. You bear processing costs that are not
+                      returned; a refund can reduce your earnings below zero.
+                      Revocation remains available while settlement is being
+                      reconciled.
+                    </>
+                  ) : isPaid ? (
+                    <>
+                      {" "}
+                      Processing costs are not returned. Revocation remains
                       available while settlement is being reconciled.
                     </>
                   ) : null}

@@ -65,6 +65,8 @@ const mocks = vi.hoisted(() => {
     liveMessageEvents: false,
     sendMessage: vi.fn(),
     sharedSend: null as null | ((content: string, clientMessageId: string) => Promise<void>),
+    captureSharedReview: false,
+    sharedReview: null as null | { onRequestAnother?: () => void; onShareAgain?: () => void },
     resolveHref: vi.fn(),
     editMessage: vi.fn(),
     deleteMessage: vi.fn(),
@@ -106,12 +108,36 @@ vi.mock("@/lib/direct-messages/navigate-direct-message", () => ({
   },
 }));
 
-vi.mock("@/components/direct-messages/direct-message-share-request-dialogs", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/components/direct-messages/direct-message-share-request-dialogs")>()),
-  DirectMessageAnswerRequestDialog: ({ onSendOpaqueMessage }: {
+vi.mock("@/components/direct-messages/direct-message-share-request-dialogs", async importOriginal => {
+  const actual = await importOriginal<typeof import("@/components/direct-messages/direct-message-share-request-dialogs")>();
+  return { ...actual, DirectMessageAnswerRequestDialog: ({ onSendOpaqueMessage, presentation, onOpenChange }: {
     onSendOpaqueMessage: (content: string, clientMessageId: string) => Promise<void>;
-  }) => { mocks.sharedSend = onSendOpaqueMessage; return <div data-testid="answer-request-dialog" />; },
-}));
+    presentation?: "question" | "document";
+    onOpenChange: (open: boolean) => void;
+  }) => {
+    mocks.sharedSend = onSendOpaqueMessage;
+    return mocks.captureSharedReview && presentation === "question"
+      ? <div data-testid="terminal-question-review"><button onClick={() => onOpenChange(false)}>Close review</button></div>
+      : <div data-testid="answer-request-dialog" data-presentation={presentation} />;
+  },
+  DirectMessageLocationShareDialog: (props: ComponentProps<typeof actual.DirectMessageLocationShareDialog>) =>
+    mocks.captureSharedReview
+      ? <div data-testid="terminal-location-review"><button onClick={() => props.onOpenChange(false)}>Close review</button></div>
+      : <actual.DirectMessageLocationShareDialog {...props} />,
+  };
+});
+
+vi.mock("@/components/direct-messages/direct-message-shared-content", async importOriginal => {
+  const actual = await importOriginal<typeof import("@/components/direct-messages/direct-message-shared-content")>();
+  return { ...actual, DirectMessageSharedContent: (props: ComponentProps<typeof actual.DirectMessageSharedContent>) => {
+    if (!mocks.captureSharedReview) return <actual.DirectMessageSharedContent {...props} />;
+    mocks.sharedReview = { onRequestAnother: props.onRequestAnother, onShareAgain: props.onShareAgain };
+    return <div>
+      <button disabled={!props.onRequestAnother} onClick={props.onRequestAnother}>Review another request</button>
+      <button disabled={!props.onShareAgain} onClick={props.onShareAgain}>Review another share</button>
+    </div>;
+  } };
+});
 
 vi.mock("next/navigation", () => ({
   useRouter: () => mocks.router,
@@ -280,6 +306,8 @@ describe("DirectMessagesPage", () => {
     mocks.router.push.mockReset();
     mocks.router.replace.mockReset();
     mocks.sharedSend = null;
+    mocks.captureSharedReview = false;
+    mocks.sharedReview = null;
     mocks.resolveHref.mockReset().mockResolvedValue("/one/messages?token=dm1.fixture");
     mocks.user.getIdToken.mockReset().mockResolvedValue("test-token");
     mocks.query = "person=person-1";
@@ -369,6 +397,30 @@ describe("DirectMessagesPage", () => {
     vi.clearAllMocks();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it.each(["info", "location"])("opens fresh %s review without sending and rejects a retired account callback", async mode => {
+    const review = mode === "info" ? "question" : "location";
+    mocks.captureSharedReview = true;
+    mocks.getConversationMessages.mockResolvedValue({
+      conversation: mocks.conversation, canSend: true, disconnectedNotice: null, nextBefore: null,
+      items: [{ ...visibleMessage, senderIsViewer: true,
+        content: `[${mode === "info" ? "info-request" : "location-share"}:11111111-2222-4333-8444-555555555555]` }],
+    });
+    render(<VaultContext.Provider value={{ vaultKey: "ab".repeat(32), vaultOwnerToken: "test-vault-token",
+      isVaultUnlocked: true } as never}><ConnectionThread /></VaultContext.Provider>);
+    const button = await screen.findByRole("button", { name: mode === "info" ? "Review another request" : "Review another share" });
+    await waitFor(() => expect(button).toBeEnabled());
+    const callback = mode === "info" ? mocks.sharedReview?.onRequestAnother : mocks.sharedReview?.onShareAgain;
+    expect(callback).toBeTypeOf("function");
+    fireEvent.click(button);
+    expect(screen.getByTestId(`terminal-${review}-review`)).toBeTruthy();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Close review" }));
+    act(() => { publishValidatedAuthSessionOwner(null); publishValidatedAuthSessionOwner("viewer-1"); });
+    act(() => callback?.());
+    expect(screen.queryByTestId(`terminal-${review}-review`)).toBeNull();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
   });
 
   function arrangePhoto() {
@@ -1738,10 +1790,32 @@ describe("DirectMessagesPage", () => {
     const view = renderConnectionThread();
     await waitFor(() => expect(screen.getByRole("button", { name: "Add attachment" })).toBeEnabled());
     fireEvent.keyDown(screen.getByRole("button", { name: "Add attachment" }), { key: "Enter" });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Ask or request doc" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Request a document" }));
     await screen.findByTestId("answer-request-dialog");
     return { view, send: mocks.sharedSend! };
   }
+
+  it("opens the question and card request flows separately from document and Wallet sharing", async () => {
+    const view = renderConnectionThread();
+    const openMenu = async () => {
+      await waitFor(() => expect(screen.getByRole("button", { name: "Add attachment" })).toBeEnabled());
+      fireEvent.keyDown(screen.getByRole("button", { name: "Add attachment" }), { key: "Enter" });
+    };
+    await openMenu();
+    expect(screen.queryByRole("menuitem", { name: "Request info" })).not.toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Share Wallet card" })).toBeVisible();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Ask a question" }));
+    expect(await screen.findByTestId("answer-request-dialog")).toHaveAttribute("data-presentation", "question");
+    view.unmount();
+    render(<VaultContext.Provider value={{ vaultKey: "ab".repeat(32), vaultOwnerToken: "test-vault-token", isVaultUnlocked: true } as never}><ConnectionThread /></VaultContext.Provider>);
+    await openMenu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Request a card" }));
+    expect(await screen.findByRole("dialog", { name: "Request a card" })).toBeVisible();
+    expect(screen.getByText("Ask Ankit Kumar Singh to choose a card to share with you.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel", exact: true }));
+    expect(screen.queryByRole("dialog", { name: "Request a card" })).not.toBeInTheDocument();
+    expect(mocks.sendMessage).not.toHaveBeenCalled();
+  });
 
   it.each(["unmount", "return"] as const)("rejects a shared-card callback from an earlier visit after %s", async (change) => {
     const { view, send } = await openSharedSender();
