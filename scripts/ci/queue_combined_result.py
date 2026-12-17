@@ -109,6 +109,27 @@ def first_parent_chain(base, head, parents=git):
     return list(reversed(chain))
 
 
+def queue_merge_chain(live_base, group_base, group_head, parents=git):
+    """Resolve the synthetic queue first-parent chain spanning live_base, group_base, and group_head.
+
+    On speculative entries (pos >= 2), GitHub sets merge_group.base_sha to the
+    predecessor entry's synthetic head while refs/heads/<branch> (live_base)
+    remains earlier on the same first-parent queue chain until predecessors land.
+    On batched entries after partial settlement, live_base can advance past
+    group_base along group_chain. Divergent out-of-chain destination commits fail
+    closed.
+    """
+    group_chain = first_parent_chain(group_base, group_head, parents)
+    require(len(group_chain) >= 2, "Queue group is empty or repeats a PR")
+    if live_base in group_chain[:-1]:
+        return group_chain
+    try:
+        prefix = first_parent_chain(live_base, group_base, parents)
+    except Refused:
+        raise Refused("Destination advanced; validate the rebuilt merge group") from None
+    return prefix[:-1] + group_chain
+
+
 def members(base, head, entries, branch, parents=git):
     """Walk each synthetic merge, not just the last PR encoded in its ref."""
     current, result, seen = head, [], set()
@@ -333,12 +354,8 @@ def snapshot():
         and SHA.fullmatch(destination[0]),
         "Destination ref could not be verified",
     )
-    chain = first_parent_chain(group["base_sha"], group["head_sha"])
     live_base = destination[0]
-    require(
-        live_base in chain[:-1],
-        "Destination advanced; validate the rebuilt merge group",
-    )
+    chain = queue_merge_chain(live_base, group["base_sha"], group["head_sha"])
     included = members(live_base, group["head_sha"], queue_entries(repository, branch), branch)
     policy_revision, policy = authority_policy(repository, branch, live_base)
     if policy.get("authorization", {}).get("native_teams"):
