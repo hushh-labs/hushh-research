@@ -377,6 +377,7 @@ async def stream_pod_chat_frames[Event](
                     if frame:
                         await hub.publish(frame)
         except Exception as exc:
+            logger.warning("pod_chat.stream_failed err=%s", type(exc).__name__)
             hub.fail(error_frame(exc))
 
     def settled(task: asyncio.Task[None]) -> None:

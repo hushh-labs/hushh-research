@@ -28,7 +28,7 @@ MIN_AGENT_COUNT = 8
 # Canonicalizing it adds one authored lane, not another runtime thread.
 MAX_AGENT_COUNT = 19
 EXPECTED_MAX_THREADS = 6
-EXPECTED_MAX_DEPTH = 1
+EXPECTED_MAX_DEPTH = 6
 DEFAULT_RECOVERY_SLOT = 1
 DEFAULT_MAX_NEW_LANES = 2
 ALLOWED_REASONING_EFFORTS = {"high", "xhigh"}

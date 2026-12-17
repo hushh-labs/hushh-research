@@ -376,15 +376,17 @@ export function WalletSavedCardSharing(props: Parameters<typeof useWalletSavedCa
         surfaceClassName={`${styles.accessSurface} ${presentationStyles.walletPortal} ${presentationStyles.walletDialog}`} bodyClassName={styles.accessBody} desktopMaxWidth="520px" desktopMaxWidthClassName="sm:!max-w-[520px]"
         onCloseAutoFocus={event => { event.preventDefault(); manageTrigger.current?.focus({ preventScroll: true }); }}
         footer={<Button className="w-full" disabled={disabled || busy} onClick={() => setOpen(true)}>Share with someone else</Button>}>
-          {sharingFeedback}
-          <div className="space-y-5">{sharingHistory}</div>
-          <p className={styles.privacyNote}>Revoking stops future access. Details already copied or captured can’t be recalled.</p>
+          <div data-one-type-scale="16-14-12" className="contents">
+            {sharingFeedback}
+            <div className="space-y-5">{sharingHistory}</div>
+            <p className={styles.privacyNote}>Revoking stops future access. Details already copied or captured can’t be recalled.</p>
+          </div>
       </SettingsDetailPanel> : sharingHistory}
       <SettingsDetailPanel open={open} onOpenChange={value => { if (!value) close(); }} title={isProfile ? "Share Profile Card" : "Share card"} description={isProfile ? "Choose who can see your selected profile details." : "Choose who can view this card and for how long."}
 
         mobilePresentation="fullscreen" desktopMaxWidth="520px" desktopMaxWidthClassName="sm:!max-w-[520px]" surfaceClassName={`${styles.accessSurface} ${presentationStyles.walletPortal} ${presentationStyles.walletDialog}`} bodyClassName={styles.accessBody}
         footer={<div className="w-full"><Button size="standard" className="w-full" disabled={busy || stateFailed || !state || !Object.keys(selected).length} onClick={() => void send()}>{busy ? "Sharing…" : `Share with ${Object.keys(selected).length}`}</Button></div>}>
-        <div className="space-y-4">
+        <div data-one-type-scale="16-14-12" className="space-y-4">
           <div className={styles.cardSummary}><ProfilePaneCardIcon className="size-7" /><div><strong>{isProfile ? "Profile card" : card.nickname || (card.brand ? cardNetworkLabel(card.brand) : "Your card")}{card.last4 ? ` · •••• ${card.last4}` : ""}</strong><span>Share with your connections</span></div></div>
           {sharingFeedback}
           {selectedCount ? <section aria-label="Selected connections" className="space-y-1">
@@ -406,12 +408,12 @@ export function WalletSavedCardSharing(props: Parameters<typeof useWalletSavedCa
             {hasMore ? <p className="text-xs text-muted-foreground">Search by name to find more connections.</p> : null}
           </div>
           <p role="status" className="text-xs text-muted-foreground">{selectedCount} of {MAX_CARD_SHARE_RECIPIENTS} connections selected. Share with up to {MAX_CARD_SHARE_RECIPIENTS} at a time.</p>
-          <fieldset><legend className="mb-2 text-[15px] leading-[22px] font-medium">Access time</legend><div className="flex flex-wrap gap-2">{([15, 60, 120] as const).map(minutes => <Button key={minutes} variant={duration === minutes ? "default" : "secondary"} size="compact" aria-pressed={duration === minutes} disabled={busy} onClick={() => setDuration(minutes)}>{minutes === 15 ? "15 minutes" : minutes === 60 ? "1 hour" : "2 hours"}</Button>)}</div></fieldset>
+          <fieldset><legend className="mb-2 text-one-label font-medium" data-one-type-role="label">Access time</legend><div className="flex flex-wrap gap-2">{([15, 60, 120] as const).map(minutes => <Button key={minutes} variant={duration === minutes ? "default" : "secondary"} size="compact" aria-pressed={duration === minutes} disabled={busy} onClick={() => setDuration(minutes)}>{minutes === 15 ? "15 minutes" : minutes === 60 ? "1 hour" : "2 hours"}</Button>)}</div></fieldset>
           <p className="text-xs text-muted-foreground">{isProfile ? "Only your selected profile details are shared." : "Shares the full card number, name, network and expiry. CVV and PIN are never shared."}</p>
           <p className="text-xs text-muted-foreground">People outside your Trusted Circle verify their identity before viewing.</p>
         </div>
       </SettingsDetailPanel>
-      <AlertDialog open={Boolean(revokeTarget)} onOpenChange={value => { if (!value && !busy) setRevokeTarget(null); }}><AlertDialogContent className={presentationStyles.walletDialog}>
+      <AlertDialog open={Boolean(revokeTarget)} onOpenChange={value => { if (!value && !busy) setRevokeTarget(null); }}><AlertDialogContent data-one-type-scale="16-14-12" className={presentationStyles.walletDialog}>
         <AlertDialogHeader><AlertDialogTitle>Revoke this card share?</AlertDialogTitle><AlertDialogDescription>This stops future access for {state?.grants.find(grant => grant.id === revokeTarget)?.recipientName}. Details already viewed cannot be recalled.</AlertDialogDescription></AlertDialogHeader>
         <AlertDialogFooter><AlertDialogCancel disabled={busy}>Keep sharing</AlertDialogCancel><AlertDialogAction disabled={busy} onClick={event => { event.preventDefault(); if (revokeTarget) void revoke(revokeTarget); }}>Revoke access</AlertDialogAction></AlertDialogFooter>
       </AlertDialogContent></AlertDialog>

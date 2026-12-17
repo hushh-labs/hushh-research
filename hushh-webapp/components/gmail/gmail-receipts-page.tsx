@@ -87,6 +87,7 @@ import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { roleSolid } from "@/lib/morphy-ux/tokens/semantic-roles";
 import { withDeadline } from "@/lib/utils/with-deadline";
 import { useAuth } from "@/hooks/use-auth";
+import { useVerifiedAddressPeople } from "@/lib/profile/use-verified-address-people";
 import { DurableResourceError } from "@/lib/services/durable-resource-error";
 import { subscribeDurableOwnerReset } from "@/lib/services/secure-durable-resource-service";
 import { openMailComposeInChat, openMailReplyInChat } from "@/lib/mail/mail-compose-handoff";
@@ -873,6 +874,18 @@ function MailPageContent({
   }), [userId]);
 
   const isConnected = gmail.presentation.isConnected;
+  const mailboxAddress = gmail.status?.google_email ?? null;
+  const mailPeople = useVerifiedAddressPeople({
+    userId: userId ?? "",
+    accountKey: receiptAccountKey ?? "",
+    enabled: Boolean(user && isVaultUnlocked && isConnected && journeyVariant === "workspace" && !standaloneKyc),
+    getIdToken: async () => {
+      if (!user) throw new Error("Sign in to Mail.");
+      return user.getIdToken();
+    },
+    vaultOwnerToken,
+    fetchOwnerAvatarWhenCold: false,
+  });
   // Back from Recurring returns to All receipts before it leaves the workspace.
   useBackLayer(normalizeStaticExportPathname(pathname), receiptsWorkspaceActive && isConnected && receiptsView === "recurring" ? 1 : 0, () => { setReceiptsView("all"); return true; });
   // What needs the owner, what changed and what is confirmed done, for this one mailbox.
@@ -1920,14 +1933,14 @@ function MailPageContent({
                   },
                 ]
               : []),
-            {
+            ...(journeyVariant === "onboarding" && !privateMail ? [{
               id: "disconnect_gmail",
               label: "Disconnect Mail",
               purpose:
                 "disconnects Mail sync while keeping already saved receipts available.",
               role: "button",
               voiceAliases: ["disconnect gmail", "turn off gmail sync"],
-            },
+            }] : []),
           ]
         : [
             {
@@ -2098,6 +2111,7 @@ function MailPageContent({
     latestSyncText,
     loadingReceipts,
     primaryActionLabel,
+    privateMail,
     receiptSyncAvailable,
     receiptResource.error,
     receiptConnectionLost,
@@ -2399,8 +2413,10 @@ function MailPageContent({
   }
   if (workspace === "receipts") {
     if (isConnected) nativeRoot.push({ key: "receipt-operations", rows: [
-      { key: "sync", label: primaryActionLabel, enabled: !receiptSyncInProgress && receiptSyncAvailable && gmailActionBusy === null, run: handleSyncNow },
-      { key: "disconnect-review", label: "Disconnect", enabled: !receiptSyncInProgress && gmailActionBusy === null, run: () => setShowDisconnectConfirm(true) },
+      ...(journeyVariant === "onboarding" ? [
+        { key: "sync", label: primaryActionLabel, enabled: !receiptSyncInProgress && receiptSyncAvailable && gmailActionBusy === null, run: handleSyncNow },
+      ] : []),
+      { key: "disconnect-review", label: "Disconnect", enabled: gmailActionBusy === null, run: () => setShowDisconnectConfirm(true) },
     ] });
     if (isConnected && hasSealedReceiptAccess) {
       nativeRoot.push({ key: "receipt-status", rows: [
@@ -2442,6 +2458,8 @@ function MailPageContent({
     brief: mailBrief.brief,
     stage: mailBrief.stage,
     ownerInitial: (gmail.status?.google_email ?? "").trim().charAt(0).toUpperCase() || "Y",
+    mailboxAddress,
+    people: mailPeople,
     draftBusy,
     draftFailure,
     onWhy: setWhyTarget,
@@ -2453,11 +2471,6 @@ function MailPageContent({
     onRetry: mailBrief.refresh,
     onReconnect: () => void handleConnectGmail(),
     onUnlock: () => setShowVaultUnlock(true),
-    // How far back to look is asked once per mailbox, here as on the private path.
-    scanWindow: {
-      onChoose: mailBrief.chooseScanWindow,
-      updating: mailBrief.brief.status === "loading" || mailBrief.brief.refreshing,
-    },
   };
   // The KYC screen: the existing request-and-review flow, unchanged. The panel
   // is keyed by owner and vault state so another person's drafts never carry over.
@@ -2499,7 +2512,8 @@ function MailPageContent({
       // tab strip; setup and KYC keep the narrower reading measure.
       width={journeyVariant === "workspace" && !standaloneKyc ? "agent" : "reading"}
       headerContentSpacing="compact"
-      className={`${mailStyles.typography} ${journeyVariant === "workspace" && !standaloneKyc ? "" : mailStyles.fullPageTitle} pb-[calc(var(--app-bottom-fixed-ui,96px)+1.5rem)]`}
+      data-one-type-scale="16-14-12"
+      className={`${mailStyles.typography} ${journeyVariant === "workspace" && !standaloneKyc ? mailStyles.workspaceClearance : `${mailStyles.fullPageTitle} pb-[calc(var(--app-bottom-fixed-ui,96px)+1.5rem)]`}`}
       nativeTest={{
         routeId: standaloneKyc
           ? ROUTES.ONE_KYC
@@ -2542,11 +2556,10 @@ function MailPageContent({
           title="Mail"
           titleVisuallyHidden={journeyVariant === "workspace"}
           titleRole={journeyVariant === "workspace" ? "agent" : "page"}
-          // The Mail header below names the mailbox on the tabs it owns; Receipts keeps its own line.
-          description={privateMail || (journeyVariant === "workspace" && isConnected && workspace !== "receipts") ? undefined : pageTitle}
-          // A private mailbox manages its connection from the header menu and its sync status sits inside Receipts.
+          // The workspace names the mailbox in its top bar and manages connections through Manage mailboxes.
+          description={privateMail || (journeyVariant === "workspace" && isConnected) ? undefined : pageTitle}
           actions={
-            !privateMail && isConnected && (journeyVariant === "onboarding" || workspace === "receipts") ? (
+            !privateMail && isConnected && journeyVariant === "onboarding" ? (
               <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
                 <Button
                   onClick={() => void handleSyncNow()}
@@ -2664,7 +2677,7 @@ function MailPageContent({
               value={workspace}
               onValueChange={setWorkspace}
               panels={{
-                overview: privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox}
+                overview: privateMail ? (privateMailbox ? <PrivateMailOverview key={privateMailbox.credentialId} mailbox={privateMailbox} people={mailPeople}
                     onDraft={requestPrivateDraft} onOpenFollowups={() => setWorkspace("followups")} onOpenReceipt={openReceiptFinding}
                     onReconnect={() => reconnectPrivateMailbox(privateMailbox)} onUnlock={() => setShowVaultUnlock(true)} /> : privateMailState) : (
                   <>
@@ -2694,6 +2707,8 @@ function MailPageContent({
                           fallback={<MailFollowups
                         brief={mailBrief.brief}
                         ownerInitial={briefProps.ownerInitial}
+                        mailboxAddress={mailboxAddress}
+                        people={mailPeople}
                         draftBusy={draftBusy}
                         draftFailure={draftFailure}
                         onWhy={setWhyTarget}
@@ -2704,11 +2719,12 @@ function MailPageContent({
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
-                        scanWindow={briefProps.scanWindow}
                       />} /> :
                         <MailFollowups
                         brief={mailBrief.brief}
                         ownerInitial={briefProps.ownerInitial}
+                        mailboxAddress={mailboxAddress}
+                        people={mailPeople}
                         draftBusy={draftBusy}
                         draftFailure={draftFailure}
                         onWhy={setWhyTarget}
@@ -2719,7 +2735,6 @@ function MailPageContent({
                         onRetry={mailBrief.refresh}
                         onReconnect={() => void handleConnectGmail()}
                         onUnlock={() => setShowVaultUnlock(true)}
-                        scanWindow={briefProps.scanWindow}
                       />
                     ) : null}
                   </>
@@ -2771,7 +2786,7 @@ function MailPageContent({
         open={showDisconnectConfirm}
         onOpenChange={setShowDisconnectConfirm}
       >
-        <AlertDialogContent className={`${mailStyles.typography} ${mailStyles.portal} w-[calc(100%-1rem)] sm:max-w-md`}>
+        <AlertDialogContent data-one-type-scale="16-14-12" className={`${mailStyles.typography} ${mailStyles.portal} w-[calc(100%-1rem)] sm:max-w-md`}>
           <AlertDialogHeader>
             <AlertDialogTitle>Disconnect Mail?</AlertDialogTitle>
             <AlertDialogDescription>

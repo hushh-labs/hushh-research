@@ -42,7 +42,7 @@ export function NewsTape({ rows }: NewsTapeProps) {
           description={
             <>
               <div className="flex flex-wrap items-center gap-2">
-                <Badge variant="outline" className="border-border/70 bg-background/80 text-[10px] font-semibold text-muted-foreground">
+                <Badge variant="outline" className="border-border/70 bg-background/80 text-one-action font-semibold text-muted-foreground">
                   {row.symbol}
                 </Badge>
                 <span>{row.source_name}</span>

@@ -168,7 +168,7 @@ function cacheVerification(idToken: string, result: VerifyIdTokenResult): void {
 async function runVerifyIdToken(idToken: string): Promise<VerifyIdTokenResult> {
   try {
     const decodedToken = await withTimeout(
-      auth.verifyIdToken(idToken),
+      auth.verifyIdToken(idToken, true),
       FIREBASE_ADMIN_VERIFY_TIMEOUT_MS,
       "Firebase ID token verification"
     );
@@ -255,5 +255,30 @@ export async function verifySessionCookie(
   } catch (error) {
     console.error("Session cookie verification failed:", error);
     return { valid: false, uid: null, decodedClaims: null };
+  }
+}
+
+/**
+ * Revoke all Firebase refresh tokens / session cookies for a user on logout
+ * and immediately evict any cached ID token verifications for that UID.
+ */
+export async function revokeUserSessions(uid: string): Promise<boolean> {
+  const cleanUid = String(uid || "").trim();
+  if (!cleanUid) return false;
+  for (const [token, entry] of VERIFIED_TOKEN_CACHE.entries()) {
+    if (entry.result.uid === cleanUid) {
+      VERIFIED_TOKEN_CACHE.delete(token);
+    }
+  }
+  try {
+    await withTimeout(
+      auth.revokeRefreshTokens(cleanUid),
+      FIREBASE_ADMIN_VERIFY_TIMEOUT_MS,
+      "Firebase refresh token revocation"
+    );
+    return true;
+  } catch (error) {
+    console.error("Failed to revoke Firebase user sessions:", error);
+    return false;
   }
 }

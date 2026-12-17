@@ -107,7 +107,8 @@ import { LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
 import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
-import { ownerPodTurnErrorMessage, refusalCode } from "@/lib/agent/owner-pod-turn-errors";
+import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
+import { ChatEnrollmentRefusal, ownerPodTurnErrorMessage, refusalCode } from "@/lib/agent/owner-pod-turn-errors";
 import { wakingChatTransport } from "@/lib/agent/one-chat-transport";
 import {
   stripAttachmentPreviewUrls,
@@ -535,6 +536,8 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "circle_chat.send": "Send circle message",
   "advisor_reviews.create": "Send advisor request",
   "earnings.update_request_pricing": "Update request pricing",
+  "finance.review_portfolio_import": "Review imported portfolio holdings",
+  "finance.commit_portfolio_artifact": "Save imported portfolio to vault",
 };
 
 const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
@@ -550,6 +553,7 @@ const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
   "circle_chat.send",
   "advisor_reviews.create",
   "earnings.update_request_pricing",
+  "finance.commit_portfolio_artifact",
 ]);
 
 export function parseNativeClientDirectiveToToolEvent(
@@ -604,7 +608,7 @@ export function parseNativeClientDirectiveToToolEvent(
   };
 }
 
-function parseStateActionDirective(
+export function parseStateActionDirective(
   path: string,
   value: unknown,
   threadId: string,
@@ -867,6 +871,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     label: "Market quotes",
     message: "Checking live market prices.",
     activity: "Checking market prices",
+  },
+  get_market_movers: {
+    label: "Market movers",
+    message: "Checking today's top market gainers and losers.",
+    activity: "Checking market movers",
   },
   get_ticker_news: {
     label: "Stock news",
@@ -2438,6 +2447,8 @@ async function streamAgentChatAttempt(input: {
     } catch (error) {
       assertTurnSessionCurrent();
       const failure = deadline.signal.aborted ? new AgentWakeTimeoutError() : error;
+      // Both transports require the same enrollment. Falling back would repeat the refused POST.
+      if (failure instanceof OwnerPodEnrollmentError) throw new ChatEnrollmentRefusal(failure);
       if (failure instanceof AgentWakeTimeoutError || failure instanceof PodNotReachedError) {
         throw new Error(formatAgentChatErrorMessage(failure.message, failure.code), { cause: failure });
       }
@@ -2595,6 +2606,7 @@ async function streamAgentChatAttempt(input: {
         if (error instanceof PodSendUnconfirmedError) {
           throw new AgentChatStreamLostError(threadId, begun, formatAgentChatErrorMessage(error.message, error.code));
         }
+        if (error instanceof OwnerPodEnrollmentError) throw new ChatEnrollmentRefusal(error);
         const explanation = error instanceof Error ? ownerPodTurnErrorMessage(error.message) : null;
         if (explanation) throw new Error(explanation, { cause: error });
         throw error;
@@ -4117,6 +4129,8 @@ async function streamAgentChatAttempt(input: {
           mcpVaultEpoch,
           !runStarted && (error as Error & { status?: number }).status === 403,
         );
+      } else if (error instanceof OwnerPodEnrollmentError) {
+        failure = new ChatEnrollmentRefusal(error);
       } else {
         const nextFailure = new Error(
           formatAgentChatErrorMessage(
@@ -4376,7 +4390,10 @@ async function streamAgentChatAttempt(input: {
     // raw "HTTP 403: {...}" error. The typed, owner-safe failure wins (thrown
     // below). Aborting our own read of a detached turn may also reject the run;
     // the turn itself is still running server-side and is reported as detached.
-    if (!failure && !detached) throw error;
+    if (!failure && !detached) {
+      if (error instanceof OwnerPodEnrollmentError) throw new ChatEnrollmentRefusal(error);
+      throw error;
+    }
   } finally {
     unsubscribeReceiptReset();
     if (receiptPrivate) agent.setMessages([]);
@@ -4789,7 +4806,12 @@ export async function getAgentChatConsentOutcomes(input: {
 }): Promise<Record<string, string>> {
   const response = await sendWithChatKey(() => ApiService.getAgentChatHistory({ ...input, limit: 1 }));
   if (!response.ok) throw new Error(await readError(response));
-  const payload = (await response.json()) as { consentOutcomes?: unknown };
+  const payload = (await response.json()) as { conversation_id?: unknown; consentOutcomes?: unknown };
+  // A mismatched response cannot mean "no continuation" to callers deciding
+  // whether to send a turn. Reject it before projecting the outcome map.
+  if (!input.conversationId || payload?.conversation_id !== input.conversationId) {
+    throw new Error("Invalid chat history response.");
+  }
   const outcomes = payload.consentOutcomes;
   if (!outcomes || typeof outcomes !== "object" || Array.isArray(outcomes)) return {};
   return Object.fromEntries(

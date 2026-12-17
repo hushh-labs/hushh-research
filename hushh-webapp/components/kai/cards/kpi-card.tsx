@@ -41,30 +41,30 @@ const variantStyles = {
 const sizeStyles = {
   xs: {
     padding: "p-3",
-    title: "text-[13px]",
-    value: "text-base",
-    change: "text-[10px]",
+    title: "text-one-caption",
+    value: "text-one-body",
+    change: "text-one-caption",
     icon: "w-8 h-8",
   },
   sm: {
     padding: "p-3.5",
-    title: "text-[13px]",
-    value: "text-lg",
-    change: "text-[10px]",
+    title: "text-one-caption",
+    value: "text-one-body",
+    change: "text-one-caption",
     icon: "w-10 h-10",
   },
   md: {
     padding: "p-4.5",
-    title: "text-[13px]",
-    value: "text-xl",
-    change: "text-[10px]",
+    title: "text-one-caption",
+    value: "text-one-title",
+    change: "text-one-caption",
     icon: "w-12 h-12",
   },
   lg: {
     padding: "p-6",
-    title: "text-xs",
-    value: "text-2xl",
-    change: "text-xs",
+    title: "text-one-caption",
+    value: "text-one-title",
+    change: "text-one-caption",
     icon: "w-14 h-14",
   },
 };
@@ -128,7 +128,7 @@ export function KPICard({
 
         {/* Optional one-line description */}
         {description && (
-          <p className="mt-1 line-clamp-1 text-[13px] font-normal leading-[18px] tracking-normal text-muted-foreground/70">
+          <p className="mt-1 line-clamp-1 text-one-caption font-normal leading-[18px] tracking-normal text-muted-foreground/70">
             {description}
           </p>
         )}

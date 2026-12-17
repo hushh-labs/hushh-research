@@ -145,7 +145,7 @@ export function ProfileBasedPicksList({
     <div className="space-y-2">
       <div className="space-y-0.5">
         <h3 className="text-sm font-semibold">Personalized picks</h3>
-        <p className="text-[11px] text-muted-foreground">
+        <p className="text-one-caption text-muted-foreground">
           Source: Kai risk profile ({riskProfile}) + current holdings context.
         </p>
       </div>
@@ -170,7 +170,7 @@ export function ProfileBasedPicksList({
                 className="flex items-center justify-between gap-3 p-3"
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <div className="grid h-9 w-9 place-items-center rounded-full border border-border/70 bg-muted text-[11px] font-semibold">
+                  <div className="grid h-9 w-9 place-items-center rounded-full border border-border/70 bg-muted text-one-action font-semibold">
                     {pick.symbol}
                   </div>
                   <div className="min-w-0">
@@ -179,7 +179,7 @@ export function ProfileBasedPicksList({
                       {(pick.tier || "Tier N/A").toUpperCase()}
                       {pick.sector ? ` • ${pick.sector}` : ""}
                     </p>
-                    <p className="text-[11px] text-muted-foreground">
+                    <p className="text-one-caption text-muted-foreground">
                       {formatNativeCurrency(pick.price, inferListingCurrency(pick.symbol))}
                       {change !== null ? (
                         <span

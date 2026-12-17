@@ -5614,6 +5614,7 @@
       "voice_action_contract_ids": [
         "messages.copy_text",
         "messages.people_mute_chat",
+        "messages.retry_shared_card",
         "messages.start_voice_call",
         "route.messages_connections"
       ],
@@ -11915,5 +11916,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "928ee936ef99922b01f9a53b9e3b25dd5eb604508287eb08c123613f6a824bb1"
+  "content_sha256": "5eed0914fbf2124e4f070b4f08e9cf62df2f94d584034d861a9ebf4fa9463d94"
 }
