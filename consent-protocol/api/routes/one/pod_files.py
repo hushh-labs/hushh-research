@@ -157,6 +157,34 @@ async def mutate_file(body: Mutation, owner: Owner):
         raise refusal(exc) from exc
 
 
+_EDITABLE_TEXT_SUFFIXES = (".txt", ".md", ".markdown")
+
+
+class ReplaceTextRequest(EntryRequest):
+    revision: int = Field(ge=1)
+    text: str = Field(max_length=CHUNK_BYTES)
+
+
+@router.post("/replace")
+async def replace_text_file(body: ReplaceTextRequest, owner: Owner):
+    """Save edited text over a ready .txt or .md file, as a new content version.
+
+    The revision check makes a stale editor fail with FILES_REVISION_CONFLICT
+    instead of overwriting newer content; Undo restores the previous version.
+    """
+    data = body.text.encode("utf-8")
+    if len(data) > CHUNK_BYTES:
+        raise HTTPException(status_code=413, detail={"code": "FILES_CHUNK_TOO_LARGE"})
+    try:
+        async with operation(mutation=True) as library:
+            entry = await library.stat(body.file_id)
+            if not str(entry.get("name") or "").lower().endswith(_EDITABLE_TEXT_SUFFIXES):
+                raise FilesRefused("FILES_NOT_EDITABLE", 409)
+            return await library.replace_content(body.file_id, revision=body.revision, data=data)
+    except (FilesRefused, PodMultiCloudStorageError) as exc:
+        raise refusal(exc) from exc
+
+
 class PurgeRequest(EntryRequest):
     revision: int = Field(ge=1)
     confirmed: bool = False
