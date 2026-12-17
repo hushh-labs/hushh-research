@@ -12,6 +12,7 @@ proposals backed by ``advisor_reviews``.
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 import secrets
 from contextlib import contextmanager
@@ -28,6 +29,8 @@ from google.adk.tools.tool_context import ToolContext
 from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
 from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE, STATE_USER_ID
 from hushh_mcp.runtime_settings import pod_mode
+
+logger = logging.getLogger(__name__)
 
 AdvisorActionKind = Literal["enquiry", "consultation_booking"]
 REGULATOR_VERIFY_REMINDER = (
@@ -362,7 +365,11 @@ async def get_advisor_setup_status(tool_context: ToolContext) -> dict[str, Any]:
         return err or {"status": "blocked", "code": "ADVISOR_AUTH_REQUIRED"}
     try:
         state = await _load_advisors_state(owner)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "one.advisor.load_failed op=setup_status err=%s",
+            type(exc).__name__,
+        )
         return {
             "status": "unavailable",
             "code": "ADVISORS_UNAVAILABLE",
@@ -401,7 +408,11 @@ async def search_verified_advisors(
     bounded_max = max(1, min(int(max_results or 5), 15))
     try:
         state = await _load_advisors_state(owner)
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "one.advisor.load_failed op=search_verified_advisors err=%s",
+            type(exc).__name__,
+        )
         return {
             "status": "unavailable",
             "code": "ADVISORS_UNAVAILABLE",
