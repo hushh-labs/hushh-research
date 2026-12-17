@@ -220,7 +220,7 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
             <button
               type="button"
               className={peopleStyles.inboxSearchClear}
-              aria-label="Clear search"
+              aria-label="Clear circle search"
               onClick={() => {
                 setSearch("");
                 searchInputRef.current?.focus();

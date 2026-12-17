@@ -2511,7 +2511,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                 <button
                   type="button"
                   className={styles.inboxSearchClear}
-                  aria-label="Clear search"
+                  aria-label="Clear conversation search"
                   onClick={() => {
                     setInboxSearch("");
                     inboxSearchInputRef.current?.focus();
