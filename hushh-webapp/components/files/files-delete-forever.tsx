@@ -20,6 +20,7 @@ export function DeleteForeverDialog({
   open,
   onOpenChange,
   subject,
+  includesFolder = false,
   busy,
   onConfirm,
 }: {
@@ -27,6 +28,8 @@ export function DeleteForeverDialog({
   onOpenChange: (open: boolean) => void;
   /** A file name in quotes, or "3 items". */
   subject: string;
+  /** A folder takes everything inside it, so the dialog must say so. */
+  includesFolder?: boolean;
   busy: boolean;
   onConfirm: () => void;
 }) {
@@ -36,6 +39,7 @@ export function DeleteForeverDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Delete {subject} forever?</AlertDialogTitle>
           <AlertDialogDescription>
+            {includesFolder ? "Everything inside a folder is deleted too. " : ""}
             This cannot be undone. You will not be able to restore it, and One
             will no longer be able to read it.
           </AlertDialogDescription>
@@ -82,6 +86,7 @@ export function FilesEmptyTrash({
         open={open}
         onOpenChange={setOpen}
         subject={subject}
+        includesFolder={entries.some((entry) => entry.kind === "folder")}
         busy={busy}
         onConfirm={() =>
           void act(async () => {

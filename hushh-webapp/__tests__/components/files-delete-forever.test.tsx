@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { files, fileEntry } from "../fixtures/files-workspace";
+import { DeleteForeverDialog } from "@/components/files/files-delete-forever";
 import { FilesWorkspace } from "@/components/files/files-workspace";
 import { ApiService } from "@/lib/services/api-service";
 import type { FileEntry } from "@/lib/files/service";
@@ -69,8 +70,25 @@ describe("Delete forever and Empty trash", () => {
     fireEvent.click(screen.getByRole("button", { name: "Empty trash" }));
     const dialog = await screen.findByTestId("files-delete-forever-dialog");
     expect(dialog.textContent).toContain("Delete 2 items forever?");
+    expect(dialog.textContent).not.toContain("Everything inside");
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete forever" }));
     await waitFor(() => expect(purge).toHaveBeenCalledTimes(2));
+  });
+
+  it("says that a folder takes its contents with it", () => {
+    render(
+      <DeleteForeverDialog
+        open
+        onOpenChange={() => {}}
+        subject="“Trips”"
+        includesFolder
+        busy={false}
+        onConfirm={() => {}}
+      />,
+    );
+    expect(screen.getByTestId("files-delete-forever-dialog").textContent).toContain(
+      "Everything inside a folder is deleted too. This cannot be undone.",
+    );
   });
 
   it("offers neither control outside Trash", async () => {

@@ -416,6 +416,7 @@ export function FilesEntryRow({
         open={confirmPurge}
         onOpenChange={setConfirmPurge}
         subject={`“${entry.name}”`}
+        includesFolder={entry.kind === "folder"}
         busy={busy}
         onConfirm={() =>
           void act(() => FilesService.purge(entry, signal), "Deleted forever")

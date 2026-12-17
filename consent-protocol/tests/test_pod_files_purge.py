@@ -145,3 +145,39 @@ async def test_purge_route_requires_the_owners_tap():
         )
     assert refused.value.status_code == 403
     assert refused.value.detail == {"code": "FILES_CONFIRMATION_REQUIRED"}
+
+
+async def test_purge_continues_past_an_empty_page_that_still_has_a_cursor(
+    library, tmp_path, monkeypatch
+):
+    entry = await _upload(library, "sparse.txt", b"one")
+    trashed = await _trash(library, entry)
+    real = library.store.list_page
+
+    async def sparse(prefix, cursor="", limit=100):
+        if not cursor:
+            return [], "more"
+        return await real(prefix, "", limit)
+
+    monkeypatch.setattr(library.store, "list_page", sparse)
+    await library.purge(entry["id"], revision=trashed["revision"])
+    assert _objects(tmp_path, entry["id"]) == []
+
+
+async def test_purge_stops_when_storage_does_not_remove_and_a_retry_finishes(
+    library, tmp_path, monkeypatch
+):
+    entry = await _upload(library, "stuck.txt", b"one")
+    trashed = await _trash(library, entry)
+
+    async def stuck(key):
+        return False
+
+    with monkeypatch.context() as patched:
+        patched.setattr(library.store, "delete", stuck)
+        with pytest.raises(FilesRefused, match="FILES_STORAGE_UNAVAILABLE"):
+            await library.purge(entry["id"], revision=trashed["revision"])
+    with pytest.raises(FilesRefused, match="FILES_NOT_FOUND"):
+        await library.stat(entry["id"])
+    await library.purge(entry["id"], revision=trashed["revision"])
+    assert _objects(tmp_path, entry["id"]) == []
