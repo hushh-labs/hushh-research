@@ -939,9 +939,33 @@ def test_superseded_queue_cancellation_preserves_legacy_parallel_groups():
     concurrency = workflow["concurrency"]
     assert concurrency["cancel-in-progress"] is True
     assert concurrency["group"] == "queue-${{ github.ref }}"
+    for job_name in ("admission", "ci-status"):
+        authority_step = next(
+            step for step in workflow["jobs"][job_name]["steps"]
+            if step.get("with", {}).get("path") == ".queue-authority"
+        )
+        assert authority_step["with"]["ref"] == "${{ github.event.merge_group.base_ref }}"
     policy = json.loads((root / "config/ci-governance.json").read_text())
     assert policy["repository"]["merge_queue_max_entries_to_build"] == 5
     assert policy["repository"]["merge_queue_max_entries_to_merge"] == 5
+
+
+def test_queue_merge_chain_supports_speculative_stacked_and_batched_settlement():
+    # Speculative pos >= 2 at admission: live_base=BASE precedes group_base=FIRST.
+    assert queue.queue_merge_chain(BASE, FIRST, SECOND, parents) == [BASE, FIRST, SECOND]
+    # Speculative pos >= 2 after pos 1 settles: live_base=FIRST == group_base.
+    assert queue.queue_merge_chain(FIRST, FIRST, SECOND, parents) == [FIRST, SECOND]
+    # Multi-PR batch after pos 1 settles: group_base=BASE precedes live_base=FIRST.
+    assert queue.queue_merge_chain(FIRST, BASE, SECOND, parents) == [BASE, FIRST, SECOND]
+    # Out-of-chain destination advance fails closed with Destination advanced.
+    def strict_parents(*args):
+        commit = args[-1]
+        if commit in {FIRST, SECOND}:
+            return parents(*args)
+        return "0" * 40  # non-merge base commit reached before divergent live_base
+
+    with pytest.raises(queue.Refused, match="Destination advanced"):
+        queue.queue_merge_chain("9" * 40, FIRST, SECOND, strict_parents)
 
 
 def test_parallel_speculative_queue_settles_exact_first_parent_predecessor_prefix(tmp_path, monkeypatch):
