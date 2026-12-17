@@ -68,6 +68,26 @@ async def test_pod_live_voice_scope_admits_verified_owner_and_blocks_unbound(
     assert blocked2 is None
     assert admitted_calls == 1
 
+    # ADK InMemorySessionService.create_session strips temp:* keys from initial state;
+    # adk_live binds product_activity.bind_execution_surface("voice") for the live pump.
+    from hushh_mcp.services.product_activity import bind_execution_surface
+
+    ctx_without_temp_key = SimpleNamespace(
+        user_id="hushh-handle-1",
+        session=SimpleNamespace(id="voice_abc123"),
+        state={"hussh:user_id": "firebase-uid-1"},
+    )
+    with bind_execution_surface("voice"):
+        with action_tools.bind_live_voice_owner_scope(
+            user_id="firebase-uid-1",
+            session_id="voice_abc123",
+            require_access=_require_access,
+        ):
+            uid3, blocked3 = await action_tools._information_read_user_id(ctx_without_temp_key)
+    assert uid3 == "firebase-uid-1"
+    assert blocked3 is None
+    assert admitted_calls == 2
+
 
 def test_revoke_public_invite_is_idempotent_for_already_revoked_link() -> None:
     """F27: retrying link revoke after a transient timeout returns the revoked link cleanly."""

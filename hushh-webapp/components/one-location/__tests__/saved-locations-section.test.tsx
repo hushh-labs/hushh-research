@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LocationBus } from "@/lib/one-location/location-bus";
 
 const mocks = vi.hoisted(() => ({
   authUser: { uid: "user-123" } as { uid: string } | null,
@@ -814,5 +815,34 @@ describe("SavedLocationsSection", () => {
         id: "home",
       }),
     );
+  });
+
+  it("reuses the already-captured LocationBus position on Add place without re-capturing", async () => {
+    updateOneLocationControlState("user-123", (current) => ({
+      ...current,
+      selfPreviewEnabled: true,
+    }));
+    const busSpy = vi.spyOn(LocationBus, "getState").mockReturnValue({
+      status: "ready",
+      permission: "granted",
+      snapshot: {
+        latitude: 25.1825,
+        longitude: 75.8648,
+        accuracyM: 12,
+        capturedAt: "2026-12-17T22:00:00.000Z",
+        sourcePlatform: "web",
+      },
+      error: null,
+      snapshotOrigin: "fresh",
+    });
+    try {
+      render(<SavedLocationsSection />);
+      await screen.findByText("Kasturba Road, Bengaluru");
+      fireEvent.click(screen.getByRole("button", { name: /add place/i }));
+      expect(await screen.findByTestId("save-location-modal")).toBeInTheDocument();
+      expect(mocks.captureCurrentPosition).not.toHaveBeenCalled();
+    } finally {
+      busSpy.mockRestore();
+    }
   });
 });
