@@ -8396,8 +8396,10 @@ describe("OneLocationAgentPage", () => {
     expect(within(results).getByText("Asha Rao")).toBeTruthy();
     expect(within(results).getByText("Connected now")).toBeTruthy();
     expect(
-      within(results).getByRole("button", { name: "Invite contacts" }),
+      within(results).getByRole("button", { name: "Done" }),
     ).toBeVisible();
+    // Nobody here can be invited, so no dead Invite button is offered.
+    expect(within(results).queryByRole("button", { name: "Invite contacts" })).toBeNull();
     expect(
       within(results).queryByRole("button", {
         name: "Choose Google account",
@@ -9246,8 +9248,10 @@ describe("OneLocationAgentPage", () => {
     await act(async () => finishRetry(contactSyncOutcomeFixture({ sourcePlatform: "google" })));
     const updatedSheet = await screen.findByRole("dialog", { name: "Contact sync results" });
     expect(
-      within(updatedSheet).getByRole("button", { name: "Invite contacts" }),
+      within(updatedSheet).getByRole("button", { name: "Done" }),
     ).toBeVisible();
+    // Nobody here can be invited, so no dead Invite button is offered.
+    expect(within(updatedSheet).queryByRole("button", { name: "Invite contacts" })).toBeNull();
     expect(
       within(updatedSheet).queryByRole("button", { name: "Sync again" }),
     ).toBeNull();
