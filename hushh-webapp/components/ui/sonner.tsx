@@ -28,7 +28,7 @@ const Toaster = ({ style: suppliedStyle, ...props }: ToasterProps) => {
       position="top-center"
       duration={3600}
       expand={false}
-      visibleToasts={2}
+      visibleToasts={1}
       gap={10}
       icons={{
         success: <CircleCheckIcon className="size-4" />,

@@ -34,6 +34,7 @@ export function LocationPermissionRecoveryCard({
   busy = false,
   onRetry,
   onOpenSettings,
+  lastCheckedMessage,
 }: {
   /** An observed refusal, not merely a permission API reporting "denied". */
   blocked: boolean;
@@ -42,6 +43,8 @@ export function LocationPermissionRecoveryCard({
   onRetry: () => void;
   /** Native only. Absent on web, where no settings pane can be opened. */
   onOpenSettings?: () => void;
+  /** Inline feedback shown right after clicking "Check again" while still blocked. */
+  lastCheckedMessage?: string | null;
 }) {
   const guide = useMemo(
     () =>
@@ -94,7 +97,7 @@ export function LocationPermissionRecoveryCard({
           </ol>
         </div>
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
+      <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button data-location-type-role="compact-action" type="button" size="compact" disabled={busy} aria-busy={busy || undefined} onClick={onRetry}>
           {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           Check again
@@ -109,6 +112,15 @@ export function LocationPermissionRecoveryCard({
           >
             Open Settings
           </Button>
+        ) : null}
+        {lastCheckedMessage ? (
+          <span
+            role="status"
+            data-testid="location-permission-recovery-status"
+            className="text-xs font-medium text-muted-foreground"
+          >
+            {lastCheckedMessage}
+          </span>
         ) : null}
       </div>
     </div>
