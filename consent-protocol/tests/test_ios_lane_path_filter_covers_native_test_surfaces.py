@@ -192,7 +192,7 @@ def _ios_spec() -> _Filter:
 def _ci_run_ui_test_names() -> list[str]:
     for step in _steps(_load_workflow(MONO_WORKFLOW_PATH), "ios-native-check"):
         run = str(step.get("run") or "")
-        if "xcodebuild test" not in run:
+        if "xcodebuild test-without-building" not in run:
             continue
         names = ONLY_TESTING_RE.findall(run)
         assert names, "The xcodebuild step names no AppUITests test to run"
@@ -458,22 +458,32 @@ def test_export_archive_round_trips_between_the_two_jobs(tmp_path) -> None:
     } == files
 
 
-def test_simulator_boots_after_package_resolution() -> None:
-    """Booting beside the cache restore and resolve slowed both several times over."""
+def test_simulator_boots_alone_after_compilation() -> None:
+    """The first boot starts every widget; whatever ran beside it stalled for minutes."""
     steps = _steps(_load_workflow(MONO_WORKFLOW_PATH), "ios-native-check")
     order = [
         _step_index(steps, name)
         for name in (
             "Restore Swift binary downloads from main",
             "Resolve Swift package dependencies",
-            "Boot the iPhone Simulator in the background",
-            "Compile app and run native iOS unit tests",
+            "Compile the app and native iOS tests",
+            "Boot the iPhone Simulator",
+            "Run native iOS unit tests",
         )
     ]
     assert order == sorted(order)
-    assert [
-        index for index, step in enumerate(steps) if "simctl" in str(step.get("run") or "")
-    ] == [order[2]]
+    runs = [str(step.get("run") or "") for step in steps]
+    assert [index for index, run in enumerate(runs) if "simctl boot" in run] == [order[3]]
+    assert "&\n" not in runs[order[3]].replace("2>&1", "")
+    compile_run, test_run = runs[order[2]], runs[order[4]]
+    assert "xcodebuild build-for-testing" in compile_run
+    assert "xcodebuild test-without-building" in test_run
+    # Both halves must name the same tests, project and products.
+    shared = re.compile(
+        r"^\s*-(?:only-testing|project|scheme|destination|derivedDataPath)\S* .*$|^\s*-only-testing:\S+",
+        re.M,
+    )
+    assert shared.findall(compile_run) == shared.findall(test_run) != []
 
 
 def test_editor_performance_stays_local_without_an_automatic_job() -> None:

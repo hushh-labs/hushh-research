@@ -1452,14 +1452,7 @@ jobs:
           if [ "${SPM_CACHE_HIT}" != true ]; then rm -rf "${RUNNER_TEMP}/spm-cache/artifacts"; fi
           bash scripts/ci/resolve-ios-packages.sh
 
-      # Booting overlaps compilation, which needs several minutes before the
-      # first test; xcodebuild waits for a device still booting. It must not
-      # overlap the restore or resolve. In run 50101277545 a 302MB npm cache
-      # restored in 5s before the boot and the 310MB Swift cache took 5 minutes
-      # after it; the resolve then took 8 minutes, against 2.5 to 4 minutes for
-      # cold resolves on the same runner type with no simulator
-      # (ios-swift-package-cache.yml).
-      - name: Boot the iPhone Simulator in the background
+      - name: Select the iPhone Simulator
         shell: bash
         run: |
           set -euo pipefail
@@ -1496,10 +1489,12 @@ jobs:
           PY
           )"
           echo "SIMULATOR_ID=${SIMULATOR_ID}" >> "$GITHUB_ENV"
-          nohup xcrun simctl bootstatus "${SIMULATOR_ID}" -b \
-            > "${RUNNER_TEMP}/simulator-boot.log" 2>&1 &
 
-      - name: Compile app and run native iOS unit tests
+      # Nothing heavy may overlap the simulator's first start: it launches every
+      # wallpaper and widget, and the load average passed 800 in run 50154298220.
+      # Compiling beside it took 26.5 minutes with tests in run 50144311449;
+      # compile, then boot, then test took 16.
+      - name: Compile the app and native iOS tests
         shell: bash
         run: |
           set -euo pipefail
@@ -1507,8 +1502,34 @@ jobs:
           test -n "${SIMULATOR_ID:-}" || { echo "::error::SIMULATOR_ID was not selected"; exit 1; }
           # Shared-Keychain tests need the App/NSE entitlements in the simulator.
           # Ad-hoc signing requires no distribution identity or provisioning key.
-          xcodebuild test \
+          xcodebuild build-for-testing \
             -showBuildTimingSummary \
+            -project "${XCODE_PROJECT}" \
+            -scheme "${XCODE_SCHEME}" \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=${SIMULATOR_ID}" \
+            -derivedDataPath "${RUNNER_TEMP}/derived-data" \
+            -packageCachePath "${RUNNER_TEMP}/spm-cache" \
+            -clonedSourcePackagesDirPath "${RUNNER_TEMP}/spm" \
+            -skipMacroValidation \
+            -skipPackagePluginValidation \
+            -only-testing:AppTests \
+            -only-testing:AppUITests/AppUITests/testAccountNotFoundRecoveryReturnsToLogin \
+            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+            2>&1 | tee "${RUNNER_TEMP}/xcodebuild-ios-tests.log"
+
+      - name: Boot the iPhone Simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcrun simctl bootstatus "${SIMULATOR_ID}" -b 2>&1 | tee "${RUNNER_TEMP}/simulator-boot.log"
+
+      - name: Run native iOS unit tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${SIMULATOR_ID:-}" || { echo "::error::SIMULATOR_ID was not selected"; exit 1; }
+          xcodebuild test-without-building \
             -project "${XCODE_PROJECT}" \
             -scheme "${XCODE_SCHEME}" \
             -configuration Debug \
@@ -1524,7 +1545,7 @@ jobs:
             -only-testing:AppTests \
             -only-testing:AppUITests/AppUITests/testAccountNotFoundRecoveryReturnsToLogin \
             CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
-            2>&1 | tee "${RUNNER_TEMP}/xcodebuild-ios-tests.log"
+            2>&1 | tee -a "${RUNNER_TEMP}/xcodebuild-ios-tests.log"
 
       - name: Assert the built app actually ships its App Shortcuts
         shell: bash
