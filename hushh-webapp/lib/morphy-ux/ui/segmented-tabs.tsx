@@ -175,7 +175,9 @@ export function SegmentedTabs({
                     ? "h-full min-h-0 rounded-none border-x-0 border-t-0 border-b-2 px-3 py-0 text-sm sm:px-4"
                     : isFilter
                       ? "h-8 min-h-8 flex-none rounded-full px-3 py-0 text-xs sm:text-sm"
-                      : "min-h-8 rounded-[8px] px-3 py-1.5 text-[13px] sm:px-3.5",
+                      : options.length >= 4
+                        ? "min-h-8 rounded-[8px] px-2 py-1.5 text-[12.5px] sm:px-2.5 sm:text-[13px]"
+                        : "min-h-8 rounded-[8px] px-3 py-1.5 text-[13px] sm:px-3.5",
                 isActive
                   ? cn(
                       isSubordinate

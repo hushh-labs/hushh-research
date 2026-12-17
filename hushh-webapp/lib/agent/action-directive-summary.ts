@@ -186,6 +186,23 @@ export function describeDirectiveForOwner(
       const who = text(resolved.displayName);
       return who ? `Withdraw your request to ${who}.` : "Withdraw your request.";
     }
+    case "finance.review_portfolio_import":
+      return "Open your brokerage statement holdings review in chat before saving anything to your vault.";
+    case "finance.commit_portfolio_artifact": {
+      const fileName = text(resolved.file_name ?? resolved.fileName);
+      return fileName
+        ? `Save the reviewed holdings from ${fileName} to your encrypted vault. Nothing saves until you confirm.`
+        : "Save the reviewed brokerage statement holdings to your encrypted vault. Nothing saves until you confirm.";
+    }
+    case "advisor_reviews.create": {
+      const advisorName = text(resolved.advisorName ?? resolved.advisor_name) || "this verified advisor";
+      const advisorCrd = text(resolved.advisorCrd ?? resolved.advisor_crd);
+      const rawKind = text(resolved.actionKind ?? resolved.action_kind);
+      const actionPhrase =
+        rawKind === "consultation_booking" ? "consultation booking request" : "advisor enquiry";
+      const crdPart = advisorCrd ? ` (CRD ${advisorCrd})` : "";
+      return `Send your ${actionPhrase} to ${advisorName}${crdPart}. Nothing is shared beyond what you approve, and fees are confirmed in writing before any payment.`;
+    }
     default: {
       const ready = `One is ready to ${midSentence(cleanLabel)}.`;
       return options?.requiresConfirmation === true
@@ -216,6 +233,36 @@ export function directMessageProposal(slots: Record<string, unknown>) {
       typeof clientMessageId !== "string" ||
       !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(clientMessageId)) return null;
   return { personRef: personRef.trim(), name: name.trim(), body: body.trim(), clientMessageId };
+}
+
+/** Review preview and execution must read the exact same advisor enquiry fields. */
+export function resolveAdvisorReviewCreateFields(slots: Record<string, unknown>) {
+  const advisorCrd = text(slots.advisorCrd ?? slots.advisor_crd);
+  const messageText = text(slots.message ?? slots.messageText ?? slots.message_text);
+  const advisorName =
+    text(slots.advisorName ?? slots.advisor_name) ||
+    (advisorCrd ? `Advisor CRD ${advisorCrd}` : "this verified advisor");
+  const advisorPersonRef = text(slots.advisorPersonRef ?? slots.advisor_person_ref);
+  const advisorRiaId = text(
+    slots.advisorRiaId ?? slots.advisor_ria_id ?? slots.riaProfileId ?? slots.ria_profile_id,
+  );
+  const rawKind = text(slots.actionKind ?? slots.action_kind);
+  const isBooking = rawKind === "consultation_booking";
+  const preferredSlot = text(slots.preferredSlot ?? slots.preferred_slot);
+  const outboundMessage =
+    messageText && preferredSlot
+      ? `${messageText}\n\nPreferred time: ${preferredSlot}`
+      : messageText;
+  return {
+    advisorCrd,
+    advisorName,
+    advisorPersonRef,
+    advisorRiaId,
+    isBooking,
+    preferredSlot,
+    messageText,
+    outboundMessage,
+  } as const;
 }
 
 /** A label alone cannot authorize a write from a completed native turn. */
@@ -254,6 +301,57 @@ export function nativeActionReview(actionId: string, slots: Record<string, unkno
     if (theme === "light" || theme === "dark" || theme === "system") {
       return { summary: `Switch to the ${theme} theme?`, details: [] };
     }
+  }
+  if (actionId === "finance.commit_portfolio_artifact") {
+    const artifactId = text(slots.artifact_id ?? slots.artifactId);
+    const contentSha256 = text(slots.content_sha256 ?? slots.contentSha256);
+    if (!artifactId || !/^[0-9a-f]{64}$/i.test(contentSha256)) {
+      return null;
+    }
+    const fileName = text(slots.file_name ?? slots.fileName);
+    const observationDate = text(slots.observation_date ?? slots.observationDate);
+    const rawCount = slots.holding_count ?? slots.holdingCount;
+    const holdingCount =
+      typeof rawCount === "number" && Number.isInteger(rawCount) && rawCount > 0 ? rawCount : null;
+    const details: Array<{ label: string; value: string }> = [];
+    if (fileName) details.push({ label: "Statement", value: fileName });
+    if (holdingCount !== null) {
+      details.push({
+        label: "Holdings",
+        value: `${holdingCount} position${holdingCount === 1 ? "" : "s"}`,
+      });
+    }
+    if (observationDate) details.push({ label: "Statement date", value: observationDate });
+    return {
+      summary: fileName
+        ? `Save the reviewed holdings from ${fileName} to your encrypted vault?`
+        : "Save the reviewed statement holdings to your encrypted vault?",
+      details,
+    };
+  }
+  if (actionId === "advisor_reviews.create") {
+    const resolved = resolveAdvisorReviewCreateFields(slots);
+    if (!resolved.advisorCrd || !resolved.messageText) {
+      return null;
+    }
+    const details: Array<{ label: string; value: string }> = [
+      { label: "Advisor", value: `${resolved.advisorName} (CRD ${resolved.advisorCrd})` },
+      { label: "Request type", value: resolved.isBooking ? "Consultation booking" : "Advisor enquiry" },
+    ];
+    if (resolved.preferredSlot) {
+      details.push({ label: "Preferred time", value: resolved.preferredSlot });
+    }
+    details.push({ label: "Message", value: resolved.messageText });
+    details.push({
+      label: "Terms",
+      value: "Nothing is shared beyond what you approve; fees are confirmed in writing before any payment.",
+    });
+    return {
+      summary: resolved.isBooking
+        ? `Request a consultation with ${resolved.advisorName}?`
+        : `Send your enquiry to ${resolved.advisorName}?`,
+      details,
+    };
   }
   return null;
 }

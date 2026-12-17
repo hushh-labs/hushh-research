@@ -60,7 +60,7 @@ import {
 } from "@/lib/pkm/pkm-save-job";
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
 import { chatNavigation, chatRenameReceipt, openReviewedChat, titleRevision } from "@/lib/agent/chat-navigation";
-import { coreFileReplacement, describeDirectiveForOwner, directMessageProposal, nativeActionReview } from "@/lib/agent/action-directive-summary";
+import { coreFileReplacement, describeDirectiveForOwner, directMessageProposal, nativeActionReview, resolveAdvisorReviewCreateFields } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
 import { OnePresenceAvatar, resolveOnePresenceState } from "@/components/agent/one-presence-avatar";
@@ -542,7 +542,11 @@ import {
   type DelegateResult,
 } from "@/lib/agent/specialist-directive-runtime";
 import { useKaiSession } from "@/lib/stores/kai-session-store";
-import { ROUTES, buildGmailWorkspaceRoute } from "@/lib/navigation/routes";
+import {
+  ROUTES,
+  buildGmailWorkspaceRoute,
+  buildMarketplaceRiaProfileRoute,
+} from "@/lib/navigation/routes";
 import { MailAttentionStack } from "@/components/agent/mail-attention-stack";
 import {
   OpenEndedOwnerFulfillmentCard,
@@ -1537,6 +1541,10 @@ export function AgentChatWorkspace({
     writeAttachment(value);
   }, [cancelRetryForDraftEdit, writeAttachment]);
   const [textAttachmentEditorOpen, setTextAttachmentEditorOpen] = useState(false);
+  const [selectedFollowUp, setSelectedFollowUp] = useState<{
+    messageId: string;
+    suggestion: string;
+  } | null>(null);
   useEffect(() => { setTextAttachmentEditorOpen(false); }, [composerDraft.context, applicationOwnerId, isVaultUnlocked, isPuppySurface]);
   // A selected search result is session-only; chat receives its opaque reference
   // separately from the human prompt and rechecks it against live Drive.
@@ -2953,6 +2961,7 @@ export function AgentChatWorkspace({
     () => null,
   );
   const [composerImportDismissed, setComposerImportDismissed] = useState(false);
+  const [composerImportRequested, setComposerImportRequested] = useState(false);
   const handleImportAttachedPortfolio = useCallback(
     (localId: string, file: File) => {
       if (!applicationOwnerId || !isVaultUnlocked || !vaultKey || !vaultOwnerToken) {
@@ -2960,6 +2969,7 @@ export function AgentChatWorkspace({
         return;
       }
       setComposerImportDismissed(false);
+      setComposerImportRequested(false);
       const outcome = tryStartAttachedPortfolioImport({
         offerId: COMPOSER_PORTFOLIO_IMPORT_OFFER_ID,
         userId: applicationOwnerId,
@@ -2977,8 +2987,9 @@ export function AgentChatWorkspace({
   const showComposerImportCard = Boolean(
     !composerImportDismissed &&
       applicationOwnerId &&
-      directStatementImport?.userId === applicationOwnerId &&
-      directStatementImport.offerId === COMPOSER_PORTFOLIO_IMPORT_OFFER_ID,
+      (composerImportRequested ||
+        (directStatementImport?.userId === applicationOwnerId &&
+          directStatementImport.offerId === COMPOSER_PORTFOLIO_IMPORT_OFFER_ID)),
   );
   const canSend =
     !recoveryInspectionPending &&
@@ -8363,25 +8374,22 @@ export function AgentChatWorkspace({
       }
 
       if (toolEvent.actionId === "advisor_reviews.create") {
-        const advisorCrd = String(
-          toolEvent.slots?.advisorCrd ?? toolEvent.slots?.advisor_crd ?? "",
-        ).trim();
-        const advisorName = String(
-          toolEvent.slots?.advisorName ?? toolEvent.slots?.advisor_name ?? "the verified advisor",
-        ).trim();
-        const advisorPersonRef = String(
-          toolEvent.slots?.advisorPersonRef ?? toolEvent.slots?.advisor_person_ref ?? "",
-        ).trim();
-        const messageText = String(toolEvent.slots?.message ?? "").trim();
+        const {
+          advisorCrd,
+          advisorName,
+          advisorPersonRef,
+          advisorRiaId,
+          outboundMessage,
+        } = resolveAdvisorReviewCreateFields(toolEvent.slots ?? {});
         const idToken = await ApiService.getFirebaseIdToken();
-        if (advisorPersonRef && messageText && idToken) {
+        if (advisorPersonRef && outboundMessage && idToken) {
           try {
             const { DirectMessagesService } = await import(
               "@/lib/services/direct-messages-service"
             );
             await DirectMessagesService.sendMessage({
               idToken,
-              content: messageText,
+              content: outboundMessage,
               recipientPersonRef: advisorPersonRef,
             });
             toast.success(`Sent your advisor enquiry to ${advisorName}.`);
@@ -8396,9 +8404,11 @@ export function AgentChatWorkspace({
             // Fall through to opening the verified advisor review card in-app if not yet connected.
           }
         }
-        const targetHref = advisorCrd
-          ? `/one/finance/advisors/${encodeURIComponent(advisorCrd)}`
-          : "/one/finance/advisors";
+        const targetHref = advisorRiaId
+          ? buildMarketplaceRiaProfileRoute(advisorRiaId)
+          : advisorPersonRef
+            ? `/people/${encodeURIComponent(advisorPersonRef)}`
+            : ROUTES.MARKETPLACE;
         router.push(targetHref);
         return {
           status: "succeeded",
@@ -8471,6 +8481,121 @@ export function AgentChatWorkspace({
             error instanceof Error && error.message
               ? error.message
               : "Could not save that request pricing update right now.";
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: reason,
+          };
+        }
+      }
+
+      if (toolEvent.actionId === "finance.review_portfolio_import") {
+        if (!reviewIsCurrent()) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "This statement review request has expired.",
+          };
+        }
+        if (userId) {
+          const { requestOpenChatStatementReview } = await import(
+            "@/lib/kai/import/chat-statement-import"
+          );
+          if (requestOpenChatStatementReview(userId)) {
+            setComposerImportDismissed(false);
+            return {
+              status: "succeeded",
+              actionId: toolEvent.actionId,
+              label: toolEvent.label,
+              routeBefore: pathname,
+              resultSummary:
+                "Opened your holdings review card so you can inspect positions and confirm saving to your encrypted vault.",
+            };
+          }
+        }
+        // Stay inside Chat instead of silently navigating away to /kai/import.
+        // Surface the inline statement upload card so the owner can upload or link Plaid in place.
+        setComposerImportDismissed(false);
+        setComposerImportRequested(true);
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary:
+            "Opened the statement upload card in chat. Upload a brokerage statement or link via Plaid to review holdings before saving to your encrypted vault.",
+        };
+      }
+
+      if (toolEvent.actionId === "finance.commit_portfolio_artifact") {
+        if (!reviewIsCurrent()) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "This review has expired. Nothing was saved to your vault.",
+          };
+        }
+        const artifactId = String(
+          toolEvent.slots?.artifact_id ?? toolEvent.slots?.artifactId ?? "",
+        ).trim();
+        const contentSha256 = String(
+          toolEvent.slots?.content_sha256 ?? toolEvent.slots?.contentSha256 ?? "",
+        ).trim();
+        const fileName = String(
+          toolEvent.slots?.file_name ?? toolEvent.slots?.fileName ?? "",
+        ).trim();
+        if (!userId || !vaultKey || !token) {
+          return {
+            status: "failed",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: "Unlock your vault before saving this imported portfolio.",
+          };
+        }
+        try {
+          const { commitStagedChatStatementImport } = await import(
+            "@/lib/kai/import/chat-statement-import"
+          );
+          const committed = await commitStagedChatStatementImport({
+            userId,
+            vaultKey,
+            vaultOwnerToken: token,
+            artifactId: artifactId || null,
+            contentSha256: contentSha256 || null,
+            fileName: fileName || null,
+            reviewIsCurrent,
+          });
+          if (!reviewIsCurrent()) {
+            return {
+              status: "failed",
+              actionId: toolEvent.actionId,
+              label: toolEvent.label,
+              routeBefore: pathname,
+              resultSummary: "This review expired before the save could be confirmed.",
+            };
+          }
+          toast.success(
+            `Saved ${committed.holdingsCount} holding${committed.holdingsCount === 1 ? "" : "s"} to your encrypted vault.`,
+          );
+          return {
+            status: "succeeded",
+            actionId: toolEvent.actionId,
+            label: toolEvent.label,
+            routeBefore: pathname,
+            resultSummary: `Saved ${committed.holdingsCount} verified holdings to your encrypted vault.`,
+          };
+        } catch (error) {
+          const reason =
+            error instanceof Error && error.message
+              ? error.message
+              : "Could not save this portfolio to your encrypted vault right now.";
           return {
             status: "failed",
             actionId: toolEvent.actionId,
@@ -12467,6 +12592,9 @@ export function AgentChatWorkspace({
   const latestSuggestionBlocked = useRef(suggestionBlocked);
   latestSuggestionBlocked.current = suggestionBlocked;
   const suggestionsDisabled = suggestionBlocked || pendingSuggestionScope === responseScope;
+  useEffect(() => {
+    setSelectedFollowUp(null);
+  }, [applicationOwnerId, conversationId, vaultSessionEpoch, isVaultUnlocked]);
   const renderChatOnboarding = (slot: Parameters<typeof ChatOnboardingTurns>[0]["slot"]) => (
     <ChatOnboardingTurns
       controller={{
@@ -12929,11 +13057,30 @@ export function AgentChatWorkspace({
     }
   }, [applicationOwnerId, hasChatAccess]);
   const submitSuggestedPrompt = (prompt: string) => {
-    const current = () => latestResponseScope.current === responseScope && isVaultSessionEpochCurrent(vaultSessionEpoch);
-    if (!current() || !prompt.trim() || suggestionsDisabled || latestSuggestionBlocked.current ||
-        submittingResponseScope.current === responseScope) return;
+    const current = () =>
+      latestResponseScope.current === responseScope && isVaultSessionEpochCurrent(vaultSessionEpoch);
+    if (
+      !current() ||
+      !prompt.trim() ||
+      suggestionsDisabled ||
+      latestSuggestionBlocked.current ||
+      submittingResponseScope.current === responseScope
+    ) {
+      return;
+    }
     submittingResponseScope.current = responseScope;
     setPendingSuggestionScope(responseScope);
+    const activeFollowUpMessageId =
+      responseControls === "follow-ups" ? latestVisibleMessage?.id ?? null : null;
+    if (activeFollowUpMessageId) {
+      setSelectedFollowUp({ messageId: activeFollowUpMessageId, suggestion: prompt });
+    }
+    const clearSelectedFollowUp = () => {
+      if (!activeFollowUpMessageId) return;
+      setSelectedFollowUp((prev) =>
+        prev?.messageId === activeFollowUpMessageId && prev.suggestion === prompt ? null : prev,
+      );
+    };
     transcriptUserScrollRef.current = false;
     transcriptStuckToEndRef.current = true;
     submittedBaselineMessageIdRef.current = messages[messages.length - 1]?.id ?? null;
@@ -12945,7 +13092,8 @@ export function AgentChatWorkspace({
     setLongPromptAttachment(null);
     setComposerExpanded(false);
     const restorePrompt = () => {
-      if (current()) setInput(draft => draft || prompt);
+      clearSelectedFollowUp();
+      if (current()) setInput((draft) => draft || prompt);
     };
     void enqueueGuardedTurn({
       typedText: prompt,
@@ -12953,11 +13101,17 @@ export function AgentChatWorkspace({
       fromPaste: false,
       isSuggestionCurrent: () => current() && !latestSuggestionBlocked.current,
       onRefused: restorePrompt,
-    }).catch(() => {
-      if (!current()) return;
-      restorePrompt();
-      toast.error("Couldn’t send that suggestion. Try again.");
-    }).finally(() => {
+    }).then(
+      (accepted) => {
+        if (!accepted) clearSelectedFollowUp();
+      },
+      () => {
+        clearSelectedFollowUp();
+        if (!current()) return;
+        restorePrompt();
+        toast.error("Couldn’t send that suggestion. Try again.");
+      },
+    ).finally(() => {
       if (submittingResponseScope.current !== responseScope) return;
       submittingResponseScope.current = null;
       setPendingSuggestionScope(null);
@@ -13228,6 +13382,10 @@ export function AgentChatWorkspace({
                   ...message,
                   locationChatProposal: proposal,
                 }));
+              },
+              onFollowUpSuggestions: (followUps) => {
+                if (!isStillMirroring()) return;
+                updateMessage(mirrorMessageId, (message) => ({ ...message, followUps }));
               },
               onThinkingSummary: (chunk) => {
                 if (!isStillMirroring() || !chunk) return;
@@ -15353,14 +15511,31 @@ export function AgentChatWorkspace({
                         liveNativeVisual.complete && message.id === latestTranscriptMessageId}
                       allowFinancePreviewStart={message.id === latestTranscriptMessageId}
                       onConfirmFinanceAnalysis={async (confirmation) => {
-                        if (!applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken ||
-                            message.id !== latestFinanceMessageIdRef.current) return;
+                        if (!applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken) return;
+                        const activeSurfaces =
+                          liveNativeVisual?.assistantMessageId === message.id
+                            ? liveNativeVisual.surfaces
+                            : message.nativeSurfaces;
+                        const hasInlineStockPreview = Boolean(
+                          activeSurfaces &&
+                            [...activeSurfaces.values()].some(
+                              (surface) => surface.dataModel?.surfaceKind === "stock_preview",
+                            ),
+                        );
+                        if (hasInlineStockPreview && message.id === latestVisibleMessage?.id) {
+                          dispatchSuggestedPrompt(confirmation);
+                          return;
+                        }
+                        if (message.id !== latestFinanceMessageIdRef.current) return;
                         const session = peekActiveAgentTurnSession(applicationOwnerId, snapshotVaultSessionEpoch());
                         const visual = session?.nativeVisual;
                         const nativePreview = session?.conversationId === conversationIdRef.current &&
                           visual?.complete && visual.assistantMessageId === message.id &&
-                          [...visual.surfaces.values()].some(surface =>
-                            surface.components.get("root")?.component === "FinanceStockPreview");
+                          [...visual.surfaces.values()].some(
+                            (surface) =>
+                              surface.components.get("root")?.component === "FinanceStockPreview" ||
+                              surface.dataModel?.surfaceKind === "stock_preview",
+                          );
                         if (!message.liveFinancePreview && !nativePreview) return;
                         await executeConfirmedFinanceAnalysis(confirmation, {
                           userId: applicationOwnerId, router, appRuntimeState: appRuntimeStateRef.current,
@@ -15789,6 +15964,9 @@ export function AgentChatWorkspace({
                     suggestions={visibleFollowUps(
                       message, responseControls === "follow-ups" ? latestVisibleMessage?.id : undefined, responseActionBusy,
                     )}
+                    selectedSuggestion={
+                      selectedFollowUp?.messageId === message.id ? selectedFollowUp.suggestion : null
+                    }
                     disabled={suggestionsDisabled}
                     onSelect={submitSuggestedPrompt}
                   />
@@ -17001,16 +17179,22 @@ export function AgentChatWorkspace({
                         hasChatAccess && !suggestionsDisabled
                           ? (prompt) => {
                               setComposerImportDismissed(true);
+                              setComposerImportRequested(false);
                               dispatchSuggestedPrompt(prompt);
                             }
                           : undefined
                       }
                     />
-                    {directStatementImport?.phase === "saved" || directStatementImport?.phase === "failed" ? (
+                    {composerImportRequested ||
+                    directStatementImport?.phase === "saved" ||
+                    directStatementImport?.phase === "failed" ? (
                       <div className="flex justify-end px-1">
                         <button
                           type="button"
-                          onClick={() => setComposerImportDismissed(true)}
+                          onClick={() => {
+                            setComposerImportDismissed(true);
+                            setComposerImportRequested(false);
+                          }}
                           className="text-xs text-muted-foreground hover:text-foreground"
                         >
                           Dismiss
