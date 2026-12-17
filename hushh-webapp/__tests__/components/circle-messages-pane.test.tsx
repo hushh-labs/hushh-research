@@ -336,7 +336,7 @@ describe("CircleMessagesPane saved selection", () => {
     const create = await screen.findByRole("dialog", { name: "Create circle", exact: true });
     fireEvent.change(within(create).getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
     mocks.listCircles.mockRejectedValue(new Error("synthetic directory failure"));
-    fireEvent.click(within(create).getByRole("button", { name: "Next", exact: true }));
+    fireEvent.click(within(create).getByRole("button", { name: "Create circle", exact: true }));
     fireEvent.click(await within(create).findByRole("button", { name: "Add people later" }));
     expect(await within(create).findByRole("alert")).toHaveTextContent("Your circle was saved");
     expect(mocks.create).toHaveBeenCalledExactlyOnceWith({ vaultOwnerToken: "vault-token", name: "Roommates", kind: "family" });
@@ -357,7 +357,7 @@ describe("CircleMessagesPane saved selection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create circle", exact: true }));
     const create = await screen.findByRole("dialog", { name: "Create circle", exact: true });
     fireEvent.change(within(create).getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(within(create).getByRole("button", { name: "Next", exact: true }));
+    fireEvent.click(within(create).getByRole("button", { name: "Create circle", exact: true }));
     await within(create).findByRole("button", { name: "Add people later" });
     act(() => { expect(unwindBackLayer(ROUTES.ONE_MESSAGES, new URLSearchParams())).toBe(true); });
     expect(within(create).getByRole("textbox", { name: "Circle name" })).toHaveValue("Roommates");
@@ -400,7 +400,7 @@ describe("CircleMessagesPane saved selection", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create circle", exact: true }));
     const create = await screen.findByRole("dialog", { name: "Create circle", exact: true });
     fireEvent.change(within(create).getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(within(create).getByRole("button", { name: "Next", exact: true }));
+    fireEvent.click(within(create).getByRole("button", { name: "Create circle", exact: true }));
     await within(create).findByRole("button", { name: "Add people later" });
     await waitFor(() => expect(mocks.listCircles).toHaveBeenCalledTimes(2));
     let finish!: (items: OneLocationCircleSummary[]) => void;

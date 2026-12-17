@@ -5,6 +5,7 @@ import { ArrowLeft, Loader2, MapPin, Pencil } from "@/components/icons";
 import { Button } from "@/components/ui/button";
 import { SHELL_ICON_BUTTON_CLASSNAME } from "@/components/app-ui/shell-action-surface-base";
 import { OnboardingOptionSheet } from "./onboarding-option-sheet";
+import { LocationPermissionRecoveryCard } from "../location-permission-recovery-card";
 import {
   COMPACT_ONBOARDING_COLUMNS_CLASSNAME,
   COMPACT_ONBOARDING_INSETS_CLASSNAME,
@@ -13,7 +14,7 @@ import { cn } from "@/lib/utils";
 
 export const ONBOARDING_PLACE_TITLE = "Save your first place";
 export const ONBOARDING_PLACE_SUBTITLE =
-  "Pin a familiar place for quick check-ins and trusted sharing.";
+  "Save places like home and work. Then you can share your location and check in with one tap.";
 
 export function OnboardingPlaceScreen({
   map,
@@ -32,6 +33,8 @@ export function OnboardingPlaceScreen({
   error,
   saveFailed,
   locationAccessBlocked,
+  locationBlocked,
+  saveBlockedReason,
   onOpenLocationSettings,
   onBack,
   onRequestLocation,
@@ -54,6 +57,8 @@ export function OnboardingPlaceScreen({
   error: string | null;
   saveFailed: boolean;
   locationAccessBlocked: boolean;
+  locationBlocked?: boolean;
+  saveBlockedReason?: string | null;
   onOpenLocationSettings?: () => void;
   onBack: () => void;
   onRequestLocation?: () => void;
@@ -66,6 +71,7 @@ export function OnboardingPlaceScreen({
     onEditingChange?.(next);
   };
   const addressSummaryId = useId();
+  const isLocationBlocked = Boolean(locationBlocked ?? locationAccessBlocked);
   return (
     <div
       data-testid="one-location-onboarding-place-screen"
@@ -122,14 +128,22 @@ export function OnboardingPlaceScreen({
             </span>
             <Pencil className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
           </button>
-          {!saved ? categoryPicker : null}
+          {!saved && hasPoint ? categoryPicker : null}
           {saved ? <p data-location-type-role="row-description" className="text-center text-muted-foreground">Place saved.</p> : null}
-          {error ? <p role="status" data-location-type-role="status" className="text-center text-[color:var(--app-destructive)]">{error}</p> : null}
-          {locationAccessBlocked && (onOpenLocationSettings ? (
-            <button type="button" onClick={onOpenLocationSettings} disabled={busy} className="min-h-11 text-[color:var(--app-accent)]">Open location settings</button>
-          ) : (
-            <p data-location-type-role="helper" className="text-center text-muted-foreground">Allow Location in your browser’s site settings and turn on device Location, then retry.</p>
-          ))}
+          {error ? <p role="status" data-location-type-role="status" className="text-left text-[color:var(--app-destructive)]">{error}</p> : null}
+          {!error && !saved && hasPoint && !canSave && saveBlockedReason ? (
+            <p role="status" data-location-type-role="helper" className="text-left text-xs text-muted-foreground">
+              {saveBlockedReason}
+            </p>
+          ) : null}
+          {isLocationBlocked ? (
+            <LocationPermissionRecoveryCard
+              blocked={isLocationBlocked}
+              busy={capturing}
+              onRetry={() => onRequestLocation?.()}
+              onOpenSettings={onOpenLocationSettings}
+            />
+          ) : null}
           <footer className="shrink-0 pt-1">
             <Button
               type="button"

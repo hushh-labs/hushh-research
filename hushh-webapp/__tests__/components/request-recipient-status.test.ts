@@ -120,8 +120,8 @@ describe("someone you already asked", () => {
       ],
     });
 
-    expect(status.subtitle).toBe("Request expired · Ask again");
-    expect(status.statusLabel).toBe("Expired");
+    expect(status.subtitle).toMatch(/^Your request ended on .+\. Ask again\.$/);
+    expect(status.statusLabel).toBeUndefined();
     expect(status.selectable).toBe(true);
     expect(status.pendingRequestId).toBeUndefined();
   });
@@ -131,9 +131,12 @@ describe("someone you already asked", () => {
       expiresAt: new Date(NOW).toISOString(),
       requestedAt: new Date(NOW - 60_000).toISOString(),
     });
-    expect(statusFor({ requestedByMe: [explicit] }).statusLabel).toBe(
-      "Expired",
+    const explicitStatus = statusFor({ requestedByMe: [explicit] });
+    expect(explicitStatus.statusLabel).toBeUndefined();
+    expect(explicitStatus.subtitle).toMatch(
+      /^Your request ended on .+\. Ask again\.$/,
     );
+    expect(explicitStatus.selectable).toBe(true);
 
     const linked = request({
       expiresAt: null,
