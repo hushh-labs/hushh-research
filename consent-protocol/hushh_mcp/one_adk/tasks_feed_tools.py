@@ -830,33 +830,46 @@ async def dismiss_feed_item(
             "message": "Could not dismiss that Feed item right now.",
         }
 
-    dismissal_token = str(result.get("dismissal_token") or "") if isinstance(result, dict) else ""
-    dismissed = bool(result.get("dismissed", True)) if isinstance(result, dict) else True
-    if not dismissed:
+    payload = result if isinstance(result, dict) else {}
+    dismissal_token = str(payload.get("dismissal_token") or "")
+    if not bool(payload.get("dismissed", True)):
         return {
             "status": "not_found",
             "code": "FEED_ITEM_NOT_FOUND",
             "message": "That Feed item is no longer active.",
         }
-    directive = {
-        "kind": "action",
-        "payload": {
-            "actionId": "feed.dismiss_item",
-            "type": "feed.item_dismissed",
-            "itemId": numeric_id,
-            "dismissalToken": dismissal_token or None,
-            "undoable": bool(dismissal_token),
-        },
-    }
-    tool_context.state[f"{STATE_PENDING_DIRECTIVE}:feed_dismiss"] = directive
+    if payload.get("client_handoff") is True:
+        # The signed pod Feed is read-only: the person's confirmation card is
+        # the dismissal, so nothing is reported as done before they tap it.
+        directive = {
+            "kind": "action",
+            "payload": {
+                "actionId": "feed.dismiss_item",
+                "type": "feed.item_dismissed",
+                "itemId": numeric_id,
+            },
+        }
+        tool_context.state[f"{STATE_PENDING_DIRECTIVE}:feed_dismiss"] = directive
+        return {
+            "status": "confirmation_required",
+            "item_id": numeric_id,
+            "dismissed": False,
+            "directive": directive,
+            "message": "Confirm in chat to dismiss it.",
+        }
+    # Already dismissed here. No card: a second dismissal has nothing to do, and
+    # a row hidden earlier (or on another device) returns no new Undo token.
     return {
         "status": "ok",
         "item_id": numeric_id,
         "dismissed": True,
         "dismissal_token": dismissal_token or None,
         "undoable": bool(dismissal_token),
-        "directive": directive,
-        "message": "Dismissed that Feed item.",
+        "message": (
+            "Dismissed that Feed item."
+            if dismissal_token
+            else "That Feed item was already dismissed."
+        ),
     }
 
 

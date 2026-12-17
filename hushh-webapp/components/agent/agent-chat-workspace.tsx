@@ -685,6 +685,7 @@ import {
 } from "@/lib/services/gmail-information-requests-service";
 
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
+import { feedDismissOutcome } from "@/lib/agent/feed-dismiss-outcome";
 import {
   AGENT_PKM_CAPTURE_DEADLINE_MS,
   AGENT_PKM_EXPLICIT_SAVE_DEADLINE_MS,
@@ -8687,37 +8688,30 @@ export function AgentChatWorkspace({
           };
         }
         const { FeedService } = await import("@/lib/services/feed-service");
-        const dismissal = await FeedService.dismiss({ idToken, userId, itemId });
-        if (!dismissal) {
-          return {
-            status: "failed",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary: "Could not dismiss that Feed item right now.",
-          };
-        }
-        toast.success("Feed item dismissed.", {
-          action: {
-            label: "Undo",
-            onClick: () => {
-              void FeedService.restore({
-                idToken,
-                userId,
-                itemId,
-                dismissalToken: dismissal.token,
-              }).then(() => {
-                toast.success("Feed item restored.");
-              });
+        const outcome = feedDismissOutcome(await FeedService.dismiss({ idToken, userId, itemId }));
+        if (outcome.kind === "dismissed") {
+          toast.success("Feed item dismissed.", {
+            action: {
+              label: "Undo",
+              onClick: () => {
+                void FeedService.restore({
+                  idToken,
+                  userId,
+                  itemId,
+                  dismissalToken: outcome.undoToken,
+                }).then(() => {
+                  toast.success("Feed item restored.");
+                });
+              },
             },
-          },
-        });
+          });
+        }
         return {
           status: "succeeded",
           actionId: toolEvent.actionId,
           label: toolEvent.label,
           routeBefore: pathname,
-          resultSummary: "Dismissed that Feed item.",
+          resultSummary: outcome.summary,
         };
       }
 
