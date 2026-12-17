@@ -25,7 +25,7 @@ import { ArrowLeft, Archive, ArchiveRestore, Lock, LogOut, MoreHorizontal, Pin, 
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
-import { emitOneLocationStateChanged } from "@/lib/one-location/one-location-state-events";
+import { dispatchOneLocationStateChanged } from "@/lib/one-location/one-location-state-events";
 import { toast } from "sonner";
 import styles from "./circle-messages-pane.module.css";
 import peopleStyles from "@/components/direct-messages/direct-messages-page.module.css";
@@ -345,7 +345,7 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
       if (selectedId === target.id) {
         closeThread();
       }
-      emitOneLocationStateChanged({
+      dispatchOneLocationStateChanged({
         userId: ownerId,
         domains: ["circles"],
         reason: isOwner ? "location_circle_deleted" : "location_circle_member_removed",
