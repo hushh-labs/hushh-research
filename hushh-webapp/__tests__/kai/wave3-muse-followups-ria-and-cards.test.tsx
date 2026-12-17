@@ -508,7 +508,8 @@ describe("Wave 3 Muse-grade Finance follow-ups, RIA review, consent, vault isola
 
     const { container } = render(<SymbolAvatar symbol="RLAY" name="Relay Therapeutics" size="md" />);
     const avatar = container.querySelector("[data-symbol-avatar]")!;
-    expect(avatar.className).toContain("bg-muted/60");
+    expect(avatar).toHaveTextContent("RL");
+    expect((avatar as HTMLElement).style.background).not.toBe("");
     fireEvent.error(avatar.querySelector("img")!);
     expect(avatar).toHaveTextContent("RL");
   });
