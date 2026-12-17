@@ -182,6 +182,7 @@ const managementVerbs: Partial<Record<MainLocationPlan["action"], readonly [stri
 };
 
 const PAGE_SIZE = 5;
+const MASKED_PHONE_SUFFIX = /\s+-\s+([*•]{2,}[\d*•]*)$/u;
 
 export function locationTextPage<T>(items: readonly T[], page: number, describe: (item: T, index: number) => string) {
   const start = Math.max(0, Math.min(page, Math.ceil(items.length / PAGE_SIZE) - 1)) * PAGE_SIZE;
@@ -213,12 +214,19 @@ export function locationPlanGroups(plans: readonly MainLocationPlan[]) {
 export function locationPlanSentence(plans: readonly MainLocationPlan[], targets: readonly MainLocationTarget[], completed: boolean, includeDecision = true) {
   const first = plans[0];
   if (!first) return "";
-  const names = plans.map(plan => {
+  const people = plans.map(plan => {
     const target = targets.find(target => target.personUserId && target.personUserId === plan.personUserId);
-    const name = plan.personDisplayLabel || target?.label;
-    return !completed && name && target?.detail?.startsWith("Connection") && target.detail !== "Connection"
-      ? `${name} (${target.detail})` : name;
-  })
+    const label = plan.personDisplayLabel || target?.label || "";
+    // The server label can end in masked phone digits ("Name - ****1234").
+    const masked = MASKED_PHONE_SUFFIX.exec(label)?.[1];
+    const name = label.replace(MASKED_PHONE_SUFFIX, "") || target?.label || "";
+    const detail = target?.detail?.startsWith("Connection") && target.detail !== "Connection" ? target.detail : masked;
+    return { name, detail };
+  });
+  // Masked digits only tell apart two people with the same name.
+  const sameName = (name: string) => people.filter(person => canonicalName(person.name) === canonicalName(name)).length > 1 ||
+    targets.filter(target => target.personUserId && canonicalName(target.label) === canonicalName(name)).length > 1;
+  const names = people.map(({ name, detail }) => !completed && name && detail && sameName(name) ? `${name} (${detail})` : name)
     .filter((label): label is string => Boolean(label));
   if (names.length !== plans.length) return "";
   const formatAudience = new Intl.ListFormat("en");
@@ -281,16 +289,24 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
         : term;
   return completed
     ? pin
-      ? `Sent your current location once as a static pin to ${audience}.`
+      ? `Sent your current location once to ${audience}. It does not update.`
       : `Shared your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}.`
     : pin
-      ? `Send your current location once as a static pin to ${audience}${includeDecision ? "? Reply yes to send or no to cancel." : "."}`
+      ? `Send your current location once to ${audience}${includeDecision ? "? It will not update. Reply yes to send or no to cancel." : ". It will not update."}`
       : `Share your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}${includeDecision ? "? Reply yes to share or no to cancel." : "."}`;
 }
 
-export function locationReviewText(plans: readonly MainLocationPlan[], targets: readonly MainLocationTarget[]) {
+/**
+ * The review question. With `confirmLabel` (a button is shown) the question
+ * names that button, so the words and the button always match.
+ */
+export function locationReviewText(plans: readonly MainLocationPlan[], targets: readonly MainLocationTarget[], confirmLabel?: string) {
   const groups = locationPlanGroups(plans);
-  if (groups.length < 2) return locationPlanSentence(plans, targets, false);
+  const decision = confirmLabel ? `Tap ${confirmLabel} or reply yes.` : "Reply yes to confirm or no to cancel.";
+  if (groups.length < 2) {
+    const sentence = locationPlanSentence(plans, targets, false, !confirmLabel);
+    return sentence && confirmLabel ? `${sentence} ${decision}` : sentence;
+  }
   const terms = groups.map(group => locationPlanSentence(group, targets, false, false));
-  return terms.every(Boolean) ? [...terms, "Reply yes to confirm or no to cancel."].join("\n") : "";
+  return terms.every(Boolean) ? [...terms, decision].join("\n") : "";
 }
