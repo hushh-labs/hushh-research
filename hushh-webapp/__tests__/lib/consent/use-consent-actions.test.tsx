@@ -11,6 +11,16 @@ const mocks = vi.hoisted(() => ({
   toastInfo: vi.fn(),
   toastLoading: vi.fn(),
   toastSuccess: vi.fn(),
+  listEntries: vi.fn(),
+  getIdToken: vi.fn(async () => "id-token"),
+}));
+
+vi.mock("@/lib/services/consent-center-service", () => ({
+  ConsentCenterService: { listEntries: mocks.listEntries },
+}));
+
+vi.mock("@/lib/services/auth-service", () => ({
+  AuthService: { getIdToken: mocks.getIdToken },
 }));
 
 vi.mock("sonner", () => ({
@@ -725,33 +735,130 @@ describe("useConsentActions quiet rejections", () => {
     expect(mocks.toastPromise).not.toHaveBeenCalled();
   });
 
-  it("treats a stop of access that already ended as done and refreshes the lists", async () => {
-    mocks.revokeConsent.mockResolvedValueOnce(
-      new Response(JSON.stringify({ detail: "No active consent found for the requested scope" }), {
-        status: 404,
+  const notFound = () =>
+    new Response(
+      JSON.stringify({
+        error: JSON.stringify({
+          detail: { code: "CONSENT_GRANT_NOT_FOUND", message: "No active consent found for the requested grant" },
+        }),
       }),
+      { status: 404 },
     );
-    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
-
-    await act(async () => {
-      await result.current.handleRevoke("attr.profile.city", null, { quiet: true });
-    });
-
-    expect(mocks.onConsentMutated).toHaveBeenCalledWith("user-1");
+  const activePage = (items: Array<Record<string, unknown>>) => ({
+    user_id: "user-1",
+    actor: "investor",
+    surface: "active",
+    query: "",
+    page: 1,
+    limit: 100,
+    total: items.length,
+    has_more: false,
+    items,
   });
 
-  it("says the stop already happened when the grant had ended", async () => {
-    mocks.revokeConsent.mockResolvedValueOnce(new Response("{}", { status: 404 }));
+  it("says access already ended only after the server confirms nothing live remains", async () => {
+    mocks.revokeConsent.mockResolvedValueOnce(notFound());
+    mocks.listEntries.mockResolvedValueOnce(activePage([]));
     const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
 
     await act(async () => {
-      await result.current.handleRevoke("attr.profile.city");
+      await result.current.handleRevoke("attr.profile.city", "req_old");
     });
 
     const { promise, options } = lastToastPromise();
     expect(renderSuccess(options, await promise)).toBe(
       "This access had already ended. Nothing more to stop.",
     );
+    expect(mocks.listEntries).toHaveBeenCalledWith(
+      expect.objectContaining({ surface: "active", force: true }),
+    );
+    expect(mocks.onConsentMutated).toHaveBeenCalledWith("user-1");
+  });
+
+  it("stops the renewed grant of the same person once, by its own request id", async () => {
+    mocks.revokeConsent
+      .mockResolvedValueOnce(notFound())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ lockVault: false }), { status: 200 }));
+    mocks.listEntries.mockResolvedValueOnce(
+      activePage([
+        { scope: "attr.profile.city", request_id: "req_new", counterpart_id: "sam" },
+        { scope: "attr.profile.city", request_id: "req_riya", counterpart_id: "riya" },
+      ]),
+    );
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+
+    await act(async () => {
+      await result.current.handleRevoke("attr.profile.city", "req_old", {
+        quiet: true,
+        counterpartId: "sam",
+      });
+    });
+
+    expect(mocks.revokeConsent).toHaveBeenCalledTimes(2);
+    expect(mocks.revokeConsent.mock.calls[1]?.[0]).toMatchObject({ requestId: "req_new" });
+  });
+
+  it("never says ended when a live grant remains and the person is not known", async () => {
+    mocks.revokeConsent.mockResolvedValueOnce(notFound());
+    mocks.listEntries.mockResolvedValueOnce(
+      activePage([{ scope: "attr.profile.city", request_id: "req_new", counterpart_id: "sam" }]),
+    );
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+
+    const error = await rejection(() =>
+      result.current.handleRevoke("attr.profile.city", "req_old", { quiet: true }),
+    );
+
+    expect(error.message).toBe("Sharing is still on. Try again.");
+    expect(mocks.revokeConsent).toHaveBeenCalledTimes(1);
+    expect(mocks.onConsentMutated).not.toHaveBeenCalled();
+  });
+
+  it("treats a bare 404 from the route as a failure, never as ended", async () => {
+    mocks.revokeConsent.mockResolvedValueOnce(new Response("Not Found", { status: 404 }));
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+
+    const error = await rejection(() =>
+      result.current.handleRevoke("attr.profile.city", "req_1", { quiet: true }),
+    );
+
+    expect(error.message).toBe("Could not stop sharing. Try again.");
+    expect(mocks.listEntries).not.toHaveBeenCalled();
+    expect(mocks.onConsentMutated).not.toHaveBeenCalled();
+  });
+
+  it("says it could not confirm when the re-read fails", async () => {
+    mocks.revokeConsent.mockResolvedValueOnce(notFound());
+    mocks.listEntries.mockRejectedValueOnce(new Error("offline"));
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+
+    const error = await rejection(() =>
+      result.current.handleRevoke("attr.profile.city", "req_1", { quiet: true }),
+    );
+
+    expect(error.message).toBe(
+      "We could not confirm whether sharing stopped. Check Active, then try again.",
+    );
+  });
+
+  it("asks which person when a scope-only stop matches several people", async () => {
+    mocks.revokeConsent.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: JSON.stringify({
+            detail: { code: "CONSENT_GRANT_AMBIGUOUS", message: "More than one person has this access." },
+          }),
+        }),
+        { status: 409 },
+      ),
+    );
+    const { result } = renderHook(() => useConsentActions({ userId: "user-1" }));
+
+    const error = await rejection(() =>
+      result.current.handleRevoke("attr.profile.city", null, { quiet: true }),
+    );
+
+    expect(error.message).toMatch(/More than one person has this access, so nothing was stopped/);
   });
 
   it("keeps the generic stop failure for a server error", async () => {

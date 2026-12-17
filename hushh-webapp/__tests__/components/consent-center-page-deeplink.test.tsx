@@ -2168,7 +2168,7 @@ describe("ConsentCenterPage requestId deep links", () => {
       expect(mocks.handleRevoke).toHaveBeenCalledWith(
         "attr.financial.*",
         "req_active_1",
-        { quiet: true },
+        { quiet: true, counterpartId: "developer:app_kushaltrivedi" },
       ),
     );
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());

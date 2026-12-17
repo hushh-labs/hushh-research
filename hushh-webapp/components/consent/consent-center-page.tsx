@@ -1006,6 +1006,23 @@ function ConsentActiveRequestRow({
   );
 }
 
+/**
+ * The grant a History "stop" aims at: the trail's latest request for that
+ * scope, so stopping never falls back to a bare scope that several people
+ * may hold.
+ */
+export function historyTrailRequestId(
+  entry: ConsentCenterEntry | null | undefined,
+  scope: string,
+): string | null {
+  if (!entry) return null;
+  const trail = (entry.consent_trails || []).find(
+    (candidate) => candidate?.scope === scope && candidate.latest_request_id,
+  );
+  if (trail?.latest_request_id) return String(trail.latest_request_id);
+  return entry.scope === scope && entry.request_id ? entry.request_id : null;
+}
+
 function ConsentHistoryLifecycleDetails({
   entry,
   onRevokeScope,
@@ -2765,11 +2782,11 @@ export function ConsentCenterPage() {
         return;
       }
       if (!entry.scope) return;
-      if (entry.request_id) {
-        void handleRevoke(entry.scope, entry.request_id);
-      } else {
-        void handleRevoke(entry.scope);
-      }
+      // Always aim at this person's grant; a bare scope can match several
+      // people, and the server refuses rather than guess.
+      void handleRevoke(entry.scope, entry.request_id || null, {
+        counterpartId: entry.counterpart_id || null,
+      });
     },
     [
       handleLocationRevoke,
@@ -2938,6 +2955,7 @@ export function ConsentCenterPage() {
       setStoppingScopes((current) => new Set(current).add(scope));
       void handleRevoke(scope, entry.request_id || undefined, {
         quiet: true,
+        counterpartId: entry.counterpart_id || null,
       })
         .then(() => {
           toast.success(`${name} can no longer see your ${label}.`);
@@ -4608,7 +4626,11 @@ export function ConsentCenterPage() {
                   isPaidCalendar,
                   onConfirm: () => {
                     setPendingStopDialog(null);
-                    void handleRevoke(scope);
+                    void handleRevoke(
+                      scope,
+                      historyTrailRequestId(selectedEntry, scope),
+                      { counterpartId: selectedEntry?.counterpart_id || null },
+                    );
                   },
                 });
               }}
