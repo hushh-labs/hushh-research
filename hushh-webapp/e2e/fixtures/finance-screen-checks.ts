@@ -116,7 +116,7 @@ export function registerFinanceScreenChecks(
         const value = overview.getByTestId("portfolio-value-card");
         await expect(value.getByText("CSV", { exact: true })).toBeVisible();
         await expect(value.getByRole("button", { name: "View performance" })).toBeVisible();
-        await expect(value.getByText(/\$680.42.*balance change/)).toBeVisible();
+        await expect(value.getByText(/\$1,680\.42.*since you bought/)).toBeVisible();
         await expect(overview.getByText("Investment return", { exact: true })).toHaveCount(0);
         if (width >= 1024) {
           // The workspace should use the available content width rather than

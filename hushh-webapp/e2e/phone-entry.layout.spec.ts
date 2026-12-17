@@ -113,7 +113,7 @@ for (const viewport of [
 
       const phoneHeading = page.getByRole("heading", {name:"Enter your phone number", exact:true});
       await expect(phoneHeading).toBeVisible();
-      await expect(phoneHeading).toHaveCSS("font-family", /Plus Jakarta Sans/);
+      await expect(phoneHeading).toHaveCSS("font-family", /Google Sans Flex/);
       await expect(phoneHeading).toHaveCSS("font-weight", "600");
       await expect(phoneHeading).toHaveCSS("font-size", viewport.width >= 800 ? "42px" : viewport.width <= 355 ? "28px" : "30px");
       const phoneScene = page.locator('[data-phone-scene="phone"]');

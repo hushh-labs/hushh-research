@@ -156,7 +156,7 @@ export function BookingLinkDialog({
         {error ? <p className={styles.error} role="alert">{error}</p> : null}
         <div className={styles.actions}>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy || !ready}>{busy ? "Creating…" : "Create link"}</Button>
+          <Button type="submit" size="flow" disabled={busy || !ready}>{busy ? "Creating…" : "Create link"}</Button>
         </div>
       </form>
       </>}

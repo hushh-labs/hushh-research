@@ -151,7 +151,7 @@ export function ConsentRowDecisionButtons({
           event.stopPropagation();
           decision.onDecline();
         }}
-        className={cn(DECLINE_ROLE.tile, DECLINE_ROLE.glyph)}
+        className={cn(DECLINE_ROLE.tile, DECLINE_ROLE.glyph, "size-11")}
       >
         <X className="size-5" aria-hidden="true" />
       </Button>
@@ -168,7 +168,7 @@ export function ConsentRowDecisionButtons({
         className={cn(
           ALLOW_ROLE.tile,
           ALLOW_ROLE.glyph,
-          "hover:bg-[color:var(--app-success-surface)]",
+          "size-11 hover:bg-[color:var(--app-success-surface)]",
         )}
       >
         <Check className="size-5" aria-hidden="true" />
