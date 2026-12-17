@@ -360,6 +360,10 @@ export type SaveLocationModalProps = {
   loadingAddress?: boolean;
   /** True while a save is in flight. */
   saving?: boolean;
+  /** Actionable save error shown inline above the Save button. */
+  saveError?: string | null;
+  /** Clear caller-owned save error when inputs change or modal closes. */
+  onClearSaveError?: () => void;
   /** Authenticated Maps search; selected place details replace point + copy. */
   onSearchPlaces?: (input: string) => Promise<SavedLocationPlaceSuggestion[]>;
   onSelectPlace?: (placeId: string) => Promise<void>;
@@ -550,6 +554,8 @@ export function SaveLocationModal({
   address,
   loadingAddress = false,
   saving = false,
+  saveError = null,
+  onClearSaveError,
   onSearchPlaces,
   onSelectPlace,
   mapInitial,
@@ -636,6 +642,15 @@ export function SaveLocationModal({
   // and refill it as it moves, but it must never overwrite an answer someone
   // gave -- a prefill that fights the typing is worse than no prefill.
   const houseOrFlatEditedRef = useRef(false);
+  const customLabelEditedRef = useRef(false);
+  const onClearSaveErrorRef = useRef(onClearSaveError);
+  useEffect(() => {
+    onClearSaveErrorRef.current = onClearSaveError;
+  }, [onClearSaveError]);
+  const clearSaveError = useCallback(() => {
+    setUnifiedSaveError(null);
+    onClearSaveErrorRef.current?.();
+  }, []);
   /**
    * The address line itself, editable and separate from the entrance-detail
    * fields below it -- it IS the detected address, not something inferred from
@@ -686,6 +701,10 @@ export function SaveLocationModal({
   // existing saved place, seed the category/label/detail fields from the
   // provided initial values so the same add flow doubles as an update flow.
   useEffect(() => {
+    if (!open) {
+      onClearSaveErrorRef.current?.();
+      return;
+    }
     if (open) {
       if (unifiedOnboarding && unifiedSessionInitializedRef.current) {
         setUnifiedSaveError(null);
@@ -701,13 +720,19 @@ export function SaveLocationModal({
       setAddressLineValue(null);
       setAddressTouched(false);
       setUnifiedSaveError(null);
-      // Editing keeps the place's own label; a new place opens on the first
-      // label still free, so the primary button is live on arrival instead of
-      // waiting behind "Pick Home, Work or Other first."
-      setCategory(
-        initialCategory ?? defaultSavedLocationCategory(existingLocations),
+      // Onboarding waits for an explicit choice instead of silently pre-naming
+      // a captured place as Home before or after a fix arrives. Settings opens
+      // on the first free singleton label when adding a new place.
+      const nextCategory =
+        initialCategory ??
+        (unifiedOnboarding ? null : defaultSavedLocationCategory(existingLocations));
+      setCategory(nextCategory);
+      const seededLabel = initialCustomLabel ?? "";
+      const trimmedSeed = seededLabel.trim();
+      customLabelEditedRef.current = Boolean(
+        trimmedSeed && trimmedSeed !== "Home" && trimmedSeed !== "Work",
       );
-      setCustomLabel(initialCustomLabel ?? "");
+      setCustomLabel(seededLabel);
       setEditingPlace(false);
       pickedLocationRef.current = null;
       setPickedLocation(null);
@@ -980,8 +1005,9 @@ export function SaveLocationModal({
 
   const submitSave = async (picked?: PickedLocation) => {
     if (!category || !canSave || unifiedSaveInFlightRef.current) return;
+    const trimmedLabel = customLabel.trim();
     const label =
-      category === "other" ? customLabel.trim() || "Other" : undefined;
+      category === "other" ? trimmedLabel || "Other" : trimmedLabel;
     const addressLine = effectiveAddressLine.trim();
     setUnifiedSaveError(null);
     if (unifiedOnboarding) {
@@ -1002,13 +1028,13 @@ export function SaveLocationModal({
         ? unifiedOnboarding
           ? await onSave(
               category,
-              label ?? "",
+              label,
               details,
               addressLine || null,
               picked,
             )
-          : await onSave(category, label ?? "", details, addressLine || null)
-        : await onSave(category, label ?? "");
+          : await onSave(category, label, details, addressLine || null)
+        : await onSave(category, label);
       if (unifiedOnboarding && result === false) {
         setUnifiedSaveError(
           "We couldn't save this place. Your details are still here — try again.",
@@ -1092,10 +1118,49 @@ export function SaveLocationModal({
   ) => {
     if (key === "houseOrFlat") houseOrFlatEditedRef.current = true;
     setAddressDetails((current) => ({ ...current, [key]: value }));
+    clearSaveError();
+  };
+
+  const handleCategoryChange = (nextCategory: SavedLocationCategory) => {
+    clearSaveError();
+    if (nextCategory === category) return;
+    setCategory(nextCategory);
+    const trimmed = customLabel.trim();
+    const shouldPrefill =
+      trimmed.length === 0 ||
+      (!customLabelEditedRef.current &&
+        (trimmed === "Home" || trimmed === "Work"));
+    if (shouldPrefill) {
+      customLabelEditedRef.current = false;
+      setCustomLabel(
+        nextCategory === "home"
+          ? "Home"
+          : nextCategory === "work"
+            ? "Work"
+            : "",
+      );
+    }
+  };
+
+  const handleCustomLabelChange = (value: string) => {
+    customLabelEditedRef.current = value.trim().length > 0;
+    setCustomLabel(value);
+    clearSaveError();
+  };
+
+  const handleAddressLineChange = (value: string) => {
+    setAddressLineValue(value);
+    clearSaveError();
+  };
+
+  const handleSkip = () => {
+    clearSaveError();
+    onSkip();
   };
 
   const handleSurfaceOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && !interactionBusy) {
+      clearSaveError();
       if (unifiedOnboarding && onBack) {
         onBack();
         return;
@@ -1111,20 +1176,21 @@ export function SaveLocationModal({
     return true;
   });
   const fields = {
-    address: { label: "Address", placeholder: "Enter the address", maximum: 300, value: effectiveAddressLine, change: setAddressLineValue },
+    address: { label: "Address", placeholder: "Enter the address", maximum: 300, value: effectiveAddressLine, change: handleAddressLineChange },
     house: { label: "House or flat", placeholder: "Optional", maximum: 80, value: addressDetails.houseOrFlat, change: (value: string) => updateAddressDetail("houseOrFlat", value) },
     landmark: { label: "Landmark", placeholder: "Optional", maximum: 100, value: addressDetails.landmark, change: (value: string) => updateAddressDetail("landmark", value) },
-    label: { label: "Place name", placeholder: "Name this place", maximum: 40, value: customLabel, change: setCustomLabel },
+    label: { label: "Place name", placeholder: "Name this place", maximum: 40, value: customLabel, change: handleCustomLabelChange },
   };
   const field = nativeField ? fields[nativeField] : null;
   const nativeSections = field ? [] : [
-    { key: "place", rows: [{ key: "category", label: "Save as", enabled: !interactionBusy, choices: (["home", "work", "other"] as const).map(value => ({ key: value, label: value === "home" ? "Home" : value === "work" ? "Work" : "Other", selected: category === value, run: () => setCategory(value) })) },
-      ...(category === "other" ? [{ key: "label", label: "Place name", detail: customLabel || "Other", enabled: !interactionBusy, run: () => setNativeField("label") }] : []),
+    { key: "place", rows: [{ key: "category", label: "Save as", enabled: !interactionBusy, choices: (["home", "work", "other"] as const).map(value => ({ key: value, label: value === "home" ? "Home" : value === "work" ? "Work" : "Other", selected: category === value, run: () => handleCategoryChange(value) })) },
+      { key: "label", label: "Place name", detail: customLabel || (category === "home" ? "Home" : category === "work" ? "Work" : "Other"), enabled: !interactionBusy, run: () => setNativeField("label") },
       { key: "address", label: "Address · Required", detail: effectiveAddressLine || (loadingAddress ? "Finding address…" : "Enter the address"), enabled: !interactionBusy, run: () => setNativeField("address") },
       ...(collectAddressDetails ? [{ key: "house", label: "House or flat", detail: addressDetails.houseOrFlat || "Optional", enabled: !interactionBusy, run: () => setNativeField("house") }, { key: "landmark", label: "Landmark", detail: addressDetails.landmark || "Optional", enabled: !interactionBusy, run: () => setNativeField("landmark") }] : []),
       ...(canPickOnMap ? [{ key: "pin", label: "Edit pin on map", enabled: !interactionBusy, web: true, run: () => goToSlide(0) }] : []),
     ] },
     { key: "save", rows: [
+      ...(saveError ? [{ key: "save-error", label: saveError }] : []),
       ...(saveBlockedReason ? [{ key: "save-blocked", label: saveBlockedReason }] : []),
       { key: "save", label: saveLabel, prominent: true, enabled: canSave, pending: interactionBusy, run: handleSave },
       { key: "cancel", label: "Cancel", enabled: !interactionBusy, run: () => handleSurfaceOpenChange(false) },
@@ -1187,7 +1253,7 @@ export function SaveLocationModal({
       effectiveAddressLine={effectiveAddressLine}
       addressLineError={addressLineError}
       addressLineErrorId={addressLineErrorId}
-      setAddressLineValue={setAddressLineValue}
+      setAddressLineValue={handleAddressLineChange}
       setAddressTouched={setAddressTouched}
       interactionBusy={interactionBusy}
       deferredUntilVault={deferredUntilVault}
@@ -1195,10 +1261,10 @@ export function SaveLocationModal({
       updateAddressDetail={updateAddressDetail}
       category={category}
       customLabel={customLabel}
-      setCustomLabel={setCustomLabel}
+      setCustomLabel={handleCustomLabelChange}
       controlLabelClassName={controlLabelClassName}
       controlInputClassName={controlInputClassName}
-      categoryPicker={!compactOnboarding ? <SavedLocationCategoryPicker value={category} disabled={interactionBusy} onChange={setCategory} /> : null}
+      categoryPicker={!compactOnboarding ? <SavedLocationCategoryPicker value={category} disabled={interactionBusy} onChange={handleCategoryChange} /> : null}
     />
   );
 
@@ -1239,21 +1305,22 @@ export function SaveLocationModal({
             ) : null}
             address={effectiveAddressLine}
             loadingAddress={loadingAddress}
-            categoryPicker={<SavedLocationCategoryPicker compact value={category} disabled={interactionBusy || onboardingPlaceSaved} onChange={setCategory} />}
+            categoryPicker={<SavedLocationCategoryPicker compact value={category} disabled={interactionBusy || onboardingPlaceSaved} onChange={handleCategoryChange} />}
             details={unifiedDetailFields}
             hasPoint={canPickOnMap}
             canSave={unifiedCanSave}
             busy={interactionBusy}
             capturing={requestingLocation}
             saved={onboardingPlaceSaved}
-            error={locationError || unifiedSaveError}
-            saveFailed={Boolean(unifiedSaveError)}
-            locationAccessBlocked={Boolean(locationError && locationAccessBlocked)}
+            error={locationError || saveError || unifiedSaveError}
+            saveFailed={Boolean(saveError || unifiedSaveError)}
+            saveBlockedReason={saveBlockedReason}
+            locationAccessBlocked={Boolean(locationAccessBlocked && (!canPickOnMap || locationError))}
             onOpenLocationSettings={onOpenLocationSettings}
-            onBack={onBack ?? onSkip}
+            onBack={onBack ?? handleSkip}
             onRequestLocation={onRequestLocation}
-            onSave={onboardingPlaceSaved ? (onContinue ?? onSkip) : handleSave}
-            onLater={onSkip}
+            onSave={onboardingPlaceSaved ? (onContinue ?? handleSkip) : handleSave}
+            onLater={handleSkip}
           />
         </>
       ) : unifiedOnboarding ? (
@@ -1367,12 +1434,13 @@ export function SaveLocationModal({
 
           <footer className="shrink-0 border-t border-border/60 bg-[color:var(--app-primary-surface)] px-4 pb-[calc(env(safe-area-inset-bottom,0px)+12px)] pt-3 sm:px-6">
             <div className="mx-auto w-full max-w-[430px]">
-              {unifiedSaveError ? (
+              {saveError || unifiedSaveError ? (
                 <p data-location-type-role="row-description"
                   role="alert"
-                  className="mb-2 text-center text-[13px] leading-[18px] text-[color:var(--app-destructive)]"
+                  data-testid="save-location-error"
+                  className="mb-2 rounded-[12px] border border-[color:var(--app-destructive)]/30 bg-[color:var(--app-destructive)]/10 px-3.5 py-2.5 text-left text-[13px] font-medium leading-[18px] text-[color:var(--app-destructive)]"
                 >
-                  {unifiedSaveError}
+                  {saveError || unifiedSaveError}
                 </p>
               ) : !mapReady && canPickOnMap ? (
                 <p data-location-type-role="status"
@@ -1513,7 +1581,7 @@ export function SaveLocationModal({
               </DialogTitle>
               <button
                 type="button"
-                onClick={onSkip}
+                onClick={handleSkip}
                 disabled={interactionBusy}
                 aria-label="Close"
                 className={inlineIconButtonClassName}
@@ -1607,7 +1675,7 @@ export function SaveLocationModal({
                 }
                 value={effectiveAddressLine}
                 onChange={(event) => {
-                  setAddressLineValue(event.target.value);
+                  handleAddressLineChange(event.target.value);
                 }}
                 onBlur={() => setAddressTouched(true)}
                 disabled={interactionBusy}
@@ -1707,33 +1775,46 @@ export function SaveLocationModal({
             <SavedLocationCategoryPicker
               value={category}
               disabled={interactionBusy}
-              onChange={setCategory}
+              onChange={handleCategoryChange}
             />
 
-            {category === "other" ? (
-              <div className="[animation:saveLocFadeIn_.2s_ease-out_both]">
-                <label data-location-type-role="form-label"
-                  htmlFor="saved-location-details-custom-label"
-                  className={controlLabelClassName}
-                >
-                  Name it
-                </label>
-                <input data-location-type-role="input"
-                  id="saved-location-details-custom-label"
-                  type="text"
-                  value={customLabel}
-                  onChange={(event) => setCustomLabel(event.target.value)}
-                  disabled={interactionBusy}
-                  maxLength={40}
-                  placeholder="Gym, parents' house"
-                  className={controlInputClassName}
-                />
-              </div>
-            ) : null}
+            <div className="[animation:saveLocFadeIn_.2s_ease-out_both]">
+              <label data-location-type-role="form-label"
+                htmlFor="saved-location-details-custom-label"
+                className={controlLabelClassName}
+              >
+                Name it
+              </label>
+              <input data-location-type-role="input"
+                id="saved-location-details-custom-label"
+                type="text"
+                value={customLabel}
+                onChange={(event) => handleCustomLabelChange(event.target.value)}
+                disabled={interactionBusy}
+                maxLength={40}
+                placeholder={
+                  category === "home"
+                    ? "Home"
+                    : category === "work"
+                      ? "Work"
+                      : "Gym, parents' house"
+                }
+                className={controlInputClassName}
+              />
+            </div>
 
           </div>
 
           <div className={SHEET_FOOTER_CLASSNAME}>
+            {saveError ? (
+              <div
+                role="alert"
+                data-testid="save-location-error"
+                className="rounded-[12px] border border-[color:var(--app-destructive)]/30 bg-[color:var(--app-destructive)]/10 px-3.5 py-2.5 text-left text-[13px] font-medium leading-[18px] text-[color:var(--app-destructive)]"
+              >
+                {saveError}
+              </div>
+            ) : null}
             {/* A disabled primary button with no explanation is the whole of
                   "saving is not working" from the outside. When it is off, say
                   which single thing turns it on. */}
@@ -1761,7 +1842,7 @@ export function SaveLocationModal({
             </button>
             <button data-location-type-role="utility-action"
               type="button"
-              onClick={onSkip}
+              onClick={handleSkip}
               disabled={interactionBusy}
               className={secondaryActionClassName}
             >
@@ -1773,7 +1854,7 @@ export function SaveLocationModal({
         <div {...paneProps}>
           <button
             type="button"
-            onClick={onSkip}
+            onClick={handleSkip}
             disabled={interactionBusy}
             aria-label="Close"
             className={cn(iconButtonClassName, "right-4 top-4")}
@@ -1969,31 +2050,44 @@ export function SaveLocationModal({
           <SavedLocationCategoryPicker
             value={category}
             disabled={interactionBusy}
-            onChange={setCategory}
+            onChange={handleCategoryChange}
           />
 
-          {category === "other" ? (
-            <div className="[animation:saveLocFadeIn_.2s_ease-out_both]">
-              <label data-location-type-role="form-label"
-                htmlFor="saved-location-custom-label"
-                className={controlLabelClassName}
-              >
-                Name it
-              </label>
-              <input data-location-type-role="input"
-                id="saved-location-custom-label"
-                type="text"
-                value={customLabel}
-                onChange={(event) => setCustomLabel(event.target.value)}
-                disabled={interactionBusy}
-                maxLength={40}
-                placeholder="Gym, Mom's house"
-                className={controlInputClassName}
-              />
-            </div>
-          ) : null}
+          <div className="[animation:saveLocFadeIn_.2s_ease-out_both]">
+            <label data-location-type-role="form-label"
+              htmlFor="saved-location-custom-label"
+              className={controlLabelClassName}
+            >
+              Name it
+            </label>
+            <input data-location-type-role="input"
+              id="saved-location-custom-label"
+              type="text"
+              value={customLabel}
+              onChange={(event) => handleCustomLabelChange(event.target.value)}
+              disabled={interactionBusy}
+              maxLength={40}
+              placeholder={
+                category === "home"
+                  ? "Home"
+                  : category === "work"
+                    ? "Work"
+                    : "Gym, Mom's house"
+              }
+              className={controlInputClassName}
+            />
+          </div>
 
           <div className="mt-1 flex flex-col gap-2.5">
+            {saveError ? (
+              <div
+                role="alert"
+                data-testid="save-location-error"
+                className="rounded-[12px] border border-[color:var(--app-destructive)]/30 bg-[color:var(--app-destructive)]/10 px-3.5 py-2.5 text-left text-[13px] font-medium leading-[18px] text-[color:var(--app-destructive)]"
+              >
+                {saveError}
+              </div>
+            ) : null}
             <button data-location-type-role="primary-action"
               type="button"
               onClick={handleSave}
@@ -2010,7 +2104,7 @@ export function SaveLocationModal({
             </button>
             <button data-location-type-role="utility-action"
               type="button"
-              onClick={onSkip}
+              onClick={handleSkip}
               disabled={interactionBusy}
               className={secondaryActionClassName}
             >

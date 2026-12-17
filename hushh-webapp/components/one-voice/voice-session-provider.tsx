@@ -1469,7 +1469,12 @@ export function VoiceSessionProvider({
             firebaseIdToken: firebaseProofRef.current,
             conversationId: input.conversationId,
             client: clientKind,
-            ...(MAIN_CHAT_LOCATION_ENABLED && pathnameRef.current === ROUTES.HOME ? { locationChatReview: true } : {}),
+            ...(MAIN_CHAT_LOCATION_ENABLED &&
+            (pathnameRef.current === ROUTES.HOME ||
+              pathnameRef.current === ROUTES.ONE_LOCATION ||
+              pathnameRef.current?.startsWith(`${ROUTES.ONE_LOCATION}/`))
+              ? { locationChatReview: true }
+              : {}),
           };
         },
         onFrame: (frame) => handleFrame(session, frame),

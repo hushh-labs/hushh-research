@@ -126,7 +126,7 @@ describe("One Location onboarding finale — the map is real", () => {
     fireEvent.click(screen.getByRole("button", { name: /Share/ }));
     expect(props.onShareOnboardingCircleCode).toHaveBeenCalledWith(INVITE);
 
-    fireEvent.click(screen.getByText("Join someone else’s circle"));
+    fireEvent.click(screen.getByText("Join a circle with a code"));
     expect(screen.getByLabelText("Circle code")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -155,7 +155,7 @@ describe("One Location onboarding finale — the copy", () => {
     expect(screen.getByText("Expires in 72 hours")).toBeTruthy();
     expect(screen.getByRole("button", { name: /Copy/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Share/ })).toBeTruthy();
-    expect(screen.getByText("Join someone else’s circle")).toBeTruthy();
+    expect(screen.getByText("Join a circle with a code")).toBeTruthy();
     expect(finishButton()).toBeTruthy();
 
     // What does not, and must not come back. Each of these either restated the

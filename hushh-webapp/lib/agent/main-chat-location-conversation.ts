@@ -108,6 +108,65 @@ export type DirectLocationShare = {
 const canonicalName = (value: string) => normalize(value.normalize("NFKC"));
 const circleName = (value: string) => value.replace(/\s+circle$/u, "");
 
+const MASKED_PHONE_SUFFIX_RE = /\s+[-–—·]\s+(?:[+\d\s()]*[*•●]{2,}[\d*•●\s()-]*)$/u;
+
+function stripMaskedPhoneTail(label: string): string {
+  const trimmed = label.trim();
+  const stripped = trimmed.replace(MASKED_PHONE_SUFFIX_RE, "").trim();
+  return stripped || trimmed;
+}
+
+/**
+ * Strip a trailing masked phone suffix (e.g. "Ankit Kumar Singh - **********9407")
+ * when the contact's base name is unique across the candidate list; retain it
+ * only when two or more contacts share the same base name.
+ */
+export function stripUniqueMaskedPhone(
+  label: string,
+  allLabels: readonly string[],
+): string {
+  const trimmed = label.trim();
+  const base = stripMaskedPhoneTail(trimmed);
+  if (base === trimmed) return trimmed;
+  const canonicalBase = canonicalName(base);
+  const matchingCount = allLabels.filter(
+    (other) => canonicalName(stripMaskedPhoneTail(other)) === canonicalBase,
+  ).length;
+  return matchingCount <= 1 ? base : trimmed;
+}
+
+export function locationConfirmActionLabel(params: {
+  action: MainLocationAction;
+  shareMode?: "live" | "static_pin" | "task_bound" | null;
+  includeEta?: boolean | null;
+}): string | null {
+  switch (params.action) {
+    case "ask":
+      return "Send location request";
+    case "share_live":
+      if (params.shareMode === "static_pin") return "Send current location";
+      if (params.shareMode === "task_bound") return "Share pickup location";
+      if (params.includeEta) return "Share live location & ETA";
+      return "Share live location";
+    case "share_pin":
+      return "Send current location";
+    case "stop":
+      return "Stop sharing";
+    case "extend":
+      return "Extend share";
+    case "ask_extension":
+      return "Ask for more time";
+    case "set_duration":
+      return "Update end time";
+    case "approve":
+      return "Approve request";
+    case "decline":
+      return "Decline request";
+    default:
+      return null;
+  }
+}
+
 // A literal consent witness for the model's proposal. Any unconsumed text,
 // missing term, alternate mode or edited recipient keeps the review step.
 export function directLocationShareTerms(text: string, proposal: MainLocationProposal): Omit<DirectLocationShare, "current"> | null {
@@ -156,6 +215,15 @@ export function sameDirectShareRecipients(left: MainLocationTarget[], right: Mai
   return a.length > 0 && a.length === b.length && new Set(a).size === a.length && a.every((key, index) => key === b[index]);
 }
 
+function directShareLabelMatches(targetLabel: string, planLabel: string) {
+  const target = canonicalName(targetLabel);
+  const plan = canonicalName(planLabel);
+  if (target === plan) return true;
+  // Server plans append a masked phone suffix ("Name - ********8011") from _identity_display_label.
+  const stripped = plan.replace(/\s+-\s+\*{2,}[\d*]+$/u, "");
+  return Boolean(stripped) && stripped === target;
+}
+
 export function exactDirectSharePlans(share: DirectLocationShare, targets: MainLocationTarget[], plans: MainLocationPlan[]) {
   const now = Date.now();
   const requestedEnd = now + share.durationHours * 3_600_000;
@@ -163,7 +231,10 @@ export function exactDirectSharePlans(share: DirectLocationShare, targets: MainL
   // review/clock-skew tolerance instead of rejecting after 60s of user review.
   const toleranceMs = 10 * 60_000;
   return plans.length > 0 && plans.every(plan => plan.action === "share_live" && plan.status === "pending" &&
-    plan.personDisplayLabel && targets.some(target => target.personUserId === plan.personUserId && canonicalName(target.label) === canonicalName(plan.personDisplayLabel!)) &&
+    plan.personDisplayLabel && targets.some(target => target.personUserId === plan.personUserId && (
+      directShareLabelMatches(target.label, plan.personDisplayLabel!) ||
+      canonicalName(stripMaskedPhoneTail(target.label)) === canonicalName(stripMaskedPhoneTail(plan.personDisplayLabel!))
+    )) &&
     plan.durationMode === "timed" && plan.durationHours === share.durationHours && plan.personUserId && plan.recipientKey?.keyId &&
     plan.recipientKey.publicKeyJwk && plan.planId && plan.expiresAt && Date.parse(plan.expiresAt) > now && plan.nextExpiresAt &&
     Math.abs(Date.parse(plan.nextExpiresAt) - requestedEnd) < toleranceMs) &&
@@ -182,7 +253,6 @@ const managementVerbs: Partial<Record<MainLocationPlan["action"], readonly [stri
 };
 
 const PAGE_SIZE = 5;
-const MASKED_PHONE_SUFFIX = /\s+-\s+([*•]{2,}[\d*•]*)$/u;
 
 export function locationTextPage<T>(items: readonly T[], page: number, describe: (item: T, index: number) => string) {
   const start = Math.max(0, Math.min(page, Math.ceil(items.length / PAGE_SIZE) - 1)) * PAGE_SIZE;
@@ -214,19 +284,27 @@ export function locationPlanGroups(plans: readonly MainLocationPlan[]) {
 export function locationPlanSentence(plans: readonly MainLocationPlan[], targets: readonly MainLocationTarget[], completed: boolean, includeDecision = true) {
   const first = plans[0];
   if (!first) return "";
-  const people = plans.map(plan => {
-    const target = targets.find(target => target.personUserId && target.personUserId === plan.personUserId);
-    const label = plan.personDisplayLabel || target?.label || "";
-    // The server label can end in masked phone digits ("Name - ****1234").
-    const masked = MASKED_PHONE_SUFFIX.exec(label)?.[1];
-    const name = label.replace(MASKED_PHONE_SUFFIX, "") || target?.label || "";
-    const detail = target?.detail?.startsWith("Connection") && target.detail !== "Connection" ? target.detail : masked;
-    return { name, detail };
+  const rawNames = plans.map(plan => {
+    const target = targets.find(candidate => candidate.personUserId && candidate.personUserId === plan.personUserId);
+    return plan.personDisplayLabel || target?.label || "";
   });
-  // Masked digits only tell apart two people with the same name.
-  const sameName = (name: string) => people.filter(person => canonicalName(person.name) === canonicalName(name)).length > 1 ||
-    targets.filter(target => target.personUserId && canonicalName(target.label) === canonicalName(name)).length > 1;
-  const names = people.map(({ name, detail }) => !completed && name && detail && sameName(name) ? `${name} (${detail})` : name)
+  const planned = new Set(plans.map(plan => plan.personUserId));
+  const uniquenessPool = [
+    ...rawNames.filter(Boolean),
+    ...targets.filter(target => target.personUserId && !planned.has(target.personUserId)).map(target => target.label),
+  ];
+  const names = plans.map((plan, index) => {
+    const target = targets.find(candidate => candidate.personUserId && candidate.personUserId === plan.personUserId);
+    const rawName = rawNames[index];
+    if (!rawName) return undefined;
+    const name = stripUniqueMaskedPhone(rawName, uniquenessPool);
+    // The masked phone detail only tells apart people who share a name.
+    const sharesName = uniquenessPool.filter(
+      label => canonicalName(stripMaskedPhoneTail(label)) === canonicalName(name),
+    ).length > 1;
+    return !completed && sharesName && target?.detail?.startsWith("Connection") && target.detail !== "Connection"
+      ? `${name} (${target.detail})` : name;
+  })
     .filter((label): label is string => Boolean(label));
   if (names.length !== plans.length) return "";
   const formatAudience = new Intl.ListFormat("en");
@@ -253,16 +331,21 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
   }
   const duration = formatLocationDurationLabel(first.durationHours);
   const term = first.durationMode === "until_stopped" ? " until you stop" : duration ? ` for ${duration}` : "";
+  const confirmButton = locationConfirmActionLabel(first);
+  const decision = confirmButton
+    ? `Tap ${confirmButton} to confirm, or Cancel.`
+    : "Confirm below, or Cancel.";
+  const decisionPrompt = `? ${decision}`;
   if (first.action === "view") return `${audience} already ${names.length === 1 ? "shares" : "share"} their location with you.`;
   const action = managementVerbs[first.action];
   if (action) {
     const end = first.nextExpiresAt ? new Date(first.nextExpiresAt).toLocaleString() : "";
     const terms = first.action === "stop" || first.action === "decline" ? "" :
       first.durationMode === "until_stopped" ? " until you stop" : end ? ` until ${end}` : term;
-    return `${action[completed ? 1 : 0]} ${audience}${terms}${completed || !includeDecision ? "." : "? Reply yes to confirm or no to cancel."}`;
+    return `${action[completed ? 1 : 0]} ${audience}${terms}${completed || !includeDecision ? "." : decisionPrompt}`;
   }
   if (first.action === "ask") return completed ? `Sent your location request to ${audience}${term}.`
-    : `Ask ${audience} to share their location${term}${includeDecision ? "? Reply yes to send or no to cancel." : "."}`;
+    : `Ask ${audience} to share their location${term}${includeDecision ? decisionPrompt : "."}`;
   const pin = first.action === "share_pin" || first.shareMode === "static_pin";
   const precisionNote =
     first.precision === "city"
@@ -292,21 +375,17 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
       ? `Sent your current location once to ${audience}. It does not update.`
       : `Shared your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}.`
     : pin
-      ? `Send your current location once to ${audience}${includeDecision ? "? It will not update. Reply yes to send or no to cancel." : ". It will not update."}`
-      : `Share your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}${includeDecision ? "? Reply yes to share or no to cancel." : "."}`;
+      ? `Send your current location once to ${audience}${includeDecision ? `? It will not update. ${decision}` : ". It will not update."}`
+      : `Share your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}${includeDecision ? decisionPrompt : "."}`;
 }
 
-/**
- * The review question. With `confirmLabel` (a button is shown) the question
- * names that button, so the words and the button always match.
- */
-export function locationReviewText(plans: readonly MainLocationPlan[], targets: readonly MainLocationTarget[], confirmLabel?: string) {
+export function locationReviewText(plans: readonly MainLocationPlan[], targets: readonly MainLocationTarget[]) {
   const groups = locationPlanGroups(plans);
-  const decision = confirmLabel ? `Tap ${confirmLabel} or reply yes.` : "Reply yes to confirm or no to cancel.";
-  if (groups.length < 2) {
-    const sentence = locationPlanSentence(plans, targets, false, !confirmLabel);
-    return sentence && confirmLabel ? `${sentence} ${decision}` : sentence;
-  }
+  if (groups.length < 2) return locationPlanSentence(plans, targets, false);
   const terms = groups.map(group => locationPlanSentence(group, targets, false, false));
-  return terms.every(Boolean) ? [...terms, decision].join("\n") : "";
+  const confirmButton = plans[0] ? locationConfirmActionLabel(plans[0]) : null;
+  const decisionLine = confirmButton
+    ? `Tap ${confirmButton} to confirm, or Cancel.`
+    : "Confirm below, or Cancel.";
+  return terms.every(Boolean) ? [...terms, decisionLine].join("\n") : "";
 }

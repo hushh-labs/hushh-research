@@ -847,7 +847,7 @@ def tested_pr_merge(tmp_path, monkeypatch):
                            "GITHUB_REPOSITORY": "hushh-labs/hushh-research",
                            "GITHUB_SHA": git("rev-parse", "HEAD"), "GITHUB_RUN_ID": "5",
                            "GITHUB_RUN_ATTEMPT": "2", "CI_VALIDATION_LEVEL": "focused",
-                           "QUEUE_AUTH_HEALTH_ONLY": "false",
+                           "QUEUE_AUTH_HEALTH_ONLY": "false", "QUEUE_DATABASE_DEFERRED": "false",
                            "QUEUE_SELECTION_FILE": str(tmp_path / "selection.json")}.items():
             monkeypatch.setenv(key, value)
         paths = ["shared.txt", "renamed.txt"] if rename else ["shared.txt"]
@@ -889,8 +889,11 @@ def test_destination_only_paths_do_not_prevent_tested_merge_reuse(tested_pr_merg
     ("QUEUE_SELECTION_FILES", '[null]'), ("QUEUE_SELECTION_FILES", '["line\\nname"]'),
     ("QUEUE_SELECTION_FILES", '["' + "x" * 500_000 + '"]'),
     ("QUEUE_AUTH_HEALTH_ONLY", "true"), ("QUEUE_AUTH_HEALTH_ONLY", ""),
+    ("QUEUE_DATABASE_DEFERRED", "true"), ("QUEUE_DATABASE_DEFERRED", ""),
+    ("QUEUE_DATABASE_DEFERRED", "False"),
 ], ids=("missing", "malformed", "wrong-shape", "empty", "wrong-path", "rename",
-        "null-path", "newline", "oversized", "pr-only-profile", "unknown-profile"))
+        "null-path", "newline", "oversized", "pr-only-profile", "unknown-profile",
+        "database-deferred", "database-unknown", "database-case-mismatch"))
 def test_missing_ambiguous_or_pr_only_selection_is_not_reusable(tested_pr_merge, monkeypatch, key, value):
     tested_pr_merge()
     if key == "QUEUE_SELECTION_FILES":
@@ -925,7 +928,9 @@ def test_queue_selection_capture_is_wired_without_reclassifying_lanes():
                   if step.get("name") == "Record tested merge inputs")
     assert record["env"] == {
         "QUEUE_SELECTION_FILE": "${{ runner.temp }}/queue-selection.json",
-        "QUEUE_AUTH_HEALTH_ONLY": "${{ needs.paths.outputs.auth_health_only }}"}
+        "QUEUE_AUTH_HEALTH_ONLY": "${{ needs.paths.outputs.auth_health_only }}",
+        "QUEUE_DATABASE_DEFERRED": "${{ (needs['preflight-gate'].outputs.database == 'true' || "
+                                   "needs['preflight-gate'].outputs.backend == 'false') && 'false' || 'true' }}"}
     assert "!github.event.pull_request.draft" in record["if"]
     assert "${{ toJSON(needs.paths.outputs.queue_selection_files) }}" in record["run"]
     assert "<<'HUSSH_QUEUE_SELECTION_JSON'" in record["run"]
@@ -1164,3 +1169,241 @@ def test_fork_validation_run_matches_only_unique_exact_server_verified_pr():
                 return _run
 
             queue.current_validations(state, read=fail_read)
+
+
+# Real Dev queue evidence, run 50038290712 (PR 11081), 2026-12-17. The finish
+# recheck began while Dev was fcfca273; PRs 11213 and 11163 landed at 12:16:52
+# while the Main permission run waited for a runner, so the permission decision
+# was taken against 86303a8e, a later commit on this group's own chain.
+DEV_BEFORE = "fcfca273a42eb4c56f39d7129033e0d40bfcb6d8"
+M_11213 = "9c11486892bdaffb57b5c2fd6c88f836705e4aa7"
+M_11163 = "86303a8e8f358a6e21c6a5cabe62f2cdebbd0d09"
+M_11081 = "8e98cb339d4145472a2b5b818b9e3ec0bbf32a75"
+REAL_PARENTS = {
+    M_11081: f"{M_11163} eabf8c90d30e043e47f01e368a5b21b3dce3d3dd",
+    M_11163: f"{M_11213} e3df08128de1a6b357bc941fd98be5975a389d8b",
+    M_11213: f"{DEV_BEFORE} 8b74e392b31dba708e147edde18ddb0276c67228",
+}
+QUEUE_REF = f"refs/heads/gh-readonly-queue/dev/pr-11081-{M_11163}"
+
+
+def real_entry(number, head, entry_id):
+    row = entry(number, head, requester="Roopmann30")
+    row["id"] = entry_id
+    row["pullRequest"].update(baseRefName="dev", reviewDecision=None, author={"login": "Roopmann30"})
+    return row
+
+
+REAL_ENTRIES = [
+    real_entry(11213, "8b74e392b31dba708e147edde18ddb0276c67228", "MQE_11213"),
+    real_entry(11163, "e3df08128de1a6b357bc941fd98be5975a389d8b", "MQE_11163"),
+    real_entry(11081, "eabf8c90d30e043e47f01e368a5b21b3dce3d3dd", "MQE_lQDOQkAAOM8AAAABXJU-784ABPslzgT_yIo"),
+]
+REAL_DECISION = {
+    "repository": "hushh-labs/hushh-research", "branch": "dev", "base": M_11163, "head": M_11081,
+    "members": [{"entry": "MQE_lQDOQkAAOM8AAAABXJU-784ABPslzgT_yIo", "requester": "Roopmann30",
+                 "number": 11081, "head": "eabf8c90d30e043e47f01e368a5b21b3dce3d3dd",
+                 "combined": M_11081, "author": "Roopmann30", "review": None,
+                 "approval_source": "maintainer_queue_request", "current_head_reviewers": [],
+                 "protected_approvals": []}],
+}
+
+
+def run_real_snapshot(destinations, decision=REAL_DECISION, authority_error=None):
+    import github_team_authority as team
+
+    heads = iter(destinations)
+    last = [None]
+
+    def check_output(args, **_):
+        args = args[1:]
+        if args[:2] == ["ls-remote", "origin"] and args[2] == QUEUE_REF:
+            return f"{M_11081}\t{QUEUE_REF}\n"
+        if args[:2] == ["ls-remote", "origin"] and args[2] == "refs/heads/dev":
+            last[0] = next(heads, last[0])
+            return f"{last[0]}\trefs/heads/dev\n"
+        if args[:3] == ["show", "-s", "--format=%P"]:
+            return REAL_PARENTS[args[3]] + "\n"
+        if args == ["rev-parse", "HEAD^{tree}"]:
+            return "f" * 40
+        raise AssertionError(args)
+
+    group = {"base_sha": M_11163, "head_sha": M_11081, "head_ref": QUEUE_REF}
+    policy = {"authorization": {"native_teams": True}, "main": {"restrict_writes_to_merge_users": True}}
+    request = (patch.object(team, "request_queue_authority", side_effect=authority_error)
+               if authority_error else
+               patch.object(team, "request_queue_authority", return_value=copy.deepcopy(decision)))
+    with patch.object(queue.subprocess, "check_output", side_effect=check_output), \
+         patch.object(queue, "event_context", return_value=("hushh-labs/hushh-research", "dev", group)), \
+         patch.object(queue, "queue_entries", return_value=copy.deepcopy(REAL_ENTRIES)), \
+         patch.object(queue, "authority_policy", return_value=(HEAD1, policy)), request:
+        return queue.snapshot()
+
+
+def test_finish_settles_predecessors_that_land_during_the_permission_wait():
+    # Before the fix this refused with "Main merge permission does not match
+    # this combined source" and GitHub ejected PR 11081 (failed_checks).
+    state = run_real_snapshot([DEV_BEFORE, M_11163])
+    assert state["base"] == M_11163
+    assert state["head"] == M_11081
+    assert state["members"] == REAL_DECISION["members"]
+    # The admission receipt recorded all three members from DEV_BEFORE; the
+    # finish comparison accepts exactly that settled predecessor prefix.
+    recorded = {**state, "base": DEV_BEFORE, "members": [
+        {"combined": M_11213}, {"combined": M_11163}, *REAL_DECISION["members"]]}
+    assert queue.settled_queue_state(recorded, state)
+
+
+def test_finish_without_destination_motion_is_unchanged():
+    state = run_real_snapshot([M_11163])
+    assert state["base"] == M_11163
+    assert state["members"] == REAL_DECISION["members"]
+
+
+@pytest.mark.parametrize("after", ["9" * 40, DEV_BEFORE[:-1] + "0", M_11081])
+def test_destination_moving_off_the_group_chain_still_refuses(after):
+    with pytest.raises(queue.Refused, match="Destination advanced"):
+        run_real_snapshot([DEV_BEFORE, after])
+
+
+def test_destination_settling_backwards_still_refuses():
+    with pytest.raises(queue.Refused, match="Destination advanced"):
+        run_real_snapshot([M_11163, M_11213])
+
+
+@pytest.mark.parametrize("change", [
+    {"head": "e" * 40},
+    {"base": M_11081},
+    {"branch": "uat"},
+])
+def test_settled_base_keeps_exact_head_and_member_binding(change):
+    with pytest.raises(queue.Refused, match="Main merge permission does not match"):
+        run_real_snapshot([DEV_BEFORE, M_11163], decision={**REAL_DECISION, **change})
+
+
+def test_missing_approval_is_still_refused_after_settlement():
+    from github_security_authority import Refused as AuthorityRefused
+
+    with pytest.raises(AuthorityRefused, match="approval"):
+        run_real_snapshot([DEV_BEFORE, M_11163],
+                          authority_error=AuthorityRefused("Queued PR lacks a current approval"))
+
+
+def superseded_main(tmp_path, monkeypatch, ls_remote, cancel_rc=0, error=None):
+    import subprocess
+
+    monkeypatch.setenv("GITHUB_RUN_ID", "50034375946")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "hushh-labs/hushh-research")
+    calls = []
+
+    def run(args, **_):
+        calls.append(args)
+        if args[:3] == ["git", "ls-remote", "--exit-code"]:
+            return ls_remote
+        if args[:2] == ["gh", "api"]:
+            return subprocess.CompletedProcess(args, cancel_rc, "", "")
+        raise AssertionError(args)
+
+    group = {"base_sha": M_11163, "head_sha": M_11081, "head_ref": QUEUE_REF}
+    error = error or queue.Refused("Queue group changed during validation")
+    with patch.object(sys, "argv", ["queue_combined_result.py", "finish", "--receipt", str(tmp_path / "r")]), \
+         patch.object(queue, "snapshot", side_effect=error), \
+         patch.object(queue, "event_context", return_value=("hushh-labs/hushh-research", "dev", group)), \
+         patch.object(queue.subprocess, "run", side_effect=run), \
+         patch.object(queue.time, "sleep") as sleep:
+        with pytest.raises(type(error)):
+            queue.main()
+    cancels = [c for c in calls if c[:2] == ["gh", "api"]]
+    return cancels, sleep
+
+
+def test_replaced_queue_group_cancels_itself_instead_of_failing(tmp_path, monkeypatch):
+    import subprocess
+
+    for ls_remote in (subprocess.CompletedProcess([], 2, "", ""),
+                      subprocess.CompletedProcess([], 0, f"{'1' * 40}\t{QUEUE_REF}\n", "")):
+        cancels, sleep = superseded_main(tmp_path, monkeypatch, ls_remote)
+        assert cancels == [["gh", "api", "--method", "POST",
+                            "repos/hushh-labs/hushh-research/actions/runs/50034375946/cancel"]]
+        # If cancellation does not take effect, the refusal still stands.
+        sleep.assert_called_once_with(queue.SUPERSEDED_CANCEL_WAIT_SECONDS)
+
+
+def test_current_or_unknown_queue_group_keeps_the_refusal(tmp_path, monkeypatch):
+    import subprocess
+
+    for ls_remote in (subprocess.CompletedProcess([], 0, f"{M_11081}\t{QUEUE_REF}\n", ""),
+                      subprocess.CompletedProcess([], 128, "", "network unreachable"),
+                      subprocess.CompletedProcess([], 0, "", "")):
+        cancels, sleep = superseded_main(
+            tmp_path, monkeypatch, ls_remote,
+            error=queue.Refused("Queued PR lacks a current approval"))
+        assert cancels == [] and not sleep.called
+
+
+def test_failed_cancel_request_keeps_the_refusal(tmp_path, monkeypatch):
+    import subprocess
+
+    cancels, sleep = superseded_main(tmp_path, monkeypatch, subprocess.CompletedProcess([], 2, "", ""),
+                                     cancel_rc=1)
+    assert len(cancels) == 1 and not sleep.called
+
+
+def test_gate_rerun_downloads_the_admission_attempt_receipt():
+    import yaml
+
+    root = Path(__file__).resolve().parents[2]
+    workflow = yaml.safe_load((root / ".github/workflows/queue-validation.yml").read_text())
+    admission = workflow["jobs"]["admission"]
+    upload = next(s for s in admission["steps"] if "upload-artifact" in s.get("uses", ""))
+    assert admission["outputs"]["inputs_artifact"] == upload["with"]["name"]
+    download = next(s for s in workflow["jobs"]["ci-status"]["steps"]
+                    if "download-artifact" in s.get("uses", ""))
+    assert download["with"]["name"] == "${{ needs.admission.outputs.inputs_artifact }}"
+    gate = workflow["jobs"]["ci-status"]["steps"][0]["run"]
+    assert 'test "$ADMISSION" = success' in gate
+    import github_team_authority as team
+    for job in ("admission", "ci-status"):
+        assert workflow["jobs"][job]["timeout-minutes"] * 60 > team.AUTHORITY_WAIT_SECONDS + 300
+
+
+@pytest.mark.parametrize("deferred,reusable_expected", [("false", True), ("true", False)])
+def test_pr_run_that_deferred_database_contracts_is_never_queue_or_admin_proof(
+        tested_pr_merge, monkeypatch, deferred, reusable_expected):
+    """reusable() backs both queue reuse and owner admin-merge; a deferred run fails both."""
+    base, head = tested_pr_merge()
+    monkeypatch.setenv("QUEUE_DATABASE_DEFERRED", deferred)
+    receipt = queue.record_receipt()
+    assert receipt["selection_exact"] is reusable_expected
+    import release_artifact_receipts
+    monkeypatch.setattr(release_artifact_receipts, "immutable_archive", lambda *a, **k: b"archive")
+    monkeypatch.setattr(release_artifact_receipts, "_status_bytes",
+                        lambda archive, name: json.dumps(receipt).encode())
+    name = f"ci-combined-inputs-{receipt['run']}-{receipt['attempt']}"
+    artifacts = {"total_count": 1, "artifacts": [{"name": name, "expired": False}]}
+
+    def read(path):
+        assert path.endswith("/artifacts?per_page=100"), path
+        return artifacts
+
+    state = {"repository": receipt["repository"], "base": base, "tree": receipt["tree"]}
+    validation = {"run": receipt["run"], "attempt": receipt["attempt"], "number": 1, "head": head}
+    reasons = []
+    assert queue.reusable(state, [validation], read=read, reasons=reasons) is reusable_expected
+    if not reusable_expected:
+        assert reasons and reasons[0].startswith("combined_inputs_differ")
+
+
+def test_queue_jobs_outlast_the_whole_permission_wait():
+    # A shorter job limit cuts the wait off and rejects a PR whose permission was still coming.
+    import yaml
+
+    import github_team_authority as team
+
+    root = Path(__file__).resolve().parents[2]
+    jobs = yaml.safe_load((root / ".github/workflows/queue-validation.yml").read_text())["jobs"]
+    setup_seconds = 300
+    needed = team.AUTHORITY_QUEUE_WAIT_SECONDS + team.AUTHORITY_WAIT_SECONDS + setup_seconds
+    waiting = {name: job["timeout-minutes"] * 60 for name, job in jobs.items() if "timeout-minutes" in job}
+    assert len(waiting) == 2, waiting
+    assert all(limit >= needed for limit in waiting.values()), waiting
