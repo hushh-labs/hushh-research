@@ -245,7 +245,7 @@ export function AnswerRequestReview({
 
           <FlowActionGroup
             primary={
-              <Button data-consent-role="primary-action"
+              <Button data-consent-role="primary-action" data-one-type-role="action"
                 type="button"
                 size="prominent"
                 disabled={busy || !matched || !runtime || !consented || chosen.length === 0}

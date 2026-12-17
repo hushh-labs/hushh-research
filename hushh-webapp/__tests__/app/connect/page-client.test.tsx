@@ -4005,3 +4005,43 @@ describe("Connect saved view entry and removal", () => {
     await waitFor(() => expect(mocks.removeConnection).toHaveBeenCalledExactlyOnceWith({ idToken: "id-token", connectionId: "off-page-id" }));
   });
 });
+
+describe("Find people suggested discovery and short-query guidance", () => {
+  it("labels the unsearched discoverable slate as Suggested for you and clears it once searching", async () => {
+    mocks.searchDirectory.mockImplementation(async ({ query }) => ({
+      items: query ? [person("u-alex", "Alex Friend")] : [person("u-sara", "Sara Suggested")],
+      page: 1,
+      hasMore: false,
+    }));
+    render(<ConnectPageClient />);
+
+    expect(await screen.findByText("Sara Suggested")).toBeVisible();
+    expect(screen.getByText("Suggested for you")).toBeVisible();
+
+    fireEvent.change(screen.getByLabelText("Search people"), {
+      target: { value: "Alex" },
+    });
+    expect(await screen.findByText("Alex Friend")).toBeVisible();
+    expect(screen.queryByText("Suggested for you")).toBeNull();
+  });
+
+  it("shows crisp minimum-character guidance instead of No one matches or Invite on an unmatched 1-character query", async () => {
+    mocks.searchDirectory.mockResolvedValue({
+      items: [],
+      page: 1,
+      hasMore: false,
+    });
+    render(<ConnectPageClient />);
+    await waitFor(() => expect(mocks.searchDirectory).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByLabelText("Search people"), {
+      target: { value: "a" },
+    });
+
+    expect(
+      await screen.findByText("Type at least 2 characters to search people."),
+    ).toBeVisible();
+    expect(screen.queryByText('No one matches "a"')).toBeNull();
+    expect(screen.queryByText("Invite them to One")).toBeNull();
+  });
+});

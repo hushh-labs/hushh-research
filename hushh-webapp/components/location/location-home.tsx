@@ -19,6 +19,7 @@ export { personInitials };
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCoarseClock } from "@/lib/perf/use-periodic-task";
 import {
   Clock3,
   Hand,
@@ -500,12 +501,7 @@ function PersonSummaryRow({
 }
 
 function useNowMs(intervalMs = 30_000): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
-    return () => window.clearInterval(timer);
-  }, [intervalMs]);
-  return now;
+  return useCoarseClock(intervalMs);
 }
 
 /* ------------------------------------------------------------------ */

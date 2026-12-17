@@ -61,7 +61,7 @@ export function MailConnectionStatus({
             <p className={`${mailStyles.sourceGroup} text-muted-foreground`}>
               Gmail
             </p>
-            <h2 className="text-lg font-semibold tracking-tight text-foreground">
+            <h2 className="text-one-title font-semibold tracking-tight text-foreground" data-one-type-role="title">
               {oauthCompletionPending
                 ? "Finishing Gmail connection"
                 : "Checking your Gmail status"}
@@ -80,7 +80,7 @@ export function MailConnectionStatus({
       ) : (
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-1.5">
-            <h2 className="text-lg font-semibold tracking-tight text-foreground">
+            <h2 className="text-one-title font-semibold tracking-tight text-foreground" data-one-type-role="title">
               {statusSummary.title}
             </h2>
             {statusSummary.detail &&

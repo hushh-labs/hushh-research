@@ -39,7 +39,7 @@ export function FilesMoveDialog({
         if (!open && !busy) onCancel();
       }}
     >
-      <DialogContent srDescription="Choose a destination folder for this file.">
+      <DialogContent data-one-type-scale="16-14-12" srDescription="Choose a destination folder for this file.">
         <DialogHeader>
           <DialogTitle>Move {edit?.entry?.name}</DialogTitle>
         </DialogHeader>
@@ -109,6 +109,7 @@ export function FilesDetailsDialog({
       }}
     >
       <DialogContent
+        data-one-type-scale="16-14-12"
         srDescription={
           panel === "settings"
             ? "Storage, retention and organization preferences for your private library."
