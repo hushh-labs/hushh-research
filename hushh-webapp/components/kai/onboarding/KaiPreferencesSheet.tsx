@@ -65,6 +65,7 @@ export function KaiPreferencesSheet(props: {
       }}
     >
       <SheetContent
+        data-one-type-scale="16-14-12"
         side="bottom"
         className="h-[92dvh] p-0 sm:h-full sm:max-w-md"
       >

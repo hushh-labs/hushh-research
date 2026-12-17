@@ -3,6 +3,7 @@ import { boundedAgentEvents } from "../services/agent-event-boundary";
 import { parseMainLocationProposal, type MainLocationProposal } from "../agent/main-chat-location-contract";
 import { readFileScheduleProposal, type FileScheduleProposal } from "../agent/file-schedule-proposal";
 import { readPodScheduleControl, readPodScheduleProposal, type PodScheduleReview } from "../agent/pod-schedule-proposal";
+import { FOLLOW_UP_TOOL_NAME, parseFollowUpSuggestions } from "../agent/follow-up-suggestions";
 import { readGoalChatProposal, type GoalChatProposal } from "../goals/goal-plan-proposal";
 import { applyA2uiMessage, type A2uiSurfaces } from "./surface-store";
 
@@ -57,6 +58,7 @@ export type NativeAdkTurnOutput = {
   goalPlanProposal?: GoalChatProposal;
   fileScheduleProposal?: FileScheduleProposal;
   podScheduleProposal?: PodScheduleReview;
+  followUps?: string[];
   portfolioContext?: { requestId: string; request: unknown; allocationValues?: true };
   plaidContext?: { requestId: string; tool: "read_plaid_mirror" | "sync_plaid_connector"; request: unknown };
 };
@@ -98,8 +100,13 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   let goalPlanProposal = output.goalPlanProposal;
   let fileScheduleProposal = output.fileScheduleProposal;
   let podScheduleProposal = output.podScheduleProposal;
+  let followUps = output.followUps;
   for (const part of projected) {
     const response = object(part?.functionResponse);
+    if (response?.name === FOLLOW_UP_TOOL_NAME) {
+      followUps = parseFollowUpSuggestions(response.response) ?? followUps;
+      continue;
+    }
     if (output.sessionId && (response?.name === "propose_goal_plan" || response?.name === "review_saved_goal_workspace")) {
       // The agent can refine a draft after a lookup. Keep the first action's
       // kind fixed and never replace a saved-item review with a different action.
@@ -132,8 +139,16 @@ function applyNativeAdkEvent(output: NativeAdkTurnOutput, value: unknown, locati
   }
   if (!text && surfaces === output.surfaces && locationChatProposal === output.locationChatProposal &&
       goalPlanProposal === output.goalPlanProposal && fileScheduleProposal === output.fileScheduleProposal &&
-      podScheduleProposal === output.podScheduleProposal) return output;
-  const next = { ...output, surfaces, locationChatProposal, goalPlanProposal, fileScheduleProposal, podScheduleProposal };
+      podScheduleProposal === output.podScheduleProposal && followUps === output.followUps) return output;
+  const next = {
+    ...output,
+    surfaces,
+    locationChatProposal,
+    goalPlanProposal,
+    fileScheduleProposal,
+    podScheduleProposal,
+    followUps,
+  };
   if (!text) return next;
   // ADK's settled text is the aggregate from the model call. Replace its
   // provisional chunks instead of appending the same answer twice.

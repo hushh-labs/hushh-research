@@ -3,18 +3,22 @@ package com.hussh.app.plugins.Kai
 import com.getcapacitor.*
 import com.getcapacitor.annotation.CapacitorPlugin
 import com.hussh.app.plugins.shared.BackendUrl
+import com.hussh.app.plugins.shared.HushhSharedHttpClient
 import okhttp3.*
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
-import java.io.ByteArrayOutputStream
 import java.io.BufferedReader
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.InputStreamReader
 import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
+import java.nio.charset.CodingErrorAction
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Kai Plugin - Android Implementation
@@ -32,8 +36,12 @@ import java.util.concurrent.TimeUnit
 class KaiPlugin : Plugin() {
     
     private val TAG = "KaiPlugin"
+    private val destroyed = AtomicBoolean(false)
     private val kaiStreamLock = Any()
     @Volatile private var activeKaiStreamCall: Call? = null
+    @Volatile private var kaiStreamCancelled = false
+    private val portfolioStreamLock = Any()
+    private val activePortfolioStreamCalls = LinkedHashSet<Call>()
 
     companion object {
         private const val MAX_STREAM_ERROR_BODY_BYTES = 16 * 1024
@@ -46,25 +54,59 @@ class KaiPlugin : Plugin() {
         )
     }
 
-    // OkHttp client with explicit timeouts (Kai analysis can take longer than typical API calls)
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(180, TimeUnit.SECONDS)
-        // Stream calls can legitimately run longer than a fixed wall clock budget.
-        .callTimeout(0, TimeUnit.MILLISECONDS)
-        .build()
+    // Shared HTTP/2 OkHttp pool with explicit 180s Kai read timeout (zero cold TLS handshakes)
+    private val httpClient: OkHttpClient = HushhSharedHttpClient.streamClient(readTimeoutSeconds = 180)
+
+    private fun runOnUiThreadSafe(action: () -> Unit) {
+        if (destroyed.get()) return
+        val host = activity
+        if (host == null) {
+            if (!destroyed.get()) {
+                action()
+            }
+            return
+        }
+        if (host.isDestroyed) return
+        host.runOnUiThread {
+            if (!destroyed.get() && !host.isDestroyed) {
+                action()
+            }
+        }
+    }
+
+    override fun handleOnDestroy() {
+        destroyed.set(true)
+        val kaiCall = synchronized(kaiStreamLock) {
+            kaiStreamCancelled = true
+            activeKaiStreamCall.also { activeKaiStreamCall = null }
+        }
+        kaiCall?.cancel()
+        val portfolioCalls = synchronized(portfolioStreamLock) {
+            val copy = ArrayList(activePortfolioStreamCalls)
+            activePortfolioStreamCalls.clear()
+            copy
+        }
+        for (streamCall in portfolioCalls) {
+            streamCall.cancel()
+        }
+        super.handleOnDestroy()
+    }
 
     private fun getBackendUrl(call: PluginCall? = null): String {
         return BackendUrl.resolve(bridge, call, "Kai")
     }
 
     private fun beginKaiStream(request: Request, pluginCall: PluginCall): Call? {
+        if (destroyed.get()) {
+            pluginCall.reject("Cancelled", "CANCELLED")
+            return null
+        }
         synchronized(kaiStreamLock) {
             if (activeKaiStreamCall != null) {
                 pluginCall.reject("KAI_STREAM_BUSY")
                 return null
             }
+            kaiStreamCancelled = false
             return httpClient.newCall(request).also { activeKaiStreamCall = it }
         }
     }
@@ -75,6 +117,31 @@ class KaiPlugin : Plugin() {
                 activeKaiStreamCall = null
             }
         }
+    }
+
+    private fun beginPortfolioStream(request: Request, pluginCall: PluginCall): Call? {
+        if (destroyed.get()) {
+            pluginCall.reject("Cancelled", "CANCELLED")
+            return null
+        }
+        val nativeCall = httpClient.newCall(request)
+        synchronized(portfolioStreamLock) {
+            activePortfolioStreamCalls.add(nativeCall)
+        }
+        return nativeCall
+    }
+
+    private fun finishPortfolioStream(nativeCall: Call) {
+        synchronized(portfolioStreamLock) {
+            activePortfolioStreamCalls.remove(nativeCall)
+        }
+    }
+
+    private fun openUtf8SseReader(stream: InputStream): BufferedReader {
+        val decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPLACE)
+            .onUnmappableCharacter(CodingErrorAction.REPLACE)
+        return BufferedReader(InputStreamReader(stream, decoder))
     }
 
     private fun streamLifecycleCode(value: Any?, depth: Int, remainingNodes: IntArray): String? {
@@ -198,7 +265,7 @@ class KaiPlugin : Plugin() {
     private fun rejectStreamHttpError(pluginCall: PluginCall, response: Response) {
         val statusCode = response.code
         val code = streamBridgeErrorCode(statusCode, readBoundedStreamErrorBody(response))
-        activity.runOnUiThread { pluginCall.reject("Stream request was rejected.", code) }
+        runOnUiThreadSafe { pluginCall.reject("Stream request was rejected.", code) }
     }
     
     @PluginMethod
@@ -243,34 +310,34 @@ class KaiPlugin : Plugin() {
             }
             
             override fun onResponse(call: okhttp3.Call, response: Response) {
-                val responseBody = response.body?.string()
-                
-                if (!response.isSuccessful || responseBody == null) {
-                    pluginCall.reject("Request failed: ${response.code}")
-                    return
-                }
-                
-                try {
-                    // Normalize to TS contract: { token, expires_at }
-                    val json = JSONObject(responseBody)
-                    val tokensObj = json.optJSONObject("tokens")
-                    if (tokensObj != null) {
-                        val token =
-                            tokensObj.optString("agent.kai.analyze").takeIf { it.isNotBlank() }
-                                ?: run {
-                                    val keys = tokensObj.keys()
-                                    if (keys.hasNext()) tokensObj.optString(keys.next()) else ""
-                                }
-                        val expiresAt = json.optString("expires_at", "")
-                        pluginCall.resolve(JSObject().apply {
-                            put("token", token)
-                            put("expires_at", expiresAt)
-                        })
-                    } else {
-                        pluginCall.resolve(JSObject(responseBody))
+                response.use { res ->
+                    val responseBody = res.body?.string()
+                    if (!res.isSuccessful || responseBody == null) {
+                        pluginCall.reject("Request failed: ${res.code}")
+                        return
                     }
-                } catch (e: Exception) {
-                    pluginCall.reject("JSON parsing error: ${e.message}")
+                    try {
+                        // Normalize to TS contract: { token, expires_at }
+                        val json = JSONObject(responseBody)
+                        val tokensObj = json.optJSONObject("tokens")
+                        if (tokensObj != null) {
+                            val token =
+                                tokensObj.optString("agent.kai.analyze").takeIf { it.isNotBlank() }
+                                    ?: run {
+                                        val keys = tokensObj.keys()
+                                        if (keys.hasNext()) tokensObj.optString(keys.next()) else ""
+                                    }
+                            val expiresAt = json.optString("expires_at", "")
+                            pluginCall.resolve(JSObject().apply {
+                                put("token", token)
+                                put("expires_at", expiresAt)
+                            })
+                        } else {
+                            pluginCall.resolve(JSObject(responseBody))
+                        }
+                    } catch (e: Exception) {
+                        pluginCall.reject("JSON parsing error: ${e.message}")
+                    }
                 }
             }
         })
@@ -337,25 +404,27 @@ class KaiPlugin : Plugin() {
             }
             
             override fun onResponse(call: okhttp3.Call, response: Response) {
-                val responseBody = response.body?.string()
-                val truncatedBody = if (responseBody != null && responseBody.length > 200) responseBody.take(200) + "..." else responseBody
-                
-                if (!response.isSuccessful || responseBody == null) {
-                    val errorMsg = "Request failed: HTTP ${response.code} | backendUrl: $backendUrl" + 
-                        if (truncatedBody != null) " | body: $truncatedBody" else ""
-                    android.util.Log.e(TAG, "❌ [analyze] $errorMsg")
-                    pluginCall.reject(errorMsg)
-                    return
-                }
-                
-                try {
-                    // Return full response directly, matching web plugin
-                    val result = JSObject(responseBody)
-                    pluginCall.resolve(result)
-                } catch (e: Exception) {
-                    val errorMsg = "JSON parsing error: ${e.message} | backendUrl: $backendUrl"
-                    android.util.Log.e(TAG, "❌ [analyze] $errorMsg")
-                    pluginCall.reject(errorMsg)
+                response.use { res ->
+                    val responseBody = res.body?.string()
+                    val truncatedBody = if (responseBody != null && responseBody.length > 200) responseBody.take(200) + "..." else responseBody
+
+                    if (!res.isSuccessful || responseBody == null) {
+                        val errorMsg = "Request failed: HTTP ${res.code} | backendUrl: $backendUrl" +
+                            if (truncatedBody != null) " | body: $truncatedBody" else ""
+                        android.util.Log.e(TAG, "❌ [analyze] $errorMsg")
+                        pluginCall.reject(errorMsg)
+                        return
+                    }
+
+                    try {
+                        // Return full response directly, matching web plugin
+                        val result = JSObject(responseBody)
+                        pluginCall.resolve(result)
+                    } catch (e: Exception) {
+                        val errorMsg = "JSON parsing error: ${e.message} | backendUrl: $backendUrl"
+                        android.util.Log.e(TAG, "❌ [analyze] $errorMsg")
+                        pluginCall.reject(errorMsg)
+                    }
                 }
             }
         })
@@ -406,25 +475,27 @@ class KaiPlugin : Plugin() {
             }
 
             override fun onResponse(call: okhttp3.Call, response: Response) {
-                val responseBody = response.body?.string()
-                val truncatedBody =
-                    if (responseBody != null && responseBody.length > 500) responseBody.take(500) + "..." else responseBody
+                response.use { res ->
+                    val responseBody = res.body?.string()
+                    val truncatedBody =
+                        if (responseBody != null && responseBody.length > 500) responseBody.take(500) + "..." else responseBody
 
-                if (!response.isSuccessful || responseBody == null) {
-                    val errorMsg = "Request failed: HTTP ${response.code} | backendUrl: $backendUrl" +
-                        if (truncatedBody != null) " | body: $truncatedBody" else ""
-                    android.util.Log.e(TAG, "❌ [analyzePortfolioLosers] $errorMsg")
-                    pluginCall.reject(errorMsg)
-                    return
-                }
+                    if (!res.isSuccessful || responseBody == null) {
+                        val errorMsg = "Request failed: HTTP ${res.code} | backendUrl: $backendUrl" +
+                            if (truncatedBody != null) " | body: $truncatedBody" else ""
+                        android.util.Log.e(TAG, "❌ [analyzePortfolioLosers] $errorMsg")
+                        pluginCall.reject(errorMsg)
+                        return
+                    }
 
-                try {
-                    val result = JSObject(responseBody)
-                    pluginCall.resolve(result)
-                } catch (e: Exception) {
-                    val errorMsg = "JSON parsing error: ${e.message} | backendUrl: $backendUrl"
-                    android.util.Log.e(TAG, "❌ [analyzePortfolioLosers] $errorMsg")
-                    pluginCall.reject(errorMsg)
+                    try {
+                        val result = JSObject(responseBody)
+                        pluginCall.resolve(result)
+                    } catch (e: Exception) {
+                        val errorMsg = "JSON parsing error: ${e.message} | backendUrl: $backendUrl"
+                        android.util.Log.e(TAG, "❌ [analyzePortfolioLosers] $errorMsg")
+                        pluginCall.reject(errorMsg)
+                    }
                 }
             }
         })
@@ -505,29 +576,31 @@ class KaiPlugin : Plugin() {
             }
             
             override fun onResponse(call: okhttp3.Call, response: Response) {
-                val responseBody = response.body?.string()
-                val truncatedBody = if (responseBody != null && responseBody.length > 500) {
-                    responseBody.take(500) + "..."
-                } else {
-                    responseBody
-                }
-                
-                if (!response.isSuccessful || responseBody == null) {
-                    val errorMsg = "Request failed: HTTP ${response.code} | backendUrl: $backendUrl" +
-                        if (truncatedBody != null) " | body: $truncatedBody" else ""
-                    android.util.Log.e(TAG, "❌ [importPortfolio] $errorMsg")
-                    pluginCall.reject(errorMsg)
-                    return
-                }
-                
-                try {
-                    val result = JSObject(responseBody)
-                    android.util.Log.d(TAG, "✅ importPortfolio success: holdings=${result.optInt("holdings_count", -1)}")
-                    pluginCall.resolve(result)
-                } catch (e: Exception) {
-                    val errorMsg = "JSON parsing error: ${e.message} | backendUrl: $backendUrl"
-                    android.util.Log.e(TAG, "❌ [importPortfolio] $errorMsg")
-                    pluginCall.reject(errorMsg)
+                response.use { res ->
+                    val responseBody = res.body?.string()
+                    val truncatedBody = if (responseBody != null && responseBody.length > 500) {
+                        responseBody.take(500) + "..."
+                    } else {
+                        responseBody
+                    }
+
+                    if (!res.isSuccessful || responseBody == null) {
+                        val errorMsg = "Request failed: HTTP ${res.code} | backendUrl: $backendUrl" +
+                            if (truncatedBody != null) " | body: $truncatedBody" else ""
+                        android.util.Log.e(TAG, "❌ [importPortfolio] $errorMsg")
+                        pluginCall.reject(errorMsg)
+                        return
+                    }
+
+                    try {
+                        val result = JSObject(responseBody)
+                        android.util.Log.d(TAG, "✅ importPortfolio success: holdings=${result.optInt("holdings_count", -1)}")
+                        pluginCall.resolve(result)
+                    } catch (e: Exception) {
+                        val errorMsg = "JSON parsing error: ${e.message} | backendUrl: $backendUrl"
+                        android.util.Log.e(TAG, "❌ [importPortfolio] $errorMsg")
+                        pluginCall.reject(errorMsg)
+                    }
                 }
             }
         })
@@ -535,22 +608,12 @@ class KaiPlugin : Plugin() {
 
     /** Emit one canonical SSE envelope to JS on the main thread. */
     private fun emitPortfolioStreamEvent(envelope: JSObject) {
-        val act = activity
-        if (act != null) {
-            act.runOnUiThread { notifyListeners(PORTFOLIO_STREAM_EVENT, envelope) }
-        } else {
-            notifyListeners(PORTFOLIO_STREAM_EVENT, envelope)
-        }
+        runOnUiThreadSafe { notifyListeners(PORTFOLIO_STREAM_EVENT, envelope) }
     }
 
     /** Emit one canonical SSE envelope to JS on the main thread. */
     private fun emitKaiStreamEvent(envelope: JSObject) {
-        val act = activity
-        if (act != null) {
-            act.runOnUiThread { notifyListeners(KAI_STREAM_EVENT, envelope) }
-        } else {
-            notifyListeners(KAI_STREAM_EVENT, envelope)
-        }
+        runOnUiThreadSafe { notifyListeners(KAI_STREAM_EVENT, envelope) }
     }
 
     private fun parseSsePayloadObject(dataText: String): JSObject? {
@@ -612,13 +675,19 @@ class KaiPlugin : Plugin() {
         onBlock(eventName, eventId, dataLines.joinToString("\n"))
     }
 
-    private fun processSseStream(reader: BufferedReader, onBlock: (String?, String?, String) -> Unit) {
+    private fun processSseStream(
+        reader: BufferedReader,
+        shouldContinue: () -> Boolean = { true },
+        onBlock: (String?, String?, String) -> Unit,
+    ) {
         val block = StringBuilder()
-        var line: String?
-        while (reader.readLine().also { line = it } != null) {
+        var line: String? = null
+        while (shouldContinue() && reader.readLine().also { line = it } != null) {
+            if (!shouldContinue()) break
             val current = line ?: continue
             if (current.isBlank()) {
                 if (block.isNotEmpty()) {
+                    if (!shouldContinue()) break
                     processSseBlock(block.toString(), onBlock)
                     block.setLength(0)
                 }
@@ -626,7 +695,7 @@ class KaiPlugin : Plugin() {
             }
             block.append(current).append('\n')
         }
-        if (block.isNotEmpty()) {
+        if (shouldContinue() && block.isNotEmpty()) {
             processSseBlock(block.toString(), onBlock)
         }
     }
@@ -661,6 +730,8 @@ class KaiPlugin : Plugin() {
                     .get()
                     .addHeader("Authorization", "Bearer $vaultOwnerToken")
                     .addHeader("Accept", "text/event-stream")
+                    .addHeader("Cache-Control", "no-cache")
+                    .addHeader("Accept-Encoding", "identity")
                     .build()
             } else {
                 val url = "$backendUrl/api/kai/analyze/stream"
@@ -670,43 +741,69 @@ class KaiPlugin : Plugin() {
                     .url(url)
                     .post(requestBody)
                     .addHeader("Authorization", "Bearer $vaultOwnerToken")
+                    .addHeader("Accept", "text/event-stream")
+                    .addHeader("Cache-Control", "no-cache")
+                    .addHeader("Accept-Encoding", "identity")
                     .build()
             }
 
         val pluginCall = call
         val nativeStreamCall = beginKaiStream(request, pluginCall) ?: return
-        Thread {
-            try {
-                nativeStreamCall.execute().use { response ->
-                    if (!response.isSuccessful) {
-                        rejectStreamHttpError(pluginCall, response)
-                        return@Thread
-                    }
-                    val body = response.body ?: run {
-                        activity.runOnUiThread { pluginCall.reject("No response body") }
-                        return@Thread
-                    }
-                    body.byteStream().use { stream ->
-                        BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
-                            processSseStream(reader) { eventName, eventId, dataText ->
-                                emitKaiSseBlock(eventName, eventId, dataText)
+        val isActiveKaiCall = {
+            !destroyed.get() && !nativeStreamCall.isCanceled() && activeKaiStreamCall === nativeStreamCall
+        }
+        try {
+            HushhSharedHttpClient.streamExecutor.execute {
+                try {
+                    var streamCompleted = false
+                    nativeStreamCall.execute().use { response ->
+                        if (!response.isSuccessful) {
+                            rejectStreamHttpError(pluginCall, response)
+                            return@use
+                        }
+                        val body = response.body ?: run {
+                            runOnUiThreadSafe { pluginCall.reject("No response body") }
+                            return@use
+                        }
+                        body.byteStream().use { stream ->
+                            openUtf8SseReader(stream).use { reader ->
+                                processSseStream(reader, shouldContinue = isActiveKaiCall) { eventName, eventId, dataText ->
+                                    if (isActiveKaiCall()) {
+                                        emitKaiSseBlock(eventName, eventId, dataText)
+                                    }
+                                }
                             }
                         }
+                        streamCompleted = true
                     }
+                    if (streamCompleted) {
+                        if (!isActiveKaiCall() || kaiStreamCancelled) {
+                            runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                        } else {
+                            runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (!isActiveKaiCall() || kaiStreamCancelled) {
+                        runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                    } else {
+                        android.util.Log.e(TAG, "streamKaiAnalysis error: ${e.javaClass.simpleName}")
+                        runOnUiThreadSafe { pluginCall.reject("Stream error: ${e.message}") }
+                    }
+                } finally {
+                    finishKaiStream(nativeStreamCall)
                 }
-                activity.runOnUiThread { pluginCall.resolve(JSObject().put("success", true)) }
-            } catch (e: Exception) {
-                android.util.Log.e(TAG, "streamKaiAnalysis error", e)
-                activity.runOnUiThread { pluginCall.reject("Stream error: ${e.message}") }
-            } finally {
-                finishKaiStream(nativeStreamCall)
             }
-        }.start()
+        } catch (_: RejectedExecutionException) {
+            finishKaiStream(nativeStreamCall)
+            runOnUiThreadSafe { pluginCall.reject("Too many concurrent streams are open", "KAI_STREAM_BUSY") }
+        }
     }
 
     @PluginMethod
     fun cancelKaiAnalysisStream(call: PluginCall) {
         val nativeCall = synchronized(kaiStreamLock) {
+            kaiStreamCancelled = true
             activeKaiStreamCall.also { activeKaiStreamCall = null }
         }
         nativeCall?.cancel()
@@ -757,33 +854,59 @@ class KaiPlugin : Plugin() {
             .url(url)
             .post(requestBody)
             .addHeader("Authorization", "Bearer $vaultOwnerToken")
+            .addHeader("Accept", "text/event-stream")
+            .addHeader("Cache-Control", "no-cache")
+            .addHeader("Accept-Encoding", "identity")
             .build()
         val pluginCall = call
-        Thread {
-            try {
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        rejectStreamHttpError(pluginCall, response)
-                        return@Thread
-                    }
-                    val body = response.body ?: run {
-                        activity.runOnUiThread { pluginCall.reject("No response body") }
-                        return@Thread
-                    }
-                    body.byteStream().use { stream ->
-                        BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
-                            processSseStream(reader) { eventName, eventId, dataText ->
-                                emitPortfolioSseBlock(eventName, eventId, dataText)
+        val nativeCall = beginPortfolioStream(request, pluginCall) ?: return
+        val isActivePortfolioCall = { !destroyed.get() && !nativeCall.isCanceled() }
+        try {
+            HushhSharedHttpClient.streamExecutor.execute {
+                try {
+                    var streamCompleted = false
+                    nativeCall.execute().use { response ->
+                        if (!response.isSuccessful) {
+                            rejectStreamHttpError(pluginCall, response)
+                            return@use
+                        }
+                        val body = response.body ?: run {
+                            runOnUiThreadSafe { pluginCall.reject("No response body") }
+                            return@use
+                        }
+                        body.byteStream().use { stream ->
+                            openUtf8SseReader(stream).use { reader ->
+                                processSseStream(reader, shouldContinue = isActivePortfolioCall) { eventName, eventId, dataText ->
+                                    if (isActivePortfolioCall()) {
+                                        emitPortfolioSseBlock(eventName, eventId, dataText)
+                                    }
+                                }
                             }
                         }
+                        streamCompleted = true
                     }
+                    if (streamCompleted) {
+                        if (!isActivePortfolioCall()) {
+                            runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                        } else {
+                            runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (!isActivePortfolioCall()) {
+                        runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                    } else {
+                        android.util.Log.e(TAG, "streamPortfolioImport error: ${e.javaClass.simpleName}")
+                        runOnUiThreadSafe { pluginCall.reject("Stream error: ${e.message}") }
+                    }
+                } finally {
+                    finishPortfolioStream(nativeCall)
                 }
-                activity.runOnUiThread { pluginCall.resolve(JSObject().put("success", true)) }
-            } catch (e: Exception) {
-                android.util.Log.e(TAG, "streamPortfolioImport error", e)
-                activity.runOnUiThread { pluginCall.reject("Stream error: ${e.message}") }
             }
-        }.start()
+        } catch (_: RejectedExecutionException) {
+            finishPortfolioStream(nativeCall)
+            runOnUiThreadSafe { pluginCall.reject("Too many concurrent streams are open", "KAI_STREAM_BUSY") }
+        }
     }
 
     @PluginMethod
@@ -813,36 +936,61 @@ class KaiPlugin : Plugin() {
             .get()
             .addHeader("Authorization", "Bearer $vaultOwnerToken")
             .addHeader("Accept", "text/event-stream")
+            .addHeader("Cache-Control", "no-cache")
+            .addHeader("Accept-Encoding", "identity")
             .build()
 
         val pluginCall = call
-        Thread {
-            try {
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        rejectStreamHttpError(pluginCall, response)
-                        return@Thread
-                    }
-                    val body = response.body ?: run {
-                        activity.runOnUiThread { pluginCall.reject("No response body") }
-                        return@Thread
-                    }
-                    body.byteStream().use { stream ->
-                        BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
-                            processSseStream(reader) { eventName, eventId, dataText ->
-                                emitPortfolioSseBlock(eventName, eventId, dataText)
+        val nativeCall = beginPortfolioStream(request, pluginCall) ?: return
+        val isActivePortfolioCall = { !destroyed.get() && !nativeCall.isCanceled() }
+        try {
+            HushhSharedHttpClient.streamExecutor.execute {
+                try {
+                    var streamCompleted = false
+                    nativeCall.execute().use { response ->
+                        if (!response.isSuccessful) {
+                            rejectStreamHttpError(pluginCall, response)
+                            return@use
+                        }
+                        val body = response.body ?: run {
+                            runOnUiThreadSafe { pluginCall.reject("No response body") }
+                            return@use
+                        }
+                        body.byteStream().use { stream ->
+                            openUtf8SseReader(stream).use { reader ->
+                                processSseStream(reader, shouldContinue = isActivePortfolioCall) { eventName, eventId, dataText ->
+                                    if (isActivePortfolioCall()) {
+                                        emitPortfolioSseBlock(eventName, eventId, dataText)
+                                    }
+                                }
                             }
                         }
+                        streamCompleted = true
                     }
+                    if (streamCompleted) {
+                        if (!isActivePortfolioCall()) {
+                            runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                        } else {
+                            runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                        }
+                    }
+                } catch (e: Exception) {
+                    // The request URL carries user_id in its query, and Log.e is not
+                    // silenced by Capacitor's loggingBehavior; log the type only.
+                    if (!isActivePortfolioCall()) {
+                        runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                    } else {
+                        android.util.Log.e(TAG, "streamPortfolioImportRun error: ${e.javaClass.simpleName}")
+                        runOnUiThreadSafe { pluginCall.reject("Stream error: ${e.message}") }
+                    }
+                } finally {
+                    finishPortfolioStream(nativeCall)
                 }
-                activity.runOnUiThread { pluginCall.resolve(JSObject().put("success", true)) }
-            } catch (e: Exception) {
-                // The request URL carries user_id in its query, and Log.e is not
-                // silenced by Capacitor's loggingBehavior; log the type only.
-                android.util.Log.e(TAG, "streamPortfolioImportRun error: ${e.javaClass.simpleName}")
-                activity.runOnUiThread { pluginCall.reject("Stream error: ${e.message}") }
             }
-        }.start()
+        } catch (_: RejectedExecutionException) {
+            finishPortfolioStream(nativeCall)
+            runOnUiThreadSafe { pluginCall.reject("Too many concurrent streams are open", "KAI_STREAM_BUSY") }
+        }
     }
 
     @PluginMethod
@@ -863,33 +1011,59 @@ class KaiPlugin : Plugin() {
             .url(url)
             .post(requestBody)
             .addHeader("Authorization", "Bearer $vaultOwnerToken")
+            .addHeader("Accept", "text/event-stream")
+            .addHeader("Cache-Control", "no-cache")
+            .addHeader("Accept-Encoding", "identity")
             .build()
         val pluginCall = call
-        Thread {
-            try {
-                httpClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) {
-                        rejectStreamHttpError(pluginCall, response)
-                        return@Thread
-                    }
-                    val body = response.body ?: run {
-                        activity.runOnUiThread { pluginCall.reject("No response body") }
-                        return@Thread
-                    }
-                    body.byteStream().use { stream ->
-                        BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
-                            processSseStream(reader) { eventName, eventId, dataText ->
-                                emitPortfolioSseBlock(eventName, eventId, dataText)
+        val nativeCall = beginPortfolioStream(request, pluginCall) ?: return
+        val isActivePortfolioCall = { !destroyed.get() && !nativeCall.isCanceled() }
+        try {
+            HushhSharedHttpClient.streamExecutor.execute {
+                try {
+                    var streamCompleted = false
+                    nativeCall.execute().use { response ->
+                        if (!response.isSuccessful) {
+                            rejectStreamHttpError(pluginCall, response)
+                            return@use
+                        }
+                        val body = response.body ?: run {
+                            runOnUiThreadSafe { pluginCall.reject("No response body") }
+                            return@use
+                        }
+                        body.byteStream().use { stream ->
+                            openUtf8SseReader(stream).use { reader ->
+                                processSseStream(reader, shouldContinue = isActivePortfolioCall) { eventName, eventId, dataText ->
+                                    if (isActivePortfolioCall()) {
+                                        emitPortfolioSseBlock(eventName, eventId, dataText)
+                                    }
+                                }
                             }
                         }
+                        streamCompleted = true
                     }
+                    if (streamCompleted) {
+                        if (!isActivePortfolioCall()) {
+                            runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                        } else {
+                            runOnUiThreadSafe { pluginCall.resolve(JSObject().put("success", true)) }
+                        }
+                    }
+                } catch (e: Exception) {
+                    if (!isActivePortfolioCall()) {
+                        runOnUiThreadSafe { pluginCall.reject("Cancelled", "CANCELLED") }
+                    } else {
+                        android.util.Log.e(TAG, "streamPortfolioAnalyzeLosers error: ${e.javaClass.simpleName}")
+                        runOnUiThreadSafe { pluginCall.reject("Stream error: ${e.message}") }
+                    }
+                } finally {
+                    finishPortfolioStream(nativeCall)
                 }
-                activity.runOnUiThread { pluginCall.resolve(JSObject().put("success", true)) }
-            } catch (e: Exception) {
-                android.util.Log.e(TAG, "streamPortfolioAnalyzeLosers error", e)
-                activity.runOnUiThread { pluginCall.reject("Stream error: ${e.message}") }
             }
-        }.start()
+        } catch (_: RejectedExecutionException) {
+            finishPortfolioStream(nativeCall)
+            runOnUiThreadSafe { pluginCall.reject("Too many concurrent streams are open", "KAI_STREAM_BUSY") }
+        }
     }
 
     @PluginMethod
@@ -941,29 +1115,31 @@ class KaiPlugin : Plugin() {
             }
             
             override fun onResponse(call: okhttp3.Call, response: Response) {
-                val responseBody = response.body?.string()
-                val truncatedBody = if (responseBody != null && responseBody.length > 200) {
-                    responseBody.take(200) + "..."
-                } else {
-                    responseBody
-                }
-                
-                if (!response.isSuccessful || responseBody == null) {
-                    val errorMsg = "Request failed: HTTP ${response.code} | backendUrl: $backendUrl" +
-                        if (truncatedBody != null) " | body: $truncatedBody" else ""
-                    android.util.Log.e(TAG, "❌ [chat] $errorMsg")
-                    pluginCall.reject(errorMsg)
-                    return
-                }
-                
-                try {
-                    val result = JSObject(responseBody)
-                    android.util.Log.d(TAG, "✅ chat success")
-                    pluginCall.resolve(result)
-                } catch (e: Exception) {
-                    val errorMsg = "JSON parsing error: ${e.message} | backendUrl: $backendUrl"
-                    android.util.Log.e(TAG, "❌ [chat] $errorMsg")
-                    pluginCall.reject(errorMsg)
+                response.use { res ->
+                    val responseBody = res.body?.string()
+                    val truncatedBody = if (responseBody != null && responseBody.length > 200) {
+                        responseBody.take(200) + "..."
+                    } else {
+                        responseBody
+                    }
+
+                    if (!res.isSuccessful || responseBody == null) {
+                        val errorMsg = "Request failed: HTTP ${res.code} | backendUrl: $backendUrl" +
+                            if (truncatedBody != null) " | body: $truncatedBody" else ""
+                        android.util.Log.e(TAG, "❌ [chat] $errorMsg")
+                        pluginCall.reject(errorMsg)
+                        return
+                    }
+
+                    try {
+                        val result = JSObject(responseBody)
+                        android.util.Log.d(TAG, "✅ chat success")
+                        pluginCall.resolve(result)
+                    } catch (e: Exception) {
+                        val errorMsg = "JSON parsing error: ${e.message} | backendUrl: $backendUrl"
+                        android.util.Log.e(TAG, "❌ [chat] $errorMsg")
+                        pluginCall.reject(errorMsg)
+                    }
                 }
             }
         })
@@ -1004,29 +1180,31 @@ class KaiPlugin : Plugin() {
             }
             
             override fun onResponse(call: okhttp3.Call, response: Response) {
-                val responseBody = response.body?.string()
-                val truncatedBody = if (responseBody != null && responseBody.length > 200) {
-                    responseBody.take(200) + "..."
-                } else {
-                    responseBody
-                }
-                
-                if (!response.isSuccessful || responseBody == null) {
-                    val errorMsg = "Request failed: HTTP ${response.code} | backendUrl: $backendUrl" +
-                        if (truncatedBody != null) " | body: $truncatedBody" else ""
-                    android.util.Log.e(TAG, "❌ [getInitialChatState] $errorMsg")
-                    pluginCall.reject(errorMsg)
-                    return
-                }
-                
-                try {
-                    val result = JSObject(responseBody)
-                    android.util.Log.d(TAG, "✅ getInitialChatState success")
-                    pluginCall.resolve(result)
-                } catch (e: Exception) {
-                    val errorMsg = "JSON parsing error: ${e.message} | backendUrl: $backendUrl"
-                    android.util.Log.e(TAG, "❌ [getInitialChatState] $errorMsg")
-                    pluginCall.reject(errorMsg)
+                response.use { res ->
+                    val responseBody = res.body?.string()
+                    val truncatedBody = if (responseBody != null && responseBody.length > 200) {
+                        responseBody.take(200) + "..."
+                    } else {
+                        responseBody
+                    }
+
+                    if (!res.isSuccessful || responseBody == null) {
+                        val errorMsg = "Request failed: HTTP ${res.code} | backendUrl: $backendUrl" +
+                            if (truncatedBody != null) " | body: $truncatedBody" else ""
+                        android.util.Log.e(TAG, "❌ [getInitialChatState] $errorMsg")
+                        pluginCall.reject(errorMsg)
+                        return
+                    }
+
+                    try {
+                        val result = JSObject(responseBody)
+                        android.util.Log.d(TAG, "✅ getInitialChatState success")
+                        pluginCall.resolve(result)
+                    } catch (e: Exception) {
+                        val errorMsg = "JSON parsing error: ${e.message} | backendUrl: $backendUrl"
+                        android.util.Log.e(TAG, "❌ [getInitialChatState] $errorMsg")
+                        pluginCall.reject(errorMsg)
+                    }
                 }
             }
         })

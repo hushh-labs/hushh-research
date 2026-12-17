@@ -235,3 +235,39 @@ class TestLogoutRevocation:
             resp = client.post(_LOGOUT_URL, json=_LOGOUT_BODY)
 
         assert resp.status_code == 500
+
+    def test_logout_triggers_firebase_refresh_token_revocation_and_evicts_only_user_cache(self):
+        """Logout revokes Firebase refresh tokens and evicts only the departing UID from cache."""
+        from api.utils import firebase_auth
+        from api.utils.firebase_session_revocation import evict_revocation_cache_for_uid
+
+        firebase_auth._clear_revocation_cache_for_tests()
+        with firebase_auth._revocation_state_lock:
+            firebase_auth._revocation_positive_cache["tok-departing"] = (_USER, 9999999999.0)
+            firebase_auth._revocation_positive_cache["tok-other"] = ("other-uid", 9999999999.0)
+
+        removed = evict_revocation_cache_for_uid(_USER)
+        assert removed == 1
+        with firebase_auth._revocation_state_lock:
+            assert "tok-departing" not in firebase_auth._revocation_positive_cache
+            # Negative control: unrelated user's revocation cache entry stays intact.
+            assert firebase_auth._revocation_positive_cache["tok-other"][0] == "other-uid"
+        firebase_auth._clear_revocation_cache_for_tests()
+
+        with (
+            patch(
+                "api.routes.session.ConsentDBService.get_active_tokens",
+                new_callable=AsyncMock,
+                return_value=[],
+            ),
+            patch(
+                "api.routes.session.revoke_firebase_refresh_tokens_for_uid",
+                return_value=True,
+            ) as mock_fb_revoke,
+        ):
+            client = TestClient(_app_with_token(_TOKEN_DATA), raise_server_exceptions=False)
+            resp = client.post(_LOGOUT_URL, json=_LOGOUT_BODY)
+
+        assert resp.status_code == 200
+        assert resp.json()["firebase_revoked"] is True
+        mock_fb_revoke.assert_called_once_with(_USER)

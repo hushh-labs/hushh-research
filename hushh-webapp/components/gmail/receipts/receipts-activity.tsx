@@ -32,8 +32,8 @@ export function ReceiptsActivitySheet({
       desktopMaxWidthClassName="sm:!max-w-[520px]"
     >
       <div className="space-y-3" data-testid={`${mode}-sheet`}>
-        {mode === "activity" && syncLine ? <p className="rounded-xl bg-muted/60 px-4 py-3 text-[13px] leading-[19px] text-foreground" role="status">{syncLine}</p> : null}
-        {tracking?.status === "error" ? <p className="text-[13px] leading-[19px] text-muted-foreground" role="status">{tracking.error}</p> : null}
+        {mode === "activity" && syncLine ? <p className="rounded-xl bg-muted/60 px-4 py-3 text-one-caption text-foreground" role="status">{syncLine}</p> : null}
+        {tracking?.status === "error" ? <p className="text-one-caption text-muted-foreground" role="status">{tracking.error}</p> : null}
         {events.length ? (
           <ol className="divide-y divide-border/60 rounded-2xl border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-compact)]">
             {events.map((event) => (

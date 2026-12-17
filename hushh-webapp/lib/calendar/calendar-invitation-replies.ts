@@ -24,6 +24,8 @@ import { dayBounds } from "./calendar-schedule-model";
  * requested.
  */
 
+import { invitationAccountField } from "./calendar-invitation-reads";
+
 export type ReplyContext = {
   event: CalendarInvitation; custody: "private" | "shared"; zone: string; startAt: string; endAt: string;
   accountId: string; expectedAccountEmail?: string | null; getIdToken: () => Promise<string>; isEffectCurrent?: () => boolean;
@@ -48,7 +50,7 @@ export async function answerPrivately(ctx: ReplyContext, answer: { response: "ac
   const response = await ApiService.ownerPodRequest("actions/calendar/invitation-response", {
     method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      id: ctx.event.id, time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, response_status: answer.response,
+      id: ctx.event.id, ...invitationAccountField(ctx.accountId), time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, response_status: answer.response,
       ...(reason ? { reason } : {}), ...(answer.acceptConflicts ? { accept_conflicts: true } : {}),
       ...(ctx.expectedAccountEmail ? { expected_account_email: ctx.expectedAccountEmail } : {}),
     }),
@@ -138,7 +140,7 @@ export async function draftEmail(ctx: ReplyContext, input: { reason: string; ope
   if (!reason) throw new GoogleCalendarError("Add a one-line reason first.", "calendar_reason_required", 422);
   if (ctx.custody === "private") {
     const result = await privateScheduleRead<{ recipient?: string; subject?: string; body?: string; reason?: string }>("calendar/invitations/draft", {
-      id: ctx.event.id, time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, reason,
+      id: ctx.event.id, ...invitationAccountField(ctx.accountId), time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, reason,
       ...(opening ? { offer_start: opening.start_at, offer_end: opening.end_at } : {}),
     }, ctx);
     if (!result?.recipient || !result.subject || !result.body) throw new GoogleCalendarError("The email could not be drafted. Nothing was changed or sent.", "calendar_invalid_response", 502);
@@ -201,7 +203,7 @@ async function offerPrivately(ctx: ReplyContext, plan: EmailPlan, body: string):
   const response = await ApiService.ownerPodRequest("actions/calendar/invitation-offer", {
     method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      id: ctx.event.id, time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, offer_start: opening.start_at, offer_end: opening.end_at,
+      id: ctx.event.id, ...invitationAccountField(ctx.accountId), time_zone: ctx.zone, start_at: ctx.startAt, end_at: ctx.endAt, offer_start: opening.start_at, offer_end: opening.end_at,
       reason: plan.reason, ...(ctx.expectedAccountEmail ? { expected_account_email: ctx.expectedAccountEmail } : {}),
     }),
   }, false, undefined, undefined, ctx.isEffectCurrent);
@@ -255,7 +257,7 @@ export async function sendEmailReply(ctx: ReplyContext, plan: EmailPlan, body: s
 export async function withdrawOffer(ctx: ReplyContext, holdId: string): Promise<CalendarHold> {
   if (ctx.custody === "private") {
     const response = await ApiService.ownerPodRequest("actions/calendar/holds/release", {
-      method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hold_id: holdId }),
+      method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ hold_id: holdId, ...invitationAccountField(ctx.accountId) }),
     }, false, undefined, undefined, ctx.isEffectCurrent);
     if (!response.ok) throw await calendarError(response, "The hold could not be released. Check your calendar.");
     const result = await response.json() as { hold?: CalendarHold };

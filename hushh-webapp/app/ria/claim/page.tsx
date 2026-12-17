@@ -77,12 +77,12 @@ function FirmCard({ firm, adviserCount }: { firm: RiaClaimFirm; adviserCount?: n
           <Building2 className="h-5 w-5" />
         </div>
         <div className="min-w-0">
-          <p className="text-[17px] font-semibold leading-snug">{titleCase(firm.name)}</p>
+          <p data-one-type-role="heading" className="text-one-heading font-semibold leading-snug">{titleCase(firm.name)}</p>
           {meta.length > 0 ? (
-            <p className="mt-0.5 text-[13px] text-muted-foreground">{meta.join(" · ")}</p>
+            <p className="mt-0.5 text-one-caption text-muted-foreground">{meta.join(" · ")}</p>
           ) : null}
           {firm.phone ? (
-            <p className="mt-0.5 text-[13px] tabular-nums text-muted-foreground">{firm.phone}</p>
+            <p className="mt-0.5 text-one-caption tabular-nums text-muted-foreground">{firm.phone}</p>
           ) : null}
         </div>
       </div>
@@ -567,9 +567,9 @@ export default function RiaClaimPage() {
             <p className="text-[12px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
               RIA
             </p>
-            <h1 className="text-3xl font-bold tracking-tight sm:text-4xl">{header.title}</h1>
+            <h1 data-one-type-role="title" className="text-one-title font-semibold tracking-tight">{header.title}</h1>
             {header.description ? (
-              <p className="text-[16px] leading-[1.5] text-muted-foreground">
+              <p data-one-type-role="caption" className="text-one-caption text-muted-foreground">
                 {header.description}
               </p>
             ) : null}
@@ -584,7 +584,7 @@ export default function RiaClaimPage() {
           {step === "phone" ? (
             <div className="space-y-5">
               <div className={`${CONTROL_SHELL_CLASS} flex items-center px-4`}>
-                <span className="mr-2 text-[17px] text-muted-foreground">+1</span>
+                <span className="mr-2 text-one-body text-muted-foreground">+1</span>
                 <input
                   value={formatUsPhone(phoneDigits)}
                   onChange={(event) =>
@@ -598,7 +598,7 @@ export default function RiaClaimPage() {
                   autoComplete="tel-national"
                   placeholder="(555) 000-0000"
                   aria-label="Office phone number"
-                  className="h-full w-full bg-transparent text-[17px] tabular-nums outline-none placeholder:text-muted-foreground/60"
+                  className="h-full w-full bg-transparent text-one-body tabular-nums outline-none placeholder:text-muted-foreground/60"
                   data-voice-control-id="ria-claim-phone-input"
                 />
               </div>
@@ -608,7 +608,7 @@ export default function RiaClaimPage() {
                   effect="fill"
                   size="lg"
                   fullWidth
-                  className="h-12 text-base"
+                  className="h-12 text-one-action" data-one-type-role="action"
                   loading={busy}
                   disabled={phoneDigits.length !== 10}
                   onClick={() => void handleLookup()}
@@ -628,7 +628,7 @@ export default function RiaClaimPage() {
                   effect="fill"
                   size="lg"
                   fullWidth
-                  className="h-12 text-base"
+                  className="h-12 text-one-action" data-one-type-role="action"
                   onClick={resetToPhone}
                 >
                   Try another number
@@ -720,7 +720,7 @@ export default function RiaClaimPage() {
                   effect="fill"
                   size="lg"
                   fullWidth
-                  className="h-12 text-base"
+                  className="h-12 text-one-action" data-one-type-role="action"
                   loading={busy}
                   disabled={!selectedTarget}
                   onClick={() =>
@@ -738,7 +738,7 @@ export default function RiaClaimPage() {
           {step === "code" ? (
             otpUnavailable ? (
               <div className="space-y-5">
-                <p className="text-[15px] leading-relaxed text-muted-foreground">
+                <p className="text-one-body leading-relaxed text-muted-foreground">
                   Codes aren&apos;t available for this number yet.
                 </p>
                 <div className="mx-auto w-full sm:max-w-[22rem]">
@@ -747,7 +747,7 @@ export default function RiaClaimPage() {
                     effect="fade"
                     size="lg"
                     fullWidth
-                    className="h-12 text-base"
+                    className="h-12 text-one-action" data-one-type-role="action"
                     onClick={resetToPhone}
                   >
                     Use a different number
@@ -777,7 +777,7 @@ export default function RiaClaimPage() {
 
           {step === "pick" && (verifyResult?.roster ?? []).length === 0 ? (
             <div className="space-y-5">
-              <p className="text-[15px] leading-relaxed text-muted-foreground">
+              <p className="text-one-body leading-relaxed text-muted-foreground">
                 We couldn&apos;t load the advisers for this firm.
               </p>
               <div className="mx-auto w-full space-y-3 sm:max-w-[22rem]">
@@ -786,7 +786,7 @@ export default function RiaClaimPage() {
                   effect="fill"
                   size="lg"
                   fullWidth
-                  className="h-12 text-base"
+                  className="h-12 text-one-action" data-one-type-role="action"
                   loading={busy}
                   onClick={() =>
                     verifyResult &&
@@ -801,7 +801,7 @@ export default function RiaClaimPage() {
                   effect="fade"
                   size="lg"
                   fullWidth
-                  className="h-12 text-base"
+                  className="h-12 text-one-action" data-one-type-role="action"
                   disabled={busy}
                   onClick={() => setStep("found")}
                 >
@@ -837,7 +837,7 @@ export default function RiaClaimPage() {
                   effect="fill"
                   size="lg"
                   fullWidth
-                  className="h-12 text-base"
+                  className="h-12 text-one-action" data-one-type-role="action"
                   loading={busy}
                   disabled={!pickCrd}
                   onClick={() => void handlePickClaim()}
@@ -869,11 +869,11 @@ export default function RiaClaimPage() {
                       {completeResult.profile.display_name}
                     </p>
                     {completeResult.profile.firm_name ? (
-                      <p className="mt-0.5 text-[13px] text-muted-foreground">
+                      <p className="mt-0.5 text-one-caption text-muted-foreground">
                         {titleCase(completeResult.profile.firm_name)}
                       </p>
                     ) : null}
-                    <p className="mt-1 text-[13px] font-medium">
+                    <p className="mt-1 text-one-action font-medium">
                       {verified ? "Verified" : "Pending verification"}
                     </p>
                   </div>
@@ -881,7 +881,7 @@ export default function RiaClaimPage() {
               </div>
               {completeResult.dossier?.status === "queued" ? (
                 <p
-                  className="text-[13px] text-muted-foreground"
+                  className="text-one-caption text-muted-foreground"
                   data-testid="ria-claim-dossier-line"
                 >
                   Your dossier is on its way to{" "}
@@ -892,7 +892,7 @@ export default function RiaClaimPage() {
                 <RiaSecRecordSection facts={completeResult.facts} />
               ) : null}
               {!verified ? (
-                <p className="text-[13px] leading-relaxed text-muted-foreground">
+                <p className="text-one-caption text-muted-foreground">
                   Finish verification anytime from your profile.
                 </p>
               ) : null}
@@ -902,7 +902,7 @@ export default function RiaClaimPage() {
                   effect="fill"
                   size="lg"
                   fullWidth
-                  className="h-12 text-base"
+                  className="h-12 text-one-action" data-one-type-role="action"
                   onClick={() => {
                     persistFactsToPkm();
                     router.replace(
@@ -921,7 +921,7 @@ export default function RiaClaimPage() {
                     effect="fade"
                     size="lg"
                     fullWidth
-                    className="h-12 text-base"
+                    className="h-12 text-one-action" data-one-type-role="action"
                     onClick={() => {
                       persistFactsToPkm();
                       router.replace(ROUTES.RIA_PROFILE);

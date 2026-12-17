@@ -18438,6 +18438,158 @@
     },
     {
       "aliases": [
+        "Retry unavailable message card"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "auth_signed_in"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "manual_user_execution"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "messages.retry_shared_card",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Explicitly retries rendering one failed document, information or location card in the current conversation. The card rechecks its existing participant, vault and consent guards; retry does not resend a request or change sharing permissions.",
+      "execution": {
+        "binding_ref": "render:messages.retry_shared_card",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "RENDER",
+        "target": {
+          "path": "",
+          "status": "unwired",
+          "target": ""
+        }
+      },
+      "goal_id": "goal.messages.retry_shared_card",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Retry unavailable message card",
+      "navigation": {
+        "fallback": null,
+        "routes": [
+          "/one/messages"
+        ],
+        "screens": [
+          "one_messages"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "auth_signed_in",
+          "manual_user_execution"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": true,
+        "requires_vault": false
+      },
+      "render_surface": "render.data_card",
+      "required_entities": [],
+      "search_keywords": [
+        "messages",
+        "retry",
+        "unavailable card"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Back to Connections",
         "back to connections"
       ],
@@ -59447,7 +59599,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "7b11a85ffa701df8a795ebb954f0481f08354fb6ce067f6aabd7f2d130ed9361",
+      "projection_digest": "bac0308fe85f0473f556b8fe3418caac1ed8460f75d5bed29cb29b49d5d9244a",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59466,7 +59618,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "6a5323549383f41f",
+      "source_revision": "03d3aaaf95bbd476",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -60984,7 +61136,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "6a5323549383f41f",
+    "source_revision": "03d3aaaf95bbd476",
     "web": {
       "actions": [
         {
@@ -61027,7 +61179,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "6d8ce01d4af174ec12df36baf5ee5552e4405195c7eac740bb00f303fc5f024c",
+      "projection_digest": "dac8197e3f189b56342c2b0e4504f12c65a5cfab2d057e2c5eb817414a0ea877",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61046,7 +61198,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "6a5323549383f41f",
+      "source_revision": "03d3aaaf95bbd476",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -62603,7 +62755,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "6a5323549383f41f",
+  "revision": "03d3aaaf95bbd476",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -64730,7 +64882,8 @@
     "added": [
       "actions:messages.ask_question",
       "actions:messages.edit_circle_description",
-      "actions:messages.request_card"
+      "actions:messages.request_card",
+      "actions:messages.retry_shared_card"
     ],
     "breaking": [],
     "changed": [],
@@ -67110,18 +67263,18 @@
     "capability_graph_evolution": "e703707a075af934b64eba75bba0cd77a4e2bc7744a36441a11ecdd87ee249b4",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "82ef8a1e0623add332c9a57a826cfdf8d85e65f4a8b86d2593d19aaced5829ed",
+    "kai_action_gateway": "908409d0444f81fa8c9e4c628d6f95a8bec52c7d07ae2cf8da713b4c927f323c",
     "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
-    "product_agent_registry": "66145129e3e01bbd96f6c51dcfc6cd16d1d3493107fc6a54114aa75faa0de688",
+    "product_agent_registry": "738697452cb5a62c094dd6fdfd12c7d38758dc2817bb1430446c8eba97415b3d",
     "route_orchestration_index": "0cae9f61a6df7c78c5ff6763e5b9ebe510c114723efcfabf8db66741d8fbebe9",
     "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
   },
-  "source_revision": "6a5323549383f41f",
+  "source_revision": "03d3aaaf95bbd476",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "6a5323549383f41f",
+    "current_graph_revision": "03d3aaaf95bbd476",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -67389,6 +67542,7 @@
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a2a7c280f69e9e0",
+          "6a5323549383f41f",
           "6a5e47527ae2308f",
           "6a987992e57a50e3",
           "6a9cae53fbedb8e9",
@@ -68016,6 +68170,7 @@
           "685be55b649cd9fc",
           "6889f5062bd36428",
           "69a708c0d9a8c65e",
+          "6a5323549383f41f",
           "6a5e47527ae2308f",
           "6b2c4a08e232396b",
           "6c49b50b94a5d1d7",
@@ -68407,6 +68562,7 @@
           "642727cf6b6b099f",
           "64ba3c32907b8fb8",
           "69a708c0d9a8c65e",
+          "6a5323549383f41f",
           "6b2c4a08e232396b",
           "6c49b50b94a5d1d7",
           "6ca0aff78a901862",
@@ -69197,6 +69353,7 @@
           "6889f5062bd36428",
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
+          "6a5323549383f41f",
           "6a5e47527ae2308f",
           "6a987992e57a50e3",
           "6a9cae53fbedb8e9",
@@ -69773,6 +69930,7 @@
           "642727cf6b6b099f",
           "64ba3c32907b8fb8",
           "69a708c0d9a8c65e",
+          "6a5323549383f41f",
           "6b2c4a08e232396b",
           "6c49b50b94a5d1d7",
           "6da57b933e56fa50",
@@ -70634,6 +70792,7 @@
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a2a7c280f69e9e0",
+          "6a5323549383f41f",
           "6a5e47527ae2308f",
           "6a987992e57a50e3",
           "6a9cae53fbedb8e9",
@@ -71343,6 +71502,7 @@
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a2a7c280f69e9e0",
+          "6a5323549383f41f",
           "6a5e47527ae2308f",
           "6a987992e57a50e3",
           "6a9cae53fbedb8e9",
@@ -72050,6 +72210,7 @@
           "69a708c0d9a8c65e",
           "6a0b757235ce00a0",
           "6a2a7c280f69e9e0",
+          "6a5323549383f41f",
           "6a5e47527ae2308f",
           "6a987992e57a50e3",
           "6a9cae53fbedb8e9",

@@ -159,7 +159,10 @@ function OwnerAgentPresence({
   // people who had no agent at all.
   if (state === null) return null;
 
-  const copy = COPY[state];
+  // An inconclusive wake supersedes the deployment snapshot, including cached healthy status.
+  const copy = state === "active" && livePresence === "unknown"
+    ? { badge: wake.isChecking ? "Checking connection…" : "Connection unverified", dotClass: "bg-muted-foreground" }
+    : COPY[state];
   // Shown ONLY when the backend sent a real verdict. It omits health rather than
   // defaulting to "healthy" (see `personal_agent.py`), and a client that invented one
   // would be making exactly the claim the backend refused to make. Absent stays absent.
