@@ -880,6 +880,7 @@ tests/test_puppy_activation.py
 tests/test_pod_command_routes.py
 tests/test_personal_agent_renewal_authority.py
 tests/test_pod_session_routes.py
+tests/test_private_chat_always_starts.py
 tests/test_pod_puppy_relay_route.py
 tests/test_puppy_envelope.py
 tests/test_puppy_broker.py

@@ -92,11 +92,12 @@ async def run_native_pod_chat(
         approval = turn.state.get(STATE_MCP_APPROVAL)
         if bool(approval) != (turn.decision is not None and turn.decision.confirmed):
             raise ActionDirectiveAuthorityError("Connector approval does not match this turn.")
-        app, memory, prepare_memory = await prepare()
-        turn.state[STATE_NATIVE_VISUAL_CHAT] = True
+        # Taken before any storage read: a slow load must not expire them.
         configurations = consume_turn_configurations(
             turn.state, owner_id=owner.owner, conversation_id=turn.thread_id
         )
+        app, memory, prepare_memory = await prepare()
+        turn.state[STATE_NATIVE_VISUAL_CHAT] = True
         invocation_id = None
         expected_handle = None
         with owner.runtime_scope():
