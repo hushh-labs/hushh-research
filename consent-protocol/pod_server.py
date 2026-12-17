@@ -57,6 +57,7 @@ from api.routes.one.pod_agent_chat import router as pod_agent_chat_router
 from api.routes.one.pod_ai_selection import router as pod_ai_selection_router
 from api.routes.one.pod_answer_composition import router as pod_answer_composition_router
 from api.routes.one.pod_browser import router as pod_browser_router
+from api.routes.one.pod_calendar_booking import router as pod_calendar_booking_router
 from api.routes.one.pod_calendar_invitations import router as pod_calendar_invitations_router
 from api.routes.one.pod_calendar_meetings import router as pod_calendar_meetings_router
 from api.routes.one.pod_calendar_schedule import router as pod_calendar_schedule_router
@@ -71,6 +72,7 @@ from api.routes.one.pod_circle_rules import router as pod_circle_rules_router
 from api.routes.one.pod_commands import router as pod_commands_router
 from api.routes.one.pod_connectors import router as pod_connectors_router
 from api.routes.one.pod_files import router as pod_files_router
+from api.routes.one.pod_first_tool_replay import router as pod_first_tool_replay_router
 from api.routes.one.pod_gmail_push import router as pod_gmail_push_router
 from api.routes.one.pod_goals_plan import router as pod_goals_plan_router
 from api.routes.one.pod_information_exchange import router as pod_information_exchange_router
@@ -173,6 +175,7 @@ _POD_ROUTERS = (
     pod_live_direct_router,
     pod_agent_chat_router,
     pod_chat_tasks_router,
+    pod_first_tool_replay_router,
     # The learning loop's doors: conversation close (review on the conversation's
     # model), owner revoke, provider consent and memory status. Same admission as
     # the turn route; see api/routes/one/pod_memory.py.
@@ -182,6 +185,7 @@ _POD_ROUTERS = (
     pod_todo_sources_router,
     pod_calendar_invitations_router,
     pod_calendar_meetings_router,
+    pod_calendar_booking_router,
     pod_calendar_schedule_router,
     pod_calendar_sync_router,
     pod_mail_followups_router,

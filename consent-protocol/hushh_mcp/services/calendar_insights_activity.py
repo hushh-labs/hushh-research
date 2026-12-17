@@ -1,0 +1,221 @@
+"""Calendar-only owner workspace reads shared by the hub and private custody."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Callable
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, Literal
+
+from hushh_mcp.services.calendar_insights_memory import (
+    CalendarInsightsMemory,
+    confirmed_change,
+    event_revision,
+    insights_memory,
+)
+from hushh_mcp.services.calendar_insights_service import CalendarInsightsService
+from hushh_mcp.services.calendar_schedule_service import day_window
+
+Mode = Literal["activity", "archive"]
+
+
+def activity_event(
+    event: dict[str, Any], *, event_id: str, calendar_id: str, private: bool, owner: str = ""
+) -> dict[str, Any]:
+    # The private route names the event and its calendar with subject-bound references.
+    # Keep provider identifiers and fields unrelated to this view inside that boundary.
+    attendees = event.get("attendees") or []
+    uid = event.get("ical_uid")
+    occurrence = event.get("original_start_time") or event.get("start") or {}
+    instant = occurrence.get("dateTime")
+    if instant:
+        try:
+            parsed = datetime.fromisoformat(instant)
+            instant = parsed.astimezone(UTC).isoformat() if parsed.tzinfo else None
+        except (TypeError, ValueError):
+            instant = None
+    if not instant:
+        instant = occurrence.get("date")
+    occurrence_ref = (
+        hashlib.sha256(json.dumps([owner, uid, instant]).encode()).hexdigest()
+        if uid and instant
+        else None
+    )
+    return {
+        "id": event_id,
+        "calendar_id": calendar_id,
+        **{
+            key: event.get(key)
+            for key in ("title", "start", "end", "status", "event_type", "transparency")
+        },
+        "original_start_time": event.get("original_start_time"),
+        "ical_uid": None if private else uid,
+        "occurrence_ref": occurrence_ref,
+        "is_focus_block": event.get("is_focus_block") is True,
+        "can_edit": bool(
+            event.get("is_organizer")
+            and not event.get("recurrence")
+            and not event.get("attendees_omitted")
+            and event.get("event_type") in (None, "default")
+        ),
+        "revision": event_revision(event.get("etag")),
+        "attendee_count": sum(
+            1 for person in attendees if isinstance(person, dict) and not person.get("resource")
+        ),
+        "has_agenda": bool(str(event.get("description") or "").strip()),
+        "attendees": [
+            {key: person.get(key) for key in ("email", "display_name", "self", "response_status")}
+            for person in attendees[:100]
+            if isinstance(person, dict) and not person.get("resource")
+        ],
+    }
+
+
+async def _cancellation_receipts(
+    service: CalendarInsightsService, memory: CalendarInsightsMemory
+) -> list[dict[str, Any]]:
+    if memory.private:
+        from hushh_mcp.services.pod_action_proposals import pod_action_proposals
+
+        rows: list[dict[str, Any]] = await pod_action_proposals().calendar_cancellations(
+            owner_id=memory.owner, account_id=memory.account, account_subject=memory.subject
+        )
+        return rows
+    reader = getattr(service.calendar.proposals, "calendar_cancellations", None)
+    if not callable(reader):
+        return []
+    result: list[dict[str, Any]] = await reader(
+        user_id=memory.owner, account_id=memory.account, subject=memory.subject
+    )
+    return result
+
+
+async def read_activity(
+    service: CalendarInsightsService,
+    *,
+    owner: str,
+    day: str,
+    zone: str,
+    mode: Mode,
+    offset: int,
+    present: Callable[[dict[str, Any]], dict[str, Any]],
+) -> dict[str, Any]:
+    from hushh_mcp.services.calendar_meeting_history import calendar_history
+
+    binding = await service.schedule._read_binding(owner)
+    memory = None
+    records: list[dict[str, Any]] = []
+    memory_complete = True
+    try:
+        memory = await insights_memory(service.calendar, owner, service.account_id, binding)
+        records = await memory.read()
+    except Exception:  # Calendar access and archive storage can fail independently.
+        memory_complete = False
+    if mode == "archive":
+        receipts, receipts_complete = [], True
+        if memory is not None:
+            try:
+                receipts = await _cancellation_receipts(service, memory)
+            except Exception:
+                receipts_complete = False
+        outcomes = {
+            (record["calendar_id"], record["event_id"]): record.get("text")
+            for record in records
+            if record["kind"] == "outcome"
+        }
+
+        def archive_row(event: dict[str, Any]) -> dict[str, Any]:
+            return {**present(event), "outcome": outcomes.get((event["calendar_id"], event["id"]))}
+
+        result = await calendar_history(
+            service.schedule,
+            owner=owner,
+            binding=binding,
+            day=day,
+            zone=zone,
+            query="",
+            offset=offset,
+            receipts=receipts,
+            present=archive_row,
+            history_ready=receipts_complete,
+            canonical_primary=True,
+        )
+        rows, complete, next_offset = result["meetings"], result["complete"], result["next_offset"]
+    else:
+        today = date.fromisoformat(day)
+        monday = today - timedelta(days=today.weekday())
+        start, _ = day_window((monday - timedelta(days=7)).isoformat(), zone)
+        _, end = day_window(
+            max(monday + timedelta(days=6), today + timedelta(days=7)).isoformat(), zone
+        )
+        events, complete = await service.events(
+            user_id=owner, start=start, end=end, canonical_primary=True
+        )
+        changes: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for record in records:
+            if record["kind"] == "change":
+                key = record["calendar_id"], record["event_id"]
+                changes.setdefault(key, []).append(record)
+        rows, next_offset = [], None
+        for event in events:
+            if not event.get("id") or not event.get("calendar_id"):
+                continue
+            row = present(event)
+            change = next(
+                (
+                    entry
+                    for entry in changes.get((event["calendar_id"], event["id"]), [])
+                    if confirmed_change(entry, row.get("revision"), event)
+                ),
+                None,
+            )
+            if change:
+                row["change"] = {
+                    key: change[key] for key in ("start_at", "end_at", "agent", "changed_at")
+                }
+            rows.append(row)
+    await service.calendar._check_read_binding(owner, binding)
+    return {
+        "account_id": service.account_id,
+        "events": rows,
+        "memory_complete": memory_complete,
+        "complete": complete,
+        "next_offset": next_offset,
+    }
+
+
+async def save_meeting_outcome(
+    service: CalendarInsightsService,
+    *,
+    owner: str,
+    day: str,
+    zone: str,
+    text: str,
+    matches: Callable[[dict[str, Any]], bool],
+) -> dict[str, str]:
+    from hushh_mcp.services.calendar_invitations import event_bounds
+    from hushh_mcp.services.google_connection_contract import GoogleConnectionError
+
+    note = " ".join(text.split())
+    if not note or len(note) > 320:
+        raise GoogleConnectionError("Enter a one-line meeting outcome.", status_code=422)
+    binding = await service.schedule._read_binding(owner)
+    start, end = day_window(day, zone)
+    events, _ = await service.events(user_id=owner, start=start, end=end, canonical_primary=True)
+    for event in events:
+        if not matches(event) or event.get("status") == "cancelled":
+            continue
+        try:
+            _, finish = event_bounds(event, zone)
+        except (TypeError, ValueError, KeyError):
+            continue
+        if finish > datetime.now(UTC):
+            continue
+        memory = await insights_memory(service.calendar, owner, service.account_id, binding)
+        await service.calendar._check_read_binding(owner, binding)
+        await memory.put(
+            "outcome", calendar_id=event["calendar_id"], event_id=event["id"], fields={"text": note}
+        )
+        return {"outcome": note}
+    raise GoogleConnectionError("That completed meeting is unavailable.", status_code=409)

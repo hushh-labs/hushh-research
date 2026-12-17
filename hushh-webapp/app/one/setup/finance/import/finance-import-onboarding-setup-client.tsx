@@ -213,6 +213,7 @@ function OwnedFinanceImportSetup({
       width="agent"
       data-finance-setup-flow
       className={`${styles.setupFlowShell} relative shrink-0 px-[var(--page-inline-gutter-standard)]`}
+      data-one-type-scale="16-14-12"
     >
       <NativeTestBeacon
         routeId={

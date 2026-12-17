@@ -137,6 +137,13 @@ vi.mock("@/lib/services/pkm-write-coordinator", () => ({
 vi.mock("@/lib/morphy-ux/morphy", () => ({
   morphyToast: { promise: vi.fn(), error: vi.fn() },
 }));
+vi.mock("@/components/vault/vault-unlock-dialog", () => ({
+  VaultUnlockDialog: ({ onOpenChange }: { onOpenChange: (open: boolean) => void }) => (
+    <div role="dialog" aria-label="Unlock vault">
+      <button type="button" onClick={() => onOpenChange(false)}>Cancel unlock</button>
+    </div>
+  ),
+}));
 
 describe("TodoListPage row actions", () => {
   beforeEach(() => {
@@ -1346,6 +1353,106 @@ describe("TodoListPage row actions", () => {
       expect(
         await screen.findByRole("button", { name: "Review action" }),
       ).toBeEnabled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("supports one-line inline task add, clears on save, and preserves draft on failure", async () => {
+    mocks.events = [];
+    const created = buildTodo({ id: "quick-1", title: "Buy milk", type: "manual" });
+    const create = vi.spyOn(todoService, "createTodo")
+      .mockResolvedValueOnce({ task: created, result: { success: false, message: "offline" } })
+      .mockResolvedValueOnce({ task: created, result: { success: true } });
+
+    render(<TodoListPage />);
+    const input = await screen.findByRole("textbox", { name: "Add a task" });
+    const addButton = screen.getByRole("button", { name: "Add", exact: true });
+    expect(addButton).toBeDisabled();
+
+    fireEvent.change(input, { target: { value: "  Buy milk  " } });
+    expect(addButton).toBeEnabled();
+    fireEvent.click(addButton);
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(input).toHaveValue("  Buy milk  ");
+
+    fireEvent.click(addButton);
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+    expect(create).toHaveBeenLastCalledWith(
+      { title: "Buy milk", date: null, time: null, notes: null, type: "manual" },
+      expect.objectContaining({ userId: "todo-owner" }),
+    );
+    expect(await screen.findByText("Buy milk")).toBeVisible();
+    expect(input).toHaveValue("");
+  });
+
+  it("supports inline step add inside goal-scoped Tasks with confirmed goal save", async () => {
+    mocks.events = [];
+    const existing = buildTodo({ id: "scope-step-1", title: "Verify CASA" });
+    const added = buildTodo({ id: "scope-step-2", title: "Book final review" });
+    const goal = {
+      id: "goal-casa",
+      title: "CASA Verification",
+      outcome: "Complete CASA",
+      status: "active" as const,
+      taskIds: [existing.id],
+      revision: 4,
+      category: null,
+      createdAt: existing.createdAt,
+      updatedAt: existing.updatedAt,
+      completedAt: null,
+      deletedAt: null,
+    };
+    mocks.search = "from=goals&goal=goal-casa";
+    vi.spyOn(TodoListPkmService, "load")
+      .mockResolvedValueOnce({ tasks: [existing] })
+      .mockResolvedValue({ tasks: [existing, added] });
+    vi.spyOn(GoalsPkmService, "loadWorkspace")
+      .mockResolvedValueOnce({ goals: [goal], tasks: [existing] })
+      .mockResolvedValue({ goals: [{ ...goal, taskIds: [existing.id, added.id], revision: 5 }], tasks: [existing, added] });
+    const savePlan = vi.spyOn(GoalsPkmService, "savePlan").mockResolvedValue({ success: true });
+
+    render(<TodoListPage />);
+    const input = await screen.findByRole("textbox", { name: "Add a step" });
+    fireEvent.change(input, { target: { value: "Book final review" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add", exact: true }));
+
+    await waitFor(() => expect(savePlan).toHaveBeenCalledWith(expect.objectContaining({
+      confirmedByUser: true,
+      goalId: goal.id,
+      expectedRevision: 4,
+      isCurrent: expect.any(Function),
+      plan: expect.objectContaining({ taskIds: [existing.id], steps: ["Book final review"] }),
+    })));
+    expect(await screen.findByText("Book final review")).toBeVisible();
+    expect(input).toHaveValue("");
+  });
+
+  it("offers a working Unlock vault button on a locked Tasks screen", async () => {
+    mocks.unlocked = false;
+    render(<TodoListPage />);
+    expect(screen.getByText("Unlock your vault to see your list.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Unlock vault" }));
+    expect(await screen.findByRole("dialog", { name: "Unlock vault" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel unlock" }));
+    expect(screen.queryByRole("dialog", { name: "Unlock vault" })).not.toBeInTheDocument();
+  });
+
+  it("uses plain Scheduled work wording without internal Pod or agent-check jargon", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
+    try {
+      mocks.native = true;
+      vi.spyOn(AuthService, "getCurrentUser").mockReturnValue(mocks.user as ReturnType<typeof AuthService.getCurrentUser>);
+      vi.spyOn(ApiService, "getPersonalAgentStatus").mockResolvedValue({
+        hostingMode: "hussh_pods",
+      } as Awaited<ReturnType<typeof ApiService.getPersonalAgentStatus>>);
+      render(<TodoListPage />);
+      await waitFor(() => {
+        const rows = mocks.workspace?.content.sections.flatMap(section => section.rows) ?? [];
+        expect(rows.some(row => row.label === "Scheduled work")).toBe(true);
+        expect(rows.some(row => row.label === "Scheduled runs")).toBe(false);
+      });
     } finally {
       vi.unstubAllEnvs();
     }

@@ -28,6 +28,15 @@ def _extended_review(action: str, plan: dict[str, Any]) -> bool:
     )
 
 
+def _account_review(action: str, plan: dict[str, Any]) -> bool:
+    return (
+        action == "cancel"
+        and bool(plan.get("cancel_reason") or plan.get("cancellation_receipt"))
+        or plan.get("booking_source") == "board"
+        and (action == "reschedule" or plan.get("named_conflicts") is True)
+    )
+
+
 def _review_version_error() -> GoogleConnectionError:
     return GoogleConnectionError(
         "This Calendar review needs a new version. Review the meeting again.",
@@ -50,7 +59,8 @@ def seal_review_plan(*, action: str, plan: dict[str, Any]) -> dict[str, Any]:
     Legacy execute requires connection_binding. Only the versioned consumer may
     restore it after validating the sealed review contract, including on rollback.
     """
-    if not _extended_review(action, plan) and "review_contract" not in plan:
+    account_review = _account_review(action, plan)
+    if not account_review and not _extended_review(action, plan) and "review_contract" not in plan:
         return plan
     if (
         "review_contract" in plan
@@ -61,7 +71,7 @@ def seal_review_plan(*, action: str, plan: dict[str, Any]) -> dict[str, Any]:
         raise _review_version_error()
     sealed = {
         **plan,
-        "review_contract": 1,
+        "review_contract": 2 if account_review else 1,
         "review_connection_binding": list(plan["connection_binding"]),
     }
     sealed.pop("connection_binding")
@@ -72,15 +82,16 @@ def open_review_plan(
     *, action: str, plan: dict[str, Any], client_review_contract: object = None
 ) -> dict[str, Any]:
     """Decode exactly one stored format before any grant or provider effect."""
+    account_review = _account_review(action, plan)
     if "review_contract" not in plan:
-        if _extended_review(action, plan) or "review_connection_binding" in plan:
+        if account_review or _extended_review(action, plan) or "review_connection_binding" in plan:
             raise _review_version_error()
         return plan
     if (
         type(client_review_contract) is not int
         or client_review_contract != 1
         or type(plan["review_contract"]) is not int
-        or plan["review_contract"] != 1
+        or plan["review_contract"] != (2 if account_review else 1)
         or "connection_binding" in plan
         or not _binding(plan.get("review_connection_binding"))
     ):

@@ -273,6 +273,12 @@ class QueuedInputRegistry:
                 inbox.pending.clear()
         return Settlement(returned=tuple(returned))
 
+    def has_settled_conversation(self, owner_id: str, conversation_id: str) -> bool:
+        """True when a run for ``(owner_id, conversation_id)`` already settled cleanly."""
+        key = (owner_id, conversation_id)
+        with self._lock:
+            return any(settled_key == key for (settled_key, _) in self._settled)
+
     # ── run-side operations ──────────────────────────────────────────────────
     def drain(self, owner_id: str, conversation_id: str, run_id: str) -> list[_Item]:
         key = (owner_id, conversation_id)
@@ -479,6 +485,11 @@ async def club_queued_input(callback_context: Any, llm_request: Any) -> LlmRespo
     items = registry.drain(key.owner_id, key.conversation_id, key.run_id)
     if not items:
         return None
+    from hushh_mcp.one_adk.agent_tree import (
+        interrupted_model_boundary,
+        is_healed_synthetic_function_response_turn,
+    )
+
     invocation = callback_context._invocation_context
     try:
         for item in items:
@@ -494,7 +505,30 @@ async def club_queued_input(callback_context: Any, llm_request: Any) -> LlmRespo
             )
             await invocation.session_service.append_event(invocation.session, event)
             registry.persisted(key.owner_id, key.conversation_id, key.run_id, item)
-            llm_request.contents.append(event.content)
+            if llm_request.contents and is_healed_synthetic_function_response_turn(
+                llm_request.contents[-1]
+            ):
+                llm_request.contents.append(interrupted_model_boundary())
+                llm_request.contents.append(event.content)
+            elif (
+                llm_request.contents
+                and getattr(llm_request.contents[-1], "role", None) == "user"
+                and not any(
+                    getattr(part, "function_response", None)
+                    for part in (getattr(llm_request.contents[-1], "parts", None) or [])
+                )
+            ):
+                tail = llm_request.contents[-1]
+                merged_parts = list(getattr(tail, "parts", None) or []) + list(
+                    getattr(event.content, "parts", None) or []
+                )
+                llm_request.contents[-1] = (
+                    tail.model_copy(update={"parts": merged_parts})
+                    if hasattr(tail, "model_copy")
+                    else types.Content(role="user", parts=merged_parts)
+                )
+            else:
+                llm_request.contents.append(event.content)
     except Exception:
         registry.append_failed(key.owner_id, key.conversation_id, key.run_id)
         raise

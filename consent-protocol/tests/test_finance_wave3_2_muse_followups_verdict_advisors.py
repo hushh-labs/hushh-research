@@ -1,0 +1,535 @@
+# SPDX-License-Identifier: Apache-2.0
+# SPDX-FileCopyrightText: 2026 Hussh
+"""Wave 3.2 regression proofs: guaranteed 2-chip Finance follow-ups, decisive stock views, and hardened Advisors feed."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+import pytest
+from google.adk.events import Event
+from google.genai import types
+
+from hushh_mcp.one_adk import finance_market_tools as market_tools
+from hushh_mcp.one_adk.follow_up_suggestions import (
+    FOLLOW_UP_TOOL_NAME,
+    synthesize_finance_follow_ups,
+)
+from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
+from hushh_mcp.services import pod_data_door
+
+
+def _decode_data_frames(frames: list[bytes]) -> list[dict]:
+    decoded: list[dict] = []
+    for raw in frames:
+        text = raw.decode("utf-8", errors="ignore")
+        for block in text.strip().split("\n\n"):
+            lines = [ln for ln in block.splitlines() if ln.strip()]
+            if any(ln.startswith("event:") for ln in lines):
+                continue
+            for ln in lines:
+                if ln.startswith("data: "):
+                    decoded.append(json.loads(ln[6:]))
+    return decoded
+
+
+def test_synthesize_finance_follow_ups_covers_all_finance_flows_and_skips_errors() -> None:
+    holdings_chips = synthesize_finance_follow_ups(
+        [("read_portfolio_context", {"section": "holdings"})],
+        answer_text="Your Plaid portfolio holds 13 positions worth $25,446.40.",
+    )
+    assert len(holdings_chips) == 2
+    assert any("losing" in c.lower() for c in holdings_chips)
+
+    optimizer_chips = synthesize_finance_follow_ups(
+        [("run_portfolio_optimizer", {"underperformers": ["NHX105509"]})],
+        answer_text="NHX105509 is down 8.47% and drags your drawdown score.",
+    )
+    assert len(optimizer_chips) == 2
+    assert any("advisor review brief" in c.lower() for c in optimizer_chips)
+    assert any("NHX105509" in c for c in optimizer_chips)
+
+    meta_chips = synthesize_finance_follow_ups(
+        [("get_cached_stock_verdict", {"ticker": "META", "peers": ["GOOGL"]})],
+        answer_text="My view: Hold META. Do not chase today's rally.",
+    )
+    assert len(meta_chips) == 2
+    assert any("META" in c for c in meta_chips)
+
+    compare_chips = synthesize_finance_follow_ups(
+        [
+            ("get_cached_stock_verdict", {"ticker": "NVDA"}),
+            ("get_cached_stock_verdict", {"ticker": "AMD"}),
+        ],
+        answer_text="My pick: NVDA over AMD for core AI infrastructure exposure.",
+    )
+    assert len(compare_chips) == 2
+    assert any("NVDA" in c for c in compare_chips)
+
+    advisor_brief_chips = synthesize_finance_follow_ups(
+        [("prepare_advisor_review_brief", {})],
+        answer_text="Your advisor review brief is ready. Nothing is shared until you approve.",
+    )
+    assert len(advisor_brief_chips) == 2
+    assert any("advisor" in c.lower() for c in advisor_brief_chips)
+
+    # Errors / unavailable states never emit misleading chips.
+    assert (
+        synthesize_finance_follow_ups(
+            [("search_verified_advisors", {})],
+            answer_text="The verified advisor directory is temporarily unavailable right now.",
+        )
+        == []
+    )
+
+
+@pytest.mark.asyncio
+async def test_native_chat_frames_emits_fallback_follow_ups_only_when_model_omits_them() -> None:
+    async def _require_access() -> None:
+        return None
+
+    async def _settle() -> None:
+        return None
+
+    async def _finance_without_chips():
+        yield Event(
+            author="one",
+            invocation_id="inv-1",
+            content=types.Content(
+                role="user",
+                parts=[
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            name="get_cached_stock_verdict",
+                            response={
+                                "status": "ok",
+                                "ticker": "META",
+                                "screening": {"sector_peers": ["GOOGL"]},
+                            },
+                        )
+                    )
+                ],
+            ),
+        )
+        yield Event(
+            author="one",
+            invocation_id="inv-1",
+            content=types.Content(
+                role="model",
+                parts=[
+                    types.Part(text="My view: Hold META and look for staged adds on a pullback.")
+                ],
+            ),
+        )
+
+    frames = [
+        f
+        async for f in native_chat_frames(
+            _finance_without_chips,
+            owner_id="owner_wave32",
+            conversation_id="conv_wave32_fallback",
+            require_access=_require_access,
+            settle=_settle,
+            announce_start=True,
+        )
+    ]
+    data_frames = _decode_data_frames(frames)
+    follow_responses = [
+        part["functionResponse"]["response"]
+        for frame in data_frames
+        for part in (frame.get("content", {}).get("parts") or [])
+        if isinstance(part, dict)
+        and part.get("functionResponse", {}).get("name") == FOLLOW_UP_TOOL_NAME
+    ]
+    assert len(follow_responses) == 1
+    assert follow_responses[0]["status"] == "shown"
+    assert len(follow_responses[0]["suggestions"]) == 2
+    assert any("META" in s for s in follow_responses[0]["suggestions"])
+
+    # When the model ALREADY emitted suggest_follow_ups, never emit a duplicate frame.
+    async def _finance_with_model_chips():
+        yield Event(
+            author="one",
+            invocation_id="inv-2",
+            content=types.Content(
+                role="user",
+                parts=[
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            name="read_portfolio_context",
+                            response={"status": "ok", "section": "holdings"},
+                        )
+                    )
+                ],
+            ),
+        )
+        yield Event(
+            author="one",
+            invocation_id="inv-2",
+            content=types.Content(
+                role="model",
+                parts=[types.Part(text="Here are your 13 holdings worth $25,446.40.")],
+            ),
+        )
+        yield Event(
+            author="one",
+            invocation_id="inv-2",
+            content=types.Content(
+                role="user",
+                parts=[
+                    types.Part(
+                        function_response=types.FunctionResponse(
+                            name=FOLLOW_UP_TOOL_NAME,
+                            response={
+                                "status": "shown",
+                                "suggestions": [
+                                    "Show my losing positions",
+                                    "Check my ETF overlap",
+                                ],
+                            },
+                        )
+                    )
+                ],
+            ),
+        )
+
+    frames_with = [
+        f
+        async for f in native_chat_frames(
+            _finance_with_model_chips,
+            owner_id="owner_wave32",
+            conversation_id="conv_wave32_dedup",
+            require_access=_require_access,
+            settle=_settle,
+            announce_start=True,
+        )
+    ]
+    follow_responses_with = [
+        part["functionResponse"]["response"]
+        for frame in _decode_data_frames(frames_with)
+        for part in (frame.get("content", {}).get("parts") or [])
+        if isinstance(part, dict)
+        and part.get("functionResponse", {}).get("name") == FOLLOW_UP_TOOL_NAME
+    ]
+    assert len(follow_responses_with) == 1
+    assert follow_responses_with[0]["suggestions"] == [
+        "Show my losing positions",
+        "Check my ETF overlap",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_get_cached_stock_verdict_returns_decisive_preliminary_decision(monkeypatch) -> None:
+    class _FakeRen:
+        def get_analysis_context(self, ticker: str) -> dict:
+            return {
+                "is_investable": True,
+                "is_avoid": False,
+                "tier": "ACE",
+                "recommendation_bias": "BUY",
+                "investment_thesis": "Leading global ad-tech moat with durable operating margins.",
+                "fcf_billions": 52.4,
+                "sector": "Communication Services",
+                "sector_peers": ["GOOGL", "AMZN"],
+            }
+
+    monkeypatch.setattr(market_tools, "get_renaissance_service", lambda: _FakeRen())
+    monkeypatch.setattr(
+        market_tools,
+        "fetch_market_data",
+        AsyncMock(
+            return_value={
+                "price": 677.90,
+                "change_percent": 3.07,
+                "week_52_high": 779.62,
+                "pe_ratio": 28.4,
+                "analyst_target_price": 820.0,
+            }
+        ),
+    )
+    verdict = await market_tools.get_cached_stock_verdict("META")
+    assert verdict["status"] == "ok"
+    decision = verdict["preliminary_decision"]
+    assert decision["stance"] == "HOLD"
+    assert "Hold META" in decision["action_headline"]
+    assert decision["staged_pullback_level"] == pytest.approx(644.0, abs=0.2)
+    assert decision["basis"] == "preliminary_public_research"
+    assert decision["implied_target_upside_pct"] > 15.0
+
+
+def test_project_advisors_state_handles_malformed_fields_without_502() -> None:
+    projected = pod_data_door.project_advisors_state(
+        {
+            "setupStatus": {"hasActiveAdvisor": False},
+            "advisors": [
+                {
+                    "personRef": "person_123",
+                    "riaProfileId": 98765,
+                    "name": "Jane Fiduciary",
+                    "firm": "Alpha Wealth Partners",
+                    "crd": 1234567,
+                    "secNumber": 80199999,
+                    "locality": "San Francisco, CA",
+                    "verified": True,
+                    "specialties": [f"Specialty {i}" for i in range(25)] + [123, None],
+                    "feeStructure": ["Fee-only", "AUM"],
+                    "ready": True,
+                    "connected": False,
+                },
+                "invalid_non_dict_row",
+            ],
+            "activeRequests": [
+                {
+                    "id": 4455,
+                    "advisorName": "Jane Fiduciary",
+                    "advisorCrd": 1234567,
+                    "status": "pending",
+                    "createdAt": 1765840000,
+                }
+            ],
+        }
+    )
+    assert len(projected["advisors"]) == 1
+    adv = projected["advisors"][0]
+    assert adv["crd"] == "1234567"
+    assert adv["riaProfileId"] == "98765"
+    assert len(adv["specialties"]) == 20
+    assert projected["activeRequests"][0]["requestId"] == "4455"
+
+
+def test_finance_skill_has_decisive_view_and_zero_em_or_en_dashes() -> None:
+    skill_path = (
+        Path(__file__).resolve().parents[1]
+        / "hushh_mcp"
+        / "agents"
+        / "one"
+        / "skills"
+        / "finance-and-wallet"
+        / "SKILL.md"
+    )
+    text = skill_path.read_text(encoding="utf-8")
+    assert "\u2014" not in text
+    assert "\u2013" not in text
+    assert "My view: Buy" in text
+    assert "Compare NVDA vs AMD" in text
+    assert "FIRST before any `read_portfolio_context` call" in text
+
+
+def test_receipt_after_model_defers_parallel_portfolio_read_without_crashing() -> None:
+    from types import SimpleNamespace
+
+    from google.adk.models.llm_response import LlmResponse
+
+    from hushh_mcp.one_adk.portfolio_context_contract import (
+        PORTFOLIO_CONTEXT_TOOL,
+        STATE_NATIVE_PORTFOLIO_READ,
+        STATE_PORTFOLIO_CONTEXT_ENABLED,
+    )
+    from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_PENDING, receipt_after_model
+
+    state = {
+        "hussh:user_id": "owner_1",
+        "hussh:consent_token": "tok_1",
+        STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+        STATE_NATIVE_PORTFOLIO_READ: True,
+    }
+    response = LlmResponse(
+        content=types.Content(
+            role="model",
+            parts=[
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call_verdict",
+                        name="get_cached_stock_verdict",
+                        args={"ticker": "META"},
+                    )
+                ),
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call_advisor",
+                        name="search_verified_advisors",
+                        args={"query": "tax loss harvesting"},
+                    )
+                ),
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call_portfolio",
+                        name=PORTFOLIO_CONTEXT_TOOL,
+                        args={
+                            "section": "holdings",
+                            "source": "active",
+                            "detail": "expanded",
+                            "ticker": "META",
+                        },
+                    )
+                ),
+            ],
+        )
+    )
+    receipt_after_model(SimpleNamespace(state=state), response)
+    remaining = [p.function_call.name for p in response.content.parts if p.function_call]
+    assert remaining == ["get_cached_stock_verdict", "search_verified_advisors"]
+    assert not state.get(STATE_RECEIPT_PENDING)
+
+    # Leading parallel read_portfolio_context carrying Gemini thought_signature transfers
+    # its thought_signature onto the first surviving function_call so the next model step
+    # never fails with HTTP 400 (INVALID_ARGUMENT: missing thought_signature).
+    leading_state = dict(state)
+    leading_response = LlmResponse(
+        content=types.Content(
+            role="model",
+            parts=[
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call_portfolio_first",
+                        name=PORTFOLIO_CONTEXT_TOOL,
+                        args={
+                            "section": "holdings",
+                            "source": "active",
+                            "detail": "expanded",
+                            "ticker": "META",
+                        },
+                    ),
+                    thought_signature=b"sig-1",
+                ),
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call_verdict_second",
+                        name="get_cached_stock_verdict",
+                        args={"ticker": "META"},
+                    ),
+                    thought_signature=None,
+                ),
+            ],
+        )
+    )
+    receipt_after_model(SimpleNamespace(state=leading_state), leading_response)
+    surviving_calls = [p for p in leading_response.content.parts if p.function_call]
+    assert [p.function_call.name for p in surviving_calls] == ["get_cached_stock_verdict"]
+    assert surviving_calls[0].thought_signature == b"sig-1"
+    assert not leading_state.get(STATE_RECEIPT_PENDING)
+
+
+def test_receipt_after_model_dedups_portfolio_and_allows_in_pod_parallel(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from google.adk.models.llm_response import LlmResponse
+
+    from hushh_mcp import runtime_settings
+    from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
+    from hushh_mcp.one_adk.portfolio_context_contract import (
+        PORTFOLIO_CONTEXT_TOOL,
+        STATE_NATIVE_PORTFOLIO_READ,
+        STATE_PORTFOLIO_CONTEXT_ENABLED,
+    )
+    from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_PENDING, receipt_after_model
+
+    # Case 1: Duplicate portfolio reads emitted alone -> keep first without crashing.
+    cold_state = {
+        "hussh:user_id": "owner_1",
+        "hussh:consent_token": "tok_1",
+        STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+        STATE_NATIVE_PORTFOLIO_READ: True,
+    }
+    dup_resp = LlmResponse(
+        content=types.Content(
+            role="model",
+            parts=[
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call_p1",
+                        name=PORTFOLIO_CONTEXT_TOOL,
+                        args={"section": "holdings", "source": "active", "detail": "expanded"},
+                    )
+                ),
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call_p2",
+                        name=PORTFOLIO_CONTEXT_TOOL,
+                        args={"section": "allocation", "source": "active", "detail": "expanded"},
+                    )
+                ),
+            ],
+        )
+    )
+    receipt_after_model(SimpleNamespace(state=cold_state), dup_resp)
+    remaining_ids = [p.function_call.id for p in dup_resp.content.parts if p.function_call]
+    assert remaining_ids == ["call_p1"]
+    assert list((cold_state.get(STATE_RECEIPT_PENDING) or {}).keys()) == ["call_p1"]
+
+    # Case 2: In-pod mirror active -> parallel market + portfolio batch is preserved.
+    monkeypatch.setattr(runtime_settings, "one_finance_chat_semantic_brain_enabled", lambda: True)
+    warm_state = {
+        "hussh:user_id": "owner_1",
+        "hussh:consent_token": "tok_1",
+        STATE_PORTFOLIO_CONTEXT_ENABLED: 2,
+        STATE_NATIVE_PORTFOLIO_READ: True,
+        STATE_IN_POD_PORTFOLIO_MIRROR: {
+            "portfolio_snapshot": {
+                "holdings": {"positions": [{"ticker": "NVDA", "market_value": 1000.0}]}
+            }
+        },
+    }
+    parallel_resp = LlmResponse(
+        content=types.Content(
+            role="model",
+            parts=[
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call_v",
+                        name="get_cached_stock_verdict",
+                        args={"ticker": "NVDA"},
+                    )
+                ),
+                types.Part(
+                    function_call=types.FunctionCall(
+                        id="call_p",
+                        name=PORTFOLIO_CONTEXT_TOOL,
+                        args={"section": "holdings", "source": "active", "detail": "expanded"},
+                    )
+                ),
+            ],
+        )
+    )
+    receipt_after_model(SimpleNamespace(state=warm_state), parallel_resp)
+    kept_names = [p.function_call.name for p in parallel_resp.content.parts if p.function_call]
+    assert kept_names == ["get_cached_stock_verdict", PORTFOLIO_CONTEXT_TOOL]
+    assert "call_p" in (warm_state.get(STATE_RECEIPT_PENDING) or {})
+
+
+def test_synthesize_finance_follow_ups_skips_read_only_refusal_and_prioritizes_verdict() -> None:
+    assert (
+        synthesize_finance_follow_ups(
+            [("read_portfolio_context", {"section": "holdings"})],
+            answer_text=(
+                "I can't give you a live buy/hold call on META right now because live market "
+                "quotes and stock research are unavailable in this read-only turn."
+            ),
+        )
+        == []
+    )
+    chips = synthesize_finance_follow_ups(
+        [
+            ("get_cached_stock_verdict", {"ticker": "META", "peers": ["GOOGL"]}),
+            ("read_portfolio_context", {"section": "holdings"}),
+        ],
+        answer_text=(
+            "My view: Hold META. You do not hold META alongside your losing positions JNJ and XOM."
+        ),
+    )
+    assert len(chips) == 2
+    assert any("META" in c for c in chips)
+
+
+def test_prerouter_slices_enforce_market_and_advisor_before_portfolio_read() -> None:
+    from hushh_mcp.one_adk.semantic_prerouter import FINANCE_ROUTE_SPECS
+
+    by_id = {spec.route_id: spec.layer3_slice for spec in FINANCE_ROUTE_SPECS}
+    stock_slice = by_id["finance.stock_verdict_debate"]
+    advisor_slice = by_id["finance.advisor_ria"]
+    assert "FIRST BEFORE any read_portfolio_context call" in stock_slice
+    assert "FinanceStockPreview for confirmation" in stock_slice
+    assert "FIRST BEFORE any read_portfolio_context call" in advisor_slice
+    assert "7-day read-only revocable" in advisor_slice

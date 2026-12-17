@@ -69,10 +69,14 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         thinking_level="MINIMAL",
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: market_quote]\n"
-            "Call get_market_quotes (ticker symbols only) and get_ticker_news for catalysts. "
-            "Report live spot price, today's percent change, quote source, and timestamp; "
-            "keep live spot prices strictly distinct from saved statement prices. "
-            "Write a concise 1-2 line takeaway beside the auto-projected card."
+            "Call get_market_quotes (ticker symbols only; pass ['SPY','QQQ','DIA','IWM'] for broad "
+            "US market checks) and get_ticker_news for catalysts. For top gainers, losers, or market "
+            "movers, call get_market_movers and cite ONLY tickers returned by the tool (never call "
+            "google_search for movers). Report live spot price, today's percent change, valuation "
+            "multiples when present, quote source, and timestamp; keep live spot prices strictly "
+            "distinct from saved statement prices. In typed_chat when suggest_follow_ups is "
+            "available and not waiting for confirmation or setup, end with suggest_follow_ups "
+            "(2 concrete next steps)."
         ),
         prefetch_targets=("yahoo_quote_fast",),
         exemplars=(
@@ -100,10 +104,28 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         thinking_level="LOW",
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: stock_verdict_debate]\n"
-            "Call get_cached_stock_verdict for instant quality tier, moat thesis, avoid-list "
-            "status, and valuation multiples. For full stock analysis or debate in typed Chat, "
-            "offer FinanceStockPreview for confirmation. A quote or cached screen does not "
-            "establish a committee result."
+            "Answer ONLY the user's latest message; prior turns shown as a redacted portfolio "
+            "placeholder were already answered and must never be re-answered or re-queried. "
+            "Open Line 1 with a clear, decisive plain-English preliminary view (e.g. 'My view: "
+            "Hold META. Do not chase today' or 'My view: Buy NVDA') — never refuse to give a "
+            "directional view and never use internal card-tier labels like ACE, KING, QUEEN, or "
+            "JACK. CRITICAL TOOL ORDER: ALWAYS call get_cached_stock_verdict (for BOTH tickers when "
+            "comparing two stocks like NVDA vs AMD), get_market_quotes, and get_ticker_news FIRST "
+            "BEFORE any read_portfolio_context call, because read_portfolio_context locks the rest "
+            "of the turn read-only. Only AFTER market and verdict tools return, if checking whether "
+            "the user owns the stock and read_portfolio_context is available, call "
+            "read_portfolio_context(section='holdings', source='active', detail='expanded', "
+            "ticker=<TICKER>) ALONE as your final tool call so your answer reconciles their exact "
+            "shares, cost basis, and statement price against the live market quote (or states "
+            "plainly 'Not held in your active portfolio'). Keep uploaded statement file prices "
+            "strictly separate from live market spot prices and state breakeven percent when a "
+            "held position is at a loss. Ground your view in live price, 52-week range, valuation "
+            "multiples, fundamentals, risks, and staged pullback/entry levels; on comparisons "
+            "always close with a clear side-by-side winner. Note briefly that this is a preliminary "
+            "research view (not a completed 3-specialist committee debate or personal financial "
+            "advice) and offer FinanceStockPreview for confirmation to run the full committee "
+            "debate. In typed_chat when suggest_follow_ups is available and not waiting for "
+            "confirmation or setup, ALWAYS end with suggest_follow_ups (2 concrete next steps)."
         ),
         prefetch_targets=("renaissance_verdict", "yahoo_quote_fast", "sec_cache_check"),
         exemplars=(
@@ -131,11 +153,18 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         thinking_level="LOW",
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: portfolio_inspection]\n"
-            "Call read_portfolio_context ALONE as the only tool call in its step "
-            "(section='holdings', source='active', detail='expanded') before answering or "
-            "offering upload. Never claim the user has no portfolio unless read_portfolio_context "
-            "actually returns unavailable. Preserve exact native currency (never merge USD and INR), "
-            "observation date, and totals. Inline cards render below your text (never say 'card above')."
+            "Answer ONLY the user's latest message; prior turns shown as a redacted portfolio "
+            "placeholder were already answered and must never be re-answered or re-queried. "
+            "Call read_portfolio_context ALONE as the final tool call of its turn with the exact "
+            "requested section ('holdings', 'allocation', 'performance', or 'sources'), "
+            "source='active', detail='expanded' before answering or offering upload. Never claim "
+            "the user has no portfolio unless read_portfolio_context returns unavailable. Preserve "
+            "exact native currency, observation date, and totals; surface look-through ETF tech "
+            "overlap, separate dollar vs percent losers with breakeven percent, flag synthetic QA "
+            "test files honestly, never repeat prior turns in a multi-turn rollup, and in "
+            "typed_chat (when suggest_follow_ups is available and not waiting for upload or "
+            "confirmation) end with suggest_follow_ups (2 concrete next steps). Inline cards "
+            "render below your text."
         ),
         prefetch_targets=("pod_pkm_portfolio",),
         exemplars=(
@@ -163,11 +192,14 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         thinking_level="MEDIUM",
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: portfolio_optimize]\n"
-            "If run_portfolio_optimizer is available, call it directly; otherwise call "
-            "read_portfolio_context ALONE as the only tool call in its step (section='holdings', "
-            "source='active', detail='expanded') to decrypt holdings and render the inline Portfolio "
-            "Optimizer card. Never offer FinancePortfolioUpload unless read_portfolio_context returns "
-            "unavailable. Flag losing positions with exact observation dates and offer a 1-tap advisor brief."
+            "Call run_portfolio_optimizer directly when available; otherwise call "
+            "read_portfolio_context ALONE (section='holdings', source='active', detail='expanded') "
+            "to decrypt holdings and render the inline Portfolio Optimizer card. Never offer "
+            "FinancePortfolioUpload unless read_portfolio_context returns unavailable. Highlight "
+            "look-through tech concentration and tax-aware rebalancing, separate biggest dollar "
+            "losses vs worst percent losses, proactively offer prepare_advisor_review_brief right "
+            "in chat (nothing shared without approval), and in typed_chat (when suggest_follow_ups "
+            "is available and not waiting for approval or upload) end with suggest_follow_ups (2 steps)."
         ),
         prefetch_targets=("pod_pkm_portfolio", "advisors_feed"),
         exemplars=(
@@ -197,7 +229,11 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
             "[PRE-WARMED L2 FINANCE SLICE: plaid_cashflow_nws]\n"
             "Call read_plaid_financial_posture / read_plaid_mirror for linked bank balances, "
             "financial.derived_v1 monthly cash flow, recurring bills, and verbatim nws_report "
-            "(never recompute Net Worth Score). Use manage_connector(provider='plaid') to connect."
+            "(never recompute Net Worth Score). If Plaid returns connect_required or not_connected, "
+            "state plainly that no bank is linked yet, note saved brokerage cash if available, and "
+            "offer manage_connector(provider='plaid') inline (skip suggest_follow_ups during "
+            "connector onboarding/setup). When reporting connected cash flow or NWS in typed_chat "
+            "with suggest_follow_ups available, end with suggest_follow_ups (2 steps)."
         ),
         prefetch_targets=("pod_pkm_plaid_nws",),
         exemplars=(
@@ -226,9 +262,12 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: statement_import]\n"
             "Keep brokerage statement import inline via FinancePortfolioUpload (supporting PDF, "
-            "CSV, and XLSX statements plus 1-tap Plaid linking). Stage files via "
-            "PodEncryptedArtifactService, preview holding diffs, and require explicit confirmation "
-            "before committing to the owner's vault. Inline cards render below your text (never say 'card above')."
+            "CSV, and XLSX statements plus 1-tap Plaid linking). Always call "
+            "send_a2ui_json_to_client(component='FinancePortfolioUpload') "
+            "in the same turn whenever the owner asks to upload or import a brokerage statement, "
+            "before referring to the uploader below. Stage files via PodEncryptedArtifactService, "
+            "preview holding diffs, and require explicit confirmation before committing to the "
+            "owner's vault. Inline cards render below your text (never say 'card above')."
         ),
         prefetch_targets=("artifact_staging_slots",),
         exemplars=(
@@ -256,11 +295,22 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         thinking_level="MEDIUM",
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: advisor_ria]\n"
-            "Call search_verified_advisors, prepare_advisor_review_brief, or "
-            "read_advisor_brochure_fees directly in Chat. Explicitly list each matched verified "
-            "advisor's full name, CRD number, and honest Form ADV fee disclosure in your reply "
-            "with FINRA BrokerCheck and SEC IAPD links (never invent $0 minimums and never say "
-            "'listed above'). Keep portfolio dollar amounts hidden until the owner confirms sharing."
+            "Answer ONLY the user's latest message; prior turns shown as a redacted portfolio "
+            "placeholder were already answered and must never be re-answered or re-queried. "
+            "Lead with the safety rule: nothing is shared or booked until the owner approves. "
+            "CRITICAL TOOL ORDER: ALWAYS call get_advisor_setup_status, search_verified_advisors "
+            "(ranked by persona, holdings, and locality), prepare_advisor_review_brief (with "
+            "grounded snapshot, 7-day read-only revocable consent scope, what will/will not be "
+            "shared, 6 questions, and a ready call script), read_advisor_brochure_fees, or "
+            "propose_advisor_enquiry_or_booking FIRST BEFORE any read_portfolio_context call, "
+            "because read_portfolio_context locks the rest of the turn read-only. Only AFTER "
+            "advisor tools return, if you still need current vault holdings or losing positions "
+            "for this reply, call read_portfolio_context(section='holdings', source='active', "
+            "detail='expanded') ALONE as your final tool call. Explicitly list each matched "
+            "advisor's full name, CRD number, and honest Form ADV fee disclosure with FINRA "
+            "BrokerCheck and SEC IAPD links (never invent $0 minimums). In typed_chat when "
+            "suggest_follow_ups is available and not waiting for confirmation, approval, or review "
+            "action, end with suggest_follow_ups (2 steps)."
         ),
         prefetch_targets=("advisors_feed", "brochure_index"),
         exemplars=(

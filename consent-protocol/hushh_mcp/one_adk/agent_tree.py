@@ -25,7 +25,7 @@ import json
 import logging
 import os
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Awaitable, Callable, Sequence
 from functools import lru_cache
 from pathlib import Path
@@ -260,6 +260,7 @@ from hushh_mcp.one_adk.web_search import (
     web_search_tools,
 )
 from hushh_mcp.one_adk.workspace_mcp_tools import (
+    POD_DRIVE_DISCOVERY_TOOL,
     READ_WORKSPACE_TOOL,
     discover_workspace_tools,
     read_selected_drive_search_result,
@@ -596,6 +597,226 @@ def _one_dynamic_turn_context(context: Any) -> str:
     return (legacy_draft_instruction + dynamic_tail + str(turn_clock(context))).strip()
 
 
+_CONFIRMATION_TOOL_NAMES = frozenset({"adk_request_confirmation"})
+_SAFE_READ_ONLY_HEAL_TOOLS = frozenset(
+    {
+        "read_portfolio_context",
+        "read_portfolio_snapshot",
+        "get_market_quotes",
+        "get_market_movers",
+        "get_ticker_news",
+        "get_cached_stock_verdict",
+        "search_verified_advisors",
+        "list_verified_advisors",
+        "read_advisor_brochure_fees",
+        "read_plaid_financial_posture",
+        "read_plaid_mirror",
+        "list_app_actions",
+        "discover_workspace_tools",
+        "inspect_private_connectors",
+        "get_my_location",
+        "google_search",
+    }
+)
+
+
+def _aborted_function_response_payload(call_name: str) -> dict[str, Any]:
+    """Return a safe synthetic tool response for an interrupted historical call."""
+    if call_name in _CONFIRMATION_TOOL_NAMES:
+        return {
+            "confirmed": False,
+            "status": "aborted_in_prior_turn",
+            "note": (
+                "The prior confirmation request ended before the owner responded. "
+                "Treat this action as not confirmed and do not execute it without fresh confirmation."
+            ),
+        }
+    if call_name in _SAFE_READ_ONLY_HEAL_TOOLS:
+        return {
+            "status": "interrupted_read",
+            "note": (
+                "The prior read tool was interrupted before returning. "
+                "Do not fabricate its result; re-read if needed for the current request."
+            ),
+        }
+    return {
+        "status": "interrupted_unknown_outcome",
+        "note": (
+            "The prior turn ended before this tool's outcome was confirmed. "
+            "Do not assume it succeeded or failed; check current state or confirm with "
+            "the owner before retrying to avoid duplicate side effects."
+        ),
+    }
+
+
+def _build_synthetic_function_response_parts(missing_calls: list[Any]) -> list[Any]:
+    synthetic_parts: list[Any] = []
+    for call in missing_calls:
+        call_name = str(getattr(call, "name", "") or "unknown_tool")
+        resp_part = genai_types.Part.from_function_response(
+            name=call_name,
+            response=_aborted_function_response_payload(call_name),
+        )
+        call_id = getattr(call, "id", None)
+        resp_fr = resp_part.function_response
+        if call_id and resp_fr is not None:
+            resp_fr.id = str(call_id)
+        synthetic_parts.append(resp_part)
+    return synthetic_parts
+
+
+_SYNTHETIC_INTERRUPTED_STATUSES = frozenset(
+    {"aborted_in_prior_turn", "interrupted_read", "interrupted_unknown_outcome"}
+)
+
+
+def is_healed_synthetic_function_response_turn(content: Any) -> bool:
+    """Return True when ``content`` is a user function_response turn containing healed interruptions."""
+    if getattr(content, "role", None) != "user":
+        return False
+    parts = getattr(content, "parts", None) or []
+    responses = [
+        resp for part in parts if (resp := getattr(part, "function_response", None)) is not None
+    ]
+    if not responses:
+        return False
+    return any(
+        isinstance(getattr(resp, "response", None), dict)
+        and resp.response.get("status") in _SYNTHETIC_INTERRUPTED_STATUSES
+        for resp in responses
+    )
+
+
+def interrupted_model_boundary() -> Any:
+    return genai_types.Content(
+        role="model",
+        parts=[
+            genai_types.Part.from_text(text="The previous step was interrupted before completion.")
+        ],
+    )
+
+
+_interrupted_model_boundary = interrupted_model_boundary
+
+
+def heal_unanswered_function_calls(contents: list[Any]) -> int:
+    """Repair historical unanswered function_call turns so aborted calls never poison a thread.
+
+    When a prior turn aborts or times out mid-tool-call, ADK may have sealed the
+    model's ``function_call`` event without a matching ``function_response``.
+    Vertex/Gemini rejects any subsequent user prompt with HTTP 400 unless every
+    preceding ``function_call`` turn is immediately followed by matching
+    ``function_response`` parts and strict role alternation. Input ``Content``
+    objects are never mutated in place.
+    """
+    if not isinstance(contents, list) or not contents:
+        return 0
+
+    repaired = 0
+    healed: list[Any] = []
+    idx = 0
+    total = len(contents)
+    while idx < total:
+        current = contents[idx]
+        parts = getattr(current, "parts", None) or []
+        calls = [
+            call for part in parts if (call := getattr(part, "function_call", None)) is not None
+        ]
+        if calls:
+            if idx + 1 < total:
+                nxt = contents[idx + 1]
+                nxt_parts = list(getattr(nxt, "parts", None) or [])
+                nxt_responses = [
+                    resp
+                    for part in nxt_parts
+                    if (resp := getattr(part, "function_response", None)) is not None
+                ]
+                # Consume ID-matched responses 1-to-1 first, then match stripped-ID calls
+                # via a multiset Counter so duplicate same-name parallel calls are repaired.
+                remaining_responses = list(nxt_responses)
+                unmatched_by_id: list[Any] = []
+                for call in calls:
+                    cid = str(getattr(call, "id", "") or "")
+                    if cid:
+                        match_idx = next(
+                            (
+                                pos
+                                for pos, resp in enumerate(remaining_responses)
+                                if str(getattr(resp, "id", "") or "") == cid
+                            ),
+                            None,
+                        )
+                        if match_idx is not None:
+                            remaining_responses.pop(match_idx)
+                            continue
+                    unmatched_by_id.append(call)
+                idless_resp_name_counts: Counter[str] = Counter(
+                    str(getattr(resp, "name", "") or "")
+                    for resp in remaining_responses
+                    if not str(getattr(resp, "id", "") or "") and getattr(resp, "name", None)
+                )
+                missing_calls: list[Any] = []
+                for call in unmatched_by_id:
+                    cname = str(getattr(call, "name", "") or "")
+                    if cname and idless_resp_name_counts[cname] > 0:
+                        idless_resp_name_counts[cname] -= 1
+                        continue
+                    missing_calls.append(call)
+                if missing_calls:
+                    synthetic_parts = _build_synthetic_function_response_parts(missing_calls)
+                    healed.append(current)
+                    if nxt_responses:
+                        # Immutably copy nxt with missing function_responses appended.
+                        merged_parts = list(nxt_parts) + synthetic_parts
+                        repaired_nxt = (
+                            nxt.model_copy(update={"parts": merged_parts})
+                            if hasattr(nxt, "model_copy")
+                            else genai_types.Content(
+                                role=getattr(nxt, "role", None) or "user",
+                                parts=merged_parts,
+                            )
+                        )
+                        healed.append(repaired_nxt)
+                        repaired += len(missing_calls)
+                        idx += 2
+                        # Separate the function_response user turn from a following user turn.
+                        if idx < total and getattr(contents[idx], "role", None) != "model":
+                            healed.append(_interrupted_model_boundary())
+                        continue
+                    healed.append(genai_types.Content(role="user", parts=synthetic_parts))
+                    # Never emit consecutive model turns if nxt is already a model turn.
+                    if getattr(nxt, "role", None) != "model":
+                        healed.append(_interrupted_model_boundary())
+                    repaired += len(missing_calls)
+                    idx += 1
+                    continue
+            else:
+                # Trailing orphan function_call at the end of contents (before dynamic tail / queued input).
+                synthetic_parts = _build_synthetic_function_response_parts(calls)
+                healed.append(current)
+                healed.append(genai_types.Content(role="user", parts=synthetic_parts))
+                repaired += len(calls)
+                idx += 1
+                continue
+        healed.append(current)
+        idx += 1
+
+    if repaired:
+        contents[:] = healed
+    return repaired
+
+
+def heal_unanswered_function_calls_before_model(callback_context: Any, llm_request: Any) -> None:
+    """Before-model self-healer preventing orphaned tool calls from poisoning threads."""
+    del callback_context
+    contents = getattr(llm_request, "contents", None)
+    if isinstance(contents, list) and contents:
+        repaired = heal_unanswered_function_calls(contents)
+        if repaired:
+            logger.warning("one.session_self_heal repaired_unanswered_calls=%d", repaired)
+    return None
+
+
 def inject_dynamic_turn_context_before_model(callback_context: Any, llm_request: Any) -> None:
     """Append dynamic turn context to the tail user turn so Gemini prefix caches hold."""
     state = getattr(callback_context, "state", None)
@@ -634,6 +855,24 @@ def inject_dynamic_turn_context_before_model(callback_context: Any, llm_request:
         ):
             parts.append(part)
             return None
+    if contents and is_healed_synthetic_function_response_turn(contents[-1]):
+        contents.append(interrupted_model_boundary())
+    elif (
+        contents
+        and getattr(contents[-1], "role", None) == "user"
+        and not any(
+            getattr(existing, "function_response", None)
+            for existing in (getattr(contents[-1], "parts", None) or [])
+        )
+    ):
+        tail_parts = list(getattr(contents[-1], "parts", None) or [])
+        tail_parts.append(part)
+        contents[-1] = (
+            contents[-1].model_copy(update={"parts": tail_parts})
+            if hasattr(contents[-1], "model_copy")
+            else genai_types.Content(role="user", parts=tail_parts)
+        )
+        return None
     contents.append(genai_types.Content(role="user", parts=[part]))
     return None
 
@@ -1159,7 +1398,7 @@ async def _specialist_turn(
     except PodSpecialistAdapterUnavailable:
         logger.info("one_adk.specialist_adapter_unavailable agent_id=%s", agent_id)
         if agent_id == "agent_documents":
-            drive_connected = False
+            drive_connected: bool | None
             try:
                 from hushh_mcp.services import pod_connector_credentials as pod_creds
 
@@ -1167,12 +1406,12 @@ async def _specialist_turn(
                 drive_connected = (
                     held_drive is not None and held_drive.status == pod_creds.STATUS_CONNECTED
                 )
-            except Exception:  # noqa: BLE001 - fall back to unavailable message
-                drive_connected = False
+            except Exception:  # noqa: BLE001 - a failed lookup cannot establish disconnection
+                drive_connected = None
             if drive_connected:
                 direct_msg = (
                     "Google Drive is connected directly in this private sandbox. "
-                    "Use read_google_drive (or discover_google_drive_tools / create_drive_file / "
+                    "Use read_google_drive (or create_drive_file / "
                     "move_drive_file / comment_on_drive_file / propose_drive_file_trash) directly "
                     "instead of ask_documents_agent."
                 )
@@ -1188,15 +1427,20 @@ async def _specialist_turn(
                     },
                     trace,
                 )
-            unavailable_msg = (
-                "Google Drive isn't connected in this private sandbox right now. "
-                "If you meant a file you uploaded in Files (/one/files), check your private "
-                "Files library instead, or connect Google Drive in Connectors."
-            )
+            if drive_connected is None:
+                reason = "drive_status_unavailable"
+                unavailable_msg = "I could not verify the Google Drive connection. Try again later."
+            else:
+                reason = "adapter_unavailable"
+                unavailable_msg = (
+                    "Google Drive isn't connected in this private sandbox right now. "
+                    "If you meant a file you uploaded in Files (/one/files), check your private "
+                    "Files library instead, or connect Google Drive in Connectors."
+                )
             return _with_dependency(
                 {
                     "status": "unavailable",
-                    "reason": "adapter_unavailable",
+                    "reason": reason,
                     "availability": availability_payload,
                     "structured": {"connector": "drive", "status": "unavailable"},
                     "text": unavailable_msg,
@@ -1518,9 +1762,12 @@ async def open_gmail_email_draft(
 ) -> dict[str, Any]:
     """Open an editable Gmail draft for an explicit personal-email request.
 
-    Call directly for a supplied address or an unspecified recipient. Leave a
-    role-only recipient blank for review, without searching contacts. Drafts
-    requesting saved facts must use verified facts or leave gaps for the owner.
+    Before drafting, even with an address, verify any requested attachment by
+    owner selection or authorized lookup. If unresolved, ask the owner to choose
+    and wait. Put the exact verified Drive file ID in drive_file_id for review.
+    For ordinary mail draft directly with a supplied address or no recipient.
+    Leave role-only recipients blank without searching contacts. Use verified
+    saved facts or leave gaps for the owner.
     Put real addresses in to, cc or bcc. For someone named without an address,
     pass the name exactly as said in recipient_names (cc_names for cc), unless
     EMAIL ADDRESSING says this app needs addresses: the app matches the owner's
@@ -1531,9 +1778,8 @@ async def open_gmail_email_draft(
     themselves (resolves their connected Gmail address server-side). Pass
     primary_action="save_draft" when they ask to save as a Gmail draft without
     sending, or pass scheduled_send_at (owner-local ISO-8601, e.g.
-    "2026-11-28T09:00:00") when they ask to schedule the send for later. A
-    selected Drive file goes in drive_file_id exactly; the app reviews it before
-    Send. The result says whether Gmail can send. This client-only draft never
+    "2026-11-28T09:00:00") when they ask to schedule the send for later.
+    The result says whether Gmail can send. This client-only draft never
     contacts Gmail or sends; its recipients, subject and body never enter
     persisted state, and only the owner's explicit tap sends, saves, or schedules.
     """
@@ -2363,6 +2609,8 @@ def _one_roster_tools(
                 gmail_tools.append(entry)
             elif entry_name == "search_my_contacts":
                 contacts_tools.append(entry)
+            elif entry is discover_workspace_tools:
+                drive_tools.append(POD_DRIVE_DISCOVERY_TOOL)
             else:
                 drive_tools.append(entry)
     else:
@@ -2572,16 +2820,31 @@ def _scope_location_chat_review(callback_context: Any, llm_request: Any) -> None
         kept = [declaration for declaration in declarations if declaration.name not in excluded]
         if state is not None and state.get(STATE_LOCATION_CHAT_CONVERSATION) is True:
             for index, declaration in enumerate(kept):
+                if declaration.name != LOCATION_CHAT_TOOL_NAME:
+                    continue
+                updates: dict[str, Any] = {}
                 schema = declaration.parameters_json_schema
-                if declaration.name == LOCATION_CHAT_TOOL_NAME and isinstance(schema, dict):
+                if isinstance(schema, dict):
                     # Require the model's semantic judgment on the first call. Keep the
                     # cached legacy/voice tool declaration untouched.
                     required = list(
                         dict.fromkeys([*schema.get("required", []), "terms_check", "complete_turn"])
                     )
-                    kept[index] = declaration.model_copy(
-                        update={"parameters_json_schema": {**schema, "required": required}}
+                    updates["parameters_json_schema"] = {**schema, "required": required}
+                params = getattr(declaration, "parameters", None)
+                if params is not None and hasattr(params, "model_copy"):
+                    param_required = list(
+                        dict.fromkeys(
+                            [
+                                *(getattr(params, "required", None) or []),
+                                "terms_check",
+                                "complete_turn",
+                            ]
+                        )
                     )
+                    updates["parameters"] = params.model_copy(update={"required": param_required})
+                if updates:
+                    kept[index] = declaration.model_copy(update=updates)
         if kept:
             tools.append(
                 tool
@@ -2589,6 +2852,10 @@ def _scope_location_chat_review(callback_context: Any, llm_request: Any) -> None
                 else tool.model_copy(update={"function_declarations": kept})
             )
     config.tools = tools
+    tools_dict = getattr(llm_request, "tools_dict", None)
+    if isinstance(tools_dict, dict) and excluded:
+        for excluded_name in excluded:
+            tools_dict.pop(excluded_name, None)
 
 
 def _before_one_tool(tool: Any, args: dict, tool_context: Any) -> dict | None:
@@ -2772,6 +3039,7 @@ def build_one_text_agent(
             scope_leaf_tools_before_model,
             deduplicate_llm_request_tools,
             compact_horizon_before_model,
+            heal_unanswered_function_calls_before_model,
             timed_one_before_model,
             inject_dynamic_turn_context_before_model,
             club_queued_input,

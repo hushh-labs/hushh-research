@@ -181,6 +181,12 @@ export async function openFixture(page: Page, width: number, locked = false, var
     const body = request.postDataJSON() as Record<string, unknown>;
     const call = { path: routePath, body, authorization: request.headers().authorization } as typeof calls[number];
     calls.push(call);
+    if (routePath.endsWith("/booking/owner") && body.action === "workspace") return route.fulfill({
+      json: { accounts: [], links: [], schedules: [], bookings: [] },
+    });
+    if (routePath.endsWith("/sync")) return route.fulfill({
+      json: { sync: { state: "ready" }, change_seq: 0, changes: [], complete: true },
+    });
     if (routePath.endsWith("/status/synthetic-calendar-owner")) return route.fulfill({ json: { connected: true, access_level: "manage", google_email: "qa-owner@example.com" } });
     // The Schedule also lists which days are booked and which meetings have files; the plain fixture has neither.
     if (boardMode && routePath.endsWith("/board/range")) {
@@ -197,6 +203,9 @@ export async function openFixture(page: Page, width: number, locked = false, var
       return route.fulfill({ json: { model_ran: true, items: overlaps.length ? [{ kind: "overlap", headline: "Decide which meeting to keep", detail: "Both need you in the room.", meeting_refs: overlaps[0] }] : [] } });
     }
     if (boardMode && routePath.endsWith("/meetings/workspace")) return route.fulfill({ json: { event: {}, availability: null, discovery: "checked", complete: true, has_notes: false, occurrence_ref: null, earlier_dates: [], original: null, developments: null } });
+    if (boardMode && routePath.endsWith("/meetings") && (body.mode === "activity" || body.mode === "archive")) {
+      return route.fulfill({ json: { account_id: body.account_id, events: [], complete: true, memory_complete: true, next_offset: null } });
+    }
     if (boardMode && routePath.endsWith("/meetings")) return route.fulfill({ json: { complete: true, calendar_complete: true, next_cursor: null, date: body.date, time_zone: body.time_zone, account_id: body.account_id, limitations: [], checked_events: 0, meetings: [], meeting_file_access: "ready" } });
     if (boardMode && routePath.endsWith("/board/day")) {
       return route.fulfill({ json: { ...calendarBoardDayFixture({
@@ -327,6 +336,7 @@ export async function openFixture(page: Page, width: number, locked = false, var
       background_available: false, scan_state: "off", incomplete_source_count: 0,
       notifications_enabled: false, historical_start_at: null, time_zone: null,
     } });
+    unexpectedRequests.push(routePath);
     return route.fulfill({ status: 500, json: { detail: "Unexpected fixture request" } });
   });
   const query = boardMode ? "?board=1" : replay ? "?providerReplay=1" : locked ? "?locked=1" : "";
