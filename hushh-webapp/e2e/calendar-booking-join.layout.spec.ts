@@ -10,11 +10,18 @@ async function chooseAccount(page: Page, email: string) {
   await page.getByRole("button", { name: /^Show schedule for/ }).click();
   await page.getByRole("menuitemradio", { name: new RegExp(email) }).click();
 }
+async function chooseCalendarView(page: Page, label: "Day" | "Free time") {
+  await page.getByRole("combobox", { name: "Calendar view", exact: true }).click();
+  await page.getByRole("option", { name: label, exact: true }).click();
+}
 async function openFirstSlot(page: Page) {
-  // The view menu is a searchable Morphy combobox, not a native select.
-  await page.getByRole("combobox", { name: "Calendar view" }).click();
-  await page.getByRole("option", { name: "Free time" }).click();
+  await chooseCalendarView(page, "Free time");
   await page.getByRole("region", { name: "Available times" }).locator("button[data-opening]").first().click();
+}
+
+async function chooseBookingOption(page: Page, dialog: Locator, label: string, option: string | RegExp) {
+  await dialog.getByRole("combobox", { name: label, exact: true }).click();
+  await page.getByRole("option", { name: option, exact: typeof option === "string" }).click();
 }
 
 test("booking dropdown arrows have a consistent responsive inset", async ({ page }, testInfo) => {
@@ -22,40 +29,46 @@ test("booking dropdown arrows have a consistent responsive inset", async ({ page
   await openFirstSlot(page);
   const dialog = page.getByRole("dialog", { name: "Schedule meeting" });
   await expect(dialog).toHaveAttribute("data-connect-type-scale", "page");
-  await expect(dialog.getByRole("heading", { name: "Schedule meeting" })).toHaveCSS("line-height", "28px");
+  const titleHeading = dialog.getByRole("heading", { name: "Schedule meeting" });
+  await expect(titleHeading).toHaveCSS("font-size", "20px");
+  await expect(titleHeading).toHaveCSS("font-weight", "600");
+  await expect(titleHeading).toHaveCSS("line-height", "28px");
   await expect(dialog.getByRole("button", { name: "Schedule meeting" })).toHaveCSS("font-weight", "550");
-  await expect(dialog.getByPlaceholder("Project planning meeting").locator("..")).toHaveCSS("font-size", "15px");
+  await expect(dialog.getByPlaceholder("Project planning meeting").locator("..")).toHaveCSS("font-size", "14px");
   for (const width of [320, 393, 480, 481, 620, 621, 767, 768, 1440]) {
     await page.setViewportSize({ width, height: 950 });
     await page.screenshot({ animations: "disabled" });
     for (const label of ["Calendar account and destination", "Duration", "Where"]) {
       const select = dialog.getByRole("combobox", { name: label, exact: true });
       await select.scrollIntoViewIfNeeded();
-      await expect(select).toHaveCSS("font-family", /Plus Jakarta Sans/);
+      await expect(select).toHaveCSS("font-family", /Google Sans Flex/);
       await expect(select).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
-      await expect(select).toHaveCSS("line-height", "22px");
+      await expect(select).toHaveCSS("line-height", width <= 620 ? "24px" : "21px");
       await expect(select).toHaveCSS("font-weight", "400");
       const selectBounds = (await select.boundingBox())!;
-      const chevron = select.locator("..").locator("svg");
+      const chevron = select.locator("svg").last();
       const chevronBounds = (await chevron.boundingBox())!;
       expect(selectBounds.height).toBeGreaterThanOrEqual(44);
-      expect(selectBounds.x + selectBounds.width - chevronBounds.x - chevronBounds.width, `${label} inset at ${width}px`).toBeCloseTo(12, 0);
+      await expect(select).toHaveCSS("padding-inline-end", "12px");
+      const border = await select.evaluate(element => parseFloat(getComputedStyle(element).borderInlineEndWidth));
+      expect(selectBounds.x + selectBounds.width - chevronBounds.x - chevronBounds.width, `${label} inset at ${width}px`).toBeCloseTo(12 + border, 0);
       expect(Math.abs(selectBounds.y + selectBounds.height / 2 - chevronBounds.y - chevronBounds.height / 2)).toBeLessThanOrEqual(1);
-      expect(await select.evaluate(element => parseFloat(getComputedStyle(element).paddingInlineEnd))).toBeGreaterThanOrEqual(40);
+      const labelRight = await select.locator("span.truncate").last().evaluate(element => element.getBoundingClientRect().right);
+      expect(labelRight).toBeLessThanOrEqual(chevronBounds.x);
       await expect(chevron).toHaveAttribute("aria-hidden", "true");
       await expect(chevron).toHaveCSS("pointer-events", "none");
     }
     const title = dialog.getByPlaceholder("Project planning meeting");
     await expect(title).toHaveCSS("font-size", width <= 620 ? "16px" : "14px");
-    await expect(title).toHaveCSS("line-height", "22px");
+    await expect(title).toHaveCSS("line-height", width <= 620 ? "24px" : "21px");
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   }
-  await dialog.getByRole("combobox", { name: "Calendar account and destination", exact: true }).selectOption("work");
-  await dialog.getByRole("combobox", { name: "Duration", exact: true }).selectOption("30");
-  await dialog.getByRole("combobox", { name: "Where", exact: true }).selectOption("in_person");
+  await chooseBookingOption(page, dialog, "Calendar account and destination", /qa-work@example\.com/);
+  await chooseBookingOption(page, dialog, "Duration", "30 min");
+  await chooseBookingOption(page, dialog, "Where", "In person");
   await expect(dialog.getByLabel("Location", { exact: true })).toBeVisible();
-  await expect(dialog.getByLabel("Duration")).toHaveValue("30");
+  await expect(dialog.getByRole("combobox", { name: "Duration" })).toHaveText("30 min");
   await expect(dialog.locator("p").filter({ hasText: "qa-work@example.com" })).toBeVisible();
   for (const width of [393, 1440]) {
     await page.setViewportSize({ width, height: 950 });
