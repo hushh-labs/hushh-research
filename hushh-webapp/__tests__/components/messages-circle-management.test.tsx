@@ -7,7 +7,7 @@ vi.mock("next/navigation", () => ({
   useSearchParams: () => new URLSearchParams(),
 }));
 
-vi.mock("@/lib/auth/use-auth", () => ({
+vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({ user: { uid: "owner-1", getIdToken: vi.fn().mockResolvedValue("id-tok") } }),
 }));
 
@@ -15,15 +15,16 @@ vi.mock("@/lib/auth/session-owner", () => ({
   getAuthSessionGeneration: () => 1,
   subscribeAuthSessionGeneration: () => () => {},
   snapshotValidatedAuthSessionOwner: () => ({ userId: "owner-1", generation: 1 }),
+  isValidatedAuthSessionOwnerCurrent: () => true,
 }));
 
-vi.mock("@/lib/navigation/back-layer-stack", () => ({
+vi.mock("@/lib/navigation/back-layers", () => ({
   useBackLayer: vi.fn(),
   unwindBackLayer: vi.fn(),
 }));
 
 vi.mock("@/components/connect/circles/connect-circle-actions", () => ({
-  useConnectCircleActions: () => ({
+  createConnectCircleActions: () => ({
     loadCircleDetail: vi.fn(),
     loadCircleOverview: vi.fn(),
     loadCircleMembersPage: vi.fn(),
