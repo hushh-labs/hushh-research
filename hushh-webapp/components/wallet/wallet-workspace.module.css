@@ -1,5 +1,5 @@
 .actions { display:flex; align-items:center; justify-content:space-between; gap:12px; }
-.collectionCount { color:var(--app-secondary-label); font-size:13px; line-height:20px; }
+.collectionCount { color:var(--app-secondary-label); font-size: var(--one-type-caption-size); line-height:18px; }
 .accessButton { color:var(--app-secondary-label); }
 .addBody { min-height:0; }
 .addFooter { width:100%; }

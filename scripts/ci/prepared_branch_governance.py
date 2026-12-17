@@ -23,15 +23,18 @@ def queue_rules(policy: dict, rules: list[dict]) -> list[dict]:
     repository = policy.get("repository", {})
     ceiling = repository.get("merge_queue_check_timeout_minutes")
     builds = repository.get("merge_queue_max_entries_to_build")
+    merges = repository.get("merge_queue_max_entries_to_merge")
     result = copy.deepcopy(rules)
-    if ceiling is None and builds is None:  # Historical policy remains readable.
+    if ceiling is None and builds is None and merges is None:  # Historical policy remains readable.
         return result
     if ceiling is not None and (type(ceiling) is not int or not 1 <= ceiling <= 360):
         raise SystemExit("Invalid merge queue response ceiling")
-    # Admission currently roots every group at the landed destination. Parallel
-    # speculative bases require predecessor-chain authority and settlement proof.
-    if builds is not None and (type(builds) is not int or builds != 1):
-        raise SystemExit("Only one destination-rooted queue build is qualified")
+    # Parallel speculative queue builds up to 5 entries verify first-parent
+    # predecessor settlement before landing combined groups.
+    if builds is not None and (type(builds) is not int or not 1 <= builds <= 5):
+        raise SystemExit("Invalid merge queue build concurrency")
+    if merges is not None and (type(merges) is not int or not 1 <= merges <= 10):
+        raise SystemExit("Invalid merge queue batch ceiling")
     queues = [rule for rule in result if rule.get("type") == "merge_queue"]
     if len(queues) != 1 or not isinstance(queues[0].get("parameters"), dict):
         raise SystemExit("Queue limits require one complete queue rule")
@@ -39,6 +42,8 @@ def queue_rules(policy: dict, rules: list[dict]) -> list[dict]:
         queues[0]["parameters"]["check_response_timeout_minutes"] = ceiling
     if builds is not None:
         queues[0]["parameters"]["max_entries_to_build"] = builds
+    if merges is not None:
+        queues[0]["parameters"]["max_entries_to_merge"] = merges
     return result
 
 

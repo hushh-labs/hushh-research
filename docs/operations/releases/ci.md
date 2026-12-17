@@ -631,9 +631,10 @@ jobs.
    with the browser owner unless a unit/runtime root imports that helper. The
    tracked web JS/TS tree measures 44.57 MiB, above the former 32 MiB cap; the
    larger finite limit is not a latency guarantee.
-4. Backend changes require `Protocol`, `Protocol Database (1/2)`,
-   `Protocol Database (2/2)`, `MCP Package` and `Integration`. The database jobs
-   use separate PostgreSQL services and serial test partitions; both must
+4. Backend changes require `Protocol`, `Protocol (Python) (2/3)`,
+   `Protocol (Python) (3/3)`, `Protocol Database (1/4)` through
+   `Protocol Database (4/4)`, `MCP Package` and `Integration`. The database jobs
+   use separate PostgreSQL services and serial test partitions; all four must
    succeed. Unselected lanes may skip, but selected lanes cannot pass by skip.
 
 When the full Protocol owner is required in the same hosted run, it owns the

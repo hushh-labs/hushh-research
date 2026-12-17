@@ -77,7 +77,7 @@ export function ConsentCounterpartAvatar({
         verified={entry.counterpart_is_ria === true}
         fromContacts={entry.counterpart_connected_from_contacts === true}
         size="list"
-        className="bg-[color:var(--app-neutral-fill)] text-[13px] font-semibold text-[color:var(--app-secondary-label)]"
+        className="bg-[color:var(--app-neutral-fill)] text-one-action font-semibold text-[color:var(--app-secondary-label)]"
         testId="consent-counterpart-avatar"
       />
     );

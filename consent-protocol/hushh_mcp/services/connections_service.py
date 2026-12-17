@@ -45,7 +45,17 @@ from hushh_mcp.services.contact_sync_contract import (
     contact_sync_preference_state,
     resolve_revoked_contact_match,
 )
-from hushh_mcp.services.directory_candidate_statement import dedupe_person_entries
+from hushh_mcp.services.directory_candidate_statement import (
+    SEARCH_DIRECTORY_CAP,
+    SUGGESTED_DIRECTORY_CAP,
+    TWO_CHAR_STRANGER_PREFIX_CAP,
+    compact_search_alnum,
+    dedupe_person_entries,
+    directory_candidate_rotation_digest,
+    directory_query_specificity_score,
+    is_exact_directory_name_or_word,
+    resolve_directory_rotation_seed,
+)
 from hushh_mcp.services.directory_identity_service import (
     DirectoryIdentityUnavailableError,
     active_directory_user_ids,
@@ -187,6 +197,7 @@ def _default_directory_search(
     name_only: bool = False,
     typed_search: bool = False,
     exclude_network_user_ids: list[str] | None = None,
+    rotation_seed: str | None = None,
 ) -> dict[str, Any]:
     from hushh_mcp.services.one_location_agent_service import OneLocationAgentService
 
@@ -199,6 +210,7 @@ def _default_directory_search(
         name_only=name_only,
         typed_search=typed_search,
         exclude_network_user_ids=exclude_network_user_ids,
+        rotation_seed=rotation_seed,
     )
 
 
@@ -3205,6 +3217,7 @@ class ConnectionsService:
         name_only: bool = False,
         typed_search: bool = False,
         exclude_network_user_ids: list[str] | None = None,
+        rotation_seed: str | None = None,
     ) -> tuple[dict[str, Any], bool, bool]:
         """Call the injected directory search with the options it supports.
 
@@ -3229,6 +3242,8 @@ class ConnectionsService:
         accepts_exclude = "exclude_network_user_ids" in parameters or accepts_options
         if exclude_network_user_ids and accepts_exclude:
             options["exclude_network_user_ids"] = exclude_network_user_ids
+        if rotation_seed is not None and ("rotation_seed" in parameters or accepts_options):
+            options["rotation_seed"] = rotation_seed
         return (
             directory_search(owner_user_id, **options),
             accepts_audience,
@@ -3326,6 +3341,7 @@ class ConnectionsService:
         name_only: bool = False,
         typed_search: bool = False,
         exclude_connected: bool = False,
+        rotation_seed: str | None = None,
     ) -> dict[str, Any]:
         """Search visible people; name resolvers opt out of contact-only matches."""
         user_id = (user_id or "").strip()
@@ -3351,6 +3367,8 @@ class ConnectionsService:
         # still has to happen in Python below.
         audience_pending = audience != DIRECTORY_AUDIENCE_ALL
         exclude_pending = bool(excluded_connected_set)
+        pre_settled_metadata: dict[str, dict[str, Any]] | None = None
+        pre_resolved_refs: dict[str, str] | None = None
         directory_search = getattr(self, "_directory_search", None)
         if directory_search is not None:
             directory_page, audience_applied, exclude_applied = self._call_directory_search(
@@ -3363,6 +3381,7 @@ class ConnectionsService:
                 name_only=name_only,
                 typed_search=typed_search,
                 exclude_network_user_ids=excluded_connected_ids or None,
+                rotation_seed=rotation_seed,
             )
             people = directory_page.get("items") or []
             has_more = bool(directory_page.get("hasMore"))
@@ -3371,17 +3390,21 @@ class ConnectionsService:
             if exclude_applied:
                 exclude_pending = False
         else:
-            # The in-memory fallback has to answer the same question the SQL
-            # path answers, or the two disagree about who is findable depending
-            # on which one a deployment happens to take. Same two tiers, same
-            # A-Z within each, and the same rule that ranking and matching
-            # finish BEFORE the page is cut.
+            # The in-memory fallback mirrors the SQL directory's social-graph
+            # discovery and anti-enumeration contract before cutting the page.
             people = self._directory_lookup(user_id) or []
             if excluded_connected_set:
                 people = [
                     p for p in people if str(p.get("userId") or "") not in excluded_connected_set
                 ]
                 exclude_pending = False
+            if audience_pending:
+                people = self._filter_people_by_audience(people, audience)
+                audience_pending = False
+
+            compact_alnum = compact_search_alnum(needle)
+            seed_digest = resolve_directory_rotation_seed(user_id, rotation_seed)
+            candidate_tiers: dict[str, int] = {}
             if needle:
 
                 def _tier(person: dict[str, Any]) -> int | None:
@@ -3395,33 +3418,125 @@ class ConnectionsService:
                         typed_search=typed_search,
                     )
 
-                ranked = [(tier, p) for p in people if (tier := _tier(p)) is not None]
-                ranked.sort(
-                    key=lambda entry: (
-                        entry[0],
-                        str(entry[1].get("displayName") or "").strip().lower(),
-                        str(entry[1].get("userId") or ""),
-                    )
+                matched_people: list[dict[str, Any]] = []
+                for candidate in people:
+                    tier = _tier(candidate)
+                    if tier is not None:
+                        candidate_tiers[str(candidate.get("userId") or "")] = tier
+                        matched_people.append(candidate)
+                people = matched_people
+
+            pre_resolved_refs = self._public_person_refs(
+                [str(p.get("userId") or "") for p in people]
+            )
+            pre_settled_metadata = {}
+            for chunk_start in range(0, len(people), 50):
+                chunk = people[chunk_start : chunk_start + 50]
+                pre_settled_metadata.update(
+                    ConnectionRowMetadata(
+                        self,
+                        user_id,
+                        [
+                            {
+                                **p,
+                                "publicPersonRef": pre_resolved_refs.get(
+                                    str(p.get("userId") or "")
+                                ),
+                            }
+                            for p in chunk
+                        ],
+                        self._directory_profiles,
+                    ).settle()
                 )
-                people = [p for _, p in ranked]
-            else:
+
+            def _fallback_social_rank(person: dict[str, Any]) -> tuple[int, int]:
+                uid = str(person.get("userId") or "")
+                meta = (pre_settled_metadata or {}).get(uid, {})
+                rel = meta.get("relationship") or person.get("relationship")
+                rel_status = rel.get("status") if isinstance(rel, dict) else rel
+                has_direct = bool(
+                    person.get("hasDirectRelationship") or (rel_status and rel_status != "none")
+                )
+                mutual_cnt = max(
+                    0,
+                    int(
+                        meta.get("mutualConnectionCount")
+                        or person.get("mutualConnectionCount")
+                        or 0
+                    ),
+                )
+                social_tier = 0 if has_direct else 1 if mutual_cnt > 0 else 2
+                return (social_tier, -mutual_cnt)
+
+            offset = (page - 1) * limit
+            if not needle:
                 people = sorted(
                     people,
                     key=lambda p: (
-                        str(p.get("displayName") or "").strip().lower(),
+                        *_fallback_social_rank(p),
+                        directory_candidate_rotation_digest(
+                            str(p.get("userId") or ""), seed_digest
+                        ),
                         str(p.get("userId") or ""),
                     ),
+                )[:SUGGESTED_DIRECTORY_CAP]
+                has_more = offset + limit < len(people)
+                people = people[offset : offset + limit]
+            elif len(compact_alnum) < 2:
+                people = [p for p in people if _fallback_social_rank(p)[0] < 2]
+                people.sort(
+                    key=lambda p: (
+                        candidate_tiers.get(str(p.get("userId") or ""), 4),
+                        *_fallback_social_rank(p),
+                        -directory_query_specificity_score(p.get("displayName"), compact_alnum),
+                        directory_candidate_rotation_digest(
+                            str(p.get("userId") or ""), seed_digest
+                        ),
+                        str(p.get("userId") or ""),
+                    )
                 )
-            # Split BEFORE the page is cut, exactly as the SQL path does. A
-            # filter applied after LIMIT can only subtract from a page that was
-            # already chosen wrongly: pages of uneven size, and every advisor
-            # past the first page unreachable.
-            if audience_pending:
-                people = self._filter_people_by_audience(people, audience)
-                audience_pending = False
-            offset = (page - 1) * limit
-            has_more = offset + limit < len(people)
-            people = people[offset : offset + limit]
+                people = people[: min(limit, SEARCH_DIRECTORY_CAP)] if page == 1 else []
+                has_more = False
+            elif len(compact_alnum) == 2:
+                people.sort(
+                    key=lambda p: (
+                        candidate_tiers.get(str(p.get("userId") or ""), 4),
+                        *_fallback_social_rank(p),
+                        0 if is_exact_directory_name_or_word(p.get("displayName"), needle) else 1,
+                        -directory_query_specificity_score(p.get("displayName"), compact_alnum),
+                        directory_candidate_rotation_digest(
+                            str(p.get("userId") or ""), seed_digest
+                        ),
+                        str(p.get("userId") or ""),
+                    )
+                )
+                admitted_people: list[dict[str, Any]] = []
+                stranger_count = 0
+                for candidate in people:
+                    has_social = _fallback_social_rank(candidate)[0] < 2
+                    is_exact = is_exact_directory_name_or_word(candidate.get("displayName"), needle)
+                    if has_social or is_exact:
+                        admitted_people.append(candidate)
+                    elif stranger_count < TWO_CHAR_STRANGER_PREFIX_CAP:
+                        stranger_count += 1
+                        admitted_people.append(candidate)
+                people = admitted_people[: min(limit, SEARCH_DIRECTORY_CAP)] if page == 1 else []
+                has_more = False
+            else:
+                people.sort(
+                    key=lambda p: (
+                        candidate_tiers.get(str(p.get("userId") or ""), 4),
+                        *_fallback_social_rank(p),
+                        -directory_query_specificity_score(p.get("displayName"), compact_alnum),
+                        directory_candidate_rotation_digest(
+                            str(p.get("userId") or ""), seed_digest
+                        ),
+                        str(p.get("userId") or ""),
+                    )
+                )
+                people = people[:SEARCH_DIRECTORY_CAP]
+                has_more = offset + limit < len(people)
+                people = people[offset : offset + limit]
 
         if audience_pending:
             people = self._filter_people_by_audience(people, audience)
@@ -3435,17 +3550,25 @@ class ConnectionsService:
         # resolution searches everyone, and a row that only knew its kind from
         # its tab would go back to being unlabelled there. Same for roleLabel.
         ria_user_ids = self._verified_ria_user_ids([str(p.get("userId") or "") for p in people])
-        public_person_refs = self._public_person_refs([str(p.get("userId") or "") for p in people])
+        public_person_refs = (
+            pre_resolved_refs
+            if pre_resolved_refs is not None
+            else self._public_person_refs([str(p.get("userId") or "") for p in people])
+        )
 
-        metadata = ConnectionRowMetadata(
-            self,
-            user_id,
-            [
-                {**p, "publicPersonRef": public_person_refs.get(str(p.get("userId") or ""))}
-                for p in people
-            ],
-            self._directory_profiles,
-        ).settle()
+        metadata = (
+            pre_settled_metadata
+            if pre_settled_metadata is not None
+            else ConnectionRowMetadata(
+                self,
+                user_id,
+                [
+                    {**p, "publicPersonRef": public_person_refs.get(str(p.get("userId") or ""))}
+                    for p in people
+                ],
+                self._directory_profiles,
+            ).settle()
+        )
 
         items = [
             {

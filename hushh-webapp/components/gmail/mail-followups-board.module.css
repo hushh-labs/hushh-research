@@ -20,16 +20,16 @@
 }
 .title h2 {
   margin: 0;
-  font-size: 22px;
-  line-height: 28px;
-  font-weight: 700;
+  font-size: var(--one-type-title-size);
+  line-height: 22px;
+  font-weight: 600;
   letter-spacing: -0.02em;
 }
 .title span,
 .head p {
   margin: 0;
   color: var(--app-secondary-label);
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   line-height: 18px;
 }
 .head p {
@@ -264,6 +264,6 @@
   margin: 0;
   padding: 18px 4px;
   color: var(--app-secondary-label);
-  font-size: 14px;
-  line-height: 19px;
+  font-size: var(--one-type-caption-size);
+  line-height: 18px;
 }

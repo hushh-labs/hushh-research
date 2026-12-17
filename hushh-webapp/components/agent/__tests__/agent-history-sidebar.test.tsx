@@ -38,7 +38,7 @@ function renderSidebar(extra: Partial<Parameters<typeof AgentHistorySidebar>[0]>
       onToggleCollapsed={vi.fn()}
       onCreateNew={vi.fn()}
       onSelectConversation={vi.fn()}
-      onRenameConversation={vi.fn()}
+      onRenameConversation={extra.onRenameConversation ?? vi.fn()}
       onDeleteConversation={vi.fn()}
     />
   );
@@ -279,6 +279,25 @@ describe("AgentHistorySidebar", () => {
     expect(actions.parentElement).not.toHaveClass("opacity-0");
     expect(actions.parentElement!.className).not.toMatch(/(^|\s)hidden(\s|$)/);
     expect(actions).toHaveClass("h-11", "w-11");
+  });
+
+  it("skips unchanged names even on form submit and sends a real edit once", async () => {
+    const rename = vi.fn();
+    renderSidebar({ onRenameConversation: rename });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Open actions for What needs a reply today?" }), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const input = await screen.findByRole("textbox", { name: "Rename chat" });
+    const save = screen.getByRole("button", { name: "Save chat name" });
+    expect(save).toBeDisabled();
+    fireEvent.change(input, { target: { value: " What  needs a reply today? " } });
+    expect(save).toBeDisabled();
+    fireEvent.submit(input.closest("form")!);
+    expect(rename).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: "  New  title " } });
+    expect(save).toBeEnabled();
+    await act(async () => { fireEvent.click(save); });
+    expect(rename).toHaveBeenCalledTimes(1);
+    expect(rename).toHaveBeenCalledWith("conv_1", "New title");
   });
 
   it("keeps the row menu on the shared transient tier, above the phone drawer", async () => {
@@ -710,5 +729,58 @@ describe("predecessor search compatibility", () => {
     expect(hook.result.current.error).toBe(true);
     expect(hook.result.current.results).toEqual([]);
     hook.unmount();
+  });
+});
+
+describe("Puppy chats sidebar visual parity", () => {
+  it("renders a pinned Puppy One + On-device card with horizontal gutter symmetry across mobile drawer and desktop sidebar", () => {
+    const onSelect = vi.fn();
+    const onCreate = vi.fn();
+    const onClose = vi.fn();
+    const view = render(
+      <AgentHistorySidebar
+        conversations={conversations}
+        activeConversationId="conv_1"
+        mode="mobile"
+        surface="puppy"
+        onClose={onClose}
+        onCreateNew={onCreate}
+        onSelectConversation={onSelect}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+
+    const pinned = screen.getByTestId("agent-history-pinned-puppy");
+    expect(pinned).toHaveTextContent("Puppy One");
+    expect(pinned).toHaveTextContent("On-device");
+    const subtitle = screen.getByTestId("agent-history-puppy-subtitle");
+    expect(subtitle).toHaveTextContent("Chats stay on your device.");
+    expect(subtitle.closest("[data-agent-history-controls]")).toHaveClass(
+      "px-[var(--page-inline-gutter-standard)]",
+    );
+
+    fireEvent.click(pinned);
+    expect(onSelect).toHaveBeenCalledWith("conv_1");
+    expect(onClose).toHaveBeenCalledOnce();
+
+    view.rerender(
+      <AgentHistorySidebar
+        conversations={[]}
+        activeConversationId={null}
+        mode="desktop"
+        surface="puppy"
+        onCreateNew={onCreate}
+        onSelectConversation={onSelect}
+        onRenameConversation={vi.fn()}
+        onDeleteConversation={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("agent-history-pinned-puppy")).toHaveTextContent("On-device");
+    expect(screen.getByTestId("agent-history-puppy-subtitle")).toHaveTextContent(
+      "Chats stay on your device.",
+    );
+    fireEvent.click(screen.getByTestId("agent-history-pinned-puppy"));
+    expect(onCreate).toHaveBeenCalledOnce();
   });
 });
