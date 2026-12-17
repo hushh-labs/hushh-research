@@ -1570,6 +1570,8 @@ async def calendar_free_slots(
     Pass the requested IANA ``time_zone``; render the local fields in ``display_time_zone``.
     ``coverage_complete`` describes provider coverage; ``suggestion_limit`` and
     ``suggestions_limited`` describe option counts, never incomplete provider coverage.
+    Time that has passed is never offered; ``searched_from`` marks where the search began.
+    For "right now", start at the current turn time and use the first opening as returned.
     """
 
     # Even an invalid or failed replacement must retire the old selection.
@@ -1597,10 +1599,13 @@ async def calendar_free_slots(
         )
         raw_openings = list(result.get("openings") or [])
         checked_calendars = list(result.get("calendar_ids") or ["primary"])
+        # Meetings that already ended are not conflicts with an upcoming opening.
+        search_start = result.get("searched_from") or start
+        window_passed = datetime.fromisoformat(search_start) >= datetime.fromisoformat(end)
         blocking_events = await _blocking_events_for_openings(
             service=service,
             user_id=user_id,
-            query_start=start,
+            query_start=search_start,
             query_end=end,
             openings=raw_openings,
             calendar_ids=checked_calendars,
@@ -1655,11 +1660,12 @@ async def calendar_free_slots(
                 for item in raw_openings
             ]
         rollover = _opening_rollover_context(
-            query_start=start,
+            query_start=search_start,
             openings=result.get("openings") or [],
             time_zone=effective_tz,
             duration_minutes=duration_minutes,
             blocking_events=blocking_events,
+            window_passed=window_passed,
         )
         conflicts_summary = _blocking_conflicts_summary(blocking_events)
         response: dict[str, Any] = {
@@ -3139,7 +3145,7 @@ async def _blocking_events_for_openings(
         return []
     q_start = _parse_local_dt(query_start, time_zone)
     q_end = _parse_local_dt(query_end, time_zone)
-    if q_start is None or q_end is None or (q_end - q_start) > timedelta(days=7):
+    if q_start is None or q_end is None or not q_start < q_end <= q_start + timedelta(days=7):
         return []
     inspect_end = query_end
     if openings:
@@ -3226,10 +3232,16 @@ def _opening_rollover_context(
     time_zone: str,
     duration_minutes: int,
     blocking_events: list[dict[str, Any]],
+    window_passed: bool = False,
 ) -> dict[str, Any]:
     zone = normalize_time_zone(time_zone)
     dur_label = _format_duration_label(duration_minutes)
     q_start = _parse_local_dt(query_start, zone)
+    if window_passed:
+        return {
+            "rolls_to_next_day": False,
+            "no_slots_note": f"The requested window has already passed ({zone}). Try a later time.",
+        }
     if not openings:
         conflict_text = _blocking_conflicts_summary(blocking_events)
         base = f"No {dur_label} opening is available in the requested window ({zone})."
