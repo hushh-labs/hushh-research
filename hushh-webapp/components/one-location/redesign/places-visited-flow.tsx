@@ -203,8 +203,8 @@ export function PlacesVisitedFlow() {
   return (
     <div className="space-y-4" data-testid="one-location-places-visited">
       <TaskFlowHeader
-        eyebrow="Location"
-        title="Places you've been"
+        eyebrow="Settings"
+        title="Place ratings"
         description="Everywhere you rated after checking out. Only you can see this."
       />
 

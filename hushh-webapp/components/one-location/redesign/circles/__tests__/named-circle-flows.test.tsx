@@ -200,7 +200,7 @@ describe("named Circle flows", () => {
       const owner = pageCircleOwner(create);
       render(owner.renderFlow());
       fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Synthetic circle" } });
-      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
       fireEvent.click(await screen.findByRole("button", { name: "Add people later" }));
       expect(create).toHaveBeenCalledTimes(1);
       expect(owner.complete).toHaveBeenCalledTimes(1);
@@ -216,11 +216,11 @@ describe("named Circle flows", () => {
       const owner = pageCircleOwner(create);
       render(owner.renderFlow());
       fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Synthetic circle" } });
-      fireEvent.click(screen.getByRole("button", { name: "Next" }));
-      await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Create circle" })).toBeEnabled());
       expect(create).toHaveBeenCalledTimes(1);
       expect(event.mock.calls.filter(([name]) => name === "one_location_circle_created")).toHaveLength(0);
-      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
       await screen.findByRole("button", { name: "Add people later" });
       expect(create).toHaveBeenCalledTimes(2);
       expect(event.mock.calls.filter(([name]) => name === "one_location_circle_created")).toHaveLength(1);
@@ -245,7 +245,7 @@ describe("named Circle flows", () => {
       const event = vi.spyOn(observability, "trackEvent").mockReturnValue(true);
       render(<CreateCircleFlow {...createProps()} />);
       fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Synthetic circle" } });
-      fireEvent.click(screen.getByRole("button", { name: "Next" }));
+      fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
       await screen.findByRole("button", { name: "Add people later" });
       expect(event.mock.calls.filter(([name]) => name === "one_location_circle_created")).toHaveLength(1);
     });
@@ -302,7 +302,7 @@ describe("named Circle flows", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Investments" } });
     fireEvent.click(screen.getByRole("radio", { name: "Finance", exact: true }));
     expect(screen.getByRole("textbox", { name: "Type name (optional)" })).toHaveValue("Finance");
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await waitFor(() => expect(props.onSubmit).toHaveBeenCalledWith("Investments", "other", undefined, "Finance"));
     await screen.findByRole("button", { name: "Add people later" });
   });
@@ -312,10 +312,10 @@ describe("named Circle flows", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Project team" } });
     fireEvent.click(screen.getByRole("radio", { name: "Other", exact: true }));
     fireEvent.change(screen.getByRole("textbox", { name: "Type name (optional)" }), { target: { value: "Work" } });
-    expect(screen.getByRole("button", { name: "Next" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create circle" })).toBeDisabled();
     expect(screen.getByText(/Delete a type before adding another/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("radio", { name: "Finance", exact: true }));
-    expect(screen.getByRole("button", { name: "Next" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Create circle" })).toBeEnabled();
     expect(screen.getAllByRole("radio")).toHaveLength(6);
   });
 
@@ -460,7 +460,7 @@ describe("named Circle flows", () => {
     props.onAddPeople.mockRejectedValueOnce(new Error("Temporarily unavailable"));
     render(<CreateCircleFlow {...props} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     const choice = await screen.findByRole("button", { name: "Add Asha Meena" });
     expect(choice).toHaveAccessibleDescription(/^Connected .+ · Connected from your contacts$/);
     expect(screen.getByRole("img", { name: "Connected from your contacts" })).toBeInTheDocument();
@@ -495,7 +495,7 @@ describe("named Circle flows", () => {
 
     render(<CreateCircleFlow {...props} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add Asha Meena" }));
     fireEvent.click(screen.getByRole("button", { name: "Add Neel Rao" }));
     fireEvent.click(screen.getByRole("button", { name: "Add 2 people", exact: true }));
@@ -510,7 +510,7 @@ describe("named Circle flows", () => {
     props.onLoadPeople.mockRejectedValue(new Error("Unavailable"));
     render(<CreateCircleFlow {...props} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await screen.findByText("Could not load your contacts.");
     fireEvent.click(screen.getByRole("button", { name: "Add people later" }));
     expect(props.onComplete).toHaveBeenCalledWith("new-circle");
@@ -521,13 +521,13 @@ describe("named Circle flows", () => {
     const props = createProps();
     render(<CreateCircleFlow {...props} pathname={ROUTES.CONNECT} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add Asha Meena" }));
     act(() => { expect(unwindBackLayer(ROUTES.CONNECT, new URLSearchParams("action=create-circle"))).toBe(true); });
     expect(screen.getByRole("textbox", { name: "Circle name" })).toHaveValue("Roommates");
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Close friends" } });
     fireEvent.click(screen.getByRole("radio", { name: "Friends" }));
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await waitFor(() => expect(props.onSubmit).toHaveBeenLastCalledWith("Close friends", "friends", "new-circle"));
     expect(screen.getByRole("button", { name: "Remove Asha Meena" })).toBeInTheDocument();
   });
@@ -538,7 +538,7 @@ describe("named Circle flows", () => {
     props.onAddPeople.mockImplementation(() => new Promise<void>((resolve) => { resolveAdd = resolve; }));
     render(<CreateCircleFlow {...props} pathname={ROUTES.CONNECT} />);
     fireEvent.change(screen.getByRole("textbox", { name: "Circle name" }), { target: { value: "Roommates" } });
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add Asha Meena" }));
     const add = screen.getByRole("button", { name: "Add 1 person", exact: true });
     fireEvent.click(add);
@@ -1289,13 +1289,13 @@ describe("named Circle flows", () => {
       target: { value: "Meena Family" },
       },
     );
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
 
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith("Circle limit reached.", { className: connectTypography.toast }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create circle" }));
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
     expect(onSubmit).toHaveBeenLastCalledWith("Meena Family", "family", undefined);
   });
@@ -1304,7 +1304,7 @@ describe("named Circle flows", () => {
     const onSubmit = vi.fn().mockResolvedValue(circle("new-circle", "A"));
     render(<CreateCircleFlow {...createProps()} onSubmit={onSubmit} />);
 
-    const create = screen.getByRole("button", { name: "Next" });
+    const create = screen.getByRole("button", { name: "Create circle" });
     const input = screen.getByPlaceholderText(
       "Family, close friends, project team",
     );
@@ -3756,7 +3756,7 @@ describe("an impatient second tap never makes a second Circle", () => {
       screen.getByPlaceholderText("Family, close friends, project team"),
       { target: { value: "Roommates" } },
     );
-    const create = screen.getByRole("button", { name: "Next" });
+    const create = screen.getByRole("button", { name: "Create circle" });
     fireEvent.click(create);
     fireEvent.click(create);
     fireEvent.click(create);
@@ -3779,7 +3779,7 @@ describe("an impatient second tap never makes a second Circle", () => {
       screen.getByPlaceholderText("Family, close friends, project team"),
       { target: { value: "Roommates" } },
     );
-    const create = screen.getByRole("button", { name: "Next" });
+    const create = screen.getByRole("button", { name: "Create circle" });
 
     fireEvent.click(create);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));

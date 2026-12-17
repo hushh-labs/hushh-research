@@ -94,6 +94,9 @@ def write_public_link(
                     "operationReceipt": previous,
                 }
         if conn is not None:
+            # Bound lock wait so a contending 20s location heartbeat can never stall
+            # a user's link revoke for 2+ minutes.
+            conn.execute(text("SET LOCAL lock_timeout = '8s'"))
             # Manual callers take this same lock: concurrent initial creates
             # cannot mint two URLs while command confirmation pins no live link.
             conn.execute(
