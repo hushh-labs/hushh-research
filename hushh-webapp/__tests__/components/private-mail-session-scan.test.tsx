@@ -7,7 +7,7 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PrivateMailSessionProvider, usePrivateMailSession } from "@/lib/mail/private-mail-session";
+import { PrivateMailSessionProvider, useMailOnScreen, usePrivateMailSession } from "@/lib/mail/private-mail-session";
 
 const hoisted = vi.hoisted(() => ({
   brief: vi.fn(),
@@ -115,6 +115,69 @@ describe("a mailbox scan", () => {
     }
     expect(hoisted.brief).toHaveBeenCalledTimes(4);
     expect(state()).toBe("error");
+  });
+});
+
+describe("how often the private agent is asked", () => {
+  const MINUTE = 60_000;
+  function Mail() {
+    useMailOnScreen(true);
+    return null;
+  }
+  const app = (onMail: boolean) => (
+    <PrivateMailSessionProvider>
+      <Probe />
+      {onMail ? <Mail /> : null}
+    </PrivateMailSessionProvider>
+  );
+  const asked = () => hoisted.brief.mock.calls.length;
+
+  it("is once after unlock while the owner is elsewhere, and again as soon as Mail opens", async () => {
+    hoisted.brief.mockResolvedValue({ ...brief, verification: { threads: 1, recovering: true } });
+    const view = render(app(false));
+    await settle(50);
+    expect(asked()).toBe(1);
+    await settle(30 * MINUTE);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(asked()).toBe(1);
+
+    hoisted.brief.mockResolvedValue(brief);
+    view.rerender(app(true));
+    await settle(50);
+    expect(asked()).toBe(2);
+    await settle(5 * MINUTE);
+    expect(asked()).toBeGreaterThanOrEqual(5);
+
+    view.rerender(app(false));
+    const left = asked();
+    await settle(30 * MINUTE);
+    expect(asked()).toBe(left);
+  });
+
+  it("rests longer after each failure instead of asking on every poll", async () => {
+    hoisted.brief.mockRejectedValue(new Error("scan stopped"));
+    render(app(true));
+    await settle(50);
+    await settle(30_000);
+    expect(asked()).toBe(4);
+    expect(state()).toBe("error");
+    await settle(60 * MINUTE);
+    // 1, 2, 5, then every 15 minutes: 240 polls used to mean 240 requests.
+    expect(asked()).toBeGreaterThanOrEqual(7);
+    expect(asked()).toBeLessThanOrEqual(10);
+  });
+
+  it("goes back to every minute once a check works", async () => {
+    hoisted.brief.mockRejectedValue(new Error("scan stopped"));
+    render(app(true));
+    await settle(50);
+    await settle(30_000);
+    hoisted.brief.mockResolvedValue(brief);
+    await settle(80_000);
+    expect(state()).toBe("brief");
+    const before = asked();
+    await settle(5 * MINUTE);
+    expect(asked() - before).toBeGreaterThanOrEqual(3);
   });
 });
 
