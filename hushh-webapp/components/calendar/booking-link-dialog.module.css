@@ -20,3 +20,22 @@
 .actions button { min-height: 44px; }
 @media (max-width: 480px) { .dialog { width: calc(100vw - 1rem); padding-bottom: max(1.25rem, env(safe-area-inset-bottom)); } .choice span { padding: 0 .2rem; font-size: 14px; } .actions button { flex: 1 1 0; } }
 @media (prefers-reduced-motion: reduce) { .choice span { transition: none; } }
+
+.ready { display: grid; min-width: 0; gap: .95rem; text-align: center; animation: link-enter 180ms ease-out; }
+.readyHeader { align-items: center; gap: .35rem; padding-inline: 1.25rem; text-align: center; }
+.success { display: grid; place-items: center; inline-size: 2.5rem; block-size: 2.5rem; margin-bottom: .2rem; border-radius: 50%; color: var(--app-accent); background: var(--app-accent-tint); }
+.address { inline-size: 100%; min-inline-size: 0; min-block-size: 2.75rem; padding-inline: .75rem; border: 1px solid var(--app-separator); border-radius: .75rem; background: var(--app-neutral-fill); color: var(--app-label); text-align: center; text-overflow: ellipsis; font-size: .875rem; }
+.address:focus-visible, .shareApp:focus-visible { outline: 2px solid var(--app-accent); outline-offset: 2px; }
+.shareActions { display: flex; justify-content: center; gap: .5rem; }
+.shareActions button { min-inline-size: 6.25rem; min-block-size: 2.75rem; }
+.tray { display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem; padding-block: .75rem 0; border-top: 1px solid var(--app-separator); animation: link-enter 180ms ease-out; }
+.shareApp { display: grid; min-inline-size: 3.25rem; justify-items: center; gap: .3rem; border-radius: .65rem; color: var(--app-label); font-size: .72rem; line-height: 1.2; }
+.shareTile { display: grid; place-items: center; inline-size: 2.75rem; block-size: 2.75rem; border-radius: 28%; background: var(--app-neutral-fill); transition: transform 120ms ease, filter 120ms ease; }
+.shareTile[data-app="WhatsApp"] { color: white; background: #087f5b; }
+.shareTile[data-app="LinkedIn"] { color: white; background: #0a66c2; }
+.shareTile[data-app="X"] { color: white; background: #161616; }
+.shareTile[data-app="Email"] { color: var(--app-accent); background: var(--app-accent-tint); }
+.shareApp:hover .shareTile { filter: brightness(1.12); }
+.shareApp:active .shareTile { transform: scale(.94); }
+@keyframes link-enter { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .ready, .tray { animation: none; } .shareTile { transition: none; } }

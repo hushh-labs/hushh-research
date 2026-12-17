@@ -169,12 +169,14 @@ function PortfolioQuantitativeStrip({ model }: { model: DashboardViewModel }) {
             {top5Weight === null
               ? "Unavailable"
               : nonCashPositions.length <= 5
-                ? "All non-cash holdings"
-                : top5Weight >= 75
-                  ? `Most money is in top 5 of ${nonCashPositions.length}`
-                  : top5Weight >= 50
-                    ? `Balanced across top 5 of ${nonCashPositions.length}`
-                    : `Broadly spread across ${nonCashPositions.length} holdings`}
+                ? `All ${nonCashPositions.length} non-cash holding${nonCashPositions.length === 1 ? "" : "s"}`
+                : largestWeight !== null && largestWeight >= 25
+                  ? `Top holding leads ${nonCashPositions.length} non-cash holdings`
+                  : top5Weight >= 75
+                    ? `Most money is in top 5 of ${nonCashPositions.length} non-cash holdings`
+                    : top5Weight >= 50
+                      ? `Balanced across top 5 of ${nonCashPositions.length} non-cash holdings`
+                      : `Broadly spread across ${nonCashPositions.length} non-cash holdings`}
           </p>
         </SurfaceCardContent>
       </SurfaceCard>

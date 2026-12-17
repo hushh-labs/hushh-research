@@ -16,6 +16,7 @@ only One's verified suggestions. See the Calendar private meeting-file security 
 from __future__ import annotations
 
 import hashlib
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, Literal
 
@@ -50,7 +51,7 @@ class _Day(BaseModel):
 
 class MeetingLibraryRead(_Day):
     cursor: str | None = Field(default=None, min_length=40, max_length=40000)
-    mode: Literal["files", "overview", "history"] = "files"
+    mode: Literal["files", "overview", "history", "activity", "archive"] = "files"
     query: str = Field(default="", max_length=120)
     history_offset: int = Field(default=0, ge=0, le=1199)
 
@@ -92,7 +93,13 @@ def _artifacts(account_id: str = "default") -> tuple[Any, Any, Any, str]:
     from hushh_mcp.services.calendar_meeting_artifacts import CalendarMeetingArtifacts
 
     calendar, schedule = _schedule(account_id)
-    insights = CalendarInsightsService(schedule=schedule, account_id=account_id)
+    insights = CalendarInsightsService(
+        schedule=schedule,
+        account_id=account_id,
+        read_grant=partial(
+            calendar.connections.read_calendar_grant_identity, account_id=account_id
+        ),
+    )
     # The Drive-connector lifecycle fence only serves hub chat; a pod has no second Drive grant.
     resolver = CalendarMeetingArtifacts(insights=insights, oauth=SimpleNamespace(lifecycle=None))
     return calendar, schedule, resolver, account_id
@@ -154,7 +161,29 @@ async def _read_calendar_insights(read: MeetingLibraryRead, **door: Any) -> dict
         await ensure_loaded()
         held = calendar.connections.require_current()
         binding = await schedule._read_binding(owner)
-        if read.mode == "overview":
+        if read.mode in {"activity", "archive"}:
+            from hushh_mcp.services.calendar_insights_activity import activity_event, read_activity
+
+            response = await read_activity(
+                CalendarInsightsService(schedule=schedule, account_id=read.account_id),
+                owner=owner,
+                day=read.date,
+                zone=read.time_zone,
+                mode="activity" if read.mode == "activity" else "archive",
+                offset=read.history_offset,
+                present=lambda event: activity_event(
+                    event,
+                    event_id=_key(
+                        owner, held.account_subject, f"{event['calendar_id']}:{event['id']}"
+                    ),
+                    calendar_id=_key(
+                        owner, held.account_subject, f"calendar:{event['calendar_id']}"
+                    ),
+                    private=True,
+                    owner=owner,
+                ),
+            )
+        elif read.mode == "overview":
             response = await CalendarInsightsService(
                 schedule=schedule, account_id=read.account_id
             ).overview(user_id=owner, date=read.date, time_zone=read.time_zone)

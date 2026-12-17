@@ -210,6 +210,7 @@ POST /api/one/calendar/followups/drain
 POST /api/one/calendar/guest-photo-token
 POST /api/one/calendar/insights
 POST /api/one/calendar/meetings
+POST /api/one/calendar/meetings/outcome
 POST /api/one/calendar/meetings/requests
 POST /api/one/calendar/meetings/request-readiness
 POST /api/one/calendar/meetings/request-statuses
