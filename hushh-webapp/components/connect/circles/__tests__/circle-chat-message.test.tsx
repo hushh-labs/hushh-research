@@ -17,6 +17,41 @@ const message: OpenChatMessage = {
 };
 beforeEach(() => { api.react.mockReset(); api.image.mockReset(); api.copy.mockReset().mockResolvedValue(true); api.copied.mockReset(); api.copyFailed.mockReset(); window.localStorage.clear(); });
 
+test("Circle message info shows live aggregate receipts and retires on session or visibility changes", async () => {
+  const props = { message: { ...message, senderUserId: "alice", receipt: { recipientCount: 3, readCount: 1 } }, session,
+    messagesLane: true, visible: true, layoutBlocked: false, scrollRoot: { current: null }, onMediaError: () => {}, onViewerChange: () => {}, onAction: vi.fn() };
+  const view = render(<CircleChatMessage {...props} />);
+  fireEvent.contextMenu(screen.getByText("Hello"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Message info" }));
+  expect(screen.getByRole("dialog", { name: "Message info" })).toHaveTextContent("1 of 3");
+  expect(props.onAction).not.toHaveBeenCalled();
+  const focus = vi.spyOn(screen.getByRole("button", { name: "Message options", hidden: true }), "focus");
+  view.rerender(<CircleChatMessage {...props} message={{ ...props.message, receipt: { recipientCount: 3, readCount: 3 } }} />);
+  expect(screen.getByRole("dialog", { name: "Message info" })).toHaveTextContent("3 of 3");
+  view.rerender(<CircleChatMessage {...props} session={{ ...session, userId: "other-owner" }} />);
+  expect(screen.queryByRole("dialog", { name: "Message info" })).toBeNull();
+  await act(async () => new Promise(resolve => setTimeout(resolve, 10)));
+  expect(focus).not.toHaveBeenCalled();
+  view.rerender(<CircleChatMessage {...props} />);
+  expect(screen.queryByRole("dialog", { name: "Message info" })).toBeNull();
+  fireEvent.contextMenu(screen.getByText("Hello"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Message info" }));
+  view.rerender(<CircleChatMessage {...props} visible={false} />);
+  expect(screen.queryByRole("dialog", { name: "Message info" })).toBeNull();
+});
+
+test("message info is exclusive to Messages and does not expose incoming Circle receipts", () => {
+  const props = { message: { ...message, receipt: { recipientCount: 3, readCount: 2 } }, session,
+    visible: true, layoutBlocked: false, scrollRoot: { current: null }, onMediaError: () => {}, onViewerChange: () => {}, onAction: vi.fn() };
+  const view = render(<CircleChatMessage {...props} />);
+  fireEvent.contextMenu(screen.getByText("Hello"));
+  expect(screen.queryByRole("menuitem", { name: "Message info" })).toBeNull();
+  view.rerender(<CircleChatMessage {...props} messagesLane />);
+  fireEvent.contextMenu(screen.getByText("Hello"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Message info" }));
+  expect(screen.getByRole("dialog", { name: "Message info" })).not.toHaveTextContent("Read");
+});
+
 test("retains a pending third reaction while refreshing other emoji counts", async () => {
   let finish!: (value: unknown) => void;
   api.react.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));

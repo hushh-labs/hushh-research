@@ -17,7 +17,7 @@ type Mode = "circles" | "saved_places" | "ratings" | "contacts" | "settings";
 const TITLES: Record<Mode, string> = { circles: "Circles", saved_places: "Saved places", ratings: "Place ratings", contacts: "Find contacts", settings: "Location settings" };
 
 export function LocationChatWorkspace({
-  mode, token, ownerId, vaultKey, suggestedCircleName, suggestedPersonName, autoApprovalIntent, autoApprovalHours, suggestedAutoApprovalCircles, onBack, onChanged,
+  mode, token, ownerId, vaultKey, suggestedCircleName, suggestedPersonName, autoApprovalIntent, autoApprovalHours, suggestedAutoApprovalCircles, onBack, onChanged, onFinished,
   onConversationReply, onConversationText,
 }: {
   mode: Mode;
@@ -31,6 +31,7 @@ export function LocationChatWorkspace({
   suggestedAutoApprovalCircles?: readonly string[];
   onBack: () => void;
   onChanged?: () => void;
+  onFinished?: (finished: boolean) => void;
 } & LocationConversationProps) {
   const titleId = useId();
   useEffect(() => {
@@ -42,6 +43,7 @@ export function LocationChatWorkspace({
   if (mode === "contacts") return <LocationChatContacts ownerId={ownerId} onBack={onBack} onChanged={onChanged} />;
   if (mode === "settings" && autoApprovalIntent && onConversationText) {
     return <LocationChatSettings token={token} ownerId={ownerId} onChanged={onChanged}
+      onClose={onBack} onFinished={onFinished}
       autoApprovalIntent={autoApprovalIntent} autoApprovalHours={autoApprovalHours} suggestedCircles={suggestedAutoApprovalCircles}
       onConversationReply={onConversationReply} onConversationText={onConversationText} />;
   }

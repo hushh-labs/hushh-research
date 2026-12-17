@@ -54,6 +54,8 @@ export const AlertTriangle = createCanonicalIcon(Phosphor.Warning);
 export const AlignCenter = createCanonicalIcon(Phosphor.TextAlignCenter);
 export const AlignLeft = createCanonicalIcon(Phosphor.AlignLeft);
 export const AlignRight = createCanonicalIcon(Phosphor.AlignRight);
+export const Archive = createCanonicalIcon(Phosphor.Archive);
+export const ArchiveRestore = createCanonicalIcon(Phosphor.TrayArrowUp);
 export const ArrowBendUpLeft = createCanonicalIcon(Phosphor.ArrowBendUpLeft, "regular");
 export const ArrowDownLeft = createCanonicalIcon(Phosphor.ArrowDownLeft);
 export const ArrowDownRight = createCanonicalIcon(Phosphor.ArrowDownRight);
@@ -294,3 +296,4 @@ export const XCircle = createCanonicalIcon(Phosphor.XCircle);
 export const Zap = createCanonicalIcon(Phosphor.Lightning);
 
 export const WhatsappLogo = createCanonicalIcon(Phosphor.WhatsappLogo);
+export const XLogo = createCanonicalIcon(Phosphor.XLogo);

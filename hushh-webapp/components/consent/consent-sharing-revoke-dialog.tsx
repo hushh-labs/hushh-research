@@ -21,7 +21,7 @@ export function ConsentSharingRevokeDialog({
             open={open}
             onOpenChange={onOpenChange}
           >
-            <AlertDialogContent size="sm" className="consent-presentation-surface">
+            <AlertDialogContent data-one-type-scale="16-14-12" size="sm" className="consent-presentation-surface">
               <AlertDialogHeader>
                 <AlertDialogTitle>
                   Stop sharing with {counterpartLabel}?

@@ -78,7 +78,7 @@ function FlowRow({ label, value, type = "neutral", highlight, icon }: FlowRowPro
       </div>
       <span className={cn(
         "text-sm font-medium",
-        highlight ? "text-lg font-bold" : "",
+        highlight ? "text-one-title font-bold" : "",
         colorClass
       )}>
         {type === "positive" && value > 0 && "+"}

@@ -32,6 +32,7 @@ import { CHAT_COLUMN_CLASSNAME, CHAT_TRANSCRIPT_CLASSNAME, CHAT_JUMP_CLASSNAME, 
 import { PuppyMachineSheet } from "@/components/agent/puppy-resource-monitor";
 import { computeSendRevealScrollTop, measureTranscriptReveal, TRANSCRIPT_FOLLOW_SLACK_PX, TRANSCRIPT_REVEAL_GAP_PX, transcriptRevealScrollTop } from "@/lib/agent/agent-chat-transcript-scroll";
 import { AgentDockExtrasPortal, AgentDockPortal, useAgentDockFrame } from "@/components/agent/agent-dock";
+import type { AgentMediaAttachment } from "@/lib/agent/chat-attachments";
 
 const SUGGESTIONS = ["What do you remember about me?", "Help me plan my day", "Draft a short thank-you note"];
 const TRUSTED_DEVICES: ProfilePaneLocation = {
@@ -168,6 +169,9 @@ export function PrivatePuppyInferencePanel({
   composerDisabled = false,
   active = true,
   sharedDock = false,
+  referenceAttachments = [],
+  onClearReferenceAttachments,
+  leadingControls,
 }: {
   className?: string;
   conversationId?: string;
@@ -182,6 +186,9 @@ export function PrivatePuppyInferencePanel({
   composerDisabled?: boolean;
   active?: boolean;
   sharedDock?: boolean;
+  referenceAttachments?: readonly AgentMediaAttachment[];
+  onClearReferenceAttachments?: () => void;
+  leadingControls?: ReactNode;
 }) {
   const { userId } = useAuth();
   const { vaultOwnerToken } = useVault();
@@ -364,7 +371,18 @@ export function PrivatePuppyInferencePanel({
         </AgentDockExtrasPortal>
       ) : null}
       <AgentDockPortal enabled={sharedDock} active={active} visible>
-        <PuppyComposer embedded={sharedDock} active={active} disabled={composerLocked} busy={busy} stopping={stage === "stopping"} onSend={(message) => void send(message)} onStop={stopTurn} />
+        <PuppyComposer
+          embedded={sharedDock}
+          active={active}
+          disabled={composerLocked}
+          busy={busy}
+          stopping={stage === "stopping"}
+          referenceAttachments={referenceAttachments}
+          onClearReferenceAttachments={onClearReferenceAttachments}
+          leadingControls={leadingControls}
+          onSend={(message) => void send(message)}
+          onStop={stopTurn}
+        />
       </AgentDockPortal>
     </div>
   );

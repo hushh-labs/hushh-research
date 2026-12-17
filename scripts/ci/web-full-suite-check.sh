@@ -53,8 +53,8 @@ ensure_ui_contract_parser
 PLAN_FILE="$(mktemp "${TMPDIR:-/tmp}/hushh-web-vitest-plan.XXXXXX")"
 trap 'rm -f "$PLAN_FILE"' EXIT
 node "$WEB_DIR/scripts/testing/affected-tests.mjs" plan >"$PLAN_FILE"
-EFFECTIVE_LEVEL="$(node -e 'try { const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(["focused", "release", "diagnostic"].includes(p.effectiveLevel) ? p.effectiveLevel : "diagnostic"); } catch { process.stdout.write("diagnostic"); }' "$PLAN_FILE")"
-if [ -n "$SHARD_INDEX" ] && [ "$EFFECTIVE_LEVEL" != "diagnostic" ] && [ "$SHARD_INDEX" != "1" ]; then
+EFFECTIVE_LEVEL="$(node -e 'try { const p = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); process.stdout.write(p.sharded === true && ["focused", "release"].includes(p.effectiveLevel) ? "sharded" : ["focused", "release", "diagnostic"].includes(p.effectiveLevel) ? p.effectiveLevel : "diagnostic"); } catch { process.stdout.write("diagnostic"); }' "$PLAN_FILE")"
+if [ -n "$SHARD_INDEX" ] && [ "$EFFECTIVE_LEVEL" != "diagnostic" ] && [ "$EFFECTIVE_LEVEL" != "sharded" ] && [ "$SHARD_INDEX" != "1" ]; then
   echo "Vitest selection is $EFFECTIVE_LEVEL; shard $SHARD is not scheduled for affected tests."
   exit 0
 fi

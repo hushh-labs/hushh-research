@@ -92,23 +92,53 @@ for test_file in "${TESTS[@]}"; do
   esac
 done
 
-# GitHub may split the shared-database files across two independent runners,
-# each with its own PostgreSQL service. Files remain serial within each runner.
-# Validate the complete manifest before filtering so a missing file cannot be
-# hidden by assigning it to the other shard. Local runs remain unsharded.
-if [ -n "${PROTOCOL_DATABASE_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_DATABASE_SHARD_INDEX:-}" ]; then
-  if [ "$PROTOCOL_TEST_PARTITION" != "database" ] || [ "${PROTOCOL_DATABASE_SHARD_COUNT:-}" != "2" ]; then
-    echo "Database sharding requires the database partition and exactly two shards" >&2
+# GitHub may split the shared-database files across independent runners, each
+# with its own PostgreSQL service, and split the parallel suite across shards.
+# Files remain serial within each database runner. Validate the complete
+# manifest before filtering so a missing file cannot be hidden by assigning it
+# to another shard. Local runs remain unsharded.
+if [ -n "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_PARALLEL_SHARD_INDEX:-}" ]; then
+  if [ "$PROTOCOL_TEST_PARTITION" != "parallel" ] || [ "${PROTOCOL_PARALLEL_SHARD_COUNT:-}" != "3" ]; then
+    echo "Parallel sharding requires the parallel partition and reviewed 3-shard count" >&2
     exit 2
   fi
-  case "${PROTOCOL_DATABASE_SHARD_INDEX:-}" in
-    1|2) ;;
-    *) echo "Database shard index must be 1 or 2" >&2; exit 2 ;;
+  if ! [[ "${PROTOCOL_PARALLEL_SHARD_INDEX:-}" =~ ^[1-9][0-9]*$ ]] \
+    || [ "$PROTOCOL_PARALLEL_SHARD_INDEX" -gt "$PROTOCOL_PARALLEL_SHARD_COUNT" ]; then
+    echo "Parallel shard index must be between 1 and $PROTOCOL_PARALLEL_SHARD_COUNT" >&2
+    exit 2
+  fi
+  SHARDED_PARALLEL_TESTS=()
+  position=0
+  for test_file in "${PARALLEL_TESTS[@]}"; do
+    if [ "$((position % PROTOCOL_PARALLEL_SHARD_COUNT + 1))" -eq "$PROTOCOL_PARALLEL_SHARD_INDEX" ]; then
+      SHARDED_PARALLEL_TESTS+=("$test_file")
+    fi
+    position=$((position + 1))
+  done
+  if [ "${#SHARDED_PARALLEL_TESTS[@]}" -eq 0 ]; then
+    echo "Parallel shard contains no tests" >&2
+    exit 2
+  fi
+  PARALLEL_TESTS=("${SHARDED_PARALLEL_TESTS[@]}")
+fi
+
+if [ -n "${PROTOCOL_DATABASE_SHARD_COUNT:-}" ] || [ -n "${PROTOCOL_DATABASE_SHARD_INDEX:-}" ]; then
+  case "${PROTOCOL_TEST_PARTITION}:${PROTOCOL_DATABASE_SHARD_COUNT:-}" in
+    database:2|database:4) ;;
+    *)
+      echo "Database sharding requires the database partition and reviewed 2 or 4 shards" >&2
+      exit 2
+      ;;
   esac
+  if ! [[ "${PROTOCOL_DATABASE_SHARD_INDEX:-}" =~ ^[1-9][0-9]*$ ]] \
+    || [ "$PROTOCOL_DATABASE_SHARD_INDEX" -gt "$PROTOCOL_DATABASE_SHARD_COUNT" ]; then
+    echo "Database shard index must be between 1 and $PROTOCOL_DATABASE_SHARD_COUNT" >&2
+    exit 2
+  fi
   SHARDED_POSTGRES_TESTS=()
   position=0
   for test_file in "${POSTGRES_TESTS[@]}"; do
-    if [ "$((position % 2 + 1))" -eq "$PROTOCOL_DATABASE_SHARD_INDEX" ]; then
+    if [ "$((position % PROTOCOL_DATABASE_SHARD_COUNT + 1))" -eq "$PROTOCOL_DATABASE_SHARD_INDEX" ]; then
       SHARDED_POSTGRES_TESTS+=("$test_file")
     fi
     position=$((position + 1))
@@ -183,7 +213,7 @@ fi
 # Collection is cheap -- no test bodies run -- and it is the one check that cannot
 # be passed by a file nobody remembered to list. Same defect class as the DCO hook
 # that was correct, tracked, and had never run.
-if [ "$PROTOCOL_TEST_PARTITION" != "database" ]; then
+if [ "$PROTOCOL_TEST_PARTITION" != "database" ] && [ "${PROTOCOL_PARALLEL_SHARD_INDEX:-1}" = "1" ]; then
   echo "== Verifying every test file still imports =="
   PYTHONPATH=. validation_check "Backend import collection" "$PYTHON_BIN" -m pytest --collect-only -q tests/ >/dev/null
 fi

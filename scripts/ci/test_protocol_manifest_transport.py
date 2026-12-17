@@ -153,6 +153,30 @@ esac
         self.assertCountEqual(observed, expected[0][1:])
         self.assertEqual(len(set(observed)), len(observed))
 
+        observed_four = []
+        for index in ("1", "2", "3", "4"):
+            result, calls = self._run_manifest(files, "database", shard={
+                "PROTOCOL_DATABASE_SHARD_COUNT": "4", "PROTOCOL_DATABASE_SHARD_INDEX": index,
+            })
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            observed_four.extend(calls[0][1:])
+        self.assertCountEqual(observed_four, expected[0][1:])
+        self.assertEqual(len(set(observed_four)), len(observed_four))
+
+        parallel_files = ["tests/p1.py", "tests/p2.py", "tests/p3.py", "tests/p4.py", "tests/a_postgres.py"]
+        observed_parallel = []
+        collection_calls = 0
+        for index in ("1", "2", "3"):
+            result, calls = self._run_manifest(parallel_files, "parallel", shard={
+                "PROTOCOL_PARALLEL_SHARD_COUNT": "3", "PROTOCOL_PARALLEL_SHARD_INDEX": index,
+            })
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            observed_parallel.extend(calls[0][5:])
+            collection_calls += len(calls[1:])
+        self.assertCountEqual(observed_parallel, parallel_files[:4])
+        self.assertEqual(len(set(observed_parallel)), 4)
+        self.assertEqual(collection_calls, 1)
+
     def test_invalid_or_empty_database_shards_fail_before_pytest(self):
         files = ["tests/a_postgres.py"]
         cases = [("database", {"PROTOCOL_DATABASE_SHARD_COUNT": "2"}),

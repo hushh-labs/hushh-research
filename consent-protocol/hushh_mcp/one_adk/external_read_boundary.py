@@ -234,6 +234,7 @@ _SAFE_ACTION_READ_TOOL_NAMES = frozenset(
 _SAFE_FINANCE_MARKET_READ_TOOLS = frozenset(
     {
         "get_market_quotes",
+        "get_market_movers",
         "get_ticker_news",
         "get_cached_stock_verdict",
     }
@@ -455,6 +456,20 @@ def _chainable_owner_read_tool(tool: Any, args: dict | None, context: Any) -> bo
         return True
 
     name = getattr(tool, "name", None)
+    if name == "discover_workspace_tools":
+        from hushh_mcp.runtime_settings import pod_mode
+
+        if pod_mode():
+            # Only the registered Drive declaration can chain in a Pod. Do not
+            # fall through to the Hub's generic FunctionTool admission.
+            from hushh_mcp.one_adk import workspace_mcp_tools
+
+            return (
+                tool is workspace_mcp_tools.POD_DRIVE_DISCOVERY_TOOL
+                and tool.func is workspace_mcp_tools.discover_workspace_tools
+                and args == {"provider": "drive"}
+            )
+
     if name in _SAFE_OWNER_CLIENT_PROXY_READ_TOOLS:
         from ag_ui_adk.client_proxy_tool import ClientProxyTool
 
@@ -920,6 +935,21 @@ def after_external_read_tool(tool: Any, args: dict, tool_context: Any, tool_resp
         return None
     safe_args = args if isinstance(args, Mapping) else {}
     name = getattr(tool, "name", "")
+    if name == "send_a2ui_json_to_client":
+        from hushh_mcp.one_adk.morphy_a2ui_toolset import STATE_A2UI_SIDECAR_OUTCOMES
+
+        a2ui_status = str(tool_response.get("status") or "error")
+        call_id = getattr(tool_context, "function_call_id", None)
+        if isinstance(call_id, str) and call_id:
+            existing = tool_context.state.get(STATE_A2UI_SIDECAR_OUTCOMES)
+            outcomes = dict(existing) if isinstance(existing, Mapping) else {}
+            outcomes[call_id] = a2ui_status
+            tool_context.state[STATE_A2UI_SIDECAR_OUTCOMES] = outcomes
+        if a2ui_status != "card_offered":
+            actions = getattr(tool_context, "actions", None)
+            if actions is not None:
+                actions.skip_summarization = False
+        return None
     if (
         name in DIRECT_MAIL_READ_TOOLS
         and isinstance(tool_response, dict)
