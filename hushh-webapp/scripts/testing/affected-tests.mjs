@@ -889,7 +889,9 @@ function devPullRequestUnits(repoRoot, files, base) {
   const risk = dynamicImportRisk(repoRoot, files, { exactUnits: true });
   if (risk.reason) return risk;
   const unowned = files.find((file) => !risk.owned.has(file) && !isVitestFile(file) &&
-    !isRuntimeModule(file) && !isTestFixtureInput(file) && !isUnloadableByVitest(file));
+    !isRuntimeModule(file) && !isTestFixtureInput(file) && !isUnloadableByVitest(file) &&
+    // Styles never selected unit tests; UI Contracts compiles these contracts.
+    !file.endsWith(".css") && !isRegisteredContractInput(file));
   if (unowned) return { reason: "unowned_changed_file", unowned };
   return {
     reason: null,
