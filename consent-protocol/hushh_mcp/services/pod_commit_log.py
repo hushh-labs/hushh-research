@@ -897,6 +897,135 @@ def _is_remote_object_store(store: Any) -> bool:
     return type(store).__name__ in _REMOTE_STORE_TYPE_NAMES
 
 
+_SHARED_READ_RETAIN_BYTES = 64 * 1024 * 1024
+_SHARED_READ_OMITTED = object()
+
+
+class _SharedRecordReads:
+    """Concurrent history walks of one log download each sealed record once.
+
+    Only ciphertext bytes are shared. Record keys are create-only, so two reads of
+    one key inside a walk window return the same object. Every walk still unseals,
+    orders, hashes and anchors its own chain, then rechecks the erasure fence.
+    Completed reads are kept only while a walk is active, within a byte budget,
+    and are dropped on any tamper or fence.
+    """
+
+    def __init__(self, retain_bytes: int = _SHARED_READ_RETAIN_BYTES) -> None:
+        self._tasks: dict[str, asyncio.Future[Any]] = {}
+        self._waiters: dict[str, int] = {}
+        self._recent: OrderedDict[str, Optional[bytes]] = OrderedDict()
+        self._recent_bytes = 0
+        self._retain = retain_bytes
+        self._walks = 0
+
+    def begin(self) -> None:
+        self._walks += 1
+
+    def end(self) -> None:
+        self._walks = max(0, self._walks - 1)
+        if self._walks == 0:
+            self.clear()
+
+    def clear(self) -> None:
+        self._recent.clear()
+        self._recent_bytes = 0
+
+    def _keep(self, key: str, value: Optional[bytes]) -> None:
+        if self._walks <= 0 or key in self._recent:
+            return
+        size = len(value or b"")
+        if size > self._retain:
+            return
+        while self._recent and self._recent_bytes + size > self._retain:
+            _, evicted = self._recent.popitem(last=False)
+            self._recent_bytes -= len(evicted or b"")
+        self._recent[key] = value
+        self._recent_bytes += size
+
+    def _settle(self, key: str, task: asyncio.Future[Any]) -> None:
+        if self._tasks.get(key) is task:
+            del self._tasks[key]
+        if task.cancelled() or task.exception() is not None:
+            return
+        value = task.result()
+        if value is not _SHARED_READ_OMITTED:
+            self._keep(key, value)
+
+    def _task_for(self, key: str, start: Callable[[], Any]) -> asyncio.Future[Any]:
+        loop = asyncio.get_running_loop()
+        task = self._tasks.get(key)
+        if task is None or task.get_loop() is not loop:
+            task = asyncio.ensure_future(start())
+            self._tasks[key] = task
+            task.add_done_callback(lambda done, k=key: self._settle(k, done))
+        return task
+
+    async def _join(self, key: str, task: asyncio.Future[Any], restart: Callable[[], Any]) -> Any:
+        self._waiters[key] = self._waiters.get(key, 0) + 1
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if task.cancelled() and current is not None and not current.cancelling():
+                # The last other walk stopped this read; this walk reads on its own.
+                return await restart()
+            # Stop the download only when no other walk still needs it.
+            if not task.done() and self._waiters.get(key, 0) <= 1:
+                task.cancel()
+            raise
+        finally:
+            remaining = self._waiters.get(key, 0) - 1
+            if remaining > 0:
+                self._waiters[key] = remaining
+            else:
+                self._waiters.pop(key, None)
+
+    async def get(self, key: str, fetch: Callable[[str], Any]) -> Optional[bytes]:
+        if key in self._recent:
+            self._recent.move_to_end(key)
+            return self._recent[key]
+        return await self._join(key, self._task_for(key, lambda: fetch(key)), lambda: fetch(key))
+
+    async def get_many(
+        self, keys: list[str], fetch_many: Callable[[list[str]], Any]
+    ) -> dict[str, Optional[bytes]]:
+        """Bulk read; keys another walk is already reading join that read instead."""
+        out: dict[str, Optional[bytes]] = {}
+        joined: dict[str, asyncio.Future[Any]] = {}
+        missing: list[str] = []
+        for key in keys:
+            if key in self._recent:
+                out[key] = self._recent[key]
+            elif key in self._tasks and self._tasks[key].get_loop() is asyncio.get_running_loop():
+                joined[key] = self._tasks[key]
+            else:
+                missing.append(key)
+        if missing:
+            batch = asyncio.ensure_future(fetch_many(list(missing)))
+
+            async def pick(target: str) -> Any:
+                result = await asyncio.shield(batch)
+                if not isinstance(result, dict):
+                    raise TypeError("bulk record read returned no mapping")
+                return result.get(target, _SHARED_READ_OMITTED)
+
+            for key in missing:
+                joined[key] = self._task_for(key, lambda k=key: pick(k))
+
+        async def alone(target: str) -> Any:
+            result = await fetch_many([target])
+            if not isinstance(result, dict):
+                raise TypeError("bulk record read returned no mapping")
+            return result.get(target, _SHARED_READ_OMITTED)
+
+        for key, task in joined.items():
+            value = await self._join(key, task, lambda k=key: alone(k))
+            if value is not _SHARED_READ_OMITTED:
+                out[key] = value
+        return out
+
+
 class PodCommitLog:
     """Append-only, sealed, chained. The pod's one durable truth."""
 
@@ -933,6 +1062,7 @@ class PodCommitLog:
         self._open_verified_at: Optional[float] = None
         self._blob_cache: OrderedDict[str, bytes] = OrderedDict()
         self._blob_cache_bytes = 0
+        self._shared_reads = _SharedRecordReads()
 
     @property
     def object_store(self) -> ObjectStore:
@@ -948,6 +1078,7 @@ class PodCommitLog:
         self._open_verified_at = None
         self._blob_cache.clear()
         self._blob_cache_bytes = 0
+        self._shared_reads.clear()
 
     def _record_open_verified(self) -> None:
         if self._open_lease_seconds > 0.0:
@@ -1410,6 +1541,13 @@ class PodCommitLog:
             and ("get" not in store_dict or "get_many" in store_dict)
         )
         sem = asyncio.Semaphore(_PREFETCH_CONCURRENCY) if prefetch_keys else None
+        # A fresh read (erasure fencing) never joins another walk's downloads.
+        shared = self._shared_reads if use_cache else None
+
+        async def _store_get(target_key: str) -> Optional[bytes]:
+            if shared is None:
+                return await self._store.get(target_key)
+            return await shared.get(target_key, self._store.get)
 
         def _requeue(keys: list[str]) -> None:
             nonlocal prefetch_queue
@@ -1425,7 +1563,7 @@ class PodCommitLog:
             async with sem:
                 if aborted or (max_bytes is not None and prefetched_bytes > max_bytes):
                     return _PREFETCH_SKIPPED
-                blob_data = await self._store.get(target_key)
+                blob_data = await _store_get(target_key)
                 if blob_data is not None:
                     prefetched_bytes += len(blob_data)
                 return blob_data
@@ -1440,7 +1578,12 @@ class PodCommitLog:
             if max_bytes is not None and prefetched_bytes > max_bytes:
                 return {}
             try:
-                result = await get_many_fn(batch_keys, prefix="records")
+                if shared is None:
+                    result = await get_many_fn(batch_keys, prefix="records")
+                else:
+                    result = await shared.get_many(
+                        batch_keys, lambda keys: get_many_fn(keys, prefix="records")
+                    )
             except Exception:  # noqa: BLE001
                 result = None
             if not isinstance(result, dict):
@@ -1539,11 +1682,13 @@ class PodCommitLog:
             fetched_remote = True
             if prefetch_queue and prefetch_queue[0] == key:
                 prefetch_queue.popleft()
-            blob = await self._store.get(key)
+            blob = await _store_get(key)
             if blob is not None:
                 _remember_fetched(key, blob)
             return blob
 
+        if shared is not None:
+            shared.begin()
         _schedule_prefetch()
         try:
             records = await replay_chain(
@@ -1561,6 +1706,8 @@ class PodCommitLog:
             raise
         finally:
             aborted = True
+            if shared is not None:
+                shared.end()
             batched_blobs.clear()
             batch_key_tasks.clear()
             all_pending: list[asyncio.Task[Any]] = list(in_flight.values()) + list(pending_batches)
