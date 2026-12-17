@@ -19,6 +19,8 @@ Clock = Annotated[str, Field(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
 Key = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,128}$")]
 Text = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[^\x00-\x1f]+$")]
 Window = tuple[datetime, datetime]
+BOOKING_OPENS = "08:00"
+BOOKING_CLOSES = "22:00"
 
 
 class Model(BaseModel):
@@ -72,6 +74,35 @@ class AvailabilitySchedule(Model):
             weekly={i: [Shift(start=hours.start_time, end=hours.end_time)] for i in hours.days},
         )
 
+    @classmethod
+    def booking_default(cls, tz: str):
+        """Hours guests may book when the owner has set none: every day, 08:00 to 22:00 local."""
+        return cls(
+            time_zone=tz,
+            weekly={day: [Shift(start=BOOKING_OPENS, end=BOOKING_CLOSES)] for day in range(7)},
+        )
+
+    @classmethod
+    def is_first_provisioned(cls, saved: dict) -> bool:
+        """True for the weekday 09:00 to 17:00 schedule first stored on the owner's behalf.
+
+        Only that exact value counts as never configured. Any other hours, an override or
+        another name or id is the owner's own choice and is never rewritten.
+        """
+        try:
+            schedule = cls.model_validate(saved)
+        except ValueError:
+            return False
+        return schedule == cls.standard(schedule.time_zone)
+
+    def is_booking_default(self) -> bool:
+        """True for the wide guest hours stored when the owner never chose any.
+
+        Booking links need them so guests can book evenings and weekends. They are not the
+        owner's working hours, so Insights focus time and suggested openings must not read them.
+        """
+        return self == type(self).booking_default(self.time_zone)
+
     def ranges(self, day: date):
         for shift in self.overrides.get(day, self.weekly.get(day.weekday(), [])):
             try:
@@ -119,7 +150,7 @@ class EventType(Model):
     )
     before_buffer_minutes: int = Field(default=0, ge=0, le=240)
     after_buffer_minutes: int = Field(default=0, ge=0, le=240)
-    minimum_notice_minutes: int = Field(default=60, ge=0, le=525600)
+    minimum_notice_minutes: int = Field(default=15, ge=0, le=525600)
     booking_window_days: int = Field(default=30, ge=1, le=365)
     daily_booking_limit: int | None = Field(default=None, ge=1, le=144)
     is_active: bool = True

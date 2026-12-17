@@ -134,8 +134,10 @@ type WalletSaveJob = {
 type PendingWalletSave = { ownerId: string; epoch: number; last4: string; status: "saving" | "failed" };
 
 /** One column for header and content, so both share a start line. */
-const WALLET_COLUMN = "mx-auto w-full max-w-[1080px] space-y-[var(--page-header-section-gap)]";
-const WALLET_TAB_PANEL = "space-y-3.5 px-[var(--page-inline-gutter-standard)] pt-4 sm:pt-5";
+// The shell below is Location's agent column, so the tab strip and every pane share one measure.
+const WALLET_COLUMN = "mx-auto w-full space-y-[var(--page-header-section-gap)]";
+// No top padding: Location's panels start directly under the tab strip too.
+const WALLET_TAB_PANEL = "space-y-3.5 px-[var(--page-inline-gutter-standard)]";
 
 const CARD_SLOT_RADIUS = { borderRadius: `calc(100cqw * ${CARD_CORNER_RADIUS_RATIO})` };
 
@@ -1110,9 +1112,10 @@ export function WalletWorkspace() {
   return (
     <AppPageShell
       as="div"
-      width="standard"
+      width="agent"
       headerContentSpacing="compact"
       fitContent
+      data-one-type-scale="16-14-12"
       className="relative isolate [--app-page-content-bottom-gap:0px]"
     >
       <AppPageContentRegion className="min-w-0 space-y-4 overflow-x-clip">
@@ -1160,7 +1163,7 @@ export function WalletWorkspace() {
               </div>
             </div> : null}
             {!nativeWorkspaceOwnsWalletSurface ? (
-              <TopBarRouteExtension width="wallet">
+              <TopBarRouteExtension width="agent">
                 <div data-top-chrome-collapse-consumer="">
                   <TopShellTabs
                     tabSet={{
@@ -1230,7 +1233,7 @@ export function WalletWorkspace() {
           ) : null}
 
           {showSearch ? (
-            <div className="relative mx-auto w-full max-w-[820px]">
+            <div className="relative w-full">
               <ProfilePaneSearchIcon
                 aria-hidden="true"
                 className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2"
@@ -1252,7 +1255,7 @@ export function WalletWorkspace() {
             </p>
           ) : null}
 
-          {hasCards && searchOpen && deferredQuery ? <ul className="mx-auto w-full max-w-[820px] space-y-2" aria-label="Card search results">{filteredCards.map((card) => <li key={card.cardId}><Button variant="secondary" size="standard" className="w-full justify-start" onClick={() => selectCard(card.cardId)}>{card.nickname || cardNetworkLabel(card.brand)} · {cardNetworkLabel(card.brand)} ending {card.last4}</Button></li>)}</ul> : null}
+          {hasCards && searchOpen && deferredQuery ? <ul className="w-full space-y-2" aria-label="Card search results">{filteredCards.map((card) => <li key={card.cardId}><Button variant="secondary" size="standard" className="w-full justify-start" onClick={() => selectCard(card.cardId)}>{card.nickname || cardNetworkLabel(card.brand)} · {cardNetworkLabel(card.brand)} ending {card.last4}</Button></li>)}</ul> : null}
           {ready && !(searchOpen && deferredQuery) ? (
             <WalletCardBrowser dockHost={cardDockHost} demoProfile={walletIdentity} referralSummary={referralSummary} referralError={referralErrorVisit === profileVisit} onRetryReferral={() => void loadReferral()} onRevokeReferral={revokeReferral} ownerId={renderedOwnerId || undefined}
               key={renderedOwnerId}
@@ -1286,7 +1289,7 @@ export function WalletWorkspace() {
           ) : null}
           </div>
           {!nativeWallet ? <div className={WALLET_TAB_PANEL}>
-            {ready && activeTab === "add" ? <div className="mx-auto w-full max-w-[820px] pb-4">
+            {ready && activeTab === "add" ? <div className="w-full pb-4">
               <SecureCardAddForm
                 key={`${renderedOwnerId}:${filing?.secretId ?? "new"}:${offerNickname ?? ""}:${formRevision}`}
                 backRoute={ROUTES.ONE_WALLET} collectSecurityCode showIntroduction={false}
@@ -1316,7 +1319,7 @@ export function WalletWorkspace() {
           <SettingsDetailPanel open={nativeWallet && ready && walletAccessOpen} onOpenChange={setWalletAccessOpen} title="Wallet access" description="Manage Wallet-wide permissions and sharing history."
             surfaceClassName={`${presentationStyles.walletPortal} ${presentationStyles.walletDialog}`} desktopMaxWidth="680px" desktopMaxWidthClassName="sm:!max-w-[680px]"
             onCloseAutoFocus={event => { event.preventDefault(); walletAccessTrigger.current?.focus({ preventScroll: true }); }}>
-            {ready ? <WalletSharing key={renderedOwnerId} cards={cards} profile={walletIdentity} active={walletAccessOpen} getHistoryContext={getHistoryContext} receivedHistory={false} /> : null}
+            {ready ? <div data-one-type-scale="16-14-12" className="contents"><WalletSharing key={renderedOwnerId} cards={cards} profile={walletIdentity} active={walletAccessOpen} getHistoryContext={getHistoryContext} receivedHistory={false} /></div> : null}
           </SettingsDetailPanel>
           </>}
         </div>
@@ -1327,7 +1330,7 @@ export function WalletWorkspace() {
             if (!open) setRemoveTarget(null);
           }}
         >
-          <AlertDialogContent className={cn(profileStyles.accountDialog, profileStyles.dangerDialog, presentationStyles.walletDialog)} data-testid="one-wallet-remove-confirm">
+          <AlertDialogContent data-one-type-scale="16-14-12" className={cn(profileStyles.accountDialog, profileStyles.dangerDialog, presentationStyles.walletDialog)} data-testid="one-wallet-remove-confirm">
             <AlertDialogHeader>
               <AlertDialogTitle>Remove {removeTitle}?</AlertDialogTitle>
               <AlertDialogDescription>
@@ -1360,7 +1363,7 @@ export function WalletWorkspace() {
           />
         ) : null}
       </AppPageContentRegion>
-      <div ref={setCardDockHost} hidden={introductionOpen || !ready || activeTab !== "cards" || Boolean(searchOpen && deferredQuery)} className={cn(browserStyles.dockHost, "sticky bottom-0 z-20 mx-auto h-0 w-full max-w-[820px] overflow-hidden bg-transparent p-0")} data-testid="wallet-card-dock-host" />
+      <div ref={setCardDockHost} hidden={introductionOpen || !ready || activeTab !== "cards" || Boolean(searchOpen && deferredQuery)} className={cn(browserStyles.dockHost, "sticky bottom-0 z-20 mx-auto h-0 w-full overflow-hidden bg-transparent p-0")} data-testid="wallet-card-dock-host" />
     </AppPageShell>
   );
 }

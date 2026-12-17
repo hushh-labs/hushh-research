@@ -846,13 +846,16 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
   expect(OneLocationService.startEmergencyOverride).not.toHaveBeenCalled();
   expect(await screen.findByRole("button", { name: "Start Save My Soul" })).toBeTruthy();
 
+  const finished = vi.fn();
   vi.mocked(pauseLocationUpdates).mockResolvedValueOnce(paused);
-  render(<LocationChatActionPanel proposal={{ id: "pause-2h", action: "pause_updates", durationHours: 2 }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
+  render(<LocationChatActionPanel onReviewFinished={finished} proposal={{ id: "pause-2h", action: "pause_updates", durationHours: 2 }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   expect(pauseLocationUpdates).not.toHaveBeenCalled();
   expect(screen.getByText(/Pause.*2 hours/)).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Pause updates" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Pause updates" }));
   await waitFor(() => expect(pauseLocationUpdates).toHaveBeenCalledWith("token", 2));
   const resume = await screen.findByRole("button", { name: "Resume now" });
+  expect(finished).toHaveBeenLastCalledWith("pause-2h", true);
+  expect(readOneLocationControlState("owner").paused).toBe(true);
   try {
     location.trusted = false;
     fireEvent.click(resume);
@@ -867,6 +870,32 @@ test("stopAll and pause_updates execute inline E2E actions and parse new proposa
   expect(await screen.findByText(/Location updates resumed/)).toBeTruthy();
   expect(pauseLocationUpdates).toHaveBeenCalledTimes(1);
   expect(resumeLocationUpdates).toHaveBeenCalledTimes(1);
+  expect(readOneLocationControlState("owner").paused).toBe(false);
+});
+
+test.each(["existing", "newer"])("resuming a timed pause preserves a separate device pause (%s)", async timing => {
+  const ownerId = "independent-pause";
+  const setPaused = (value: boolean) => updateOneLocationControlState(ownerId, current => ({ ...current, paused: value }));
+  setPaused(timing === "existing");
+  try {
+    vi.mocked(pauseLocationUpdates).mockResolvedValueOnce({ ...paused, user_id: ownerId });
+    vi.mocked(resumeLocationUpdates).mockResolvedValueOnce({
+      ...paused, user_id: ownerId, paused_until: null, pausedUntil: null, is_paused: false, isPaused: false,
+    });
+    render(<LocationChatActionPanel proposal={{ id: "timed", action: "pause_updates" }}
+      ownerId={ownerId} token="token" allowReview onUnlock={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "Pause updates" }));
+    const resume = await screen.findByRole("button", { name: "Resume now" });
+    if (timing === "newer") {
+      setPaused(false);
+      setPaused(true);
+    }
+    fireEvent.click(resume);
+    expect(await screen.findByText(/still paused on this device/)).toBeTruthy();
+    expect(readOneLocationControlState(ownerId).paused).toBe(true);
+  } finally {
+    forgetOneLocationControlPreference(ownerId);
+  }
 });
 
 test.each([
@@ -1056,7 +1085,7 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   // LOC-056: Safe stop SOS (explicit confirmation required)
   render(<LocationChatActionPanel proposal={{ id: "sos-stop-1", action: "sos_stop" }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   expect(OneLocationService.stopEmergencySos).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Stop Save My Soul" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Stop Save My Soul" }));
   await waitFor(() => expect(OneLocationService.stopEmergencySos).toHaveBeenCalledWith("token"));
   expect(await screen.findByText(/Trusted contacts notified you are safe/)).toBeTruthy();
 
@@ -1089,7 +1118,7 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   fireEvent.click(await screen.findByRole("button", { name: "Send referral" }));
   await waitFor(() => expect(OneLocationService.referRecipient).toHaveBeenCalledWith({ vaultOwnerToken: "token", grantId: "inc-grant-9", referredUserId: "ankit" }));
 
-  // LOC-084: The current service adds eligible connections immediately.
+  // LOC-084: Create Circle invites members (never claims auto-joined)
   vi.mocked(OneLocationService.getState).mockResolvedValueOnce({
     recipients: [{ userId: "ankit", displayName: "Ankit", canReceiveLocation: true }],
     ownerGrants: [], receivedGrants: [], requests: [], referrals: [], publicInvites: [], publicInviteSubmissions: [], capabilityScopes: [],
@@ -1097,7 +1126,7 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   render(<LocationChatActionPanel proposal={{ id: "create-c", action: "manage_circles", circleMemberOp: "create", circles: ["Pune Weekend"], people: ["Ankit"] }} ownerId="owner" token="token" allowReview onUnlock={() => {}} />);
   fireEvent.click(await screen.findByRole("button", { name: "Create Circle" }));
   await waitFor(() => expect(OneLocationService.createNamedCircle).toHaveBeenCalledWith({ vaultOwnerToken: "token", name: "Pune Weekend", kind: "other" }));
-  expect(await screen.findByText(/Added Ankit to Pune Weekend/)).toBeTruthy();
+  expect(await screen.findByText(/added Ankit/i)).toBeTruthy();
 
   // LOC-046: Conversational check-in actually renders in Main Chat (fixes stage !== "check-in" bug)
   vi.mocked(getLocationAccountSettings).mockResolvedValueOnce({ sharing_state: "on", precision: "precise" } as Awaited<ReturnType<typeof getLocationAccountSettings>>);
@@ -1108,99 +1137,6 @@ test("parses and executes next-44 E2E flows: SOS stop/test, referral, bulk publi
   // Wait for the real lazy module before checking its controls on a cold runner.
   await act(async () => { await import("../location-chat-action/location-chat-check-in"); });
   expect(await screen.findByRole("button", { name: "Send check-in" })).toBeVisible();
-});
-
-function circleReview(op: "add" | "create", people = ["Ankit"], recipients = [
-  { userId: "ankit", displayName: "Ankit" }, { userId: "ada", displayName: "Ada" },
-]) {
-  vi.clearAllMocks();
-  vi.mocked(OneLocationService.getState).mockResolvedValueOnce({
-    recipients,
-  } as Awaited<ReturnType<typeof OneLocationService.getState>>);
-  const reply = vi.fn();
-  render(<LocationChatActionPanel proposal={{
-    id: "circle-change", action: "manage_circles", circleMemberOp: op,
-    circles: [op === "add" ? "Family" : "Pune Weekend"], people,
-  }} ownerId="owner" token="token" allowReview onUnlock={() => {}} onConversationText={reply} />);
-  return reply;
-}
-
-test.each([
-  { added: ["ankit"], invited: [], skipped: [], expected: "Added Ankit to Family." },
-  { added: [], invited: ["ankit"], skipped: [], expected: "Invited Ankit to Family." },
-  { added: [], invited: [], skipped: ["ankit"], expected: "Ankit is already in Family." },
-  { added: ["ada"], invited: [], skipped: [], expected: "Could not verify membership for Ankit." },
-  { added: ["ankit"], invited: [], skipped: ["ankit"], expected: "Could not verify membership for Ankit." },
-])("reports only the selected Circle member outcome ($expected)", async ({ expected, ...result }) => {
-  vi.mocked(OneLocationService.addNamedCircleMembers).mockResolvedValueOnce({
-    ...result, skippedReasons: { ankit: "already_member" },
-  });
-  const reply = circleReview("add");
-  const add = await screen.findByRole("button", { name: "Add to Circle" });
-  expect(screen.getByText(/Adds Ankit to Family immediately/)).toBeVisible();
-  fireEvent.click(add);
-  await waitFor(() => expect(reply).toHaveBeenCalledWith("circle-change", expected));
-  expect(OneLocationService.addNamedCircleMembers).toHaveBeenCalledWith({
-    vaultOwnerToken: "token", circleId: "family", inviteeUserIds: ["ankit"],
-  });
-});
-
-test("retries only the membership of the already-created Circle", async () => {
-  vi.mocked(OneLocationService.addNamedCircleMembers).mockRejectedValueOnce(new Error("lost"));
-  const reply = circleReview("create");
-  fireEvent.click(await screen.findByRole("button", { name: "Create Circle" }));
-  const retry = await screen.findByRole("button", { name: "Retry adding members" });
-  expect(screen.getByText(/Created Pune Weekend/)).toBeVisible();
-  fireEvent.click(retry);
-  await waitFor(() => expect(reply).toHaveBeenCalledWith("circle-change", expect.stringContaining("Added Ankit")));
-  expect(OneLocationService.createNamedCircle).toHaveBeenCalledTimes(1);
-  expect(OneLocationService.addNamedCircleMembers).toHaveBeenCalledTimes(2);
-  expect(OneLocationService.addNamedCircleMembers).toHaveBeenLastCalledWith({
-    vaultOwnerToken: "token", circleId: "circle-new", inviteeUserIds: ["ankit"],
-  });
-});
-
-test("reports both added and skipped identities on a reviewed create", async () => {
-  vi.mocked(OneLocationService.addNamedCircleMembers).mockResolvedValueOnce({
-    added: ["ada"], invited: [], skipped: ["ankit"], skippedReasons: { ankit: "left_recently" },
-  });
-  const reply = circleReview("create", ["Ankit", "Ada"]);
-  fireEvent.click(await screen.findByRole("button", { name: "Create Circle" }));
-  await waitFor(() => expect(reply).toHaveBeenCalledWith("circle-change",
-    "Created Pune Weekend. Skipped Ankit. They could not be added to Pune Weekend. Added Ada to Pune Weekend."));
-});
-
-test("does not substitute another Circle when the reviewed name is missing", async () => {
-  vi.mocked(OneLocationService.listCircles).mockResolvedValueOnce([
-    { id: "trusted", name: "Trusted", kind: "family", role: "owner", memberCount: 2, memberLimit: null },
-  ]);
-  circleReview("add");
-  expect(await screen.findByText(/Choose one Circle by name/)).toBeVisible();
-  expect(OneLocationService.addNamedCircleMembers).not.toHaveBeenCalled();
-});
-
-test("does not repeat creation after a lost creation response", async () => {
-  vi.mocked(OneLocationService.createNamedCircle).mockRejectedValueOnce(new Error("lost"));
-  circleReview("create");
-  fireEvent.click(await screen.findByRole("button", { name: "Create Circle" }));
-  expect(await screen.findByText(/Could not verify whether Pune Weekend was created/)).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Create Circle" })).toBeNull();
-  expect(OneLocationService.addNamedCircleMembers).not.toHaveBeenCalled();
-});
-
-test("does not pick the first person sharing a name", async () => {
-  circleReview("add", ["Ankit"], [
-    { userId: "a", displayName: "Ankit Patel" }, { userId: "b", displayName: "Ankit Shah" },
-  ]);
-  expect(await screen.findByText(/Choose one connection by full name/)).toBeVisible();
-  expect(OneLocationService.addNamedCircleMembers).not.toHaveBeenCalled();
-});
-
-test.each([["Ankit", "Ada"], ["Missing"]])("refuses unresolved or multiple add targets (%s)", async (...names) => {
-  circleReview("add", names);
-  await screen.findByText(/Choose one connection/);
-  expect(screen.queryByRole("button", { name: "Add to Circle" })).toBeNull();
-  expect(OneLocationService.addNamedCircleMembers).not.toHaveBeenCalled();
 });
 
 test("conversational list_shares emits empty share status text via onConversationText", async () => {

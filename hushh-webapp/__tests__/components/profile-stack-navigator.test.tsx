@@ -28,6 +28,55 @@ describe("ProfileStackNavigator", () => {
       .forEach((root) => root.remove());
   });
 
+  it.each(["already hidden", "hidden before paint"])("activates only Connectors when %s", when => {
+    const visibility = vi.spyOn(document, "visibilityState", "get")
+      .mockReturnValue(when === "already hidden" ? "hidden" : "visible");
+    const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(42);
+    const cancel = vi.spyOn(window, "cancelAnimationFrame");
+    const active = vi.fn();
+    const entry = { key: "panel:connectors", title: "Connectors", content: <button>Calendar</button> };
+    const view = render(<ProfileStackNavigator rootContent={<button>Root</button>} entries={[]} onActiveEntryChange={active} />);
+    view.rerender(<ProfileStackNavigator rootContent={<button>Root</button>} entries={[entry]} onActiveEntryChange={active} />);
+    const panel = screen.getByText("Calendar").closest("[data-profile-stack-screen]");
+    const root = screen.getByText("Root").closest("[data-profile-stack-screen]");
+    if (when === "hidden before paint") {
+      expect(panel).toHaveAttribute("inert");
+      expect(root).toHaveAttribute("data-profile-stack-active", "true");
+      visibility.mockReturnValue("hidden");
+      act(() => document.dispatchEvent(new Event("visibilitychange")));
+      expect(cancel).toHaveBeenCalledWith(42);
+    } else {
+      expect(frame).not.toHaveBeenCalled();
+    }
+    expect(panel).toHaveAttribute("data-profile-stack-active", "true");
+    expect(panel).not.toHaveAttribute("inert");
+    expect(panel).not.toHaveAttribute("aria-hidden");
+    expect(root).toHaveAttribute("inert");
+    expect(root).toHaveAttribute("aria-hidden", "true");
+    expect(active).toHaveBeenLastCalledWith({ key: entry.key, title: entry.title });
+  });
+
+  it.each(["supersession", "unmount", "paint"])("releases the pending visibility listener on %s", action => {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(42);
+    const add = vi.spyOn(document, "addEventListener");
+    const remove = vi.spyOn(document, "removeEventListener");
+    const entry = { key: "security", title: "Security", content: <div>Security controls</div> };
+    const root = <ProfileStackNavigator rootContent={<div>Root</div>} entries={[]} />;
+    const view = render(root);
+    view.rerender(<ProfileStackNavigator rootContent={<div>Root</div>} entries={[entry]} />);
+    const listener = add.mock.calls.find(([type]) => type === "visibilitychange")?.[1];
+    expect(listener).toBeDefined();
+    if (action === "unmount") view.unmount();
+    else if (action === "paint") act(() => frame.mock.calls[0]![0](0));
+    else view.rerender(root);
+    expect(remove).toHaveBeenCalledWith("visibilitychange", listener);
+    if (action === "supersession") {
+      act(() => frame.mock.calls[0]![0](0));
+      expect(screen.getByText("Root").closest("[data-profile-stack-screen]")).toHaveAttribute("data-profile-stack-active", "true");
+    }
+  });
+
   it("cannot prune a reopened panel from an older pop or activate a superseded entry frame", () => {
     vi.useFakeTimers();
     const frames = new Map<number, FrameRequestCallback>();

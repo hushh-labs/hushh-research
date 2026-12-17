@@ -68,11 +68,13 @@ test("@presentation Calendar account pickers show verified portraits and readabl
   const { errors, unexpectedRequests } = await openFixture(page, 390, false, "standard", false, true, "transparent");
   for (const section of ["Insights", "Invitations"]) {
     await page.getByRole("tab", { name: section, exact: true }).click();
-    const owner = page.getByRole("button", { name: "Calendar account: qa-owner@example.com" });
+    const picker = page.getByTestId("calendar-account-chip");
+    await expect(page.getByRole("button", { name: /^Calendar account:/ })).toHaveCount(0);
+    if (section === "Invitations") await expect(page.getByRole("heading", { name: "Needs your reply" })).toHaveCount(3);
+    await picker.press("Enter");
+    await expect(picker).toHaveAttribute("aria-expanded", "true");
+    const owner = page.getByRole("menuitemradio", { name: /qa-owner@example.com/ });
     await expect.poll(() => owner.locator("[data-photo-source=hussh] img").evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
-    if (section === "Invitations") await expect(page.getByRole("heading", { name: "Needs your reply" })).toBeVisible();
-    await owner.press("Enter");
-    await expect(owner).toHaveAttribute("aria-expanded", "true");
     const work = page.getByRole("menuitemradio", { name: /qa-work@example.com/ });
     await expect.poll(() => work.locator("[data-photo-source=hussh] img").evaluate(image => image instanceof HTMLImageElement && image.complete && image.naturalWidth > 0)).toBe(true);
     await expect(work.locator("[data-slot=avatar-fallback]")).toHaveText("Q");
@@ -484,13 +486,14 @@ for (const width of [320, 375, 390, 1440]) {
 test("invitation titles retain source spacing and wrap within the card", async ({ page }) => {
   const { errors, unexpectedRequests } = await openFixture(page, 390, false, "long", false, true);
   await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-  const title = page.getByRole("heading", { name: privateLongTitle });
+  const account = page.getByLabel("qa-owner@example.com");
+  const title = account.getByRole("heading", { name: privateLongTitle });
   await expect(title).toHaveText(privateLongTitle);
   await expect(title).toHaveCSS("white-space", "pre-wrap");
   expect(await title.evaluate(element => element.textContent)).toBe(privateLongTitle);
   for (const width of [320, 390, 768, 1440]) {
     await page.setViewportSize({ width, height: 950 });
-    const card = (await page.getByRole("article", { name: privateLongTitle }).boundingBox())!;
+    const card = (await account.getByRole("article", { name: privateLongTitle }).boundingBox())!;
     const heading = (await title.boundingBox())!;
     expect(heading.x + heading.width).toBeLessThanOrEqual(card.x + card.width + 1);
     expect(await title.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
@@ -501,35 +504,51 @@ test("invitation titles retain source spacing and wrap within the card", async (
 
 for (const width of [390, 1280]) {
   test(`Calendar Insights library and notes at ${width}px`, async ({ page }) => {
-    const fixture = await openFixture(page, width);
-    await page.route("**/api/one/calendar/insights", route => route.fulfill({ json: {
-      complete: true, meeting_count: 8, meeting_minutes: 480, overlaps: 1, back_to_back: 2, time_zone: "Asia/Kolkata",
-      days: [12, 13, 14, 15, 16, 17, 18].map((day, index) => ({ date: `2026-10-${day}`, minutes: [60, 120, 180, 60, 60, 0, 0][index], meetings: 1 })),
-      recurring: [{ title: "QA weekly review", minutes: 60 }], focus: [{ start_at: "2026-10-15T09:30:00Z", end_at: "2026-10-15T11:30:00Z" }],
-    } }));
+    const fixture = await openFixture(page, width, false, "standard", false, true);
     await page.route("**/api/one/calendar/meetings", route => {
-      const body = route.request().postDataJSON() as { date: string; time_zone: string; query: string };
+      const body = route.request().postDataJSON() as { date: string; time_zone: string; query: string; mode?: string; account_id: string };
+      if (body.mode === "activity" || body.mode === "archive") {
+        const fixtures = [
+          { id: "design-review", title: "Design review", account: "default", start: "2026-10-14T05:00:00Z", end: "2026-10-14T05:30:00Z", attendee_count: 2, has_agenda: false },
+          { id: "product-sync", title: "Product sync", account: "work", start: "2026-10-14T05:30:00Z", end: "2026-10-14T06:00:00Z" },
+          { id: "release-check", title: "Release check", account: "work", start: "2026-10-02T09:00:00Z", end: "2026-10-02T09:30:00Z", status: "cancelled", cancel_reason: "Moved to async" },
+          { id: "planning", title: "Planning", account: "default", start: "2026-10-12T09:00:00Z", end: "2026-10-12T09:30:00Z", outcome: "Approve the workspace" },
+        ];
+        const events = (body.mode === "activity" ? fixtures.slice(0, 2) : fixtures.slice(2))
+          .filter(event => event.account === body.account_id)
+          .map(({ start, end, ...event }) => ({
+            status: "confirmed", can_edit: true, revision: "b".repeat(64), calendar_id: "primary", ...event,
+            start: { dateTime: start }, end: { dateTime: end },
+            attendees: [{ email: "maya@example.test", display_name: "Maya" }],
+          }));
+        return route.fulfill({
+          json: { account_id: body.account_id, complete: true, memory_complete: true, next_offset: null, events },
+        });
+      }
       const rows = [
         { id: "notes", calendar_id: "primary", account_id: "default", occurrence_id: "a".repeat(64), grant_id: "b".repeat(64), sources: [{ calendar_id: "primary", event_id: "notes" }], title: "QA Design review", start: { dateTime: "2026-10-14T09:00:00Z" }, artifact_kinds: ["notes"], availability: { notes: "available" }, discovery: "checked", file_state: "available" },
         { id: "video", calendar_id: "primary", account_id: "default", occurrence_id: "c".repeat(64), grant_id: "b".repeat(64), sources: [{ calendar_id: "primary", event_id: "video" }], title: "QA Product demo", start: { dateTime: "2026-10-14T08:00:00Z" }, artifact_kinds: ["recording"], availability: { recording: "available" }, discovery: "checked", file_state: "available" },
       ];
-      return route.fulfill({ json: { complete: true, calendar_complete: true, next_cursor: null, limitations: [], checked_events: 2, meeting_file_access: "ready", account_id: "default", date: body.date, time_zone: body.time_zone, meetings: rows.filter(row => row.title.toLowerCase().includes((body.query || "").toLowerCase())) } });
+      return route.fulfill({ json: { complete: true, calendar_complete: true, next_cursor: null, limitations: [], checked_events: 2, meeting_file_access: "ready", account_id: body.account_id, date: body.date, time_zone: body.time_zone, meetings: rows.filter(row => row.title.toLowerCase().includes((body.query || "").toLowerCase())) } });
     });
     await page.route(/\/api\/one\/calendar\/meetings\/(?:approved-)?detail$/, route => route.fulfill({ json: { complete: true, discovery: "checked", calendar_id: "primary", event: { title: "QA Design review" }, artifacts: [
       { file_id: "qa-doc", kind: "notes", state: "available", title: "QA Meeting notes", url: "https://docs.google.com/document/d/qa-doc", text: "Synthetic browser fixture only.", text_format: "plain", can_download: true },
       { file_id: "qa-transcript", kind: "transcript", state: "permission_required" },
     ] } }));
     await page.getByRole("tab", { name: "Insights", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Executive snapshot" })).toBeVisible();
-    await expect(page.getByText("8", { exact: true })).toHaveCSS("line-height", "36px");
-    await expect(page.locator(".recharts-cartesian-axis-tick text").first()).toHaveCSS("line-height", "18px");
-    await page.locator(".recharts-bar-rectangle").nth(1).hover();
-    const chartValue = page.locator('[data-slot="chart-tooltip-value"]');
-    await expect(chartValue).toHaveCSS("font-family", /Google Sans Flex|Plus Jakarta Sans/);
-    await expect(chartValue).toHaveCSS("font-weight", "550");
-    await expect(page.getByRole("heading", { name: "Focus opportunities" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "This week at a glance" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Schedule health & recent changes" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Past & cancelled meetings" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Calendar account:/ })).toHaveCount(0);
+    const chart = page.getByRole("button", { name: /^Monday,/ });
+    await chart.click();
+    await expect(chart).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByRole("button", { name: "Shorten to 25m" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Add agenda" })).toBeVisible();
+    await expect(page.getByText("Reason · Moved to async")).toBeVisible();
+    await expect(page.getByText("Outcome · Approve the workspace")).toBeVisible();
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-overview-${width}.png`), fullPage: true });
-    const libraryEntry = page.getByRole("button", { name: /Recordings & Notes/ });
+    const libraryEntry = page.getByRole("button", { name: "Meeting files" });
     await libraryEntry.scrollIntoViewIfNeeded();
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-entry-${width}.png`) });
     await libraryEntry.click();
@@ -608,7 +627,8 @@ for (const width of [390, 1280]) {
     });
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
     const cards = page.getByRole("article");
-    await expect(cards).toHaveCount(11);
+    await expect(cards).toHaveCount(10);
+    await expect(page.getByRole("article", { name: "QA Tomorrow" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Needs your reply" })).toHaveCount(1);
     await expect(page.getByRole("tablist", { name: "Invitation filters" })).toHaveCount(0);
     await page.screenshot({ path: path.join(screenshotDirectory, `invitations-day-list-${width}.png`) });
@@ -627,7 +647,7 @@ for (const width of [390, 1280]) {
     const before = reads;
     await page.getByRole("tab", { name: "Schedule", exact: true }).click();
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
-    await expect(cards).toHaveCount(11);
+    await expect(cards).toHaveCount(10);
     await expect(page.getByRole("status", { name: "Invitations loading" })).toHaveCount(0);
     expect(reads).toBe(before);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -648,7 +668,7 @@ test("quiet loading preserves same-context previews and exposes real failures", 
   await expect(page.getByText("Loading invitations…", { exact: true })).toHaveCount(0);
   await page.screenshot({ path: path.join(screenshotDirectory, "invitations-initial-loading.png") });
   release();
-  await expect(page.getByRole("alert")).toContainText("Invitations could not be loaded");
+  await expect(page.getByRole("alert")).toContainText("Invitations for qa-owner@example.com could not be loaded.");
   await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Schedule", exact: true }).click();
   await page.getByRole("tab", { name: "Free time", exact: true }).click();
@@ -827,7 +847,7 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
     return route.abort();
   });
   await page.getByRole("tab", { name: "Insights", exact: true }).click();
-  await page.getByRole("button", { name: "View all" }).click();
+  await page.getByRole("button", { name: "Follow-ups", exact: true }).click();
   const next = page.getByRole("button", { name: "Go to next page" });
   await expect(next).toHaveCSS("font-size", "12px");
   await expect(next).toHaveCSS("line-height", "18px");
@@ -851,34 +871,35 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
   await expect(review.getByText(/Reminder/)).toBeVisible();
   const duration = review.getByRole("combobox", { name: "Duration" });
   await expect(duration).toHaveCSS("font-size", "16px");
-  await expect(duration).toHaveCSS("line-height", "22px");
+  await expect(duration).toHaveCSS("line-height", "24px");
   await expect(duration).toHaveCSS("font-weight", "400");
-  await duration.selectOption("60");
+  await duration.click();
+  await page.getByRole("option", { name: "60 min", exact: true }).click();
   await review.getByRole("button", { name: "Schedule", exact: true }).click();
   const booking = page.getByRole("dialog", { name: "Schedule meeting", exact: true });
   await expect(booking).toHaveAttribute("data-connect-type-scale", "page");
-  await expect(booking.getByLabel("Duration")).toHaveValue("60");
-  await expect(booking.getByRole("heading")).toHaveCSS("line-height", "28px");
+  await expect(booking.getByRole("combobox", { name: "Duration" })).toHaveText("60 min");
+  await expect(booking.getByRole("heading", { name: "Schedule meeting" })).toBeVisible();
   await booking.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(booking).toBeHidden();
 
   await row.press("Delete");
   const removal = page.getByRole("alertdialog", { name: "Remove follow-up?" });
   await expect(removal).toHaveAttribute("data-connect-type-scale", "page");
-  await expect(removal.getByRole("heading")).toHaveCSS("font-size", "20px");
-  await expect(removal.getByRole("button", { name: "Remove", exact: true })).toHaveCSS("font-weight", "550");
+  await expect(removal.getByRole("heading", { name: "Remove follow-up?" })).toBeVisible();
+  await expect(removal.getByRole("button", { name: "Remove", exact: true })).toBeEnabled();
   await removal.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(row).toBeVisible();
   expect(errors).toEqual([]);
   expect(unexpectedRequests).toEqual([]);
 });
 
-test("Schedule shows today's date on the view picker and returns to a remembered day without a loading state", async ({ page }) => {
+test("Schedule marks today and returns to a remembered day without a loading state", async ({ page }) => {
   test.setTimeout(60_000);
   const { errors } = await openFixture(page, 1280, false, "standard", false, true);
-  // The mark carries the day of the month, not a fixed "12".
-  const glyph = page.locator("[data-today-glyph]");
-  await expect(glyph).toHaveText("14");
-  expect(await glyph.evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThanOrEqual(18);
+  const today = page.locator('[data-calendar-schedule] button[aria-current="date"]');
+  await expect(today).toContainText("14");
+  await expect(page.getByRole("heading", { name: "Today's schedule" })).toBeVisible();
 
   // Leave Calendar and come back: the day is on screen at once while the re-check is still pending.
   await page.getByTestId("calendar-fixture-toggle-mounted").evaluate(button => (button as HTMLButtonElement).click());

@@ -79,7 +79,7 @@ export function NearbyRecordSheet({
         </Button>
       }
     >
-      <div className="flex flex-col gap-4">
+      <div data-one-type-scale="16-14-12" className="flex flex-col gap-4">
         <div className={cn(SUBCARD_SURFACE, "flex items-baseline gap-4 p-4")}>
           <span className="type-display tabular-nums">
             {formatScore(record.nearbyRankScore)}

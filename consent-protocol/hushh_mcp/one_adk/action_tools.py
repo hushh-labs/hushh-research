@@ -1067,17 +1067,20 @@ async def _execute_backend_direct_mutation(
             circle_id=circle_id,
             invitee_user_ids=[str(c.get("userId") or "") for c in resolution.resolved],
         )
-        added_names = [
-            str(c.get("displayName") or "")
-            for c in resolution.resolved
-            if str(c.get("userId") or "") in set(added.get("addedUserIds") or [])
-        ]
+        added_ids = {str(item) for item in added.get("addedUserIds") or []}
+        added_names: list[str] = []
+        skipped_names: list[str] = []
+        for person in resolution.resolved:
+            bucket = added_names if str(person.get("userId") or "") in added_ids else skipped_names
+            bucket.append(str(person.get("displayName") or ""))
         if not added_names:
-            added_names = [str(c.get("displayName") or "") for c in resolution.resolved]
-        return (
-            f"Added {join_names_for_speech(added_names)} to {circle_name}.",
-            {"name": join_names_for_speech(added_names)},
-        )
+            spoken = join_names_for_speech(skipped_names)
+            return f"Couldn't add {spoken} to {circle_name} right now.", {"name": spoken}
+        spoken = join_names_for_speech(added_names)
+        message = f"Added {spoken} to {circle_name}."
+        if skipped_names:
+            message += f" Couldn't add {join_names_for_speech(skipped_names)} right now."
+        return message, {"name": spoken}
 
     if action_id in ("location.stop_share", "location.approve_request", "location.decline_request"):
         agent_service = OneLocationAgentService()
@@ -1839,7 +1842,10 @@ async def _pod_circle_chat_state(user_id: str) -> dict[str, Any] | None:
     client = owner_feed_client()
     if client is None:
         raise OwnerFeedUnavailable("circle roster authority unavailable")
-    return await asyncio.to_thread(client.read, "circle_chat", user_id)
+    state = await asyncio.to_thread(client.read, "circle_chat", user_id)
+    if not isinstance(state, dict):
+        raise OwnerFeedUnavailable("circle roster unavailable")
+    return state
 
 
 def _parse_iso_utc(raw: Any) -> datetime | None:
@@ -4918,8 +4924,12 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
         return blocked
     if user_id is None:
         raise AssertionError("_information_read_user_id returned no user_id with blocked=None")
+    from hushh_mcp.one_adk.messages_circle_tools import verified_circle_rosters
+
     try:
         pod_circles_state = await _pod_circle_chat_state(user_id)
+        if pod_circles_state is not None:
+            all_circles = verified_circle_rosters(pod_circles_state)
     except Exception:  # noqa: BLE001
         logger.warning("get_location_circle_members pod_feed_unavailable")
         return {
@@ -4928,7 +4938,6 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
             "message": "Could not check who is in that circle right now. Try again in a moment.",
         }
     if pod_circles_state is not None:
-        all_circles = list(pod_circles_state.get("circles") or [])
         needle = " ".join(str(circle or "").strip().lower().split())
         matched = [
             row for row in all_circles if str(row.get("name") or "").strip().lower() == needle
@@ -4961,6 +4970,7 @@ async def get_location_circle_members(circle: str, tool_context: ToolContext) ->
                 return dict(circle_detail)
 
             detail = await asyncio.to_thread(_load_circle_detail)
+            verified_circle_rosters({"circles": [detail]})
         except OneLocationCircleError as exc:
             return {"status": "not_found", "message": str(exc)}
         except Exception:  # noqa: BLE001 - the model must be told something failed, not why internally

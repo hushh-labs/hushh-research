@@ -149,12 +149,61 @@ async def test_provider_cues_follow_explicit_workspace_toolsets(monkeypatch, run
     assert "ask_email_agent" in blocks.context
     assert ("EMAIL ADDRESSING" in blocks.legacy_draft) is gmail
     assert ("OWNER-SELECTED DRIVE RESULT" in blocks.volatile) is (drive and not pod)
+    booking = "propose_calendar_booking_link" in blocks.context
+    assert not booking or pod
     if pod:
         calendar = bool(await CalendarToolset([_dummy_a]).get_tools(ctx))
+        assert booking is calendar
         contacts = bool(await ContactsToolset([_dummy_a]).get_tools(ctx))
         assert ("calendar_free_slots" in blocks.context) is calendar
         assert ("mail_sender_ordinal" in blocks.context) is (calendar and gmail)
         assert ("search_my_contacts" in blocks.context) is (calendar and contacts)
+
+
+def test_booking_link_cue_preserves_review_boundary():
+    from google.adk.tools import FunctionTool
+
+    from hushh_mcp.agents.calendar import booking_tools, tools
+    from hushh_mcp.one_adk import external_read_boundary as boundary
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+
+    state = {boundary.STATE_EXECUTION_SURFACE: "typed_chat"}
+    cue = prompt_kernel._build_mail_calendar_cue(
+        state.get,
+        mail_admitted=False,
+        providers=frozenset({"calendar"}),
+        timezone_val="UTC",
+        include_clock=False,
+        pinned_instant=None,
+        is_owner_pod=True,
+    )
+    assert "Read-only requests stay read-only" in cue
+    assert "propose_calendar_booking_link" in cue and "settings.max_uses=1" in cue
+    assert "before event or guest reads" in cue
+    assert "calendar_schedules" in cue and "withhold" in cue
+    skill = next(
+        s.instructions for s in load_one_domain_skills() if s.name == "calendar-scheduling"
+    )
+    assert "settings.schedule_id" in skill and "booking_window_days" in skill
+    assert "weekly" in skill and "overrides" in skill
+
+    proposal = FunctionTool(booking_tools.propose_calendar_booking_link)
+    ctx = SimpleNamespace(invocation_id="read", state=state, user_id="owner")
+    args = {"settings": {"max_uses": 1}}
+    assert boundary.before_external_read_tool(FunctionTool(tools.calendar_events), {}, ctx) is None
+    assert boundary.before_external_read_model(ctx, SimpleNamespace(contents=[])) is None
+    assert (
+        boundary.before_external_read_tool(proposal, args, ctx)["reason"]
+        == "connector_read_complete"
+    )
+    ctx.invocation_id = "fresh"
+    assert boundary.before_external_read_tool(proposal, args, ctx) is None
+    assert (
+        boundary.before_external_read_tool(FunctionTool(booking_tools.calendar_schedules), {}, ctx)
+        is None
+    )
+    assert boundary.before_external_read_model(ctx, SimpleNamespace(contents=[])) is None
+    assert boundary.before_external_read_tool(proposal, args, ctx) is None
 
 
 @pytest.mark.parametrize("providers", [None, "gmail", ["gmail", "drive"]])
@@ -169,6 +218,7 @@ def test_provider_cues_preserve_unknown_surface_and_feature_gates(monkeypatch, p
     assert "DRIVE READ ADMISSION: enabled" in enabled.context
     state["temp:one_execution_surface"] = "voice"
     voice = agent_tree.build_one_instruction_blocks(ctx)
+    assert "propose_calendar_booking_link" not in voice.context
     assert "MAIL READ ADMISSION: disabled" in voice.context
     assert "DRIVE READ ADMISSION: disabled" in voice.context
     state["temp:one_execution_surface"] = "typed_chat"

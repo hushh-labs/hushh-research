@@ -43,6 +43,13 @@ def head_provider(model: Any) -> str:
     """The provider One's head declares; a head that declares none is a Gemini head."""
     if isinstance(model, ProviderAdkModel):
         return str(model.provider or "").strip().lower()
+    from google.adk.models.anthropic_llm import AnthropicLlm
+
+    if isinstance(model, AnthropicLlm):
+        return "anthropic"
+    declared = getattr(model, "provider", None)
+    if isinstance(declared, str) and declared.strip():
+        return declared.strip().lower()
     return WEB_SEARCH_PROVIDER
 
 
