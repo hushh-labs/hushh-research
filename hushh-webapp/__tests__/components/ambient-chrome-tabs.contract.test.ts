@@ -181,6 +181,13 @@ describe("tabbed ambient chrome contract", () => {
     for (const value of layoutSurfaceDeclarations) {
       expect(value).toBe("var(--app-grouped-background)");
     }
+    // A route that changes the base below :root must restate the surface too:
+    // an inherited custom property keeps the value it resolved to on :root.
+    const calendarBase = styles.match(
+      /html:not\(\.dark\) \[data-app-shell-root="true"\]:has\(\[data-calendar-account-board\]\) \{([^}]*)\}/,
+    )?.[1];
+    expect(calendarBase).toContain("--app-grouped-background:");
+    expect(calendarBase).toContain("--app-layout-surface: var(--app-grouped-background);");
     expect(styles).not.toContain("color: var(--ambient-chrome-top-fg");
     expect(styles).not.toContain("ambient-chrome-bottom-base");
     expect(styles).not.toContain("--lucide-stroke-width");
