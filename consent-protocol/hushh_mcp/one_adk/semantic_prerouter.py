@@ -104,15 +104,23 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         thinking_level="LOW",
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: stock_verdict_debate]\n"
-            "Open with a direct plain-English view (never use internal card-tier labels "
-            "like ACE, KING, QUEEN, or JACK). Keep uploaded statement file prices strictly "
-            "separate from live market spot prices and state breakeven percent when a held "
-            "position is at a loss. Call get_cached_stock_verdict for instant screening, "
-            "moat thesis, avoid-list status, and valuation multiples. For full stock analysis "
-            "or debate in typed Chat, offer FinanceStockPreview for confirmation. A quote or "
-            "cached screen does not establish a committee result. In typed_chat when "
-            "suggest_follow_ups is available and not waiting for confirmation or setup, end with "
-            "suggest_follow_ups (2 concrete next steps)."
+            "Open Line 1 with a clear, decisive plain-English preliminary view (e.g. 'My view: "
+            "Hold META. Do not chase today' or 'My view: Buy NVDA') — never refuse to give a "
+            "directional view and never use internal card-tier labels like ACE, KING, QUEEN, or "
+            "JACK. When the user asks whether to hold, buy, trim, or sell a stock they may own "
+            "and read_portfolio_context is available, call read_portfolio_context(section='holdings', "
+            "source='active', detail='expanded', ticker=<TICKER>) ALONE in its step first so your answer reconciles "
+            "their exact shares, cost basis, and statement price against the live market quote "
+            "(or states plainly 'Not held in your active portfolio'). Keep uploaded statement file "
+            "prices strictly separate from live market spot prices and state breakeven percent when "
+            "a held position is at a loss. Call get_cached_stock_verdict (for BOTH tickers when "
+            "comparing two stocks like NVDA vs AMD) and get_ticker_news to ground your view in live "
+            "price, 52-week range, valuation multiples, fundamentals, risks, and staged pullback/entry "
+            "levels; on comparisons always close with a clear side-by-side winner. Note briefly that "
+            "this is a preliminary research view (not a completed 3-specialist committee debate or "
+            "personal financial advice) and offer FinanceStockPreview for confirmation to run the full committee "
+            "debate. In typed_chat when suggest_follow_ups is available and not waiting for "
+            "confirmation or setup, ALWAYS end with suggest_follow_ups (2 concrete next steps)."
         ),
         prefetch_targets=("renaissance_verdict", "yahoo_quote_fast", "sec_cache_check"),
         exemplars=(
@@ -247,9 +255,12 @@ FINANCE_ROUTE_SPECS: tuple[FinanceRouteSpec, ...] = (
         layer3_slice=(
             "[PRE-WARMED L2 FINANCE SLICE: statement_import]\n"
             "Keep brokerage statement import inline via FinancePortfolioUpload (supporting PDF, "
-            "CSV, and XLSX statements plus 1-tap Plaid linking). Stage files via "
-            "PodEncryptedArtifactService, preview holding diffs, and require explicit confirmation "
-            "before committing to the owner's vault. Inline cards render below your text (never say 'card above')."
+            "CSV, and XLSX statements plus 1-tap Plaid linking). Always call "
+            "send_a2ui_json_to_client(component='FinancePortfolioUpload') "
+            "in the same turn whenever the owner asks to upload or import a brokerage statement, "
+            "before referring to the uploader below. Stage files via PodEncryptedArtifactService, "
+            "preview holding diffs, and require explicit confirmation before committing to the "
+            "owner's vault. Inline cards render below your text (never say 'card above')."
         ),
         prefetch_targets=("artifact_staging_slots",),
         exemplars=(
