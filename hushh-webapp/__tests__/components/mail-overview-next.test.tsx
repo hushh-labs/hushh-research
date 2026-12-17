@@ -128,8 +128,13 @@ describe("the order of the Overview", () => {
   });
 });
 
+function openDetail(card = screen.getByTestId("attention-card")) {
+  fireEvent.click(within(card).getByTestId("attention-open"));
+  return within(screen.getByTestId("attention-detail"));
+}
+
 describe("the cards", () => {
-  it("shows a two-column grid of at most four, with the true count behind Show all", () => {
+  it("shows up to four cards, with the true count behind Show all", () => {
     const items = ["a", "b", "c", "d", "e", "f", "g"].map((name) => card(name));
     mount({ attention: items.slice(0, 6) }, briefOf({ attention: items }));
     expect(screen.getAllByTestId("attention-card")).toHaveLength(4);
@@ -140,12 +145,13 @@ describe("the cards", () => {
     expect(screen.getAllByTestId("attention-card")).toHaveLength(4);
   });
 
-  it("keeps Draft reply, Why this? and the menu on the card", () => {
+  it("shows Draft reply and Why this? on the face, and moves the menu into the detail", () => {
     mount();
     const one = screen.getByTestId("attention-card");
     expect(within(one).getByRole("button", { name: "Draft reply" })).toBeVisible();
     expect(within(one).getByTestId("why-this")).toBeVisible();
-    expect(within(one).getByTestId("attention-more")).toBeVisible();
+    expect(within(one).queryByTestId("attention-more")).toBeNull();
+    expect(openDetail(one).getByTestId("attention-more")).toBeVisible();
   });
 
   it("says a star, an important mark or a reaction only as one quiet badge", () => {
@@ -155,13 +161,17 @@ describe("the cards", () => {
       card("react", { signals: { reaction: { emoji: "👍", by: "Maya Rao" } } }),
     ];
     mount({ attention: items }, briefOf({ attention: items }));
-    const lines = screen.getAllByTestId("attention-badge").map((line) => line.textContent);
+    const lines = screen.getAllByTestId("attention-card").map((card) => {
+      const badge = openDetail(card).getByTestId("attention-badge").textContent;
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: /close/i }));
+      return badge;
+    });
     expect(lines).toEqual(["Starred", "Marked important", "Maya reacted 👍"]);
   });
 
   it("snoozes from the menu with a ready time, or one the owner picks", async () => {
     const { spies } = mount();
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-snooze"));
     expect(await screen.findByText("Later today")).toBeVisible();
     expect(screen.getByText("Tomorrow")).toBeVisible();
@@ -173,7 +183,7 @@ describe("the cards", () => {
 
   it("snoozes to a chosen date and time, and refuses a time that has passed", async () => {
     const { spies } = mount();
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-snooze"));
     fireEvent.click(await screen.findByTestId("when-custom"));
     const field = await screen.findByLabelText("Date and time");
@@ -187,7 +197,7 @@ describe("the cards", () => {
 
   it("dismisses without marking anything done, and says so", async () => {
     const { spies } = mount();
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     const dismiss = await screen.findByTestId("card-dismiss");
     expect(dismiss).toHaveTextContent("This does not mark it done.");
     fireEvent.click(dismiss);
@@ -198,7 +208,7 @@ describe("the cards", () => {
   it("offers a reminder for the due date only while the date is ahead, never later than it", async () => {
     const due = card("due", { due: { date: "2026-12-06", role: "due", label: "Due 6 December" } });
     const { spies } = mount({ attention: [due] }, briefOf({ attention: [due] }));
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-remind"));
     // The morning before has gone, so the morning of the due date, then ready times not after it.
     expect(await screen.findByText("Suggested")).toBeVisible();
@@ -212,14 +222,14 @@ describe("the cards", () => {
   it("offers no due-date reminder for a card with none, or one already past", async () => {
     const past = card("past", { due: { date: "2026-12-01", role: "due", label: "Due 1 December" } });
     mount({ attention: [past] }, briefOf({ attention: [past] }));
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     await screen.findByTestId("card-snooze");
     expect(screen.queryByTestId("card-remind")).toBeNull();
   });
 
   it("opens the email from the menu", async () => {
     const { spies } = mount();
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-open-email"));
     expect(spies.card.openEmail).toHaveBeenCalledWith(expect.objectContaining({ id: "att_a" }));
   });
@@ -227,7 +237,7 @@ describe("the cards", () => {
   it("does not save while the vault is locked, and says how to carry on", async () => {
     const onUnlock = vi.fn();
     const { spies } = mount({ onUnlock, reminders: { rows: [], actions: actions().reminder, canWrite: false } });
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-dismiss"));
     expect(await screen.findByRole("alert")).toHaveTextContent("Unlock your vault to save this.");
     expect(spies.card.dismiss).not.toHaveBeenCalled();
@@ -238,7 +248,7 @@ describe("the cards", () => {
   it("shows a save that fails, and leaves the card where it is", async () => {
     const { spies } = mount();
     spies.card.dismiss.mockRejectedValueOnce(new Error("That did not save. Try again."));
-    fireEvent.click(screen.getByTestId("attention-more"));
+    fireEvent.click(openDetail().getByTestId("attention-more"));
     fireEvent.click(await screen.findByTestId("card-dismiss"));
     expect(await screen.findByRole("alert")).toHaveTextContent("That did not save. Try again.");
     expect(screen.getByTestId("attention-card")).toBeVisible();

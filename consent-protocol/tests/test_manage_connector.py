@@ -272,3 +272,68 @@ def test_live_and_restored_connector_cards_preserve_grant_evidence(
             assert intents == {f"connector.open_hub:{provider}"}
         if project is project_durable_post_tool_a2ui_surfaces:
             assert "private-check-detail" not in str(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["gmail", "calendar", "drive", "contacts"])
+async def test_manage_connector_projects_reconnect_required_across_all_pod_connectors_on_rotated_client(
+    provider, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from hushh_mcp.one_adk import connector_chat_tools
+    from hushh_mcp.services import pod_connector_credentials as credentials
+    from hushh_mcp.services.pod_connector_credential_seal import CONNECTOR_SCOPES
+
+    monkeypatch.setattr(connector_chat_tools, "pod_mode", lambda: True)
+    monkeypatch.setattr(
+        connector_chat_tools, "_admit_connector_owner", AsyncMock(return_value="owner_1")
+    )
+    monkeypatch.setattr("hushh_mcp.one_adk.pod_connector_tools.owner_cloud_agent", lambda: True)
+    monkeypatch.setattr("hushh_mcp.services.pod_owner_cloud.hosted_ace_runtime", lambda: True)
+    monkeypatch.setattr("hushh_mcp.services.pod_owner_cloud.private_pod_runtime", lambda: True)
+    monkeypatch.setattr(credentials, "ensure_loaded", AsyncMock(return_value=True))
+
+    synthetic_grant = "1//" + "synthetic"
+    stale_cred = credentials.ConnectorCredential(
+        credential_id="11111111-2222-4333-8444-555555555555",
+        connector_id=provider,
+        provider="google",
+        account_subject="subj-1",
+        granted_scopes=CONNECTOR_SCOPES[provider]["read"][0],
+        client_profile="hussh_web",
+        client_id="111111111111-oldwebclient.apps.googleusercontent.com",
+        generation=1,
+        status=credentials.STATUS_CONNECTED,
+        connected_at_ms=1000,
+        issued_at_ms=1000,
+        refresh_token=synthetic_grant,
+        account_email="owner@hussh.si",
+    )
+    monkeypatch.setattr(
+        credentials, "connector_account_credentials", lambda *_a, **_kw: (stale_cred,)
+    )
+
+    ctx = SimpleNamespace(state={"hussh:voice_context": {"screen_state": {}}})
+
+    # Rotated active web client -> must project reconnect_required / needs_reauth (NOT permission_required).
+    monkeypatch.setenv(
+        "GOOGLE_WEB_OAUTH_CLIENT_ID",
+        "999999999999-newwebclient.apps.googleusercontent.com",
+    )
+    rotated_res = await connector_chat_tools.manage_connector(provider, ctx, operation="status")
+    assert rotated_res["status"] == "reconnect_required"
+    assert rotated_res["connection"] == "needs_reauth"
+    assert rotated_res["connected"] is False
+    assert rotated_res["accounts"][0]["status"] == "needs_reauth"
+
+    # Negative control: matching active web client -> connected / manage_available.
+    monkeypatch.setenv(
+        "GOOGLE_WEB_OAUTH_CLIENT_ID",
+        "111111111111-oldwebclient.apps.googleusercontent.com",
+    )
+    valid_res = await connector_chat_tools.manage_connector(provider, ctx, operation="status")
+    assert valid_res["status"] == "manage_available"
+    assert valid_res["connection"] == "connected"
+    assert valid_res["connected"] is True
+    assert valid_res["accounts"][0]["status"] == "connected"

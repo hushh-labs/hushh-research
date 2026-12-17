@@ -8,6 +8,14 @@ import styles from "./person-profile-page.module.css";
 
 import type { PublicAdvisorDetails } from "@/lib/services/person-profile-service";
 
+function isNotCurrentlyRegisteredAdvisor(
+  firmName?: string | null,
+  regulatorStatus?: string | null,
+): boolean {
+  const combined = `${firmName || ""} ${regulatorStatus || ""}`.toLowerCase();
+  return /\bnot\s+currently\s+registered\b|\bunregistered\b|\binactive\b/.test(combined);
+}
+
 /** Presentation only. The profile keeps authority, request lifetimes and actions. */
 export function PersonProfileHero({
   profile, status, options, contacts, network, primaryActions, tasks, footer, shareOnly = false,
@@ -29,15 +37,25 @@ export function PersonProfileHero({
 }) {
   const riaVerified = profile.verifiedRole === "Registered investment adviser";
   const adv = riaVerified ? profile.advisorDetails : null;
+  const advNotCurrentlyRegistered = Boolean(
+    adv && isNotCurrentlyRegisteredAdvisor(adv.firmName, (adv as { regulatorStatus?: string | null }).regulatorStatus),
+  );
+  const showActiveRiaBadge = riaVerified && !advNotCurrentlyRegistered;
   const advTrustFacts = adv
     ? [
-        adv.crd ? `CRD ${adv.crd}` : `${adv.regulator || "SEC / FINRA"} verified`,
+        adv.crd
+          ? `CRD ${adv.crd}`
+          : advNotCurrentlyRegistered
+            ? "IAPD record"
+            : `${adv.regulator || "SEC / FINRA"} verified`,
         adv.firmName || null,
         adv.locality || null,
         adv.feeSummary || "Fee schedule per Form ADV",
         typeof adv.rating === "number" && (adv.reviewCount ?? 0) > 0
           ? `★ ${adv.rating.toFixed(1)} (${adv.reviewCount})`
-          : "Verified · No reviews yet",
+          : advNotCurrentlyRegistered
+            ? "No reviews yet"
+            : "Verified · No reviews yet",
       ].filter(Boolean)
     : [];
 
@@ -60,8 +78,12 @@ export function PersonProfileHero({
           <div className={styles.nameActions}>
             <div className={styles.identity}>
               <IdentityName className={styles.name} dir="auto">{profile.displayName}</IdentityName>
-              {riaVerified ? (
+              {showActiveRiaBadge ? (
                 <div className={styles.role}><ConnectionStatusBadges riaVerified /></div>
+              ) : advNotCurrentlyRegistered ? (
+                <HelperText className={styles.role} data-testid="advisor-not-currently-registered-badge">
+                  IAPD record · Not currently registered
+                </HelperText>
               ) : profile.verifiedRole ? (
                 <HelperText className={styles.role}>{profile.verifiedRole}</HelperText>
               ) : null}

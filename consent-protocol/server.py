@@ -184,16 +184,22 @@ from db.connection import DatabaseUnavailableError  # noqa: E402
 from db.db_client import DatabaseExecutionError  # noqa: E402
 from hushh_mcp.consent.errors import PolicyViolationError, ZKPVerificationError  # noqa: E402
 from hushh_mcp.services.chat_key import CHAT_KEY_ERRORS  # noqa: E402
+from hushh_mcp.services.http_security_headers import (  # noqa: E402
+    CORS_ALLOWED_HEADERS,
+    api_docs_enabled,
+    fastapi_doc_urls,
+    handle_api_security_headers,
+)
 
-# Dynamic root_path for Swagger docs in production
-# Set ROOT_PATH env var to your production URL to fix Swagger showing localhost
+# Dynamic root_path for Swagger docs in non-production environments
 root_path = os.environ.get("ROOT_PATH", "")
 
 app = FastAPI(
-    title="Hussh Consent Protocol API - DIAGNOSTICS",
+    title="Hussh Consent Protocol API",
     description="Agent endpoints for the Hussh Personal Data Agent system",
     version="1.0.0",
     root_path=root_path,
+    **fastapi_doc_urls(api_docs_enabled(_is_production())),
 )
 
 app.middleware("http")(observability_middleware)
@@ -297,23 +303,14 @@ app.add_middleware(
     allow_origins=cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
-    allow_headers=["*"],
+    allow_headers=list(CORS_ALLOWED_HEADERS),
     max_age=86400,
 )
 
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
-    response = await call_next(request)
-    response.headers.setdefault("X-Content-Type-Options", "nosniff")
-    response.headers.setdefault("X-Frame-Options", "DENY")
-    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
-    if _is_production() or request.url.scheme == "https" or forwarded_proto == "https":
-        response.headers.setdefault(
-            "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
-        )
-    return response
+    return await handle_api_security_headers(request, call_next, is_production=_is_production())
 
 
 configure_opentelemetry(app)

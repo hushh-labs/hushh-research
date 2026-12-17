@@ -3,6 +3,7 @@
 import type { BriefStage, MailBrief } from "@/lib/mail/mail-brief-client";
 import { briefStageLine, mailBriefFailureCopy } from "@/lib/mail/mail-overview-copy";
 import type { BriefPart } from "@/lib/mail/use-mail-brief";
+import type { VerifiedAddressPeople } from "@/lib/profile/verified-address-people";
 import { AttentionCard, scanLine, type DraftRequest } from "./mail-brief";
 import type { WhyTarget } from "./mail-brief-why";
 import styles from "./mail-brief.module.css";
@@ -15,6 +16,8 @@ import styles from "./mail-brief.module.css";
 export function MailFollowups({
   brief,
   ownerInitial,
+  mailboxAddress,
+  people,
   draftBusy,
   draftFailure,
   onWhy,
@@ -28,6 +31,8 @@ export function MailFollowups({
 }: {
   brief: BriefPart<MailBrief>;
   ownerInitial: string;
+  mailboxAddress?: string | null;
+  people?: VerifiedAddressPeople;
   draftBusy: string | null;
   draftFailure: { key: string; message: string } | null;
   onWhy: (target: WhyTarget) => void;
@@ -81,13 +86,13 @@ export function MailFollowups({
         ) : null}
         {items.length ? (
           <ul className={styles.cards} data-testid="followups-list">
-            {items.map((item, index) => (
+            {items.map((item) => (
               <AttentionCard
                 key={item.id}
-                scope="followups"
                 item={item}
                 ownerInitial={ownerInitial}
-                primary={index === 0}
+                mailboxAddress={mailboxAddress}
+                people={people}
                 busy={draftBusy === item.id}
                 failure={draftFailure?.key === item.id ? draftFailure.message : null}
                 onWhy={onWhy}

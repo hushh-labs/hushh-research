@@ -53,13 +53,31 @@ def test_queue_timeout_preserves_all_other_parameters(module=None):
     assert queue_rules({"repository": {"merge_queue_check_timeout_minutes": 120,
         "merge_queue_max_entries_to_build": 1}}, original) == serial
     assert original == before
-    for bad in (False, 0, 2, 5, "1"):
+    batched = copy.deepcopy(serial)
+    batched[0]["parameters"]["max_entries_to_merge"] = 5
+    assert queue_rules({"repository": {"merge_queue_check_timeout_minutes": 120,
+        "merge_queue_max_entries_to_build": 1,
+        "merge_queue_max_entries_to_merge": 5}}, original) == batched
+    parallel_batched = copy.deepcopy(batched)
+    parallel_batched[0]["parameters"]["max_entries_to_build"] = 5
+    assert queue_rules({"repository": {"merge_queue_check_timeout_minutes": 120,
+        "merge_queue_max_entries_to_build": 5,
+        "merge_queue_max_entries_to_merge": 5}}, original) == parallel_batched
+    assert original == before
+    for bad in (False, 0, 6, "1"):
         try:
             queue_rules({"repository": {"merge_queue_max_entries_to_build": bad}}, original)
         except SystemExit:
             pass
         else:
             raise AssertionError("Unqualified speculative build concurrency was accepted")
+    for bad in (False, 0, 11, "5"):
+        try:
+            queue_rules({"repository": {"merge_queue_max_entries_to_merge": bad}}, original)
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("Invalid queue batch size was accepted")
     for bad in (False, 0, 361, "120"):
         try:
             queue_rules({"repository": {"merge_queue_check_timeout_minutes": bad}}, original)
@@ -74,13 +92,17 @@ def test_queue_timeout_repair_preserves_authority_and_refuses_concurrent_change(
     from unittest.mock import patch
     import prepared_branch_governance
     policy = _policy()
-    rows = [{"id": index, "name": f"{branch} merge queue"} for index, branch in enumerate(("main", "dev", "uat"), 1)]
+    branches = ("main", "dev", "uat", "uat-isolated", "integration/pr-train")
+    def queue_name(branch):
+        return (policy["main"]["merge_queue_ruleset_name"] if branch == "main"
+                else policy["branch_flow"]["prepared_branches"][branch]["merge_queue_ruleset_name"])
+    rows = [{"id": index, "name": queue_name(branch)} for index, branch in enumerate(branches, 1)]
     records = {row["id"]: {**row, "target": "branch", "enforcement": "active",
         "conditions": {"ref_name": {"include": [f"refs/heads/{branch}"], "exclude": []}},
         "rules": [{"type": "merge_queue", "parameters": {"check_response_timeout_minutes": 30,
-                  "merge_method": "MERGE", "max_entries_to_build": 5}}],
+                  "merge_method": "MERGE", "max_entries_to_build": 1, "max_entries_to_merge": 1}}],
         "bypass_actors": [{"actor_id": 40542375, "actor_type": "User", "bypass_mode": "pull_request"}]}
-        for row, branch in zip(rows, ("main", "dev", "uat"))}
+        for row, branch in zip(rows, branches)}
     writes = []
     def read(args):
         if args[1].endswith("?per_page=100"): return rows
@@ -90,17 +112,22 @@ def test_queue_timeout_repair_preserves_authority_and_refuses_concurrent_change(
         index = int(endpoint.rsplit("/", 1)[1])
         original = records[index]
         assert all(body[k] == original[k] for k in original if k not in ("rules", "id"))
-        assert body["rules"][0]["parameters"] == {**original["rules"][0]["parameters"], "check_response_timeout_minutes": 120, "max_entries_to_build": 1}
+        assert body["rules"][0]["parameters"] == {
+            **original["rules"][0]["parameters"],
+            "check_response_timeout_minutes": 120,
+            "max_entries_to_build": policy["repository"]["merge_queue_max_entries_to_build"],
+            "max_entries_to_merge": 5,
+        }
         records[index] = {**body, "id": index}
         writes.append(endpoint)
     with patch.object(module, "gh_json", side_effect=read), patch.object(prepared_branch_governance, "_write", side_effect=write):
         assert module.reconcile_queue_timeouts(policy, apply=False)
         assert not writes
         assert module.reconcile_queue_timeouts(policy, apply=True)
-        assert len(writes) == 3
+        assert len(writes) == 5
         assert not module.reconcile_queue_timeouts(policy, apply=True)
     records[1]["rules"][0]["parameters"]["check_response_timeout_minutes"] = 30
-    observed = [rows, *[copy.deepcopy(records[i]) for i in (1,2,3)], {"changed": True}]
+    observed = [rows, *[copy.deepcopy(records[i]) for i in range(1, 6)], {"changed": True}]
     with patch.object(module, "gh_json", side_effect=observed), patch.object(prepared_branch_governance, "_write") as mutation:
         try:
             module.reconcile_queue_timeouts(policy, apply=True)
@@ -877,7 +904,8 @@ def test_main_queue_bypass_is_removed_before_relaxing_strict_checks(module) -> N
     queue["conditions"] = {"ref_name": {"include": ["refs/heads/main"], "exclude": []}}
     queue["bypass_actors"] = []
     queue["rules"][0]["parameters"]["check_response_timeout_minutes"] = 120
-    queue["rules"][0]["parameters"]["max_entries_to_build"] = 1
+    queue["rules"][0]["parameters"]["max_entries_to_build"] = policy["repository"]["merge_queue_max_entries_to_build"]
+    queue["rules"][0]["parameters"]["max_entries_to_merge"] = 5
     protection["required_status_checks"]["strict"] = False
     protection["restrictions"]["users"] = [{"login": "retired-operator"}]
     requests = []

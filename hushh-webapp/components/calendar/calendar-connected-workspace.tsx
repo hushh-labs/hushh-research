@@ -111,8 +111,16 @@ export function CalendarConnectedWorkspace(props: Props) {
   const calendarPeople = useCalendarHusshPeople({ userId: props.userId, accountKey, connectionRevision: props.connectionRevision, getIdToken: props.getIdToken, vaultOwnerToken });
   const scheduleTasks = useScheduleTasks(props.userId, { getVaultKey, vaultOwnerToken });
   const taskActions = useScheduleTaskActions(props.userId, { getVaultKey, vaultOwnerToken }, scheduleTasks.refresh);
-  if (props.status.accounts?.length && props.onAddAccount && props.onDisconnectAccount && props.onReconnectAccount) {
-    return <CalendarAccountBoard key={props.userId} {...props} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAddAccount={props.onAddAccount}
+  if (props.onAddAccount && props.onDisconnectAccount && props.onReconnectAccount && (props.status.accounts?.length || props.status.connected)) {
+    const status = props.status.accounts?.length ? props.status : {
+      ...props.status, accounts: [{
+        account_id: "default", google_email: props.status.google_email || null,
+        connected: props.status.connected, status: props.status.status,
+        access_level: props.status.access_level ?? null, calendar_list_access: props.status.calendar_list_access ?? false,
+        scope_csv: props.status.scope_csv,
+      }],
+    };
+    return <CalendarAccountBoard key={props.userId} {...props} status={status} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken} onAddAccount={props.onAddAccount}
       onReconnectAccount={props.onReconnectAccount} calendarPeople={calendarPeople} scheduleTasks={scheduleTasks} taskActions={taskActions}
       onDisconnectAccount={props.onDisconnectAccount} token={vaultOwnerToken} />;
   }
