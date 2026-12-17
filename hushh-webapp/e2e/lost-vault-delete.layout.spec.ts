@@ -251,7 +251,7 @@ for (const viewport of [
           : outcome === "deleted"
             ? "start fresh"
             : outcome === "pending"
-              ? "Deletion requested. Cleanup continues"
+              ? "Deleting your account…"
             : "Account removal still needs attention",
       );
       await expect(page).toHaveURL("https://lost-vault.test/login"); // login consumes its typed notice.
