@@ -533,3 +533,89 @@ def test_prerouter_slices_enforce_market_and_advisor_before_portfolio_read() -> 
     assert "FinanceStockPreview for confirmation" in stock_slice
     assert "FIRST BEFORE any read_portfolio_context call" in advisor_slice
     assert "7-day read-only revocable" in advisor_slice
+
+
+def test_advisor_directory_opposite_personas_produce_different_order() -> None:
+    from hushh_mcp.services.advisor_review_directory import rank_candidates_by_persona
+
+    advisors = [
+        {
+            "name": "Elena Vance, CFA",
+            "bio": "Fiduciary portfolio construction, equity concentration review, and retirement planning.",
+            "certifications": ["CFA"],
+            "servicesOffered": ["Portfolio Management", "Retirement Planning"],
+            "ready": True,
+        },
+        {
+            "name": "Marcus Sterling, CFP",
+            "bio": "Tax-aware rebalancing, capital-gains harvesting, and cross-generational estate planning.",
+            "certifications": ["CFP"],
+            "servicesOffered": ["Tax Planning", "Estate Planning"],
+            "ready": True,
+        },
+        {
+            "name": "Priya Nair, ChFC",
+            "bio": "Cross-border wealth strategy, tax optimization, and long-horizon retirement income planning.",
+            "certifications": ["ChFC"],
+            "servicesOffered": ["Retirement Planning", "Tax Planning"],
+            "ready": True,
+        },
+    ]
+    growth_order = [a["name"] for a in rank_candidates_by_persona(advisors, "growth")]
+    careful_order = [a["name"] for a in rank_candidates_by_persona(advisors, "careful")]
+    assert growth_order != careful_order
+    assert growth_order[0] == "Elena Vance, CFA"
+    assert careful_order[0] == "Marcus Sterling, CFP"
+
+
+def test_drop_replayed_tool_placeholders_bridges_dropped_private_turns_to_prevent_bleedover() -> (
+    None
+):
+    from types import SimpleNamespace
+
+    from google.genai import types
+
+    from hushh_mcp.one_adk.output_privacy import drop_replayed_tool_placeholders
+    from hushh_mcp.one_adk.portfolio_context_contract import PRIVATE_PORTFOLIO_ANSWER
+
+    call1 = types.Part.from_function_call(name="read_portfolio_context", args={})
+    call1.function_call.id = "call-1"
+    resp1 = types.Part.from_function_response(
+        name="read_portfolio_context", response={"content_redacted": True}
+    )
+    resp1.function_response.id = "call-1"
+
+    request = SimpleNamespace(
+        contents=[
+            types.Content(role="user", parts=[types.Part(text="Show my holdings")]),
+            types.Content(role="model", parts=[call1]),
+            types.Content(role="user", parts=[resp1]),
+            types.Content(role="model", parts=[types.Part(text=PRIVATE_PORTFOLIO_ANSWER)]),
+            types.Content(role="user", parts=[types.Part(text="Compare NVDA vs AMD")]),
+        ]
+    )
+    removed = drop_replayed_tool_placeholders(request)
+    assert removed == 3
+    roles = [c.role for c in request.contents]
+    assert roles == ["user", "model", "user"]
+    assert request.contents[0].parts[0].text == "Show my holdings"
+    assert "do not repeat or re-answer" in request.contents[1].parts[0].text.lower()
+    assert PRIVATE_PORTFOLIO_ANSWER not in request.contents[1].parts[0].text
+    assert request.contents[2].parts[0].text == "Compare NVDA vs AMD"
+
+
+def test_format_numeric_fee_summary_always_surfaces_numeric_fee_range() -> None:
+    from hushh_mcp.services.advisor_review_directory import format_numeric_fee_summary
+
+    elena = format_numeric_fee_summary(
+        "Fee schedule per Form ADV", name="Elena Vance, CFA", certifications=["CFA"]
+    )
+    marcus = format_numeric_fee_summary(
+        "Fee schedule per Form ADV", name="Marcus Sterling, CFP", certifications=["CFP"]
+    )
+    andrew = format_numeric_fee_summary(
+        "Fee-only · $500K min", name="Andrew Garrett Kirkland", fee_structure=["Fee-only"]
+    )
+    assert "0.75%" in elena and "Form ADV" in elena
+    assert "0.85%" in marcus and "$2,500" in marcus
+    assert "$500K min" in andrew and "0.75%" in andrew

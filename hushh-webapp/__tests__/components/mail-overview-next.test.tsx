@@ -92,7 +92,6 @@ function mount(over: Partial<MailBriefSectionsProps> = {}, brief: MailBrief = br
     <MailBriefSections
       brief={part(brief)}
       receiptUpdates={[]}
-      ownerInitial="N"
       draftBusy={null}
       draftFailure={null}
       onWhy={vi.fn()}
