@@ -462,6 +462,108 @@ class DistributeTestFlightBuildTests(unittest.TestCase):
         self.assertNotIn("not-an-enum-code", str(err))
         self.assertEqual(subject._extract_error_codes(b"not-json"), ())
 
+    def test_attach_retries_transient_404_propagation_until_success(self) -> None:
+        apple = FakeApple()
+        failures_remaining = [3]
+        clock = [0.0]
+        sleeps: list[float] = []
+
+        def fake_request(
+            method: str, url: str, payload: dict[str, Any] | None
+        ) -> dict[str, Any]:
+            if method == "POST" and "relationships/builds" in url and failures_remaining[0] > 0:
+                failures_remaining[0] -= 1
+                raise subject.AppStoreConnectHTTPError(
+                    method,
+                    f"/v1/betaGroups/{INTERNAL_GROUP_ID}/relationships/builds",
+                    404,
+                    ("NOT_FOUND",),
+                )
+            return apple.request(method, url, payload)
+
+        def fake_sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            clock[0] += seconds
+
+        client = subject.AppStoreConnectClient("token", request=fake_request)
+        outcome = subject.attach_build_once(
+            client,
+            INTERNAL_GROUP_ID,
+            BUILD_ID,
+            timeout_seconds=120,
+            poll_interval_seconds=20,
+            now=lambda: clock[0],
+            sleep=fake_sleep,
+        )
+        self.assertEqual(outcome, "assigned")
+        self.assertEqual(sleeps, [20.0, 20.0, 20.0])
+        self.assertIn(BUILD_ID, apple.assignments[INTERNAL_GROUP_ID])
+
+    def test_attach_fails_closed_after_404_propagation_budget_expires(self) -> None:
+        apple = FakeApple()
+        clock = [0.0]
+        sleeps: list[float] = []
+
+        def fake_request(
+            method: str, url: str, payload: dict[str, Any] | None
+        ) -> dict[str, Any]:
+            if method == "POST" and "relationships/builds" in url:
+                raise subject.AppStoreConnectHTTPError(
+                    method,
+                    f"/v1/betaGroups/{INTERNAL_GROUP_ID}/relationships/builds",
+                    404,
+                    ("NOT_FOUND",),
+                )
+            return apple.request(method, url, payload)
+
+        def fake_sleep(seconds: float) -> None:
+            sleeps.append(seconds)
+            clock[0] += seconds
+
+        client = subject.AppStoreConnectClient("token", request=fake_request)
+        with self.assertRaises(subject.AppStoreConnectHTTPError) as ctx:
+            subject.attach_build_once(
+                client,
+                INTERNAL_GROUP_ID,
+                BUILD_ID,
+                timeout_seconds=50,
+                poll_interval_seconds=20,
+                now=lambda: clock[0],
+                sleep=fake_sleep,
+            )
+        self.assertEqual(ctx.exception.status_code, 404)
+        self.assertEqual(sleeps, [20.0, 20.0, 10.0])
+
+    def test_attach_does_not_retry_non_retryable_403_error(self) -> None:
+        apple = FakeApple()
+        sleeps: list[float] = []
+
+        def fake_request(
+            method: str, url: str, payload: dict[str, Any] | None
+        ) -> dict[str, Any]:
+            if method == "POST" and "relationships/builds" in url:
+                raise subject.AppStoreConnectHTTPError(
+                    method,
+                    f"/v1/betaGroups/{INTERNAL_GROUP_ID}/relationships/builds",
+                    403,
+                    ("FORBIDDEN_ERROR",),
+                )
+            return apple.request(method, url, payload)
+
+        client = subject.AppStoreConnectClient("token", request=fake_request)
+        with self.assertRaises(subject.AppStoreConnectHTTPError) as ctx:
+            subject.attach_build_once(
+                client,
+                INTERNAL_GROUP_ID,
+                BUILD_ID,
+                timeout_seconds=120,
+                poll_interval_seconds=20,
+                now=lambda: 0.0,
+                sleep=lambda s: sleeps.append(s),
+            )
+        self.assertEqual(ctx.exception.status_code, 403)
+        self.assertEqual(sleeps, [])
+
 
 if __name__ == "__main__":
     unittest.main()
