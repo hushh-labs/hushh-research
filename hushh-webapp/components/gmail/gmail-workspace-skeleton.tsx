@@ -24,6 +24,7 @@ export function GmailWorkspaceSkeleton({
       as="div"
       // The workspace's measure, so the first paint is not narrower than the page that replaces it.
       width={titleVisuallyHidden ? "agent" : "reading"}
+      data-one-type-scale="16-14-12"
       className={`${mailStyles.typography} ${titleVisuallyHidden ? "" : mailStyles.fullPageTitle} pb-[calc(var(--app-bottom-fixed-ui,96px)+1.25rem)] sm:pb-10 md:pb-8`}
       aria-busy="true"
       aria-label="Checking your Gmail status"
@@ -43,7 +44,7 @@ export function GmailWorkspaceSkeleton({
             <p className={`${mailStyles.sourceGroup} text-muted-foreground`}>
               Gmail
             </p>
-            <h2 className="text-lg font-semibold tracking-tight text-foreground">
+            <h2 className="text-one-heading font-semibold tracking-tight text-foreground" data-one-type-role="heading">
               Checking your Gmail status
             </h2>
             <p className={`${mailStyles.support} text-muted-foreground`}>

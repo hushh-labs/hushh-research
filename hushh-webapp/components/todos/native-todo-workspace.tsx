@@ -106,7 +106,7 @@ function NativeTodoBody({ model, presentation, fallback }: { model: NativeTodoMo
       ...(model.openSources ? [action("sources", "Task sources", () => handoff(current,
         () => latest.current.model.sourcesEnabled === true, () => latest.current.model.openSources?.()),
         { enabled: model.sourcesEnabled === true, chevron: true })] : []),
-      ...(model.openSchedules ? [action("scheduled", "Scheduled runs", () => handoff(current,
+      ...(model.openSchedules ? [action("scheduled", "Scheduled work", () => handoff(current,
         () => Boolean(latest.current.model.openSchedules), () => latest.current.model.openSchedules?.()),
         { chevron: true })] : []),
       ...(model.totalToday > 0 ? [read("today", `${model.doneToday} of ${model.totalToday} done today`)] : [])]);

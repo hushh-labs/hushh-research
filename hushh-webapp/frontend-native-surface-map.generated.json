@@ -5616,6 +5616,7 @@
         "messages.filter_people_chats",
         "messages.people_favorite_chat",
         "messages.people_mute_chat",
+        "messages.retry_shared_card",
         "messages.start_voice_call",
         "route.messages_connections"
       ],
@@ -11917,5 +11918,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "d4bdc98e785216d8abbfd909902cc845f33ebbfe32cb5084af7a637a4c56ff49"
+  "content_sha256": "88bb46a15a4664c6b718861699496007b419262969ae9d1ca8632941580ee764"
 }

@@ -151,7 +151,7 @@ export function RiaLocationMap({
             data-testid="ria-location-map-missing"
           >
             <MapPin className="h-4 w-4 text-muted-foreground" />
-            <p className="text-[13px] leading-[1.4] text-muted-foreground">
+            <p className="text-one-caption text-muted-foreground">
               {`Location unavailable — missing: ${missing.join(", ")}`}
             </p>
           </div>
@@ -160,7 +160,7 @@ export function RiaLocationMap({
 
       {routeIsUnreachable && originToOfficeMeters !== null ? (
         <p
-          className="mt-3 text-[13px] text-muted-foreground"
+          className="mt-3 text-one-caption text-muted-foreground"
           data-testid="ria-location-map-too-far"
         >
           {`About ${formatDistance(originToOfficeMeters)} from you — showing the office.`}
@@ -171,14 +171,14 @@ export function RiaLocationMap({
         <div className="mt-3 flex items-center justify-between gap-3">
           {blocked ? (
             <p
-              className="text-[13px] text-muted-foreground"
+              className="text-one-caption text-muted-foreground"
               data-testid="ria-location-map-denied"
             >
               Location is off — showing the office only.
             </p>
           ) : (
             <>
-              <p className="text-[13px] text-muted-foreground">
+              <p className="text-one-caption text-muted-foreground">
                 {status === "error"
                   ? "Couldn't get your location."
                   : "See how far the office is from you."}

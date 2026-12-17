@@ -54,6 +54,14 @@ export type MainLocationContinuation = {
   circles: string[];
   durationHours?: number;
   durationMode?: "timed" | "until_stopped";
+  shareMode?: "live" | "static_pin" | "task_bound";
+  precision?: "precise" | "approximate" | "city";
+  startsAt?: string;
+  endsAt?: string;
+  taskLabel?: string;
+  includeEta?: boolean;
+  destination?: string;
+  autoStopOnArrival?: boolean;
 };
 
 // Earlier private-pod images can still return the authored route action.

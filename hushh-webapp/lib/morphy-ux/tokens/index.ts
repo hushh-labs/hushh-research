@@ -6,3 +6,4 @@
 
 export * from "./colors";
 export * from "./surfaces";
+export * from "./one-typography";

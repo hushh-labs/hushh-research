@@ -163,9 +163,9 @@
   background: transparent;
   color: var(--app-accent);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--one-type-caption-size);
   font-weight: 550;
-  line-height: 21px;
+  line-height: 18px;
 }
 .backLink:active,
 .textAction:active {
@@ -190,9 +190,9 @@
 .messageSubject {
   margin: 0;
   overflow-wrap: anywhere;
-  font-size: 17px;
+  font-size: var(--one-type-title-size);
   font-weight: 600;
-  line-height: 24px;
+  line-height: 22px;
 }
 .messageMeta {
   margin: 0;

@@ -208,8 +208,10 @@ def test_analyze_stream_requires_explicit_round_phase_metadata():
 def test_analyze_stream_handles_round_start_and_starts_round_one():
     analyze_source = (_ROOT / "api/routes/kai/stream.py").read_text(encoding="utf-8")
 
-    assert '{"debate_round", "round_start"}' in analyze_source
-    assert "current_round = 1" in analyze_source
+    assert '"round_start"' in analyze_source
+    assert '"debate_round"' in analyze_source
+    assert '"round": 1' in analyze_source
+    assert "run_adk_committee_debate(" in analyze_source
 
 
 def test_analyze_timeout_is_based_on_stream_inactivity_not_wall_clock():
@@ -225,15 +227,17 @@ def test_analyze_timeout_is_based_on_stream_inactivity_not_wall_clock():
 
 def test_analyze_stream_emits_agent_start_before_parallel_analysis_calls():
     analyze_source = (_ROOT / "api/routes/kai/stream.py").read_text(encoding="utf-8")
+    gen_source = analyze_source[analyze_source.index("async def analyze_stream_generator") :]
 
-    gather_index = analyze_source.index("concurrent_results = await asyncio.gather")
-    fundamental_start_index = analyze_source.index('"agent": "fundamental"')
-    sentiment_start_index = analyze_source.index('"agent": "sentiment"')
-    valuation_start_index = analyze_source.index('"agent": "valuation"')
+    committee_index = gen_source.index("debate_engine.run_adk_committee_debate(")
+    dossier_index = gen_source.index("_load_stream_committee_dossier(")
+    fundamental_start_index = gen_source.index('"agent": "fundamental"')
+    sentiment_start_index = gen_source.index('"agent": "sentiment"')
+    valuation_start_index = gen_source.index('"agent": "valuation"')
 
-    assert fundamental_start_index < gather_index
-    assert sentiment_start_index < gather_index
-    assert valuation_start_index < gather_index
+    assert fundamental_start_index < dossier_index < committee_index
+    assert sentiment_start_index < dossier_index < committee_index
+    assert valuation_start_index < dossier_index < committee_index
 
 
 def test_single_repair_pass_inserts_missing_commas_and_balances_braces():

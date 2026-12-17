@@ -82,6 +82,13 @@ def hushh_tool(scope: str, name: Optional[str] = None):
                 from hushh_mcp.services.pod_consent_client import require_owner_scope
 
                 exact_scope = scope.value if hasattr(scope, "value") else str(scope)
+                if exact_scope == "cap.location.live.view":
+                    from hushh_mcp.services.pod_owner_read_ports import OwnerFeedLocationPort
+
+                    location_port = ctx.service_ports.get("location")
+                    if isinstance(location_port, OwnerFeedLocationPort):
+                        await location_port.authorize_owner_tool(ctx.user_id, ctx.consent_token)
+                        return
                 if exact_scope == "agent.nav.review":
                     from hushh_mcp.services.pod_owner_read_ports import OwnerFeedConsentCenterPort
 

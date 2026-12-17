@@ -323,7 +323,7 @@ export default function RiaClientsPage() {
                                 "Investor"}
                             </p>
                             {client.isTestProfile ? (
-                              <span className="shrink-0 rounded-full border border-[color:var(--foundation-accent-border)] bg-[color:var(--foundation-accent-surface)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.16em] text-[color:var(--ria-gold)]">
+                              <span className="shrink-0 rounded-full border border-[color:var(--foundation-accent-border)] bg-[color:var(--foundation-accent-surface)] px-2 py-0.5 text-one-action font-semibold uppercase tracking-[0.16em] text-[color:var(--ria-gold)]">
                                 Test
                               </span>
                             ) : null}
@@ -337,7 +337,7 @@ export default function RiaClientsPage() {
                         <div className="flex shrink-0 items-center gap-2">
                           <Badge
                             className={cn(
-                              "text-[10px]",
+                              "text-one-caption",
                               statusBadgeClass(client.status),
                             )}
                           >
