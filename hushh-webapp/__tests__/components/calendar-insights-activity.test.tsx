@@ -36,8 +36,8 @@ const planning = meeting("plan", "Planning", "default", "2026-10-02T12:00:00Z", 
   outcome: "Approve the workspace", attendees: [{ email: "lin@example.com", display_name: "Lin" }],
 });
 
-function workspace() {
-  return render(<CalendarInsightsActivity userId="owner" accounts={[...accounts]} scope="all" today={today} zone={zone} now={now}
+function workspace(coverageLimited = false) {
+  return render(<CalendarInsightsActivity userId="owner" accounts={[...accounts]} scope="all" today={today} zone={zone} now={now} coverageLimited={coverageLimited}
     getIdToken={async () => "firebase-token"} getVaultOwnerToken={() => "owner-token"} />);
 }
 
@@ -62,6 +62,40 @@ describe("Calendar Insights Calendar-only workspace", () => {
     expect(await screen.findByText(/second@example.com could only be checked in part/)).toBeVisible();
     expect(screen.getByRole("button", { name: /Protect 2h focus/ })).toBeDisabled();
     expect(screen.queryByText("Release review")).toBeNull();
+  });
+
+  it("shows weekly and history results while other slices are still pending", async () => {
+    let finishActivity!: (value: unknown) => void;
+    let finishHistory!: (value: unknown) => void;
+    const activity = new Promise(resolve => { finishActivity = resolve; });
+    const history = new Promise(resolve => { finishHistory = resolve; });
+    mocks.read.mockImplementation(({ accountId, mode }) => {
+      if (accountId === "default") {
+        return mode === "activity"
+          ? Promise.resolve({ complete: true, next_offset: null, events: [product] })
+          : history;
+      }
+      return mode === "activity" ? activity : Promise.resolve({ complete: true, next_offset: null, events: [release] });
+    });
+    workspace();
+    expect(await screen.findByText("0.5 hrs")).toBeVisible();
+    expect(await screen.findByText("Estimate from available calendars")).toBeVisible();
+    expect(await screen.findByRole("button", { name: /Wednesday, October 14.*30m meetings/ })).toBeVisible();
+    expect(await screen.findByText("Release review")).toBeVisible();
+    expect(screen.getByRole("button", { name: /Protect 2h focus/ })).toBeDisabled();
+    finishActivity({ complete: true, next_offset: null, events: [design] });
+    finishHistory({ complete: false, next_offset: null, events: [planning] });
+    expect(await screen.findByText("Planning")).toBeVisible();
+    expect(await screen.findByText(/Limited coverage for meeting history/)).toBeVisible();
+    expect(screen.getByRole("button", { name: /Protect 2h focus/ })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Shorten to 25m" })).toBeVisible();
+  });
+
+  it("shows checked calendars without allowing a focus write when account inventory is incomplete", async () => {
+    workspace(true);
+    expect(await screen.findByText("1 hrs")).toBeVisible();
+    expect(await screen.findByText("Estimate from available calendars")).toBeVisible();
+    expect(screen.getByRole("button", { name: /Protect 2h focus/ })).toBeDisabled();
   });
 
   it("checks all calendars, names the writable destination, and waits for explicit confirmation", async () => {
