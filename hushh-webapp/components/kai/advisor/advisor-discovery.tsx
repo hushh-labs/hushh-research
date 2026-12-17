@@ -10,6 +10,14 @@ import { Map as MapPinIcon, Search as SearchIcon, X } from "@/components/icons";
 import { advisorRequest } from "@/lib/advisor-review/service";
 import type { AdvisorCandidate } from "@/lib/advisor-review/contract";
 import { advisorServiceLabel } from "@/lib/advisor-review/matching";
+import {
+  buildAdvisorPersonaFitLine,
+  formatAdvisorNumericFee,
+  formatAdvisorRatingState,
+  rankAdvisorsForPersona,
+  type AdvisorPersonaKind,
+  type AdvisorPortfolioSignals,
+} from "@/lib/advisor-review/persona-ranking";
 import { buildPersonProfileRoute } from "@/lib/navigation/routes";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import type { AdvisorSearchResult } from "@/lib/services/advisor-directory-service";
@@ -38,9 +46,16 @@ const SEARCH_RADIUS_OPTIONS = [
   { value: "25", label: "25 miles" },
 ] as const;
 
-export function AdvisorDiscovery({ context, onChoose }: {
+export function AdvisorDiscovery({
+  context,
+  onChoose,
+  persona = null,
+  portfolioSignals,
+}: {
   context: FinanceShareContext;
   onChoose: (person: AdvisorCandidate) => void;
+  persona?: AdvisorPersonaKind | string | null;
+  portfolioSignals?: AdvisorPortfolioSignals;
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -110,7 +125,8 @@ export function AdvisorDiscovery({ context, onChoose }: {
     failed.current = null;
     if (page === 1) setResult(null);
     try {
-      const value = await advisorRequest<Result>(context, "/candidates", "POST", { ...criteria, page }, controller.signal);
+      const requestPayload = persona ? { ...criteria, page, persona } : { ...criteria, page };
+      const value = await advisorRequest<Result>(context, "/candidates", "POST", requestPayload, controller.signal);
       if (context.isCurrent() && run.current === version && !controller.signal.aborted) {
         setResult(previous => ({
           ...value,
@@ -131,7 +147,7 @@ export function AdvisorDiscovery({ context, onChoose }: {
         setBusy(false);
       }
     }
-  }, [context, dedupeAdvisors]);
+  }, [context, dedupeAdvisors, persona]);
   useEffect(() => {
     reset();
     if (!recommendations.enabled) {
@@ -196,9 +212,13 @@ export function AdvisorDiscovery({ context, onChoose }: {
           return { person: advisor, description: match?.reason || advisor.bio || "Verified advisor" };
         })
     : [];
-  const browseRows = !recommending
-    ? (result?.items ?? []).map(person => ({ person, description: person.bio || "Verified advisor" }))
+  const rankedBrowseItems = !recommending
+    ? rankAdvisorsForPersona(result?.items ?? [], persona, portfolioSignals)
     : [];
+  const browseRows = rankedBrowseItems.map(person => ({
+    person,
+    description: person.bio || "Verified advisor",
+  }));
   const totalRenderedRows = recommending
     ? primaryMatchedRows.length + fallbackRecommendedRows.length
     : browseRows.length;
@@ -214,13 +234,9 @@ export function AdvisorDiscovery({ context, onChoose }: {
         : person.regulator
           ? `${person.regulator} verified`
           : "Verified advisor";
-    const feeLabel = person.feeSummary || (person.feeStructure?.length ? person.feeStructure.join(", ") : "Fee schedule per Form ADV");
-    const ratingLabel =
-      typeof person.rating === "number" && Number.isFinite(person.rating) && (person.reviewCount ?? 0) > 0
-        ? `★ ${person.rating.toFixed(1)} (${person.reviewCount})`
-        : notCurrentlyRegistered
-          ? "No reviews yet"
-          : "Verified · No reviews yet";
+    const feeLabel = formatAdvisorNumericFee(person);
+    const ratingLabel = formatAdvisorRatingState(person, notCurrentlyRegistered);
+    const personaFitLine = buildAdvisorPersonaFitLine(person, persona, portfolioSignals);
     const trustParts = [
       person.firmName || null,
       regLabel,
@@ -250,6 +266,12 @@ export function AdvisorDiscovery({ context, onChoose }: {
               data-testid="advisor-trust-metadata"
             >
               {trustParts.join(" · ")}
+            </span>
+            <span
+              className="block whitespace-normal break-words leading-snug text-[11px] font-medium text-primary/90"
+              data-testid="advisor-persona-fit-line"
+            >
+              {personaFitLine}
             </span>
             <span className="block whitespace-normal break-words ui-text-helper-text">
               {person.ready ? description : "Secure introduction unavailable"}

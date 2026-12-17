@@ -185,12 +185,12 @@ function formatAgentVoteLabel(agent: string): string {
 function normalizeVoteDisplay(vote: string): { label: string; tone: "positive" | "negative" | "neutral" } {
   const lower = String(vote || "").trim().toLowerCase();
   if (["buy", "bullish", "undervalued", "outperform", "strong_buy"].includes(lower)) {
-    return { label: lower === "buy" ? "BUY" : lower.toUpperCase(), tone: "positive" };
+    return { label: "Buy", tone: "positive" };
   }
   if (["sell", "reduce", "bearish", "overvalued", "underperform"].includes(lower)) {
-    return { label: lower.toUpperCase(), tone: "negative" };
+    return { label: "Sell", tone: "negative" };
   }
-  return { label: lower ? lower.toUpperCase() : "HOLD", tone: "neutral" };
+  return { label: "Hold", tone: "neutral" };
 }
 
 function resolvePriceTargets(rawCard: Record<string, unknown>): {
