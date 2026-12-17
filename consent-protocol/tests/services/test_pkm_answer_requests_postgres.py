@@ -333,6 +333,42 @@ class StubResolver:
         return self.scopes
 
 
+async def test_main_request_rolls_back_authority_and_feed_if_its_card_fails(
+    answer_engine, monkeypatch
+):
+    from uuid import uuid4
+
+    service = PkmAnswerRequestService(_db(answer_engine))
+    request_id = str(uuid4())
+
+    def fail_card(connection, requester, owner, identifier):
+        assert (requester, owner, identifier) == (REQUESTER, OWNER, request_id)
+        assert connection.in_transaction()
+        assert (
+            connection.execute(
+                text("SELECT count(*) FROM pkm_answer_requests WHERE request_id=CAST(:id AS UUID)"),
+                {"id": identifier},
+            ).scalar_one()
+            == 1
+        )
+        raise RuntimeError("synthetic card failure")
+
+    monkeypatch.setattr(service, "_mirror_request", fail_card)
+    with pytest.raises(RuntimeError, match="synthetic card failure"):
+        await service.create(
+            requester_user_id=REQUESTER,
+            owner_user_id=OWNER,
+            question="What are your food preferences?",
+            client_request_id=request_id,
+            mirror_to_people=True,
+        )
+    with answer_engine.connect() as connection:
+        assert (
+            connection.execute(text("SELECT count(*) FROM pkm_answer_requests")).scalar_one() == 0
+        )
+        assert connection.execute(text("SELECT count(*) FROM feed_events")).scalar_one() == 0
+
+
 async def test_question_retry_is_atomic_and_does_not_reopen_or_duplicate_feed(answer_engine):
     from uuid import uuid4
 
@@ -433,6 +469,70 @@ async def test_identical_pending_questions_from_different_operations_are_not_acc
     assert replay["requestId"] == first["requestId"] and replay["status"] == "cancelled"
     replacement = await service.create(**terms, client_request_id=str(uuid4()))
     assert replacement["requestId"] != first["requestId"]
+
+
+@pytest.mark.parametrize("engagement_mode", ["immediate", "owner_deferred"])
+async def test_mirrored_question_retry_preserves_duplicate_and_terminal_state(
+    answer_engine, monkeypatch, engagement_mode
+):
+    from uuid import uuid4
+
+    service = PkmAnswerRequestService(_db(answer_engine))
+    with answer_engine.begin() as connection:
+        connection.execute(text("DROP TABLE IF EXISTS test_mirror_receipts"))
+        connection.execute(text("CREATE TABLE test_mirror_receipts (request_id UUID PRIMARY KEY)"))
+
+    def record_card(connection, requester, owner, identifier):
+        assert (requester, owner) == (REQUESTER, OWNER)
+        connection.execute(
+            text(
+                "INSERT INTO test_mirror_receipts VALUES (CAST(:id AS UUID)) ON CONFLICT DO NOTHING"
+            ),
+            {"id": identifier},
+        )
+
+    monkeypatch.setattr(service, "_mirror_request", record_card)
+    operation = str(uuid4())
+    terms = {
+        "requester_user_id": REQUESTER,
+        "owner_user_id": OWNER,
+        "question": "Please share the signed agreement.",
+        "client_request_id": operation,
+        "engagement_mode": engagement_mode,
+        "mirror_to_people": True,
+        "prevent_pending_duplicate": True,
+    }
+    results = await asyncio.gather(service.create(**terms), service.create(**terms))
+    assert all(result["requestId"] == operation for result in results)
+    with pytest.raises(AnswerRequestError, match="request_already_pending"):
+        await service.create(**{**terms, "client_request_id": str(uuid4())})
+    with answer_engine.begin() as connection:
+        assert (
+            connection.execute(text("SELECT count(*) FROM test_mirror_receipts")).scalar_one() == 1
+        )
+        assert (
+            connection.execute(text("SELECT count(*) FROM pkm_answer_requests")).scalar_one() == 1
+        )
+        connection.execute(
+            text("UPDATE pkm_answer_requests SET status='cancelled',cancelled_at=clock_timestamp()")
+        )
+    replay = await service.create(**terms)
+    assert replay["requestId"] == operation
+    if engagement_mode == "owner_deferred":
+        assert replay["status"] == "cancelled"
+    else:
+        assert "status" not in replay
+    with answer_engine.connect() as connection:
+        assert (
+            connection.execute(
+                text("SELECT status FROM pkm_answer_requests WHERE request_id=CAST(:id AS UUID)"),
+                {"id": operation},
+            ).scalar_one()
+            == "cancelled"
+        )
+        assert (
+            connection.execute(text("SELECT count(*) FROM test_mirror_receipts")).scalar_one() == 1
+        )
 
 
 @pytest.mark.parametrize(

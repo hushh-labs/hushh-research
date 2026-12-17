@@ -420,6 +420,18 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
 
     # --------------------------------------------------------------- create
 
+    @staticmethod
+    def _mirror_request(connection, requester: str, owner: str, request_id: str) -> None:
+        from hushh_mcp.services.people_card_mirror import mirror_people_card
+
+        mirror_people_card(
+            connection,
+            sender=requester,
+            recipient=owner,
+            kind="answer-request",
+            resource_id=request_id,
+        )
+
     async def create(
         self,
         *,
@@ -433,6 +445,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
         format_preference: str = "either",
         offered_amount_cents: int | None = None,
         remind_monthly: bool = False,
+        mirror_to_people: bool = False,
         prevent_pending_duplicate: bool = False,
     ) -> dict[str, Any]:
         text_question = canonical_question(question)
@@ -497,15 +510,23 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 )
             )
 
-        def reuse(previous):
+        def reuse(connection, previous):
             nonlocal saved_status, saved_negotiation_state
             if prevent_pending_duplicate:
                 saved_status = previous["status"]
                 saved_negotiation_state = previous["negotiation_state"]
+            if mirror_to_people:
+                self._mirror_request(
+                    connection, requester_user_id, owner_user_id, str(previous["request_id"])
+                )
             return str(previous["request_id"])
 
         def insert(connection):
             nonlocal newly_inserted
+            if mirror_to_people:
+                from hushh_mcp.services.connection_graph_service import lock_connection_graph_users
+
+                lock_connection_graph_users(connection, user_ids=[requester_user_id, owner_user_id])
             self._require_active_connection(connection, owner_user_id, requester_user_id)
             if prevent_pending_duplicate:
                 # Serialize only this actor pair, without persisting question hashes.
@@ -540,7 +561,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                             raise AnswerRequestError("retry_conflict")
                         # A replay of a cancelled UUID stays cancelled. Only a new
                         # confirmed operation may start again after a terminal state.
-                        return reuse(previous)
+                        return reuse(connection, previous)
                 existing = (
                     connection.execute(
                         text("""SELECT request_id FROM pkm_answer_requests
@@ -621,7 +642,7 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 )
                 if previous is None or not same_reviewed_terms(previous):
                     raise AnswerRequestError("retry_conflict")
-                return reuse(previous)
+                return reuse(connection, previous)
             request_id = str(row["request_id"])
             self._feed(
                 connection,
@@ -631,6 +652,8 @@ class PkmAnswerRequestService(ExternalConnectorLifecycleStore):
                 status=initial_status,
             )
             newly_inserted = True
+            if mirror_to_people:
+                self._mirror_request(connection, requester_user_id, owner_user_id, request_id)
             return request_id
 
         request_id = await self._transaction(insert)

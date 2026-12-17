@@ -549,6 +549,7 @@ class InformationRequestService:
         connector_key_id: str,
         idempotency_key: str,
         price_binding: str | None = None,
+        mirror_to_people: bool = False,
         prevent_pending_duplicate: bool = False,
     ) -> dict[str, Any]:
         if price_binding is not None:
@@ -564,8 +565,27 @@ class InformationRequestService:
                 connector_key_id=connector_key_id,
                 idempotency_key=idempotency_key,
                 price_binding=price_binding,
+                **({"mirror_to_people": True} if mirror_to_people else {}),
                 **({"prevent_pending_duplicate": True} if prevent_pending_duplicate else {}),
             )
+        if mirror_to_people and not prevent_pending_duplicate and self._connection is None:
+            from db.connection import get_pool
+
+            pool = await get_pool()
+            async with pool.acquire() as connection, connection.transaction():
+                scoped = InformationRequestService(
+                    profiles=self._profiles, consent_db=self._consent, connection=connection
+                )
+                return await scoped._create(
+                    requester_user_id=requester_user_id,
+                    person_ref=person_ref,
+                    scope_refs=scope_refs,
+                    purpose=purpose,
+                    duration_seconds=duration_seconds,
+                    connector_key_id=connector_key_id,
+                    idempotency_key=idempotency_key,
+                    mirror_to_people=True,
+                )
         create = self._create_unpriced if prevent_pending_duplicate else self._create
         return await create(
             requester_user_id=requester_user_id,
@@ -575,6 +595,7 @@ class InformationRequestService:
             duration_seconds=duration_seconds,
             connector_key_id=connector_key_id,
             idempotency_key=idempotency_key,
+            **({"mirror_to_people": True} if mirror_to_people else {}),
             **({"prevent_pending_duplicate": True} if prevent_pending_duplicate else {}),
         )
 
@@ -639,6 +660,7 @@ class InformationRequestService:
         connector_key_id: str,
         idempotency_key: str,
         reviewed_prices: dict | None = None,
+        mirror_to_people: bool = False,
         prevent_pending_duplicate: bool = False,
     ) -> dict[str, Any]:
         if not 1 <= len(scope_refs) <= 50 or len(set(scope_refs)) != len(scope_refs):
@@ -667,7 +689,7 @@ class InformationRequestService:
 
         async def lookup_creation() -> list[dict[str, Any]]:
             return await self._rows(
-                """SELECT bundle_id, request_fingerprint FROM one_information_request_bundles
+                """SELECT bundle_id, request_fingerprint, subject_user_id FROM one_information_request_bundles
                    WHERE requester_user_id = :requester AND idempotency_hash = :idem LIMIT 1""",
                 {"requester": requester_user_id, "idem": idem_hash},
             )
@@ -702,6 +724,18 @@ class InformationRequestService:
             if completed and completed[0]["creation_complete"]:
                 # Acknowledgement is not a new request: current tariff/catalog
                 # or connector changes cannot reopen or reprice this operation.
+                if mirror_to_people:
+                    from hushh_mcp.services.people_card_mirror import mirror_people_card_async
+
+                    if self._connection is None:
+                        raise RuntimeError("people_card_requires_transaction")
+                    await mirror_people_card_async(
+                        self._connection,
+                        sender=requester_user_id,
+                        recipient=str(existing[0]["subject_user_id"]),
+                        kind="info-request",
+                        resource_id=bundle_id,
+                    )
                 return await self.get(requester_user_id=requester_user_id, bundle_id=bundle_id)
             # An incomplete legacy write still needs the existing repair path.
             # It revalidates live authority and only fills missing request events.
@@ -727,6 +761,16 @@ class InformationRequestService:
         ):
             raise InformationRequestError(UNREQUESTABLE_MESSAGE, status_code=403)
         subject_user_id = str(subject.get("user_id") or "")
+        if mirror_to_people:
+            from hushh_mcp.services.connection_graph_service import (
+                lock_connection_graph_users_async,
+            )
+
+            if self._connection is None:
+                raise RuntimeError("people_card_requires_transaction")
+            await lock_connection_graph_users_async(
+                self._connection, user_ids=[requester_user_id, subject_user_id]
+            )
         # Only a complete operation can replay before current pricing checks.
         # Repairing an incomplete legacy write still requires current free terms.
         if reviewed_prices is None:
@@ -889,6 +933,16 @@ class InformationRequestService:
                     ),
                 },
                 **({"connection": self._connection} if self._connection is not None else {}),
+            )
+        if mirror_to_people:
+            from hushh_mcp.services.people_card_mirror import mirror_people_card_async
+
+            await mirror_people_card_async(
+                self._connection,
+                sender=requester_user_id,
+                recipient=subject_user_id,
+                kind="info-request",
+                resource_id=bundle_id,
             )
         return await self.get(requester_user_id=requester_user_id, bundle_id=bundle_id)
 

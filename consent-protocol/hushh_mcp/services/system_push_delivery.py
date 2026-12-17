@@ -302,7 +302,7 @@ def _notification(conn, event: dict, source: dict) -> dict:
         )
         body = f"{label} {summary}"
         notification_type = "location_access_request"
-        link = f"/one/location?section=approvals&requestId={source['id']}"
+        link = "/"
         tag = f"one-location-request:{source['id']}"
     elif kind == "connection_request":
         from hushh_mcp.branding import connection_request_body

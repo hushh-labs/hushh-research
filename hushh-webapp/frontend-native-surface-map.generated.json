@@ -5615,10 +5615,13 @@
         "messages.ask_question",
         "messages.copy_text",
         "messages.edit_circle_description",
+        "messages.filter_people_chats",
+        "messages.people_favorite_chat",
         "messages.people_mute_chat",
         "messages.request_card",
         "messages.retry_shared_card",
         "messages.start_voice_call",
+        "messages.withdraw_location_request",
         "route.messages_connections"
       ],
       "api_dependencies": [],
@@ -11919,5 +11922,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "0eb81e75cdf6c82353caf368cc06b0c658ef6edaa40811d0ae63abf07fc10a05"
+  "content_sha256": "5aaadfd5dc388a70aa934a3e0c64519845c2fea09c0a5c6299f381361a7e8986"
 }

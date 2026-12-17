@@ -19,6 +19,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -178,7 +179,8 @@ export function DirectMessageSharedLedgerProvider({
     setConsentRevision((rev) => rev + 1);
   }, [ownerScopeKey]);
 
-  useEffect(() => {
+  // Fence the owner before child cards begin their passive ledger reads.
+  useLayoutEffect(() => {
     if (prevLocationScopeRef.current === ownerScopeKey) return;
     prevLocationScopeRef.current = ownerScopeKey;
     locationGenerationRef.current += 1;

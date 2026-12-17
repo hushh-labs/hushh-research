@@ -129,6 +129,48 @@ def incoming_requests(cards_db):
     return db, shares, WalletCardRequestService(db=db)
 
 
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_wallet_request_push_opens_main_and_checks_live_request(
+    incoming_requests, monkeypatch, cancelled
+):
+    from hushh_mcp.services import direct_message_notifications as worker
+
+    db, _, requests = incoming_requests
+    target = str(
+        db.execute_raw(
+            "SELECT public_person_ref FROM actor_profiles WHERE user_id='alice'", {}
+        ).data[0]["public_person_ref"]
+    )
+    request = requests.create("bob", target, str(uuid.uuid4()))
+    if cancelled:
+        requests.decide("bob", request["id"], "cancelled")
+    with db.engine.begin() as conn:
+        conn.execute(text("UPDATE direct_message_push_outbox SET due_at=now()"))
+    monkeypatch.setattr(worker, "get_db", lambda: db)
+    delivered = []
+    previews = []
+    monkeypatch.setattr(
+        worker, "seal_preview", lambda _key, _id, _context, preview: previews.append(preview)
+    )
+
+    def deliver(_db, user, **kwargs):
+        if kwargs["eligible"](True):
+            kwargs["preview_for"]({"preview_public_key": "test", "preview_key_id": "test"})
+            delivered.append((user, kwargs["kind"], kwargs["link"], kwargs["data"]))
+        return True
+
+    monkeypatch.setattr(worker, "deliver_chat_push", deliver)
+    worker.dispatch_direct_message_pushes()
+    if cancelled:
+        assert delivered == []
+    else:
+        assert len(delivered) == 1
+        user, kind, link, data = delivered[0]
+        assert (user, kind, link) == ("alice", "wallet_card_request", "/")
+        assert "route_token" not in data
+        assert previews[0]["text"] == "A connection requested access to a card"
+
+
 def test_card_request_is_metadata_only_targeted_and_not_folded_into_later_messages(
     incoming_requests,
 ):

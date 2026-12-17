@@ -161,12 +161,16 @@ class _Service(InformationRequestService):
                     )
                 }
             ]
-        if "SELECT bundle_id, request_fingerprint FROM one_information_request_bundles" in sql:
+        if (
+            "SELECT bundle_id, request_fingerprint, subject_user_id FROM one_information_request_bundles"
+            in sql
+        ):
             return (
                 [
                     {
                         "bundle_id": self.bundle["bundle_id"],
                         "request_fingerprint": self.bundle["request_fingerprint"],
+                        "subject_user_id": self.bundle["subject_user_id"],
                     }
                 ]
                 if self.bundle and self.bundle.get("idempotency_hash") == params["idem"]
@@ -267,6 +271,27 @@ async def test_accepted_operation_replays_before_changed_catalog_key_or_tariff(m
     unavailable.assert_not_awaited()
 
 
+async def test_existing_information_retry_with_duplicate_guard_also_mirrors(monkeypatch):
+    from hushh_mcp.services import people_card_mirror
+
+    service = _Service()
+    original = await service.create(**_CREATE, prevent_pending_duplicate=True)
+    connection = object()
+    service._connection = connection
+    mirror = AsyncMock()
+    monkeypatch.setattr(people_card_mirror, "mirror_people_card_async", mirror)
+    replay = await service.create(**_CREATE, prevent_pending_duplicate=True, mirror_to_people=True)
+    assert replay["bundleId"] == original["bundleId"]
+    mirror.assert_awaited_once_with(
+        connection,
+        sender=_CREATE["requester_user_id"],
+        recipient=service.bundle["subject_user_id"],
+        kind="info-request",
+        resource_id=original["bundleId"],
+    )
+    assert len([event for event in service.consent.ledger if event["action"] == "REQUESTED"]) == 1
+
+
 async def test_incomplete_messages_replay_still_requires_current_free_terms(monkeypatch):
     service = _Service()
     await service.create(**_CREATE)
@@ -365,6 +390,85 @@ async def test_legacy_partial_retry_keeps_original_item_scope_order(monkeypatch)
         service.consent.events[item["request_id"]]["scope"] == item["scope"]
         for item in service.items
     )
+
+
+@pytest.mark.asyncio
+async def test_main_create_borrows_one_transaction_and_propagates_card_failure(monkeypatch):
+    from contextlib import asynccontextmanager
+
+    import db.connection
+
+    original = InformationRequestService
+    marker = object()
+    state = {"active": False, "rolled_back": False}
+
+    @asynccontextmanager
+    async def transaction():
+        state["active"] = True
+        try:
+            yield
+        except RuntimeError:
+            state["rolled_back"] = True
+            raise
+        finally:
+            state["active"] = False
+
+    connection = SimpleNamespace(transaction=transaction)
+
+    @asynccontextmanager
+    async def acquire():
+        yield connection
+
+    async def create_in_transaction(**kwargs):
+        assert state["active"]
+        assert kwargs["mirror_to_people"] is True
+        raise RuntimeError("synthetic mirror failure")
+
+    def scoped(**kwargs):
+        assert kwargs["connection"] is connection
+        assert kwargs["profiles"] is marker
+        return SimpleNamespace(_create=create_in_transaction)
+
+    monkeypatch.setattr(
+        db.connection, "get_pool", AsyncMock(return_value=SimpleNamespace(acquire=acquire))
+    )
+    monkeypatch.setattr(information_request_module, "InformationRequestService", scoped)
+    service = original(profiles=marker, consent_db=marker)
+    with pytest.raises(RuntimeError, match="synthetic mirror failure"):
+        await service.create(
+            requester_user_id="requester",
+            person_ref="person",
+            scope_refs=["scope"],
+            purpose="Synthetic request",
+            duration_seconds=3600,
+            connector_key_id="key",
+            idempotency_key="synthetic-idempotency-key",
+            mirror_to_people=True,
+        )
+    assert state == {"active": False, "rolled_back": True}
+
+
+@pytest.mark.asyncio
+async def test_paid_create_keeps_mirror_and_duplicate_guards_together(monkeypatch):
+    from hushh_mcp.services import information_request_prices
+
+    create = AsyncMock(return_value={"bundleId": "synthetic"})
+    monkeypatch.setattr(information_request_prices, "create_reviewed_request", create)
+    service = InformationRequestService(profiles=object(), consent_db=object())
+    await service.create(
+        requester_user_id="requester",
+        person_ref="person",
+        scope_refs=["scope"],
+        purpose="Synthetic request",
+        duration_seconds=3600,
+        connector_key_id="key",
+        idempotency_key="synthetic-idempotency-key",
+        price_binding="price",
+        mirror_to_people=True,
+        prevent_pending_duplicate=True,
+    )
+    assert create.await_args.kwargs["mirror_to_people"] is True
+    assert create.await_args.kwargs["prevent_pending_duplicate"] is True
 
 
 async def _granted_service() -> tuple[_Service, str, str]:

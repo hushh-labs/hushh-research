@@ -168,6 +168,7 @@ def execute_location_chat_plan(
         return LocationChatPlanService(_service()).execute(
             user_id=_user_id(token_data),
             plan_id=str(plan_id),
+            mirror_to_people=True,
             **payload.model_dump(),
         )
     except Exception as exc:

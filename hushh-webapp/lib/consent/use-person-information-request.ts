@@ -20,7 +20,7 @@ export type PersonInformationDraft = {
  * Keys and credentials stay in this mount's memory. Retries of an unchanged
  * draft reconcile a lost acknowledgement instead of creating another request.
  */
-export function usePersonInformationRequest(personRef: string, { preventPendingDuplicate = false }: { preventPendingDuplicate?: boolean } = {}) {
+export function usePersonInformationRequest(personRef: string, { preventPendingDuplicate = false, mirrorToPeople = false }: { preventPendingDuplicate?: boolean; mirrorToPeople?: boolean } = {}) {
   const { user, userId } = useAuth();
   const { vaultKey, vaultOwnerToken, isVaultUnlocked } = useVault();
   const [pending, setPending] = useState(false);
@@ -106,6 +106,7 @@ export function usePersonInformationRequest(personRef: string, { preventPendingD
               personRef, scopeRefs, purpose, durationSeconds: draft.durationHours * 3600,
               connectorKeyId: connector.connector_key_id, idempotencyKey, vaultOwnerToken,
               priceBinding: draft.priceBinding,
+              ...(mirrorToPeople ? { mirrorToPeople: true } : {}),
               ...(preventPendingDuplicate ? { preventPendingDuplicate: true } : {}),
               signal: controller.signal,
             });

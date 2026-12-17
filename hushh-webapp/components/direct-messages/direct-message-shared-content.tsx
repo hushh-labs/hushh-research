@@ -19,10 +19,12 @@ import {
   infoRequestReference,
   isPeopleShareReference,
   locationShareReference,
+  locationRequestReference,
 } from "@/lib/direct-messages/shared-content-contract";
 import { AnswerRequestCard } from "@/components/consent/answer-request-card";
 import { DirectMessageInfoRequestCard } from "./direct-message-info-request-card";
 import { DirectMessageLocationShareCard } from "./direct-message-location-share-card";
+import { DirectMessageLocationRequestCard } from "./direct-message-location-request-card";
 import { messageSearchRanges } from "@/lib/direct-messages/message-search";
 
 /** Per-card crash isolation so a stale or malformed authorization card never crashes a conversation. */
@@ -129,6 +131,12 @@ export function DirectMessageSharedContent({
       </SharedCardErrorBoundary>
     );
   }
+  const locationRequest = locationRequestReference(content);
+  if (locationRequest) return (
+    <SharedCardErrorBoundary fallbackLabel="This location request">
+      <DirectMessageLocationRequestCard requestId={locationRequest} senderIsViewer={senderIsViewer} />
+    </SharedCardErrorBoundary>
+  );
   const locationShare = locationShareReference(content);
   if (locationShare) {
     return (

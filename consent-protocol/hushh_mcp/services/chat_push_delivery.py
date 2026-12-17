@@ -256,7 +256,9 @@ def deliver_chat_push(
                 "event": event_id,
                 "device": row["device_id"],
                 "user": user,
-                "direct": data.get("direct_message_id") if kind == "direct_message" else None,
+                "direct": data.get("direct_message_id")
+                if kind in {"direct_message", "wallet_card_request"}
+                else None,
                 "circle": event_id.split(":")[-1] if kind == "location_circle_message" else None,
             }
             if conn.execute(
@@ -327,9 +329,15 @@ def deliver_chat_push(
                     token=row["token"],
                     platform=row["platform"],
                     data=payload,
-                    title="New message" if kind == "direct_message" else "Circle chat",
+                    title="Card request"
+                    if kind == "wallet_card_request"
+                    else "New message"
+                    if kind == "direct_message"
+                    else "Circle chat",
                     body=(
-                        f"{counts['chat_unread_count']} unread messages"
+                        "A connection requested access to a card"
+                        if kind == "wallet_card_request"
+                        else f"{counts['chat_unread_count']} unread messages"
                         if int(counts.get("chat_unread_count", "0")) > 1
                         else "You have a new message"
                         if kind == "direct_message"

@@ -318,7 +318,8 @@ def test_event_umbrella_notify_only_never_wakes_microvm_and_sends_zero_pii(monke
     coalescer.record_trigger.assert_not_called()
     assert len(captured) == 1
     assert captured[0]["include_user_id"] is False
-    assert "req-abc" in captured[0]["deep_link"]
+    assert captured[0]["deep_link"] == "/"
+    assert captured[0]["data"]["request_id"] == "req-abc"
 
 
 def test_event_umbrella_rejects_forbidden_pii_metadata_synchronously():
