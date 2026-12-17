@@ -3601,7 +3601,7 @@ export default function ConnectPageClient() {
                                   {contactSync.syncing ? "Syncing\u2026" : "Sync contacts"}
                                 </Button>
                               ) : null}
-                              <Button type="button" size="compact" variant={contactSync.available ? "outline" : undefined}
+                              <Button type="button" size="compact" variant={contactSync.available ? "muted" : undefined}
                                 data-voice-control-id="connect-empty-find-people"
                                 onClick={() => { setConnectionView("discover"); setTab("people"); commitSurface("all"); }}>
                                 Find people
