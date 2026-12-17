@@ -280,3 +280,62 @@ async def test_route_acknowledges_only_validated_renewal(monkeypatch, owner_proo
     )
     assert result["renewalValidated"] is True
     renew.assert_awaited_once_with("renewal-owner", prior.token)
+
+
+async def test_passphrase_change_revokes_other_owner_sessions_and_blocks_their_renewal(
+    ledger, owner_proof, monkeypatch
+):
+    from hushh_mcp.consent.token import is_token_revoked
+    from hushh_mcp.services import consent_db
+
+    service, _, grant, _ = ledger
+    monkeypatch.setattr(consent_db, "append_event_receipt", AsyncMock())
+
+    device_a = owner_proof(ttl=600_000)
+    device_b = owner_proof(ttl=600_000)
+    # Distinct issued_at / token strings for two concurrent sessions.
+    while device_b.token == device_a.token:
+        device_b = owner_proof(ttl=600_001)
+    grant(device_a)
+    grant(device_b)
+
+    assert await service.is_token_active(
+        "renewal-owner", "vault.owner", "self", token_id=device_a.token
+    )
+    assert await service.is_token_active(
+        "renewal-owner", "vault.owner", "self", token_id=device_b.token
+    )
+
+    revoked_count = await service.revoke_other_owner_sessions(
+        "renewal-owner",
+        preserve_token_id=device_a.token,
+        reason="passphrase_changed",
+    )
+    assert revoked_count == 1
+    # Other session is immediately revoked in memory, in DB, and blocked from renewing.
+    assert is_token_revoked(device_b.token) is True
+    assert not await service.is_token_active(
+        "renewal-owner", "vault.owner", "self", token_id=device_b.token
+    )
+    with pytest.raises(VaultOwnerRenewalRejected):
+        await service.renew_vault_owner_token("renewal-owner", device_b.token)
+
+    # Caller's active session survives and renewal mints a clean fresh token (never reuses revoked device_b).
+    assert is_token_revoked(device_a.token) is False
+    assert await service.is_token_active(
+        "renewal-owner", "vault.owner", "self", token_id=device_a.token
+    )
+    renewed = await service.renew_vault_owner_token("renewal-owner", device_a.token)
+    assert renewed["token"] != device_b.token
+    assert await service.is_token_active(
+        "renewal-owner", "vault.owner", "self", token_id=renewed["token"]
+    )
+
+    # Negative control: full logout (REVOKED without except_grant) revokes device_a and renewed token too.
+    await service.insert_internal_event("renewal-owner", "self", "vault.owner", "REVOKED")
+    assert not await service.is_token_active(
+        "renewal-owner", "vault.owner", "self", token_id=device_a.token
+    )
+    assert not await service.is_token_active(
+        "renewal-owner", "vault.owner", "self", token_id=renewed["token"]
+    )

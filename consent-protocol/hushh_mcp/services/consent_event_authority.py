@@ -67,6 +67,7 @@ _OWNER_LINEAGE_QUERY = """
             WHERE revoked.user_id = grant_event.user_id
               AND revoked.agent_id = 'self' AND revoked.scope = 'vault.owner'
               AND revoked.action = 'REVOKED' AND revoked.id > grant_event.id
+              AND COALESCE(revoked.request_id, '') <> ('except_grant:' || CAST(grant_event.id AS TEXT))
           ) LIMIT 1
     """
 

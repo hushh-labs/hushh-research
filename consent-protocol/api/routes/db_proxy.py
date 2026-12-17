@@ -788,6 +788,13 @@ async def vault_wrapper_upsert(
                 )
             )
         ):
+            from hushh_mcp.services.consent_db import ConsentDBService
+
+            await ConsentDBService().revoke_other_owner_sessions(
+                request.userId,
+                preserve_token_id=vault_owner_token.get("token"),
+                reason="passphrase_changed",
+            )
             await _send_vault_change_notice(request.userId, "passphrase_changed")
         return SuccessResponse(success=True)
 
