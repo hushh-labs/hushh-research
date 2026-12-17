@@ -664,12 +664,11 @@ def receipt_before_model(callback_context: Any, llm_request: Any) -> None:
                     risk_profile=_infer_observed_risk_profile(normalized_live),
                 )
                 if opt_payload.get("status") == "ok":
-                    opt_analytics = (
-                        opt_payload.get("analytics")
-                        if isinstance(opt_payload.get("analytics"), dict)
-                        else {}
+                    raw_analytics = opt_payload.get("analytics")
+                    opt_analytics: dict[str, Any] = (
+                        raw_analytics if isinstance(raw_analytics, dict) else {}
                     )
-                    opt_losers = [
+                    opt_losers: list[dict[str, Any]] = [
                         {
                             "symbol": row.get("symbol"),
                             "market_value": row.get("market_value"),
@@ -680,15 +679,16 @@ def receipt_before_model(callback_context: Any, llm_request: Any) -> None:
                         for row in (opt_payload.get("losers") or [])[:6]
                         if isinstance(row, dict)
                     ]
-                    harvest_pool = round(
-                        sum(
-                            float(row.get("unrealized_gain_loss") or 0.0)
-                            for row in opt_losers
-                            if isinstance(row.get("unrealized_gain_loss"), (int, float))
-                            and float(row["unrealized_gain_loss"]) < 0
-                        ),
-                        2,
-                    )
+                    harvest_total = 0.0
+                    for row in opt_losers:
+                        loss_val = row.get("unrealized_gain_loss")
+                        if (
+                            isinstance(loss_val, (int, float))
+                            and not isinstance(loss_val, bool)
+                            and loss_val < 0
+                        ):
+                            harvest_total += float(loss_val)
+                    harvest_pool = round(harvest_total, 2)
                     optimizer_digest = {
                         "observation_date": opt_payload.get("observation_date"),
                         "currency": opt_payload.get("currency"),
