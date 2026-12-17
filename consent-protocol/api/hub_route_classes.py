@@ -185,6 +185,7 @@ POST /api/one/calendar/followups/drain
 POST /api/one/calendar/guest-photo-token
 POST /api/one/calendar/insights
 POST /api/one/calendar/meetings
+POST /api/one/calendar/meetings/outcome
 POST /api/one/calendar/meetings/requests
 POST /api/one/calendar/meetings/request-readiness
 POST /api/one/calendar/meetings/request-statuses
@@ -404,6 +405,7 @@ POST /api/one/google/connect/transition/prepare
 POST /api/one/google/connect/transition/complete
 POST /api/one/google/pod-access-token
 GET,POST /api/one/kyc/client-connector
+POST /api/one/runtime/anthropic/validate
 POST /api/one/runtime/gemini/validate
 POST /api/one/runtime/openai/validate
 [SUPPORT]

@@ -1,12 +1,12 @@
 import { MAX_CALENDAR_ACCOUNTS } from "./calendar-account-status";
 import {
   GoogleCalendarError, GoogleCalendarService, privateScheduleRead,
-  type CalendarAvailability, type CalendarBoardAccount, type CalendarBoardDay, type CalendarBoardRange, type CalendarBoardRangeAccount,
+  type CalendarAvailability, type CalendarBoardConflict, type CalendarBoardAccount, type CalendarBoardDay, type CalendarBoardRange, type CalendarBoardRangeAccount,
   type CalendarDailyResponse, type CalendarEventSummary, type CalendarOpening, type GoogleCalendarAccount,
 } from "@/lib/services/google-calendar-service";
 import { scheduleRead } from "@/lib/services/google-calendar-transport";
 import { sessionUsesPrivateConnectorCustody } from "@/lib/one/connector-custody";
-import { isCivilDate, shiftDate } from "./calendar-schedule-model";
+import { eventInterval, isBusyMeeting, isCivilDate, shiftDate } from "./calendar-schedule-model";
 
 /**
  * One typed read per Schedule question, whichever cloud holds the owner's Google
@@ -104,7 +104,31 @@ function sharedOpenings(lists: CalendarOpening[][], minutes: number): CalendarOp
   return common.map(([start, end]) => ({ start_at: new Date(start).toISOString(), end_at: new Date(end).toISOString() }));
 }
 
-/** The day, the openings that fit `durationMinutes`, and the owner's accounts side by side. Cross-account overlaps come from the shared hub only. */
+/** Compare the verified meeting rows returned by each pod account. */
+function crossAccountConflicts(accounts: CalendarBoardAccount[]): CalendarBoardConflict[] {
+  const events = accounts.flatMap(account => account.events.flatMap(event => {
+    const range = eventInterval(event);
+    return range && event.id && event.self_response !== "declined" && isBusyMeeting(event)
+      ? [{ event, range, ref: { account_id: account.account_id, calendar_id: event.calendar_id ?? "primary", event_id: event.id } }] : [];
+  })).sort((left, right) => left.range.start - right.range.start);
+  const conflicts: CalendarBoardConflict[] = [];
+  for (const [index, left] of events.entries()) {
+    for (let next = index + 1; next < events.length; next++) {
+      const right = events[next]!;
+      if (right.range.start >= left.range.end) break;
+      if (left.ref.account_id === right.ref.account_id || (left.event.occurrence_ref &&
+          left.event.occurrence_ref === right.event.occurrence_ref &&
+          left.range.start === right.range.start && left.range.end === right.range.end)) continue;
+      conflicts.push({
+        left: left.ref, right: right.ref,
+        start_at: new Date(right.range.start).toISOString(),
+        end_at: new Date(Math.min(left.range.end, right.range.end)).toISOString(),
+      });
+    }
+  }
+  return conflicts;
+}
+
 export async function readScheduleDay(params: ReadAuth & ScheduleAccountHint & {
   date: string; timeZone: string; durationMinutes: Duration;
   calendarOverridesByAccount?: Record<string, Record<string, boolean>>;
@@ -144,8 +168,7 @@ export async function readScheduleDay(params: ReadAuth & ScheduleAccountHint & {
   return {
     date: params.date, time_zone: params.timeZone, duration_minutes: params.durationMinutes, accounts,
     complete, ...(overLimit ? { over_limit: true, reason_code: "account_cap_exceeded" as const } : {}),
-    // Overlaps between two accounts are checked and resolved on the shared hub; a private agent reports them as unchecked.
-    conflicts_complete: complete && accounts.length === 1, conflicts: [],
+    conflicts_complete: complete, conflicts: crossAccountConflicts(accounts),
     shared_free_windows: openings, checked_at: new Date().toISOString(),
   };
 }

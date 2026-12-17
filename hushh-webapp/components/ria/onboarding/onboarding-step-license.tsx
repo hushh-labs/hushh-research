@@ -31,7 +31,7 @@ export function OnboardingStepLicense({
           htmlFor="ria-license-number"
           className="flex min-h-[60px] items-center gap-4 px-5"
         >
-          <span className="shrink-0 text-[16px] text-muted-foreground">
+          <span data-one-type-role="label" className="shrink-0 text-one-label text-muted-foreground">
             Licence
           </span>
           <input
@@ -41,7 +41,7 @@ export function OnboardingStepLicense({
             onChange={(event) => onLicenseNumberChange(event.target.value)}
             placeholder="INA00123456 or 7413463"
             className={cn(
-              "min-w-0 flex-1 bg-transparent py-3 text-right text-[17px] font-medium tabular-nums text-foreground placeholder:text-muted-foreground/50 outline-none",
+              "min-w-0 flex-1 bg-transparent py-3 text-right text-one-label font-medium tabular-nums text-foreground placeholder:text-muted-foreground/50 outline-none",
               verificationStatus === "not_found" &&
                 "text-[color:var(--ria-warning-text)]",
               verificationStatus === "error" && "text-[color:var(--ria-danger-text)]"
@@ -55,7 +55,8 @@ export function OnboardingStepLicense({
         disabled={!canVerify}
         loading={verificationStatus === "verifying"}
         onClick={onVerify}
-        className="w-full text-base font-semibold"
+        data-one-type-role="action"
+        className="w-full text-one-action font-semibold"
         variant="blue-gradient"
         size="lg"
       >
@@ -67,7 +68,8 @@ export function OnboardingStepLicense({
           type="button"
           disabled={!licenseNumber.trim() || verificationStatus === "verifying"}
           onClick={onBypassVerification}
-          className="w-full text-base"
+          data-one-type-role="action"
+          className="w-full text-one-caption"
           variant="none"
           effect="fade"
           size="lg"
@@ -81,7 +83,7 @@ export function OnboardingStepLicense({
           {verificationStatus === "verifying" ? (
             <div className="flex items-center gap-3 rounded-[18px] border border-[color:var(--ria-divider-outer)] bg-white px-4 py-3">
               <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[color:var(--ria-gold)]" />
-              <p className="text-[15px] text-[color:var(--ria-muted)]">
+              <p className="text-one-body text-[color:var(--ria-muted)]">
                 Checking regulatory databases...
               </p>
             </div>
@@ -101,7 +103,7 @@ export function OnboardingStepLicense({
                   style={{ color: "var(--ria-success)" }}
                 />
                 <span
-                  className="text-[16px] font-semibold"
+                  className="text-one-heading font-semibold"
                   style={{ color: "var(--ria-success-text)" }}
                 >
                   Registration verified
@@ -118,11 +120,11 @@ export function OnboardingStepLicense({
             <div className="rounded-[18px] border border-[color:var(--ria-warning-border)] bg-[color:var(--ria-warning-bg)] px-4 py-3">
               <div className="flex items-center gap-3">
                 <AlertCircle className="h-4 w-4 shrink-0 text-[color:var(--ria-warning-text)]" />
-                <p className="text-[15px] font-medium text-[color:var(--ria-warning-text)]">
+                <p className="text-one-label font-medium text-[color:var(--ria-warning-text)]">
                   No matching registration found.
                 </p>
               </div>
-              <p className="mt-1 pl-7 text-sm text-muted-foreground">
+              <p className="mt-1 pl-7 text-one-caption text-muted-foreground">
                 Try a different licence number.
               </p>
             </div>
@@ -131,7 +133,7 @@ export function OnboardingStepLicense({
           {verificationStatus === "error" ? (
             <div className="flex items-center gap-3 rounded-[18px] border border-[color:var(--ria-danger-border)] bg-[color:var(--ria-danger-bg)] px-4 py-3">
               <AlertCircle className="h-4 w-4 shrink-0 text-[color:var(--ria-danger-text)]" />
-              <p className="text-[15px] font-medium text-[color:var(--ria-danger-text)]">
+              <p className="text-one-label font-medium text-[color:var(--ria-danger-text)]">
                 Something went wrong. Please try again.
               </p>
             </div>
@@ -145,13 +147,13 @@ export function OnboardingStepLicense({
           {SUPPORTED_REGULATORS.map((regulator) => (
             <span
               key={regulator}
-              className="inline-flex h-[34px] items-center rounded-xl border border-border bg-muted/20 px-3.5 text-[13px] font-medium text-foreground"
+              className="inline-flex h-[34px] items-center rounded-xl border border-border bg-muted/20 px-3.5 text-one-action font-medium text-foreground"
             >
               {regulator}
             </span>
           ))}
         </div>
-        <p className="text-[13px] leading-[1.45] text-muted-foreground">
+        <p className="text-one-caption text-muted-foreground">
           {verificationBypassEnabled
             ? "Development and UAT can bypass live verification for testing only."
             : "One verifies your identity against FINRA and SEC records before unlocking the advisory workflow."}

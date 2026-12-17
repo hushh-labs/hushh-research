@@ -643,6 +643,15 @@ export function AgentTurnStreamPanel({
       if (kind) experienceSurfaceSignatures.add(`${kind}:${prov}`);
     }
   }
+  const decisionTickers = new Set<string>();
+  if (nativeSurfaces) {
+    for (const surface of nativeSurfaces.values()) {
+      if (surface.dataModel?.surfaceKind === "stock_decision" && typeof surface.dataModel?.ticker === "string") {
+        const ticker = surface.dataModel.ticker.trim().toUpperCase();
+        if (ticker) decisionTickers.add(ticker);
+      }
+    }
+  }
   const seenNativeSignatures = new Set<string>();
   const dedupedNativeSurfaces = nativeSurfaces
     ? [...nativeSurfaces].filter(([id, surface]) => {
@@ -650,6 +659,12 @@ export function AgentTurnStreamPanel({
         const kind = typeof surface.dataModel?.surfaceKind === "string"
           ? surface.dataModel.surfaceKind
           : "";
+        if (kind === "stock_preview" && typeof surface.dataModel?.ticker === "string") {
+          const previewTicker = surface.dataModel.ticker.trim().toUpperCase();
+          if (previewTicker && decisionTickers.has(previewTicker)) {
+            return false;
+          }
+        }
         const prov = typeof surface.dataModel?.provider === "string"
           ? surface.dataModel.provider
           : "";

@@ -1056,6 +1056,42 @@ jobs:
             --required-ancestor "$(cat "${RUNNER_TEMP}/release-tools/prod-drive-feature-commit")" \
             --github-output "$GITHUB_OUTPUT"
 
+      - name: Set up Python + uv runtime
+        uses: ./consent-protocol/.github/actions/setup-python-uv
+        with:
+          python-version: "3.13"
+          protocol-dir: ./consent-protocol
+
+      - name: Prepare database client for held dark review
+        if: env.TRAFFIC_POSTURE == 'stage_dark' && steps.scope.outputs.deploy_backend == 'true' && steps.predeploy-state.outputs.backend_sha == '4b0575166b3e00fbfb2ed9a052d59b34afd08fbd' && inputs.main_approval_sha != ''
+        shell: bash
+        run: &production_sql_proxy |
+          set -euo pipefail
+          curl -fsSL \
+            https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.18.3/cloud-sql-proxy.linux.amd64 \
+            -o /usr/local/bin/cloud-sql-proxy
+          chmod +x /usr/local/bin/cloud-sql-proxy
+
+      - name: Verify held dark lifecycle before preparing a replacement reader
+        id: held-dark
+        if: env.TRAFFIC_POSTURE == 'stage_dark' && steps.scope.outputs.deploy_backend == 'true' && steps.predeploy-state.outputs.backend_sha == '4b0575166b3e00fbfb2ed9a052d59b34afd08fbd' && inputs.main_approval_sha != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_MODE: ${{ steps.dispatch-authority.outputs.mode }}
+          BASE_SHA: ${{ steps.predeploy-state.outputs.backend_sha }}
+          DARK_DISPATCH_INPUTS: ${{ toJSON(inputs) }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_SHA" = "${{ inputs.main_approval_sha }}"
+          test "$(git rev-parse HEAD^{tree})" = "$(git rev-parse "$GITHUB_SHA^{tree}")"
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-client
+          fi
+          "$PROTOCOL_PYTHON" scripts/ci/qualify_dark_lifecycle.py preflight
+          echo 'reviewed=true' >> "$GITHUB_OUTPUT"
+
       - name: Prepare qualified phone rollback and producer stage
         id: phone-rollback-plan
         if: steps.scope.outputs.deploy_backend == 'true'
@@ -1230,21 +1266,10 @@ jobs:
           fi
           echo "image_reference=${image_reference}" >> "$GITHUB_OUTPUT"
 
-      - name: Set up Python + uv runtime
-        uses: ./consent-protocol/.github/actions/setup-python-uv
-        with:
-          python-version: "3.13"
-          protocol-dir: ./consent-protocol
-
       - name: Install Cloud SQL Auth Proxy
-        if: steps.scope.outputs.deploy_backend == 'true' || steps.document-mode.outputs.configured == 'true'
+        if: steps.held-dark.outputs.reviewed != 'true' && (steps.scope.outputs.deploy_backend == 'true' || steps.document-mode.outputs.configured == 'true')
         shell: bash
-        run: |
-          set -euo pipefail
-          curl -fsSL \
-            https://storage.googleapis.com/cloud-sql-connectors/cloud-sql-proxy/v2.18.3/cloud-sql-proxy.linux.amd64 \
-            -o /usr/local/bin/cloud-sql-proxy
-          chmod +x /usr/local/bin/cloud-sql-proxy
+        run: *production_sql_proxy
 
       - name: Verify protected document reader and rollback compatibility
         if: steps.document-mode.outputs.configured == 'true' && !inputs.frontend_auth_domain_refresh
@@ -1627,6 +1652,12 @@ jobs:
         id: account-deletion-fence-decision
         if: steps.scope.outputs.deploy_backend == 'true' && (env.PHONE_DEPLOY_PHASE != 'cold' || steps.cold-schema-intent.outcome == 'success')
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_MODE: ${{ steps.dispatch-authority.outputs.mode }}
+          BASE_SHA: ${{ steps.predeploy-state.outputs.backend_sha }}
+          DARK_DISPATCH_INPUTS: ${{ toJSON(inputs) }}
+          HELD_REVIEW: ${{ steps.held-dark.outputs.reviewed }}
         run: |
           set -euo pipefail
           if [ "${GCP_PROJECT_ID}" != "hushh-pda" ] \
@@ -1645,7 +1676,12 @@ jobs:
             --backend-base-sha "${{ steps.predeploy-state.outputs.backend_sha }}" \
             --target-sha "${{ github.event.inputs.sha }}" \
             --github-output "$GITHUB_OUTPUT")"
-          if [ "${decision}" = "unfenced_candidate" ]; then
+          # Only the separately reviewed, exact A/M pair may reach the same
+          # zero-fence database check when the ordinary classifier refuses.
+          if [[ "$HELD_REVIEW" == true ]]; then
+            "$PROTOCOL_PYTHON" scripts/ci/qualify_dark_lifecycle.py decision
+          fi
+          if [[ "${decision}" == "unfenced_candidate" || "$HELD_REVIEW" == true ]]; then
             DB_USER="$(gcloud secrets versions access latest --secret=DB_USER --project="${GCP_PROJECT_ID}")"
             DB_PASSWORD="$(gcloud secrets versions access latest --secret=DB_PASSWORD --project="${GCP_PROJECT_ID}")"
             echo "::add-mask::${DB_USER}"
@@ -2032,6 +2068,16 @@ jobs:
           else
             HUSSH_EXPECTED_POD_TAG="${pod_tag}" bash scripts/deploy/reconcile-sandbox-cluster.sh
           fi
+
+      - name: Recheck held dark source and database before backend build
+        if: steps.held-dark.outputs.reviewed == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_MODE: ${{ steps.dispatch-authority.outputs.mode }}
+          BASE_SHA: ${{ steps.predeploy-state.outputs.backend_sha }}
+          DARK_DISPATCH_INPUTS: ${{ toJSON(inputs) }}
+        run: '"$PROTOCOL_PYTHON" scripts/ci/qualify_dark_lifecycle.py build'
 
       - name: Deploy backend using Cloud Build
         id: deploy-backend
@@ -3299,6 +3345,13 @@ jobs:
         id: dark-proof
         if: always() && env.TRAFFIC_POSTURE == 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && steps.classify.outputs.release_failed == 'false' && steps.final-state.outcome == 'success'
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_MODE: ${{ steps.dispatch-authority.outputs.mode }}
+          BASE_SHA: ${{ steps.predeploy-state.outputs.backend_sha }}
+          DARK_DISPATCH_INPUTS: ${{ toJSON(inputs) }}
+          HELD_REVIEW: ${{ steps.held-dark.outputs.reviewed }}
+          NEW_STAGE_REVISION: ${{ steps.candidate-state.outputs.backend_revision }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -3320,6 +3373,10 @@ jobs:
               --candidate "${{ steps.candidate-state.outputs.backend_revision }}"
           fi
           timeout --signal=TERM --kill-after=2s 295s python3 scripts/ci/runtime-capacity-budget.py --environment production --phase post-release
+
+          if [[ "$HELD_REVIEW" == true ]]; then
+            "$PROTOCOL_PYTHON" scripts/ci/qualify_dark_lifecycle.py postflight
+          fi
 
       - name: Write production release status artifact
         id: release-status
@@ -3650,6 +3707,7 @@ jobs:
             /tmp/cloud-sql-proxy-prod-activation.log
             /tmp/prod-release-status.json
             ${{ runner.temp }}/qualified-worker-stage/
+            ${{ runner.temp }}/held-dark-proof/
 
       - name: Retire unused production tags after a healthy release
         if: env.TRAFFIC_POSTURE != 'stage_dark' && env.PHONE_DEPLOY_PHASE != 'cold' && (always()) && !inputs.frontend_auth_domain_refresh

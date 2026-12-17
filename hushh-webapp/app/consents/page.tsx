@@ -16,12 +16,12 @@ function LegacyConsentsRedirect() {
     router.replace(query ? `${ROUTES.CONSENTS}?${query}` : ROUTES.CONSENTS);
   }, [router, searchParams]);
 
-  return <div className="consent-presentation-surface contents"><RouteSuspenseFallback label="Opening access manager…" /></div>;
+  return <div className="consent-presentation-surface contents" data-one-type-scale="16-14-12"><RouteSuspenseFallback label="Opening access manager…" /></div>;
 }
 
 export default function LegacyConsentsPage() {
   return (
-    <Suspense fallback={<div className="consent-presentation-surface contents"><RouteSuspenseFallback label="Opening access manager…" /></div>}>
+    <Suspense fallback={<div className="consent-presentation-surface contents" data-one-type-scale="16-14-12"><RouteSuspenseFallback label="Opening access manager…" /></div>}>
       <LegacyConsentsRedirect />
     </Suspense>
   );

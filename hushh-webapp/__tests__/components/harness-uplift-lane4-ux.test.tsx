@@ -282,6 +282,66 @@ describe("Harness Uplift Lane 4 UX & QA Fixes", () => {
       expect(await screen.findByRole("button", { name: "Reconnect Gmail" })).toBeVisible();
       expect(screen.getAllByText("Reconnect needed").length).toBeGreaterThanOrEqual(1);
     });
+
+    it("renders amber Sign in again rows instead of grey Reading & changes dots when backend reports reconnect_required", async () => {
+      mocks.privateGoogleAccounts.mockResolvedValueOnce([
+        {
+          accountId: "mail-1",
+          email: "jhumma1101@gmail.com",
+          displayName: "Primary",
+          isDefault: true,
+          status: "connected",
+          grantedScopes: [],
+          capabilities: { read: true, manage: true },
+          updatedAt: null,
+        },
+        {
+          accountId: "mail-2",
+          email: "jhumma@hushh.ai",
+          displayName: "Work",
+          isDefault: false,
+          status: "connected",
+          grantedScopes: [],
+          capabilities: { read: true, manage: true },
+          updatedAt: null,
+        },
+      ]);
+      const surfaces = [
+        {
+          version: "1.0",
+          createSurface: {
+            catalogId: ONE_A2UI_CATALOG,
+            surfaceId: "mail-client-rotated",
+            components: [
+              { id: "root", component: "SurfaceCard", title: "Gmail", children: ["actions"] },
+              {
+                id: "actions",
+                component: "ActionRow",
+                actions: [
+                  { label: "Manage", intent: "connector.open_hub:gmail", variant: "outline" },
+                ],
+              },
+            ],
+            dataModel: {
+              surfaceKind: "connector_status",
+              provider: "gmail",
+              status: "reconnect_required",
+            },
+          },
+        },
+      ].reduce<A2uiSurfaces>((acc, msg) => applyA2uiMessage(acc, msg), new Map());
+      const surface = surfaces.get("mail-client-rotated")!;
+      const root = surface.components.get("root") as Extract<A2uiComponent, { component: "SurfaceCard" }>;
+
+      const { container } = render(
+        <A2uiConnectorSurfaceCard node={root} surface={surface} onTriggerAction={vi.fn()} />,
+      );
+
+      expect(await screen.findByText("Primary · Sign in again")).toBeVisible();
+      expect(screen.getByText("Sign in again")).toBeVisible();
+      expect(container.textContent).not.toContain("Reading & changes");
+      expect(container.querySelectorAll('[data-slot="a2ui-connector-accounts"] .bg-amber-500').length).toBe(2);
+    });
   });
 
   describe("3. Chat UI, Matched Mail readability, and Portfolio fixes", () => {

@@ -1,12 +1,9 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { buildMailWorkspaceFixture } from "./fixtures/build-mail-workspace";
 import { awaitProductFont } from "./fixtures/product-font";
 
-// The private Overview as an owner meets it: the sections in their order, two columns of cards on a wide
-// screen and one on a phone, the Reminders timeline, the "…" dialogs in the middle of the screen, and the
-// one-time "How far back should One look?" choice. The components are the real ones; only the mailbox
-// session and the Tasks write are stood in for (e2e/fixtures/mail-overview-next-*).
+// Private Overview renders its real cards, detail and reminders over a synthetic mailbox and Tasks service.
 test.use({ timezoneId: "Asia/Kolkata", locale: "en-US" });
 
 let script: string;
@@ -28,7 +25,7 @@ test.beforeAll(async () => {
 });
 test.afterAll(() => disposeFixture?.());
 
-async function open(page: Page, width: number, theme: "light" | "dark", scenario: string) {
+async function open(page: Page, width: number, theme: "light" | "dark", scenario: string, brokenAvatar = false) {
   await page.setViewportSize({ width, height: width >= 768 ? 1000 : 852 });
   await page.emulateMedia({ colorScheme: theme, reducedMotion: "reduce" });
   const errors: string[] = [];
@@ -36,7 +33,7 @@ async function open(page: Page, width: number, theme: "light" | "dark", scenario
   await page.route("http://localhost/fixture.js", (route) => route.fulfill({ contentType: "application/javascript; charset=utf-8", body: script }));
   await page.route("http://localhost/overview", (route) => route.fulfill({
     contentType: "text/html; charset=utf-8",
-    body: `<!doctype html><html class="${theme}" data-scenario="${scenario}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
+    body: `<!doctype html><html class="${theme}" data-scenario="${scenario}" ${brokenAvatar ? 'data-avatar="broken"' : ""}><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script src="/fixture.js"></script></body></html>`,
   }));
   await page.goto("http://localhost/overview");
   await awaitProductFont(page);
@@ -47,7 +44,12 @@ const boxes = (page: Page, testId: string) =>
   page.getByTestId(testId).evaluateAll((elements) =>
     elements.map((element) => { const box = element.getBoundingClientRect(); return { x: box.x, y: box.y, width: box.width, height: box.height, right: box.right, bottom: box.bottom }; }));
 
-for (const width of [360, 393, 430, 768, 1024, 1440]) {
+async function openCardMenu(page: Page, card: Locator = page.getByTestId("attention-card").first()) {
+  await card.getByTestId("attention-open").click();
+  await page.getByTestId("attention-detail").getByTestId("attention-more").click();
+}
+
+for (const width of [360, 375, 430, 768, 1024, 1280, 1600]) {
   for (const theme of ["light", "dark"] as const) {
     test(`Overview ${theme} at ${width}px: sections, cards, reminders and dialogs`, async ({ page }, testInfo) => {
       const errors = await open(page, width, theme, "full");
@@ -61,55 +63,38 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       await expect(page.getByRole("heading", { name: "Recent mail" })).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
-      // Two rows of two at most, one column on a phone, each card standing on its own.
       const cards = await boxes(page, "attention-card");
       expect(cards).toHaveLength(4);
-      const wide = width >= 768;
-      const columns = new Set(cards.map((box) => Math.round(box.x)));
-      expect(columns.size).toBe(wide ? 2 : 1);
-      if (wide) {
-        expect(Math.abs(cards[0]!.height - cards[1]!.height)).toBeLessThanOrEqual(1);
-        expect(Math.abs(cards[2]!.height - cards[3]!.height)).toBeLessThanOrEqual(1);
-        expect(cards[1]!.x).toBeGreaterThan(cards[0]!.right);
-      }
-      for (const box of cards) {
-        expect(box.x).toBeGreaterThanOrEqual(0);
-        expect(box.right).toBeLessThanOrEqual(width);
-      }
+      const perRow = width < 768 ? 4 : width >= 1024 ? 3 : 2;
+      const firstRow = cards.filter((card) => Math.abs(card.y - cards[0]!.y) < 1);
+      expect(firstRow).toHaveLength(perRow);
       await expect(page.getByTestId("all-in-followups")).toHaveText("Show all 6");
 
-      // Why this?, Draft reply and the menu sit on the same two lines in every card, and are real touch targets.
       const why = await boxes(page, "why-this");
       const draft = await boxes(page, "attention-action");
-      const more = await boxes(page, "attention-more");
-      expect(why).toHaveLength(4);
+      await expect(page.getByTestId("attention-more")).toHaveCount(0);
+      await expect(page.getByTestId("attention-badge")).toHaveCount(0);
+      await expect(page.getByTestId("attention-summary")).toHaveCount(0);
+      await expect(page.getByTestId("attention-obligations")).toHaveCount(0);
       for (const [index, card] of cards.entries()) {
-        expect(card.bottom - draft[index]!.bottom, `draft ${index}`).toBeGreaterThanOrEqual(10);
-        expect(Math.abs((draft[index]!.y + draft[index]!.height / 2) - (more[index]!.y + more[index]!.height / 2)), `menu ${index}`).toBeLessThanOrEqual(2);
-        expect(more[index]!.right, `menu edge ${index}`).toBeLessThanOrEqual(card.right + 1);
-        expect(more[index]!.width).toBeGreaterThanOrEqual(44);
-        expect(more[index]!.height).toBeGreaterThanOrEqual(44);
+        expect(Math.abs(card.height - cards[0]!.height)).toBeLessThanOrEqual(1);
+        expect(card.bottom - draft[index]!.bottom).toBeGreaterThanOrEqual(10);
         expect(draft[index]!.height).toBeGreaterThanOrEqual(44);
+        expect(draft[index]!.right).toBeLessThanOrEqual(card.right);
         expect(why[index]!.right).toBeLessThanOrEqual(card.right);
+        if (width >= 768) expect(card.right).toBeLessThanOrEqual(width);
       }
-      if (wide) {
-        // The two cards of a row line up to the pixel: the same line for Why this? and for Draft reply.
-        expect(Math.abs(why[0]!.y - why[1]!.y)).toBeLessThanOrEqual(1);
-        expect(Math.abs(draft[0]!.y - draft[1]!.y)).toBeLessThanOrEqual(1);
-        expect(Math.abs(why[2]!.y - why[3]!.y)).toBeLessThanOrEqual(1);
-        expect(Math.abs(draft[2]!.y - draft[3]!.y)).toBeLessThanOrEqual(1);
+      if (width < 768) {
+        const rail = page.getByTestId("attention-list");
+        const edge = (await rail.boundingBox())!;
+        expect(cards[1]!.x).toBeLessThan(edge.x + edge.width);
+        expect(cards[1]!.right).toBeGreaterThan(edge.x + edge.width);
+        await expect(rail).toHaveCSS("scroll-snap-type", "x mandatory");
+        await expect(rail).toHaveCSS("scrollbar-width", "none");
       }
-      // What the mailbox says shows as quiet lines, never as a request.
-      await expect(page.getByTestId("attention-signal")).toHaveCount(3);
-      // Only what the product justified is marked, and the reason sits with an update.
-      await expect(page.getByTestId("attention-priority")).toHaveCount(1);
-      await expect(page.getByTestId("attention-priority")).toHaveText("Important");
-      // The rent notice is view-only even when the model flagged it as important.
       await expect(page.getByTestId("update-badge")).toHaveCount(0);
-      // The tile on a reminder is the day the owner is reminded, apart from the date of the event on the line above.
       await expect(page.getByTestId("reminder-row").first().getByTestId("reminder-kicker")).toContainText("Delivery");
       await expect(page.getByTestId("reminder-row").first().getByTestId("reminder-suggested-time")).toContainText("Suggested reminder");
-      await expect(page.getByTestId("attention-signal").nth(2)).toContainText("Sam reacted 👍");
 
       // Reminders: a compact timeline, nearest date first, with a date tile, View email and a time or "Remind me".
       const rows = page.getByTestId("reminder-row");
@@ -130,7 +115,7 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
       await expect(page.getByTestId("update-row").first().getByRole("button", { name: "Thank Priya" })).toBeVisible();
 
       // The card menu is a dialog in the middle of the screen, on a phone as well, never up from the bottom.
-      await page.getByTestId("attention-more").first().click();
+      await openCardMenu(page);
       const dialog = page.getByRole("dialog");
       await expect(dialog).toBeVisible();
       await expect(dialog.getByTestId("card-snooze")).toBeVisible();
@@ -154,6 +139,71 @@ for (const width of [360, 393, 430, 768, 1024, 1440]) {
   }
 }
 
+for (const width of [375, 1280]) {
+  test(`Attention detail at ${width}px keeps the full sender, heading, summary and checklist`, async ({ page }, testInfo) => {
+    await open(page, width, "light", "full");
+    const card = page.getByTestId("attention-card").filter({ hasText: "Confirm the venue booking" });
+    const trigger = card.getByTestId("attention-open");
+    const sender = card.getByTestId("attention-sender");
+    const heading = card.getByTestId("attention-title");
+    await expect(card.getByTestId("attention-meta")).toHaveText("2 tasks · overdue");
+    await expect(sender).toHaveCSS("text-overflow", "ellipsis");
+    expect(await sender.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    expect(await heading.evaluate((el) => {
+      const css = getComputedStyle(el);
+      return css.webkitLineClamp === "2" && el.scrollHeight > el.clientHeight
+        && Math.abs(el.clientHeight - 2 * parseFloat(css.lineHeight)) <= 1;
+    })).toBe(true);
+
+    await trigger.press("Enter");
+    const dialog = page.getByRole("dialog");
+    const detail = dialog.getByTestId("attention-detail");
+    await expect(dialog.getByRole("heading", { name: await heading.textContent() ?? "" })).toBeVisible();
+    await expect(dialog).toContainText(await sender.textContent() ?? "");
+    await expect(detail.getByTestId("attention-summary")).toContainText("INR 7,500");
+    await expect(detail.getByTestId("attention-badge")).toHaveText("Important");
+    await expect(detail.getByTestId("attention-due")).toContainText("Needed by");
+    await expect(detail.getByTestId("attention-obligation")).toHaveCount(3);
+    await expect(detail.getByTestId("attention-obligation").nth(1)).toContainText("Needed by");
+    const resolved = detail.getByTestId("attention-obligation").nth(2);
+    await expect(resolved).toContainText("Done · within sixty business days after the signed contract arrives");
+    expect(await resolved.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    const rect = (await dialog.boundingBox())!;
+    const viewport = page.viewportSize()!;
+    if (width < 768) {
+      expect(Math.abs(rect.y + rect.height - viewport.height)).toBeLessThanOrEqual(2);
+    } else {
+      expect(Math.abs(rect.y + rect.height / 2 - viewport.height / 2)).toBeLessThanOrEqual(2);
+    }
+    await page.screenshot({ path: testInfo.outputPath(`attention-detail-${width}.png`) });
+
+    await dialog.getByRole("button", { name: /^Close( detail panel)?$/ }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await trigger.click();
+    await page.locator('[data-slot="sheet-overlay"][data-state="open"], [data-slot="dialog-overlay"][data-state="open"]')
+      .click({ position: { x: 8, y: 8 } });
+    await expect(dialog).toHaveCount(0);
+
+    await card.getByTestId("why-this").click();
+    await expect(page.getByTestId("brief-why")).toBeVisible();
+    await expect(page.getByTestId("attention-detail")).toHaveCount(0);
+    await expect(dialog).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await card.getByTestId("attention-action").click();
+    await expect(page.getByTestId("attention-detail")).toHaveCount(0);
+    await trigger.press("Enter");
+    await detail.getByTestId("attention-action").press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  });
+}
+
 for (const width of [360, 1024]) {
   for (const theme of ["light", "dark"] as const) {
     test(`Overview ${theme} at ${width}px: snooze, dismiss and remind keep the counts true`, async ({ page }) => {
@@ -161,7 +211,7 @@ for (const width of [360, 1024]) {
       await expect(page.getByTestId("attention-card")).toHaveCount(4);
 
       // Snooze a card until tomorrow: it leaves, the count follows, nothing else changes.
-      await page.getByTestId("attention-more").first().click();
+      await openCardMenu(page);
       await page.getByTestId("card-snooze").click();
       await expect(page.getByRole("dialog").getByText("Later today")).toBeVisible();
       await expect(page.getByRole("dialog").getByText("Next week")).toBeVisible();
@@ -171,14 +221,14 @@ for (const width of [360, 1024]) {
       await expect(page.getByRole("heading", { name: "Get the signed document" })).toHaveCount(0);
 
       // Dismiss another: it is not marked done, and the count falls again.
-      await page.getByTestId("attention-more").first().click();
+      await openCardMenu(page);
       await page.getByTestId("card-dismiss").click();
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await expect(page.getByTestId("all-in-followups")).toHaveCount(0);
       await expect(page.getByTestId("attention-card")).toHaveCount(4);
 
       // A due date becomes a reminder in two taps, listed with the others by its date.
-      await page.getByTestId("attention-card").filter({ hasText: "Reply to the offer letter" }).getByTestId("attention-more").click();
+      await openCardMenu(page, page.getByTestId("attention-card").filter({ hasText: "Reply to the offer letter" }));
       await page.getByTestId("card-remind").click();
       await page.getByTestId("when-suggested").click();
       await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -206,26 +256,28 @@ for (const width of [360, 1024]) {
   }
 }
 
-for (const width of [360, 430, 1024]) {
+// A mailbox that was just connected goes straight to the board: no question first, no empty space where
+// one used to be, and what the first read finds arrives without moving anything.
+for (const width of [360, 375, 768, 1440]) {
   for (const theme of ["light", "dark"] as const) {
-    test(`How far back should One look? ${theme} at ${width}px is asked once and starts the check`, async ({ page }, testInfo) => {
-      const errors = await open(page, width, theme, "window");
-      const form = page.getByTestId("scan-window");
-      await expect(form).toBeVisible();
-      await expect(form.getByText("How far back should One look?")).toBeVisible();
-      await expect(page.getByRole("radio")).toHaveCount(4);
-      await expect(page.getByLabel("Last 7 days")).toBeChecked();
-      await expect(form.getByText("Recommended")).toHaveCount(0);
-      await expect(page.getByRole("heading", { name: "Needs your attention" })).toHaveCount(0);
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      for (const row of await boxes(page, "scan-window")) expect(row.right).toBeLessThanOrEqual(width);
-      const options = await form.locator("label").evaluateAll((elements) => elements.map((element) => element.getBoundingClientRect().height));
-      for (const height of options) expect(height).toBeGreaterThanOrEqual(48);
-      await page.screenshot({ path: testInfo.outputPath(`scan-window-${width}-${theme}.png`) });
-      await page.getByLabel("Last 30 days").check();
-      await page.getByTestId("scan-window-continue").click();
-      await expect(page.getByRole("heading", { name: "Needs your attention" })).toBeVisible();
+    test(`A just-connected mailbox ${theme} at ${width}px shows the board at once and nothing moves when cards arrive`, async ({ page }, testInfo) => {
+      const errors = await open(page, width, theme, "firstscan");
+      const attention = page.getByRole("heading", { name: "Needs your attention" });
+      await expect(attention).toBeVisible();
       await expect(page.getByTestId("scan-window")).toHaveCount(0);
+      await expect(page.getByRole("radio")).toHaveCount(0);
+      await expect(page.getByText("How far back should One look?")).toHaveCount(0);
+      await expect(page.getByLabel("Needs your attention").getByText("Checking…")).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      const before = (await attention.boundingBox())!;
+      await page.screenshot({ path: testInfo.outputPath(`first-scan-start-${width}-${theme}.png`) });
+
+      await expect(page.getByTestId("attention-card").first()).toBeVisible();
+      await expect(page.getByTestId("scan-window")).toHaveCount(0);
+      // The first section is where the finished board has it: nothing was held open above it.
+      const after = (await attention.boundingBox())!;
+      expect(Math.abs(after.y - before.y)).toBeLessThanOrEqual(1);
+      await page.screenshot({ path: testInfo.outputPath(`first-scan-done-${width}-${theme}.png`) });
       expect(errors).toEqual([]);
     });
   }
@@ -253,8 +305,9 @@ test("One card on its own is one column, never stretched across two", async ({ p
 // that could not be read named without hiding the others.
 for (const width of [360, 393, 768, 1440]) {
   for (const theme of ["light", "dark"] as const) {
-    test(`All Mail ${theme} at ${width}px: every mailbox together, each item marked, a failed mailbox named`, async ({ page }, testInfo) => {
-      const errors = await open(page, width, theme, "allmail");
+    test(`All Mail ${theme} at ${width}px shows source in details and keeps sender lines clear`, async ({ page }, testInfo) => {
+      const brokenAvatar = width === 360;
+      const errors = await open(page, width, theme, "allmail", brokenAvatar);
       await expect(page.getByTestId("mail-brief")).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 
@@ -268,13 +321,43 @@ for (const width of [360, 393, 768, 1440]) {
       await expect(page.getByTestId("mailbox-status-row").nth(0)).toContainText("Could not check");
       await expect(page.getByTestId("mailbox-status-retry")).toHaveCount(1);
 
-      // Every card, update and reminder carries its mailbox; the first two cards tie on importance and come from both.
+      // The first two cards come from different mailboxes. Each action describes its own mailbox.
       const cards = page.getByTestId("attention-card");
       const count = await cards.count();
       expect(count).toBeGreaterThanOrEqual(2);
-      for (let index = 0; index < count; index += 1) await expect(cards.nth(index).getByTestId("mail-origin")).toHaveCount(1);
-      const firstTwo = await Promise.all([0, 1].map((index) => cards.nth(index).getByTestId("mail-origin").innerText()));
-      expect(new Set(firstTwo.map((text) => text.replace("Mailbox:", "").trim()))).toEqual(new Set(["neha@hushh.ai", "neha.personal@example.com"]));
+      await expect(cards.getByTestId("mail-origin")).toHaveCount(0);
+      const firstTwo: string[] = [];
+      for (const card of (await cards.all()).slice(0, 2)) {
+        const sender = card.getByTestId("attention-sender");
+        await expect(sender).not.toContainText(/neha@hushh\.ai|neha\.personal@example\.com/);
+        const senderAvatar = card.getByTestId("attention-sender-avatar");
+        const mailboxAvatar = card.getByTestId("attention-mailbox-avatar");
+        if (brokenAvatar) {
+          await expect(senderAvatar.locator('[data-slot="avatar-fallback"]')).toHaveText("PS");
+          await expect(mailboxAvatar.locator('[data-slot="avatar-fallback"]')).toHaveText("N");
+          await expect(card.getByTestId("attention-people").locator('[data-slot="avatar-image"]')).toHaveCount(0);
+        } else {
+          await expect(senderAvatar.locator("img")).toHaveAttribute("src", /navy/);
+          await expect(mailboxAvatar.locator("img")).toBeVisible();
+        }
+        await card.getByTestId("attention-open").click();
+        const origin = page.getByTestId("attention-detail").getByTestId("mail-origin");
+        await expect(origin.getByText("Mailbox", { exact: true })).toBeVisible();
+        const mailbox = (await origin.innerText()).replace(/^Mailbox\s*/, "").trim();
+        if (!brokenAvatar) {
+          await expect(page.getByTestId("attention-detail").getByTestId("attention-mailbox-avatar").locator("img"))
+            .toHaveAttribute("src", mailbox === "neha@hushh.ai" ? /purple/ : /teal/);
+        }
+        firstTwo.push(mailbox);
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("attention-detail")).toHaveCount(0);
+        for (const control of ["attention-open", "why-this", "attention-action"]) {
+          await expect(card.getByTestId(control)).toHaveAccessibleDescription(`Mailbox: ${mailbox}`);
+        }
+      }
+      expect(new Set(firstTwo)).toEqual(new Set(["neha@hushh.ai", "neha.personal@example.com"]));
+      const legacy = cards.filter({ hasText: "Confirm the venue booking" });
+      await expect(legacy.getByTestId("attention-sender-avatar").locator("img")).toHaveCount(0);
       for (const row of await page.getByTestId("update-row").all()) await expect(row.getByTestId("mail-origin")).toHaveCount(1);
       for (const row of await page.getByTestId("reminder-row").all()) await expect(row.getByTestId("mail-origin")).toHaveCount(1);
 
@@ -282,11 +365,19 @@ for (const width of [360, 393, 768, 1440]) {
       const card = await boxes(page, "attention-card");
       const draft = await boxes(page, "attention-action");
       for (const [index, box] of card.entries()) {
-        expect(box.right).toBeLessThanOrEqual(width);
+        if (width >= 768) expect(box.right).toBeLessThanOrEqual(width);
         expect(draft[index]!.right).toBeLessThanOrEqual(box.right);
         expect(draft[index]!.height).toBeGreaterThanOrEqual(44);
       }
       await testInfo.attach(`all-mail-${theme}-${width}`, { body: await page.screenshot({ fullPage: true }), contentType: "image/png" });
+      if (theme === "light" && (width === 393 || width === 1440)) {
+        await page.getByTestId("attention-list").evaluate(el => { el.scrollLeft = 0; });
+        await page.screenshot({ path: testInfo.outputPath(`all-mail-${width}.png`) });
+        await cards.first().getByTestId("attention-open").click();
+        await expect(page.getByTestId("attention-detail").getByTestId("mail-origin")).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath(`all-mail-detail-${width}.png`) });
+        await page.keyboard.press("Escape");
+      }
 
       // Choosing a mailbox shows that mailbox alone: no status rows and no mailbox tags.
       await page.getByTestId("mailbox-status-row").nth(0).click();
