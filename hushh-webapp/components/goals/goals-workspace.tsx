@@ -14,6 +14,9 @@ import { useAuth } from "@/hooks/use-auth";
 import type { Goal, GoalStatus } from "@/lib/goals/goal-model";
 import { goalTasksHref, readGoalLinkId } from "@/lib/goals/goal-navigation";
 import { Button } from "@/lib/morphy-ux/button";
+import { Button as ActionButton } from "@/components/ui/button";
+import { Dialog, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { usePkmDomainChangeRevision } from "@/lib/pkm/use-pkm-domain-change-revision";
@@ -29,7 +32,7 @@ import { GoalUnlockAction } from "./goal-unlock-action";
 import { Input } from "@/components/ui/input";
 import { TodoListPkmService } from "@/lib/services/todo-list-pkm-service";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { GoalScheduledRuns, useGoalScheduledRuns } from "./goal-scheduled-runs";
 
@@ -51,7 +54,7 @@ function GoalsShell({ title = "Goals", actions, dataState, children, frame }: {
   children: React.ReactNode;
 }) {
   return (
-    <AppPageShell ref={frame} width="reading" fitContent data-one-type-scale="16-14-12" nativeTest={{
+    <AppPageShell ref={frame} width="agent" fitContent data-one-type-scale="16-14-12" nativeTest={{
       routeId: ROUTES.ONE_GOALS, marker: "native-route-one-goals", authState: "authenticated", dataState,
     }}>
       <AppPageHeaderRegion>
@@ -512,18 +515,18 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
   const tasksHref = goalTasksHref(selected?.id);
   const selectGoal = (goal: Goal) => { setError(null); setSelectedId(goal.id); };
   const changeStatusLabel = selected?.status === "active" ? "Mark complete" : "Reopen goal";
-  const title = draft ? (draft.goal ? "Edit goal" : "New goal") : selected ? selected.title : "Goals";
+  const title = selected ? selected.title : "Goals";
   const content = (
     <GoalsShell frame={frame} title={title}
       dataState={loadError ? "unavailable-valid" : !workspace ? "loading" : goals.length ? "loaded" : "empty-valid"}
       actions={!draft && !selectedId ? (
         <>
           <Link href={tasksHref} data-one-type-role="action" className="inline-flex min-h-11 items-center px-3 text-one-action font-medium text-primary hover:underline">Tasks</Link>
-          <Button disabled={!workspace || loadError} onClick={() => openEditor(null)}>{newLabel}</Button>
+          <ActionButton size="flow" disabled={!workspace || loadError} onClick={() => openEditor(null)}>{newLabel}</ActionButton>
         </>
       ) : null}>
       {!draft && !selectedId && goals.length ? <Input aria-label="Search goals" placeholder="Search goals" value={query} onChange={event => setQuery(event.target.value)} /> : null}
-      {(loadError || readbackPending && error) && !confirm ? (
+      {(loadError || readbackPending && error) && !confirm && !draft ? (
         <SurfaceCard className="flex flex-wrap items-center justify-between gap-3 p-4">
           <HelperText as="p" role="alert">{readbackPending ? error : "Your goals could not refresh."}</HelperText>
           <Button variant="none" disabled={saving} onClick={() => { if (pendingReadback.current) void retryReadback(); else void reload(); }}>Retry</Button>
@@ -532,10 +535,24 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
       ) : null}
       {!workspace && !loadError ? <HelperText role="status">Loading your goals…</HelperText> : null}
       {draft ? (
-        <SurfaceCard>
-          <ManualGoalEditor key={draft.id} initial={draft.initial}
-            saving={saving || readbackPending} error={readbackPending ? null : error} onSave={savePlan} onCancel={cancelDraft} />
-        </SurfaceCard>
+        <Dialog open onOpenChange={open => { if (!open && !saving && !readbackPending) cancelDraft(); }}>
+          <TaskDialogContent size="form" srDescription="Set the goal name and optional target date." showCloseButton={!saving && !readbackPending}>
+            <DialogHeader><DialogTitle>{draft.goal ? "Edit goal" : "New goal"}</DialogTitle></DialogHeader>
+            <TaskSurfaceBody>
+              <ManualGoalEditor key={draft.id} initial={draft.initial}
+                saving={saving || readbackPending} error={readbackPending ? null : error} onSave={savePlan} onCancel={cancelDraft} />
+              {readbackPending && error ? (
+                <div className="space-y-2">
+                  <HelperText role="alert">{error}</HelperText>
+                  <div className="flex justify-end gap-2">
+                    <ActionButton size="action" variant="secondary" disabled={saving} onClick={closeReadback}>Close</ActionButton>
+                    <ActionButton size="flow" disabled={saving} onClick={() => void retryReadback()}>Retry</ActionButton>
+                  </div>
+                </div>
+              ) : null}
+            </TaskSurfaceBody>
+          </TaskDialogContent>
+        </Dialog>
       ) : selected ? (
         <SurfaceCard>
           <div className="grid min-w-0 gap-5 p-4 sm:gap-6 sm:p-6">
@@ -557,10 +574,11 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
 
               <div className="flex flex-wrap gap-2">
                 <Button variant="none" disabled={saving || loadError || readbackPending} onClick={() => openEditor(selected)}>{editLabel}</Button>
-                <Button variant="none" disabled={saving || loadError || readbackPending}
+                <ActionButton variant={selected.status === "active" ? "default" : "secondary"}
+                  size={selected.status === "active" ? "flow" : "action"} disabled={saving || loadError || readbackPending}
                   onClick={() => selected.status === "active" ? setConfirm("complete") : setStatus(selected, "active")}>
                   {changeStatusLabel}
-                </Button>
+                </ActionButton>
                 <Button variant="none" className="text-destructive" disabled={saving || loadError || readbackPending} onClick={() => setConfirm("delete")}>Delete</Button>
               </div>
             </div>
@@ -597,7 +615,7 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
         </SurfaceCard>
       ) : null}
       <AlertDialog open={confirm !== null && !!selected} onOpenChange={open => { if (!open && !saving) { if (pendingReadback.current) closeReadback(); else setConfirm(null); } }}>
-        <AlertDialogContent>
+        <TaskAlertDialogContent taskSize="confirm">
           <AlertDialogHeader>
             <AlertDialogTitle>{confirm === "delete" ? "Delete this goal?" : "Mark this goal complete?"}</AlertDialogTitle>
             <AlertDialogDescription>{confirm === "delete" ? "The goal will be removed. Its tasks stay in Tasks." : "Unfinished steps will stay in Tasks. You can reopen this goal later."}</AlertDialogDescription>
@@ -607,13 +625,13 @@ function OwnerGoalsWorkspace({ credentials, requestedId }: { credentials: TodoWr
             {readbackPending ? <Button variant="none" disabled={saving} onClick={() => void retryReadback()}>Retry refresh</Button> : null}
           </div> : null}
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={saving} onClick={() => { if (pendingReadback.current) closeReadback(); }}>{readbackPending ? "Close" : "Cancel"}</AlertDialogCancel>
-            <AlertDialogAction disabled={saving || readbackPending} onClick={event => {
+            <AlertDialogCancel size="action" disabled={saving} onClick={() => { if (pendingReadback.current) closeReadback(); }}>{readbackPending ? "Close" : "Cancel"}</AlertDialogCancel>
+            <AlertDialogAction size="flow" variant={confirm === "delete" ? "destructive" : "default"} disabled={saving || readbackPending} onClick={event => {
               event.preventDefault();
               if (selected) setStatus(selected, confirm === "delete" ? "deleted" : "completed");
             }}>{confirm === "delete" ? "Delete" : "Mark complete"}</AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
     </GoalsShell>
   );
