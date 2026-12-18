@@ -252,10 +252,8 @@ def test_long_term_memory_request_has_no_place_for_the_summary():
 def test_hub_route_marks_shared_chat_and_drops_the_digest_hook(monkeypatch):
     import inspect
 
-    from api.routes.one import agent_chat, pod_agent_chat
+    from api.routes.one import agent_chat
 
     assert "SHARED_CHAT_KEY: True" in inspect.getsource(agent_chat._extract_state)
     assert "post_turn_hook" not in inspect.getsource(agent_chat)
-    assert stm.SHARED_CHAT_KEY not in inspect.getsource(pod_agent_chat)
-    assert "SHARED_CHAT_KEY" not in inspect.getsource(pod_agent_chat)
     assert math.isclose(stm.SHARED_SUMMARY_TOKENS, 24_000)

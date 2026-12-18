@@ -71,7 +71,11 @@ from hushh_mcp.one_adk.portfolio_context_contract import (
 )
 from hushh_mcp.one_adk.request_secrets import resolve_request_secret
 from hushh_mcp.one_adk.specialist_focus import specialist_focus_instruction
-from hushh_mcp.one_adk.state_keys import STATE_USER_ID, STATE_VOICE_CONTEXT
+from hushh_mcp.one_adk.state_keys import (
+    STATE_SINGLE_MEMORY,
+    STATE_USER_ID,
+    STATE_VOICE_CONTEXT,
+)
 from hushh_mcp.one_adk.wiki_recall_tools import (
     STATE_WIKI_CLIENT_READY,
     STATE_WIKI_HOT_DIGEST,
@@ -206,6 +210,8 @@ def _bounded(value: Any, limit: int) -> str:
 
 
 def _wiki_tools_ready(state_getter: Any) -> bool:
+    if state_getter(STATE_SINGLE_MEMORY) is True:
+        return False
     return bool(pod_files_wiki_enabled() or state_getter(STATE_WIKI_CLIENT_READY) is True)
 
 
