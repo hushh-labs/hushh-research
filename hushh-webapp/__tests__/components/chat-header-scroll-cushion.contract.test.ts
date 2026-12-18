@@ -13,16 +13,19 @@ function rule(selector: string): string {
 describe("Chat header over scrolled messages", () => {
   const cushion = rule('[data-one-chat-split-section="true"] > .agent-chat-header::before');
 
-  it("paints the chat's own opaque base through the safe area and header row", () => {
+  it("keeps the status-bar band nearly solid so system icons never sit on moving text", () => {
     expect(cushion).toMatch(
-      /var\(--one-chat-canvas, var\(--app-layout-surface\)\)\s+max\(var\(--agent-chat-header-safe-top, 0px\), calc\(100% - var\(--one-chat-top-fade-span, 44px\)\)\)/,
+      /color-mix\(in srgb, var\(--one-chat-canvas, var\(--app-layout-surface\)\) 88%, transparent\)\s+var\(--agent-chat-header-safe-top, 0px\)/,
     );
-    expect(cushion).toContain("transparent 100%");
   });
 
-  it("is not a see-through dim that lets messages show behind the header", () => {
-    expect(cushion).not.toMatch(/rgb\(0 0 0/);
-    expect(styles).not.toContain("--chat-header-dim");
+  it("dims and blurs scrolled messages under the controls lightly, then ends below the bar", () => {
+    expect(cushion).toContain("rgb(0 0 0 / var(--chat-header-dim)) 0%");
+    expect(cushion).toContain("rgb(0 0 0 / 0) 100%");
+    expect(cushion).toContain("backdrop-filter: blur(var(--top-veil-blur, 8px));");
+    expect(styles).toContain("--top-veil-dim: 0.12;");
+    expect(styles).toContain("--top-veil-dim-dark: 0.32;");
+    expect(styles).toContain("--one-chat-top-fade-skirt: var(--top-veil-skirt, 12px);");
   });
 
   it("is invisible at rest and only appears once the transcript scrolls", () => {
