@@ -7,7 +7,7 @@ vi.mock("@/lib/avatar/cartoon-avatar", async importOriginal => {
   return { ...original, cartoonTraits: (seed: string) => { if (generation.fail) throw new Error("cannot draw"); return original.cartoonTraits(seed); } };
 });
 
-import { PersonAvatar } from "@/components/ui/person-avatar";
+import { PersonAvatar } from "@/components/app-ui/person-avatar";
 
 describe("PersonAvatar", () => {
   beforeEach(() => { generation.fail = false; });

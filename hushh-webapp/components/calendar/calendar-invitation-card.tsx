@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useState, type CSSProperties } from "react";
-import { PersonAvatar } from "@/components/ui/person-avatar";
+import { PersonAvatar } from "@/components/app-ui/person-avatar";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import {
   compactRange, dayLabel, friendlyName, intervalOf, invitationGuidance, organizerFirstName,

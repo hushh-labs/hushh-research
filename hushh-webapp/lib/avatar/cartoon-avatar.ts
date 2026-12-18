@@ -5,7 +5,7 @@
  * function of one stable seed (their email address, else their name). Nothing here is random, nothing is fetched
  * and nothing about a person is guessed: skin, hair, clothes and background come only from the hash of the seed,
  * never from what the name might suggest. The parts live in this file; the drawing is in
- * `components/ui/person-avatar.tsx`.
+ * `components/app-ui/person-avatar.tsx`.
  */
 
 export const SKIN_TONES = ["#FFDBB4", "#F1C27D", "#E0A877", "#C68642", "#8D5524", "#5C3A21"] as const;
