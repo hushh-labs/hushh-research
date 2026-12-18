@@ -2040,7 +2040,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(screen.getAllByText("Shopping profile").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Receipts").length).toBeGreaterThan(0);
     expect(
-      screen.getByRole("button", { name: "Stop active access" }),
+      screen.getByRole("button", { name: "Stop sharing" }),
     ).toBeTruthy();
   });
 
