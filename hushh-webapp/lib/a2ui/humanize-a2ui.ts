@@ -171,7 +171,7 @@ export function humanizeA2uiCopy(raw: string | null | undefined): string | null 
       "Your sign-in stays private to you.",
     )
     .replace(
-      /\bis connected in this (?:Confidential |Personal |private )?Sandbox\b\.?/gi,
+      /\bis connected in this (?:Confidential |Private |Personal |private )?Sandbox\b\.?/gi,
       "is connected and ready.",
     )
     .replace(
@@ -179,16 +179,16 @@ export function humanizeA2uiCopy(raw: string | null | undefined): string | null 
       "is connected and ready.",
     )
     .replace(
-      /\bin this (?:Confidential |Personal |private )?Sandbox\b/gi,
+      /\bin this (?:Confidential |Private |Personal |private )?Sandbox\b/gi,
       "in your private workspace",
     )
     .replace(
-      /Working inside isolated Confidential Sandbox/gi,
+      /Working inside isolated (?:Confidential|Private) Sandbox/gi,
       "Browsing privately for you",
     )
     .replace(/Isolated gVisor Sandbox/gi, "Private session")
-    .replace(/Confidential Sandbox Browser|Confidential Browser|Private Pod Browser/gi, "Private Browser")
-    .replace(/Confidential Sandbox|Personal Sandbox/gi, "private workspace")
+    .replace(/(?:Confidential|Private) Sandbox Browser|Confidential Browser|Private Pod Browser/gi, "Private Browser")
+    .replace(/(?:Confidential|Private) Sandbox|Personal Sandbox/gi, "private workspace")
     .replace(/\bRecurring pod schedule\b/gi, "Recurring schedule")
     .replace(/\bPrivate pod task\b/gi, "Scheduled task")
     .replace(

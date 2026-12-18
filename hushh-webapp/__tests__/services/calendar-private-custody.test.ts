@@ -83,7 +83,7 @@ describe("Unified Sovereign-Pod Connector Custody across Calendar and Mail", () 
     expect(routingRead).toHaveBeenCalledTimes(2);
   });
 
-  it("routes Confidential Sandbox and BYOC owners directly to their private agent on Turn 1 without touching the hub", async () => {
+  it("routes Private Sandbox and BYOC owners directly to their private agent on Turn 1 without touching the hub", async () => {
     session.ownerId = "sandbox-owner";
     routingRead.mockResolvedValue(true);
     privateStatus.mockImplementation(async (connector: string) => ({

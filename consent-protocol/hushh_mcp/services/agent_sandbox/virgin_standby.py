@@ -24,6 +24,11 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 _VALID_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
 _X25519_RAW_LEN = 32
 _MAX_ACTIVATION_BYTES = 16 * 1024
+# A Spot preemption gives the pod about 25 s after SIGTERM. Open chat streams
+# end with a retryable restart error at once (pod_chat_transport drain); this
+# bounds the rest so shutdown hooks still run before the kill, never waiting on
+# a connection indefinitely.
+POD_GRACEFUL_SHUTDOWN_SECONDS = 15
 
 
 def build_readiness_payload(*, uid: int | None = None) -> dict[str, Any]:
@@ -138,6 +143,7 @@ def _default_asgi_launcher(bind_host: str, port: int, expected_key_id: str) -> N
         port=port,
         log_level="warning",
         workers=1,
+        timeout_graceful_shutdown=POD_GRACEFUL_SHUTDOWN_SECONDS,
     )
     uvicorn.Server(config).run()
 

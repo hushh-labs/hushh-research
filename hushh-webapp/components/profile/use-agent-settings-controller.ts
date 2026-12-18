@@ -57,7 +57,7 @@ export function agentSettingsSummary(model: Pick<AgentSettingsController, "statu
   const releasedAt = version && version === release?.version ? release.releasedAt : null;
   const rawBuildLabel = version ?? null;
   const versionLabel = isPersonalSandbox
-    ? (version && !isRawBuildIdentifier(version) ? releaseLabel(version, releasedAt) : "Confidential Sandbox · Latest")
+    ? (version && !isRawBuildIdentifier(version) ? releaseLabel(version, releasedAt) : "Private Sandbox · Latest")
     : version
       ? (isRawBuildIdentifier(version) ? "Current build" : releaseLabel(version, releasedAt))
       : null;
@@ -419,13 +419,13 @@ export function useAgentSettingsController({
         }),
         {
           loading: isPod
-            ? "Switching to Hussh Confidential Sandbox…"
-            : "Starting Hussh Confidential Sandbox…",
-          success: "Your Hussh Confidential Sandbox is ready.",
+            ? "Switching to Hussh Private Sandbox…"
+            : "Starting Hussh Private Sandbox…",
+          success: "Your Hussh Private Sandbox is ready.",
           error: (err) =>
             err instanceof Error && err.message
               ? err.message
-              : "Could not switch to Hussh Confidential Sandbox right now. Your existing setup is unchanged.",
+              : "Could not switch to Hussh Private Sandbox right now. Your existing setup is unchanged.",
         },
         isEffectCurrent,
       ).unwrap();

@@ -1043,3 +1043,64 @@ async def test_send_now_waits_for_the_stopped_writer_without_replaying_or_cancel
     assert await asyncio.wait_for(waiting, 1) == [b"done"]
     assert order == ["settled", "opened"]
     assert not transport.turn_is_preparing(owner.owner, thread)
+
+
+async def test_sigterm_ends_an_open_native_turn_as_a_retryable_restart(monkeypatch):
+    """2026-12-18 UAT: a Spot preemption closed the turn's stream with no terminal
+    event, and the orphaned run kept calling the model until its session moved."""
+    import asyncio
+
+    from google.adk.events import Event
+    from google.genai import types
+    from sse_starlette import sse
+
+    from hushh_mcp.one_adk import pod_chat_transport as transport
+    from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
+    from hushh_mcp.one_adk.run_errors import server_is_draining
+
+    monkeypatch.setattr(transport, "_DRAIN_TASK", None)
+    monkeypatch.setattr(sse.AppStatus, "should_exit", False)
+    model_call = asyncio.Event()
+    unwound = asyncio.Event()
+
+    async def source():
+        try:
+            yield Event(
+                author="one",
+                partial=True,
+                content=types.Content(role="model", parts=[types.Part(text="Partial")]),
+            )
+            model_call.set()
+            await asyncio.Event().wait()  # A model call still in flight.
+        finally:
+            unwound.set()
+
+    def turn(conversation: str):
+        return native_chat_frames(
+            source,
+            owner_id="drain-owner",
+            conversation_id=conversation,
+            require_access=AsyncMock(),
+            settle=AsyncMock(),
+            announce_start=True,
+        )
+
+    watcher = asyncio.create_task(
+        transport.drain_pod_chat_on_shutdown(server_is_draining, poll_seconds=0.01)
+    )
+    stream = turn("drain-thread")
+    frames = [await anext(stream)]
+    await asyncio.wait_for(model_call.wait(), 1)
+    sse.AppStatus.should_exit = True  # What uvicorn's SIGTERM handler sets.
+    frames += [frame async for frame in stream]
+
+    assert await asyncio.wait_for(watcher, 1) == 1
+    assert frames[0].startswith(b"event: start\n")
+    assert frames[-1] == b'event: error\ndata: {"code":"SERVER_RESTARTING"}\n\n'
+    assert sum(frame.startswith(b"event: error\n") for frame in frames) == 1
+    assert unwound.is_set()  # The run was cancelled, not orphaned.
+    assert not transport.has_active_chat_turn("drain-owner")
+    # Nothing new is admitted while the pod drains: the app's existing busy answer.
+    assert [frame async for frame in turn("next-thread")] == [
+        b'event: error\ndata: {"code":"POD_CHAT_BUSY"}\n\n'
+    ]

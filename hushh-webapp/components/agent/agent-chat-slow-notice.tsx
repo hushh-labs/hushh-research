@@ -15,6 +15,7 @@ export const SLOW_NOTICE_TEST_ID = "agent-chat-slow-notice";
 
 const GLYPHS: Partial<Record<SlowNoticeState, typeof ProgressRowIcon>> = {
   connecting: SyncRowIcon,
+  moving: SyncRowIcon,
   waking: ResumeRowIcon,
 };
 

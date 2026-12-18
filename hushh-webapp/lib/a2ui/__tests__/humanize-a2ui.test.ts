@@ -42,6 +42,13 @@ describe("humanizeA2uiCopy and everyday persona vocabulary", () => {
     expect(humanizeA2uiCopy("Working inside isolated Confidential Sandbox")).toBe(
       "Browsing privately for you",
     );
+    expect(humanizeA2uiCopy("Google Calendar is connected in this Private Sandbox.")).toBe(
+      "Google Calendar is connected and ready.",
+    );
+    expect(humanizeA2uiCopy("Working inside isolated Private Sandbox")).toBe(
+      "Browsing privately for you",
+    );
+    expect(humanizeA2uiCopy("Opened in Private Sandbox Browser")).toBe("Opened in Private Browser");
     expect(humanizeA2uiCopy("Custom MCP Connectors")).toBe("Custom connections");
     expect(humanizeA2uiCopy("Add MCP server")).toBe("Add connection");
     expect(humanizeA2uiCopy("Recurring pod schedule")).toBe("Recurring schedule");
