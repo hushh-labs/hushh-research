@@ -95,6 +95,54 @@ def edge_failure(exc: BaseException) -> None:
         trace.outcome = "failed"
 
 
+# The owner pod's chat turn route; its SSE body must end with a terminal event.
+CHAT_STREAM_SUBPATH = "api/one/pod/agent-chat"
+# Terminal markers of both chat transports. A native frame line holds no raw
+# newline and an AG-UI string value escapes its quotes, so content cannot forge one.
+_CHAT_TERMINAL_MARKERS = (
+    b"\nevent: done\n",
+    b"\nevent: review\n",
+    b"\nevent: error\n",
+    b'"type":"RUN_FINISHED"',
+    b'"type":"RUN_ERROR"',
+)
+_CHAT_RESTART_MARKER = b'"code":"SERVER_RESTARTING"'
+_CHAT_MARKER_TAIL = max(len(m) for m in (*_CHAT_TERMINAL_MARKERS, _CHAT_RESTART_MARKER)) - 1
+
+
+class ChatStreamTerminalWatch:
+    """Notice, byte-wise and without keeping content, how a relayed chat stream ended.
+
+    The relay is otherwise blind: a pod that closed a turn's stream with no
+    terminal event (preempted, crashed, cut by shutdown) used to be summarised
+    as ``outcome=ok status=200``. Only a bounded tail is kept so a marker split
+    across chunks still matches.
+    """
+
+    def __init__(self) -> None:
+        self._tail = b"\n"  # The body's first frame starts a line too.
+        self.terminal = False
+        self.restarting = False
+
+    def feed(self, chunk: bytes) -> None:
+        window = self._tail + chunk
+        if not self.terminal and any(marker in window for marker in _CHAT_TERMINAL_MARKERS):
+            self.terminal = True
+        if not self.restarting and _CHAT_RESTART_MARKER in window:
+            self.restarting = True
+        self._tail = window[-_CHAT_MARKER_TAIL:]
+
+    def upstream_closed(self) -> None:
+        """The pod ended the body normally; record a turn it left unfinished."""
+        trace = _current.get()
+        if trace is None or trace.outcome != "ok":
+            return
+        if self.restarting:
+            trace.outcome = "server_restarting"
+        elif not self.terminal:
+            trace.outcome = "unterminated"
+
+
 class EdgeRequestTiming:
     """One summary after ASGI delivery, including body failures after headers."""
 

@@ -39,7 +39,13 @@ from hushh_mcp.services.agent_sandbox.k8s_claim_allocator import (
     SentinelControlClient,
 )
 from hushh_mcp.services.http_security_headers import create_hardened_edge_gateway
-from hushh_mcp.services.sandbox_timing import EdgeRequestTiming, edge_failure, edge_phase
+from hushh_mcp.services.sandbox_timing import (
+    CHAT_STREAM_SUBPATH,
+    ChatStreamTerminalWatch,
+    EdgeRequestTiming,
+    edge_failure,
+    edge_phase,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1623,16 +1629,28 @@ def create_sandbox_edge_gateway_app(
                     with contextlib.suppress(Exception):
                         await upstream_resp.aclose()
 
+                chat_watch = (
+                    ChatStreamTerminalWatch()
+                    if request.method.upper() == "POST"
+                    and clean_sub.strip("/") == CHAT_STREAM_SUBPATH
+                    else None
+                )
+
                 async def _stream_sse(
                     upstream_resp: httpx.Response = upstream,
                     active_lease: ActiveOwnerLease = lease,
+                    watch: ChatStreamTerminalWatch | None = chat_watch,
                 ) -> AsyncIterator[bytes]:
                     try:
                         async for chunk in upstream_resp.aiter_raw():
                             if keeps_awake:
                                 active_lease.last_activity_s = manager._clock_s()
                             if chunk:
+                                if watch is not None:
+                                    watch.feed(chunk)
                                 yield chunk
+                        if watch is not None:
+                            watch.upstream_closed()
                     finally:
                         await _finish()
 

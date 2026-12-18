@@ -644,6 +644,7 @@ import { LiveTurnQueue } from "@/lib/agent/agent-chat-live-turn-queue";
 import { attachMessageReaction } from "@/lib/agent/agent-message-reaction";
 import { AgentQueuedStack } from "@/components/agent/agent-queued-stack";
 import { useAgentChatSlowNotice } from "@/components/agent/agent-chat-slow-notice";
+import type { SlowNoticeState } from "@/lib/agent/agent-chat-slow-notice";
 import { ONE_TURN_PHASE_LABELS, type OneTurnPendingPhase } from "@/components/agent/one-thinking-indicator";
 import {
   combineAttachmentAndComposerText,
@@ -2527,9 +2528,7 @@ export function AgentChatWorkspace({
   const vaultOwnerTokenGetterRef = useRef(getVaultOwnerToken);
   vaultOwnerTokenGetterRef.current = getVaultOwnerToken;
   // One calm notice when a reply is slow or the server is strained.
-  const [slowNoticeState, setSlowNoticeState] = useState<
-    "slow" | "waking" | "connecting" | "busy" | "unavailable" | null
-  >(null);
+  const [slowNoticeState, setSlowNoticeState] = useState<SlowNoticeState | null>(null);
   const slowNotice = useAgentChatSlowNotice(setSlowNoticeState);
   const liveTurnQueueRef = useRef<LiveTurnQueue | null>(null);
   if (liveTurnQueueRef.current === null) {
