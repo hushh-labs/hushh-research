@@ -132,9 +132,17 @@ class GoogleLinkProvider:
         """Prove the guest read path and the write-scoped destination without creating an event."""
         destination = self.schedule(event["destination_account_id"])
         binding = await destination._read_binding(owner)
-        await destination.calendar.calendar_metadata(user_id=owner, binding=binding)
         now = datetime.now(UTC)
-        await self.busy(owner, {"event": event, "grants": grants}, now, now + timedelta(minutes=1))
+        # The destination's write-scoped metadata read and the guest read path are independent proofs, so they
+        # run together. Both are still joined, and the first failure in the original order is the one raised.
+        outcomes = await asyncio.gather(
+            destination.calendar.calendar_metadata(user_id=owner, binding=binding),
+            self.busy(owner, {"event": event, "grants": grants}, now, now + timedelta(minutes=1)),
+            return_exceptions=True,
+        )
+        for outcome in outcomes:
+            if isinstance(outcome, BaseException):
+                raise outcome
 
     async def busy(self, owner, link, start, end):
         await self.verify(owner, link)

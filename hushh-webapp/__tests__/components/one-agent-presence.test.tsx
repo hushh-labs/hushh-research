@@ -86,6 +86,27 @@ describe("OneAgentPresence", () => {
     expect(await screen.findByText("Online")).toBeTruthy();
   });
 
+  // Founder rule: presence is carried by the highlighted edge, as on the One
+  // pill in chat. No status dot is drawn, in a ready state or any other.
+  it.each([false, true])("carries Online on the edge, never a dot (compact %s)", async (compact) => {
+    mockStatus.mockResolvedValue({ state: "active", health: "healthy" });
+    render(<OneAgentPresence compact={compact} />);
+    expect(await screen.findByText("Online")).toBeTruthy();
+    const chip = screen.getByTestId("one-agent-presence");
+    expect(chip).toHaveAttribute("data-agent-state", "online");
+    expect(chip.querySelector(":scope > [data-agent-edge]")).not.toBeNull();
+    expect(chip.querySelector("[class*='rounded-full'][class*='h-2']")).toBeNull();
+    expect(chip.innerHTML).not.toMatch(/bg-emerald-500/);
+  });
+
+  it("shows a fault on the edge and in words", async () => {
+    mockStatus.mockResolvedValue({ state: "active", health: "unreachable" });
+    vi.mocked(ApiService.wakePod).mockResolvedValue({ state: "gone", etaMs: 0 } as any);
+    render(<OneAgentPresence compact />);
+    expect(await screen.findByText("Not responding")).toBeTruthy();
+    expect(screen.getByTestId("one-agent-presence")).toHaveAttribute("data-agent-state", "error");
+  });
+
   // Founder directive 2026-09-02: an indicator, not a card. The explanatory
   // sentences ("Asleep to save you money", "Live and yours, isolated to you
   // alone") were true and are now said once during setup, not on every visit.
@@ -176,8 +197,8 @@ describe("OneAgentPresence", () => {
       vi.mocked(ApiService.wakePod).mockRejectedValueOnce(new Error("offline"));
       await entry("visible");
       expect(screen.getByRole("status")).toHaveTextContent("Connection unverified");
-      const dot = screen.getByTestId("one-agent-presence").querySelector("[aria-hidden]");
-      expect(dot).not.toHaveClass("bg-emerald-500");
+      const chip = screen.getByTestId("one-agent-presence");
+      expect(chip).not.toHaveAttribute("data-agent-state");
       await entry("hidden");
       await entry("visible");
       expect(ApiService.wakePod).toHaveBeenCalledTimes(2);
@@ -186,7 +207,7 @@ describe("OneAgentPresence", () => {
       clock.mockReturnValue(Date.now() + 46_000);
       await entry("visible");
       expect(screen.getByRole("status")).toHaveTextContent("Online");
-      expect(dot).toHaveClass("bg-emerald-500");
+      expect(chip).toHaveAttribute("data-agent-state", "online");
       expect(ApiService.wakePod).toHaveBeenCalledTimes(3);
     } finally {
       clock.mockRestore();
