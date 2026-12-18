@@ -754,8 +754,8 @@ export function LocationPickerMap({
             onClick={onCancel}
             aria-label="Close map"
             className={cn(
-              "press-scale flex h-8 w-8 items-center justify-center rounded-full bg-black/[0.05] text-[#4b5563] transition-colors hover:bg-black/[0.08] dark:bg-white/[0.08] dark:text-[#aeb8c7]",
-              // 32px circle, 44x44 tappable. The `::after` box is painted, not
+              "press-scale flex h-10 w-10 min-h-10 min-w-10 items-center justify-center rounded-full bg-black/[0.05] text-[#4b5563] transition-colors hover:bg-black/[0.08] dark:bg-white/[0.08] dark:text-[#aeb8c7]",
+              // 40px circle, 44x44 tappable. The `::after` box is painted, not
               // laid out, so the header row does not move.
               "relative after:absolute after:left-1/2 after:top-1/2 after:h-11 after:w-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-['']",
             )}

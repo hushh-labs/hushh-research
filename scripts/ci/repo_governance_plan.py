@@ -169,6 +169,7 @@ RiskSnapshot.load(str(manifest))
     _check("architecture-fitness-baseline", "python3", ".agents/skills/repo-context/scripts/architecture_fitness.py", "--baseline", "docs/development/quality/architecture-fitness-baseline.json", "--limit", "20", diagnostic=True),
     _check("pr-governance-sections", "python3", "scripts/ci/verify-pr-governance-sections.py", groups=("operations",)),
     _check("pr-inbox", "python3", "scripts/ci/test_pr_inbox.py", groups=("operations",)),
+    _check("ci-compute-mirror", "python3", "scripts/ci/test_ci_compute_backend.py", groups=("operations",)),
     _check("governance-plan-selection", "python3", "scripts/ci/test_repo_governance_plan.py", groups=("operations",)),
     _check("protected-pipeline-edits", "python3", "scripts/ci/verify-protected-pipeline-edits.py", groups=("operations",)),
     _check("protected-pipeline-selftest", "python3", "scripts/ci/verify-protected-pipeline-edits.py", "--self-test", groups=("operations",)),
@@ -188,6 +189,7 @@ RiskSnapshot.load(str(manifest))
     _check("deployment-environment-governance", "python3", "scripts/ci/test_verify_deployment_environment_governance.py", groups=("controller", "release", "operations")),
     _check("release-cadence", "python3", "scripts/ci/test_release_cadence.py", groups=("controller", "release")),
     _check("release-version-control", "python3", "scripts/ci/test_release_version_control.py", groups=("controller", "release")),
+    _check("release-control-center-sync", "python3", "scripts/ci/test_release_control_center_sync.py", groups=("controller", "release")),
     _check("release-version-parity", "python3", "scripts/ci/release_version_control.py", "verify-versions"),
     _check("android-build-number", "python3", "scripts/ci/test_resolve_android_build_number.py", groups=("controller", "release")),
     _check("release-cadence-qualification", "python3", "scripts/ci/test_release_cadence_qualification.py", groups=("controller", "release")),
@@ -517,6 +519,11 @@ def _path_groups(path: str) -> tuple[frozenset[str], str | None]:
             "scripts/ci/test_database_lane_selection.py",
             "scripts/ci/backend_test_selection.py",
             "scripts/ci/test_backend_test_selection.py",
+            "scripts/ci/ci_compute_backend.py",
+            "scripts/ci/cloudbuild_lane_runner.py",
+            "scripts/ci/cloudbuild-lane-bootstrap.sh",
+            "scripts/ci/gha_workflow.py",
+            "scripts/ci/test_ci_compute_backend.py",
         }:
             return frozenset({"controller"}), None
         if path in {

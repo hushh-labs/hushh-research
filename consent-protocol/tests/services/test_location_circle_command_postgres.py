@@ -31,6 +31,64 @@ ACTIONS = [
 ]
 
 
+def test_circle_description_is_owner_written_member_readable_and_not_in_invite_previews(
+    db, monkeypatch
+):
+    service, binding = circle_fixture(db, monkeypatch, "remove_from_circle")
+    circle_id = binding["circleId"]
+    db.execute_raw("CREATE TABLE circle_chat_messages(id UUID PRIMARY KEY)")
+    migrations = Path(__file__).resolve().parents[2] / "db/migrations"
+    db.execute_raw((migrations / "266_circle_chat_presentation.sql").read_text())
+    db.execute_raw("""
+        ALTER TABLE actor_identity_cache ADD COLUMN phone_verified BOOLEAN DEFAULT FALSE;
+        ALTER TABLE actor_profiles ADD COLUMN public_person_ref TEXT;
+        CREATE TABLE ria_profiles(user_id TEXT, verification_status TEXT);
+        CREATE TABLE one_location_recipient_keys(user_id TEXT, key_id TEXT, public_key_jwk JSONB,
+          algorithm TEXT, status TEXT, created_at TIMESTAMPTZ);
+    """)
+    monkeypatch.setattr(
+        circle_service_module, "_submit_circle_lifecycle_notification", lambda *_, **__: None
+    )
+    retained = {"customTypeLabel": "Projects", "unrelated": {"keep": True}}
+    db.execute_raw(
+        "UPDATE one_location_circles SET metadata=CAST(:metadata AS JSONB)",
+        {"metadata": json.dumps(retained)},
+    )
+    changed = service.update_circle(
+        owner_user_id="owner", circle_id=circle_id, description="  Plans\nUpdates  "
+    )
+    assert changed["description"] == "Plans\nUpdates"
+    assert (
+        service.get_circle(user_id="other", circle_id=circle_id)["description"]
+        == changed["description"]
+    )
+    assert (
+        service.get_circle_overview(user_id="other", circle_id=circle_id)["description"]
+        == changed["description"]
+    )
+    assert service.list_circles(user_id="other")[0]["description"] == changed["description"]
+    with pytest.raises(OneLocationCircleError):
+        service.get_circle(user_id="outsider", circle_id=circle_id)
+    with pytest.raises(OneLocationCircleError) as denied:
+        service.update_circle(
+            owner_user_id="other", circle_id=circle_id, description="Not authorized"
+        )
+    assert denied.value.code == "LOCATION_CIRCLE_OWNER_REQUIRED"
+    # Omission preserves the field, and clears cannot erase unrelated metadata.
+    renamed = service.update_circle(owner_user_id="owner", circle_id=circle_id, name="Planning")
+    assert renamed["description"] == changed["description"]
+    invite = service.create_invite_code(actor_user_id="owner", circle_id=circle_id)
+    preview = service.preview_public_invite_code(code=invite["code"])
+    assert set(preview) == {"name", "ownerDisplayName"}
+    assert "description" not in service.resolve_invite_code(user_id="other", code=invite["code"])
+    cleared = service.update_circle(owner_user_id="owner", circle_id=circle_id, description=None)
+    assert cleared.get("description") is None
+    row = db.execute_raw(
+        "SELECT metadata FROM one_location_circles WHERE id=CAST(:id AS UUID)", {"id": circle_id}
+    ).data[0]
+    assert row["metadata"] == retained
+
+
 @pytest.mark.parametrize(
     "provenance,admitted",
     [

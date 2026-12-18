@@ -43,6 +43,7 @@ import {
 import { CircleAutoApprovePanel } from "@/components/connections/circle-auto-approve-panel";
 import { PodSessionLockdownControl } from "@/components/connections/pod-session-lockdown-row";
 import { ROUTES } from "@/lib/navigation/routes";
+import { PRIVATE_SANDBOX_TRUST_NOTE } from "@/lib/one/private-sandbox-copy";
 import {
   HOST_LABELS,
   hostModeLabel,
@@ -482,7 +483,7 @@ function AgentSettingsBody({
         ) : null}
 
         {showPooledSandboxSwitch ? (
-          <SettingsGroup title="Confidential Sandbox" density="compact" headingClassName="!mt-5">
+          <SettingsGroup title="Private Sandbox" density="compact" headingClassName="!mt-5">
             <PooledSandboxSwitchCard
               hasAssignedCloudPod={mode === "byoc" || mode === "hussh_pods"}
               isOwnerCloud={mode === "byoc"}
@@ -568,10 +569,10 @@ function AgentSettingsBody({
           />
           {!isPersonalSandboxActive ? (
             <SettingsRow
-              title={pooledSwitchAvailable ? "Hussh Confidential Sandbox" : "Hussh Pods"}
+              title={pooledSwitchAvailable ? "Hussh Private Sandbox" : "Hussh Pods"}
               description={
                 pooledSwitchAvailable
-                  ? "Isolated Confidential Sandbox on Google Cloud."
+                  ? "Isolated container on Google Cloud, operated by Hussh."
                   : mode === "hussh_pods"
                     ? activeHostedProvider
                       ? `Dedicated pod on ${HOSTED_POD_PROVIDER_LABELS[activeHostedProvider]}.`
@@ -645,9 +646,9 @@ function AgentSettingsBody({
         >
           <AlertDialogContent size="default">
             <AlertDialogHeader>
-              <AlertDialogTitle>Switch to Hussh Confidential Sandbox?</AlertDialogTitle>
+              <AlertDialogTitle>Switch to Hussh Private Sandbox?</AlertDialogTitle>
               <AlertDialogDescription>
-                Move Agent One into an isolated Hussh Confidential Sandbox on Google Cloud with built-in AI. Your encrypted Vault stays intact.
+                Move Agent One to a Hussh Private Sandbox on Google Cloud. {PRIVATE_SANDBOX_TRUST_NOTE} Your Vault stays intact.
               </AlertDialogDescription>
             </AlertDialogHeader>
             {mode === "byoc" ? (
@@ -677,7 +678,7 @@ function AgentSettingsBody({
                   });
                 }}
               >
-                {busy ? "Switching…" : "Switch to Confidential Sandbox"}
+                {busy ? "Switching…" : "Switch to Private Sandbox"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

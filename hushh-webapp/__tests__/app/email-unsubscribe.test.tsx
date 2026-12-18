@@ -46,6 +46,7 @@ import {
 import { resolveRouteId } from "@/lib/observability/route-map";
 import {
   classifyEmailUnsubscribeToken,
+  isLifecycleReminderCategory,
   manageHrefForCategory,
 } from "@/lib/services/email-unsubscribe-service";
 import { proxy } from "@/proxy";
@@ -54,6 +55,10 @@ const SAMPLE_ACTIVITY_TOKEN = `${"a".repeat(64)}.12345678-1234-4234-8234-1234567
 const SAMPLE_UPDATES_TOKEN = `12345678-1234-4234-8234-1234567890ab.${"c".repeat(64)}`;
 const SAMPLE_SUBSCRIPTION_TOKEN = `12345678-1234-4234-8234-1234567890ab.87654321-4321-4321-8321-ba0987654321.${"d".repeat(64)}`;
 const SAMPLE_WELCOME_TOKEN = `welcome.${"e".repeat(64)}.1700000000.${"f".repeat(64)}`;
+const SAMPLE_LIFECYCLE_TIER3_TOKEN = `lifecycle.${"a".repeat(64)}.1797592000123456.${"1".repeat(32)}.tier3.${"b".repeat(64)}`;
+const SAMPLE_LIFECYCLE_TIER4_TOKEN = `lifecycle.${"a".repeat(64)}.1797592000123456.0.tier4.${"c".repeat(64)}`;
+const SAMPLE_LIFECYCLE_ALL_TOKEN = `lifecycle.${"a".repeat(64)}.1797592000123456.${"2".repeat(32)}.all.${"d".repeat(64)}`;
+const SAMPLE_LIFECYCLE_SUBAGENT_TOKEN = `lifecycle.${"a".repeat(64)}.1797592000123456.${"3".repeat(32)}.location.${"e".repeat(64)}`;
 
 describe("One-domain email unsubscribe flow", () => {
   const originalFetch = global.fetch;
@@ -108,6 +113,44 @@ describe("One-domain email unsubscribe flow", () => {
     // Unfenced welcome token without timestamp must be rejected
     expect(
       classifyEmailUnsubscribeToken(`welcome.${"e".repeat(64)}.${"f".repeat(64)}`),
+    ).toBeNull();
+    // Lifecycle reminder tokens (tier3, tier4, all, allowed subagent scopes)
+    expect(classifyEmailUnsubscribeToken(SAMPLE_LIFECYCLE_TIER3_TOKEN)).toBe(
+      "lifecycle_tier3",
+    );
+    expect(classifyEmailUnsubscribeToken(SAMPLE_LIFECYCLE_TIER4_TOKEN)).toBe(
+      "lifecycle_tier4",
+    );
+    expect(classifyEmailUnsubscribeToken(SAMPLE_LIFECYCLE_ALL_TOKEN)).toBe(
+      "lifecycle",
+    );
+    expect(classifyEmailUnsubscribeToken(SAMPLE_LIFECYCLE_SUBAGENT_TOKEN)).toBe(
+      "lifecycle",
+    );
+    expect(isLifecycleReminderCategory("lifecycle_tier3")).toBe(true);
+    expect(isLifecycleReminderCategory("lifecycle_tier4")).toBe(true);
+    expect(isLifecycleReminderCategory("lifecycle")).toBe(true);
+    expect(isLifecycleReminderCategory("welcome")).toBe(false);
+    // Blocked or unknown lifecycle scopes and malformed tokens must be rejected
+    expect(
+      classifyEmailUnsubscribeToken(
+        `lifecycle.${"a".repeat(64)}.1797592000123456.0.messages.${"b".repeat(64)}`,
+      ),
+    ).toBeNull();
+    expect(
+      classifyEmailUnsubscribeToken(
+        `lifecycle.${"a".repeat(64)}.1797592000123456.0.feed.${"b".repeat(64)}`,
+      ),
+    ).toBeNull();
+    expect(
+      classifyEmailUnsubscribeToken(
+        `lifecycle.${"a".repeat(64)}.1797592000123456.0.unknown.${"b".repeat(64)}`,
+      ),
+    ).toBeNull();
+    expect(
+      classifyEmailUnsubscribeToken(
+        `lifecycle.${"a".repeat(64)}.0123456789.0.tier3.${"b".repeat(64)}`,
+      ),
     ).toBeNull();
     expect(classifyEmailUnsubscribeToken("../../etc/passwd")).toBeNull();
     expect(classifyEmailUnsubscribeToken("")).toBeNull();
@@ -179,6 +222,24 @@ describe("One-domain email unsubscribe flow", () => {
         `GET https://one.hussh.ai/api/email/unsubscribe/${SAMPLE_WELCOME_TOKEN} 200`,
       ),
     ).not.toContain(SAMPLE_WELCOME_TOKEN);
+    expect(
+      redactObservabilityLog(
+        `POST https://one.hussh.ai/email/unsubscribe/${SAMPLE_LIFECYCLE_TIER3_TOKEN} 200`,
+      ),
+    ).not.toContain(SAMPLE_LIFECYCLE_TIER3_TOKEN);
+    expect(
+      normalizeApiPathToTemplate(
+        `/api/email/unsubscribe/${SAMPLE_LIFECYCLE_TIER4_TOKEN}`,
+      ),
+    ).toBe("/api/email/unsubscribe/{token}");
+    const lifecycleCtx = resolveAnalyticsPageContext(
+      `https://one.hussh.ai/email/unsubscribe/${SAMPLE_LIFECYCLE_TIER3_TOKEN}`,
+      "",
+    );
+    expect(lifecycleCtx.page_location).toBe(
+      "https://one.hussh.ai/email/unsubscribe",
+    );
+    expect(lifecycleCtx.page_location).not.toContain("lifecycle.");
   });
 
   it("rewrites RFC 8058 POST /email/unsubscribe/:token and preserves /one/profile/account anchors in proxy", () => {
@@ -193,6 +254,19 @@ describe("One-domain email unsubscribe flow", () => {
     const postRes = proxy(postReq);
     expect(postRes.headers.get("x-middleware-rewrite")).toBe(
       `https://one.hussh.ai/api/email/unsubscribe/${SAMPLE_UPDATES_TOKEN}`,
+    );
+
+    const lifecyclePostReq = new NextRequest(
+      `https://one.hussh.ai/email/unsubscribe/${SAMPLE_LIFECYCLE_TIER3_TOKEN}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "List-Unsubscribe=One-Click",
+      },
+    );
+    const lifecyclePostRes = proxy(lifecyclePostReq);
+    expect(lifecyclePostRes.headers.get("x-middleware-rewrite")).toBe(
+      `https://one.hussh.ai/api/email/unsubscribe/${SAMPLE_LIFECYCLE_TIER3_TOKEN}`,
     );
 
     // `/one/profile/account` redirects to `/one?profile_pane=1&profile_panel=account`
@@ -307,6 +381,66 @@ describe("One-domain email unsubscribe flow", () => {
       unsubscribed: true,
       category: "welcome",
     });
+
+    // Lifecycle reminder GET + POST (tier3, tier4, all, allowed subagent)
+    for (const [token, expectedCategory] of [
+      [SAMPLE_LIFECYCLE_TIER3_TOKEN, "lifecycle_tier3"],
+      [SAMPLE_LIFECYCLE_TIER4_TOKEN, "lifecycle_tier4"],
+      [SAMPLE_LIFECYCLE_ALL_TOKEN, "lifecycle"],
+      [SAMPLE_LIFECYCLE_SUBAGENT_TOKEN, "lifecycle"],
+    ] as const) {
+      const lcGet = await GET(
+        new NextRequest(
+          `https://uat.one.hussh.ai/api/email/unsubscribe/${token}`,
+        ),
+        { params: Promise.resolve({ token }) },
+      );
+      expect(lcGet.status).toBe(200);
+      await expect(lcGet.json()).resolves.toMatchObject({
+        version: 1,
+        canUnsubscribe: true,
+        category: expectedCategory,
+        manageHref: "/one/profile/account#email-updates",
+        preview: false,
+      });
+
+      const lcPost = await POST(
+        new NextRequest(
+          `https://uat.one.hussh.ai/api/email/unsubscribe/${token}`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: "List-Unsubscribe=One-Click",
+          },
+        ),
+        { params: Promise.resolve({ token }) },
+      );
+      expect(lcPost.status).toBe(200);
+      await expect(lcPost.json()).resolves.toMatchObject({
+        version: 1,
+        unsubscribed: true,
+        category: expectedCategory,
+        manageHref: "/one/profile/account#email-updates",
+        preview: false,
+      });
+    }
+
+    // Blocked scope lifecycle token must fail closed with 400 before calling upstream
+    const blockedToken = `lifecycle.${"a".repeat(64)}.1797592000123456.0.messages.${"b".repeat(64)}`;
+    const callsBeforeBlocked = fetchSpy.mock.calls.length;
+    const blockedRes = await POST(
+      new NextRequest(
+        `https://uat.one.hussh.ai/api/email/unsubscribe/${blockedToken}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "unsubscribe" }),
+        },
+      ),
+      { params: Promise.resolve({ token: blockedToken }) },
+    );
+    expect(blockedRes.status).toBe(400);
+    expect(fetchSpy.mock.calls.length).toBe(callsBeforeBlocked);
   });
 
   it("enforces negative controls: disallowed origins, false-positive 200 HTML/JSON, 409/410 mapping, and 413/400/415 bounds", async () => {
@@ -650,5 +784,100 @@ describe("One-domain email unsubscribe flow", () => {
 
     detach();
     detachedHost.remove();
+  });
+
+  it("renders tier-specific copy and confirms 1-click unsubscribe for lifecycle reminder tokens", async () => {
+    navMocks.token = SAMPLE_LIFECYCLE_TIER3_TOKEN;
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            version: 1,
+            unsubscribed: true,
+            category: "lifecycle_tier3",
+            manageHref: "/one/profile/account#email-updates",
+            preview: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          version: 1,
+          canUnsubscribe: true,
+          category: "lifecycle_tier3",
+          manageHref: "/one/profile/account#email-updates",
+          preview: false,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    });
+    global.fetch = fetchMock as typeof fetch;
+
+    const { unmount } = render(<EmailUnsubscribePageClient />);
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", {
+          name: /Pause Hussh One action reminders\?/i,
+        }),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Unsubscribe in one click/i }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", {
+          name: /Action reminders are paused/i,
+        }),
+      ).toBeInTheDocument();
+    });
+    unmount();
+
+    navMocks.token = SAMPLE_LIFECYCLE_TIER4_TOKEN;
+    global.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        return new Response(
+          JSON.stringify({
+            version: 1,
+            unsubscribed: true,
+            category: "lifecycle_tier4",
+            manageHref: "/one/profile/account#email-updates",
+            preview: false,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          version: 1,
+          canUnsubscribe: true,
+          category: "lifecycle_tier4",
+          manageHref: "/one/profile/account#email-updates",
+          preview: false,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    render(<EmailUnsubscribePageClient />);
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", {
+          name: /Pause Hussh One nudges and guides\?/i,
+        }),
+      ).toBeInTheDocument();
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Unsubscribe in one click/i }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", {
+          name: /Nudges and guides are paused/i,
+        }),
+      ).toBeInTheDocument();
+    });
   });
 });

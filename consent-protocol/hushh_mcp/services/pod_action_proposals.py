@@ -18,6 +18,7 @@ calls a provider and nothing here logs a payload.
 
 from __future__ import annotations
 
+import copy
 import logging
 import os
 import secrets
@@ -332,7 +333,8 @@ class PodActionProposalStore:
             and proposal["ownerId"] == owner_id
             and proposal["payload"]["binding"] == binding
         ):
-            return proposal["payload"]
+            # The payload belongs to a replay other readers may share; hand out a copy.
+            return copy.deepcopy(proposal["payload"])
         return None
 
     async def saved_checkpoint_notes(self, *, owner_id: str, occurrence_id: str) -> list[dict]:

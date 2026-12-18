@@ -127,14 +127,39 @@ def _b64url_decode(value: str) -> bytes:
 
 
 def _root_broker_secret() -> bytes:
+    """The dedicated custody seal key. There is deliberately no fallback.
+
+    It used to fall back to ``app_signing_key``, which meant a lane that forgot to
+    bind ``HUSSH_CUSTODY_BROKER_SEAL_KEY`` would silently wrap owners' keys under a
+    general-purpose signing secret. Anything new is now wrapped only under the seal
+    key (or a cloud KMS key); see ``_legacy_app_signing_secret`` for the one-release,
+    unwrap-only path that keeps envelopes written under the old fallback readable.
+    """
     raw = (os.getenv(BROKER_SEAL_SECRET_ENV) or "").strip()
-    if not raw:
-        try:
-            raw = (get_core_security_settings().app_signing_key or "").strip()
-        except Exception:
-            raw = ""
     if len(raw) < 16:
-        raise PodCapabilityBrokerUnavailable("hub custody broker signing material is unconfigured")
+        raise PodCapabilityBrokerUnavailable(
+            "hub custody broker signing material is unconfigured: "
+            f"set {BROKER_SEAL_SECRET_ENV}; see consent-protocol/.env.example"
+        )
+    return raw.encode("utf-8")
+
+
+def _legacy_app_signing_secret() -> Optional[bytes]:
+    """UNWRAP-ONLY compatibility for ``hub_aead`` envelopes sealed under the old fallback.
+
+    Before the seal key was mandatory, a hub without ``HUSSH_CUSTODY_BROKER_SEAL_KEY``
+    derived its regional KEK from ``app_signing_key``. Every current lane binds the seal
+    key whenever the sandbox is on, but nothing proves no envelope was ever written in
+    the window before that, so this release keeps those readable. It is never used to
+    wrap, derive the broker keypair, or sign gateway tokens. Remove it after the re-wrap
+    job reports zero ``hub_aead`` envelopes in every environment.
+    """
+    try:
+        raw = (get_core_security_settings().app_signing_key or "").strip()
+    except Exception:  # noqa: BLE001 - absence is the normal case
+        return None
+    if len(raw) < 16:
+        return None
     return raw.encode("utf-8")
 
 
@@ -184,6 +209,146 @@ def _derive_local_regional_kek(*, secret: Optional[bytes] = None) -> bytes:
         salt=None,
         info=_REGIONAL_KEK_INFO,
     ).derive(ikm)
+
+
+def _hub_aead_unwrap_keks(*, secret: Optional[bytes] = None) -> list[tuple[str, bytes]]:
+    """Ordered ``(label, kek)`` candidates for opening a stored ``hub_aead`` envelope.
+
+    The configured KEK always comes first. The legacy ``app_signing_key`` KEK is added
+    only when no explicit secret or regional KEK pins the derivation and it differs from
+    the configured one. AES-GCM authentication makes a wrong candidate fail loudly, so
+    trying a second key can never yield a substitute DEK.
+    """
+    candidates: list[tuple[str, bytes]] = []
+    if secret is not None:
+        return [("configured", _derive_local_regional_kek(secret=secret))]
+    try:
+        candidates.append(("configured", _derive_local_regional_kek()))
+    except PodCapabilityBrokerUnavailable:
+        pass
+    if not (os.getenv(HUB_REGIONAL_KEK_ENV) or "").strip():
+        legacy = _legacy_app_signing_secret()
+        if legacy is not None:
+            legacy_kek = _derive_local_regional_kek(secret=legacy)
+            if all(not hmac.compare_digest(legacy_kek, kek) for _, kek in candidates):
+                candidates.append(("legacy_app_signing_key", legacy_kek))
+    if not candidates:
+        raise PodCapabilityBrokerUnavailable(
+            "hub custody broker signing material is unconfigured: "
+            f"set {BROKER_SEAL_SECRET_ENV}; see consent-protocol/.env.example"
+        )
+    return candidates
+
+
+#: A CryptoKey, never a CryptoKeyVersion: decrypt must keep working across rotations.
+_GCP_KMS_KEY_RESOURCE = re.compile(
+    r"projects/[^/\s]+/locations/[^/\s]+/keyRings/[^/\s]+/cryptoKeys/[^/\s]+"
+)
+_GCP_KMS_SCOPE = "https://www.googleapis.com/auth/cloudkms"
+
+
+def resolve_hub_custody_kms_backend() -> HubKmsBackendKind:
+    """The backend NEW wraps use. Unwrap always follows the stored envelope's own tag."""
+    raw = (os.getenv(HUB_KMS_BACKEND_ENV) or "hub_aead").strip()
+    if raw not in {"hub_aead", "gcp_kms", "aws_kms"}:
+        raise PodCapabilityBrokerUnavailable(f"unsupported {HUB_KMS_BACKEND_ENV}")
+    return raw  # type: ignore[return-value]
+
+
+def _configured_gcp_kms_key() -> str:
+    kms_key = (os.getenv(HUB_GCP_KMS_KEY_ENV) or "").strip()
+    if not kms_key:
+        raise PodCapabilityBrokerUnavailable(f"{HUB_GCP_KMS_KEY_ENV} is unconfigured")
+    if not _GCP_KMS_KEY_RESOURCE.fullmatch(kms_key):
+        raise PodCapabilityBrokerUnavailable(f"{HUB_GCP_KMS_KEY_ENV} is not a CryptoKey resource")
+    return kms_key
+
+
+def _resolve_hub_gcp_kms_token(gcp_token: Optional[str]) -> str:
+    """The hub runtime identity's token for Cloud KMS. Never a placeholder in production.
+
+    Tests and Floci inject ``gcp_token`` or point KMS at a loopback emulator. Anywhere
+    else the hub's own service account (Application Default Credentials) is used, so
+    every wrap and unwrap is a Cloud Audit Logs Data Access entry under that identity.
+    """
+    if gcp_token:
+        return gcp_token
+    from hushh_mcp.services.pod_emulator_endpoints import (  # noqa: PLC0415
+        PodEmulatorEndpointError,
+        resolve_gcp_kms_origin,
+    )
+
+    try:
+        _, is_emulator = resolve_gcp_kms_origin()
+    except PodEmulatorEndpointError:
+        raise PodCapabilityBrokerUnavailable("GCP KMS endpoint is misconfigured") from None
+    if is_emulator:
+        return "floci-gcp-emulator-token"  # noqa: S105
+    try:
+        import google.auth  # noqa: PLC0415
+        import google.auth.transport.requests  # noqa: PLC0415
+
+        creds, _ = google.auth.default(scopes=[_GCP_KMS_SCOPE])
+        creds.refresh(google.auth.transport.requests.Request())
+        token = str(getattr(creds, "token", "") or "")
+    except Exception:  # noqa: BLE001 - credential errors can embed identity detail
+        raise PodCapabilityBrokerUnavailable("GCP KMS credential unavailable") from None
+    if not token:
+        raise PodCapabilityBrokerUnavailable("GCP KMS credential unavailable")
+    return token
+
+
+def validate_hub_custody_kms_config() -> HubKmsBackendKind:
+    """Startup check: a configured cloud backend without its key refuses to boot.
+
+    Raises ``RuntimeError`` rather than letting the first owner's boot discover the
+    gap. Never downgrades new wraps to ``hub_aead``.
+    """
+    try:
+        backend = resolve_hub_custody_kms_backend()
+        if backend == "gcp_kms":
+            _configured_gcp_kms_key()
+        elif backend == "aws_kms" and not (os.getenv(HUB_AWS_KMS_KEY_ENV) or "").strip():
+            raise PodCapabilityBrokerUnavailable(f"{HUB_AWS_KMS_KEY_ENV} is unconfigured")
+    except PodCapabilityBrokerUnavailable as exc:
+        raise RuntimeError(f"hub custody KMS misconfigured: {exc}") from None
+    return backend
+
+
+def probe_hub_gcp_kms_key(*, http_session: Any = None, gcp_token: Optional[str] = None) -> None:
+    """Prove the configured CryptoKey exists and the hub identity may use it.
+
+    Wraps and unwraps a throwaway random value under a probe-only AAD, so no owner
+    key is touched. Raises ``RuntimeError`` (fail closed) on any failure.
+    """
+    from hushh_mcp.services.byoc_key_custody import (  # noqa: PLC0415
+        ByocKeyCustodyError,
+        unwrap_dek,
+        wrap_dek,
+    )
+
+    try:
+        kms_key = _configured_gcp_kms_key()
+        token = _resolve_hub_gcp_kms_token(gcp_token)
+    except PodCapabilityBrokerUnavailable as exc:
+        raise RuntimeError(f"hub custody KMS probe failed: {exc}") from None
+    session = http_session
+    if session is None:
+        import requests  # type: ignore[import-untyped]  # noqa: PLC0415
+
+        session = requests
+    probe = os.urandom(32)
+    aad = b"hussh.hub.custody-kms.startup-probe.v1"
+    try:
+        ct = wrap_dek(probe, kms_key=kms_key, session=session, token=token, aad=aad)
+        back = unwrap_dek(ct, kms_key=kms_key, session=session, token=token, aad=aad)
+    except ByocKeyCustodyError:
+        raise RuntimeError(
+            f"hub custody KMS probe failed: the key in {HUB_GCP_KMS_KEY_ENV} is missing "
+            "or the hub runtime identity lacks roles/cloudkms.cryptoKeyEncrypterDecrypter"
+        ) from None
+    if not hmac.compare_digest(back, probe):
+        raise RuntimeError("hub custody KMS probe failed round-trip verification")
 
 
 def validated_pod_prefix(hushh_id: str) -> str:
@@ -589,15 +754,13 @@ def _wrap_with_hub_kek(
             wrap_dek,
         )
 
-        kms_key = (os.getenv(HUB_GCP_KMS_KEY_ENV) or "").strip()
-        if not kms_key:
-            raise PodCapabilityBrokerUnavailable(f"{HUB_GCP_KMS_KEY_ENV} is unconfigured")
+        kms_key = _configured_gcp_kms_key()
         session = http_session
         if session is None:
             import requests  # type: ignore[import-untyped]  # noqa: PLC0415
 
             session = requests
-        token = gcp_token or "floci-gcp-emulator-token"
+        token = _resolve_hub_gcp_kms_token(gcp_token)
         try:
             ct = wrap_dek(dek, kms_key=kms_key, session=session, token=token, aad=aad)
             proved = unwrap_dek(ct, kms_key=kms_key, session=session, token=token, aad=aad)
@@ -706,15 +869,13 @@ def _unwrap_with_hub_kek(
             unwrap_dek,
         )
 
-        kms_key = (os.getenv(HUB_GCP_KMS_KEY_ENV) or "").strip()
-        if not kms_key:
-            raise PodCapabilityBrokerUnavailable(f"{HUB_GCP_KMS_KEY_ENV} is unconfigured")
+        kms_key = _configured_gcp_kms_key()
         session = http_session
         if session is None:
             import requests  # type: ignore[import-untyped]  # noqa: PLC0415
 
             session = requests
-        token = gcp_token or "floci-gcp-emulator-token"
+        token = _resolve_hub_gcp_kms_token(gcp_token)
         try:
             return bytes(unwrap_dek(ct, kms_key=kms_key, session=session, token=token, aad=aad))
         except ByocKeyCustodyError:
@@ -752,13 +913,19 @@ def _unwrap_with_hub_kek(
     if backend == "hub_aead":
         try:
             nonce = _b64url_decode(str(envelope.get("nonce") or ""))
-            kek = _derive_local_regional_kek(secret=secret)
-            dek = AESGCM(kek).decrypt(nonce, ct, aad)
         except Exception:  # noqa: BLE001
             raise PodCapabilityBrokerForbidden("Hub regional KEK refused DEK unwrap") from None
-        if len(dek) != 32:
-            raise PodCapabilityBrokerForbidden("unwrapped DEK length invalid")
-        return dek
+        for label, kek in _hub_aead_unwrap_keks(secret=secret):
+            try:
+                dek = AESGCM(kek).decrypt(nonce, ct, aad)
+            except Exception:  # noqa: BLE001 - authentication failure: try the next candidate
+                continue
+            if len(dek) != 32:
+                raise PodCapabilityBrokerForbidden("unwrapped DEK length invalid")
+            if label != "configured":
+                logger.warning("pod_capability_broker.legacy_hub_aead_unwrap count=1")
+            return dek
+        raise PodCapabilityBrokerForbidden("Hub regional KEK refused DEK unwrap")
 
     raise PodCapabilityBrokerForbidden("unsupported hub custody backend")
 
@@ -1027,9 +1194,7 @@ async def broker_pod_dek_envelope(
     hushh_id = str(row["hushh_id"])
     pod_pub_bytes, pod_key_id = _decode_pod_x25519_pubkey(row)
     cloud_provider = str(row.get("deployment_target") or "gcp").strip()
-    active_kms_backend: HubKmsBackendKind = kms_backend or (  # type: ignore[assignment]
-        (os.getenv(HUB_KMS_BACKEND_ENV) or "hub_aead").strip()
-    )
+    active_kms_backend: HubKmsBackendKind = kms_backend or resolve_hub_custody_kms_backend()
     if active_kms_backend not in {"hub_aead", "gcp_kms", "aws_kms"}:
         raise PodCapabilityBrokerUnavailable(f"unsupported {HUB_KMS_BACKEND_ENV}")
 

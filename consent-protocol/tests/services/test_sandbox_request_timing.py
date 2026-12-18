@@ -271,3 +271,50 @@ async def test_cancelled_gateway_request_is_not_reported_complete(caplog, monkey
         assert not lease.active_http_count
     finally:
         await manager.aclose()
+
+
+_STARTED = b'event: start\ndata: {"sessionId":"s"}\n\n'
+_RESTARTING = b'event: error\ndata: {"code":"SERVER_RESTARTING"}\n\n'
+
+
+@pytest.mark.parametrize(
+    ("chunks", "outcome"),
+    [
+        # 2026-12-18 UAT: a preempted pod closed the turn's stream cleanly with no
+        # terminal event and the edge summarised it as outcome=ok status=200.
+        ((_STARTED, b'event: message\ndata: {"t":1}\n\n'), "unterminated"),
+        ((_STARTED, b"event: done\ndata: {}\n\n"), "ok"),
+        ((_STARTED + b"event: do", b"ne\ndata: {}\n\n"), "ok"),  # Marker split by the relay.
+        ((b'data: {"type":"RUN_STARTED"}\n\n', b'data: {"type":"RUN_FINISHED"}\n\n'), "ok"),
+        ((b'data: {"type":"RUN_STARTED"}\n\n',), "unterminated"),
+        ((_STARTED, _RESTARTING), "server_restarting"),
+    ],
+)
+async def test_chat_stream_without_terminal_event_is_not_reported_ok(
+    caplog, monkeypatch, chunks, outcome, timing_events
+):
+    caplog.set_level(logging.INFO, logger=sandbox_timing.__name__)
+    manager, app = _gateway()
+
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for chunk in chunks:
+                yield chunk
+
+    async def send(request, **kwargs):
+        return httpx.Response(
+            200, headers={"content-type": "text/event-stream"}, stream=Body(), request=request
+        )
+
+    monkeypatch.setattr(manager._get_proxy_http_client(), "send", send)
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://local"
+        ) as client:
+            response = await client.post(_PATH, content=_MARKER)
+        assert response.status_code == 200
+        assert response.content == b"".join(chunks)  # The relay itself is unchanged.
+        (event,) = _events(caplog)
+        assert f"route=chat phase=stream outcome={outcome} status=200" in event
+    finally:
+        await manager.aclose()

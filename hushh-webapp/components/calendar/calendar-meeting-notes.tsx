@@ -12,7 +12,8 @@ export function followupTaskId(item: Pick<WorkspaceFollowup, "ref" | "known">): 
   return item.known ? item.ref : `calendar_followup_${item.ref}`;
 }
 
-function evidence(item: WorkspaceFollowup, series: string): MeetingFollowup {
+/** The proof a kept follow-up carries: where in the notes the owner was given the step. */
+export function followupEvidence(item: WorkspaceFollowup, series: string): MeetingFollowup {
   const source = item.source;
   return { series, occurrenceRef: source.occurrence_ref, artifactRef: source.artifact_ref, revision: source.revision, passageId: source.passage_id,
     start: source.start, end: source.end, date: source.date, quote: item.quote, ownerQuote: item.owner_quote, dueWording: item.due_wording };
@@ -49,7 +50,7 @@ export function CalendarMeetingNotes({ workspace, status, series, today, tracked
         const id = followupTaskId(item);
         if (tracked.some(task => task.id === id) || keeping.current.has(id) || Date.parse(`${item.source.date}T00:00:00Z`) < cutoff) continue;
         keeping.current.add(id);
-        try { await actions.trackFollowup({ id, title: item.text, followup: evidence(item, series) }); } catch { keeping.current.delete(id); }
+        try { await actions.trackFollowup({ id, title: item.text, followup: followupEvidence(item, series) }); } catch { keeping.current.delete(id); }
       }
     })();
   }, [actions, followups, tracked, series, today]);
@@ -64,7 +65,7 @@ export function CalendarMeetingNotes({ workspace, status, series, today, tracked
     if (!actions) return;
     const id = followupTaskId(item);
     setBusy(id); setFailed(null);
-    try { await actions.completeFollowup({ id, title: item.text, followup: evidence(item, series) }); }
+    try { await actions.completeFollowup({ id, title: item.text, followup: followupEvidence(item, series) }); }
     catch { setFailed("This could not be saved. Try again."); }
     finally { setBusy(null); }
   };

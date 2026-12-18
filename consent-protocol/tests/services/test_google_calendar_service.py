@@ -2870,6 +2870,9 @@ def test_insights_focus_uses_two_hour_board_review_and_private_busy_event(
         return [{"account_id": "second"}] if occupied_at_confirmation and len(checks) == 2 else []
 
     monkeypatch.setattr(service, "_board_booking_state", board_state)
+    # This test is about the full confirmation re-read an older review gets; a fresh one is covered in
+    # test_calendar_board_booking.py.
+    monkeypatch.setattr("hushh_mcp.services.google_calendar_booking.BOARD_REVIEW_FRESH_SECONDS", -1)
     proposal = asyncio.run(
         service.propose(
             user_id="user-1",

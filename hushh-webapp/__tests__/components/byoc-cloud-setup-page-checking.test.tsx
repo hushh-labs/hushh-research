@@ -98,7 +98,7 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     vi.useRealTimers();
   });
 
-  it.each([false, undefined])("keeps Confidential Sandbox usable and refuses new BYOC setup when availability is %s", async (featureEnabled) => {
+  it.each([false, undefined])("keeps Private Sandbox usable and refuses new BYOC setup when availability is %s", async (featureEnabled) => {
     mockAgentStatus.mockResolvedValue({ hostingMode: "unplaced", featureEnabled });
     fixture.search = "intent=migrate";
     render(<ByocCloudSetupPage />);
@@ -236,7 +236,7 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
     expect(screen.queryByTestId("byoc-cloud-check-timed-out")).toBeNull();
   });
 
-  it("shows Confidential Sandbox and Bring your own cloud for an unplaced account without Hussh Shared", async () => {
+  it("shows Private Sandbox and Bring your own cloud for an unplaced account without Hussh Shared", async () => {
     mockAgentStatus.mockResolvedValue({ featureEnabled: true, hostingMode: "unplaced" } as never);
     render(<ByocCloudSetupPage />);
 
@@ -382,5 +382,44 @@ describe("ByocCloudSetupPage — the checking ceiling", () => {
 
     expect(screen.getByTestId("hosting-connecting")).toBeTruthy();
     expect(screen.queryByTestId("byoc-cloud-connected")).toBeNull();
+  });
+
+  // UAT 2026-12-18: on a build where Bring your own cloud is Coming soon, an
+  // unplaced person saw only that disabled card and an "Open Home" that looped
+  // straight back to setup. Every new person must still reach the sandbox.
+  it.each(["uat", "production"])(
+    "lets an unplaced person start Private Sandbox on a %s build where own cloud is Coming soon",
+    async (appEnv) => {
+      vi.stubEnv("NEXT_PUBLIC_APP_ENV", appEnv);
+      try {
+        mockAgentStatus.mockResolvedValue({ featureEnabled: true, hostingMode: "unplaced", state: "none" } as never);
+        render(<ByocCloudSetupPage />);
+        await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+
+        expect(screen.queryByTestId("byoc-coming-soon-card")).toBeNull();
+        expect(screen.queryByTestId("byoc-open-home-fallback")).toBeNull();
+        expect(screen.getByTestId("cloud-tier-own")).toBeDisabled();
+        expect(screen.getByTestId("cloud-tier-own")).toHaveTextContent("Coming soon");
+        fireEvent.click(screen.getByTestId("cloud-tier-hosted"));
+        expect(screen.getByTestId("cloud-tier-hosted-continue")).toHaveTextContent("Start Hussh Private Sandbox");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it("never opens own-cloud setup from an own intent on a build where it is Coming soon", async () => {
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    try {
+      fixture.search = "intent=own";
+      mockAgentStatus.mockResolvedValue({ featureEnabled: true, hostingMode: "unplaced", state: "none" } as never);
+      render(<ByocCloudSetupPage />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+
+      expect(screen.queryByTestId("byoc-cloud-card")).toBeNull();
+      expect(screen.getByTestId("cloud-tier-hosted")).toBeEnabled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

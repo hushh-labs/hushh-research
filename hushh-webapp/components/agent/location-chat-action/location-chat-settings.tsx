@@ -28,6 +28,7 @@ import type { AutoApproveScope, OneLocationCircleSummary, OneLocationMapPreferen
 import { useOneLocationControlState } from "@/lib/one-location/use-location-control-state";
 import { publishOneLocationMapPreferences } from "@/lib/one-location/use-one-location-map-preferences";
 import { useLocationChatMutation } from "./use-location-chat-mutation";
+import { LocationChatSend } from "./location-chat-send";
 import { locationChoiceFromReply, locationReviewDecision } from "@/lib/agent/main-chat-location-conversation";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
 
@@ -56,7 +57,8 @@ function sameScope(left: AutoApproveScope | null, right: AutoApproveScope | null
   return a.length === b.length && a.every((id) => b.includes(id));
 }
 
-export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIntent, autoApprovalHours, suggestedCircles, onClose, onFinished, onConversationReply, onConversationText }: {
+export function LocationChatSettings({ sendHost, token, ownerId, onChanged, autoApprovalIntent, autoApprovalHours, suggestedCircles, onClose, onFinished, onConversationReply, onConversationText }: {
+  sendHost?: HTMLElement | null;
   token: string;
   ownerId: string;
   onChanged?: () => void;
@@ -141,9 +143,9 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
   const askTurnOff = (includeSos: boolean) => {
     setReview({
       description: includeSos
-        ? "Save My Soul is active. Turn off Location sharing and stop the emergency share too?"
+        ? "SMS alert is active. Turn off Location sharing and stop the emergency share too?"
         : "Turn off Location sharing? It ends active shares and links, and recipients are notified.",
-      label: includeSos ? "Turn off including Save My Soul" : "Turn off",
+      label: includeSos ? "Turn off including SMS alert" : "Turn off",
       run: (signal) => patchAccount({ sharingState: "off", includeSos }, signal),
     });
   };
@@ -216,7 +218,7 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
   const askDeviceResume = () => {
     setPermissionIssue(null);
     setReview({
-      description: "Resume updates from this device? This can restart any active shares, including Save My Soul. Your account sharing setting stays as you chose it.",
+      description: "Resume updates from this device? This can restart any active shares, including SMS alerts. Your account sharing setting stays as you chose it.",
       label: "Resume updates",
       run: async (signal) => {
         signal.throwIfAborted();
@@ -311,6 +313,7 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
     const review = autoApprovalIntent === "enable" && scope ? autoApprovalReview(scope)
       : directDisableReview ? autoApprovalReview(null) : null;
     return <AutomaticApprovalConversation
+      sendHost={sendHost}
       onConversationReply={onConversationReply} onConversationText={onConversationText}
       onFinished={onFinished}
       choices={choices} review={review} error={loadError || error} notice={notice} busy={busy}
@@ -429,8 +432,9 @@ export function LocationChatSettings({ token, ownerId, onChanged, autoApprovalIn
 }
 
 function AutomaticApprovalConversation({
-  onConversationReply, onConversationText, onFinished, choices, review, error, notice, loaded, alreadyOff, busy, trustedNote, windowHours, chooseScope, commit,
+  sendHost, onConversationReply, onConversationText, onFinished, choices, review, error, notice, loaded, alreadyOff, busy, trustedNote, windowHours, chooseScope, commit,
 }: LocationConversationProps & {
+  sendHost?: HTMLElement | null;
   onFinished?: (finished: boolean) => void;
   choices: { label: string; circleId: string }[];
   review: Review | null; error: string; notice: string; loaded: boolean; alreadyOff: boolean; busy: boolean;
@@ -464,5 +468,16 @@ function AutomaticApprovalConversation({
     chooseScope({ kind: "circles", circleIds: [choice.circleId] });
     return true;
   });
+  if (loaded && review && !cancelled && !notice && !error && !alreadyOff) {
+    return (
+      <LocationChatSend
+        host={sendHost}
+        label={review.label}
+        busy={busy}
+        onSend={() => commit(review)}
+        onCancel={() => setCancelled(true)}
+      />
+    );
+  }
   return null;
 }

@@ -24,6 +24,7 @@ import {
   hasPortfolioHoldings,
   resolveAvailableSources,
   resolvePortfolioFreshness,
+  resolvePreferredPortfolioSource,
   type PlaidPortfolioStatusResponse,
   type PortfolioFreshness,
   type PortfolioSource,
@@ -137,19 +138,16 @@ function buildResource(params: {
     statementPortfolio,
     plaidPortfolio,
   });
-  const storedActiveSource =
-    params.plaidStatus?.source_preference ?? compatibilityView.activeSource;
-  const hasSavedStatementSnapshot = Boolean(activeStatementSnapshotId);
-  const desiredSource: PortfolioSource =
-    storedActiveSource === "plaid" ||
-    (!hasSavedStatementSnapshot && hasPortfolioHoldings(plaidPortfolio))
-      ? "plaid"
-      : "statement";
-  // Plaid status advertises its own source. The vault's explicit selection
-  // governs private answers and shares even when another source has holdings.
-  const selectedSource = params.requireSavedSelection
-    ? getStoredActiveSource(params.financialDomain)
-    : null;
+  const explicitStoredSource = getStoredActiveSource(params.financialDomain);
+  const desiredSource = resolvePreferredPortfolioSource({
+    storedActiveSource: explicitStoredSource,
+    backendPreferredSource: params.plaidStatus?.source_preference,
+    hasStatementPortfolio: hasPortfolioHoldings(statementPortfolio),
+    hasPlaidPortfolio: hasPortfolioHoldings(plaidPortfolio),
+  });
+  // Respect the vault's explicit saved selection everywhere so a linked Plaid
+  // account never flashes over an active saved statement during hydration.
+  const selectedSource = params.requireSavedSelection ? explicitStoredSource : null;
   const activeSource = selectedSource ?? pickPreferredSource({ preferred: desiredSource, availableSources });
   let activePortfolio = activeSource === "plaid" ? plaidPortfolio : statementPortfolio;
   const isV7 = compatibilityView.storageContract === "v7";
@@ -376,14 +374,25 @@ export class KaiFinancialResourceService {
       return null;
     }
 
-    const hydrated: KaiFinancialResource = {
-      ...resource,
-      audit: {
-        cacheTier: "device",
-        refreshedAt: new Date().toISOString(),
-        source: "secure_cache",
-      },
-    };
+    const normalizedDomain = toFinancialDomain(resource.financialDomain);
+    const hydrated: KaiFinancialResource = normalizedDomain
+      ? buildResource({
+          userId: params.userId,
+          financialDomain: normalizedDomain,
+          plaidStatus:
+            buildVaultPlaidStatus(normalizedDomain, params.userId) ?? resource.plaidStatus,
+          initialStatementPortfolio: resource.statementPortfolio,
+          cacheTier: "device",
+          source: "secure_cache",
+        })
+      : {
+          ...resource,
+          audit: {
+            cacheTier: "device",
+            refreshedAt: new Date().toISOString(),
+            source: "secure_cache",
+          },
+        };
     CacheService.getInstance().set(
       CACHE_KEYS.KAI_FINANCIAL_RESOURCE(params.userId),
       hydrated,
