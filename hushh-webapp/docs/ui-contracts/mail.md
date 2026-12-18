@@ -1138,7 +1138,7 @@ errors are not blindly retried. Browser abort cancels scan; server499
 `GMAIL_RECEIPT_SCAN_CANCELLED` is not ordinary empty success.
 
 Sources: [client contracts/parsers](../../lib/services/gmail-receipts-service.ts),
-[receipt API schemas/routes](../../../consent-protocol/api/routes/kai/gmail.py),
+[receipt API schemas/routes](../../../consent-protocol/api/routes/finance/gmail.py),
 [provider connection/cache service](../../../consent-protocol/hushh_mcp/services/gmail_receipts_service.py),
 [live reading service](../../../consent-protocol/hushh_mcp/services/gmail_live_receipts_service.py).
 
