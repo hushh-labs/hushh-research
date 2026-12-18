@@ -83,21 +83,23 @@ describe("Invitations for a private agent's own login", () => {
     board();
     expect(await screen.findByRole("heading", { name: "Needs your reply" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Design review" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Original invitation from Maya Desai" })).toHaveTextContent("From Maya Desai");
+    // The organizer is a name, never an address: "10:00–10:30 am with Maya Desai".
+    expect(screen.getByRole("button", { name: "Original invitation from Maya Desai" })).toHaveTextContent("Maya Desai");
     expect(screen.getByText("Requested time")).toBeInTheDocument();
-    // Times read naturally in the owner's zone, with no zone suffix anywhere on the card.
-    expect(screen.getByText("Mon · 10:00–10:30 am")).toBeInTheDocument();
-    expect(screen.queryByText(/UTC|IST|GMT/)).not.toBeInTheDocument();
-    expect(screen.getByText("Google Meet")).toBeInTheDocument();
+    // Times read naturally in the owner's zone, with no weekday and no zone suffix anywhere on the card.
+    expect(screen.getByText("10:00–10:30 am")).toBeInTheDocument();
+    expect(screen.queryByText(/UTC|IST|GMT|Mon ·/)).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Join" })).toBeInTheDocument();
-    expect(await screen.findByText("This time works for you")).toBeInTheDocument();
-    expect(screen.getByText("You’re free for all 30 minutes.")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "From One" })).toBeInTheDocument();
-    fireEvent.click(screen.getByText("Compare times"));
-    // Compare times shows the request and what overlaps it, never the calendars that were read.
-    expect(screen.queryByText(/calendars? checked/)).not.toBeInTheDocument();
-    expect(screen.queryAllByText("me@example.test")).toHaveLength(1);
-    expect(document.querySelector('[data-tone="request"]')).toBeNull();
+    await waitForCheck();
+    // One short account label stands for the calendar; the address, One's headline and the comparison are gone.
+    expect(screen.getByText("Example").closest("[data-kind]")).toHaveAttribute("data-kind", "example");
+    expect(screen.queryByText(/me@example\.test|maya@example\.test/)).not.toBeInTheDocument();
+    for (const gone of [/This time works for you/, /free for all 30 minutes/, /Compare times/, /Google Meet/]) expect(screen.queryByText(gone)).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "From One" })).not.toBeInTheDocument();
+    // Accept first, Decline second, with nothing else among the answers (Offer another time appears only where offers are on; Join is a link).
+    const [accept, decline] = [screen.getByRole("button", { name: "Accept" }), screen.getByRole("button", { name: "Decline Design review" })];
+    expect(accept.compareDocumentPosition(decline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(screen.getByRole("group", { name: "Invitation response" })).getAllByRole("button").map(button => button.textContent)).toEqual(["Accept", "Decline"]);
     // The window and the invitation are asked for exactly as the pod requires; no calendar id exists to send.
     expect(mock.readInvitationCheck.mock.calls[0]![0]).toMatchObject({ custody: "private", event: { id: "a".repeat(64) }, timeZone: "UTC" });
   });
@@ -105,23 +107,23 @@ describe("Invitations for a private agent's own login", () => {
   it("offers the soonest opening to a private agent too, and not at all while holds are switched off", async () => {
     load("private", [invite()], busy, new Map(), true);
     const first = board();
-    expect(await screen.findByText("You’re booked for all 30 minutes")).toBeInTheDocument();
-    expect(screen.getByText("Client call overlaps this request.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Offer 11:00 am" })).toBeInTheDocument();
+    // A clash is one amber line on the card, and One's soonest opening sits in its own row.
+    expect(await screen.findByRole("button", { name: /Overlaps Client call/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Offer another time" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Decline Design review" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Accept 10:00 am" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Accept" })).toBeInTheDocument();
     first.unmount();
     CacheService.getInstance().clear();
     load("private", [invite()], busy, new Map(), false);
     board();
-    expect(await screen.findByText("You’re booked for all 30 minutes")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Offer|Find a time/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Overlaps Client call/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Offer/ })).not.toBeInTheDocument();
   });
 
   it("accepts a free time at once, and a busy time only after the owner confirms the clash", async () => {
     load("private", [invite()], free);
     const first = board();
-    await screen.findByText("This time works for you");
+    await waitForCheck();
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(mock.answerPrivately).toHaveBeenCalledTimes(1));
     expect(mock.answerPrivately.mock.calls[0]![1]).toEqual({ response: "accepted", acceptConflicts: false });
@@ -130,7 +132,7 @@ describe("Invitations for a private agent's own login", () => {
     mock.answerPrivately.mockClear();
     load("private", [invite()], busy);
     board();
-    fireEvent.click(await screen.findByRole("button", { name: "Accept 10:00 am" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Accept" }));
     const sheet = await screen.findByRole("dialog", { name: "Accept this invitation?" });
     expect(within(sheet).getByText("Client call")).toBeInTheDocument();
     expect(mock.answerPrivately).not.toHaveBeenCalled();
@@ -145,7 +147,7 @@ describe("Invitations for a private agent's own login", () => {
     mock.readInvitationCheck.mockReturnValue(new Promise<InvitationCheck>(resolve => { answer = resolve; }));
     board();
     expect(await screen.findByRole("button", { name: "Accept" })).toBeDisabled();
-    expect(screen.getByText(/Checking every connected calendar/)).toBeInTheDocument();
+    expect(screen.getByText("Checking your calendars…")).toBeInTheDocument();
     answer(free);
     await waitFor(() => expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled());
     expect(mock.answerPrivately).not.toHaveBeenCalled();
@@ -155,10 +157,12 @@ describe("Invitations for a private agent's own login", () => {
     load("private", [invite()], "fail");
     board();
     expect(await screen.findByText("This time couldn’t be checked")).toBeInTheDocument();
-    expect(screen.queryByText("This time works for you")).not.toBeInTheDocument();
+    const card = screen.getByRole("article", { name: "Design review" });
+    expect(card).not.toHaveAttribute("data-status", "free");
     mock.readInvitationCheck.mockResolvedValue(free);
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("This time works for you")).toBeInTheDocument();
+    await waitFor(() => expect(card).toHaveAttribute("data-status", "free"));
+    expect(screen.queryByText("This time couldn’t be checked")).not.toBeInTheDocument();
   });
 
   it("declines on Calendar alone with the owner's one line when they skip the email", async () => {
@@ -202,7 +206,7 @@ describe("Invitations for a shared owner", () => {
   it("recommends the soonest opening that fits and offers it", async () => {
     load("shared", [invite({ calendar_id: "primary", id: "evt" })], busy);
     board();
-    expect(await screen.findByRole("button", { name: "Offer 11:00 am" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Offer another time" })).toBeInTheDocument();
     expect(screen.getByText("Needs your reply")).toBeInTheDocument();
   });
 
@@ -335,7 +339,7 @@ describe("Email, offered times and holds, for either hosting", () => {
       hold: { hold_id: "h".repeat(32), state: "active", reason: null, calendar_id: "primary", start_at: at("11:00"), end_at: at("11:30"), expires_at: at("23:00", "15") } });
     load("private", [invite()], busy, new Map(), true);
     board();
-    fireEvent.click(await screen.findByRole("button", { name: "Offer 11:00 am" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Offer another time" }));
     const propose = await screen.findByRole("dialog", { name: "Propose a new time" });
     const send = within(propose).getByRole("button", { name: "Send proposal" });
     // The suggestion nearest the requested time of day is already the proposal once the day has been read.
@@ -359,7 +363,7 @@ describe("Email, offered times and holds, for either hosting", () => {
     mock.draftEmail.mockRejectedValue(new EmailDeliveryError("Connect Gmail to continue. Your draft is still here.", 409, "GMAIL_NOT_CONNECTED"));
     load("private", [invite()], busy, new Map(), true);
     board();
-    fireEvent.click(await screen.findByRole("button", { name: "Offer 11:00 am" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Offer another time" }));
     const propose = await screen.findByRole("dialog", { name: "Propose a new time" });
     await waitFor(() => expect(within(propose).getByRole("button", { name: "Send proposal" })).toBeEnabled());
     fireEvent.change(within(propose).getByLabelText("Add a note (optional)"), { target: { value: "After lunch works better." } });
@@ -385,7 +389,7 @@ describe("Email, offered times and holds, for either hosting", () => {
     mock.draftEmail.mockRejectedValue(new EmailDeliveryError("Connect Gmail to continue.", 409, "GMAIL_NOT_CONNECTED"));
     load("private", [invite()], busy, new Map(), true);
     board();
-    fireEvent.click(await screen.findByRole("button", { name: "Offer 11:00 am" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Offer another time" }));
     const propose = await screen.findByRole("dialog", { name: "Propose a new time" });
     await waitFor(() => expect(within(propose).getByRole("button", { name: "Send proposal" })).toBeEnabled());
     fireEvent.click(within(propose).getByRole("button", { name: "Send proposal" }));
@@ -398,7 +402,7 @@ describe("Email, offered times and holds, for either hosting", () => {
     mock.draftEmail.mockImplementation(async (_context: unknown, input: { reason: string; opening: { start_at: string; end_at: string } }) => ({ ...offerPlan(), reason: input.reason, opening: input.opening }));
     load("private", [invite()], busy, new Map(), true);
     board();
-    fireEvent.click(await screen.findByRole("button", { name: "Offer 11:00 am" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Offer another time" }));
     const propose = await screen.findByRole("dialog", { name: "Propose a new time" });
     await waitFor(() => expect(within(propose).getByRole("button", { name: "Send proposal" })).toBeEnabled());
     fireEvent.change(within(propose).getByLabelText("Start time"), { target: { value: "13:00" } });
@@ -433,7 +437,7 @@ describe("Email, offered times and holds, for either hosting", () => {
   it("never shows a Mail consent control anywhere on the tab", async () => {
     load("shared", [invite({ calendar_id: "primary", id: "evt" }), invite({ calendar_id: "primary", id: "two", response_status: "accepted" })], busy, new Map(), true);
     board();
-    await screen.findByRole("button", { name: "Offer 11:00 am" });
+    await screen.findByRole("button", { name: "Offer another time" });
     noConsentAsk();
     expect(screen.queryByRole("button", { name: /connect|allow|grant|enable|reconnect/i })).not.toBeInTheDocument();
   });
@@ -444,8 +448,16 @@ const suggested = (over: object = {}) => ({
   request: { id: "00000000-0000-4000-8000-000000000001", revision: 3, title: "Design sync", source_excerpt: "Could we meet Wednesday at 4pm?" }, ...over,
 });
 
-/** Move the board to a local day, the way the date control does. */
-const openDay = async (date: string) => fireEvent.change(await screen.findByLabelText("Invitation date"), { target: { value: date } });
+/** Move the board to a local day through the Choose date dialog, the way the date button does: step months until the day is on the grid. */
+const openDay = async (date: string) => {
+  fireEvent.click(await screen.findByRole("button", { name: /^\d{1,2} \w+ \d{4}$/ }));
+  const dialog = await screen.findByRole("dialog", { name: "Choose date" });
+  for (let step = 0; step < 24 && !dialog.querySelector(`[data-date="${date}"]`); step += 1) fireEvent.click(within(dialog).getByRole("button", { name: /^Next month/ }));
+  fireEvent.click(dialog.querySelector(`[data-date="${date}"]`)!);
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Choose date" })).not.toBeInTheDocument());
+};
+/** The whole-interval check has answered: Accept is the one control that waits for it. */
+const waitForCheck = () => waitFor(() => expect(screen.getByRole("button", { name: "Accept" })).toBeEnabled());
 
 describe("Found in email", () => {
   it("shows a meeting an email suggested in its own row, apart from the invitations, with the original words", async () => {
@@ -542,15 +554,18 @@ describe("Day navigation", () => {
     board();
     expect(await screen.findByRole("heading", { name: "Meeting today" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Meeting next" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Today" })).toHaveAttribute("aria-current", "date");
-    fireEvent.click(screen.getByRole("button", { name: "Next day" }));
+    // One date button, written "14 October 2030" with no weekday; the stepper and the Today pill are gone.
+    expect(screen.getByRole("button", { name: "14 October 2030" })).toHaveAttribute("aria-haspopup", "dialog");
+    for (const gone of ["Next day", "Previous day", "Back to today", "Go to today"]) expect(screen.queryByRole("button", { name: gone })).not.toBeInTheDocument();
+    await openDay("2030-10-15");
     expect(await screen.findByRole("heading", { name: "Meeting next" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Meeting today" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Previous day" }));
-    expect(await screen.findByRole("heading", { name: "Meeting today" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "15 October 2030" })).toBeInTheDocument();
     await openDay("2030-10-17");
     expect(await screen.findByRole("heading", { name: "Meeting later" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back to today" }));
+    // Today, inside the dialog, brings the board back to today.
+    fireEvent.click(screen.getByRole("button", { name: "17 October 2030" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Choose date" })).getByRole("button", { name: "Today" }));
     expect(await screen.findByRole("heading", { name: "Meeting today" })).toBeInTheDocument();
     // Moving between days inside the loaded window reads nothing more.
     expect(mock.readInvitations).toHaveBeenCalledTimes(1);
@@ -570,7 +585,7 @@ describe("Day navigation", () => {
     load("shared", [dayInvite("late", "14", { start: { dateTime: at("23:30", "14") }, end: { dateTime: at("23:59", "14") } })], free, new Map(), true);
     board(false, "Asia/Kolkata");
     expect(await screen.findByText("No invitations today.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Next day" }));
+    await openDay("2030-10-15");
     expect(await screen.findByRole("heading", { name: "Meeting late" })).toBeInTheDocument();
     expect(screen.queryByText(/UTC|IST|GMT/)).not.toBeInTheDocument();
   });
@@ -598,10 +613,10 @@ describe("Day navigation", () => {
     load("private", [dayInvite("next", "15", { calendar_id: "" })], free, new Map(), true);
     board();
     await openDay("2030-10-15");
-    await screen.findByText("This time works for you");
+    await waitForCheck();
     fireEvent.click(screen.getByRole("button", { name: "Accept" }));
     await waitFor(() => expect(mock.answerPrivately).toHaveBeenCalledTimes(1));
-    expect(screen.getByLabelText("Invitation date")).toHaveValue("2030-10-15");
+    expect(screen.getByRole("button", { name: "15 October 2030" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Meeting next" })).toBeInTheDocument();
   });
 
