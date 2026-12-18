@@ -103,11 +103,16 @@ async def run_native_pod_chat(
         configurations = consume_turn_configurations(
             turn.state, owner_id=owner.owner, conversation_id=turn.thread_id
         )
+        # First-turn setup is timed phase by phase (#9744 rule 3). Each line carries only a
+        # phase name and elapsed milliseconds, correlated by the edge request number.
+        started = time.monotonic()
         app, memory, prepare_memory = await prepare()
+        pod_phase("native_app_setup", started)
         turn.state[STATE_NATIVE_VISUAL_CHAT] = True
         invocation_id = None
         expected_handle = None
         with owner.runtime_scope():
+            started = time.monotonic()
             resources = await private_chat_mcp_resources(
                 turn.thread_id,
                 owner_id=owner.owner,
@@ -115,10 +120,16 @@ async def run_native_pod_chat(
                 require_access=owner.require_access,
                 owner_admission=owner._mcp_owner_admission,
             )
+            pod_phase("native_connector_setup", started)
             try:
                 if turn.decision is None:
+                    started = time.monotonic()
                     await supersede_unanswered_reviews(owner.owner, turn.thread_id)
+                    pod_phase("native_review_settle", started)
+                    started = time.monotonic()
                     await prepare_memory(turn)
+                    pod_phase("native_memory_setup", started)
+                    started = time.monotonic()
                     if (
                         await owner.sessions.get_session(
                             app_name=app.name, user_id=owner.owner, session_id=turn.thread_id
@@ -128,18 +139,23 @@ async def run_native_pod_chat(
                         await owner.sessions.create_session(
                             app_name=app.name, user_id=owner.owner, session_id=turn.thread_id
                         )
+                    pod_phase("native_session_check", started)
                     prompt_text = (turn.text or "").strip() or attachment_turn_summary_line(
                         list(turn.state.get(STATE_CHAT_ATTACHMENTS) or [])
                     )
                     message = types.Content(role="user", parts=[types.Part(text=prompt_text)])
                 else:
+                    started = time.monotonic()
                     (review,) = await resolve_pending_mcp_reviews(
                         owner, turn.thread_id, [turn.decision.interrupt_id], use_native_ids=True
                     )
                     invocation_id = review.invocation_id
                     expected_handle = review.reference["pendingHandle"]
                     message = review.confirmation_message(confirmed=turn.decision.confirmed)
+                    pod_phase("native_review_resolve", started)
+                    started = time.monotonic()
                     await prepare_memory(turn)
+                    pod_phase("native_memory_setup", started)
                 artifact_service = PodEncryptedArtifactService(owner_id=owner.owner)
                 closing: float | None = None
                 async with (
