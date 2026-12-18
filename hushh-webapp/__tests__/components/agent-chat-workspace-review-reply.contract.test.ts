@@ -154,8 +154,7 @@ describe("completion signals", () => {
     expect(unknown).toBeGreaterThan(status.indexOf("if (isChatLoading || isStreaming)"));
     expect(unknown).toBeGreaterThan(status.indexOf("if (activeActionRun)"));
     expect(unknown).toBeLessThan(status.indexOf('return "Ready"'));
-    const dot = source.slice(source.indexOf("const headerPresenceDot = useMemo"));
-    expect(dot.indexOf('if (chatWake.livePresence === "unknown") return null')).toBeGreaterThan(dot.indexOf('return "active"'));
+    expect(source).toContain("livePresence: chatWake.livePresence,\n    isStreaming,");
   });
 });
 
