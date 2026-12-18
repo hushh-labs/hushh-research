@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: 2026 Hushh
 """Google Agent Compute Engine (`ace`) compute adapter (plan-mode foundation).
 
-Targets the future Hussh-hosted microVM substrate where per-user pods run WITHOUT
+Plan-mode only: managed agents run today in gVisor containers on GKE Agent Sandbox.
+Targets a future Hussh-hosted substrate where per-user pods run WITHOUT
 per-user GCP IAM Service Accounts (eliminating the 100-SA/project quota bottleneck):
 - Key custody defaults to `ace_envelope` (`KeyCustodyPort`);
 - Object storage uses prefix-scoped bearer capabilities (`POD_STORAGE_PREFIX_TOKEN_URL`);
