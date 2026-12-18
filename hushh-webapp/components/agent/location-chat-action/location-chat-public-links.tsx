@@ -9,9 +9,11 @@ import { publicInviteUrlLabel } from "@/lib/one-location/public-invite-url";
 import { OneLocationService } from "@/lib/one-location/service";
 import type { OneLocationPublicInvite, OneLocationState } from "@/lib/one-location/types";
 import { LocationChatActionCard } from "./location-chat-action-card";
+import { LocationChatSend } from "./location-chat-send";
 import { useLocationConversationTurn, type LocationConversationProps } from "./use-location-conversation-turn";
 
 type Props = {
+  sendHost?: HTMLElement | null;
   token: string;
   ownerId: string;
   loadState: () => Promise<OneLocationState>;
@@ -25,7 +27,7 @@ function isActive(invite: OneLocationPublicInvite, now: number) {
   return invite.status === "active" && Boolean(invite.expiresAt && Date.parse(invite.expiresAt) > now);
 }
 
-export function LocationChatPublicLinks({ token, ownerId, loadState, onChanged, onBack, onFinished, onCreate, onConversationReply, onConversationText }: Props) {
+export function LocationChatPublicLinks({ sendHost, token, ownerId, loadState, onChanged, onBack, onFinished, onCreate, onConversationReply, onConversationText }: Props) {
   const now = useCoarseClock(15_000);
   const [links, setLinks] = useState<OneLocationPublicInvite[] | null>(null);
   const [error, setError] = useState<string>();
@@ -148,6 +150,27 @@ export function LocationChatPublicLinks({ token, ownerId, loadState, onChanged, 
     : active.length > 1 ? `You have ${active.length} active public links. Reply “stop all” to revoke all of them, or “no” to keep them.`
     : !target ? "Your public link changed. Ask me to review your current links."
     : `Your public location link expires ${new Date(target.expiresAt!).toLocaleString()}. Stop access for everyone with this link? Reply yes to stop it or no to keep it.`);
+  const stopAllActive = () => {
+    void (async () => {
+      if (operation.current) return;
+      operation.current = true;
+      setBusyId("all");
+      setError(undefined);
+      try {
+        for (const link of active) {
+          await OneLocationService.revokePublicInvite({ vaultOwnerToken: token, inviteId: link.id });
+        }
+        onChanged();
+        setFeedback(`Stopped all ${active.length} public links.`);
+        await refresh();
+      } catch {
+        setError("Couldn’t stop all public links. Try again.");
+      } finally {
+        operation.current = false;
+        setBusyId(null);
+      }
+    })();
+  };
   useLocationConversationTurn({ onConversationReply, onConversationText }, conversational ? question : null, (reply) => {
     if (!liveReply.current || currentIdentity.current !== identity || operation.current || feedback) return false;
     const answer = reply.trim().toLowerCase().replace(/[.!]+$/, "");
@@ -155,25 +178,7 @@ export function LocationChatPublicLinks({ token, ownerId, loadState, onChanged, 
     if (error) return false;
     if (locationReviewDecision(reply) === "cancel") { setFeedback("Kept your public links active."); return true; }
     if (active.length > 1 && ["stop all", "revoke all", "yes", "yes stop all"].includes(answer)) {
-      void (async () => {
-        if (operation.current) return;
-        operation.current = true;
-        setBusyId("all");
-        setError(undefined);
-        try {
-          for (const link of active) {
-            await OneLocationService.revokePublicInvite({ vaultOwnerToken: token, inviteId: link.id });
-          }
-          onChanged();
-          setFeedback(`Stopped all ${active.length} public links.`);
-          await refresh();
-        } catch {
-          setError("Couldn’t stop all public links. Try again.");
-        } finally {
-          operation.current = false;
-          setBusyId(null);
-        }
-      })();
+      stopAllActive();
       return true;
     }
     if (!target) return false;
@@ -181,7 +186,45 @@ export function LocationChatPublicLinks({ token, ownerId, loadState, onChanged, 
     void act(target, "stop");
     return true;
   });
-  if (conversational) return null;
+  if (conversational) {
+    if (feedback) return null;
+    if (error) {
+      return (
+        <LocationChatSend
+          host={sendHost}
+          label="Try again"
+          busy={busyId !== null}
+          onSend={() => { void refresh(); }}
+          onCancel={() => setFeedback("Kept your public links active.")}
+        />
+      );
+    }
+    if (active.length > 1) {
+      return (
+        <LocationChatSend
+          host={sendHost}
+          label={`Revoke all ${active.length} links`}
+          busy={busyId !== null}
+          onSend={stopAllActive}
+          onCancel={() => setFeedback("Kept your public links active.")}
+          cancelLabel="Keep links"
+        />
+      );
+    }
+    if (target) {
+      return (
+        <LocationChatSend
+          host={sendHost}
+          label="Revoke link"
+          busy={busyId !== null}
+          onSend={() => { void act(target, "stop"); }}
+          onCancel={() => setFeedback("Kept your public links active.")}
+          cancelLabel="Keep link"
+        />
+      );
+    }
+    return null;
+  }
   return <section aria-label="Public location links" className="space-y-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <Button type="button" variant="ghost" disabled={busyId !== null} onClick={onBack}>Back</Button>
