@@ -691,15 +691,17 @@ class LaneRunnerParity(unittest.TestCase):
 
     def test_machines_match_github_runner_memory(self):
         # GitHub ubuntu-24.04: 4 CPUs, 16 GB. Build 56d19332 ran tsc out of heap on 8 GB.
-        memory_gb = {
-            "e2-standard-4": 16,
-            "E2_HIGHCPU_8": 8,
-            "E2_HIGHCPU_32": 32,
+        # Default-pool types the Cloud Build API accepts (E2_HIGHCPU_16 is rejected).
+        default_pool_gb = {
             "E2_MEDIUM": 4,
-            "E2_HIGHCPU_16": 16,
+            "E2_HIGHCPU_8": 8,
+            "N1_HIGHCPU_8": 7,
+            "E2_HIGHCPU_32": 32,
+            "N1_HIGHCPU_32": 28,
         }
-        self.assertGreaterEqual(memory_gb[POLICY.raw["worker_pool_machine_type"]], 16)
-        self.assertGreaterEqual(memory_gb[POLICY.fallback_machine_type], 16)
+        self.assertIn(POLICY.fallback_machine_type, default_pool_gb)
+        self.assertGreaterEqual(default_pool_gb[POLICY.fallback_machine_type], 16)
+        self.assertEqual(POLICY.raw["worker_pool_machine_type"], "e2-standard-4")  # 4 CPUs, 16 GB
         config = gha.load_yaml(cb.CLOUDBUILD_CONFIG)
         self.assertNotIn("NODE_OPTIONS", json.dumps(config))
         # Build 9cebd2d9: cloud-sdk:slim has no python3, so the verdict step is shell only.

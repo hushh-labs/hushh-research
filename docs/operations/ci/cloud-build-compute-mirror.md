@@ -25,8 +25,8 @@ Only the place the compute runs is different.
    3/3 (or the UI contract plan), protocol runs three partitions and protocol
    database runs four shards with a pgvector service.
 5. **Same machine size.** GitHub's Linux runner has 4 CPUs and 16 GB. The mirror
-   uses a private pool of `e2-standard-4` (4 CPUs, 16 GB) once it exists, and
-   `E2_HIGHCPU_16` (16 GB) on the default pool until then. Smaller machines
+   uses a private pool of `e2-standard-4` (4 CPUs, 16 GB). The default pool has
+   no 16 GB type, so without the pool it uses `E2_HIGHCPU_32`. Smaller machines
    change results (an 8 GB machine ran `tsc` out of memory), so the mirror never
    adds `NODE_OPTIONS` to hide it.
 6. **macOS stays on GitHub.** `iOS Native` runs on the `xcode-27` runner in
@@ -116,8 +116,9 @@ with your own Google sign-in to watch builds and read logs.
 - `e2-standard-4` private pool workers bill per build minute. A full pull
   request is about 13 builds.
 - Regional quota: 30 concurrent builds and 128 CPUs per region. On the private
-  pool, 24 builds at 4 CPUs stays under both. On the default pool, 16 CPU
-  machines fit 8 at once; further builds wait in the Cloud Build queue.
+  pool, 24 builds at 4 CPUs stays under both. On the default pool, 32 CPU
+  machines fit only 4 at once and further builds wait in the Cloud Build queue,
+  so create the private pool before using the mirror at scale.
 - Logs and results live in `gs://hussh-ci-cloudbuild-logs-dev` for 14 days.
 
 ## One-time setup (needs approval)
