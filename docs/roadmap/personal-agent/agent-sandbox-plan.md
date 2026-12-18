@@ -2,7 +2,7 @@
 
 [Private-agent tracks](README.md) · [Roadmap](../README.md) · [Hosting architecture](../../architecture/modules/hosting.md)
 
-**`hussh` Confidential Sandbox** runs isolated, single-use personal agent sandboxes on Google Cloud GKE Autopilot (`us-central1`) built directly on upstream `kubernetes-sigs/agent-sandbox` primitives (`SandboxTemplate`, `SandboxWarmPool`, `SandboxClaim`). Each sandbox is a `gVisor` container, not a microVM. See [isolation and infrastructure names](../../architecture/modules/hosting.md#isolation-and-infrastructure-names) for what runs today and what is planned.
+**`hussh` Private Sandbox** runs isolated, single-use personal agent sandboxes on Google Cloud GKE Autopilot (`us-central1`) built directly on upstream `kubernetes-sigs/agent-sandbox` primitives (`SandboxTemplate`, `SandboxWarmPool`, `SandboxClaim`). Each sandbox is a `gVisor` container, not a microVM. See [isolation and infrastructure names](../../architecture/modules/hosting.md#isolation-and-infrastructure-names) for what runs today and what is planned.
 
 ## Visual Map
 
@@ -10,7 +10,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../../assets/brand/confidential-sandbox-architecture-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset="../../assets/brand/confidential-sandbox-architecture-light.png" />
-    <img alt="hussh Confidential Sandbox lifecycle: Wake (~3s), Work (Isolated), Sleep ($0 Idle)" src="../../assets/brand/confidential-sandbox-architecture-light.png" width="100%" />
+    <img alt="hussh Private Sandbox lifecycle: Wake (~3s), Work (Isolated), Sleep ($0 Idle)" src="../../assets/brand/confidential-sandbox-architecture-light.png" width="100%" />
   </picture>
 </p>
 
@@ -56,7 +56,7 @@ Start when Google opens the preview to customers. Adopt it only if every check p
 1. Pause and restore keep one owner per sandbox, with no keys readable from a saved snapshot.
 2. Erasing an account also erases its snapshots.
 3. The default-deny network rules still hold after a restore.
-4. Start time, failure rate and cost per active hour beat the Confidential Sandbox on the same workload.
+4. Start time, failure rate and cost per active hour beat the Private Sandbox on the same workload.
 5. An agent can move back without losing history.
 
 ## Architecture milestones

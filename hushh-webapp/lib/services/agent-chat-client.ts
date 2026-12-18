@@ -1464,10 +1464,10 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Checking Google Drive access.",
     activity: "Checking Drive access",
   },
-  activate_capability_pack: {
+  load_tools: {
     label: "Capabilities",
-    message: "Loaded domain capabilities.",
-    activity: "Loading capabilities",
+    message: "Loaded the tools for this request.",
+    activity: "Loading tools",
   },
   edit_file: {
     label: "Private Files",
@@ -2598,7 +2598,11 @@ async function streamAgentChatAttempt(input: {
         });
         if (output.status === "error") {
           activityAttempt?.settled("failed");
-          throw new Error(formatAgentChatErrorMessage("", output.errorCode));
+          const message = formatAgentChatErrorMessage("", output.errorCode);
+          // The pod restarted under a turn that may already have acted (the one
+          // safe automatic resend is spent). Retry checks history before sending.
+          if (output.errorCode === "SERVER_RESTARTING") throw new AgentChatStreamLostError(threadId, begun, message);
+          throw new Error(message);
         }
         if (!handlers.onNativeOutput && output.settledText) handlers.onToken?.(output.settledText);
         const interrupted = output.status === "awaiting_review";

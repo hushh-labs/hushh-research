@@ -251,6 +251,26 @@ def server_is_draining() -> bool:
     return bool(AppStatus.should_exit)
 
 
+NATIVE_CHAT_TRANSPORT = "native-adk-v1"
+# The native protocol's terminal error frame: a fixed public code, nothing else.
+SERVER_RESTARTING_NATIVE_FRAME = (
+    b'event: error\ndata: {"code":"' + SERVER_RESTARTING_CODE.encode() + b'"}\n\n'
+)
+# AG-UI framing used by the installed bridge endpoint: ``data: {json}\n\n``.
+SERVER_RESTARTING_AGUI_FRAME = (
+    b"data: "
+    + SERVER_RESTARTING_RUN_ERROR.model_dump_json(by_alias=True, exclude_none=True).encode()
+    + b"\n\n"
+)
+
+
+def server_restarting_frame(transport: str) -> bytes:
+    """The retryable restart terminal frame in the given chat transport's framing."""
+    if transport == NATIVE_CHAT_TRANSPORT:
+        return SERVER_RESTARTING_NATIVE_FRAME
+    return SERVER_RESTARTING_AGUI_FRAME
+
+
 def error_class(code: Any) -> str:
     """Classify a protocol error without retaining its untrusted message/code."""
     if not isinstance(code, str):

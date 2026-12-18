@@ -24,8 +24,9 @@ from hushh_mcp.one_adk.rolling_horizon import (
 )
 from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
 from hushh_mcp.one_adk.tool_scoping import (
-    _is_tool_scoping_enabled,
-    scope_leaf_tools_before_model,
+    STATE_ACTIVE_TOOL_FAMILIES,
+    load_tools,
+    scope_tools_on_use_before_model,
 )
 from hushh_mcp.one_adk.wiki_recall_tools import execute_pod_wiki_tool
 from hushh_mcp.services.pod_files.storage import FilesLocalStore
@@ -237,22 +238,10 @@ def test_rolling_horizon_quantizes_tool_compaction_to_preserve_prefix_cache() ->
     assert tool_resp_t12.get("compacted_historical_tool_output") is True
 
 
-def test_tool_scoping_defaults_off_on_gemini4_and_latches_monotonically_when_enabled(
-    monkeypatch,
-) -> None:
-    monkeypatch.delenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", raising=False)
-    monkeypatch.delenv("HUSHH_ONE_TOOL_SCOPING_DISABLED", raising=False)
+def test_tool_families_latch_from_state_and_are_never_evicted(monkeypatch) -> None:
     monkeypatch.setenv("HUSSH_POD_SENTINEL_MODEL_URL", "http://127.0.0.1:8082")
     monkeypatch.setenv("HUSSH_POD_MODE", "1")
-    # All models (Gemini, GPT, BYOK) keep static tool declarations by default.
-    assert _is_tool_scoping_enabled("gemini-4-hydrogen") is False
-    assert _is_tool_scoping_enabled("projects/p/locations/global/models/gemini-4-hydrogen") is False
-    assert _is_tool_scoping_enabled("gpt-4.1") is False
-
-    # When explicitly enabled, packs latch monotonically in state and are never evicted.
-    monkeypatch.setenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", "1")
-    core_padding = [f"core_tool_{i}" for i in range(25)]
-    all_names = [*core_padding, "calendar_summary", "create_drive_file", "list_active_grants"]
+    all_names = ["get_current_time", "calendar_summary", "create_drive_file", "list_active_grants"]
     tool = genai_types.Tool(
         function_declarations=[
             genai_types.FunctionDeclaration(name=n, description=n) for n in all_names
@@ -261,34 +250,33 @@ def test_tool_scoping_defaults_off_on_gemini4_and_latches_monotonically_when_ena
     state: dict = {}
     ctx = SimpleNamespace(state=state)
 
-    req1 = LlmRequest(
-        model="gemini-4-hydrogen",
-        contents=[
-            genai_types.Content(
-                role="user",
-                parts=[genai_types.Part.from_text(text="check my drive files tomorrow")],
-            )
-        ],
-        config=genai_types.GenerateContentConfig(tools=[tool]),
-        tools_dict={n: _StubTool(n) for n in all_names},
-    )
-    scope_leaf_tools_before_model(ctx, req1)
-    assert "drive_files" in state.get("active_tool_packs", [])
+    def request(text: str) -> LlmRequest:
+        return LlmRequest(
+            model="gemini-4-hydrogen",
+            contents=[
+                genai_types.Content(role="user", parts=[genai_types.Part.from_text(text=text)])
+            ],
+            config=genai_types.GenerateContentConfig(tools=[tool]),
+            tools_dict={n: _StubTool(n) for n in all_names},
+        )
+
+    # The words never load a family: "drive" in the text changes nothing.
+    req0 = request("check my drive files tomorrow")
+    scope_tools_on_use_before_model(ctx, req0)
+    assert "create_drive_file" not in {d.name for d in req0.config.tools[0].function_declarations}
+
+    load_tools(["drive_write"], tool_context=ctx)
+    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["drive_write"]
+    req1 = request("check my drive files tomorrow")
+    scope_tools_on_use_before_model(ctx, req1)
     assert "create_drive_file" in {d.name for d in req1.config.tools[0].function_declarations}
 
-    # Topic shifts to unrelated general question: drive_files pack remains latched (no eviction bust).
-    req2 = LlmRequest(
-        model="gemini-4-hydrogen",
-        contents=[
-            genai_types.Content(
-                role="user", parts=[genai_types.Part.from_text(text="why does encryption matter?")]
-            )
-        ],
-        config=genai_types.GenerateContentConfig(tools=[tool]),
-        tools_dict={n: _StubTool(n) for n in all_names},
-    )
-    scope_leaf_tools_before_model(ctx, req2)
-    assert "create_drive_file" in {d.name for d in req2.config.tools[0].function_declarations}
+    # Topic shifts to an unrelated question: drive stays declared (no eviction bust).
+    req2 = request("why does encryption matter?")
+    scope_tools_on_use_before_model(ctx, req2)
+    assert [d.name for d in req2.config.tools[0].function_declarations] == [
+        d.name for d in req1.config.tools[0].function_declarations
+    ]
 
 
 def test_mail_admission_supports_day_invariant_static_prefix() -> None:
