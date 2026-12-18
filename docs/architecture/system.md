@@ -23,7 +23,7 @@ Every part of **`hussh` One** is designed around one simple rule: **your vault s
 flowchart TB
   client["Your Device<br/>Web · iOS · Android"]
   replica["Encrypted Local Read Cache<br/>Sub-150ms Passive Reads"]
-  control["Zero-Knowledge Control Plane<br/>Identity · Consent · Wake"]
+  control["Control Plane<br/>Identity · Consent · Wake"]
   edge["Stateless TLS Edge Gateway<br/>12h Session · Fast Self-Heal"]
   runtime["Isolated Agent One Runtime<br/>Managed Sandbox · BYOC · Puppy"]
   pkm["Encrypted PKM Mirror<br/>Sub-50ms Sync · Zero-Wake Sharing"]
@@ -48,7 +48,7 @@ flowchart TB
 | Component | Owns | Never holds |
 | --- | --- | --- |
 | **Clients (`one.hussh.si`)** | Local vault unlock, encrypted local read cache (`0ms to 150ms`), client-side encryption, and user review | Authority from UI visibility alone |
-| **Zero-knowledge control plane** | Identity (`id.hussh.ai`), placement, revocable consent grants, zero-content wake signals, and settlement | Permission to read owner plaintext |
+| **Control plane** | Identity (`id.hussh.ai`), placement, revocable consent grants, zero-content wake signals, and settlement. Today it also wraps Private Sandbox data keys, so it is not zero-knowledge for that placement ([custody](modules/hosting.md)) | Permission to read owner plaintext |
 | **Encrypted PKM Mirror** | Owner-encrypted ciphertext for `<50ms` cross-device sync, scoped MCP exports, and sharing without waking sleeping pods | Any `hussh`-held vault decryption key |
 | **Isolated Agent One runtime** | `One` and bounded specialists (`Kai`, Mail, Calendar, Files, Browser, Terminal, Live Voice) inside a `2 vCPU / 4 GiB` container (`$0` asleep) | Shared-hub fallback for private pod state |
 | **Stateless Sentinel egress proxy** | Out-of-sandbox destination allowlisting, HMAC-chained audit logs, and stateless credential mediation outside user pods | User tokens or plaintext payloads |
