@@ -92,7 +92,7 @@ describe("describeOneVoiceLiveStatus", () => {
     });
   });
 
-  it("explains Confidential Sandbox live voice and Azure unavailability clearly", () => {
+  it("explains Private Sandbox live voice and Azure unavailability clearly", () => {
     expect(
       describeOneVoiceLiveStatus(
         resolved({
@@ -108,7 +108,7 @@ describe("describeOneVoiceLiveStatus", () => {
       status: "ready",
       label: "Ready",
       description:
-        "Tap Talk to One to speak privately with Gemini 3.8 Live on your Confidential Sandbox.",
+        "Tap Talk to One to speak privately with Gemini 3.8 Live on your Private Sandbox.",
     });
 
     expect(
@@ -122,7 +122,7 @@ describe("describeOneVoiceLiveStatus", () => {
     ).toMatchObject({
       status: "ready",
       label: "Private commands",
-      description: "Recorded commands run privately on your Confidential Sandbox.",
+      description: "Recorded commands run in your Private Sandbox.",
     });
 
     expect(
@@ -137,7 +137,7 @@ describe("describeOneVoiceLiveStatus", () => {
       status: "unavailable",
       label: "Unavailable",
       description:
-        "Voice is not supported on Azure hosting yet. Switch to Confidential Sandbox or Google Cloud in Hosting to use voice.",
+        "Voice is not supported on Azure hosting yet. Switch to Private Sandbox or Google Cloud in Hosting to use voice.",
     });
   });
 });
