@@ -54,7 +54,6 @@ import {
   RefreshCw,
   Send,
   Share2,
-  ShieldAlert,
   Check,
   ShieldCheck,
   UserRoundPlus,
@@ -67,6 +66,7 @@ import {
   requestRecipientStatus,
   type RequestRecipientStatus,
 } from "@/lib/one-location/request-recipient-status";
+import { SmsTextIcon } from "@/components/one-location/redesign/sms-text-icon";
 import { isLocationRequestPending } from "@/lib/one-location/request-expiry";
 import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
 import {
@@ -353,7 +353,23 @@ function connectCirclesHref(): string {
   return `${ROUTES.CONNECT}?${params.toString()}`;
 }
 
-function waitingResponsesLabel(count: number): string {
+function waitingResponsesLabel(
+  count: number,
+  pendingNames: readonly string[] = [],
+): string {
+  const uniqueNames = Array.from(
+    new Set(pendingNames.map((name) => name.trim()).filter(Boolean)),
+  );
+  if (uniqueNames.length === 1) {
+    return `Waiting for ${uniqueNames[0]} to reply`;
+  }
+  if (uniqueNames.length === 2) {
+    return `Waiting for ${uniqueNames[0]} and ${uniqueNames[1]} to reply`;
+  }
+  if (uniqueNames.length > 2) {
+    const rest = uniqueNames.length - 1;
+    return `Waiting for ${uniqueNames[0]} and ${rest} ${rest === 1 ? "other" : "others"} to reply`;
+  }
   return `Waiting for ${count} ${count === 1 ? "response" : "responses"}`;
 }
 
@@ -2296,7 +2312,7 @@ function NowHub({
     { key: "actions", layout: "tiles", rows: [
       { key: "ask", label: "Ask for location", symbol: "person.crop.circle.badge.questionmark", run: onRequestLocation },
       { key: "check-in", label: "Check In", symbol: "mappin.and.ellipse", run: onCheckIn },
-      { key: "sos", label: "SOS", detail: "Send your location to emergency contacts.", symbol: "sos.circle", destructive: true, run: onSos },
+      { key: "sos", label: "SMS", detail: "Send your location to emergency contacts.", symbol: "sos.circle", destructive: true, run: onSos },
     ] },
     { key: "more", rows: [
       ...activityRows.filter(row => row.value > 0).map(row => ({ key: row.voiceControlId, label: row.title, detail: String(row.value), run: row.onClick })),
@@ -2379,10 +2395,10 @@ function NowHub({
             actionId: "location.open_check_in",
           },
           {
-            title: "SOS",
+            title: "SMS",
             subtitle: "Send your location to emergency contacts.",
-            ariaLabel: "SOS — Send your location to emergency contacts.",
-            icon: <ShieldAlert className="h-5 w-5" aria-hidden="true" />,
+            ariaLabel: "SMS — Send your location to emergency contacts.",
+            icon: <SmsTextIcon />,
             tone: "red",
             onClick: onSos,
             controlId: "one-location-action-sos",
@@ -3560,7 +3576,7 @@ function LocationSettingsFlow({
         >
           <SettingsRow
             title="Location precision"
-            description="Nearby area shows your neighbourhood, not your exact spot. SOS always sends your exact spot."
+            description="Nearby area shows your neighbourhood, not your exact spot. SMS always sends your exact spot."
             trailing={
               <div
                 role="group"
@@ -3599,7 +3615,7 @@ function LocationSettingsFlow({
             title="Timed pause"
             description={
               vm.locationPausedUntil
-                ? `Updates paused until ${new Date(vm.locationPausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. SOS stays ready.`
+                ? `Updates paused until ${new Date(vm.locationPausedUntil).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. SMS stays ready.`
                 : "Stop sharing for a while. Your shares start again after."
             }
             trailing={
@@ -4170,7 +4186,7 @@ function shareGroupStatusLabel({
   const prefix = incoming
     ? "Sharing with you"
     : isSmsTriggeredGrant(grant)
-      ? "Save My Soul"
+      ? "SMS"
       : "You’re sharing";
   return left ? `${prefix} · ${left}` : prefix;
 }
@@ -5114,11 +5130,46 @@ function publicLinkStatusLabel(label?: string | null): string {
   return label.replace(/^Stops in\b/i, "Expires in");
 }
 
+function publicLinkPreCreateEndSummary(
+  durationHours: string,
+  nowMs: number,
+): string {
+  const option = PUBLIC_LINK_DURATION_OPTIONS.find(
+    (entry) => entry.value === durationHours,
+  );
+  const hours = Number(durationHours);
+  if (!Number.isFinite(hours) || hours <= 0) {
+    return option?.label ?? "";
+  }
+  const durationLabel =
+    option?.label ??
+    (hours < 1 ? `${Math.round(hours * 60)} min` : hours === 1 ? "1 hour" : `${hours} hours`);
+  const endsAtMs = nowMs + Math.round(hours * 60) * 60_000;
+  return `${durationLabel}, ends ${formatShareEndsAt(endsAtMs)}`;
+}
+
 function publicLinkExpirySummary(
   invite: OneLocationPublicInvite | null,
   countdownLabel: (value?: string | null) => string,
+  fallbackDurationHours?: string,
+  nowMs?: number,
 ): string {
-  if (!invite) return "Active";
+  if (!invite) {
+    if (fallbackDurationHours && typeof nowMs === "number") {
+      const hours = Number(fallbackDurationHours);
+      if (Number.isFinite(hours) && hours > 0) {
+        const endsAtIso = new Date(
+          nowMs + Math.round(hours * 60) * 60_000,
+        ).toISOString();
+        const relative = publicLinkStatusLabel(countdownLabel(endsAtIso));
+        const endsAtMs = parseTimestamp(endsAtIso);
+        if (endsAtMs !== null) {
+          return `${relative}, at ${formatShareEndsAt(endsAtMs)}.`;
+        }
+      }
+    }
+    return "Active";
+  }
   const relative = publicLinkStatusLabel(countdownLabel(invite.expiresAt));
   const endsAtMs = parseTimestamp(invite.expiresAt);
   if (endsAtMs === null) return `${relative}.`;
@@ -5306,10 +5357,17 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
   // invites a second press.
   const hasLiveLink = Boolean(temp) || Boolean(vm.publicInviteUrl);
   const hasShareableLink = Boolean(vm.publicInviteUrl);
+  const linksNowMs = useCoarseClock(30_000, { enabled: !hasLiveLink || !temp });
+  const preCreateEndSummary = publicLinkPreCreateEndSummary(
+    vm.publicLinkDurationHours,
+    linksNowMs,
+  );
 
   const liveLinkExpiryText = publicLinkExpirySummary(
     temp,
     vm.expiresCountdownLabel,
+    vm.publicLinkDurationHours,
+    linksNowMs,
   );
   const inviteAction = <Button type="button" variant="secondary" size="action" onClick={onInvite}>Invite</Button>;
   const nativeLinkRows: NativeWorkspaceSurfaceSection["rows"] = hasLiveLink ? [
@@ -5317,12 +5375,12 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
     ...(hasShareableLink ? [{ key: "copy", label: "Copy link", run: vm.onCopyPublicInvite }, { key: "share", label: "Share link", run: vm.onSharePublicInvite, web: true }] : []),
     { key: "stop", label: "Stop link", destructive: true, enabled: Boolean(temp) && vm.busy !== "publicRevoke", pending: vm.busy === "publicRevoke", run: () => { if (temp) vm.onRevokePublicInvite(temp); } },
   ] : [
-    { key: "intro", label: "Share by link", symbol: "link.circle", detail: "Anyone with the link can see your live location until the link ends." },
-    { key: "duration", label: "Duration", choices: PUBLIC_LINK_DURATION_OPTIONS.map(option => ({ key: option.value, label: option.label, selected: vm.publicLinkDurationHours === option.value, run: () => vm.setPublicLinkDurationHours(option.value) })) },
+    { key: "intro", label: "Public location link", symbol: "link.circle", detail: "Anyone with the link can see your live location until the link ends." },
+    { key: "duration", label: "Duration", detail: preCreateEndSummary, choices: PUBLIC_LINK_DURATION_OPTIONS.map(option => ({ key: option.value, label: option.label, selected: vm.publicLinkDurationHours === option.value, run: () => vm.setPublicLinkDurationHours(option.value) })) },
     { key: "create", label: vm.busy === "publicInvite" ? "Creating link…" : "Create link", prominent: true, pending: vm.busy === "publicInvite", enabled: vm.busy !== "publicInvite", run: vm.onCreatePublicInvite },
   ];
   const nativeSections: NativeWorkspaceSurfaceSection[] = [
-    { key: "temporary-link", title: "Share by link", rows: [...nativeLinkRows, { key: "invite", label: "Invite", run: onInvite }] },
+    { key: "temporary-link", title: "Public location link", rows: [...nativeLinkRows, { key: "invite", label: "Invite", run: onInvite }] },
     ...(invite ? [{ key: "circle-invite", title: "Invite link", rows: [{ key: "copy-circle", label: "Copy invite link", detail: `${vm.expiresCountdownLabel(invite.expiresAt)} · one person`, run: vm.onCopyCircleInvite }] }] : []),
   ];
   return (
@@ -5336,7 +5394,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
         lastCheckedMessage={vm.lastLocationCheckedMessage}
       />
       <SettingsGroup
-        title={hasLiveLink ? "Share by link" : undefined}
+        title={hasLiveLink ? "Public location link" : undefined}
         separatorInset={!hasLiveLink}
         density="compact"
         shellClassName={LOCATION_GROUP_SHELL_CLASSNAME}
@@ -5399,7 +5457,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
             <SettingsRow
               density="compact"
               leading={<LinkIdentityMark />}
-              title={<span data-location-type-role="row-title">Share by link</span>}
+              title={<span data-location-type-role="row-title">Public location link</span>}
               description={<span data-location-type-role="row-description">Anyone with the link can see your live location until the link ends.</span>}
               className="after:hidden"
             />
@@ -5409,6 +5467,7 @@ function LinksHub({ vm, onInvite }: { vm: LocationHubViewModel; onInvite: () => 
                 onChange={vm.setPublicLinkDurationHours}
                 options={PUBLIC_LINK_DURATION_OPTIONS.map((option) => option)}
                 label="Duration"
+                hint={preCreateEndSummary}
                 presentation="select"
                 maxWidthClassName={PUBLIC_LINK_DURATION_GROUP_CLASSNAME}
                 selectClassName={PUBLIC_LINK_SELECT_CLASSNAME}
@@ -6920,14 +6979,19 @@ function AskFlow({
   const askRecipientRows = searchActive
     ? rosterRecipientRows
     : eligibleRecipientRows;
-  const pendingNewRequestCount = useMemo(
+  const pendingNewRequests = useMemo(
     () =>
       vm.requestedByMe.filter(
         (request) =>
           isLocationRequestPending(request, statusNowMs) &&
           !request.extendsGrantId,
-      ).length,
+      ),
     [statusNowMs, vm.requestedByMe],
+  );
+  const pendingNewRequestCount = pendingNewRequests.length;
+  const pendingNewRequestNames = useMemo(
+    () => pendingNewRequests.map((request) => vm.requestOwnerLabel(request)),
+    [pendingNewRequests, vm],
   );
 
   /**
@@ -7151,7 +7215,7 @@ function AskFlow({
             className="rounded-[18px] border border-[color:var(--app-separator)] bg-[color:var(--app-primary-surface)] px-4 py-3"
           >
             <p data-location-type-role="section-heading" className="text-[15px] font-semibold leading-5 text-foreground">
-              {waitingResponsesLabel(pendingNewRequestCount)}
+              {waitingResponsesLabel(pendingNewRequestCount, pendingNewRequestNames)}
             </p>
           </div>
         ) : null}
