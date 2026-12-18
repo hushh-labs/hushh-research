@@ -13,6 +13,7 @@ This ensures consistent consent-first architecture throughout the system.
 import logging
 import os
 import re
+import secrets
 import time
 from datetime import datetime, timezone
 from typing import Any, Dict
@@ -1453,33 +1454,45 @@ async def _issue_or_reuse_vault_owner_token(
     if agent_id == "self" or agent_id.startswith("device:"):
         # Unlocking here is what makes a person discoverable in THIS environment.
         await stamp_environment_enrollment(user_id)
-    active_tokens = await service.get_active_internal_tokens(
-        user_id,
-        agent_id=agent_id,
-        scope=ConsentScope.VAULT_OWNER.value,
-    )
-    for token_row in active_tokens:
-        expires_at = int(token_row.get("expires_at") or 0)
-        if expires_at <= now_ms + min(60 * 60 * 1000, expires_in_ms // 4):
-            continue
-        candidate_token = str(token_row.get("token_id") or "")
-        if not candidate_token:
-            continue
-        is_valid, _reason, payload = await validate_token_with_db(
-            candidate_token, ConsentScope.VAULT_OWNER
+    # Browser/web unlocks ('self') must receive session-distinct grants so
+    # passphrase rotation (CASA AL2 2.2.2) can revoke other browser sessions
+    # without sharing one token across browsers. Trusted devices already carry
+    # unique per-device agent_ids ('device:<id>').
+    if agent_id != "self":
+        active_tokens = await service.get_active_internal_tokens(
+            user_id,
+            agent_id=agent_id,
+            scope=ConsentScope.VAULT_OWNER.value,
         )
-        if is_valid and payload:
-            return {
-                "token": candidate_token,
-                "expiresAt": expires_at,
-                "scope": ConsentScope.VAULT_OWNER.value,
-            }
+        for token_row in active_tokens:
+            expires_at = int(token_row.get("expires_at") or 0)
+            if expires_at <= now_ms + min(60 * 60 * 1000, expires_in_ms // 4):
+                continue
+            candidate_token = str(token_row.get("token_id") or "")
+            if not candidate_token:
+                continue
+            is_valid, _reason, payload = await validate_token_with_db(
+                candidate_token, ConsentScope.VAULT_OWNER
+            )
+            if is_valid and payload:
+                return {
+                    "token": candidate_token,
+                    "expiresAt": expires_at,
+                    "scope": ConsentScope.VAULT_OWNER.value,
+                }
+
+    effective_ttl_ms = expires_in_ms
+    if agent_id == "self" and expires_in_ms > 10_000:
+        # Bounded sub-10s jitter guarantees distinct signed token strings even
+        # when two browsers unlock within the same millisecond, without ever
+        # exceeding the configured TTL.
+        effective_ttl_ms = expires_in_ms - secrets.randbelow(10_000)
 
     token_obj = issue_token(
         user_id=user_id,
         agent_id=agent_id,
         scope=ConsentScope.VAULT_OWNER,
-        expires_in_ms=expires_in_ms,
+        expires_in_ms=effective_ttl_ms,
     )
     await service.insert_internal_event(
         user_id=user_id,
@@ -1695,7 +1708,12 @@ async def revoke_consent(
                 export_cache=_consent_exports,
             )
         except ConsentLifecycleError as exc:
-            raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+            # The stable code lets the app tell "no live grant matched" apart
+            # from a missing route or proxy, which also answers 404.
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail={"code": exc.code, "message": exc.message},
+            ) from exc
         # Return special flag for VAULT_OWNER revocation so client knows to lock vault
         return {
             "status": result["status"],

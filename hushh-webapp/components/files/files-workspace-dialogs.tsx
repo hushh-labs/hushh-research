@@ -5,6 +5,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { TaskDialogContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
 import { Button } from "@/components/ui/button";
 import type { FilesSettings } from "@/lib/files/service";
 import type { FileEdit } from "./files-entry-row";
@@ -108,7 +109,8 @@ export function FilesDetailsDialog({
         if (!open) onClose();
       }}
     >
-      <DialogContent
+      <TaskDialogContent
+        size={panel === "settings" ? "form" : "detail"}
         data-one-type-scale="16-14-12"
         srDescription={
           panel === "settings"
@@ -121,22 +123,29 @@ export function FilesDetailsDialog({
             {panel === "settings" ? "File settings" : "Files activity"}
           </DialogTitle>
         </DialogHeader>
-        {panel === "activity" && ownerId ? (
-          <FilesOrganizationHistory
-            key={`history:${ownerId}`}
-            ownerId={ownerId}
-          />
-        ) : panel === "settings" ? (
-          <FilesSettingsPanel
-            key={`settings:${ownerId}`}
-            settings={settings}
-            signal={signal}
-            busy={busy}
-            unavailable={unavailable}
-            act={act}
-          />
-        ) : null}
-      </DialogContent>
+        <TaskSurfaceBody>
+          {panel === "activity" && ownerId ? (
+            <FilesOrganizationHistory
+              key={`history:${ownerId}`}
+              ownerId={ownerId}
+            />
+          ) : panel === "settings" ? (
+            <FilesSettingsPanel
+              key={`settings:${ownerId}`}
+              settings={settings}
+              signal={signal}
+              busy={busy}
+              unavailable={unavailable}
+              act={act}
+            />
+          ) : null}
+        </TaskSurfaceBody>
+        <div className="flex justify-end border-t border-border/50 pt-3">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Done
+          </Button>
+        </div>
+      </TaskDialogContent>
     </Dialog>
   );
 }

@@ -21,14 +21,8 @@ is a job name, not a video: the video is the broad state and the label says
 what the job is. The header carries the one label. The transcript shows only
 three dots while a turn loads, so the same words never appear in both places.
 
-Each broad state is one pre-rendered MP4 on a white background. The first frame
-of each clip, rendered from the clip itself (`poster/compact/<state>.png` at 256px for the header and `poster/<state>.png` at 720px for the profile sheet, lossless so the keying leaves no specks), is the
-poster of its video layer and the only artwork shown under reduced motion
-(`connecting` and `waiting` share the resting still, `milestone` the answering
-one). Because the poster is the clip's own frame, the hand-over from poster to
-video moves nothing, and no earlier picture of the mascot is ever shown while a
-clip loads. After replacing any clip, run
-`node scripts/design/build-one-presence-posters.mjs`.
+Each broad state is one pre-rendered MP4 on a white background (`video/<name>.mp4`) plus an Apple-native HEVC-with-Alpha companion (`video/alpha/<name>.mov`) encoded with matching BT.709 colorimetry via VideoToolbox (`swift scripts/design/build-one-presence-alpha-ios.swift`). iOS WKWebView and Safari composite hardware-decoded `<video>` planes outside the CSS SVG filter pipeline, so Apple WebKit engines play the native HEVC-with-Alpha `.mov` directly with `bg-transparent` and zero SVG filter, while Chromium/Android/Firefox play the H.264 `.mp4` through the SVG white-key filter. The first frame of each clip (`poster/compact/<state>.png` at 256px for the header and `poster/<state>.png` at 720px for the profile sheet) is pre-keyed to true transparent RGBA PNG so every browser and reduced-motion view floats with zero white box even before video hydration. After replacing any clip, run
+`node scripts/design/build-one-presence-posters.mjs` and `swift scripts/design/build-one-presence-alpha-ios.swift`.
 
 An open editor, completed draft, queued proposal or pending confirmation is
 not drafting. Draft activity comes from `EmailDraftCard`'s actual generation

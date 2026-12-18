@@ -207,7 +207,10 @@ export function resolveRouteId(rawPathname: string): RouteId {
   if (pathname === ROUTES.PROFILE_PAYOUTS) return "profile_payouts";
   if (pathname === ROUTES.PROFILE_REQUEST_PRICING) return "profile_request_pricing";
   if (pathname === ROUTES.PROFILE_PREFERENCES) return "profile_preferences";
-  if (pathname === ROUTES.PROFILE_PREFERENCES_KAI)
+  if (
+    pathname === ROUTES.PROFILE_PREFERENCES_FINANCE ||
+    pathname === ROUTES.LEGACY_PROFILE_PREFERENCES_KAI
+  )
     return "profile_preferences_kai";
   if (pathname === ROUTES.PROFILE_PREFERENCES_GEMINI)
     return "profile_preferences_gemini";
@@ -396,16 +399,19 @@ export function resolveRouteId(rawPathname: string): RouteId {
   ) {
     return "ria_workspace";
   }
-  // Finance is the query-backed One workspace. Retain the legacy `/kai` route
-  // only long enough for redirect telemetry to preserve its route ID.
+  // Finance is the query-backed One workspace. Retain the legacy `/one/kai` and
+  // `/kai` routes so redirect telemetry preserves their route IDs.
   if (
     pathname === KAI_MARKET_PATH ||
+    pathname === ROUTES.LEGACY_ONE_KAI_HOME ||
     pathname === ROUTES.LEGACY_ONE_KAI_MARKET ||
     pathname === ROUTES.LEGACY_KAI_HOME
   ) {
     return "kai_home";
   }
-  if (pathname === ROUTES.KAI_NEWS) return "kai_market_news";
+  if (pathname === ROUTES.KAI_NEWS || pathname === ROUTES.LEGACY_ONE_KAI_NEWS) {
+    return "kai_market_news";
+  }
   if (
     pathname === ROUTES.ONE_SETUP ||
     pathname.startsWith(`${ROUTES.ONE_SETUP}/`) ||
@@ -414,11 +420,16 @@ export function resolveRouteId(rawPathname: string): RouteId {
   ) {
     return "one_setup";
   }
-  if (pathname === ROUTES.KAI_IMPORT || pathname === ROUTES.LEGACY_KAI_IMPORT) {
+  if (
+    pathname === ROUTES.KAI_IMPORT ||
+    pathname === ROUTES.LEGACY_ONE_KAI_IMPORT ||
+    pathname === ROUTES.LEGACY_KAI_IMPORT
+  ) {
     return "kai_import";
   }
   if (
     pathname === ROUTES.KAI_PLAID_OAUTH_RETURN ||
+    pathname === ROUTES.LEGACY_ONE_KAI_PLAID_OAUTH_RETURN ||
     pathname === ROUTES.LEGACY_KAI_PLAID_OAUTH_RETURN
   ) {
     return "kai_plaid_oauth_return";
@@ -426,23 +437,39 @@ export function resolveRouteId(rawPathname: string): RouteId {
   if (
     pathname === ROUTES.KAI_DASHBOARD ||
     pathname === ROUTES.LEGACY_KAI_PORTFOLIO ||
+    pathname === "/one/finance/portfolio" ||
     pathname === "/one/kai/portfolio"
   ) {
     return "kai_dashboard";
   }
-  if (pathname === ROUTES.KAI_PORTFOLIO_HOLDINGS) {
+  if (
+    pathname === ROUTES.KAI_PORTFOLIO_HOLDINGS ||
+    pathname === ROUTES.LEGACY_ONE_KAI_PORTFOLIO_HOLDINGS
+  ) {
     return "kai_portfolio_holdings";
   }
-  if (pathname === ROUTES.KAI_PORTFOLIO_ALLOCATION) {
+  if (
+    pathname === ROUTES.KAI_PORTFOLIO_ALLOCATION ||
+    pathname === ROUTES.LEGACY_ONE_KAI_PORTFOLIO_ALLOCATION
+  ) {
     return "kai_portfolio_allocation";
   }
-  if (pathname === ROUTES.KAI_PORTFOLIO_PERFORMANCE) {
+  if (
+    pathname === ROUTES.KAI_PORTFOLIO_PERFORMANCE ||
+    pathname === ROUTES.LEGACY_ONE_KAI_PORTFOLIO_PERFORMANCE
+  ) {
     return "kai_portfolio_performance";
   }
-  if (pathname === ROUTES.KAI_PORTFOLIO_ANALYSIS) {
+  if (
+    pathname === ROUTES.KAI_PORTFOLIO_ANALYSIS ||
+    pathname === ROUTES.LEGACY_ONE_KAI_PORTFOLIO_ANALYSIS
+  ) {
     return "kai_portfolio_analysis";
   }
-  if (pathname === ROUTES.KAI_PORTFOLIO_SOURCES) {
+  if (
+    pathname === ROUTES.KAI_PORTFOLIO_SOURCES ||
+    pathname === ROUTES.LEGACY_ONE_KAI_PORTFOLIO_SOURCES
+  ) {
     return "kai_portfolio_sources";
   }
   if (
@@ -456,6 +483,7 @@ export function resolveRouteId(rawPathname: string): RouteId {
   if (
     pathname === ROUTES.KAI_ANALYSIS ||
     pathname === ROUTES.LEGACY_KAI_ANALYSIS ||
+    pathname === "/one/finance/analysis" ||
     pathname === "/one/kai/analysis"
   ) {
     return "kai_analysis";

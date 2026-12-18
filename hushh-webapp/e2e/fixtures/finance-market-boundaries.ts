@@ -1,4 +1,4 @@
-import { getLocalMarketPreviewPayload } from "../../components/kai/shared/local-market-preview";
+import { getLocalMarketPreviewPayload } from "../../components/finance/shared/local-market-preview";
 import { useEffect, useState } from "react";
 import type { KaiMarketNewsPage } from "../../lib/services/api-service";
 

@@ -97,7 +97,7 @@ export function __setSubagentTouchEnabledForTests(enabled: boolean): void {
 }
 
 const ROUTE_RULES: ReadonlyArray<readonly [readonly string[], SubagentEmailSlug]> = [
-  [["/one/kai", "/kai", "/one/setup/finance", "/one/setup/kai"], "finance"],
+  [["/one/finance", "/one/kai", "/kai", "/one/setup/finance", "/one/setup/kai"], "finance"],
   [
     ["/one/email", "/one/gmail", "/one/profile/gmail", "/one/setup/email", "/one/setup/gmail"],
     "mail",

@@ -2,6 +2,7 @@
 
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
 import { useVault } from '@/lib/vault/vault-context';
+import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
 import { snapshotVaultSessionEpoch } from '@/lib/vault/session-epoch';
 import { useGoogleConnectorTransitionReview } from '@/components/connections/google-connector-transition-review';
 import { knownConnectorCustody, ownerUsesPrivateConnectorCustody, rememberPrivateConnectorCustody } from '@/lib/one/connector-custody';
@@ -30,7 +31,6 @@ import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
-  AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
@@ -42,6 +42,7 @@ import {
   CALENDAR_SETUP_SHELL_CLASSNAME,
 } from "@/components/calendar/calendar-agent-page-layout";
 import { CalendarConnectHero } from "@/components/calendar/calendar-connect-hero";
+import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { CalendarCompactAction } from "@/components/calendar/calendar-compact-action";
 import presentationStyles from "@/components/calendar/calendar-presentation.module.css";
 
@@ -756,16 +757,17 @@ export function CalendarAgentPage({
         open={disconnectConfirmOpen}
         onOpenChange={setDisconnectConfirmOpen}
       >
-        <AlertDialogContent size="sm" className={presentationStyles.portal} data-one-type-scale="16-14-12" data-connect-type-scale="page" onCloseAutoFocus={event => { const target = disconnectTriggerRef.current?.isConnected ? disconnectTriggerRef.current : document.querySelector<HTMLButtonElement>('[data-voice-control-id="open_calendar_connector"]'); if (target) { event.preventDefault(); target.focus(); } }}>
-          <AlertDialogHeader className="text-center">
+        <TaskAlertDialogContent taskSize="confirm" className={presentationStyles.portal} data-one-type-scale="16-14-12" data-connect-type-scale="page" onCloseAutoFocus={event => { const target = disconnectTriggerRef.current?.isConnected ? disconnectTriggerRef.current : document.querySelector<HTMLButtonElement>('[data-voice-control-id="open_calendar_connector"]'); if (target) { event.preventDefault(); target.focus(); } }}>
+          <AlertDialogHeader>
             <AlertDialogTitle>Disconnect Google Calendar?</AlertDialogTitle>
             <AlertDialogDescription>
               {disconnectReview?.email ? `${disconnectReview.email} will be disconnected. ` : ""}Mail and your other calendars stay connected.
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter className="flex-row justify-center gap-2">
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="action" disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
+              size="flow"
               variant="destructive"
               disabled={busy}
               onClick={(event) => {
@@ -779,7 +781,7 @@ export function CalendarAgentPage({
               Disconnect
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog></NativeCalendarReactOnly>
   );
 
@@ -921,9 +923,13 @@ export function CalendarAgentPage({
     </NativeCalendarRoute>;
   }
 
+  const retryConnection = () => {
+    void refresh().catch(() => toast.error("Calendar connection couldn’t load. Try again.", { className: presentationStyles.toast }));
+  };
+
   return (
     <NativeCalendarRoute frame={nativeFrame} model={nativeModel}><AppPageShell ref={nativeFrame}
-      width="reading"
+      width="agent"
       headerContentSpacing={journeyVariant === "workspace" ? "compact" : "standard"}
       className={`${CALENDAR_SETUP_SHELL_CLASSNAME} ${presentationStyles.scope}`}
       data-one-type-scale="16-14-12" data-connect-type-scale="page"
@@ -953,15 +959,17 @@ export function CalendarAgentPage({
             {connectionPending ? "Finishing Calendar connection…" : "Checking Calendar connection…"}
           </div>
         ) : !status && statusError ? (
-          <div className="flex flex-col items-center gap-4 text-center">
-            <p role="status" className={`${presentationStyles.support} text-muted-foreground`}>{statusError}</p>
-            <CalendarCompactAction
-              type="button"
-              onClick={() => void refresh().catch(() => toast.error("Calendar connection couldn’t load. Try again.", { className: presentationStyles.toast }))}
-            >
-              Try again
-            </CalendarCompactAction>
-          </div>
+          journeyVariant === "onboarding" ? (
+            <SurfaceCard className="flex flex-col items-center gap-4 rounded-[18px] p-[18px] text-center">
+              <p role="status" className={`${presentationStyles.support} text-muted-foreground`}>{statusError}</p>
+              <Button size="flow" type="button" onClick={retryConnection}>Try again</Button>
+            </SurfaceCard>
+          ) : (
+            <div className="flex flex-col items-center gap-4 text-center">
+              <p role="status" className={`${presentationStyles.support} text-muted-foreground`}>{statusError}</p>
+              <CalendarCompactAction type="button" onClick={retryConnection}>Try again</CalendarCompactAction>
+            </div>
+          )
         ) : showConnectHero ? (
           <CalendarConnectHero
             journeyVariant={journeyVariant}
@@ -1080,6 +1088,9 @@ export function CalendarAgentPage({
         {journeyVariant === "onboarding" && onFinishSetup && onSkipSetup ? (
           <SetupCompletionFooter
             label={connected ? "Finish Calendar setup" : "Skip Calendar setup"}
+            size={connected ? "prominent" : "standard"}
+            variant={connected ? "blue" : "none"}
+            effect={connected ? "fill" : "fade"}
             onComplete={connected ? onFinishSetup : onSkipSetup}
             busy={connected ? finishingSetup : skippingSetup}
             disabled={busy}
@@ -1094,8 +1105,6 @@ export function CalendarAgentPage({
                 ? "records the verified Calendar connection and returns to setup."
                 : "returns to setup without recording Calendar as complete."
             }
-            variant={connected ? "blue-gradient" : "none"}
-            effect={connected ? "fill" : "fade"}
             supportingText={
               connected
                 ? undefined

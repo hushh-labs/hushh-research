@@ -265,7 +265,7 @@ describe("supported connector catalog", () => {
         accountId: reason === "wrong account" ? other.accountId : primary.accountId,
         status: reason === "still connected" ? "connected" : "absent", providerRevoked: reason === "revocation unknown" ? null : false,
       }));
-      fireEvent.click(screen.getByRole("button", { name: "Disconnect" }));
+      fireEvent.click(screen.getByRole("button", { name: /^Disconnect / }));
       const review = presentation().confirmation!;
       act(() => { review.confirm(); review.confirm(); });
       const expected = reason === "still connected" ? /still connected/ : reason.startsWith("revocation") ? /could not confirm revocation/ : /Could not verify the Gmail disconnect/;
@@ -298,12 +298,12 @@ describe("supported connector catalog", () => {
         render={value => { model = value; return value.webBody; }} />);
       const row = await screen.findByTestId("private-connector-row-calendar");
       await waitFor(() => expect(screen.getByTestId("private-connector-row-gmail"))
-        .toHaveTextContent("changes allowed after your confirmation"));
-      expect(row).not.toHaveTextContent("changes allowed");
+        .toHaveTextContent("can make changes you approve"));
+      expect(row).not.toHaveTextContent("can make changes");
       expect(nativeSummary()).toBe("Checking accounts…");
       await act(async () => finish(mode === "failed" ? Response.json({}, { status: 503 })
         : Response.json({ accounts: mode === "missing" ? [other] : [primary, other] })));
-      const summary = mode === "verified" ? "changes allowed after your confirmation"
+      const summary = mode === "verified" ? "can make changes you approve"
         : mode === "read-only" ? "reading only" : "Could not verify accounts";
       await waitFor(() => expect(row).toHaveTextContent(summary));
       expect(nativeSummary()).toContain(summary);
@@ -343,7 +343,7 @@ describe("supported connector catalog", () => {
     });
     const first = render(<ConnectorsPanel open surface="profile" {...callbacks} />);
     const row = await screen.findByTestId("private-connector-row-calendar");
-    await waitFor(() => expect(row).toHaveTextContent("changes allowed"));
+    await waitFor(() => expect(row).toHaveTextContent("can make changes"));
     first.unmount();
     state.ownerPodRequest.mockClear();
     render(<ConnectorsPanel open surface="profile" {...callbacks} />);
@@ -374,10 +374,10 @@ describe("supported connector catalog", () => {
     render(<ConnectorsPanel open surface="profile" {...callbacks}
       render={value => { model = value; return value.webBody; }} />);
     const row = await screen.findByTestId("private-connector-row-calendar");
-    await waitFor(() => expect(row).toHaveTextContent("changes allowed"));
+    await waitFor(() => expect(row).toHaveTextContent("can make changes"));
     let refreshed!: Promise<boolean>;
     await act(async () => { refreshed = model!.catalog.retry(); });
-    expect(row).not.toHaveTextContent("changes allowed");
+    expect(row).not.toHaveTextContent("can make changes");
     await act(async () => {
       finish(Response.json({ accounts: [{ ...primary, capabilities: { read: true, manage: false } }] }));
       await refreshed;
@@ -476,6 +476,9 @@ describe("supported connector catalog", () => {
     refresh();
     expect(await detail.findByText("Primary · Reading only")).toBeVisible();
     expect(detail.getByRole("switch", { name: /Calendar background preparation/ })).toBeChecked();
+    // Plain words, and no "On" beside a switch that already shows it (UAT-11).
+    expect(detail.getByText("Prepares drafts and saves useful information while you’re away.")).toBeVisible();
+    expect(detail.queryByText(/durable takeaways|^On ·/)).toBeNull();
     expect(detail.queryByText("Allowed · review required")).toBeNull();
     expect(detail.getByRole("button", { name: "Allow changes" })).toBeEnabled();
     refresh();
@@ -483,6 +486,40 @@ describe("supported connector catalog", () => {
     expect(detail.queryByText(/primary@example.test|Accounts checked|Allowed|Allow changes/)).toBeNull();
     expect(detail.queryByRole("button", { name: /Disconnect|Add another account/ })).toBeNull();
     expect(reads).toBe(3);
+  });
+
+  it.each([true, false])("keeps one Disconnect per account and puts Allow changes with the permissions (edit access: %s)", async manage => {
+    state.privatePlacement.mockResolvedValue(true);
+    state.ownerPodRequest.mockImplementation(async (path: string) => {
+      if (path === "connectors/calendar/accounts") return Response.json({ accounts: [{
+        accountId: "a".repeat(32), credentialId: "12345678-1234-4abc-8abc-123456789abc",
+        provider: "google", status: "connected", isDefault: true, email: "primary@example.test",
+        capabilities: { read: true, manage },
+      }] });
+      return Response.json({ connectorId: path.split("/")[1], status: "connected",
+        capabilities: { read: true, manage }, accessLevel: manage ? "manage" : "read" });
+    });
+    let presentation: ConnectorsPanelPresentation | undefined;
+    render(<ConnectorsPanel open surface="profile" activeConnector="calendar" {...callbacks}
+      render={model => { presentation = model; return model.webBody; }} />);
+    const detail = within(await screen.findByTestId("private-connector-detail-calendar"));
+    const accounts = within(await detail.findByTestId("private-calendar-accounts-group"));
+
+    expect(detail.getAllByRole("button", { name: /Disconnect/ })).toHaveLength(1);
+    expect(accounts.getByRole("button", { name: "Disconnect primary@example.test" })).toBeEnabled();
+    expect(accounts.getByRole("button", { name: "Refresh connection" })).toBeEnabled();
+    const bar = document.querySelector<HTMLElement>('[data-connector-action-bar="true"]')!;
+    expect(within(bar).getAllByRole("button").map(item => item.textContent)).toEqual(["Add another account"]);
+
+    const permissions = within(detail.getByRole("group", { name: "Calendar permissions" }));
+    if (manage) expect(detail.queryByRole("button", { name: "Allow changes" })).toBeNull();
+    else {
+      expect(permissions.getByText(/You still confirm each change/)).toBeVisible();
+      expect(permissions.getByRole("button", { name: "Allow changes" })).toBeEnabled();
+    }
+    const nativeActions = presentation?.detail?.kind === "private-google"
+      ? presentation.detail.actions.map(item => item.label) : [];
+    expect(nativeActions).toEqual(["Add another account", ...(manage ? [] : ["Allow changes"]), "Refresh"]);
   });
 
   it("shows the checked primary account and clears its details when the next lookup fails", async () => {
@@ -564,11 +601,11 @@ describe("supported connector catalog", () => {
     expect(state.overview).not.toHaveBeenCalled();
     expect(state.calendarStartNativeConnect).not.toHaveBeenCalled();
 
-    // Drilling into Gmail exposes Allow changes, Disconnect, quiet Refresh connection icon, and Background preparation.
+    // Drilling into Gmail exposes Allow changes, the account's Disconnect, quiet Refresh connection icon, and Background preparation.
     fireEvent.click(within(screen.getByTestId('private-connector-row-gmail')).getByRole('button'));
     const gmailDetail = await screen.findByTestId('private-connector-detail-gmail');
     expect(await within(gmailDetail).findByRole('button', { name: 'Allow changes' })).toBeEnabled();
-    expect(within(gmailDetail).getByRole('button', { name: 'Disconnect' })).toHaveAttribute('data-connector-action', 'destructive');
+    expect(within(gmailDetail).getAllByRole('button', { name: /Disconnect/ })).toHaveLength(1);
     expect(within(gmailDetail).getByRole('button', { name: 'Refresh connection' })).toBeEnabled();
 
     // Drilling into Plaid shows projection summary, primary Add bank, Refresh live, and connected bank Disconnect.

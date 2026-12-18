@@ -25,6 +25,8 @@ async def list_folder(
             if exc.status == 404:
                 continue  # interrupted create/index is not authoritative
             raise
+        if entry["state"] == "purging":
+            continue  # deleted for good; only its cleanup is pending
         if entry["parent"] == parent and (entry["state"] == "trashed") == trash:
             entries.append(library.public(entry))
     return {"entries": entries, "cursor": next_cursor, "chunkBytes": CHUNK_BYTES}

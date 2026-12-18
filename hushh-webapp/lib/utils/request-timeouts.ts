@@ -85,18 +85,24 @@ export async function withAbortDeadline<T>(
   task: (signal: AbortSignal) => Promise<T>,
   deadlineMs: number,
   fallback: () => T,
+  callerSignal?: AbortSignal,
 ): Promise<T> {
+  if (callerSignal?.aborted) return fallback();
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let cancel: (() => void) | undefined;
   const deadline = new Promise<T>((resolve) => {
-    timer = setTimeout(() => {
-      controller.abort();
+    cancel = () => {
       resolve(fallback());
-    }, deadlineMs);
+      controller.abort(callerSignal?.reason);
+    };
+    callerSignal?.addEventListener("abort", cancel, { once: true });
+    timer = setTimeout(cancel, deadlineMs);
   });
   try {
     return await Promise.race([task(controller.signal), deadline]);
   } finally {
     if (timer !== null) clearTimeout(timer);
+    if (cancel) callerSignal?.removeEventListener("abort", cancel);
   }
 }

@@ -31,8 +31,10 @@ import logging
 import re
 import time
 import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Literal
+from typing import Any, Awaitable, Callable, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from google.adk.models.llm_response import LlmResponse
@@ -139,6 +141,26 @@ from hushh_mcp.services.spoken_name_resolver import (
 )
 
 logger = logging.getLogger(__name__)
+
+_LIVE_VOICE_OWNER_SCOPE: ContextVar[tuple[str, str, Callable[[], Awaitable[None]]] | None] = (
+    ContextVar("one_live_voice_owner_scope", default=None)
+)
+
+
+@contextmanager
+def bind_live_voice_owner_scope(
+    *,
+    user_id: str,
+    session_id: str,
+    require_access: Callable[[], Awaitable[None]],
+):
+    """Bind a vault-verified pod live voice session for read-only Location/Connect tools."""
+    token = _LIVE_VOICE_OWNER_SCOPE.set((user_id.strip(), session_id.strip(), require_access))
+    try:
+        yield
+    finally:
+        _LIVE_VOICE_OWNER_SCOPE.reset(token)
+
 
 # Session state keys shared with agent_tree/adk_live (duplicated string to
 # avoid a circular import; guarded by a test asserting equality).
@@ -1734,12 +1756,37 @@ async def _information_read_user_id(
         )
     except (ExternalMcpError, HTTPException, PodSessionRefused):
         admitted = False
-    if not admitted:
-        return None, {
-            "status": "blocked",
-            "message": "Unlock your private agent, then try again.",
-        }
-    return tool_context.user_id, None
+    if admitted:
+        return tool_context.user_id, None
+
+    from hushh_mcp.services.product_activity import current_execution_surface
+
+    execution_surface = (
+        tool_context.state.get("temp:one_execution_surface") or current_execution_surface()
+    )
+    if execution_surface == "voice":
+        voice_scope = _LIVE_VOICE_OWNER_SCOPE.get()
+        if voice_scope is not None:
+            owner_uid, bound_session_id, require_access = voice_scope
+            state_uid = str(tool_context.state.get(_STATE_USER_ID) or "").strip()
+            ctx_session_id = str(
+                getattr(getattr(tool_context, "session", None), "id", "") or ""
+            ).strip()
+            if (
+                owner_uid
+                and state_uid == owner_uid
+                and (not ctx_session_id or ctx_session_id == bound_session_id)
+            ):
+                try:
+                    await require_access()
+                    return owner_uid, None
+                except (ExternalMcpError, HTTPException, PodSessionRefused):
+                    pass
+
+    return None, {
+        "status": "blocked",
+        "message": "Unlock your private agent, then try again.",
+    }
 
 
 def _publish_tool_trace(
@@ -5507,13 +5554,18 @@ async def run_app_action(
     )
     trusted_activation = flags["trustedActivationRequired"]
     needs_confirmation = flags["needsConfirmation"]
-    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.external_read_boundary import (
+        STATE_EXECUTION_SURFACE,
+        owner_typed_turn_untainted,
+    )
 
-    if tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat" and is_navigation_action(
-        entry
-    ):
-        # Typed Chat is chat-first: stage cross-screen navigations behind an
-        # explicit tap card instead of silently ejecting the owner from Chat.
+    typed_navigation = tool_context.state.get(
+        STATE_EXECUTION_SURFACE
+    ) == "typed_chat" and is_navigation_action(entry)
+    if typed_navigation and not owner_typed_turn_untainted(tool_context):
+        # Opening a screen is one tap and one tap back, so the owner's own
+        # typed request runs it. Once this turn has read text the owner did
+        # not write, a navigation could be that text's idea: keep the card.
         needs_confirmation = True
     # Current backend-direct ids are governed by the ledger, so they take the
     # same directive-parking path as every other confirmation-required action.
@@ -5590,6 +5642,13 @@ async def run_app_action(
             if trusted_activation
             else f"The app will ask the user to confirm {label}."
             if needs_confirmation
+            # Typed chat opens the screen after the reply settles, so the
+            # reply is not lost and must not claim an outcome that is pending.
+            else (
+                f"The app opens {label} when your reply finishes. Say you are "
+                "opening it in a few words; do not say it is already open."
+            )
+            if typed_navigation
             else f"{label} is running now; tell the user what you did, briefly."
         ),
         "action_id": clean_id,
@@ -5612,6 +5671,11 @@ async def run_app_action(
             "propose it again, or claim that it completed before the app reports "
             "the result."
             if trusted_activation or needs_confirmation
+            else (
+                f"Say once that you are opening {label}, then end your reply. Do "
+                "not call this action again; the app opens it as your reply ends."
+            )
+            if typed_navigation
             else (
                 f"{label} is already running. Wait for its settlement before "
                 "saying it completed, say nothing further until that arrives, "
@@ -7116,6 +7180,7 @@ from hushh_mcp.one_adk.preferences_tools import (  # noqa: E402, F401
     check_or_enable_notifications,
     set_accent_color,
     set_agent_name,
+    set_queue_while_replying,
     set_reasoning_trace,
     set_theme,
 )

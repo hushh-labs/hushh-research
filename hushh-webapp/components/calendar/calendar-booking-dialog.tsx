@@ -23,8 +23,15 @@ import styles from "./calendar-booking-dialog.module.css";
 import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
 import { CalendarSelect } from "./calendar-select";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
+import type { ClashNote } from "@/lib/calendar/calendar-timeline-model";
 
-export type BookingOpening = CalendarOpening & { accountId: string | null; scope: "account" | "all"; titleHint?: string; timeZoneHint?: string; followupRequest?: { id: string; revision: number }; reviewFirst?: boolean; change?: CalendarBoardBookingInput["change"] };
+export type BookingOpening = CalendarOpening & {
+  accountId: string | null; scope: "account" | "all"; titleHint?: string; timeZoneHint?: string; followupRequest?: { id: string; revision: number }; reviewFirst?: boolean; change?: CalendarBoardBookingInput["change"];
+  /** The time or reason was already chosen in the inspector: run the review as soon as this opens, then wait for the owner's confirmation. */
+  autoReview?: boolean;
+  /** A cancellation reason the owner already wrote in the inspector. */
+  cancelReason?: string;
+};
 type Draft = {
   accountId: string; title: string; date: string; time: string; duration: 15 | 30 | 45 | 60;
   timeZone: string; guests: string[]; description: string;
@@ -45,7 +52,7 @@ function emailAddress(value: string) {
   return /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(email) && email.length <= 320 ? email : null;
 }
 
-export function CalendarBookingDialog({ opening, accounts, people, accountPeople, userId, token, getIdToken, timeZone, alternatives, privateOwner = false, onClose, onConfirmed, onConflict, onRequireWrite }: {
+export function CalendarBookingDialog({ opening, accounts, people, accountPeople, userId, token, getIdToken, timeZone, alternatives, privateOwner = false, clashFor, onClose, onConfirmed, onConflict, onRequireWrite }: {
   opening: BookingOpening;
   accounts: GoogleCalendarAccount[];
   people: CalendarHusshPeople;
@@ -56,6 +63,8 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
   privateOwner?: boolean;
   timeZone: string;
   alternatives: CalendarOpening[];
+  /** Meetings on any connected calendar that would overlap this slot, or null when that day is not loaded. */
+  clashFor?: (slot: { start: number; end: number }, date: string, timeZone: string) => ClashNote[] | null;
   onClose: () => void;
   onConfirmed: (result: CalendarExecution, startAt: string, accountId: string, accountEmail: string) => void;
   onConflict: () => void;
@@ -65,7 +74,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
   const change = opening.change;
   const cancelling = change?.kind === "cancel";
   const title = cancelling ? "Cancel meeting" : change ? "Move meeting" : "Schedule meeting";
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(opening.cancelReason ?? "");
   const [review, setReview] = useState<{ value: CalendarBoardBookingReview; accountKey: string; token: string | null; epoch: ReturnType<typeof snapshotVaultSessionEpoch> } | null>(null);
   const [liveAlternatives, setLiveAlternatives] = useState<CalendarOpening[]>([]);
   const [conflicts, setConflicts] = useState<CalendarBoardBookingReview["plan"]["board_conflicts"]>([]);
@@ -108,6 +117,15 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
     try { return bookingLocalFields(window.start_at, draft.timeZone).date === draft.date; }
     catch { return false; }
   });
+  // The slot the owner is typing, checked against every connected calendar the board already read.
+  const liveClashes = (() => {
+    if (!clashFor || change) return [];
+    try {
+      const zone = calendarTimeZone(draft.timeZone);
+      const start = Date.parse(bookingInstant(draft.date, draft.time, zone));
+      return clashFor({ start, end: start + draft.duration * 60_000 }, draft.date, zone) ?? [];
+    } catch { return []; }
+  })();
   const displayTime = (value: string) => new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: draft.timeZone });
 
   const schedule = async () => {
@@ -234,6 +252,16 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
     }
   };
 
+  // An inspector Move or Cancel arrives with its answer already given: review it once, on open, and wait for the confirmation.
+  const scheduleRef = useRef(schedule);
+  scheduleRef.current = schedule;
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!opening.autoReview || autoStarted.current) return;
+    autoStarted.current = true;
+    void scheduleRef.current();
+  }, [opening.autoReview]);
+
   const chooseAlternative = (window: CalendarOpening) => {
     const local = bookingLocalFields(window.start_at, draft.timeZone);
     edit({ date: local.date, time: local.time, duration: bookingDefaultDuration(window) });
@@ -241,7 +269,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
 
   return <Dialog modal open onOpenChange={open => { if (!open) close(); }}>
     <DialogContent className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
-      <DialogHeader className={styles.header}><DialogTitle>{title}</DialogTitle><DialogDescription>{change ? draft.title : "Review the date, time and guests."}</DialogDescription></DialogHeader>
+      <DialogHeader className={styles.header}><DialogTitle className={styles.title}>{title}</DialogTitle><DialogDescription>{change ? draft.title : "Review the date, time and guests."}</DialogDescription></DialogHeader>
       <div className={styles.body} data-calendar-booking-body aria-busy={busy}>
       <fieldset className={styles.fields} disabled={busy || Boolean(review)}>
         {cancelling ? <label>Cancellation reason<Input autoFocus value={reason} onChange={event => setReason(event.target.value)} maxLength={240} required /></label> : null}
@@ -253,6 +281,7 @@ export function CalendarBookingDialog({ opening, accounts, people, accountPeople
         {account ? <p className={styles.accountIdentity}><CalendarPersonAvatar name={accountEmail} photoUrl={accountPhoto} source="hussh" /><span>{accountEmail}</span></p> : null}
         {account && account.access_level !== "manage" ? <Button variant="outline" disabled={busy} onClick={() => onRequireWrite(account.account_id)}>Allow scheduling</Button> : null}
         {!cancelling ? <div className={styles.timeGrid}><label>Date<Input type="date" value={draft.date} onChange={event => edit({ date: event.target.value })} disabled={busy} /></label><label>Start<Input type="time" value={draft.time} onChange={event => edit({ time: event.target.value })} disabled={busy} /></label>{!change ? <label>Duration<CalendarSelect value={draft.duration} onChange={event => edit({ duration: Number(event.target.value) as Draft["duration"] })} disabled={busy}><option value={15}>15 min</option><option value={30}>30 min</option><option value={45}>45 min</option><option value={60}>60 min</option></CalendarSelect></label> : null}</div> : null}
+        {liveClashes.length ? <p className={styles.clash} role="status" data-calendar-live-clash>{liveClashes.slice(0, 2).map(item => `Overlaps ${item.title}${item.accountEmail ? ` · ${item.accountEmail}` : ""}`).join(". ")}{liveClashes.length > 2 ? ` and ${liveClashes.length - 2} more` : ""}. Review will not book over it.</p> : null}
         {!change ? <><div className={styles.guestField}>
           <label htmlFor={`${contactsId}-guest`}>Guests</label>
           <div className={styles.guestEntry}><Input id={`${contactsId}-guest`} type="email" list={contactsId} value={guestInput} onChange={event => setGuestInput(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addGuest(); } }} placeholder="name@example.com" disabled={busy} /><Button type="button" variant="outline" onClick={addGuest} disabled={busy}>Add</Button></div>

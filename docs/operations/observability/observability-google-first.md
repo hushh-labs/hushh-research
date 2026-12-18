@@ -254,12 +254,12 @@ Growth emitters:
 - Kai onboarding:
   - `hushh-webapp/app/kai/onboarding/page.tsx`
 - portfolio-ready:
-  - `hushh-webapp/lib/kai/brokerage/use-portfolio-sources.ts`
+  - `hushh-webapp/lib/finance/brokerage/use-portfolio-sources.ts`
 - analysis activation:
   - `hushh-webapp/app/kai/analysis/page.tsx`
-  - `hushh-webapp/components/kai/debate-stream-view.tsx`
+  - `hushh-webapp/components/finance/debate-stream-view.tsx`
 - high-intent feature views:
-  - `hushh-webapp/components/kai/views/dashboard-master-view.tsx`
+  - `hushh-webapp/components/finance/views/dashboard-master-view.tsx`
   - `hushh-webapp/app/kai/analysis/page.tsx`
 - RIA onboarding/request/workspace activation:
   - `hushh-webapp/components/app-ui/top-app-bar.tsx`
@@ -298,8 +298,8 @@ One feature-outcome policy:
 - server wiring:
   - `consent-protocol/server.py`
 - SSE lifecycle logging:
-  - `consent-protocol/api/routes/kai/stream.py`
-  - `consent-protocol/api/routes/kai/portfolio.py`
+  - `consent-protocol/api/routes/finance/stream.py`
+  - `consent-protocol/api/routes/finance/portfolio.py`
 - information health checks:
   - `consent-protocol/scripts/observability/db_data_health.py`
 

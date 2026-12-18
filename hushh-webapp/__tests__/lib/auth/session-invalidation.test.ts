@@ -57,7 +57,7 @@ describe("auth session invalidation contract", () => {
     expect(route).toBe("/login?auth_notice=account_deleted");
     expect(readAuthSessionLandingNotice(params)).toEqual({
       code: "account_deleted",
-      message: "This account’s information was deleted. Contact support if you cannot start again.",
+      message: "Account deleted. You can now start fresh.",
       toastId: "auth-session-account-deleted",
     });
   });

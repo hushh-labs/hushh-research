@@ -1,5 +1,6 @@
 "use client";
 
+import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FilesMarkdownDocumentSheet,
@@ -58,6 +59,8 @@ import {
 } from "@/lib/vault/session-epoch";
 import { useVault } from "@/lib/vault/vault-context";
 import type { FilesAction } from "./files-settings-panel";
+import { PendingMemoryReview, memoryAreaLabel } from "./personal-wiki-pending-review";
+import type { WikiCandidateItem } from "@/lib/files/service";
 
 function formatIsoDate(statusAsOf?: string, updatedAt?: number): string {
   if (statusAsOf && /^\d{4}-\d{2}-\d{2}/.test(statusAsOf)) {
@@ -132,6 +135,7 @@ export function PersonalWikiPanel({
   );
   const [loadError, setLoadError] = useState("");
   const [confirmRollback, setConfirmRollback] = useState(false);
+  const [confirmOptimize, setConfirmOptimize] = useState(false);
   const [filterQuery, setFilterQuery] = useState("");
   const [collapsedFolders, setCollapsedFolders] = useState<
     Record<string, boolean>
@@ -156,6 +160,7 @@ export function PersonalWikiPanel({
     }
   }, [ownerId, vaultKey, vaultOwnerToken]);
 
+  const [reviewing, setReviewing] = useState<WikiCandidateItem | null>(null);
   const loadOverview = useCallback(async (activeSignal: AbortSignal) => {
     const next = await FilesService.wikiOverview(activeSignal);
     activeSignal.throwIfAborted();
@@ -196,6 +201,8 @@ export function PersonalWikiPanel({
       setDocTarget((prev) => (prev?.kind === "core" ? prev : null));
     }
     setConfirmRollback(false);
+    setConfirmOptimize(false);
+    setOptimizing(false);
     if (!ownerId) {
       setOverview(null);
       hasRenderedOverviewRef.current = false;
@@ -422,11 +429,18 @@ export function PersonalWikiPanel({
     const filtered = enriched.filter((file) => {
       if (focusedFolder && file.resolvedFolder !== focusedFolder) return false;
       if (!normalizedQuery) return true;
+      const cachedDetail = ownerId
+        ? peekFilesWikiPageCache(ownerId, file.pageId)
+        : null;
+      const cachedBody = cachedDetail
+        ? `${cachedDetail.body} ${cachedDetail.claims.map((c) => c.statement).join(" ")}`
+        : "";
       return (
         file.filename.toLowerCase().includes(normalizedQuery) ||
         file.title.toLowerCase().includes(normalizedQuery) ||
         file.resolvedFolder.toLowerCase().includes(normalizedQuery) ||
-        file.tldr.toLowerCase().includes(normalizedQuery)
+        file.tldr.toLowerCase().includes(normalizedQuery) ||
+        cachedBody.toLowerCase().includes(normalizedQuery)
       );
     });
 
@@ -451,7 +465,7 @@ export function PersonalWikiPanel({
             .at(-1) ?? "—";
         return { folder, files: sortedFiles, latestModified };
       });
-  }, [overview?.pages, filterQuery, focusedFolder]);
+  }, [overview?.pages, filterQuery, focusedFolder, ownerId]);
 
   const visibleCoreDocs = useMemo(() => {
     if (focusedFolder) return [];
@@ -561,24 +575,7 @@ export function PersonalWikiPanel({
                 size="compact"
                 data-testid="wiki-optimize-memory-button"
                 disabled={disabled || optimizing}
-                onClick={() => {
-                  const activeSignal = getActiveSignal();
-                  setOptimizing(true);
-                  void act(
-                    async () => {
-                      try {
-                        const result = await FilesService.wikiOptimize(activeSignal);
-                        activeSignal.throwIfAborted();
-                        setOptimizationReceipt(result);
-                        await loadOverview(activeSignal);
-                      } finally {
-                        setOptimizing(false);
-                      }
-                    },
-                    "Memory optimized",
-                    false,
-                  );
-                }}
+                onClick={() => setConfirmOptimize(true)}
               >
                 <RefreshCw
                   className={`mr-1.5 size-3.5 ${optimizing ? "animate-spin" : ""}`}
@@ -694,10 +691,7 @@ export function PersonalWikiPanel({
                     )
                   }
                 >
-                  <span className="font-mono">{folder}/</span>
-                  <span className="ml-2 text-xs font-normal text-muted-foreground">
-                    {formatFolderLabel(folder)}
-                  </span>
+                  <span>{formatFolderLabel(folder)}</span>
                 </button>
                 <span className="hidden sm:inline-block w-24 shrink-0 text-xs text-muted-foreground">
                   Folder
@@ -726,11 +720,8 @@ export function PersonalWikiPanel({
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                          <span className="truncate font-mono text-xs font-medium text-foreground">
-                            {page.filename}
-                          </span>
-                          <span className="truncate text-xs text-muted-foreground">
-                            {page.title}
+                          <span className="truncate text-xs font-medium text-foreground">
+                            {page.title || page.filename}
                           </span>
                         </div>
                         {page.tldr ? (
@@ -745,8 +736,8 @@ export function PersonalWikiPanel({
                       <span className="hidden sm:inline-block w-28 shrink-0 font-mono text-xs text-muted-foreground">
                         {page.modifiedDate}
                       </span>
-                      <span className="w-16 shrink-0 text-right font-mono text-xs text-muted-foreground">
-                        r{page.revision}
+                      <span className="w-20 shrink-0 text-right text-xs text-muted-foreground">
+                        Version {page.revision}
                       </span>
                     </button>
                   ))
@@ -918,50 +909,53 @@ export function PersonalWikiPanel({
               key={item.receiptId}
               className="flex min-w-0 items-center justify-between gap-3 px-3 py-2"
             >
-              <div className="min-w-0 flex-1">
+              <button
+                type="button"
+                className="min-w-0 flex-1 text-left"
+                aria-label={`Review update: ${item.statement || memoryAreaLabel(item.domain)}`}
+                onClick={() => setReviewing(item)}
+              >
                 <p className="truncate text-xs font-medium">
-                  {item.statement || `Pending update in ${item.domain}`}
+                  {item.statement || `Pending update in ${memoryAreaLabel(item.domain)}`}
                 </p>
                 <p className="truncate text-one-caption text-muted-foreground">
                   {item.state === "private_candidate"
                     ? (item.activeRecipientCount ?? 0) > 0
-                      ? `${item.domain}/ · shared with ${item.activeRecipientCount} active ${item.activeRecipientCount === 1 ? "recipient" : "recipients"}`
-                      : `${item.domain}/`
-                    : `Differs from verified ${item.domain} details`}
+                      ? `${memoryAreaLabel(item.domain)} · shared with ${item.activeRecipientCount} ${item.activeRecipientCount === 1 ? "person" : "people"}`
+                      : memoryAreaLabel(item.domain)
+                    : `Differs from your verified ${memoryAreaLabel(item.domain).toLowerCase()} details`}
                 </p>
-              </div>
-              {item.state === "private_candidate" ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="compact"
-                  disabled={disabled}
-                  onClick={() => {
-                    const activeSignal = getActiveSignal();
-                    void act(
-                      async () => {
-                        await FilesService.wikiConfirmCandidate(
-                          item.receiptId,
-                          activeSignal,
-                        );
-                        await loadOverview(activeSignal);
-                      },
-                      "Update confirmed",
-                      false,
-                    );
-                  }}
-                >
-                  Confirm
-                </Button>
-              ) : (
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  Needs review
-                </span>
-              )}
+              </button>
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                disabled={disabled}
+                onClick={() => setReviewing(item)}
+              >
+                Review
+              </Button>
             </div>
           ))}
         </div>
       ) : null}
+      <PendingMemoryReview
+        item={reviewing}
+        disabled={disabled}
+        onClose={() => setReviewing(null)}
+        onConfirm={(item) => {
+          setReviewing(null);
+          const activeSignal = getActiveSignal();
+          void act(
+            async () => {
+              await FilesService.wikiConfirmCandidate(item.receiptId, activeSignal);
+              await loadOverview(activeSignal);
+            },
+            "Update confirmed",
+            false,
+          );
+        }}
+      />
 
       {/* Secondary Migration & Recovery Disclosure */}
       {overview ? (
@@ -1239,6 +1233,34 @@ export function PersonalWikiPanel({
           );
         }}
       />
+
+      <AlertDialog open={confirmOptimize} onOpenChange={setConfirmOptimize}>
+        <TaskAlertDialogContent taskSize="confirm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Optimize memory?</AlertDialogTitle>
+            <AlertDialogDescription>
+              One will review your wiki, merge duplicate facts, and retire outdated details.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel size="action">Cancel</AlertDialogCancel>
+            <AlertDialogAction size="flow" disabled={disabled || optimizing} onClick={() => {
+              const activeSignal = getActiveSignal();
+              setOptimizing(true);
+              void act(async () => {
+                try {
+                  const result = await FilesService.wikiOptimize(activeSignal);
+                  activeSignal.throwIfAborted();
+                  setOptimizationReceipt(result);
+                  await loadOverview(activeSignal);
+                } finally {
+                  if (!activeSignal.aborted) setOptimizing(false);
+                }
+              }, "Memory optimized", false);
+            }}>Optimize</AlertDialogAction>
+          </AlertDialogFooter>
+        </TaskAlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog
         open={confirmRollback}

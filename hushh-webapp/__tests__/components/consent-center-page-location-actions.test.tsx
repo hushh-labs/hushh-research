@@ -92,7 +92,7 @@ vi.mock("@/lib/consent", () => ({
   }),
 }));
 
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
   useVoiceSurfaceControlTracking: () => ({
     activeControlId: null,
@@ -485,7 +485,7 @@ describe("ConsentCenterPage One Location action routing", () => {
       expect(mocks.handleRevoke).toHaveBeenCalledWith(
         "attr.shopping.receipts.*",
         undefined,
-        { quiet: true },
+        { quiet: true, counterpartId: null },
       );
     });
     expect(mocks.handleLocationRevoke).not.toHaveBeenCalled();

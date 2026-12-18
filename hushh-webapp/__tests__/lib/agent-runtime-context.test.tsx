@@ -10,7 +10,7 @@ import {
 import {
   clearVoiceSurfaceMetadata,
   publishVoiceSurfaceMetadata,
-} from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/voice-surface-metadata";
 import {
   registerMountedLocalActionHandler,
   unregisterMountedLocalActionHandler,
@@ -56,7 +56,7 @@ vi.mock("@/lib/persona/persona-context", () => ({
   }),
 }));
 
-vi.mock("@/lib/stores/kai-session-store", () => ({
+vi.mock("@/lib/stores/finance-session-store", () => ({
   useKaiSession: (selector: (state: unknown) => unknown) =>
     selector({
       analysisParams: null,

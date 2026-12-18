@@ -1,0 +1,116 @@
+/* Schedule day timeline. Typography is the One 16/14/12 scale: titles 14, meta 12. Weights stay at
+   400/600/700, the only faces Plus Jakarta Sans ships. */
+.card {
+  --tl-card: #fff;
+  --tl-line: #e6eaf0;
+  --tl-rule: #eef2f6;
+  --tl-ink: #0f172a;
+  --tl-muted: #64748b;
+  --tl-shadow: 0 2px 10px rgb(15 23 42 / .035);
+  --tl-gutter: 6px;
+  --tl-sky-bg: #e0f2fe; --tl-sky-edge: #0284c7; --tl-sky-ink: #0c4a6e;
+  --tl-lav-bg: #f3e8ff; --tl-lav-edge: #9333ea; --tl-lav-ink: #4c1d95;
+  --tl-em-bg: #ecfdf5; --tl-em-edge: #059669; --tl-em-ink: #065f46;
+  --tl-solid: #0071e3; --tl-solid-edge: #0062c4;
+  --tl-now: #e5484d;
+  --tl-bar: color-mix(in srgb, var(--tl-muted) 55%, transparent);
+  /* A fixed height: the page never stretches to midnight; the card scrolls inside itself. */
+  position: relative;
+  min-width: 0;
+  height: 430px;
+  overflow: hidden;
+  border: 1px solid var(--tl-line);
+  border-radius: 18px;
+  background: var(--tl-card);
+  box-shadow: var(--tl-shadow);
+  color: var(--tl-ink);
+  font-family: var(--font-app-body), Inter, system-ui, sans-serif;
+}
+@media (min-width: 640px) { .card { height: 460px; } }
+/* The scroller fills the card: a slim vertical bar on the right edge, no horizontal scroll, and no scroll chaining to the page. */
+.scroller {
+  height: 100%;
+  padding: 14px 12px 14px 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--tl-bar) transparent;
+  border-radius: inherit;
+}
+.scroller:focus-visible { outline: 2px solid var(--tl-solid); outline-offset: -2px; }
+@supports not (scrollbar-width: thin) {
+  .scroller::-webkit-scrollbar { width: 8px; }
+  .scroller::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 999px; background: var(--tl-bar); background-clip: padding-box; }
+}
+:global(.dark) .card {
+  --tl-card: #222a33; --tl-line: #3d4854; --tl-rule: #2f3944; --tl-ink: #f2f7fc; --tl-muted: #c8d5df; --tl-shadow: none;
+  --tl-sky-bg: #0d3249; --tl-sky-edge: #38bdf8; --tl-sky-ink: #bae6fd;
+  --tl-lav-bg: #2f2250; --tl-lav-edge: #c084fc; --tl-lav-ink: #e9d5ff;
+  --tl-em-bg: #123a30; --tl-em-edge: #34d399; --tl-em-ink: #a7f3d0;
+  --tl-solid: #2f8ff0; --tl-solid-edge: #0071e3;
+}
+
+/* The plot reserves a 52px axis; the hour rules and blocks live in the field to its right. */
+.plot { position: relative; display: grid; grid-template-columns: 52px minmax(0, 1fr); }
+.axis { position: relative; }
+.hour {
+  position: absolute; right: 10px; transform: translateY(-50%);
+  color: var(--tl-muted); font-size: var(--one-type-caption-size, 12px); line-height: 1; font-weight: 400; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.field { position: relative; min-width: 0; }
+.rule { position: absolute; inset-inline: 0; height: 0; border-top: 1px solid var(--tl-rule); pointer-events: none; }
+
+/* The current-time line sits behind the meeting blocks (z-1 under z-5); only its left-edge dot
+   stays visible where a block covers the rest of the line. */
+.now { position: absolute; inset-inline: 0; z-index: 1; height: 0; border-top: 1.5px solid var(--tl-now); pointer-events: none; }
+.now i { position: absolute; left: -4px; top: -5px; z-index: 2; width: 8px; height: 8px; border-radius: 50%; background: var(--tl-now); box-shadow: 0 0 0 2px var(--tl-card); }
+
+.blocks { position: absolute; inset: 0; z-index: 5; margin: 0; padding: 0; list-style: none; pointer-events: none; }
+.item {
+  --dot: #2563eb;
+  position: absolute; z-index: 5; box-sizing: border-box; min-height: 28px; overflow: hidden; pointer-events: auto;
+  border-radius: 10px; border-inline-start: 4px solid var(--tl-sky-edge); background: var(--tl-sky-bg); color: var(--tl-sky-ink);
+  transition: box-shadow 140ms cubic-bezier(.22, 1, .36, 1), background-color 140ms cubic-bezier(.22, 1, .36, 1);
+}
+.item[data-variant="lavender"] { border-inline-start-color: var(--tl-lav-edge); background: var(--tl-lav-bg); color: var(--tl-lav-ink); }
+.item[data-variant="emerald"] { border-inline-start-color: var(--tl-em-edge); background: var(--tl-em-bg); color: var(--tl-em-ink); }
+.item[data-variant="solid"] { border-inline-start-color: var(--tl-solid-edge); background: var(--tl-solid); color: #fff; box-shadow: 0 6px 16px rgb(0 113 227 / .28); }
+.item:hover { box-shadow: 0 2px 8px rgb(15 23 42 / .12); }
+.item[data-variant="solid"]:hover { box-shadow: 0 6px 16px rgb(0 113 227 / .36); }
+.item[data-ended], .item[data-declined] { opacity: .62; }
+.item[data-declined] .title { text-decoration: line-through; text-decoration-thickness: 1px; }
+.item[data-variant="solid"][data-ended], .item[data-variant="solid"][data-declined] { opacity: .85; }
+
+.block {
+  display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; height: 100%; min-width: 0; margin: 0;
+  padding: 3px 22px 3px 8px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer;
+}
+.block:focus-visible { outline: 2px solid var(--tl-solid); outline-offset: -2px; }
+.item[data-variant="solid"] .block:focus-visible { outline-color: #fff; }
+.title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--one-type-label-size, 14px); line-height: 1.3; font-weight: 600; }
+.meta { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--one-type-caption-size, 12px); line-height: 1.2; font-weight: 400; font-variant-numeric: tabular-nums; opacity: .9; }
+.meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The reference spells the hours in capitals: 11:00–11:30 PM. */
+.meta .range { text-transform: uppercase; }
+.status { flex: 0 1 auto; min-width: 0; font-weight: 600; }
+.status::before { content: "·"; margin-inline-end: 6px; font-weight: 400; }
+.meta :is(img, svg) { width: 14px; height: 14px; flex: none; }
+/* Which account owns the meeting: a dot on the right edge, white on the solid blue block. */
+.dot { position: absolute; top: 8px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); pointer-events: none; }
+.item[data-variant="solid"] .dot { background: #fff; }
+
+/* Over the frame, not the scrolled plot, so it stays in view whatever the scroll position. */
+.empty { position: absolute; inset: 0; z-index: 3; display: grid; place-items: center; margin: 0; color: var(--tl-muted); font-size: var(--one-type-label-size, 14px); line-height: 1.4; pointer-events: none; }
+
+@media (max-width: 540px) {
+  .card { --tl-gutter: 4px; }
+  .scroller { padding-block: 12px; }
+  .plot { grid-template-columns: 44px minmax(0, 1fr); }
+  .hour { right: 8px; }
+}
+@media (prefers-reduced-motion: reduce) { .item { transition: none; } }
+@media (forced-colors: active) {
+  .item { border: 1px solid CanvasText; }
+  .item[data-variant="solid"] { background: Highlight; color: HighlightText; }
+}

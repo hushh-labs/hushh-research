@@ -138,7 +138,7 @@ export function ChatImage({ session, message, type, localImage, thumbnail, visib
     </div>}
     {displayUrl && (error || decodingFailed) ? <Button variant="text" size="sm" className={messagesLane ? `w-full ${quietStyles.action}` : "w-full"} onClick={retryImage}>Retry full image</Button> : null}
     {displayUrl ? <Dialog modal open={expanded} onOpenChange={setExpanded}>
-      <DialogContent showCloseButton={false} className="sm:max-w-3xl" data-messages-type-scale={messagesLane || undefined} srDescription="Image shared in this circle">
+      <DialogContent showCloseButton={false} className="sm:max-w-3xl" data-one-type-scale="16-14-12" data-messages-type-scale={messagesLane || undefined} srDescription="Image shared in this circle">
         <div className="flex min-w-0 items-center justify-between gap-3">
           <DialogTitle className="text-base">Shared image</DialogTitle>
           <ShellActionSurface className="size-11 shrink-0" aria-label="Close" onClick={() => setExpanded(false)}><X aria-hidden="true" className="size-5" /></ShellActionSurface>

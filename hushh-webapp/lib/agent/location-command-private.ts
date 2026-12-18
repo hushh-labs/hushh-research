@@ -25,7 +25,7 @@ import { oneChatKeyHeaders } from "@/lib/vault/one-chat-key";
 import {
   getKaiActionById,
   type KaiActionDefinition,
-} from "@/lib/kai/actions/kai-action-gateway";
+} from "@/lib/finance/actions/finance-action-gateway";
 import type {
   CommandCheckpoint,
   CommandGate,

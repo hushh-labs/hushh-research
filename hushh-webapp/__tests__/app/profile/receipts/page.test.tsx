@@ -221,7 +221,8 @@ vi.mock("@/components/app-ui/app-page-shell", () => ({
   ),
 }));
 
-vi.mock("@/components/app-ui/page-sections", () => ({
+vi.mock("@/components/app-ui/page-sections", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/components/app-ui/page-sections")>(),
   PageHeader: ({
     eyebrow,
     title,

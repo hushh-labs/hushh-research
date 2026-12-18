@@ -1,13 +1,13 @@
 import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { StockDetailContent, type StockHistoryLoader } from "@/components/kai/cards/stock-detail-content";
-import { overlayLiveQuotesOntoMarketPayload, toIndexStripItems } from "@/components/kai/views/kai-market-preview-view";
+import { StockDetailContent, type StockHistoryLoader } from "@/components/finance/cards/stock-detail-content";
+import { overlayLiveQuotesOntoMarketPayload, toIndexStripItems } from "@/components/finance/views/finance-market-preview-view";
 import {
   formatLiveSecondsAgo,
   indiaMarketRefreshSession,
   isMarketSessionOpen,
-} from "@/lib/kai/use-live-market-quotes";
+} from "@/lib/finance/use-live-market-quotes";
 import type { KaiHomeInsightsV2, KaiHomeRenaissanceItem } from "@/lib/services/api-service";
 import type { PublicStockQuote, StockQuoteLoader } from "@/lib/services/public-stock-quote";
 

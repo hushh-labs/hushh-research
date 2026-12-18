@@ -62,10 +62,10 @@ describe("MessagesCircleManagement stacking contract", () => {
     );
 
     const dialogContent = screen.getByRole("dialog");
-    expect(dialogContent.className).toContain("z-(--z-feature-page)");
-    const overlay = document.querySelector("[data-slot='dialog-overlay']");
+    expect(dialogContent.style.zIndex).toBe("calc(var(--z-sheet-overlay) - 1)");
+    const overlay = document.querySelector<HTMLElement>("[data-slot='dialog-overlay']");
     if (overlay) {
-      expect(overlay.className).toContain("z-(--z-feature-page-overlay)");
+      expect(overlay.style.zIndex).toBe("calc(var(--z-sheet-overlay) - 2)");
     }
   });
 });

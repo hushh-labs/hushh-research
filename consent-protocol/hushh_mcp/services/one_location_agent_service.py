@@ -839,13 +839,25 @@ _SHARE_LANE_MATCH_SQL = """
 
 
 def _share_lane_match_sql(alias: str = "", *, pin: bool = False) -> str:
-    """Keep live, one-time pin, and emergency replacement lanes independent."""
+    """Keep live, one-time, and emergency replacement lanes independent.
+
+    A one-time grant is a pin or any grant sent with share_mode 'static_pin'
+    (for example an arrival check-in). Sending one never ends or shortens a
+    live share with the same person, and a new live share leaves it alone.
+    """
     qualifier = f"{alias}." if alias else ""
-    pin_operator = "=" if pin else "<>"
-    return (
-        _SHARE_LANE_MATCH_SQL.format(alias=qualifier)
-        + f" AND COALESCE({qualifier}metadata->>'share_kind', '') {pin_operator} 'pin'"
+    one_time = (
+        f"(COALESCE({qualifier}metadata->>'share_kind', '') = 'pin'"
+        f" OR COALESCE({qualifier}metadata->>'share_mode', '') = 'static_pin')"
     )
+    return _SHARE_LANE_MATCH_SQL.format(alias=qualifier) + (
+        f" AND {one_time}" if pin else f" AND NOT {one_time}"
+    )
+
+
+def _is_one_time_grant(share_kind: str | None, share_mode: str | None) -> bool:
+    """Match the one-time lane of ``_share_lane_match_sql``."""
+    return share_kind == "pin" or str(share_mode or "").strip().lower() == "static_pin"
 
 
 def _scheduled_lane_match_sql(*, future_scheduled: bool, alias: str = "") -> str:
@@ -4849,6 +4861,14 @@ class OneLocationAgentService:
               LIMIT 1
             ) k ON TRUE
             WHERE a.user_id <> :owner_user_id
+              AND BTRIM(a.user_id) <> BTRIM(:owner_user_id)
+              AND NOT EXISTS (
+                SELECT 1
+                FROM actor_identity_cache owner_identity
+                WHERE BTRIM(owner_identity.user_id) = BTRIM(:owner_user_id)
+                  AND LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
+                  AND LOWER(BTRIM(COALESCE(a.email, ''))) = LOWER(BTRIM(owner_identity.email))
+              )
               AND NOT EXISTS (
                 SELECT 1 FROM public.account_deletion_tombstones tombstone
                 WHERE tombstone.user_id_hash = 'sha256:' || encode(digest(
@@ -5005,6 +5025,14 @@ class OneLocationAgentService:
                 END) AS normalized_name
               FROM actor_identity_cache identity
               WHERE identity.user_id <> :owner_user_id
+                AND BTRIM(identity.user_id) <> BTRIM(:owner_user_id)
+                AND NOT EXISTS (
+                  SELECT 1
+                  FROM actor_identity_cache owner_identity
+                  WHERE BTRIM(owner_identity.user_id) = BTRIM(:owner_user_id)
+                    AND LOWER(BTRIM(COALESCE(owner_identity.email, ''))) <> ''
+                    AND LOWER(BTRIM(COALESCE(identity.email, ''))) = LOWER(BTRIM(owner_identity.email))
+                )
                 AND NOT EXISTS (
                   SELECT 1 FROM public.account_deletion_tombstones tombstone
                   WHERE tombstone.user_id_hash = 'sha256:' || encode(digest(
@@ -6811,7 +6839,7 @@ class OneLocationAgentService:
                         # below is a module-level constant of static SQL text and the
                         # lane itself is BOUND as `:is_sos_lane`; nothing
                         # caller-supplied reaches this statement.
-                        + _share_lane_match_sql()
+                        + _share_lane_match_sql(pin=bool(params.get("is_one_time")))
                         + _scheduled_lane_match_sql(
                             future_scheduled=bool(params.get("is_future_scheduled"))
                         )
@@ -7071,6 +7099,7 @@ class OneLocationAgentService:
         starts_at: datetime | str | None = None,
         task_label: str | None = None,
         calendar_event_id: str | None = None,
+        notify_without_location: bool = False,
         _key_writer_guarded: bool = False,
         _auto_approve_until: datetime | None = None,
         _reviewed_expires_at: datetime | str | None = None,
@@ -7125,10 +7154,11 @@ class OneLocationAgentService:
                     starts_at=starts_at,
                     task_label=task_label,
                     calendar_event_id=calendar_event_id,
+                    notify_without_location=notify_without_location,
                     _key_writer_guarded=True,
                     _reviewed_expires_at=_reviewed_expires_at,
                     _replaced_grant_ids_out=replaced_grant_ids,
-                    **({"_auto_approve_until": _auto_approve_until} if _auto_approve_until else {}),
+                    _auto_approve_until=_auto_approve_until,
                 )
             if grant.get("id") and resolved_kind in {"share", "check_in", "pin", "sos"}:
                 self._after_location_commit(
@@ -7147,7 +7177,7 @@ class OneLocationAgentService:
                 new_grant_id=str(grant.get("id") or ""),
                 is_sos_lane=_is_sos_lane(resolved_kind),
             )
-            if reason != "request_approved" and resolved_kind != "sos":
+            if reason != "request_approved" and (resolved_kind != "sos" or notify_without_location):
                 self._send_location_share_created_notification(
                     grant=grant,
                     owner_user_id=owner_user_id,
@@ -7295,6 +7325,7 @@ class OneLocationAgentService:
             "recipient_key_id": key_id,
             "is_sos_lane": is_sos_lane,
             "is_future_scheduled": is_future_scheduled,
+            "is_one_time": _is_one_time_grant(resolved_kind, normalized_share_mode),
             "capability_scopes": _json_param(LOCATION_CAPABILITY_SCOPES),
             "duration_hours": duration,
             "expires_at": expires_at,
@@ -7341,7 +7372,9 @@ class OneLocationAgentService:
                 # is a module-level constant of static SQL text and the lane itself is
                 # BOUND as `:is_sos_lane`; nothing caller-supplied reaches this
                 # statement.
-                + _share_lane_match_sql()
+                + _share_lane_match_sql(
+                    pin=_is_one_time_grant(resolved_kind, normalized_share_mode)
+                )
                 + _scheduled_lane_match_sql(future_scheduled=is_future_scheduled)
                 + """
                 RETURNING id
@@ -7791,7 +7824,7 @@ class OneLocationAgentService:
             # is a module-level constant of static SQL text with a fixed alias
             # substituted, and the lane itself is BOUND as `:is_sos_lane`; nothing
             # caller-supplied reaches this statement.
-            + _share_lane_match_sql("g", pin=resolved_kind == "pin")
+            + _share_lane_match_sql("g", pin=_is_one_time_grant(resolved_kind, share_mode))
             + _scheduled_lane_match_sql(future_scheduled=False, alias="g")
             + """
                 AND EXISTS (SELECT 1 FROM eligible_recipient)
@@ -10041,6 +10074,18 @@ class OneLocationAgentService:
             {"owner_user_id": owner_user_id, "invite_id": invite_id},
         )
         if not row:
+            existing = self._execute_one(
+                """
+                SELECT *
+                FROM one_location_public_invites
+                WHERE id = CAST(:invite_id AS UUID)
+                  AND owner_user_id = :owner_user_id
+                  AND status = 'revoked'
+                """,
+                {"owner_user_id": owner_user_id, "invite_id": invite_id},
+            )
+            if existing:
+                return self._public_invite_payload(existing) or {}
             raise OneLocationAgentError(
                 "LOCATION_PUBLIC_INVITE_NOT_FOUND",
                 "Active public request link was not found.",
@@ -14240,20 +14285,21 @@ class OneLocationAgentService:
         settings = OneLocationAccountSettingsService(self).get(user_id=owner_user_id)
         priority_ids = list(settings.sos_priority_user_ids or ())
         sms_ids = self.list_sms_contact_ids(owner_user_id=owner_user_id)
+        sms_id_set = set(sms_ids)
         recipients = self.list_verified_recipients(owner_user_id=owner_user_id)
         by_id = {str(item.get("userId") or ""): item for item in recipients if item.get("userId")}
         ordered_names: list[str] = []
         seen: set[str] = set()
+        # Match real Save My Soul eligibility: only configured emergency contacts
+        # (ordered by priority first, then remaining emergency contacts) with a
+        # registered Location encryption key receive an SOS alert.
         for uid in (*priority_ids, *sms_ids):
+            if uid not in sms_id_set or uid in seen:
+                continue
             rec = by_id.get(uid)
-            if rec and uid not in seen:
+            if rec and rec.get("keyId") and rec.get("canReceiveLocation", True) is not False:
                 seen.add(uid)
                 ordered_names.append(str(rec.get("displayName") or "Emergency contact"))
-        for rec in recipients:
-            uid = str(rec.get("userId") or "")
-            if uid and uid not in seen and rec.get("keyId"):
-                seen.add(uid)
-                ordered_names.append(str(rec.get("displayName") or "Connection"))
             if len(ordered_names) >= 25:
                 break
         try:
@@ -14263,6 +14309,7 @@ class OneLocationAgentService:
                 event_type="location_sos_tested",
                 metadata={
                     "ready_contact_count": len(ordered_names),
+                    "configured_sms_contact_count": len(sms_ids),
                     "location_sent": False,
                     "contacts_alerted": False,
                 },
@@ -14270,16 +14317,28 @@ class OneLocationAgentService:
             )
         except Exception:  # noqa: BLE001
             logger.warning("one_location.sos.test_audit_failed")
-        summary = (
-            f"Save My Soul test done: no location sent, contacts not alerted. "
-            f"{len(ordered_names)} verified contact{'s' if len(ordered_names) != 1 else ''} ready."
-        )
+        if ordered_names:
+            summary = (
+                f"Save My Soul test done: no location sent, contacts not alerted. "
+                f"{len(ordered_names)} emergency contact{'s' if len(ordered_names) != 1 else ''} ready."
+            )
+        elif sms_ids:
+            summary = (
+                "Save My Soul test done: no location sent, contacts not alerted. "
+                "Your emergency contacts are not yet ready to receive encrypted Location alerts."
+            )
+        else:
+            summary = (
+                "Save My Soul test done: no location sent, contacts not alerted. "
+                "No emergency contacts configured yet — add at least one emergency contact before sending an alert."
+            )
         return {
             "status": "test_passed",
             "dryRun": True,
             "locationSent": False,
             "contactsAlerted": False,
             "recipientCount": len(ordered_names),
+            "emergencyContactCount": len(sms_ids),
             "orderedContacts": ordered_names[:10],
             "sharingEnabled": settings.sharing_state == "on",
             "osPermissionReported": settings.os_permission_reported,

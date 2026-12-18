@@ -44,7 +44,7 @@ import { openFeedResult, feedResultHref } from "@/lib/feed/result-navigation";
 import { feedScopeLabel } from "@/lib/feed/agent-scopes";
 import { FeedActivitySearch } from "@/components/feed/feed-activity-search";
 import { presentFeedItem } from "@/lib/feed/feed-item-renderers";
-import { useVoiceSurfaceActive } from "@/lib/kai/actions/voice-surface-activity";
+import { useVoiceSurfaceActive } from "@/lib/finance/actions/voice-surface-activity";
 import { FeedActivityDetail } from "@/components/feed/feed-activity-detail";
 import { isFeedPaymentMatch } from "@/lib/feed/payment-result-selection";
 import { FeedRow } from "@/components/feed/feed-row";
@@ -79,8 +79,8 @@ import { selectKycRequestFromFeed } from "@/lib/feed/kyc-selection";
 import { useDocumentFeedStream } from "@/lib/feed/use-document-feed-stream";
 import { ROUTES } from "@/lib/navigation/routes";
 import { getAppScrollRoot } from "@/lib/navigation/use-scroll-reset";
-import { listKaiActionsForSurface } from "@/lib/kai/actions/kai-action-gateway";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { listKaiActionsForSurface } from "@/lib/finance/actions/finance-action-gateway";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { isFeedItemHidden } from "@/lib/feed/feed-visibility";
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import {
@@ -1059,7 +1059,7 @@ function FeedPageSession({
   return (
     <AppPageShell
       as="main"
-      width="reading"
+      width="agent"
       data-profile-type-scale="page"
       data-feed-page=""
       className="pb-[calc(var(--app-screen-footer-pad)+16px)]"
@@ -1191,13 +1191,19 @@ function FeedPageSession({
               : null}
 
             {pagination.nextCursor ? (
-              <div ref={loadMoreSentinelRef} className="flex min-h-11 flex-col items-center justify-center gap-1 pt-2">
+              <div
+                ref={loadMoreSentinelRef}
+                className={
+                  !automaticPaginationAvailable || loadMoreError
+                    ? "flex flex-col items-center justify-center gap-1 pt-2"
+                    : "h-2 w-full"
+                }
+              >
                 {loadMoreError ? (
                   <p data-profile-role="description" role="alert" className="text-muted-foreground">
                     {loadMoreError} Try again.
                   </p>
                 ) : null}
-                {loadingMore ? <p role="status" className="text-sm text-muted-foreground">Loading older activity…</p> : null}
                 {!automaticPaginationAvailable || loadMoreError ? <Button
                   data-profile-role="action"
                   type="button"

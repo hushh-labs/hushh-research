@@ -34,7 +34,7 @@ from hushh_mcp.services.email_delivery_queue_service import (
     EmailDeliveryQueueUnavailable,
     get_email_delivery_queue_service,
 )
-from hushh_mcp.services.kai_invite_email_service import get_kai_invite_email_service
+from hushh_mcp.services.finance_invite_email_service import get_kai_invite_email_service
 from hushh_mcp.services.ria_pick_package_projection import (
     build_pick_package_summary,
     coerce_package_rows,

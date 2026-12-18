@@ -701,7 +701,13 @@ async def test_native_turn_timing_tracks_completed_boundaries_only(monkeypatch, 
     assert saves == ([False] if failure == "snapshot" else [False, True])
     messages = [r.getMessage() for r in caplog.records if r.name == sandbox_timing.__name__]
     assert all(marker not in message and DETACHED_ANSWER not in message for message in messages)
+    # First-turn setup is measured phase by phase (#9744 rule 3), numbers only.
     expected = [
+        "native_app_setup",
+        "native_connector_setup",
+        "native_review_settle",
+        "native_memory_setup",
+        "native_session_check",
         "native_first_output",
         "native_runner_close",
         "native_source_closed",
@@ -882,7 +888,7 @@ async def test_native_stream_does_not_offer_review_for_an_unfinished_operation()
             settle=snapshot,
         )
     ]
-    assert frames[-1] == b'event: error\ndata: {"code":"AGENT_ERROR"}\n\n'
+    assert frames[-1] == b'event: error\ndata: {"code":"AGENT_RUNTIME_UNFINISHED_WORK"}\n\n'
     snapshot.assert_not_awaited()
 
 

@@ -101,6 +101,16 @@ export const BOOT_WAKE_ROTATE_START_MS = 1_600;
 export const BOOT_WAKE_ROTATE_INTERVAL_MS = 2_400;
 
 /**
+ * Rotating agent-wake copy belongs exclusively to workspace startup
+ * (`stage === "workspace"`), never to pre-vault session, vault, phone, or
+ * setup gates — otherwise a slow pre-vault bootstrap reads as if the app is
+ * warming up the Private Pod before letting the person unlock their Vault.
+ */
+export function shouldRotateBootWakeMessages(stage: BootStage | null): boolean {
+  return stage === "workspace";
+}
+
+/**
  * Timing contract.
  *
  * - `showAfterMs` 200: a response inside ~200 ms reads as immediate, and a

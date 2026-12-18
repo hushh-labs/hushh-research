@@ -587,6 +587,23 @@ it.each(["Calendar dialog", "chat review"])(
   },
 );
 
+it("keeps workspace and review bound to the serving pod across an older revision", async () => {
+  const ownerPod = vi.spyOn(ApiService, "ownerPodRequest")
+    .mockResolvedValueOnce(new Response(JSON.stringify({ detail: "Not found" }), { status: 404 }))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ accounts, links: [], schedules: [], bookings: [] })))
+    .mockResolvedValueOnce(new Response(JSON.stringify({ accounts, id: "review", event })));
+  onTestFinished(() => { ownerPod.mockRestore(); });
+  fetchMock.mockResolvedValue(response({ private_review_required: { pod_id: "serving-pod" } }));
+
+  await expect(ownerRequest("firebase", { action: "workspace" })).rejects.toThrow("after it updates");
+  await expect(ownerRequest("firebase", { action: "workspace" })).resolves.toMatchObject({ accounts, links: [] });
+  await expect(ownerRequest("firebase", { action: "review", event })).resolves.toMatchObject({ id: "review" });
+  for (const [route, init, , , pod] of ownerPod.mock.calls) {
+    expect([route, pod]).toEqual(["calendar/booking/owner-review", "serving-pod"]);
+    expect(init.method).toBe("POST");
+  }
+});
+
 it("refuses to grant Pod booking authority during a workspace load", async () => {
   const ownerPod = vi.spyOn(ApiService, "ownerPodRequest");
   onTestFinished(() => { ownerPod.mockRestore(); });
@@ -596,4 +613,31 @@ it("refuses to grant Pod booking authority during a workspace load", async () =>
   await expect(ownerRequest("firebase", { action: "workspace" }))
     .rejects.toThrow("Confirm the booking review");
   expect(ownerPod).not.toHaveBeenCalled();
+});
+it("opens from the compact Booking pill, asks for single use, and keeps links and requests under Manage links", async () => {
+  const made = { id: "once", public_token: "once", event: { ...event, title: "Intro call", max_uses: 1 }, uses: 0 };
+  fetchMock
+    .mockResolvedValueOnce(response({ ...empty, links: [stored] }))
+    .mockResolvedValueOnce(response({ id: "review", accounts, event: made.event }))
+    .mockResolvedValueOnce(response(made));
+  render(<BookingWorkspace variant="pill" getIdToken={async () => "firebase"} status={connected} preferredAccountId="default" />);
+  // Only the compact control shows on the page; the old always-open card does not.
+  const pill = await screen.findByRole("button", { name: "Booking" });
+  expect(pill).toHaveAttribute("aria-haspopup", "dialog");
+  expect(screen.queryByRole("heading", { name: "Booking Links" })).toBeNull();
+  fireEvent.click(pill);
+  const dialog = await screen.findByRole("dialog", { name: "New booking link" });
+  expect(within(dialog).getByRole("switch", { name: /Single use/ })).not.toBeChecked();
+  fireEvent.change(within(dialog).getByLabelText("Title"), { target: { value: "Intro call" } });
+  fireEvent.click(within(dialog).getByRole("switch", { name: /Single use/ }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Create link" }));
+  // Create link does not close the dialog: the same dialog turns into the ready step.
+  const ready = await screen.findByRole("dialog", { name: "Booking link ready" });
+  expect(sentBody(1)).toMatchObject({ action: "review", event: { title: "Intro call", max_uses: 1 } });
+  expect(sentBody(2)).toMatchObject({ action: "confirm", id: "review" });
+  expect(within(ready).getByRole("textbox", { name: "Booking link" })).toHaveValue(window.location.origin + "/calendar/book#once");
+  // Existing links stay one tap away, with the same pause and copy actions.
+  fireEvent.click(within(ready).getByText(/^Manage links/));
+  expect(within(ready).getByLabelText("Your booking links")).toBeTruthy();
+  expect(within(ready).getByRole("button", { name: "Copy link for Quick chat" })).toBeTruthy();
 });

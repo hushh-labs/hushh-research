@@ -1570,6 +1570,8 @@ async def calendar_free_slots(
     Pass the requested IANA ``time_zone``; render the local fields in ``display_time_zone``.
     ``coverage_complete`` describes provider coverage; ``suggestion_limit`` and
     ``suggestions_limited`` describe option counts, never incomplete provider coverage.
+    Time that has passed is never offered; ``searched_from`` marks where the search began.
+    For "right now", start at the current turn time and use the first opening as returned.
     """
 
     # Even an invalid or failed replacement must retire the old selection.
@@ -1597,10 +1599,13 @@ async def calendar_free_slots(
         )
         raw_openings = list(result.get("openings") or [])
         checked_calendars = list(result.get("calendar_ids") or ["primary"])
+        # Meetings that already ended are not conflicts with an upcoming opening.
+        search_start = result.get("searched_from") or start
+        window_passed = datetime.fromisoformat(search_start) >= datetime.fromisoformat(end)
         blocking_events = await _blocking_events_for_openings(
             service=service,
             user_id=user_id,
-            query_start=start,
+            query_start=search_start,
             query_end=end,
             openings=raw_openings,
             calendar_ids=checked_calendars,
@@ -1655,11 +1660,12 @@ async def calendar_free_slots(
                 for item in raw_openings
             ]
         rollover = _opening_rollover_context(
-            query_start=start,
+            query_start=search_start,
             openings=result.get("openings") or [],
             time_zone=effective_tz,
             duration_minutes=duration_minutes,
             blocking_events=blocking_events,
+            window_passed=window_passed,
         )
         conflicts_summary = _blocking_conflicts_summary(blocking_events)
         response: dict[str, Any] = {
@@ -1697,6 +1703,70 @@ async def calendar_free_slots(
         },
         display_time_zone=time_zone,
     )
+
+
+_LOOKUP_UNAVAILABLE_NEXT_STEP = (
+    "Say in one plain sentence that connections could not be checked just now and offer to "
+    "try again. Keep the time, length and every attendee already named. If the person gives "
+    "an email address, use it. Never show a status or reason code."
+)
+_MISSING_ATTENDEE_NEXT_STEP = (
+    "Keep the attendees already found and the time. Ask only for the missing people's email "
+    "addresses in one short line, or offer to find them in Connect. Never ask again for "
+    "someone already found, and never show a status or reason code."
+)
+
+
+async def _attendee_follow_up(
+    user_id: str, spoken_names: list[str], resolved: dict[str, Any]
+) -> dict[str, Any]:
+    """What One asks when some named attendees could not be addressed.
+
+    One request names several people, and only some of them may be connections.
+    Each name is checked on its own so the people already found are kept and the
+    question covers only the rest (UAT-20, UAT-21).
+    """
+    from hushh_mcp.one_adk.email_draft_recipients import resolve_draft_recipients
+
+    status = str(resolved.get("status") or "recipient_address_required")
+    follow_up: dict[str, Any] = {
+        "status": "input_required",
+        "reason_code": status,
+        "message": str(
+            resolved.get("message")
+            or "Provide the attendee's email address to prepare this meeting."
+        ),
+        **{k: resolved[k] for k in ("name", "candidates", "choices") if k in resolved},
+    }
+    if status == "recipient_lookup_unavailable":
+        follow_up["message"] = "Connections couldn't be checked just now."
+        follow_up["next_step"] = _LOOKUP_UNAVAILABLE_NEXT_STEP
+        return follow_up
+    if len(spoken_names) < 2 or "choices" in resolved:
+        follow_up["next_step"] = _MISSING_ATTENDEE_NEXT_STEP
+        return follow_up
+    found: list[str] = []
+    missing: list[str] = []
+    for name in spoken_names:
+        one = await resolve_draft_recipients(user_id, recipient_names=name)
+        if one.get("status") == "recipient_lookup_unavailable":
+            follow_up["message"] = "Connections couldn't be checked just now."
+            follow_up["next_step"] = _LOOKUP_UNAVAILABLE_NEXT_STEP
+            return follow_up
+        people = one.get("recipients") if one.get("status") == "ok" else None
+        if people:
+            found.extend(str(person.get("name") or name) for person in people)
+        else:
+            missing.append(name)
+    if found:
+        follow_up["found_attendees"] = found
+        follow_up["missing_attendees"] = missing
+        follow_up["message"] = (
+            f"Found {', '.join(found)} in your connections. "
+            f"Still need an email address for {', '.join(missing)}."
+        )
+    follow_up["next_step"] = _MISSING_ATTENDEE_NEXT_STEP
+    return follow_up
 
 
 async def _resolve_calendar_connection_attendees(
@@ -1739,16 +1809,7 @@ async def _resolve_calendar_connection_attendees(
 
     resolved = await resolve_draft_recipients(user_id, recipient_names=", ".join(spoken_names))
     if resolved.get("status") != "ok":
-        extra = {k: resolved[k] for k in ("name", "candidates", "choices") if k in resolved}
-        return [], {
-            "status": "input_required",
-            "reason_code": str(resolved.get("status") or "recipient_address_required"),
-            "message": str(
-                resolved.get("message")
-                or "Provide the attendee's email address to prepare this meeting."
-            ),
-            **extra,
-        }
+        return [], await _attendee_follow_up(user_id, spoken_names, resolved)
     resolved_to = [
         addr.strip() for addr in str(resolved.get("to") or "").split(",") if addr.strip()
     ]
@@ -3084,7 +3145,7 @@ async def _blocking_events_for_openings(
         return []
     q_start = _parse_local_dt(query_start, time_zone)
     q_end = _parse_local_dt(query_end, time_zone)
-    if q_start is None or q_end is None or (q_end - q_start) > timedelta(days=7):
+    if q_start is None or q_end is None or not q_start < q_end <= q_start + timedelta(days=7):
         return []
     inspect_end = query_end
     if openings:
@@ -3171,10 +3232,16 @@ def _opening_rollover_context(
     time_zone: str,
     duration_minutes: int,
     blocking_events: list[dict[str, Any]],
+    window_passed: bool = False,
 ) -> dict[str, Any]:
     zone = normalize_time_zone(time_zone)
     dur_label = _format_duration_label(duration_minutes)
     q_start = _parse_local_dt(query_start, zone)
+    if window_passed:
+        return {
+            "rolls_to_next_day": False,
+            "no_slots_note": f"The requested window has already passed ({zone}). Try a later time.",
+        }
     if not openings:
         conflict_text = _blocking_conflicts_summary(blocking_events)
         base = f"No {dur_label} opening is available in the requested window ({zone})."

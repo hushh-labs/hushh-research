@@ -7,10 +7,10 @@ import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { ChevronDown, Search } from "@/components/icons";
-import { PortfolioAgentReview } from "@/components/kai/advisor/portfolio-agent-review";
-import styles from "@/components/kai/advisor/advisor-review.module.css";
-import type { DashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
-import { PortfolioAnalysis } from "@/components/kai/views/portfolio-briefing";
+import { PortfolioAgentReview } from "@/components/finance/advisor/portfolio-agent-review";
+import styles from "@/components/finance/advisor/advisor-review.module.css";
+import type { DashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
+import { PortfolioAnalysis } from "@/components/finance/views/portfolio-briefing";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import type { AdvisorReview } from "@/lib/advisor-review/contract";
@@ -20,10 +20,10 @@ import { useFinanceShareContext } from "@/lib/finance-sharing/use-finance-share-
 import { usePortfolioReview } from "@/lib/finance-sharing/use-portfolio-review";
 
 const AdvisorRequestFlow = dynamic(() =>
-  import("@/components/kai/advisor/advisor-request-flow").then(module => module.AdvisorRequestFlow),
+  import("@/components/finance/advisor/advisor-request-flow").then(module => module.AdvisorRequestFlow),
 );
 const AdvisorWorkspace = dynamic(() =>
-  import("@/components/kai/advisor/advisor-workspace").then(module => module.AdvisorWorkspace),
+  import("@/components/finance/advisor/advisor-workspace").then(module => module.AdvisorWorkspace),
 );
 
 const requestPaymentLabel = (payment: NonNullable<AdvisorReview["payment"]>) =>

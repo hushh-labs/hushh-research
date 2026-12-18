@@ -300,11 +300,13 @@ export function EmptyState({
   title,
   description,
   action,
+  className,
 }: {
   icon?: ReactNode;
   title: string;
   description?: string;
   action?: ReactNode;
+  className?: string;
 }) {
   return (
     <div
@@ -312,6 +314,7 @@ export function EmptyState({
       className={cn(
         SUBCARD_SURFACE,
         "flex flex-col items-center gap-2 p-6 text-center",
+        className,
       )}
     >
       {icon ? <div className="text-muted-foreground">{icon}</div> : null}

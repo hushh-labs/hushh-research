@@ -344,7 +344,7 @@
   gap: 8px;
   padding: 18px 18px 14px;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 22px;
+  border-radius: 18px;
   background: var(--app-card-surface-default-solid);
   /* A card sits above the page: a hairline edge and a soft, wide shadow, not a flat outline. */
   box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -20px rgb(16 24 40 / 0.28);
@@ -517,7 +517,7 @@
   padding: 4px 20px;
   list-style: none;
   border: 1px solid var(--app-card-border-standard);
-  border-radius: 22px;
+  border-radius: 18px;
   background: var(--app-card-surface-default-solid);
   box-shadow: 0 1px 2px rgb(16 24 40 / 0.05), 0 14px 30px -22px rgb(16 24 40 / 0.24);
 }
@@ -709,8 +709,10 @@
   .brandName { font-size: var(--one-type-title-size); line-height: 22px; }
   .brandIcon, .avatar { width: 40px; height: 40px; }
   .avatar { font-size: var(--one-type-body-size); }
+  .accessory { max-width: calc(100vw - 210px); }
   .chip { font-size: var(--one-type-action-size); }
-  .chipEmail { max-width: 148px; }
+  .accessory .chipEmail,
+  .chipEmail { max-width: min(148px, calc(100vw - 252px)); }
   .brief { gap: 24px; }
   .card { padding: 14px; }
   .row { grid-template-columns: 40px minmax(0, 1fr); grid-template-areas: "icon text" ". action"; }
@@ -719,6 +721,7 @@
   .panel { padding-inline: 16px; }
 }
 @media (max-width: 350px) {
+  .accessory .chipEmail,
   .chipEmail { max-width: 104px; }
   .brief { --foundation-title2-size: var(--one-type-heading-size); --foundation-title3-size: var(--one-type-heading-size); }
 }
