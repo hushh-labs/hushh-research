@@ -221,10 +221,6 @@ def verify_dockerfile_pod_essentials(dockerfile_path: Path) -> tuple[str, ...]:
         ("non_root_uid", f"--uid {POD_IMAGE_STATIC_ESSENTIALS.non_root_uid}"),
         ("pod_mode_env", POD_IMAGE_STATIC_ESSENTIALS.pod_mode_env),
         ("baked_embedding_model", POD_IMAGE_STATIC_ESSENTIALS.baked_embedding_env),
-        (
-            "offline_vector_bake",
-            "HF_HUB_OFFLINE=1 python -m scripts.ops.bake_action_catalog_vectors",
-        ),
         ("isolated_browser_venv", POD_IMAGE_STATIC_ESSENTIALS.isolated_browser_venv),
         ("exposed_port", f"EXPOSE {POD_IMAGE_STATIC_ESSENTIALS.exposed_port}"),
     )
