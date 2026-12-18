@@ -6307,6 +6307,8 @@
       "voice_action_contract_ids": [
         "messages.ask_question",
         "messages.copy_text",
+        "messages.filter_people_chats",
+        "messages.people_favorite_chat",
         "messages.people_mute_chat",
         "messages.request_card",
         "messages.retry_shared_card",
@@ -12677,5 +12679,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "86b7b8729af688c961334b1a59b3747bb7875cf54490a4441f76872958568d14"
+  "content_sha256": "ab5302bb70ca81c86b6b0cfb3aeb7d5a5984ad4482e244be57a91e6471f47b5a"
 }
