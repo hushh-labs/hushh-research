@@ -3,14 +3,17 @@
 Searches ``.voice-action-contract.json`` actions using reciprocal rank fusion
 of embedding similarity and Unicode-aware keyword matching.  Used by
 ``list_app_actions`` and the new proposal endpoints.
+
+No local model runs here (founder decision 2026-12-18). The catalog's vectors
+are a checked-in hosted-embedding artifact; a turn embeds only its query, with
+the hosted client in the owner's own cloud. Keyword ranking answers whenever
+either side is unavailable.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 import re
-import time
 import unicodedata
 from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -22,7 +25,7 @@ from hushh_mcp.services.action_catalog_vectors import (
     catalog_digest,
     is_wired,
 )
-from hushh_mcp.services.embedding_client_leaf import EmbeddingClient
+from hushh_mcp.services.hosted_retrieval_embedding import HostedEmbeddingClient
 
 logger = logging.getLogger(__name__)
 
@@ -46,35 +49,14 @@ _retrieval_error: str | None = None
 
 
 def is_retrieval_available() -> bool:
-    """True when the embedding model is reachable and loadable.
+    """True when the most recent search ranked semantically.
 
-    Probes the dependency rather than trusting the module flag, which starts
-    True and only flips on a load attempt. Without this it reported "available"
-    on a host where sentence-transformers is not installed, so the degraded
-    ranking looked exactly like a working one -- the failure mode this whole
-    module is meant to make visible.
+    ``list_app_actions`` asks right after its search, so this reports that
+    search: a missing catalog artifact or a failed hosted query embedding both
+    read False, with the reason in ``retrieval_error``. Without it a degraded
+    ranking looked exactly like a working one.
     """
-    global _retrieval_available, _retrieval_error
-    if not _retrieval_available:
-        return False
-    try:
-        import importlib.util
-
-        if importlib.util.find_spec("sentence_transformers") is None:
-            _retrieval_available = False
-            _retrieval_error = "sentence_transformers not installed"
-            return False
-    except Exception:  # noqa: BLE001 - a probe must never raise into a turn
-        return False
-    return True
-
-
-def _get_model() -> Any | None:
-    """Return the loaded model instance, or None on failure."""
-    try:
-        return get_embedding_client()._load()
-    except Exception:
-        return None
+    return _retrieval_available
 
 
 def retrieval_error() -> str | None:
@@ -141,116 +123,58 @@ def _unicode_tokens(text: str) -> list[str]:
 # 20 actions in generated-file order, out of 175 wired. Similarity was never
 # computed for the rest, so location.share_selected could not win "let Ankit see
 # where I am" no matter how well it matched: it was never scored at all.
-_PASSAGE_CACHE: dict[str, Any] = {"digest": None, "vectors": []}
-# "baked" or "live" for the most recent cache fill; reported by the warmup.
+_PASSAGE_CACHE: dict[str, Any] = {"digest": None, "vectors": None}
+# "baked" when the most recent lookup was served by the checked-in artifact.
 _last_passage_source: str | None = None
 
 
 def _ensure_passage_vectors(
     supported: list[dict[str, Any]], gateway: dict[str, Any]
-) -> list[list[float]]:
-    """Return passage vectors for every wired action, once per catalog revision.
+) -> list[list[float]] | None:
+    """Return artifact vectors aligned to ``supported``, or ``None``.
 
-    Vectors are positionally aligned to ``supported``; the digest covers the
-    generated content, so identical digest implies identical order.
-
-    The image bakes these vectors at build time. They are used when the file
-    matches this catalog digest and model revision and covers every passage;
-    otherwise the catalog is embedded live, exactly as before.
+    ``None`` means rank by keywords: the checked-in artifact is absent, from
+    another model, or lacks a passage (the catalog changed since the last bake).
+    The catalog is never embedded here; a turn embeds only its query.
     """
     global _last_passage_source
     digest = _catalog_digest(gateway)
     cached = _PASSAGE_CACHE
-    if cached["digest"] == digest and len(cached["vectors"]) == len(supported):
+    if (
+        cached["digest"] == digest
+        and cached["vectors"] is not None
+        and len(cached["vectors"]) == len(supported)
+    ):
         return cast(list[list[float]], cached["vectors"])
-    started_at = time.perf_counter()
     passages = [_build_passage(entry) for entry in supported]
-    vectors: list[list[float]] | None = baked_vectors_for(passages, digest)
-    source = "baked"
-    if vectors is None:
-        source = "live"
-        vectors = cast(list[list[float]], get_embedding_client().embed_passages(passages))
-    _last_passage_source = source
-    # A live embed is the expensive path this file exists to avoid: say so.
-    # A baked read is a dictionary lookup and screen-filtered palette searches
-    # repeat it, so it stays at debug.
-    logger.log(
-        logging.INFO if source == "live" else logging.DEBUG,
-        "action_retrieval.passage_vectors source=%s count=%d duration_ms=%.0f",
-        source,
-        len(vectors),
-        (time.perf_counter() - started_at) * 1000,
-    )
-    if len(vectors) == len(supported):
+    vectors: list[list[float]] | None = baked_vectors_for(passages)
+    _last_passage_source = "baked" if vectors is not None else None
+    if vectors is not None and len(vectors) == len(supported):
         _PASSAGE_CACHE["digest"] = digest
         _PASSAGE_CACHE["vectors"] = vectors
     return vectors
 
 
-# Pure helpers shared with the image-build bake, which cannot import this
-# package (its import builds the agent tree and needs runtime secrets).
+# Pure helpers shared with the offline bake, which cannot import this package
+# (its import builds the agent tree and needs runtime secrets).
 _catalog_digest = catalog_digest
 _build_passage = build_passage
 
 
 # ---------------------------------------------------------------------------
-# Embedding client
+# Query embedding (hosted, owner's own cloud)
 # ---------------------------------------------------------------------------
 
 
-_embedding_client: EmbeddingClient | None = None
+_hosted_client: HostedEmbeddingClient | None = None
 
 
-def get_embedding_client() -> EmbeddingClient:
-    global _embedding_client
-    if _embedding_client is None:
-        _embedding_client = EmbeddingClient()
-    return _embedding_client
-
-
-def _warmup_owns_model_load() -> bool:
-    """True when the hub startup warmup owns loading the baked model."""
-    from hushh_mcp.runtime_settings import pod_mode
-    from hushh_mcp.services.embedding_client_leaf import BAKED_MODEL_DIR, BAKED_MODEL_DIR_ENV
-
-    # Pods have no action warmup; their first semantic search loads offline.
-    if pod_mode():
-        return False
-    return os.getenv(BAKED_MODEL_DIR_ENV) == BAKED_MODEL_DIR and os.path.isdir(BAKED_MODEL_DIR)
-
-
-def _semantic_ready(client: EmbeddingClient) -> bool:
-    """Whether a turn may embed its query now.
-
-    On a baked image the startup warmup owns the one model load. A turn that
-    arrives before it finishes ranks lexically instead of starting its own
-    load. Everywhere else the lazy load still happens on first use.
-    """
-    return client.is_loaded or not _warmup_owns_model_load()
-
-
-def warm_action_retrieval() -> bool:
-    """Load the model and the catalog vectors before any person's first search.
-
-    Blocking; run it in a worker thread. It makes the exact call
-    ``list_app_actions`` makes, so the catalog vectors it caches are the ones a
-    real turn reads. When the image baked the vectors this loads them rather
-    than embedding the catalog; the model is still loaded because every query
-    is embedded at request time. Returns whether semantic retrieval is available.
-    """
-    from hushh_mcp.services.action_gateway import list_action_gateway_actions
-
-    started_at = time.perf_counter()
-    _get_model()
-    model_loaded_at = time.perf_counter()
-    search_actions("open settings", {"actions": list_action_gateway_actions()}, limit=1)
-    logger.info(
-        "action_retrieval.warm model_load_ms=%.0f catalog_ms=%.0f passage_source=%s",
-        (model_loaded_at - started_at) * 1000,
-        (time.perf_counter() - model_loaded_at) * 1000,
-        _last_passage_source,
-    )
-    return _retrieval_available
+def get_embedding_client() -> HostedEmbeddingClient:
+    """The process-wide hosted query embedder. Building it loads nothing."""
+    global _hosted_client
+    if _hosted_client is None:
+        _hosted_client = HostedEmbeddingClient()
+    return _hosted_client
 
 
 # ---------------------------------------------------------------------------
@@ -675,8 +599,6 @@ def search_actions(
     if not query_tokens and not query.strip():
         return []
 
-    client = get_embedding_client()
-
     # --- Lexical branch ---
     lexical_candidates: list[tuple[dict[str, Any], float]] = []
     for entry in supported:
@@ -689,20 +611,21 @@ def search_actions(
 
     # --- Semantic branch ---
     semantic_scores: dict[int, float] = {}
-    if not _semantic_ready(client):
-        # The startup warmup is still loading the model. Rank lexically rather
-        # than making this turn wait on (or duplicate) that load.
-        logger.info("action_retrieval.semantic_deferred_until_warm")
+    # Catalog side first: without it the query embedding would be a wasted
+    # provider call, so a stale or missing artifact never reaches the network.
+    passage_vecs = _ensure_passage_vectors(supported, gateway)
+    if passage_vecs is None:
+        _retrieval_available = False
+        _retrieval_error = "catalog_vectors_unavailable"
     else:
         try:
+            client = get_embedding_client()
             query_vec = client.embed_query(query)
-            passage_vecs = _ensure_passage_vectors(supported, gateway)
-            if passage_vecs:
-                sims = client.similarity(query_vec, passage_vecs)
-                # strict=True: a length mismatch would pair an action with another
-                # action's similarity, which is unfindable at runtime.
-                for entry, score in zip(supported, sims, strict=True):
-                    semantic_scores[id(entry)] = float(score)
+            sims = client.similarity(query_vec, passage_vecs)
+            # strict=True: a length mismatch would pair an action with another
+            # action's similarity, which is unfindable at runtime.
+            for entry, score in zip(supported, sims, strict=True):
+                semantic_scores[id(entry)] = float(score)
             _retrieval_available = True
             _retrieval_error = None
         except Exception:
