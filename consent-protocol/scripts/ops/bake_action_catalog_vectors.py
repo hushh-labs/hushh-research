@@ -30,12 +30,15 @@ from pathlib import Path
 from typing import Any
 
 from hushh_mcp.services import action_catalog_vectors as acv
-from hushh_mcp.services.action_gateway import list_action_gateway_actions
+from hushh_mcp.services.action_gateway import load_action_gateway
 from hushh_mcp.services.hosted_retrieval_embedding import HostedEmbeddingClient
 
 
 def _wired_passages() -> tuple[dict[str, Any], list[str]]:
-    gateway = {"actions": list_action_gateway_actions()}
+    # Bake the complete static catalog rather than environment-flag-filtered
+    # list_action_gateway_actions(), so one checked-in artifact covers every
+    # lane regardless of ONE_CAREER_ENABLED or CRM_PRODUCT_AVAILABLE flags.
+    gateway = {"actions": list(load_action_gateway().get("actions") or [])}
     supported = [entry for entry in gateway["actions"] if acv.is_wired(entry)]
     if not supported:
         # An empty gateway is a packaging defect, not a catalog to bake.

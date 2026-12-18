@@ -38,6 +38,7 @@ import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import { CalendarDateField } from "./calendar-date-dialog";
 import { CalendarInsights } from "./calendar-insights";
 import { CalendarInsightsActivity } from "./calendar-insights-activity";
+import insightsPalette from "./calendar-insights-palette.module.css";
 import { CalendarAccountSwitcher } from "./calendar-account-switcher";
 import { CalendarScheduleView, scopeAccounts, scopedDayEvents, type SchedulePeriod } from "./calendar-schedule-view";
 import { readScheduleDay, readScheduleRange } from "@/lib/calendar/calendar-schedule-reads";
@@ -495,7 +496,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     <p>{account.google_email || "Calendar account"} needs to be reconnected.</p>
     <Button size="compact" variant="outline" onClick={() => onReconnectAccount(account.account_id)}>Reconnect</Button>
   </div>;
-  const content = <AppPageShell ref={nativeFrame} width="agent" headerContentSpacing="compact" fitContent className={`${styles.shell} ${presentationStyles.scope}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: loading ? "loading" : error ? "error" : board?.complete ? "loaded" : "unavailable-valid" }}>
+  const content = <AppPageShell ref={nativeFrame} width="agent" headerContentSpacing="compact" fitContent className={`${styles.shell} ${presentationStyles.scope}${tab === "insights" ? ` ${insightsPalette.palette} ${styles.insightsCanvas}` : ""}`} data-one-type-scale="16-14-12" data-connect-type-scale="page" nativeTest={{ routeId: ROUTES.CALENDAR, marker: "native-route-calendar", authState: "authenticated", dataState: loading ? "loading" : error ? "error" : board?.complete ? "loaded" : "unavailable-valid" }}>
     <AppPageHeaderRegion>
       {/* The app's top bar names the screen; the account chip and menu sit beside the profile, as in Mail, on every tab. */}
       {coverageWarning && <p role="status">{coverageWarning}</p>}
@@ -539,7 +540,9 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
           scope={scope} today={today} zone={zone} now={now} revision={insightsRefreshRevision + (connectionRevision || 0)}
           coverageLimited={Boolean(status.over_limit || unsupportedAccountCount)}
           getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken} recoverVaultOwnerToken={recoverVaultOwnerToken}
-          onReconnect={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)} onChanged={() => notifyCalendarChanged(userId)}
+          onReconnect={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)}
+          followups={scheduleTasks.followups} followupsSettled={scheduleTasks.settled !== false} taskActions={taskActions} privateOwner={privateOwner}
+          onChat={prompt => onChat(prompt)}
           initialFiles={Boolean(restored?.accountId === insightsAccount || followupIntent?.accountId === insightsAccount)}
           followupsAvailable={Boolean(onFollowupMailConnect)}
           files={!privateOwner && selectedInsightsAccount?.connected ? (close, showFollowups) => <CalendarInsights embedded webOnly showFollowups={showFollowups} onClose={close}

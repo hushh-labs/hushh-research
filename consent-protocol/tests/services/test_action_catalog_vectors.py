@@ -24,7 +24,10 @@ import pytest
 from hushh_mcp.one_adk import action_retrieval as ar
 from hushh_mcp.services import action_catalog_vectors as acv
 from hushh_mcp.services import hosted_retrieval_embedding as hosted
-from hushh_mcp.services.action_gateway import list_action_gateway_actions
+from hushh_mcp.services.action_gateway import (
+    list_action_gateway_actions,
+    load_action_gateway,
+)
 from scripts.ops import bake_action_catalog_vectors as bake_script
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
@@ -203,21 +206,27 @@ def test_a_failed_query_embedding_keeps_keyword_results(client):
 def test_the_bake_writes_exactly_what_the_runtime_reads_for_the_real_catalog(
     client, monkeypatch, tmp_path
 ):
-    """Parity: bake and runtime agree on catalog, filter, passages and model."""
+    """Parity: bake covers the full static catalog and every flag-filtered subset."""
     output = tmp_path / "baked.npz"
     monkeypatch.setattr(acv, "BAKED_VECTORS_PATH", output)
 
     digest, count = bake_script.bake(output, client=client)
     client.embed_passages.reset_mock()
 
-    gateway = {"actions": list_action_gateway_actions()}
-    results = ar.search_actions("open settings", gateway, limit=3)
+    full_gateway = {"actions": list(load_action_gateway().get("actions") or [])}
+    full_results = ar.search_actions("open settings", full_gateway, limit=3)
 
-    assert count > 0 and digest == acv.catalog_digest(gateway)
+    assert count > 0 and digest == acv.catalog_digest(full_gateway)
     client.embed_passages.assert_not_called()
     client.embed_query.assert_called_once()
     assert ar._last_passage_source == "baked"
-    assert results
+    assert full_results
+
+    filtered_gateway = {"actions": list_action_gateway_actions()}
+    filtered_results = ar.search_actions("open settings", filtered_gateway, limit=3)
+    client.embed_passages.assert_not_called()
+    assert ar._last_passage_source == "baked"
+    assert filtered_results
     assert bake_script.check(output) == 0
 
 
@@ -226,10 +235,10 @@ def test_negative_control_the_check_fails_for_an_artifact_the_catalog_outgrew(
 ):
     output = tmp_path / "baked.npz"
     bake_script.bake(output, client=client)
-    actions = [dict(e) for e in list_action_gateway_actions()]
+    actions = [dict(e) for e in (load_action_gateway().get("actions") or [])]
     first_wired = next(i for i, e in enumerate(actions) if acv.is_wired(e))
     actions[first_wired]["label"] = "an edit the artifact never baked"
-    monkeypatch.setattr(bake_script, "list_action_gateway_actions", lambda: actions)
+    monkeypatch.setattr(bake_script, "load_action_gateway", lambda: {"actions": actions})
 
     assert bake_script.check(output) == 1
     assert bake_script.check(tmp_path / "absent.npz") == 1

@@ -276,6 +276,17 @@ def render_control_center_markdown(snapshot: dict[str, Any]) -> str:
     stores: list[dict[str, Any]] = snapshot.get("mobile_stores", [])
     plans: list[dict[str, Any]] = snapshot.get("active_plans", [])
     rehearsal: dict[str, Any] = snapshot.get("production_rehearsal", {})
+    operator_notice = str(snapshot.get("operator_notice") or "").strip()
+    notice_lines = (
+        operator_notice.splitlines()
+        if operator_notice
+        else [
+            "> [!IMPORTANT]",
+            "> **Immutable Bundle & Dark-Stage Contract:** Cutting `vYY.M.N` freezes one signed bundle across Web, "
+            "Backend, and Private Pods. Live Production promotes strictly by verified bundle pointer, while Cold Dark "
+            "Stage (`stage.one.hussh.ai`) holds `0%` public traffic and `0` idle warm pods until cutover approval.",
+        ]
+    )
 
     lines = [
         "# Hussh Release Control Center",
@@ -285,10 +296,7 @@ def render_control_center_markdown(snapshot: dict[str, Any]) -> str:
         f"**Live Metrics View:** [metrics.hussh.si/releases](https://metrics.hussh.si/releases) · "
         f"**Active Board:** [Hussh Action Items (Project 79)](https://github.com/orgs/hushh-labs/projects/79)",
         "",
-        "> [!IMPORTANT]",
-        "> **Immutable Bundle & Dark-Stage Contract:** Cutting `vYY.M.N` freezes one signed bundle across Web, "
-        "Backend, and Private Pods. Live Production promotes strictly by verified bundle pointer, while Cold Dark "
-        "Stage (`stage.one.hussh.ai`) holds `0%` public traffic and `0` idle warm pods until cutover approval.",
+        *notice_lines,
         "",
         "## 1. Live Environment Ring Matrix",
         "",
