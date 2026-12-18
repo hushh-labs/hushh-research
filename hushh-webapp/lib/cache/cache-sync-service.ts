@@ -295,7 +295,7 @@ export class CacheSyncService {
   ): void {
     const cache = CacheService.getInstance();
     cache.invalidate(CACHE_KEYS.KAI_FINANCIAL_RESOURCE(userId));
-    void import("@/lib/kai/kai-financial-resource")
+    void import("@/lib/finance/finance-financial-resource")
       .then(({ KaiFinancialResourceService }) => {
         KaiFinancialResourceService.invalidate(userId, {
           includeDevice: options?.includeDevice === true,
@@ -315,14 +315,14 @@ export class CacheSyncService {
     const cache = CacheService.getInstance();
     cache.invalidatePattern(`kai_market_home_${userId}_`);
     cache.invalidatePattern(`kai_dashboard_profile_picks_${userId}_`);
-    void import("@/lib/kai/kai-market-home-resource")
+    void import("@/lib/finance/finance-market-home-resource")
       .then(({ KaiMarketHomeResourceService }) => {
         KaiMarketHomeResourceService.invalidateUser(userId, {
           includeDevice: false,
         });
       })
       .catch(() => undefined);
-    void import("@/lib/kai/kai-market-news-resource")
+    void import("@/lib/finance/finance-market-news-resource")
       .then(({ KaiMarketNewsResourceService }) => {
         KaiMarketNewsResourceService.invalidateUser(userId);
       })

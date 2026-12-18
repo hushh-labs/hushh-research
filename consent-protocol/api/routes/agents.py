@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from api.middleware import require_vault_owner_token
 from api.models import ChatRequest, ChatResponse, ValidateTokenRequest
-from hushh_mcp.agents.kai.agent import get_kai_agent
+from hushh_mcp.agents.finance.agent import get_kai_agent
 from hushh_mcp.consent.token import validate_token_with_db
 
 logger = logging.getLogger(__name__)

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hussh
 
 import { requiresHardTapConfirmation } from "@/lib/agent/confirmation-tap-policy";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 
 /**
  * A typed "yes" in the composer is the person's own answer to a waiting card.

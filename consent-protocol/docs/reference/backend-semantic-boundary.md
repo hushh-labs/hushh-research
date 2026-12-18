@@ -1154,7 +1154,7 @@ would sit on the drift list above. It is declared, and scoped, as catalog search
   `ReceiptOcrOutput` in `consent-protocol/hushh_mcp/agents/email/runtime.py`,
   `GmailLiveReceiptResolveResponse` (`status`, `item`, `tools_used`,
   `reason_code`) and `resolvable_signals` on `GmailLiveReceiptItem` in
-  `consent-protocol/api/routes/kai/gmail.py`, plus the strictly content-free
+  `consent-protocol/api/routes/finance/gmail.py`, plus the strictly content-free
   doorbell `sync-hint` response (`pending_count`, `latest_history_id`,
   `watch_active`, `watch_expires_ms`, `recovery_required`, `watch_scope`) on
   `GET /api/one/pod/connectors/gmail/accounts/{account_id}/receipts/sync-hint`.

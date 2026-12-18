@@ -53,7 +53,7 @@ vi.mock("@/lib/services/initial-contacts-onboarding-service", () => {
     },
   };
 });
-vi.mock("@/lib/services/kai-profile-service", () => ({ resolveKaiOnboardingCompletion: () => false }));
+vi.mock("@/lib/services/finance-profile-service", () => ({ resolveKaiOnboardingCompletion: () => false }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: state.replace, push: vi.fn(), prefetch: vi.fn() }), useSearchParams: () => new URLSearchParams() }));
 vi.mock("@/lib/firebase/auth-context", () => ({ useAuth: () => ({ user: state.user, userId: state.user.uid }) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ isVaultUnlocked: state.unlocked, vaultKey: "vault-key", vaultOwnerToken: "vault-token", getVaultOwnerToken: () => "vault-token" }) }));
@@ -112,7 +112,7 @@ vi.mock("@/lib/services/post-unlock-sync-service", () => ({ PostUnlockSyncServic
 vi.mock("@/lib/services/world-model-research-service", () => ({ WorldModelResearchService: { updatePreferences: state.updatePreferences } }));
 vi.mock("@/lib/connections/gemini-runtime-configuration", () => ({ notifyGeminiRuntimeConfigurationChanged: vi.fn() }));
 vi.mock("@/lib/agent/one-conversation-session", () => ({ useOneConversationSession: () => state.queueEntryWelcome }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: vi.fn() }));
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({ usePublishVoiceSurfaceMetadata: vi.fn() }));
 vi.mock("@/lib/agent/local-onboarding-actions", () => ({ useLocalOnboardingActionHandler: vi.fn() }));
 
 beforeEach(() => {

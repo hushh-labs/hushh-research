@@ -307,10 +307,10 @@ tests/test_mcp_commerce_projection.py
 tests/test_mcp_protocol_negotiation_v030.py
 tests/test_campaign_context_tool.py
 tests/test_careers_chat_actions.py
-tests/quality/test_kai_route_auth_compliance.py
-tests/test_kai_auth_matrix.py
-tests/test_kai_consent_grant_dynamic_scopes.py
-tests/test_kai_analyze_run_store.py
+tests/quality/test_finance_route_auth_compliance.py
+tests/test_finance_auth_matrix.py
+tests/test_finance_consent_grant_dynamic_scopes.py
+tests/test_finance_analyze_run_store.py
 tests/test_kai_analyze_durable_run_store_deploy_parity.py
 tests/services/test_pkm_service_store_domain_data.py
 tests/test_pkm_served_route_bounds.py
@@ -358,7 +358,7 @@ tests/test_ria_iam_service_architecture.py
 # refuses everyone else (403) before any service runs.
 tests/test_ria_verification_hardening.py
 tests/test_ria_picks_routes.py
-tests/test_kai_optimize_realtime_contract.py
+tests/test_finance_optimize_realtime_contract.py
 tests/test_portfolio_stream_quality_rules.py
 tests/test_portfolio_import_gene_runtime.py
 tests/test_portfolio_import_incremental.py
@@ -664,7 +664,7 @@ tests/test_location_workflow_compatibility.py
 tests/services/test_location_command_postgres.py
 tests/services/test_location_command_finalize_postgres.py
 tests/services/test_location_command_continuation_postgres.py
-tests/test_kai_local_runtime.py
+tests/test_finance_local_runtime.py
 
 tests/test_location_command_reads.py
 tests/test_location_audience_authority.py
@@ -697,7 +697,7 @@ tests/scripts/test_score_one_uat_replay.py
 tests/test_one_drive_tools.py
 tests/scripts/test_eval_pkm_structure_agent.py
 tests/scripts/test_eval_pkm_latency.py
-tests/scripts/test_eval_kai_adk_synthetic.py
+tests/scripts/test_eval_finance_adk_synthetic.py
 tests/scripts/test_measure_agent_chat_latency.py
 tests/scripts/test_reviewer_chat_acceptance.py
 tests/test_evalsets_are_valid.py
@@ -771,7 +771,7 @@ tests/test_one_finance_market_tools.py
 # Market price sessions, cache reopening and owner validation before runtime ports.
 tests/test_market_refresh_policy.py
 tests/test_market_runtime_port.py
-tests/test_kai_market_session_cache.py
+tests/test_finance_market_session_cache.py
 tests/test_a2a_delegation_scopes.py
 tests/test_connections_a2a.py
 tests/test_specialist_availability.py
@@ -1020,7 +1020,7 @@ tests/test_feed_metadata_allowlist.py
 # Useful Feed outcomes: real source transitions, audience/privacy/dedupe and
 # canonical Kai terminal delivery/cleanup. PostgreSQL runs in the serial lane.
 tests/test_feed_agent_outcomes_postgres.py
-tests/test_kai_feed_outcomes.py
+tests/test_finance_feed_outcomes.py
 # Wave 2 consent (CONTRACT-2, 2026-09-28). One sensitivity authority, deny by
 # default, on the catalog, request progress and the shared card (C7). A
 # sensitive value never reaches the model on the continuation path: the real

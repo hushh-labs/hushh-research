@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 
-from hushh_mcp.kai_import.extract_v2 import _parse_live_number
+from hushh_mcp.finance_import.extract_v2 import _parse_live_number
 
 # ---------------------------------------------------------------------------
 # Standard numeric conversions

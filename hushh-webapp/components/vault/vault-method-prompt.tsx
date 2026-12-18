@@ -13,7 +13,7 @@ import {
   VaultMethodService,
 } from "@/lib/services/vault-method-service";
 import { VaultMethodPromptLocalService } from "@/lib/services/vault-method-prompt-local-service";
-import { KaiNavTourLocalService } from "@/lib/services/kai-nav-tour-local-service";
+import { KaiNavTourLocalService } from "@/lib/services/finance-nav-tour-local-service";
 import { resolvePasskeyRpId } from "@/lib/vault/passkey-rp";
 import { Button } from "@/lib/morphy-ux/button";
 import { Icon } from "@/lib/morphy-ux/ui";

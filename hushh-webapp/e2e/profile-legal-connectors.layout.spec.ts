@@ -73,7 +73,7 @@ test.beforeAll(async () => {
           "@/lib/services/gmail-receipts-service",
           "@/lib/calendar/use-calendar-connection-status",
           "@/lib/pkm/pkm-domain-resource",
-          "@/lib/kai/plaid-vault/vault-sync",
+          "@/lib/finance/plaid-vault/vault-sync",
           "@/lib/connections/custom-connector-configuration",
           "@/components/profile/profile-workspace-page",
           "next/navigation",

@@ -57,6 +57,7 @@ const AUTH_ONLY_ROUTE_PREFIXES = [
   ROUTES.PROFILE_GMAIL_OAUTH_RETURN,
   ROUTES.PROFILE_GOOGLE_OAUTH_RETURN,
   ROUTES.KAI_PLAID_OAUTH_RETURN,
+  ROUTES.LEGACY_ONE_KAI_PLAID_OAUTH_RETURN,
   ROUTES.ONE_IDENTITY_VERIFICATION,
   // Calendar connection lifecycle must remain reachable after Google OAuth,
   // including disconnected onboarding. Schedule reads verify Firebase plus the

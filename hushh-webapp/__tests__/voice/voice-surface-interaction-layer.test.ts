@@ -6,8 +6,8 @@ import {
   getVoiceSurfaceMetadata,
   publishVoiceSurfaceMetadata,
   type VoiceInteractionLayerV1,
-} from "@/lib/kai/actions/voice-surface-metadata";
-import type { AppRuntimeState } from "@/lib/kai/actions/voice-types";
+} from "@/lib/finance/actions/voice-surface-metadata";
+import type { AppRuntimeState } from "@/lib/finance/actions/voice-types";
 import { registerLocalOnboardingHandler, unregisterLocalOnboardingHandler, type LocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 
 const PUBLISHERS = ["route", "chrome", "layer_one", "layer_two", "next_route"];

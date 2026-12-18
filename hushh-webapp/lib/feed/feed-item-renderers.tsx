@@ -54,7 +54,7 @@ import {
 import { circleChatHref } from "@/lib/circle-chat/routes";
 import { CONNECT_CIRCLES_LIST_HREF } from "@/lib/navigation/connect-routes";
 import type { FeedItem, FeedSourceDomain } from "@/lib/services/feed-service";
-import { getAnalysisHistoryRunRouteId } from "@/lib/kai/analysis-route-intent";
+import { getAnalysisHistoryRunRouteId } from "@/lib/finance/analysis-route-intent";
 export type FeedItemPresentation = {
   icon: ComponentType<{ className?: string; color?: string }>;
   /** Authoritative company ticker, never parsed from the displayed copy. */
@@ -893,6 +893,8 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
                   requestView: "sent",
                   from: ROUTES.ONE_FEED,
                 }),
+            exactDestination:
+              personRef || bundleId || requestId ? "share" : undefined,
           };
         }
         return {
@@ -906,6 +908,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
             requestId,
             from: ROUTES.ONE_FEED,
           }),
+          exactDestination: bundleId || requestId ? "share" : undefined,
         };
       }
       return {
@@ -920,6 +923,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
           requestView: iAskedForThis ? "sent" : undefined,
           from: ROUTES.ONE_FEED,
         }),
+        exactDestination: bundleId || requestId ? "share" : undefined,
       };
     }
     /**

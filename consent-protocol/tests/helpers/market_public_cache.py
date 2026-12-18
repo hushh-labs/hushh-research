@@ -2,7 +2,7 @@ from datetime import datetime
 
 import pytest
 
-from api.routes.kai import market_insights
+from api.routes.finance import market_insights
 from hushh_mcp.services import market_insights_cache as cache_module
 
 

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { resetMarketCurrency, setMarketCurrencyRate, setMarketCurrencyRegion } from "@/lib/kai/market-currency-store";
-import { formatCompactNumber, formatCurrency, formatMoney, resolveDisplayMoney } from "@/lib/kai/market-value-format";
+import { resetMarketCurrency, setMarketCurrencyRate, setMarketCurrencyRegion } from "@/lib/finance/market-currency-store";
+import { formatCompactNumber, formatCurrency, formatMoney, resolveDisplayMoney } from "@/lib/finance/market-value-format";
 
 const US = { region: "US", rate: null } as const;
 const IN = { region: "IN", rate: 88.5 } as const;

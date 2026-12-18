@@ -6,7 +6,7 @@ import {
   LINKED_ACCOUNTS_BRANCH,
   PLAID_VAULT_RECORD_BRANCHES,
   PLAID_VAULT_SOURCE_MANAGED_BRANCHES,
-} from "@/lib/kai/plaid-vault/types";
+} from "@/lib/finance/plaid-vault/types";
 import type {
   DomainSummary,
   PersonalKnowledgeModelMetadata,
