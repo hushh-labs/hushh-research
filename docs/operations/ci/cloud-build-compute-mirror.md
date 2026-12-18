@@ -25,9 +25,10 @@ Only the place the compute runs is different.
    3/3 (or the UI contract plan), protocol runs three partitions and protocol
    database runs four shards with a pgvector service.
 5. **Same machine size.** GitHub's Linux runner has 4 CPUs and 16 GB. The mirror
-   uses a private pool of `e2-standard-4` (4 CPUs, 16 GB), or `E2_HIGHCPU_32`
-   when no pool is configured. Smaller machines change results (an 8 GB machine
-   ran `tsc` out of memory), so the mirror never adds `NODE_OPTIONS` to hide it.
+   uses a private pool of `e2-standard-4` (4 CPUs, 16 GB) once it exists, and
+   `E2_HIGHCPU_16` (16 GB) on the default pool until then. Smaller machines
+   change results (an 8 GB machine ran `tsc` out of memory), so the mirror never
+   adds `NODE_OPTIONS` to hide it.
 6. **macOS stays on GitHub.** `iOS Native` runs on the `xcode-27` runner in
    every mode.
 7. **One switch, instant rollback.** The repository variable `CI_COMPUTE_BACKEND`
@@ -78,7 +79,8 @@ running twice and keep stale work from wasting quota.
 - **Never trust a label alone.** Anyone who can create builds can add labels.
   A build is reused only when it ran as the CI worker identity, its steps equal
   `deploy/ci.cloudbuild.yaml` from the base branch, it requests no secrets, and
-  its commit, base, event and lane inputs equal the request. Anything else is
+  its commit, base, event, pull request, lane, log and result destinations equal
+  the request, with no uploaded source and no extra build environment. Anything else is
   ignored, logged, and run fresh.
 - **Pull request results never satisfy the merge queue.** The event is part of
   the key and is checked again before reuse.
@@ -113,8 +115,9 @@ with your own Google sign-in to watch builds and read logs.
 
 - `e2-standard-4` private pool workers bill per build minute. A full pull
   request is about 13 builds.
-- Regional quota: 30 concurrent builds and 128 CPUs per region; 24 builds at 4
-  CPUs stays under both.
+- Regional quota: 30 concurrent builds and 128 CPUs per region. On the private
+  pool, 24 builds at 4 CPUs stays under both. On the default pool, 16 CPU
+  machines fit 8 at once; further builds wait in the Cloud Build queue.
 - Logs and results live in `gs://hussh-ci-cloudbuild-logs-dev` for 14 days.
 
 ## One-time setup (needs approval)

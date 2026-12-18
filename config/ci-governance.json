@@ -286,7 +286,7 @@
     "region": "us-central1",
     "worker_pool": "projects/hushh-pda-dev/locations/us-central1/workerPools/hussh-ci-mirror",
     "worker_pool_machine_type": "e2-standard-4",
-    "fallback_machine_type": "E2_HIGHCPU_32",
+    "fallback_machine_type": "E2_HIGHCPU_16",
     "worker_service_account": "hussh-ci-cloudbuild-worker@hushh-pda-dev.iam.gserviceaccount.com",
     "submitter_service_account": "hussh-ci-cloudbuild-submitter@hushh-pda-dev.iam.gserviceaccount.com",
     "workload_identity_provider": "projects/621416509462/locations/global/workloadIdentityPools/github-actions-ci-mirror/providers/hushh-research-ci",

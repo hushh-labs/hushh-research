@@ -545,9 +545,21 @@ def build_trust_problems(
         problems.append("steps differ from the base branch deploy/ci.cloudbuild.yaml")
     if build.get("availableSecrets") or build.get("secrets"):
         problems.append("build requests secrets")
+    if build.get("source"):
+        problems.append("build carries uploaded source")
+    if (build.get("options") or {}).get("env"):
+        problems.append("build sets options.env")
+    if build.get("logsBucket") != f"gs://{policy.logs_bucket}/logs":
+        problems.append("logs bucket differs")
     subs = build.get("substitutions") or {}
-    for name, field_name in (("_SHA", "sha"), ("_BASE_SHA", "base_sha")):
-        if subs.get(name) != payload[field_name]:
+    expected = {
+        "_SHA": payload["sha"],
+        "_BASE_SHA": payload["base_sha"],
+        "_PR": payload.get("pr", ""),
+        "_RESULTS_BUCKET": policy.logs_bucket,
+    }
+    for name, value in expected.items():
+        if subs.get(name, "") != value:
             problems.append(f"{name} does not match")
     if subs.get("_LANE_IMAGE") != policy.lane_image:
         problems.append("lane image differs")

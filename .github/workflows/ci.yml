@@ -1041,6 +1041,7 @@ jobs:
         if: &compute_planning >-
           (vars.CI_COMPUTE_BACKEND == 'cloudbuild' || vars.CI_COMPUTE_BACKEND == 'auto' || vars.CI_COMPUTE_BACKEND == 'shadow') &&
           (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
           inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == ''
         uses: actions/checkout@v6
         with:
