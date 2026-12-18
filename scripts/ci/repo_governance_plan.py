@@ -189,6 +189,7 @@ RiskSnapshot.load(str(manifest))
     _check("deployment-environment-governance", "python3", "scripts/ci/test_verify_deployment_environment_governance.py", groups=("controller", "release", "operations")),
     _check("release-cadence", "python3", "scripts/ci/test_release_cadence.py", groups=("controller", "release")),
     _check("release-version-control", "python3", "scripts/ci/test_release_version_control.py", groups=("controller", "release")),
+    _check("release-control-center-sync", "python3", "scripts/ci/test_release_control_center_sync.py", groups=("controller", "release")),
     _check("release-version-parity", "python3", "scripts/ci/release_version_control.py", "verify-versions"),
     _check("android-build-number", "python3", "scripts/ci/test_resolve_android_build_number.py", groups=("controller", "release")),
     _check("release-cadence-qualification", "python3", "scripts/ci/test_release_cadence_qualification.py", groups=("controller", "release")),

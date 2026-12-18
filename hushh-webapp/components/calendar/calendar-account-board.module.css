@@ -1,4 +1,6 @@
 .shell { min-width: 0; }
+/* Insights paints one calm canvas from the account chip down and across the full width, so the tab strip and the page never meet at a seam. */
+.insightsCanvas { background: var(--ins-canvas); box-shadow: 0 0 0 100vmax var(--ins-canvas); clip-path: inset(0 -100vmax); }
 .content { width: 100%; min-width: 0; display: grid; gap: 1.1rem; font-family: var(--font-app-body), system-ui, sans-serif; }
 .description { display: block; color: var(--app-secondary-label); font-size: var(--profile-type-description-size, 12px); line-height: var(--profile-type-description-line, 18px); font-weight: 400; }
 .accountSummary :global([data-slot="page-header-row"]) { align-items: center; gap: .75rem; }

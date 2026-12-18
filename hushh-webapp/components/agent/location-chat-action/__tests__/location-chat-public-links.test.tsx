@@ -42,7 +42,7 @@ test("stops the reviewed public link only after a matching typed confirmation an
     onConversationReply={handler => { router.reply = handler; }} onConversationText={text} />);
   await waitFor(() => expect(text).toHaveBeenLastCalledWith(expect.stringContaining("Stop access for everyone")));
   const question = text.mock.lastCall?.[0];
-  expect(screen.queryByRole("button")).toBeNull();
+  expect(screen.getByRole("button", { name: "Revoke link" })).toBeTruthy();
   expect(router.reply?.("yes", "a previous question")).toBe(false);
   expect(router.reply?.("share it", question)).toBe(false);
   expect(service.revokePublicInvite).not.toHaveBeenCalled();
