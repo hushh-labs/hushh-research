@@ -128,7 +128,7 @@ def organization_model_status() -> dict:
     if isinstance(binding, SentinelOrganizationBinding):
         return {
             "backgroundAvailable": True,
-            "backgroundProvider": "Google Vertex AI through your Confidential Sandbox gateway",
+            "backgroundProvider": "Google Vertex AI through your Private Sandbox gateway",
         }
     bridge = (
         os.getenv("HUSHH_DEPLOY_ENV") == "dev"

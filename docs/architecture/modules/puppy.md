@@ -2,7 +2,7 @@
 
 [Modules](README.md) · [Architecture](../README.md) · [Documentation](../../README.md)
 
-**Preview for Confidential Sandbox on Dev** · Setup and architecture
+**Preview for Private Sandbox on Dev** · Setup and architecture
 
 Puppy lets you chat with a local model on a trusted Mac. Your private pod runs the conversation and sends model requests to that computer. You can keep your existing sandbox or owner-cloud pod. The Mac opens an outbound connection. It needs no public listener.
 
