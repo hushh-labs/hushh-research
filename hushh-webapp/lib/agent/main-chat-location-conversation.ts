@@ -270,11 +270,20 @@ export function nextLocationTextPage(text: string, page: { start: number; end: n
   return null;
 }
 
+/**
+ * The server keeps one live share per person: a new live share replaces the
+ * active one (it never adds a second). Say so, so a retry never reads as a
+ * duplicate. One-time pins and future trips sit in their own lanes.
+ */
+function replacesActiveShare(plan: MainLocationPlan) {
+  return plan.action === "share_live" && Boolean(plan.grantId) && plan.shareMode !== "static_pin" && !plan.startsAt;
+}
+
 export function locationPlanGroups(plans: readonly MainLocationPlan[]) {
   const groups = new Map<string, MainLocationPlan[]>();
   for (const plan of plans) {
     const key = JSON.stringify([plan.action, plan.durationHours, plan.durationMode,
-      managementVerbs[plan.action] ? plan.nextExpiresAt : null]);
+      managementVerbs[plan.action] ? plan.nextExpiresAt : null, replacesActiveShare(plan)]);
     const group = groups.get(key);
     if (group) group.push(plan); else groups.set(key, [plan]);
   }
@@ -370,6 +379,12 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
       : !duration && first.durationMode !== "until_stopped" && fixedEnd
         ? ` until ${fixedEnd}`
         : term;
+  if (!pin && replacesActiveShare(first)) {
+    const updatedTerm = first.durationMode === "until_stopped" ? " until you stop" : duration ? ` to ${duration}` : effectiveTerm;
+    return completed
+      ? `Updated your live location share${precisionNote} with ${audience}${updatedTerm}${taskNote}${etaNote}. They still have one share from you.`
+      : `You already share your live location with ${audience}. Replace it with a new share${precisionNote}${effectiveTerm}${taskNote}${etaNote}?${includeDecision ? ` ${decision}` : ""}`;
+  }
   return completed
     ? pin
       ? `Sent your current location once to ${audience}. It does not update.`
