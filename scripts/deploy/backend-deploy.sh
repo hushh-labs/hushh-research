@@ -1222,6 +1222,47 @@ case "${_DEPLOY_ENV}:${_PUPPY_ONE_ENABLED:-}" in
   uat:1|production:1) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "${_DEPLOY_ENV}" ;;
   uat:*|production:*) append_optional_env "HUSSH_PUPPY_SANDBOX_RELAY_ENABLED" "0" ;;
 esac
+# BEGIN HUB CUSTODY CLOUD KMS
+# Which backend wraps NEW managed-sandbox pod keys. Unwrap always follows each stored
+# envelope's own tag, so flipping this never strands an existing key. Environment-scoped
+# in git (same shape as DEFAULT_SANDBOX_MEMORY in reconcile-sandbox-cluster.sh): every
+# lane stays OFF (hub_aead) until its key exists and the runbook in
+# docs/operations/hosting/hub-custody-cloud-kms.md has granted the hub runtime identity. Flip one
+# lane at a time by changing its default below in a reviewed PR.
+#
+# The key NAME is bound whenever the key exists, independent of the backend, so turning
+# a lane back to hub_aead can never make envelopes already wrapped under Cloud KMS
+# unreadable.
+hub_custody_kms_backend=""
+hub_custody_kms_key=""
+if [[ -z "${commerce_preview_prefix:-}" ]]; then
+  case "${_DEPLOY_ENV}:${PROJECT_ID}" in
+    dev:hushh-pda-dev) hub_custody_kms_backend="" ;;
+    uat:hushh-pda-uat) hub_custody_kms_backend="" ;;
+    production:hushh-pda) hub_custody_kms_backend="" ;;
+    *) hub_custody_kms_backend="none" ;;
+  esac
+  if [[ "${hub_custody_kms_backend}" != "none" ]]; then
+    _hub_custody_kms_candidate="projects/${PROJECT_ID}/locations/us-central1/keyRings/hussh-hub-custody/cryptoKeys/pod-dek-wrap"
+    if gcloud kms keys describe "${_hub_custody_kms_candidate}" --project="$PROJECT_ID" >/dev/null 2>&1; then
+      hub_custody_kms_key="${_hub_custody_kms_candidate}"
+    fi
+  fi
+  if [[ "${hub_custody_kms_backend}" == "none" ]]; then
+    hub_custody_kms_backend=""
+  fi
+fi
+if [[ "${hub_custody_kms_backend}" == "gcp_kms" && -z "${hub_custody_kms_key}" ]]; then
+  # Fail closed before creating a revision: it would refuse to start anyway.
+  echo "Hub custody KMS: key pod-dek-wrap is missing or unreadable on ${_DEPLOY_ENV}; refusing to deploy with gcp_kms." >&2
+  exit 1
+elif [[ -n "${hub_custody_kms_backend}" && "${hub_custody_kms_backend}" != "gcp_kms" ]]; then
+  echo "Hub custody KMS: unsupported backend '${hub_custody_kms_backend}' on ${_DEPLOY_ENV}." >&2
+  exit 1
+fi
+append_optional_env "HUSSH_HUB_CUSTODY_KMS_BACKEND" "${hub_custody_kms_backend}"
+append_optional_env "HUSSH_HUB_GCP_KMS_KEY" "${hub_custody_kms_key}"
+# END HUB CUSTODY CLOUD KMS
 append_optional_env "HUSSH_HUB_STORAGE_PREFIX_BASE_URL" "${hub_storage_prefix_base_url}"
 append_optional_env "HUSSH_STAGE_HUB_STORAGE_PREFIX_BASE_URL" "${stage_hub_storage_prefix_base_url}"
 append_optional_env "HUSSH_HUB_STORAGE_TOKEN_PROVIDER" "${hub_storage_token_provider}"
