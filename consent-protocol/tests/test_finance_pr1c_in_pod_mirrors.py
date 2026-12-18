@@ -37,7 +37,6 @@ from hushh_mcp.services.pod_pkm_store import extract_financial_mirror_projection
 async def test_in_pod_financial_mirror_serves_portfolio_and_plaid_zero_bounce_with_owner_isolation(
     monkeypatch,
 ):
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
 
     raw_snapshot = {
         "user_id": "owner-1",
@@ -215,10 +214,8 @@ async def test_in_pod_financial_mirror_serves_portfolio_and_plaid_zero_bounce_wi
 @pytest.mark.parametrize("reverse", [False, True])
 async def test_overlapping_optimizer_cards_are_single_use_per_read(monkeypatch, ids, reverse):
     from hushh_mcp.one_adk import native_portfolio_context as portfolio
-    from hushh_mcp.one_adk.finance_accelerator_plugin import STATE_FINANCE_ROUTE_ID
     from hushh_mcp.one_adk.native_chat_output import _finance_tool_a2ui_surfaces
 
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     monkeypatch.setattr(portfolio, "_ephemeral_mirrors", {})
     monkeypatch.setattr(portfolio, "_pending_optimizer_surfaces", {})
 
@@ -245,7 +242,7 @@ async def test_overlapping_optimizer_cards_are_single_use_per_read(monkeypatch, 
         tool = SimpleNamespace(
             user_id="owner",
             function_call_id=call_id,
-            state={STATE_FINANCE_ROUTE_ID: "finance.portfolio_optimize"},
+            state={portfolio.STATE_PORTFOLIO_OPTIMIZER_REQUESTED: True},
         )
         try:
             return await context.read_portfolio_context("holdings", "active", "expanded", tool)

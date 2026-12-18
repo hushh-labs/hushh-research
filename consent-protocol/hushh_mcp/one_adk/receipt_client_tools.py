@@ -774,10 +774,7 @@ def receipt_before_model(callback_context: Any, llm_request: Any) -> None:
 def _in_pod_mirror_covers_call(state: Any, call: Any) -> bool:
     """Return True only when the active in-pod mirror can serve this portfolio call without bounce."""
     from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
-    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
 
-    if not one_finance_chat_semantic_brain_enabled():
-        return False
     mirror = state.get(STATE_IN_POD_PORTFOLIO_MIRROR)
     if not isinstance(mirror, dict):
         return False
