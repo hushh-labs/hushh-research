@@ -371,8 +371,8 @@ export function LocationSettings() {
             title="Precision"
             description={
               precision === "approximate"
-                ? "People see an approximate area (~1 km). Save My Soul is always precise."
-                : "People see your precise position. Save My Soul is always precise."
+                ? "People see an approximate area (~1 km). SMS is always precise."
+                : "People see your precise position. SMS is always precise."
             }
             trailing={
               <div className="w-full min-w-[220px] sm:w-[240px]">
@@ -558,7 +558,7 @@ export function LocationSettings() {
         <SettingsGroup embedded separatorInset shellClassName={GROUP_SHELL}>
           <SettingsRow
             title="Emergency contacts"
-            description="Who Save My Soul alerts."
+            description="Who SMS alerts."
             trailing={
               <TrailingValue as="span">
                 {workspace.state

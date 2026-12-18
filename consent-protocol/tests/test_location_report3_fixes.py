@@ -148,3 +148,24 @@ def test_write_public_link_sets_bounded_lock_timeout() -> None:
     )
     assert out["invite"]["status"] == "revoked"
     assert any("SET LOCAL lock_timeout" in sql for sql in executed_sql)
+
+
+def test_view_self_skips_redundant_post_tool_summarization(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Report 5 latency fix: self-contained view_self cards skip redundant summarization."""
+    from hushh_mcp.one_adk import location_chat_proposal, search_answer
+
+    monkeypatch.setattr(search_answer, "_sole_search", lambda _inv, _name: True)
+    tool_context = SimpleNamespace(
+        state={location_chat_proposal.STATE_LOCATION_CHAT_CONVERSATION: True},
+        actions=SimpleNamespace(skip_summarization=False),
+        _invocation_context=object(),
+    )
+    out = location_chat_proposal.propose_location_action(
+        action="view_self",
+        complete_turn=False,
+        tool_context=tool_context,
+    )
+    assert out["status"] == location_chat_proposal.PROPOSAL_READY
+    assert tool_context.actions.skip_summarization is True

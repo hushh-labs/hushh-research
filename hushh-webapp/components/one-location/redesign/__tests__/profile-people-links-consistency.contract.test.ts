@@ -56,8 +56,8 @@ describe("Profile, Location People, and Location Links consistency contract", ()
     expect(hubSource).toMatch(
       /<SectionLabel\s+as="h2"\s+compact\s+id="one-location-people-heading"/,
     );
-    expect(hubSource).toContain('title={hasLiveLink ? "Share by link" : undefined}');
-    expect(hubSource).toContain('title: "Share by link"');
+    expect(hubSource).toContain('title={hasLiveLink ? "Public location link" : undefined}');
+    expect(hubSource).toContain('title: "Public location link"');
     expect(hubSource).not.toContain('<SectionTitle as="h2">Temporary link');
   });
 
