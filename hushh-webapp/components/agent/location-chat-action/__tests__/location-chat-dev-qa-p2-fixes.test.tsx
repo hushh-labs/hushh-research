@@ -13,6 +13,7 @@ const mockPause = vi.fn();
 const mockResume = vi.fn();
 const mockUpdateSettings = vi.fn();
 const mockGetState = vi.fn();
+const mockListRecipients = vi.fn();
 const mockListCircles = vi.fn();
 const mockAddSmsContact = vi.fn();
 const mockRemoveSmsContact = vi.fn();
@@ -22,6 +23,7 @@ const mockDeleteNamedCircle = vi.fn();
 vi.mock("@/lib/one-location/service", () => ({
   OneLocationService: {
     getState: (...args: unknown[]) => mockGetState(...args),
+    listRecipients: (...args: unknown[]) => mockListRecipients(...args),
     listCircles: (...args: unknown[]) => mockListCircles(...args),
     addSmsContact: (...args: unknown[]) => mockAddSmsContact(...args),
     removeSmsContact: (...args: unknown[]) => mockRemoveSmsContact(...args),
@@ -123,6 +125,7 @@ vi.mock("@/components/agent/location-chat-action/location-chat-action-card", () 
 describe("Location Chat Dev QA Phase-2 Action Fixes", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockListRecipients.mockResolvedValue([]);
   });
 
   it("BUG-2A: sms_contacts with smsContactOp='add' and 'remove' calls addSmsContact / removeSmsContact", async () => {
@@ -161,7 +164,7 @@ describe("Location Chat Dev QA Phase-2 Action Fixes", () => {
       });
     });
     expect(
-      await screen.findByText(/Added Neelesh Meena to your Save My Soul emergency contacts/i),
+      await screen.findByText(/Added Neelesh Meena to your SMS emergency contacts/i),
     ).toBeTruthy();
     unmount();
 
@@ -191,6 +194,48 @@ describe("Location Chat Dev QA Phase-2 Action Fixes", () => {
         recipientUserId: "u-nm",
       });
     });
+  });
+
+  it("BUG-2A-HYDRATION: sms_contacts(add) resolves connected contact from listRecipients when getState().recipients is empty", async () => {
+    const directoryContact = {
+      userId: "u-hushh-social",
+      displayName: "hushh Social",
+      keyId: "k-hs",
+      publicKeyJwk: { kty: "EC", crv: "P-256", x: "a", y: "b" },
+      canReceiveLocation: true,
+    };
+    mockGetState.mockResolvedValueOnce({ recipients: [], smsContactUserIds: [] });
+    mockListRecipients.mockResolvedValueOnce([directoryContact]);
+    mockAddSmsContact.mockResolvedValueOnce(["u-hushh-social"]);
+
+    render(
+      <LocationChatE2eActions
+        proposal={{
+          id: "77777777-7777-4777-8777-777777777779",
+          action: "sms_contacts",
+          smsContactOp: "add",
+          people: ["hushh Social"],
+        }}
+        ownerId="owner-1"
+        token="tok-1"
+        allowReview
+      />,
+    );
+
+    const addBtn = await screen.findByRole("button", { name: "Add emergency contact" });
+    await waitFor(() => expect(addBtn).not.toBeDisabled());
+    fireEvent.click(addBtn);
+
+    await waitFor(() => {
+      expect(mockAddSmsContact).toHaveBeenCalledWith({
+        vaultOwnerToken: "tok-1",
+        recipientUserId: "u-hushh-social",
+      });
+    });
+    expect(
+      await screen.findByText(/Added hushh Social to your SMS emergency contacts/i),
+    ).toBeTruthy();
+    expect(document.body.textContent ?? "").not.toMatch(/save my soul|\bsos\b|email/i);
   });
 
   it("BUG-3: withdraw_request cancels a pending outgoing location request after confirmation", async () => {
