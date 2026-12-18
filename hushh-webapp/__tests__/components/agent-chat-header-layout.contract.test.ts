@@ -151,4 +151,34 @@ describe("agent chat header layout", () => {
     expect(workspace).not.toContain('data-testid="agent-chat-voice-unavailable-banner"');
     expect(workspace).not.toContain('data-testid="agent-web-update-banner"');
   });
+
+  it("gives the native compact header the same identity pill as the centered web header", () => {
+    // Native custom presentation omits data-one-centered-header, so a pill
+    // keyed only on it rendered on iOS as a 0-radius, 0-padding box with the
+    // transcript readable behind it and a rectangular online edge.
+    const css = fs.readFileSync(path.join(root, "app/globals.css"), "utf8");
+    const compactPill =
+      '.agent-chat-header[data-agent-header-layout="compact"] [data-agent-chat-header-region="identity"] > [data-agent-chat-identity-pill]';
+    const ruleFor = (selector: string): { selectors: string; body: string } => {
+      const at = css.indexOf(`${selector} {`) >= 0 ? css.indexOf(`${selector} {`) : css.indexOf(`${selector},`);
+      expect(at, `${selector} has a rule`).toBeGreaterThanOrEqual(0);
+      const open = css.indexOf("{", at);
+      const start = css.lastIndexOf("}", at) + 1;
+      return { selectors: css.slice(start, open), body: css.slice(open + 1, css.indexOf("}", open)) };
+    };
+
+    const light = ruleFor(compactPill);
+    expect(light.selectors).toContain('.agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child');
+    expect(light.body).toMatch(/border-radius:\s*999px;/);
+    expect(light.body).toMatch(/padding:\s*3px 13px;/);
+    expect(light.body).toMatch(/border:\s*1px solid/);
+    expect(light.body).toMatch(/color-mix\(\s*in srgb,\s*var\(--one-chat-canvas[^;]*\)\s*94%/);
+
+    const dark = ruleFor(`.dark ${compactPill}`);
+    expect(dark.selectors).toContain('.dark .agent-chat-header[data-one-centered-header="true"]');
+    expect(dark.body).toMatch(/88%/);
+
+    // The agent edge follows whatever radius the pill declares.
+    expect(ruleFor("[data-agent-edge]").body).toMatch(/border-radius:\s*inherit;/);
+  });
 });
