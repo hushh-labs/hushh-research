@@ -199,3 +199,80 @@ export function prepareSeenTranscriptMessages(
   }
   return { scope, conversationId, ids: previous.ids };
 }
+
+/**
+ * Keeps One's transcript on one settled position while late layout lands.
+ *
+ * Founder iPhone report (TestFlight 211): returning to One, or unlocking the
+ * vault, painted the thread at its latest message and then moved it about
+ * 125 pt one to three seconds later. The open pin held for a fixed 320 ms and
+ * was torn down by the next `messages` change, so the history refresh, late
+ * cards and markdown that land after it moved the anchor. WKWebView has no
+ * CSS scroll anchoring to absorb that growth.
+ *
+ * The hold re-applies `target()` on every size change of the scroller or its
+ * content column, inside the ResizeObserver callback (after layout, before
+ * paint), so each painted frame is already the settled one. It lasts until
+ * the reader touches the thread or the caller releases it (a new turn, a
+ * conversation switch); it never runs while the scroller has no layout box.
+ */
+export type TranscriptAnchorHoldOptions = {
+  transcript: HTMLElement;
+  /** The scrollTop this hold keeps; re-measured on each layout change. */
+  target: () => number;
+  /** Write a scrollTop without animation and record it as programmatic. */
+  write: (top: number) => void;
+  /** Apply at once (default); false when the caller is already gliding there. */
+  applyNow?: boolean;
+  /** The reader took over: their gesture owns the scroll from now on. */
+  onReaderInterrupt?: (event: Event) => void;
+};
+
+const TRANSCRIPT_ANCHOR_READER_EVENTS = ["wheel", "touchstart", "pointerdown"] as const;
+
+export function holdTranscriptAnchor(options: TranscriptAnchorHoldOptions): () => void {
+  const { transcript } = options;
+  let released = false;
+  const apply = () => {
+    if (released || !transcript.isConnected || transcript.clientHeight <= 0) return;
+    const maxScrollTop = Math.max(0, transcript.scrollHeight - transcript.clientHeight);
+    const top = Math.min(maxScrollTop, Math.max(0, options.target()));
+    if (Math.abs(top - transcript.scrollTop) >= 1) options.write(top);
+  };
+  const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(apply);
+  const release = () => {
+    if (released) return;
+    released = true;
+    observer?.disconnect();
+    for (const type of TRANSCRIPT_ANCHOR_READER_EVENTS) {
+      transcript.removeEventListener(type, onReader);
+    }
+  };
+  function onReader(event: Event) {
+    release();
+    options.onReaderInterrupt?.(event);
+  }
+  if (options.applyNow !== false) apply();
+  observer?.observe(transcript);
+  if (transcript.firstElementChild) observer?.observe(transcript.firstElementChild);
+  for (const type of TRANSCRIPT_ANCHOR_READER_EVENTS) {
+    transcript.addEventListener(type, onReader, { passive: true });
+  }
+  return release;
+}
+
+/**
+ * The finished-turn reveal: armed when the person sends, live while One
+ * answers, and due once when the turn settles. Streaming growth never moves
+ * the thread; the settled answer is brought above the composer exactly once.
+ */
+export type TurnSettleRevealPhase = "idle" | "armed" | "live";
+
+export function advanceTurnSettleReveal(
+  phase: TurnSettleRevealPhase,
+  turnLive: boolean,
+): { phase: TurnSettleRevealPhase; reveal: boolean } {
+  if (phase === "armed") return { phase: turnLive ? "live" : "armed", reveal: false };
+  if (phase === "live" && !turnLive) return { phase: "idle", reveal: true };
+  return { phase, reveal: false };
+}

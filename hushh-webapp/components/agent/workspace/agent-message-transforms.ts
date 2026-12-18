@@ -475,6 +475,11 @@ export type AgentRunTurnOptions = {
    * its own bubble; the first one's id identifies the turn's message.
    */
   queuedPrompts?: QueuedAgentPrompt[];
+  /**
+   * The queued prompt already shown as the person's sent bubble; the turn
+   * writes its user row under that bubble's id and retires the bubble.
+   */
+  outgoingPromptId?: string;
 };
 
 export type ConsentRequiredDirectivePayload = {
