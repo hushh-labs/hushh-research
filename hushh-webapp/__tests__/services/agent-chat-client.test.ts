@@ -87,6 +87,7 @@ import {
   type AgentChatStreamHandlers,
 } from "@/lib/services/agent-chat-client";
 import { OwnerPodEnrollmentError } from "@/lib/services/owner-pod-crypto";
+import { RESTART_RETRY_DELAY_MS } from "@/lib/services/native-cloud-chat";
 import { ChatEnrollmentRefusal } from "@/lib/agent/owner-pod-turn-errors";
 import { ApiService } from "@/lib/services/api-service";
 import type { ApiFetchOptions } from "@/lib/services/api-service";
@@ -216,6 +217,73 @@ describe("native Cloud chat", () => {
       expect(pod).toHaveBeenCalledTimes(reason === "exhausted" ? 5 : 2);
       expect(onNativeOutput).toHaveBeenCalledTimes(reason === "exhausted" ? 1 : 0);
       expect(mockTransport.runAgent).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // 2026-12-18 UAT: a Spot preemption restarted the pod under a turn. The pod now
+  // ends the turn with the typed, retryable SERVER_RESTARTING error.
+  const restarting = 'event: error\ndata: {"code":"SERVER_RESTARTING"}\n\n';
+  const partial = 'data: {"author":"one","partial":true,"content":{"parts":[{"text":"Look"}]}}\n\n';
+
+  it("resends a turn once when its pod restarted before it acted", async () => {
+    vi.useFakeTimers();
+    try {
+      const pod = vi.mocked(ApiService.ownerPodRequest)
+        .mockImplementationOnce(async (_route, _init, _streaming, admitted) => {
+          admitted?.("pod-a");
+          return stream(start + partial + restarting);
+        })
+        .mockResolvedValueOnce(stream(start + 'event: done\ndata: {}\n\n'));
+      const onStreamHealth = vi.fn();
+      const onStart = vi.fn();
+      const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn(), onStreamHealth, onStart } });
+      const settled = expect(turn).resolves.toMatchObject({ conversationId: "native-thread" });
+      await vi.waitFor(() => expect(pod).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(RESTART_RETRY_DELAY_MS);
+      await settled;
+      const sends = pod.mock.calls.slice(1);
+      expect(sends).toHaveLength(2);
+      // The same request, so the same runId: the pod reuses the saved message.
+      expect(new Set(sends.map(call => call[1]?.body)).size).toBe(1);
+      expect(JSON.parse(String(sends[0][1]?.body)).runId).toEqual(expect.any(String));
+      expect(onStreamHealth).toHaveBeenCalledWith({ kind: "moving" });
+      expect(onStart).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never resends a restarted turn that had started a tool; Retry checks history", async () => {
+    const pod = vi.mocked(ApiService.ownerPodRequest).mockImplementationOnce(async (_route, _init, _streaming, admitted) => {
+      admitted?.("pod-a");
+      return stream(start +
+        'event: activity\ndata: {"phase":"start","callId":"call-1","tool":"send_email"}\n\n' + restarting);
+    });
+    const onStreamHealth = vi.fn();
+    const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn(), onStreamHealth } });
+    await expect(turn).rejects.toMatchObject({
+      name: "AgentChatStreamLostError", conversationId: "native-thread",
+      message: "One was interrupted because the service restarted. Please send that again.",
+    });
+    expect(pod).toHaveBeenCalledTimes(2);
+    expect(onStreamHealth).not.toHaveBeenCalledWith({ kind: "moving" });
+  });
+
+  it("resends a restarted turn at most once", async () => {
+    vi.useFakeTimers();
+    try {
+      const pod = vi.mocked(ApiService.ownerPodRequest).mockImplementation(async (_route, _init, _streaming, admitted) => {
+        admitted?.("pod-a");
+        return stream(start + restarting);
+      });
+      const turn = streamAgentChat({ ...input, handlers: { onNativeOutput: vi.fn() } });
+      const failure = expect(turn).rejects.toBeInstanceOf(AgentChatStreamLostError);
+      await vi.waitFor(() => expect(pod).toHaveBeenCalledTimes(2));
+      await vi.advanceTimersByTimeAsync(RESTART_RETRY_DELAY_MS * 3);
+      await failure;
+      expect(pod).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
     }
