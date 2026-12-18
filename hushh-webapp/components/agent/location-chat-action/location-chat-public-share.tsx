@@ -117,8 +117,8 @@ export function LocationChatPublicShare({ sendHost, token, ownerId, initialHours
     onFinished?.(Boolean(active || cancelled));
   }, [active, cancelled, onFinished]);
   const text = cancelled ? "Cancelled." : active ? "Your public location link is active. Anyone with the link can see your location until it expires."
-    : error ? `${error}${validHours ? " Reply yes or tap Try again to retry." : ""}` : busy ? "Preparing your public location link…" : !loaded ? "Checking your public links…"
-      : validHours ? `Create a public link to your location for ${formatLocationDurationLabel(hours)}? Anyone who has it can see your location. Reply yes to create it.`
+    : error ? `${error}${validHours ? " Tap Try again to retry." : ""}` : busy ? "Preparing your public location link…" : !loaded ? "Checking your public links…"
+      : validHours ? `Create a public link to your location for ${formatLocationDurationLabel(hours)}? Anyone who has it can see your location. Tap Create public link to confirm, or Cancel.`
         : "How long should the public link last? Choose between 15 minutes and 2 hours.";
   useLocationConversationTurn({ onConversationReply, onConversationText }, text, (reply) => {
     if (!loaded || active || cancelled || busy || inFlight.current) return false;

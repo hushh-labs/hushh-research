@@ -34,7 +34,7 @@ test.beforeAll(async () => {
     // Match production React regardless of the parent process build mode.
     oxc: { jsx: { runtime: "automatic", development: false } },
     resolve: { alias: [
-      ...["next/navigation", "next/image", "@/lib/firebase/auth-context", "@/components/app-ui/native-route-marker", "@/components/vault/vault-lock-guard", "@/lib/services/account-identity-service", "@/lib/services/onboarding-route-cookie", "@/lib/services/post-auth-route-service", "@/lib/services/pre-vault-user-state-service", "@/lib/services/ria-service", "@/lib/kai/actions/voice-surface-metadata", "@/lib/agent/local-onboarding-actions", "@/lib/services/api-service", "@/lib/observability/client"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/phone-entry-boundaries.tsx") })),
+      ...["next/navigation", "next/image", "@/lib/firebase/auth-context", "@/components/app-ui/native-route-marker", "@/components/vault/vault-lock-guard", "@/lib/services/account-identity-service", "@/lib/services/onboarding-route-cookie", "@/lib/services/post-auth-route-service", "@/lib/services/pre-vault-user-state-service", "@/lib/services/ria-service", "@/lib/finance/actions/voice-surface-metadata", "@/lib/agent/local-onboarding-actions", "@/lib/services/api-service", "@/lib/observability/client"].map(find => ({ find, replacement: path.join(root, "e2e/fixtures/phone-entry-boundaries.tsx") })),
       { find: "@/components/auth/phone-recovery-review", replacement: path.join(root, "e2e/fixtures/phone-entry-boundaries.tsx") },
       { find: "@/lib/services/auth-service", replacement: path.join(root, "e2e/fixtures/phone-entry-boundaries.tsx") },
       { find: /^\.\/auth-service$/, replacement: path.join(root, "e2e/fixtures/phone-entry-boundaries.tsx") },
@@ -113,7 +113,7 @@ for (const viewport of [
 
       const phoneHeading = page.getByRole("heading", {name:"Enter your phone number", exact:true});
       await expect(phoneHeading).toBeVisible();
-      await expect(phoneHeading).toHaveCSS("font-family", /Plus Jakarta Sans/);
+      await expect(phoneHeading).toHaveCSS("font-family", /Google Sans Flex/);
       await expect(phoneHeading).toHaveCSS("font-weight", "600");
       await expect(phoneHeading).toHaveCSS("font-size", viewport.width >= 800 ? "42px" : viewport.width <= 355 ? "28px" : "30px");
       const phoneScene = page.locator('[data-phone-scene="phone"]');

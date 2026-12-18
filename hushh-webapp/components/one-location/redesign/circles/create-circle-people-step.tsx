@@ -29,6 +29,8 @@ export type CirclePeoplePageLoader = (
 export type CreateCirclePeopleProps = {
   circleId: string;
   circleName: string;
+  draftKey?: string;
+  onCommitDraft?: (userIds: string[]) => Promise<{ circleId: string; added: string[] | null }>;
   active: boolean;
   onLoad: CirclePeoplePageLoader;
   onAdd: (circleId: string, userIds: string[]) => Promise<string[]>;
@@ -36,7 +38,8 @@ export type CreateCirclePeopleProps = {
   onBack: () => void;
   onSavingChange: (saving: boolean) => void;
 };
-export function useCreateCirclePeopleModel({ circleId, active, onLoad, onAdd, onComplete, onSavingChange }: CreateCirclePeopleProps) {
+export function useCreateCirclePeopleModel({ circleId, draftKey, active, onLoad, onAdd, onCommitDraft, onComplete, onSavingChange }: CreateCirclePeopleProps) {
+  const scope = draftKey ?? circleId;
   const [query, setQuery] = useState("");
   const [lookupVersion, setLookupVersion] = useState(0);
   const [page, setPage] = useState(1);
@@ -53,10 +56,10 @@ export function useCreateCirclePeopleModel({ circleId, active, onLoad, onAdd, on
   const pagingRef = useRef(false);
   // Invalidate displayed results synchronously, before React commits a new
   // search or an earlier request's completion can reach the current owner.
-  const lookup = useRef({ circleId, query: "", revision: 0, ownerEpoch: 0 });
-  const [owner, setOwner] = useState({ circleId, epoch: 0 });
+  const lookup = useRef({ scope, query: "", revision: 0, ownerEpoch: 0 });
+  const [owner, setOwner] = useState({ scope, epoch: 0 });
   const renderedRevision = lookupVersion;
-  const ownsCurrentCircle = () => owner.circleId === circleId && lookup.current.circleId === circleId && owner.epoch === lookup.current.ownerEpoch;
+  const ownsCurrentCircle = () => owner.scope === scope && lookup.current.scope === scope && owner.epoch === lookup.current.ownerEpoch;
   const mountedRef = useRef(true);
   const current = useCallback(() => mountedRef.current, []);
   const mutationPending = useCallback(() => inFlight.current, []);
@@ -70,22 +73,23 @@ export function useCreateCirclePeopleModel({ circleId, active, onLoad, onAdd, on
   }, []);
   useEffect(() => { if (active) headingRef.current?.focus(); }, [active]);
   useLayoutEffect(() => {
-    if (lookup.current.circleId !== circleId) {
-      lookup.current = { circleId, query: "", revision: lookup.current.revision + 1, ownerEpoch: lookup.current.ownerEpoch + 1 };
+    if (lookup.current.scope !== scope) {
+      lookup.current = { scope, query: "", revision: lookup.current.revision + 1, ownerEpoch: lookup.current.ownerEpoch + 1 };
       selectionRef.current = [];
       pagingRef.current = false;
-      setOwner({ circleId, epoch: lookup.current.ownerEpoch });
+      setOwner({ scope, epoch: lookup.current.ownerEpoch });
       setLookupVersion(lookup.current.revision);
     }
     setQuery(""); setPage(1); setPeople([]); setSelected(selectionRef.current); setCapacity(0); setHasMore(false); setFailed(false);
-  }, [circleId]);
+  }, [scope]);
 
+  const lookupEnabled = Boolean(scope) && (!draftKey || active);
   useEffect(() => {
-    if (!circleId) { setLoading(false); return; }
-    if (owner.circleId !== circleId || lookup.current.circleId !== circleId || owner.epoch !== lookup.current.ownerEpoch || lookup.current.revision !== lookupVersion) return;
-    let active = true;
+    if (!lookupEnabled) { setLoading(false); return; }
+    if (owner.scope !== scope || lookup.current.scope !== scope || owner.epoch !== lookup.current.ownerEpoch || lookup.current.revision !== lookupVersion) return;
+    let requestActive = true;
     const revision = lookup.current.revision;
-    const currentLookup = () => active && lookup.current.circleId === circleId && lookup.current.query === query && lookup.current.revision === revision;
+    const currentLookup = () => requestActive && lookup.current.scope === scope && lookup.current.query === query && lookup.current.revision === revision;
     setLoading(true);
     setFailed(false);
     const timer = window.setTimeout(() => {
@@ -101,8 +105,8 @@ export function useCreateCirclePeopleModel({ circleId, active, onLoad, onAdd, on
         .catch(() => { if (currentLookup()) setFailed(true); })
         .finally(() => { if (currentLookup()) { pagingRef.current = false; setLoading(false); } });
     }, query ? 200 : 0);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [circleId, page, query, retry, lookupVersion, owner]);
+    return () => { requestActive = false; window.clearTimeout(timer); };
+  }, [scope, lookupEnabled, circleId, page, query, retry, lookupVersion, owner]);
 
   const limit = circleInviteSelectionLimit(capacity);
   const finish = async (addSelected: boolean) => {
@@ -112,20 +116,24 @@ export function useCreateCirclePeopleModel({ circleId, active, onLoad, onAdd, on
     setSaving(true);
     onSavingChange(true);
     try {
-      const addedIds = addSelected ? await onAdd(circleId, selected) : null;
-      if (mountedRef.current && lookup.current.circleId === circleId && lookup.current.ownerEpoch === ownerEpoch) {
-        if (addedIds) {
+      const result = onCommitDraft
+        ? await onCommitDraft(addSelected ? selected : [])
+        : { circleId, added: addSelected ? await onAdd(circleId, selected) : null };
+      if (mountedRef.current && lookup.current.scope === scope && lookup.current.ownerEpoch === ownerEpoch) {
+        if (result.added) {
           notifyCircleAddResult(
-            addedIds.length,
+            result.added.length,
             selected.length,
             "Circle members updated.",
           );
         }
-        onComplete(circleId);
+        onComplete(result.circleId);
       }
-    } catch {
-      if (!mountedRef.current || lookup.current.circleId !== circleId || lookup.current.ownerEpoch !== ownerEpoch) return;
-      toast.error("Could not add those people. Try again or add people later.", { className: connectTypography.toast });
+    } catch (error) {
+      if (!mountedRef.current || lookup.current.scope !== scope || lookup.current.ownerEpoch !== ownerEpoch) return;
+      toast.error(onCommitDraft && error instanceof Error
+        ? error.message
+        : "Could not add those people. Try again or add people later.", { className: connectTypography.toast });
     } finally {
       inFlight.current = false;
       if (mountedRef.current) {
@@ -167,6 +175,7 @@ export function CreateCirclePeopleStep(props: CreateCirclePeopleProps) {
 export function CreateCirclePeopleBody({
   circleName,
   onBack,
+  onCommitDraft,
   model,
 }: CreateCirclePeopleProps & { model: CreateCirclePeopleModel }) {
   const {
@@ -291,17 +300,14 @@ export function CreateCirclePeopleBody({
           size="prominent"
           className={`${inTaskSurface ? "w-auto" : "w-full"} rounded-full ${BLOCKED_CTA}`}
           disabled={
-            saving || loading || !selected.length || selected.length > limit
+            saving || ((!onCommitDraft || selected.length > 0) && (loading || !selected.length || selected.length > limit))
           }
           isLoading={saving}
-          onClick={() => void finish(true)}
+          onClick={() => void finish(!onCommitDraft || selected.length > 0)}
         >
-          Add {selected.length || "people"}
-          {selected.length === 1
-            ? " person"
-            : selected.length > 1
-              ? " people"
-              : ""}
+          {onCommitDraft && selected.length === 0
+            ? "Create without people"
+            : `${onCommitDraft ? "Create Circle and add " : "Add "}${selected.length === 1 ? "1 person" : selected.length > 1 ? `${selected.length} people` : "people"}`}
         </Button>
         <div className="flex items-center justify-between gap-2">
           <Button
@@ -312,14 +318,11 @@ export function CreateCirclePeopleBody({
           >
             Back
           </Button>
-          <Button
-            type="button"
-            variant="text"
-            disabled={saving}
-            onClick={() => void finish(false)}
-          >
-            Add people later
-          </Button>
+          {!onCommitDraft || selected.length > 0 ? (
+            <Button type="button" variant="text" disabled={saving} onClick={() => void finish(false)}>
+              {onCommitDraft ? "Create without people" : "Add people later"}
+            </Button>
+          ) : null}
         </div>
       </Footer>
     </section>

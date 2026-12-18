@@ -25,7 +25,7 @@ export class KaiWeb extends WebPlugin implements KaiPlugin {
     // Bootstrap route: backend requires Firebase ID token
     headers["Authorization"] = `Bearer ${options.authToken}`;
 
-    const response = await fetch("/api/kai/consent/grant", {
+    const response = await fetch("/api/finance/consent/grant", {
       method: "POST",
       headers,
       body: JSON.stringify({ user_id: options.userId, scopes: options.scopes }),
@@ -81,7 +81,7 @@ export class KaiWeb extends WebPlugin implements KaiPlugin {
       body.context = options.context;
     }
 
-    const response = await fetch("/api/kai/analyze", {
+    const response = await fetch("/api/finance/analyze", {
       method: "POST",
       headers,
       body: JSON.stringify(body),
@@ -115,7 +115,7 @@ export class KaiWeb extends WebPlugin implements KaiPlugin {
     }
 
     const response = await fetch(
-      `/api/kai/chat/initial-state/${options.userId}`,
+      `/api/finance/chat/initial-state/${options.userId}`,
       {
         method: "GET",
         headers,
@@ -145,7 +145,7 @@ export class KaiWeb extends WebPlugin implements KaiPlugin {
       Authorization: `Bearer ${options.vaultOwnerToken}`,
     };
 
-    const response = await fetch("/api/kai/chat", {
+    const response = await fetch("/api/finance/chat", {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -227,7 +227,7 @@ export class KaiWeb extends WebPlugin implements KaiPlugin {
     formData.append("user_id", options.userId);
 
     // Use VAULT_OWNER token for consent-gated access
-    const response = await fetch("/api/kai/portfolio/import", {
+    const response = await fetch("/api/finance/portfolio/import", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${options.vaultOwnerToken}`,
@@ -276,7 +276,7 @@ export class KaiWeb extends WebPlugin implements KaiPlugin {
       max_positions: options.maxPositions ?? 10,
     };
 
-    const response = await fetch("/api/kai/portfolio/analyze-losers", {
+    const response = await fetch("/api/finance/portfolio/analyze-losers", {
       method: "POST",
       headers,
       body: JSON.stringify(body),

@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { dispatchLocalPkmDomainChanged } from "@/lib/pkm/pkm-domain-change-events";
-import { AdvisorReviewHub } from "@/components/kai/advisor/advisor-review-hub";
-import financeStyles from "@/components/kai/shared/finance-workspace.module.css";
+import { AdvisorReviewHub } from "@/components/finance/advisor/advisor-review-hub";
+import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
 import { sharingModel } from "./finance-sharing-boundaries";
-import { AdvisorWorkspace } from "@/components/kai/advisor/advisor-workspace";
-import { AdvisorRequestFlow } from "@/components/kai/advisor/advisor-request-flow";
+import { AdvisorWorkspace } from "@/components/finance/advisor/advisor-workspace";
+import { AdvisorRequestFlow } from "@/components/finance/advisor/advisor-request-flow";
 import { reviewFixtureContext, reviewId } from "./advisor-review-boundaries";
 import { authorizeSelectedPortfolioReview } from "./finance-sharing-boundaries";
 

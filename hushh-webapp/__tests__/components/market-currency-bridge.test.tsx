@@ -5,11 +5,11 @@ const getKaiUsdInrRate = vi.fn();
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ userId: "user_a", phoneNumber: null }) }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/one/kai" }));
 vi.mock("@/lib/services/api-service", () => ({ ApiService: { getKaiUsdInrRate: (...args: unknown[]) => getKaiUsdInrRate(...args) } }));
-vi.mock("@/lib/kai/kai-financial-resource", () => ({ KaiFinancialResourceService: { peek: () => null } }));
+vi.mock("@/lib/finance/finance-financial-resource", () => ({ KaiFinancialResourceService: { peek: () => null } }));
 
-import { MarketCurrencyBridge } from "@/components/kai/shared/market-currency-bridge";
-import { resetMarketCurrency } from "@/lib/kai/market-currency-store";
-import { useMarketCurrency } from "@/lib/kai/use-market-currency";
+import { MarketCurrencyBridge } from "@/components/finance/shared/market-currency-bridge";
+import { resetMarketCurrency } from "@/lib/finance/market-currency-store";
+import { useMarketCurrency } from "@/lib/finance/use-market-currency";
 
 function Probe() {
   const { format, region, selectRegion } = useMarketCurrency();

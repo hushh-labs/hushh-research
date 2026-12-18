@@ -54,7 +54,7 @@ vi.mock("@/lib/one-location/nearby-check-in-availability", () => ({
   isOneLocationNearbyCheckInAvailable: () => availability.build,
 }));
 vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: toast }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
 }));
 vi.mock("@/lib/voice/location-voice-actions", () => ({
@@ -67,7 +67,7 @@ import {
   ratingsCohortFromCapabilities,
 } from "@/components/location/ratings/place-ratings";
 import { useVoiceSessionStore } from "@/lib/one-voice/session-store";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { ApiError } from "@/lib/services/api-client";
 
 const SOURCE = fs.readFileSync(

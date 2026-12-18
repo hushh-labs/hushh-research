@@ -63,6 +63,7 @@ function Fixture() {
             }}
             onEditCancel={() => setEditingId(null)}
             onRemove={(id) => setPrompts((current) => current.filter((prompt) => prompt.id !== id))}
+            onSendNow={() => undefined}
           />
           <div data-testid="fixture-composer" className="h-14 rounded-[26px] bg-foreground/[0.045]" />
         </div>

@@ -34,7 +34,7 @@ import {
   buildGmailStatusPath,
   buildGmailSyncRunPath,
   GMAIL_RECEIPTS_API_TEMPLATES,
-} from "@/lib/services/kai-profile-api-paths";
+} from "@/lib/services/finance-profile-api-paths";
 
 const MAX_LIVE_RECEIPTS_PER_PAGE = 24;
 const DEFAULT_LIVE_RECEIPTS_PER_PAGE = 18;
@@ -133,6 +133,7 @@ export interface GmailConnectionStatus {
   receipt_storage_message?: string;
   google_email?: string | null;
   google_sub?: string | null;
+  mailbox_grant_revision?: string | null;
   scope_csv: string;
   /** Provider-side draft creation is separate from local composition and sending. */
   compose_permission_granted?: boolean;

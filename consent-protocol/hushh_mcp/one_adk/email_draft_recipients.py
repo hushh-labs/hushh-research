@@ -307,12 +307,15 @@ def _match_one(
         # its display name), ask the owner instead of guessing.
         names = _distinct_names(candidates)[:_MAX_CANDIDATES]
         message, extra = _choice_message(candidates, names, name), {}
-        if offer_choices and 1 < len(candidates) <= _MAX_CANDIDATES:
+        choices = [{"ref": choice_ref(owner, row), "name": _shown_name(row)} for row in candidates]
+        if (
+            offer_choices
+            and 1 < len(candidates) <= _MAX_CANDIDATES
+            and all(choice["ref"] for choice in choices)
+        ):
             # Every candidate, in the order asked about, so "both" or "all" can be
             # said. Refs address To only, so a Cc or Bcc name never gets them.
-            extra["choices"] = [
-                {"ref": choice_ref(owner, row), "name": _shown_name(row)} for row in candidates
-            ]
+            extra["choices"] = choices
             message += CHOICES_TAIL
         return _refusal(
             "recipient_choice_needed",
@@ -325,6 +328,17 @@ def _match_one(
     return _addressed(candidates[0], name)
 
 
+def _active_connections(owner: str) -> list[dict[str, Any]]:
+    """The owner's connections. A private agent reads them through the owner's signed feed."""
+    from hushh_mcp.services.pod_information_discovery import private_information_discovery
+
+    discovery = private_information_discovery(owner)
+    if discovery is not None:
+        people: list[dict[str, Any]] = discovery.list_connections(user_id=owner)
+        return people
+    return ConnectionsService().list_connections(owner)
+
+
 def _match_names(
     owner: str, names: list[str], refs: list[str], choosable: set[str]
 ) -> list[_Match | None] | dict[str, Any]:
@@ -333,7 +347,7 @@ def _match_names(
     A To name whose question the chosen refs answer maps to None: its people
     come from the refs, so it is never asked again.
     """
-    rows = ConnectionsService().list_connections(owner)
+    rows = _active_connections(owner)
     outcomes: list[_Match | None | dict[str, Any]] = []
     for name in names:
         candidates = _one_per_mailbox(_broad_matches(rows, name), name)

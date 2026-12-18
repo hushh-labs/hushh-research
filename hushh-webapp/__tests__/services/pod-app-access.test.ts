@@ -208,7 +208,7 @@ it("lets only the owner's app session with pod.act change an invitation, an offe
   expect(fetch).toHaveBeenCalledTimes(routes.length);
 });
 
-it("delivers a Plaid result only to the admitted Dev Chat Pod with the original app scope", async () => {
+it("delivers a Plaid result only to the admitted Dev/UAT Chat Pod with the original app scope", async () => {
   const fetch = vi.fn(async (_url: string, _init: RequestInit) => new Response(null, { status: 204 }));
   const ports = { transport: async () => ({}), fetch, isCurrent: () => true } as Parameters<typeof ownerPodRequest>[2];
   const route = "agent-chat/plaid-context";
@@ -220,7 +220,7 @@ it("delivers a Plaid result only to the admitted Dev Chat Pod with the original 
   };
   pod.currentPodConnection.mockResolvedValue({ endpoint, session });
   try {
-    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "production");
     await expect(ownerPodRequest(route, request, ports, endpoint.hushhId)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "development");
     await expect(ownerPodRequest(route + "/other", request, ports, endpoint.hushhId)).rejects.toThrow("POD_APP_ROUTE_REFUSED");
@@ -240,6 +240,10 @@ it("delivers a Plaid result only to the admitted Dev Chat Pod with the original 
       endpoint.url + "/api/one/pod/" + route,
       expect.objectContaining({ ...request, cache: "no-store", credentials: "omit" }),
     );
+    vi.stubEnv("NEXT_PUBLIC_APP_ENV", "uat");
+    const uatResponse = await ownerPodRequest(route, request, ports, endpoint.hushhId);
+    expect(uatResponse.status).toBe(204);
+    expect(fetch).toHaveBeenCalledTimes(2);
   } finally {
     vi.unstubAllEnvs();
   }
@@ -251,7 +255,7 @@ it("admits typed Calendar/Mail reads only with app pkm.read authority and exact 
   const connection = { endpoint: { hushhId: "ha1_owner", url: "https://owner.a.run.app" },
     session: { session: "synthetic", role: "device", scopes: ["pkm.read", "pod.status"] } };
   pod.currentPodConnection.mockResolvedValue(connection);
-  for (const [path, method] of [["calendar/events", "POST"], ["calendar/schedule/today", "POST"], ["calendar/schedule/availability", "POST"], ["calendar/schedule/event", "POST"], ["calendar/schedule/brief", "POST"], ["calendar/meetings/library", "POST"], ["calendar/meetings/files", "POST"], ["calendar/meetings/file-link", "POST"], ["calendar/meetings/workspace", "POST"], ["calendar/sync", "POST"], ["calendar/invitations", "POST"], ["calendar/invitations/decision", "POST"], ["calendar/invitations/draft", "POST"], ["gmail/todos", "GET"]]) {
+  for (const [path, method] of [["calendar/events", "POST"], ["calendar/schedule/today", "POST"], ["calendar/schedule/availability", "POST"], ["calendar/schedule/event", "POST"], ["calendar/schedule/brief", "POST"], ["calendar/insights", "POST"], ["calendar/meetings/library", "POST"], ["calendar/meetings/files", "POST"], ["calendar/meetings/file-link", "POST"], ["calendar/meetings/workspace", "POST"], ["calendar/sync", "POST"], ["calendar/invitations", "POST"], ["calendar/invitations/decision", "POST"], ["calendar/invitations/draft", "POST"], ["gmail/todos", "GET"]]) {
     await expect(ownerPodRequest(path!, { method }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   }
   connection.session.role = "app";
@@ -262,11 +266,13 @@ it("admits typed Calendar/Mail reads only with app pkm.read authority and exact 
   await ownerPodRequest("calendar/events", { method: "POST", body: "{}" }, ports);
   await ownerPodRequest("calendar/schedule/today", { method: "POST", body: "{}" }, ports);
   await ownerPodRequest("calendar/schedule/availability", { method: "POST", body: "{}" }, ports);
+  await ownerPodRequest("calendar/insights", { method: "POST", body: "{}" }, ports);
   await ownerPodRequest("gmail/todos", { method: "GET" }, ports);
-  expect(fetch).toHaveBeenCalledTimes(4);
+  expect(fetch).toHaveBeenCalledTimes(5);
   fetch.mockClear();
   await expect(ownerPodRequest("calendar/schedule/today", { method: "GET" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   await expect(ownerPodRequest("calendar/schedule/availability", { method: "GET" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
+  await expect(ownerPodRequest("calendar/insights", { method: "GET" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   await expect(ownerPodRequest("gmail/todos", { method: "POST" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   await expect(ownerPodRequest("calendar/events", { method: "GET" }, ports)).rejects.toThrow("POD_TASK_SOURCE_READ_REFUSED");
   expect(fetch).not.toHaveBeenCalled();

@@ -8,6 +8,10 @@ import {
   buildCircleJoinUrl,
   resolveCircleJoinOrigin,
 } from "@/lib/one-location/circle-join-url";
+import { AuthService } from "@/lib/services/auth-service";
+import { ConnectionsService } from "@/lib/services/connections-service";
+import { connectPersonName } from "@/lib/connections/person-label";
+import { CIRCLE_INVITE_BATCH_LIMIT } from "@/lib/one-location/circle-invite-contract";
 import { oneLocationErrorMessage } from "@/lib/one-location/error-message";
 import { OneLocationService } from "@/lib/one-location/service";
 import {
@@ -40,6 +44,35 @@ import type {
  * criterion and its own change. Renaming the client while the routes stay put
  * would be a large mechanical diff that asserts nothing.
  */
+
+/** Candidates for a Circle that has not been created. The invite write still checks eligibility. */
+export async function loadCircleDraftConnections(
+  ownerId: string | null,
+  options: { page: number; limit: number; query?: string },
+  isCurrent: () => boolean,
+): Promise<OneLocationCircleEligibleConnectionsPage> {
+  if (!ownerId || !isCurrent()) throw new DOMException("Circle draft retired.", "AbortError");
+  const idToken = await AuthService.getIdTokenWithRetry({ expectedUserId: ownerId });
+  if (!idToken || !isCurrent()) throw new DOMException("Circle draft retired.", "AbortError");
+  const result = await ConnectionsService.listConnectionsPage({ idToken, ...options, accountCheck: "observe" });
+  if (!isCurrent()) throw new DOMException("Circle draft retired.", "AbortError");
+  return {
+    eligibleConnections: result.items.map(person => ({
+      connectionId: person.connectionId,
+      userId: person.userId,
+      displayName: connectPersonName(person),
+      photoUrl: person.photoUrl,
+      connectedAt: person.createdAt,
+      connectedFromContacts: person.connectedFromContacts,
+      isRia: Boolean(person.isRia),
+    })),
+    pendingInvites: [],
+    remainingCapacity: CIRCLE_INVITE_BATCH_LIMIT,
+    page: result.page,
+    hasMore: result.hasMore,
+    totalCount: result.totalCount,
+  };
+}
 
 export type ConnectCircleActions = ReturnType<typeof createConnectCircleActions>;
 
@@ -191,6 +224,20 @@ export function createConnectCircleActions({
           inviteId,
         }),
       ),
+
+    setMemberRole: (circleId: string, memberUserId: string, role: "admin" | "member") =>
+      guard("Could not update member admin role.", async () => {
+        await OneLocationService.setNamedCircleMemberRole({
+          vaultOwnerToken,
+          circleId,
+          memberUserId,
+          role,
+        });
+        toast.success(
+          role === "admin" ? "Added as Circle admin." : "Removed as Circle admin.",
+          { className: connectTypography.toast },
+        );
+      }),
 
     removeMember: (circleId: string, memberUserId: string) =>
       guard("Could not remove that member.", async () => {

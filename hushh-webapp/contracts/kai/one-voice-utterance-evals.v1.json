@@ -102,7 +102,7 @@
       "id": "modal-layer-precedence",
       "category": "blocked",
       "utterance": "Start an analysis",
-      "context": {"route": "/one/kai?tab=analysis", "screen": "kai_analysis", "interaction_layer": "modal", "available_action_ids": []},
+      "context": {"route": "/one/finance?tab=analysis", "screen": "kai_analysis", "interaction_layer": "modal", "available_action_ids": []},
       "expected_action_id": null,
       "allowed_slots": [],
       "forbidden_directives": ["analysis.start"],

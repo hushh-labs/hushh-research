@@ -38,6 +38,7 @@ import {
   primeConnectorStatus,
   useGmailConnectorStatus,
 } from "@/lib/profile/gmail-connector-store";
+import { OwnerPodError } from "@/lib/services/owner-pod-crypto";
 import { AppBackgroundTaskService } from "@/lib/services/app-background-task-service";
 import { GmailReceiptsService } from "@/lib/services/gmail-receipts-service";
 import { getCachedGmailReceipts, primeCachedGmailReceipts } from "@/lib/profile/gmail-receipts-cache";
@@ -390,6 +391,29 @@ describe("gmail-connector-store", () => {
       expect(GmailReceiptsService.getStatus).toHaveBeenCalledTimes(2);
     } finally {
       errorSpy.mockRestore();
+      clearConnectorStatus(userId);
+    }
+  });
+
+  it("treats enrollment denied to the reviewer as an unavailable Mail status", async () => {
+    const userId = "user-pod-admission-denied";
+    const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.mocked(GmailReceiptsService.getStatus).mockRejectedValue(
+      new OwnerPodError("POD_ENROLLMENT_REQUIRES_OWNER_SESSION"),
+    );
+
+    try {
+      const { result } = renderHook(() => useGmailConnectorStatus({
+        userId,
+        idTokenProvider: async () => "id-token",
+      }));
+      await waitFor(() => expect(result.current.statusError).toBeTruthy());
+      expect(error).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith("[gmail-connector-store] Mail status requires an owner session.");
+    } finally {
+      error.mockRestore();
+      warn.mockRestore();
       clearConnectorStatus(userId);
     }
   });

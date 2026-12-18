@@ -1,18 +1,18 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { PortfolioReviewView } from "@/components/kai/views/portfolio-review-view";
-import { resetMarketCurrency, setMarketCurrencyRate, setMarketCurrencyRegion } from "@/lib/kai/market-currency-store";
-import { DashboardMasterView } from "@/components/kai/views/dashboard-master-view";
-import type { PortfolioData } from "@/components/kai/types/portfolio";
+import { PortfolioReviewView } from "@/components/finance/views/portfolio-review-view";
+import { resetMarketCurrency, setMarketCurrencyRate, setMarketCurrencyRegion } from "@/lib/finance/market-currency-store";
+import { DashboardMasterView } from "@/components/finance/views/dashboard-master-view";
+import type { PortfolioData } from "@/components/finance/types/portfolio";
 import { ApiService } from "@/lib/services/api-service";
 
 const saved = vi.hoisted(() => ({ domain: null as Record<string, unknown> | null, current: {} as Record<string, unknown>, cache: vi.fn(), reload: vi.fn() }));
-vi.mock("@/lib/kai/brokerage/use-portfolio-sources", () => ({ usePortfolioSources: ({ initialStatementPortfolio }: { initialStatementPortfolio: PortfolioData }) => ({
+vi.mock("@/lib/finance/brokerage/use-portfolio-sources", () => ({ usePortfolioSources: ({ initialStatementPortfolio }: { initialStatementPortfolio: PortfolioData }) => ({
   isLoading: false, statementPortfolio: initialStatementPortfolio, activePortfolio: initialStatementPortfolio,
   activeSource: "statement", availableSources: ["statement"], statementSnapshots: [], activeStatementSnapshotId: null,
   reload: saved.reload,
 }) }));
-vi.mock("@/lib/kai/ticker-universe-cache", () => ({ getTickerUniverseSnapshot: () => [], preloadTickerUniverse: async () => [], searchTickerUniverse: () => [], searchTickerUniverseRemote: async () => [] }));
+vi.mock("@/lib/finance/ticker-universe-cache", () => ({ getTickerUniverseSnapshot: () => [], preloadTickerUniverse: async () => [], searchTickerUniverse: () => [], searchTickerUniverseRemote: async () => [] }));
 vi.mock("@/hooks/use-auth", () => ({ useAuth: () => ({ user: { uid: "synthetic-owner" } }) }));
 vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultKey: "synthetic-memory-key", vaultOwnerToken: "synthetic-token", getVaultKey: () => "synthetic-memory-key", getVaultOwnerToken: () => "synthetic-token" }) }));
 vi.mock("@/lib/cache/cache-context", () => ({ useCache: () => ({ setPortfolioData: saved.cache }) }));
@@ -151,13 +151,13 @@ it.each([8245, 0])("targets filtered invalid entries and keeps the new stock dra
   expect(screen.getByRole("dialog")).toHaveAttribute("data-state", "closed");
   fireEvent.change(screen.getByLabelText("Search holdings"), { target: { value: "GOOG" } });
   expect(within(screen.getByTestId("portfolio-holdings-mobile-list")).queryByText("AAPL")).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Save holdings changes", exact: true, hidden: true }));
+  fireEvent.click(screen.getByTestId("holdings-top-save-btn"));
   if (initialCash === 0) {
     await waitFor(() => expect(screen.getByLabelText("Cash balance")).toHaveFocus());
     expect(saved.domain).toBeNull();
     fireEvent.change(screen.getByLabelText("Cash balance"), { target: { value: "8000" } });
     fireEvent.click(screen.getByRole("button", { name: "Save Changes", exact: true }));
-    fireEvent.click(screen.getByRole("button", { name: "Save holdings changes", exact: true, hidden: true }));
+    fireEvent.click(screen.getByTestId("holdings-top-save-btn"));
   }
   await waitFor(() => expect(screen.getByLabelText(/^Price/)).toHaveFocus());
   expect(screen.getByLabelText(/^Symbol/)).toHaveValue("AAPL");
@@ -166,7 +166,7 @@ it.each([8245, 0])("targets filtered invalid entries and keeps the new stock dra
   fireEvent.change(screen.getByLabelText(/^Price/), { target: { value: "100" } });
   fireEvent.click(screen.getByRole("button", { name: "Save Changes", exact: true }));
   expect(screen.getByRole("dialog")).toHaveAttribute("data-state", "closed");
-  fireEvent.click(screen.getByRole("button", { name: "Save holdings changes", exact: true, hidden: true }));
+  fireEvent.click(screen.getByTestId("holdings-top-save-btn"));
   const cash = initialCash || 8000;
   await waitFor(() => expect(saved.domain?.portfolio).toMatchObject({ total_value: 17000 + cash,
     cash_balance: cash, account_summary: { ending_value: 17000 + cash, cash_balance: cash, equities_value: 17000 },

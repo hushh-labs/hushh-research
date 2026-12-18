@@ -389,6 +389,10 @@ function resolvePrimaryMetric({
     };
   }
 
+  if (capabilityId === "files") {
+    return { value: "0", label: "actions" };
+  }
+
   const actionsDue =
     status.state === "completed" || status.state === "skipped" ? 0 : 1;
   return {

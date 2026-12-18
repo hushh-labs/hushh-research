@@ -46,7 +46,7 @@ import { useAgentDockSurface } from "@/components/agent/agent-dock";
 import { useNativeDockPort } from "@/components/agent/native-dock-port";
 import { useAuth } from "@/hooks/use-auth";
 import { isNative } from "@/lib/capacitor/platform";
-import { getKaiChromeState } from "@/lib/navigation/kai-chrome-state";
+import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import { isFoundationPublicRoute } from "@/lib/navigation/routes";
 import {
   useVoiceSessionState,

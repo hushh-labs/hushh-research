@@ -56,6 +56,10 @@ import { subscribeToConnectionGraphChanges } from "@/lib/connections/connection-
 import { DirectMessageEmojiPicker } from "@/components/direct-messages/direct-message-emoji-picker";
 import { MessageReactionMenu } from "@/components/app-ui/message-reaction-menu";
 import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
+import {
+  SWIPE_REPLY_THRESHOLD_PX,
+  useSwipeToReply,
+} from "@/lib/direct-messages/use-swipe-to-reply";
 import { DirectMessageVoiceRecorder } from "./direct-message-voice-recorder";
 import { DirectMessageVoicePlayer } from "./direct-message-voice-player";
 import { DirectMessageInboxRow } from "./direct-message-inbox-row";
@@ -82,7 +86,6 @@ import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
-  AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
@@ -95,6 +98,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Button } from "@/lib/morphy-ux/button";
+import { Button as AppButton } from "@/components/ui/button";
+import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   Archive,
@@ -151,12 +156,13 @@ import { requestAgentConversationAfterRoute } from "@/lib/agent/agent-voice-sett
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { morphyToast } from "@/lib/morphy-ux/morphy";
 import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { EmptyState } from "@/lib/morphy-ux/ui/surface-primitives";
 import { cn } from "@/lib/utils";
 
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
 import { chatReadIsBlocked, subscribeChatLayerChanges } from "@/lib/interaction/chat-read-visibility";
 import { useChatAlertVisibility } from "@/lib/notifications/chat-alert-visibility";
-import { useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 import styles from "./direct-messages-page.module.css";
 import { MessageDeliveryStatus } from "./message-delivery-status";
@@ -635,6 +641,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   }, []);
   const dockFrame = useAgentDockFrame();
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
+  const inboxSearchInputRef = useRef<HTMLInputElement | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const videoInputRef = useRef<HTMLInputElement | null>(null);
   const documentInputRef = useRef<HTMLInputElement | null>(null);
@@ -905,6 +912,9 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     500,
   );
   const cancelMessageLongPress = messageLongPress.cancel;
+  const messageSwipeReply = useSwipeToReply(
+    lane !== "people" || !hasRouteSelection || !isCurrentRead || pendingSelection || blockingLayer,
+  );
   const foreground = () => document.visibilityState === "visible" && appInteractionCoordinator.getLifecycleSnapshot().state === "active";
   const bottomIsUncovered = useCallback(() => {
     const marker = bottomRef.current?.getBoundingClientRect();
@@ -2216,6 +2226,28 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     setReplyingTo(message);
   };
 
+  const startSwipeReply = (message: DirectMessage) => {
+    if (
+      !isCurrentRead ||
+      pendingSelection ||
+      blockingLayer ||
+      message.deletedForEveryoneAt ||
+      message.conversationId !== activeConversationId ||
+      sendingSelections.current.has(draftScope) ||
+      sendAttempts.current.get(draftScope)?.unconfirmed
+    ) {
+      return;
+    }
+    setOpenMessageMenu(null);
+    setActiveMessageActions(null);
+    setComposerError(null);
+    replyDrafts.current.set(draftScope, message);
+    setReplyingTo(message);
+    requestAnimationFrame(() => {
+      composerRef.current?.focus();
+    });
+  };
+
   const startEditing = (message: DirectMessage) => {
     const opening = messageMenuOpening.current;
     if (!opening || opening.generation !== operationGeneration.current ||
@@ -2440,6 +2472,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     );
   }
 
+  const openNewChat = () => {
+    setNewChatQuery("");
+    setNewChatPage(1);
+    setNewChatPeople([]);
+    setNewChatHasMore(false);
+    setNewChatOpen(true);
+  };
   const hasPeopleCount = isCurrentInbox && successfulInboxOwner.current === userId;
   const peopleBadge = hasPeopleCount ? nextInboxCursor ? `${inboxItems.length}+` : inboxItems.length : "—";
   const peopleCountLabel = !hasPeopleCount ? "People count unavailable" : nextInboxCursor
@@ -2447,6 +2486,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const laneSwitcher = (
     <div className={styles.inboxLaneSwitcher}>
       <SegmentedTabs
+        variant="compact"
         value={lane}
         onValueChange={(next) => chooseLane(next as "people" | "circles")}
         ariaLabel="Message lanes"
@@ -2516,9 +2556,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             </div>
             <div className={styles.inboxHeaderActions}>
               {themeToggle}
-              <button type="button" className={styles.refreshButton} aria-label="New chat" onClick={() => {
-                setNewChatQuery(""); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false); setNewChatOpen(true);
-              }}><Plus className="h-5 w-5" aria-hidden="true" /></button>
+              <button type="button" className={styles.refreshButton} aria-label="New chat" onClick={openNewChat}><Plus className="h-5 w-5" aria-hidden="true" /></button>
               <button type="button" className={styles.refreshButton}
                 aria-label="Refresh conversations" aria-busy={listRefreshing}
                 onClick={() => { if (isFilteredInbox) void refreshFilteredInbox(); else void loadInbox({ preserveItems: true }); }} disabled={listLoading || listRefreshing}>
@@ -2531,15 +2569,29 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           </header>
           <div className={styles.inboxSearch}>
             <label className={styles.inboxSearchField}>
-              <Search className="h-4 w-4" aria-hidden="true" />
+              <Search className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span className="sr-only">Search conversations</span>
               <input
+                ref={inboxSearchInputRef}
                 type="search"
                 value={inboxSearch}
                 onChange={(event) => setInboxSearch(event.target.value)}
                 placeholder="Search messages or people"
                 aria-label="Search conversations"
               />
+              {inboxSearch ? (
+                <button
+                  type="button"
+                  className={styles.inboxSearchClear}
+                  aria-label="Clear conversation search"
+                  onClick={() => {
+                    setInboxSearch("");
+                    inboxSearchInputRef.current?.focus();
+                  }}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
             </label>
           </div>
           {laneSwitcher}
@@ -2590,14 +2642,21 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
             ) : null}
             {listError && listItems.length > 0 ? <p role="status" className="px-3 text-xs text-muted-foreground">Showing last loaded chats.</p> : null}
             {!listLoading && !listError && !listNextCursor && visibleConversations.length === 0 && (!normalizedInboxSearch || isFilteredInbox || !connectedSearch.loading && !connectedSearch.error && !connectedSearch.tooLong && !connectedSearch.hasMore && connectedPeople.length === 0) ? (
-              <div className={styles.emptyInbox}>
-                <MessageCircle className="h-7 w-7" aria-hidden="true" />
-                <h2>{inboxSearch ? "No matching chats" : isFilteredInbox ? inboxFilter === "unread" ? "No unread chats" : "No favorite chats" : "No chats yet"}</h2>
-                <p>{inboxSearch ? "Try another name or message." : isFilteredInbox ? "Your other chats are in All." : "Choose a connection to start chatting."}</p>
-                {isFilteredInbox ? <Button type="button" variant="none" effect="fade" className={quietStyles.action} onClick={() => setFilterChoice({ ownerId: userId, value: "all" })}>Show all chats</Button> : !inboxSearch ? <Button type="button" variant="none" effect="fade" className={cn(styles.newChatAction, quietStyles.action)} onClick={() => {
-                  setNewChatQuery(""); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false); setNewChatOpen(true);
-                }}>New chat</Button> : null}
-              </div>
+              <EmptyState
+                className={styles.inboxEmptyCard}
+                icon={<MessageCircle className="size-5" aria-hidden="true" />}
+                title={inboxSearch ? "No matching chats" : isFilteredInbox ? inboxFilter === "unread" ? "No unread chats" : "No favorite chats" : "No chats yet"}
+                description={inboxSearch ? "Try another name or message." : isFilteredInbox ? "Your other chats are in All." : "Choose a connection to start chatting."}
+                action={isFilteredInbox ? (
+                  <AppButton size="flow" className={styles.inboxEmptyAction} onClick={() => setFilterChoice({ ownerId: userId, value: "all" })}>
+                    Show all chats
+                  </AppButton>
+                ) : !inboxSearch ? (
+                  <AppButton size="flow" className={styles.inboxEmptyAction} onClick={openNewChat}>
+                    Start a new chat
+                  </AppButton>
+                ) : null}
+              />
             ) : null}
             {visibleConversations.map((conversation) => {
               const email = inboxChoiceDetails.get(`chat:${conversation.id}`);
@@ -2707,24 +2766,13 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
         <main className={styles.thread} aria-live="polite">
           {!hasRouteSelection ? (
             <section className={styles.selectThread} aria-label="Select a conversation">
-              <MessageCircle className="h-9 w-9" aria-hidden="true" />
-              <h2>Your messages</h2>
-              <p>Select a conversation to see the chat here.</p>
-              <Button
-                type="button"
-                variant="none"
-                effect="fade"
-                className={cn(styles.newChatAction, quietStyles.action)}
-                onClick={() => {
-                  setNewChatQuery("");
-                  setNewChatPage(1);
-                  setNewChatPeople([]);
-                  setNewChatHasMore(false);
-                  setNewChatOpen(true);
-                }}
-              >
-                Start a new chat
-              </Button>
+              <EmptyState
+                className={styles.emptyCard}
+                icon={<MessageCircle className="size-6" aria-hidden="true" />}
+                title="Your messages"
+                description="Select a conversation to see the chat here."
+                action={<AppButton size="flow" onClick={openNewChat}>Start a new chat</AppButton>}
+              />
             </section>
           ) : null}
           {hasRouteSelection ? (
@@ -2949,6 +2997,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   const opening = messageMenuOpening.current?.messageId === message.id &&
                     messageMenuOpening.current.conversationId === message.conversationId
                       ? messageMenuOpening.current : null;
+                  const isSwipingMessage = messageSwipeReply.state.messageId === message.id;
+                  const swipeOffsetX = isSwipingMessage ? messageSwipeReply.state.offsetX : 0;
+                  const swipeReleasing = isSwipingMessage && messageSwipeReply.state.releasing;
+                  const swipeProgress = Math.min(1, swipeOffsetX / SWIPE_REPLY_THRESHOLD_PX);
+                  const swipeThresholdReached = isSwipingMessage && messageSwipeReply.state.thresholdReached;
+                  const canSwipeReply = !message.deletedForEveryoneAt && canCompose && !sending && !hasUnconfirmedSend;
                   return (
                     <div key={message.id} className={styles.messageFeedItem} data-group-start={index === 0 || visibleMessages[index - 1]?.senderIsViewer !== message.senderIsViewer || isNewMessageDay(message, visibleMessages[index - 1])}>
                       {isNewMessageDay(message, visibleMessages[index - 1]) ? (
@@ -2971,6 +3025,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         data-actions-visible={
                           activeMessageActions === message.id ? "true" : undefined
                         }
+                        data-swipe-releasing={swipeReleasing || undefined}
+                        style={
+                          swipeOffsetX > 0 || swipeReleasing
+                            ? { transform: `translate3d(${swipeOffsetX}px, 0, 0)` }
+                            : undefined
+                        }
                         onPointerEnter={(event) => {
                           if (event.pointerType === "mouse" && !openMessageMenu &&
                             !window.matchMedia("(max-width: 767px), (hover: none)").matches) {
@@ -2989,11 +3049,33 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                           }
                         }}
                         onPointerDownCapture={messageLongPress.resetClick}
-                        onClickCapture={messageLongPress.consumeClick}
-                        onPointerDown={(event) => messageLongPress.start(event, () => openMessageActions(message))}
-                        onPointerMove={messageLongPress.move}
-                        onPointerUp={messageLongPress.cancel}
-                        onPointerCancel={messageLongPress.cancel}
+                        onClickCapture={(event) => {
+                          messageLongPress.consumeClick(event);
+                          messageSwipeReply.consumeClick(event);
+                        }}
+                        onPointerDown={(event) => {
+                          messageLongPress.start(event, () => openMessageActions(message));
+                          if (canSwipeReply) {
+                            messageSwipeReply.start(
+                              event,
+                              message.id,
+                              () => startSwipeReply(message),
+                              messageLongPress.cancel,
+                            );
+                          }
+                        }}
+                        onPointerMove={(event) => {
+                          messageLongPress.move(event);
+                          messageSwipeReply.move(event);
+                        }}
+                        onPointerUp={(event) => {
+                          messageLongPress.cancel();
+                          messageSwipeReply.end(event);
+                        }}
+                        onPointerCancel={(event) => {
+                          messageLongPress.cancel();
+                          messageSwipeReply.cancel(event);
+                        }}
                         onPointerLeave={(event) => {
                           messageLongPress.cancel();
                           if (event.pointerType === "mouse" && !openMessageMenu &&
@@ -3006,9 +3088,23 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         onContextMenu={(event) => {
                           event.preventDefault();
                           messageLongPress.cancel();
+                          messageSwipeReply.reset();
                           if (!pendingSelection && !blockingLayer) openMessageActions(message);
                         }}
                       >
+                        {isSwipingMessage && swipeOffsetX > 0 ? (
+                          <span
+                            className={styles.swipeReplyBadge}
+                            data-threshold-reached={swipeThresholdReached || undefined}
+                            aria-hidden="true"
+                            style={{
+                              opacity: swipeProgress,
+                              transform: `translateY(-50%) scale(${swipeThresholdReached ? 1.08 : 0.72 + 0.28 * swipeProgress})`,
+                            }}
+                          >
+                            <ArrowBendUpLeft weight="bold" className="h-4 w-4" aria-hidden="true" />
+                          </span>
+                        ) : null}
                         {!message.senderIsViewer ? (
                           <PeerProfileLink href={peerProfileHref} label={selectedLabel} className={styles.messageProfileLink}>
                           <ConnectionPersonAvatar
@@ -3293,8 +3389,15 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               </div>
 
                 {!atBottom && messages.length > 0 ? <Button type="button" variant="none" effect="fade" className={cn(styles.latestControl, quietStyles.action)} onClick={() => {
-                  atBottomRef.current = true; setAtBottom(true); if (messageListRef.current) messageListRef.current.scrollTop = messageListRef.current.scrollHeight; setReadRevision((value) => value + 1);
-                }}>Go to latest messages</Button> : null}
+                  atBottomRef.current = true; setAtBottom(true);
+                  const list = messageListRef.current;
+                  if (list) {
+                    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+                    if (typeof list.scrollTo === "function") list.scrollTo({ top: list.scrollHeight, behavior });
+                    else list.scrollTop = list.scrollHeight;
+                  }
+                  setReadRevision((value) => value + 1);
+                }}><ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />Go to latest messages</Button> : null}
             </>
           ) : null}
                   {lane === "people" ? <AgentDockPortal enabled visible={hasRouteSelection}
@@ -3557,7 +3660,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   if (!open) setDeleteRequest(null);
                 }}
               >
-                <AlertDialogContent size="sm" data-one-type-scale="16-14-12" data-messages-type-scale>
+                <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12" data-messages-type-scale>
                   <AlertDialogHeader>
                     <AlertDialogTitle>
                       {deleteRequest?.scope === "everyone"
@@ -3576,7 +3679,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       Yes, delete
                     </AlertDialogAction>
                   </AlertDialogFooter>
-                </AlertDialogContent>
+                </TaskAlertDialogContent>
               </AlertDialog>
         </main>
         <CircleMessagesPane active={lane === "circles"} theme={isDark ? "dark" : "light"}
@@ -3586,7 +3689,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       </section>
       <AlertDialog open={Boolean(chatDeleteRequest && chatDeleteRequest.ownerId === userId)}
         onOpenChange={open => { if (!open && !deletingChat) setChatDeleteRequest(null); }}>
-        <AlertDialogContent size="sm" data-one-type-scale="16-14-12" data-messages-type-scale>
+        <TaskAlertDialogContent taskSize="confirm" data-one-type-scale="16-14-12" data-messages-type-scale>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete chat with {chatDeleteRequest ? conversationLabel(chatDeleteRequest.conversation) : "this person"} for you only?</AlertDialogTitle>
             <AlertDialogDescription className="sr-only">Deletes this chat for you only.</AlertDialogDescription>
@@ -3597,49 +3700,51 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
               {deletingChat ? "Deleting…" : "Delete chat"}
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
       <Dialog modal open={newChatOpen} onOpenChange={setNewChatOpen}>
-        <DialogContent aria-modal="true" className={styles.newChatDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Choose a connection to message.">
+        <TaskDialogContent size="form" aria-modal="true" className={styles.newChatDialog} data-one-type-scale="16-14-12" data-messages-type-scale srDescription="Choose a connection to message.">
           <DialogHeader><DialogTitle>New chat</DialogTitle></DialogHeader>
-          <input type="search" aria-label="Search connections" placeholder="Search connections"
-            className={styles.newChatSearch} value={newChatQuery} onChange={(event) => {
-              setNewChatQuery(event.target.value); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false);
-            }} />
-          <div className={styles.newChatResults}>
-            {newChatLoading && !newChatPeople.length ? <p role="status">Loading connections…</p> : null}
-            {newChatError ? <p role="alert">Connections are unavailable. Try your search again.</p> : null}
-            {!newChatLoading && !newChatError && !newChatPeople.length ? (
-              <div className={styles.newChatEmpty}>
-                <p>No connections found.</p>
-                <Link
-                  href={ROUTES.CONNECT}
-                  className={quietStyles.action}
-                  onClick={() => setNewChatOpen(false)}
-                >
-                  Find people in Connect
-                </Link>
-              </div>
-            ) : null}
-            {newChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
-              aria-label={`Message ${person.displayName || "connection"}${newChatChoiceDetails.has(person.userId) ? `, ${newChatChoiceDetails.get(person.userId)}` : ""}`}
-              disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
-              <ConnectionPersonAvatar
-                userId={person.userId}
-                label={person.displayName || "Connection"}
-                photoUrl={person.photoUrl}
-                verified={person.isRia}
-                fromContacts={person.connectedFromContacts}
-                size="list"
-              />
-              <span><span className="block">{person.displayName || "Connection"}</span>
-                {newChatChoiceDetails.has(person.userId) ? <span className="block text-xs text-muted-foreground">{newChatChoiceDetails.get(person.userId)}</span> : null}
-              </span>
-            </PersonSelectionSurface>)}
-            {newChatHasMore ? <Button type="button" variant="none" effect="fade" className={cn(styles.newChatMore, quietStyles.action)} disabled={newChatLoading}
-              onClick={() => setNewChatPage((page) => page + 1)}>Load more</Button> : null}
-          </div>
-        </DialogContent>
+          <TaskSurfaceBody>
+            <input type="search" aria-label="Search connections" placeholder="Search connections"
+              className={styles.newChatSearch} value={newChatQuery} onChange={(event) => {
+                setNewChatQuery(event.target.value); setNewChatPage(1); setNewChatPeople([]); setNewChatHasMore(false);
+              }} />
+            <div className={styles.newChatResults}>
+              {newChatLoading && !newChatPeople.length ? <p role="status">Loading connections…</p> : null}
+              {newChatError ? <p role="alert">Connections are unavailable. Try your search again.</p> : null}
+              {!newChatLoading && !newChatError && !newChatPeople.length ? (
+                <div className={styles.newChatEmpty}>
+                  <p>No connections found.</p>
+                  <Link
+                    href={ROUTES.CONNECT}
+                    className={quietStyles.action}
+                    onClick={() => setNewChatOpen(false)}
+                  >
+                    Find people in Connect
+                  </Link>
+                </div>
+              ) : null}
+              {newChatPeople.map((person) => <PersonSelectionSurface type="button" key={person.userId} className={styles.newChatPerson}
+                aria-label={`Message ${person.displayName || "connection"}${newChatChoiceDetails.has(person.userId) ? `, ${newChatChoiceDetails.get(person.userId)}` : ""}`}
+                disabled={!person.publicPersonRef} onClick={() => openConnectedPerson(person)}>
+                <ConnectionPersonAvatar
+                  userId={person.userId}
+                  label={person.displayName || "Connection"}
+                  photoUrl={person.photoUrl}
+                  verified={person.isRia}
+                  fromContacts={person.connectedFromContacts}
+                  size="list"
+                />
+                <span><span className="block">{person.displayName || "Connection"}</span>
+                  {newChatChoiceDetails.has(person.userId) ? <span className="block text-xs text-muted-foreground">{newChatChoiceDetails.get(person.userId)}</span> : null}
+                </span>
+              </PersonSelectionSurface>)}
+              {newChatHasMore ? <Button type="button" variant="none" effect="fade" className={cn(styles.newChatMore, quietStyles.action)} disabled={newChatLoading}
+                onClick={() => setNewChatPage((page) => page + 1)}>Load more</Button> : null}
+            </div>
+          </TaskSurfaceBody>
+        </TaskDialogContent>
       </Dialog>
       <DirectMessageMediaGalleryDialog
         open={mediaGalleryOpen}

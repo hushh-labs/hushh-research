@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Mail,
   Receipt,
+  RotateCcw,
   Trash2,
 } from "@/components/icons";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -140,25 +141,28 @@ function CircularCheckbox({
       role="checkbox"
       aria-checked={checked}
       aria-label={label}
+      data-todo-action={checked ? "restore" : "complete"}
       disabled={disabled}
       onClick={() => {
         hapticTick();
         onChange();
       }}
-      className={cn(
-        "h-11 w-11 disabled:cursor-wait",
-        checked
-          ? "!bg-[color:var(--app-accent)] !text-[color:var(--app-accent-fg)]"
-          : "!text-muted-foreground",
-      )}
+      className="group/todo-check h-10 w-10 shrink-0 !border-transparent !bg-transparent !shadow-none hover:!bg-transparent disabled:cursor-wait"
     >
       {checked ? (
-        <Check className="size-4" aria-hidden="true" />
+        <span
+          aria-hidden="true"
+          className="inline-flex size-[22px] items-center justify-center rounded-full border-[1.5px] border-[color:var(--app-accent)]/45 bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)] transition-colors group-hover/todo-check:border-[color:var(--app-accent)] group-hover/todo-check:bg-[color:var(--app-accent)] group-hover/todo-check:text-[color:var(--app-accent-fg)]"
+        >
+          <RotateCcw className="size-3" aria-hidden="true" />
+        </span>
       ) : (
         <span
           aria-hidden="true"
-          className="size-[18px] rounded-full border-[1.75px] border-foreground/30 transition-colors group-hover:border-foreground/55 dark:border-white/35"
-        />
+          className="inline-flex size-[22px] items-center justify-center rounded-full border-[1.5px] border-foreground/25 text-muted-foreground transition-colors group-hover/todo-check:border-[color:var(--app-accent)] group-hover/todo-check:bg-[color:var(--app-accent-tint)] group-hover/todo-check:text-[color:var(--app-accent)] dark:border-white/30"
+        >
+          <Check className="size-3.5" aria-hidden="true" />
+        </span>
       )}
     </ShellActionSurface>
   );
@@ -243,72 +247,71 @@ export function TodoRow({
     <div data-todo-item={task.id}>
       <div
         data-no-route-swipe
-        className="grid touch-pan-y grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 px-3 py-1.5"
+        className="grid touch-pan-y grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-1.5 px-2 py-2"
         {...swipe}
       >
-        <MediumRowLabel
-          as="h3"
-          data-profile-role="name"
-          className={cn(
-            "self-center break-words [overflow-wrap:anywhere]",
-            task.status === "done" && "text-muted-foreground line-through",
-          )}
-        >
-          {onOpen ? <button type="button" className="min-h-11 w-full text-left" disabled={saving} onClick={() => onOpen(task)}>{task.title}</button> : task.title}
-        </MediumRowLabel>
-        <div className="flex shrink-0 items-center">
+        <div className="pt-0.5">
           <CircularCheckbox
             checked={task.status === "done"}
             disabled={saving || readOnly}
             label={`Mark ${task.title} as ${task.status === "done" ? "not completed" : "completed"}`}
             onChange={() => onToggle(task, task.status !== "done")}
           />
-          <ShellActionSurface
-            className="h-11 w-11 hover:text-destructive"
-            aria-label={`Delete ${task.title}`}
-            onClick={(event) => onDelete(task, event.currentTarget)}
-            disabled={saving || readOnly}
-          >
-            <Trash2 className="size-4" aria-hidden="true" />
-          </ShellActionSurface>
         </div>
-        {time || source || task.link ? (
-          <div className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-            {time ? (
-              <CaptionText
-                data-profile-role="description"
-                className={cn(
-                  "inline-flex items-center gap-1.5 tabular-nums !text-[color:var(--app-secondary-label)]",
-                  isOverdue(task) && "!text-destructive",
-                )}
+        <div className="min-w-0">
+          <MediumRowLabel
+            as="h3"
+            data-profile-role="name"
+            className={cn(
+              "break-words [overflow-wrap:anywhere]",
+              task.status === "done" && "text-muted-foreground line-through",
+            )}
+          >
+            {onOpen ? (
+              <button
+                type="button"
+                className="min-h-10 w-full py-1.5 text-left"
+                disabled={saving}
+                onClick={() => onOpen(task)}
               >
-                <Clock className="size-3.5" aria-hidden="true" />
-                {time}
-              </CaptionText>
-            ) : null}
-            {source ? (
-              <CaptionText data-profile-role="description" className="inline-flex items-center gap-1.5 !text-[color:var(--app-secondary-label)]">
-                {source === "calendar" ? (
-                  <Calendar className="size-3.5" aria-hidden="true" />
-                ) : source === "gmail" ? (
-                  <Mail className="size-3.5" aria-hidden="true" />
-                ) : (
-                  <ClipboardCheck className="size-3.5" aria-hidden="true" />
-                )}
-                {TODO_SOURCE_LABELS[source]}
-              </CaptionText>
-            ) : null}
-            {task.link ? (
-              <Button
-                asChild
-                variant="none"
-                effect="fade"
-                size="compact"
-                data-profile-role="action"
-                className="ml-auto min-h-11 !px-2 !text-[color:var(--app-accent)]"
-              >
-                {task.link.startsWith("/") ? (
-                  <Link href={task.link} aria-label={`Open ${task.title}`}>
+                {task.title}
+              </button>
+            ) : (
+              <span className="block py-2">{task.title}</span>
+            )}
+          </MediumRowLabel>
+          {time || source || task.link ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 pb-0.5">
+              {time ? (
+                <CaptionText
+                  data-profile-role="description"
+                  className="inline-flex items-center gap-1 tabular-nums !text-[color:var(--app-secondary-label)]"
+                >
+                  <Clock className="size-3.5" aria-hidden="true" />
+                  {time}
+                </CaptionText>
+              ) : null}
+              {source ? (
+                <CaptionText data-profile-role="description" className="inline-flex items-center gap-1 !text-[color:var(--app-secondary-label)]">
+                  {source === "calendar" ? (
+                    <Calendar className="size-3.5" aria-hidden="true" />
+                  ) : source === "gmail" ? (
+                    <Mail className="size-3.5" aria-hidden="true" />
+                  ) : (
+                    <ClipboardCheck className="size-3.5" aria-hidden="true" />
+                  )}
+                  {TODO_SOURCE_LABELS[source]}
+                </CaptionText>
+              ) : null}
+              {task.link ? (
+                task.link.startsWith("/") ? (
+                  <Link
+                    href={task.link}
+                    data-profile-role="action"
+                    data-todo-link-action="inline"
+                    aria-label={`Open ${task.title}`}
+                    className="inline-flex min-h-7 items-center gap-1 rounded-full px-1.5 py-0.5 text-[13px] font-medium leading-4 text-[color:var(--app-accent)] transition-opacity hover:opacity-80 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+                  >
                     Open
                   </Link>
                 ) : (
@@ -316,24 +319,37 @@ export function TodoRow({
                     href={task.link}
                     target="_blank"
                     rel="noreferrer"
+                    data-profile-role="action"
+                    data-todo-link-action="inline"
                     aria-label={`${source === "calendar" ? "Join" : "Open"} ${task.title}`}
+                    className="inline-flex min-h-7 items-center gap-1 rounded-full px-1.5 py-0.5 text-[13px] font-medium leading-4 text-[color:var(--app-accent)] transition-opacity hover:opacity-80 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
                   >
                     {source === "calendar" ? "Join" : "Open"}
                     <ExternalLink
-                      className="ml-1 size-3.5"
+                      className="size-3.5 shrink-0"
                       aria-hidden="true"
                     />
                   </a>
-                )}
-              </Button>
-            ) : null}
-          </div>
-        ) : null}
-        {task.notes ? (
-          <HelperText as="p" data-profile-role="description" className="col-span-2 mt-1 break-words [overflow-wrap:anywhere]">
-            {task.notes}
-          </HelperText>
-        ) : null}
+                )
+              ) : null}
+            </div>
+          ) : null}
+          {task.notes ? (
+            <HelperText as="p" data-profile-role="description" className="mt-0.5 break-words [overflow-wrap:anywhere]">
+              {task.notes}
+            </HelperText>
+          ) : null}
+        </div>
+        <div className="pt-0.5">
+          <ShellActionSurface
+            className="h-10 w-10 shrink-0 !border-transparent !bg-transparent text-muted-foreground !shadow-none hover:!bg-destructive/10 hover:text-destructive"
+            aria-label={`Delete ${task.title}`}
+            onClick={(event) => onDelete(task, event.currentTarget)}
+            disabled={saving || readOnly}
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
+          </ShellActionSurface>
+        </div>
       </div>
     </div>
   );

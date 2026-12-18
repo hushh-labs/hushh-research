@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
-from api.routes.kai import gmail
+from api.routes.finance import gmail
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
 
 

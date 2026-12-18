@@ -469,6 +469,14 @@ async def run_mail(
 
     connection = PodGmailConnection(owner, local_grant=held)
 
+    if operation == "trash-target":
+        key = await asyncio.to_thread(resolve_pod_log_key)
+        source = open_source_id(selection.source, owner_user_id=owner, key=key)
+        if source.account != held.gmail_mailbox_id:
+            raise _refuse(409, "MAIL_ACCOUNT_CHANGED")
+        await current()
+        return source.message_id, connection, held
+
     def new_reader():
         from hushh_mcp.services.mail_overview import OverviewMailReader
 

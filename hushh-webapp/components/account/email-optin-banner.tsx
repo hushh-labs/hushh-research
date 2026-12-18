@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Mail, X } from "@/components/icons";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/hooks/use-auth";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
+import { loadLiveShareEntries } from "@/lib/one-location/live-share-session";
 import { useLifecycleEmailPreference } from "./use-lifecycle-email-preference";
 import { useMarketingPreference } from "./use-marketing-preference";
 import {
@@ -41,12 +42,24 @@ export function EmailOptInBanner() {
   const { user, userId, loading: authLoading, sessionVerificationRequired } = useAuth();
 
   const normalizedPath = normalizeStaticExportPathname(pathname ?? "");
-  const isAccountSettings =
-    normalizedPath === ROUTES.PROFILE_ACCOUNT ||
-    normalizedPath.startsWith(`${ROUTES.PROFILE_ACCOUNT}/`);
+  // Account settings already holds these choices. Location screens carry live
+  // sharing controls this banner must never cover.
+  const isQuietRoute = [ROUTES.PROFILE_ACCOUNT, ROUTES.ONE_LOCATION].some(
+    (route) => normalizedPath === route || normalizedPath.startsWith(`${route}/`),
+  );
+  // Checked again on each navigation, so the offer returns once sharing ends.
+  const isSharingLocation = useMemo(
+    () => Boolean(normalizedPath && userId && loadLiveShareEntries(userId).length),
+    [normalizedPath, userId],
+  );
 
   const activeOwnerId =
-    !authLoading && user && userId && !sessionVerificationRequired && !isAccountSettings
+    !authLoading &&
+    user &&
+    userId &&
+    !sessionVerificationRequired &&
+    !isQuietRoute &&
+    !isSharingLocation
       ? userId
       : null;
 

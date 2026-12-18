@@ -351,3 +351,23 @@
   min-height: 44px;
   padding: 0 4px;
 }
+
+/* File and card requests use the shared form measure and action heights. */
+.frame.frame.frame:is([data-request-dialog="files"], [data-request-dialog="card"]) {
+  --task-surface-width: 560px;
+  --task-surface-pad: 18px;
+  border-radius: 18px;
+}
+.frame:is([data-request-dialog="files"], [data-request-dialog="card"]) .header.header {
+  padding: 18px;
+}
+.frame:is([data-request-dialog="files"], [data-request-dialog="card"]) .header :global([data-slot="dialog-title"]) {
+  --one-type-title-size: 20px;
+  --one-type-title-line: 28px;
+  --one-type-title-weight: 600;
+  --foundation-headline-size: 20px;
+  font-size: 20px;
+  font-weight: 600;
+}
+.frame:is([data-request-dialog="files"], [data-request-dialog="card"]) .actions :global([data-action-priority="primary"]) > :is(button, a) { min-height: 50px; }
+.frame:is([data-request-dialog="files"], [data-request-dialog="card"]) .actions :global([data-action-priority="secondary"]) > :is(button, a) { min-height: 44px; padding-block: 8px; }

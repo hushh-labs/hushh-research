@@ -2622,6 +2622,7 @@
         "RIA"
       ],
       "route_prefixes": [
+        "/one/finance",
         "/one/kai",
         "/ria",
         "/marketplace"
@@ -4104,6 +4105,360 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
+        "policy": "device-resource",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "market_data",
+          "financial_resource"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-kai-home",
+      "page_file": "app/one/finance/page.tsx",
+      "pathname": "/one/finance",
+      "route_mode": "standard",
+      "semantic_routes": [
+        {
+          "canonical_url": "/one/finance?tab=analysis",
+          "id": "finance.analysis",
+          "lifecycle": "canonical",
+          "pathname": "/one/finance",
+          "query": {
+            "tab": "analysis"
+          },
+          "tab_set": "finance"
+        },
+        {
+          "canonical_url": "/one/finance?tab=market",
+          "id": "finance.market",
+          "lifecycle": "canonical",
+          "pathname": "/one/finance",
+          "query": {
+            "tab": "market"
+          },
+          "tab_set": "finance"
+        },
+        {
+          "canonical_url": "/one/finance?tab=portfolio",
+          "id": "finance.portfolio",
+          "lifecycle": "canonical",
+          "pathname": "/one/finance",
+          "query": {
+            "tab": "portfolio"
+          },
+          "tab_set": "finance"
+        }
+      ],
+      "voice": {
+        "action_ids": [
+          "analysis.back_to_history",
+          "analysis.cancel_active",
+          "analysis.confirm_preview",
+          "analysis.open_debate_tab",
+          "analysis.open_detailed_tab",
+          "analysis.open_summary_tab",
+          "analysis.resume_active",
+          "analysis.start",
+          "market.sectors.show_all",
+          "market.sectors.show_day",
+          "market.sectors.show_highlights",
+          "market.sectors.show_week",
+          "market.stock.quote.retry",
+          "market.stocks.retry",
+          "route.back",
+          "route.kai_home",
+          "route.kai_portfolio_allocation",
+          "route.kai_portfolio_holdings",
+          "route.kai_portfolio_performance",
+          "route.kai_portfolio_sources"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.finance"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "market_data",
+          "financial_resource"
+        ]
+      },
+      "implementation_override": {
+        "canonical_url": "/one/finance?tab=analysis",
+        "kind": "redirect_with_shared_feature_module",
+        "pathname": "/one/finance/analysis",
+        "reason": "The compatibility page redirects by default while the canonical Finance tab mounts its named feature export.",
+        "shared_feature_export": "KaiAnalysisPageContent"
+      },
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-kai-home",
+      "page_file": "app/one/finance/analysis/page.tsx",
+      "pathname": "/one/finance/analysis",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [
+          "analysis.cancel_active",
+          "analysis.resume_active",
+          "analysis.start",
+          "route.analysis_history",
+          "route.kai_analysis"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.finance.analysis"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "market_data",
+          "financial_resource"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-kai-import",
+      "page_file": "app/one/finance/import/page.tsx",
+      "pathname": "/one/finance/import",
+      "route_mode": "flow",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [
+          "route.kai_import"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.finance.import"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [
+        {
+          "backend_endpoint_family": "/api/finance/market/news/*",
+          "native_transport": "CapacitorHttp direct backend via ApiService.apiFetch on native",
+          "nextjs_api_route": "/api/finance/{path*}",
+          "nextjs_proxy_file": "app/api/finance/[...path]/route.ts",
+          "service_file": "lib/finance/finance-market-news-resource.ts",
+          "service_methods": [
+            "getStaleFirst",
+            "refresh",
+            "invalidateUser"
+          ]
+        }
+      ],
+      "cache": {
+        "policy": "device-resource",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "market_data"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-kai-news",
+      "page_file": "app/one/finance/news/page.tsx",
+      "pathname": "/one/finance/news",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [
+          "route.kai_news"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.finance.news"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "auth_state"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-kai-plaid-return",
+      "page_file": "app/one/finance/plaid/oauth/return/page.tsx",
+      "pathname": "/one/finance/plaid/oauth/return",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.finance.plaid.oauth.return"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "none",
+        "refresh_trigger": "none",
+        "resource_classes": [
+          "market_data",
+          "financial_resource"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-kai-home",
+      "page_file": "app/one/finance/portfolio/page.tsx",
+      "pathname": "/one/finance/portfolio",
+      "route_mode": "redirect",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.finance.portfolio"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "market_data",
+          "financial_resource"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-kai-portfolio-allocation",
+      "page_file": "app/one/finance/portfolio/allocation/page.tsx",
+      "pathname": "/one/finance/portfolio/allocation",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [
+          "route.kai_portfolio_allocation"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.finance.portfolio.allocation"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "market_data",
+          "financial_resource"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-kai-portfolio-analysis",
+      "page_file": "app/one/finance/portfolio/analysis/page.tsx",
+      "pathname": "/one/finance/portfolio/analysis",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [
+          "finance.advisor.recommend",
+          "route.kai_portfolio_analysis"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.finance.portfolio.analysis"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "market_data",
+          "financial_resource"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-kai-portfolio-holdings",
+      "page_file": "app/one/finance/portfolio/holdings/page.tsx",
+      "pathname": "/one/finance/portfolio/holdings",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [
+          "route.kai_portfolio_holdings"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.finance.portfolio.holdings"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "market_data",
+          "financial_resource"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-kai-portfolio-performance",
+      "page_file": "app/one/finance/portfolio/performance/page.tsx",
+      "pathname": "/one/finance/portfolio/performance",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [
+          "route.kai_portfolio_performance"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.finance.portfolio.performance"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "market_data",
+          "financial_resource"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-kai-portfolio-sources",
+      "page_file": "app/one/finance/portfolio/sources/page.tsx",
+      "pathname": "/one/finance/portfolio/sources",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [
+          "route.kai_portfolio_sources"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.one.finance.portfolio.sources"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
         "policy": "secure-resource",
         "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
         "resource_classes": [
@@ -4200,8 +4555,8 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
-        "policy": "device-resource",
-        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "policy": "none",
+        "refresh_trigger": "none",
         "resource_classes": [
           "market_data",
           "financial_resource"
@@ -4212,62 +4567,10 @@
       "native_surface_id": "native-route-kai-home",
       "page_file": "app/one/kai/page.tsx",
       "pathname": "/one/kai",
-      "route_mode": "standard",
-      "semantic_routes": [
-        {
-          "canonical_url": "/one/kai?tab=analysis",
-          "id": "finance.analysis",
-          "lifecycle": "canonical",
-          "pathname": "/one/kai",
-          "query": {
-            "tab": "analysis"
-          },
-          "tab_set": "finance"
-        },
-        {
-          "canonical_url": "/one/kai?tab=market",
-          "id": "finance.market",
-          "lifecycle": "canonical",
-          "pathname": "/one/kai",
-          "query": {
-            "tab": "market"
-          },
-          "tab_set": "finance"
-        },
-        {
-          "canonical_url": "/one/kai?tab=portfolio",
-          "id": "finance.portfolio",
-          "lifecycle": "canonical",
-          "pathname": "/one/kai",
-          "query": {
-            "tab": "portfolio"
-          },
-          "tab_set": "finance"
-        }
-      ],
+      "route_mode": "redirect",
+      "semantic_routes": [],
       "voice": {
-        "action_ids": [
-          "analysis.back_to_history",
-          "analysis.cancel_active",
-          "analysis.confirm_preview",
-          "analysis.open_debate_tab",
-          "analysis.open_detailed_tab",
-          "analysis.open_summary_tab",
-          "analysis.resume_active",
-          "analysis.start",
-          "market.sectors.show_all",
-          "market.sectors.show_day",
-          "market.sectors.show_highlights",
-          "market.sectors.show_week",
-          "market.stock.quote.retry",
-          "market.stocks.retry",
-          "route.back",
-          "route.kai_home",
-          "route.kai_portfolio_allocation",
-          "route.kai_portfolio_holdings",
-          "route.kai_portfolio_performance",
-          "route.kai_portfolio_sources"
-        ],
+        "action_ids": [],
         "delegate_agent_ids": [],
         "playbook_id": "route.one.kai"
       }
@@ -4276,34 +4579,22 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
-        "policy": "memory-only",
-        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "policy": "none",
+        "refresh_trigger": "none",
         "resource_classes": [
           "market_data",
           "financial_resource"
         ]
       },
-      "implementation_override": {
-        "canonical_url": "/one/kai?tab=analysis",
-        "kind": "redirect_with_shared_feature_module",
-        "pathname": "/one/kai/analysis",
-        "reason": "The compatibility page redirects by default while the canonical Finance tab mounts its named feature export.",
-        "shared_feature_export": "KaiAnalysisPageContent"
-      },
+      "implementation_override": null,
       "lifecycle": "canonical",
       "native_surface_id": "native-route-kai-home",
       "page_file": "app/one/kai/analysis/page.tsx",
       "pathname": "/one/kai/analysis",
-      "route_mode": "standard",
+      "route_mode": "redirect",
       "semantic_routes": [],
       "voice": {
-        "action_ids": [
-          "analysis.cancel_active",
-          "analysis.resume_active",
-          "analysis.start",
-          "route.analysis_history",
-          "route.kai_analysis"
-        ],
+        "action_ids": [],
         "delegate_agent_ids": [],
         "playbook_id": "route.one.kai.analysis"
       }
@@ -4336,8 +4627,8 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
-        "policy": "memory-only",
-        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "policy": "none",
+        "refresh_trigger": "none",
         "resource_classes": [
           "market_data",
           "financial_resource"
@@ -4348,12 +4639,10 @@
       "native_surface_id": "native-route-kai-import",
       "page_file": "app/one/kai/import/page.tsx",
       "pathname": "/one/kai/import",
-      "route_mode": "flow",
+      "route_mode": "redirect",
       "semantic_routes": [],
       "voice": {
-        "action_ids": [
-          "route.kai_import"
-        ],
+        "action_ids": [],
         "delegate_agent_ids": [],
         "playbook_id": "route.one.kai.import"
       }
@@ -4408,23 +4697,10 @@
     },
     {
       "alias": null,
-      "api_dependencies": [
-        {
-          "backend_endpoint_family": "/api/kai/market/news/*",
-          "native_transport": "CapacitorHttp direct backend via ApiService.apiFetch on native",
-          "nextjs_api_route": "/api/kai/{path*}",
-          "nextjs_proxy_file": "app/api/kai/[...path]/route.ts",
-          "service_file": "lib/kai/kai-market-news-resource.ts",
-          "service_methods": [
-            "getStaleFirst",
-            "refresh",
-            "invalidateUser"
-          ]
-        }
-      ],
+      "api_dependencies": [],
       "cache": {
-        "policy": "device-resource",
-        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "policy": "none",
+        "refresh_trigger": "none",
         "resource_classes": [
           "market_data"
         ]
@@ -4434,12 +4710,10 @@
       "native_surface_id": "native-route-kai-news",
       "page_file": "app/one/kai/news/page.tsx",
       "pathname": "/one/kai/news",
-      "route_mode": "standard",
+      "route_mode": "redirect",
       "semantic_routes": [],
       "voice": {
-        "action_ids": [
-          "route.kai_news"
-        ],
+        "action_ids": [],
         "delegate_agent_ids": [],
         "playbook_id": "route.one.kai.news"
       }
@@ -4543,8 +4817,8 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
-        "policy": "memory-only",
-        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "policy": "none",
+        "refresh_trigger": "none",
         "resource_classes": [
           "market_data",
           "financial_resource"
@@ -4555,12 +4829,10 @@
       "native_surface_id": "native-route-kai-portfolio-allocation",
       "page_file": "app/one/kai/portfolio/allocation/page.tsx",
       "pathname": "/one/kai/portfolio/allocation",
-      "route_mode": "standard",
+      "route_mode": "redirect",
       "semantic_routes": [],
       "voice": {
-        "action_ids": [
-          "route.kai_portfolio_allocation"
-        ],
+        "action_ids": [],
         "delegate_agent_ids": [],
         "playbook_id": "route.one.kai.portfolio.allocation"
       }
@@ -4569,8 +4841,8 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
-        "policy": "memory-only",
-        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "policy": "none",
+        "refresh_trigger": "none",
         "resource_classes": [
           "market_data",
           "financial_resource"
@@ -4581,13 +4853,10 @@
       "native_surface_id": "native-route-kai-portfolio-analysis",
       "page_file": "app/one/kai/portfolio/analysis/page.tsx",
       "pathname": "/one/kai/portfolio/analysis",
-      "route_mode": "standard",
+      "route_mode": "redirect",
       "semantic_routes": [],
       "voice": {
-        "action_ids": [
-          "finance.advisor.recommend",
-          "route.kai_portfolio_analysis"
-        ],
+        "action_ids": [],
         "delegate_agent_ids": [],
         "playbook_id": "route.one.kai.portfolio.analysis"
       }
@@ -4596,8 +4865,8 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
-        "policy": "memory-only",
-        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "policy": "none",
+        "refresh_trigger": "none",
         "resource_classes": [
           "market_data",
           "financial_resource"
@@ -4608,12 +4877,10 @@
       "native_surface_id": "native-route-kai-portfolio-holdings",
       "page_file": "app/one/kai/portfolio/holdings/page.tsx",
       "pathname": "/one/kai/portfolio/holdings",
-      "route_mode": "standard",
+      "route_mode": "redirect",
       "semantic_routes": [],
       "voice": {
-        "action_ids": [
-          "route.kai_portfolio_holdings"
-        ],
+        "action_ids": [],
         "delegate_agent_ids": [],
         "playbook_id": "route.one.kai.portfolio.holdings"
       }
@@ -4622,8 +4889,8 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
-        "policy": "memory-only",
-        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "policy": "none",
+        "refresh_trigger": "none",
         "resource_classes": [
           "market_data",
           "financial_resource"
@@ -4634,12 +4901,10 @@
       "native_surface_id": "native-route-kai-portfolio-performance",
       "page_file": "app/one/kai/portfolio/performance/page.tsx",
       "pathname": "/one/kai/portfolio/performance",
-      "route_mode": "standard",
+      "route_mode": "redirect",
       "semantic_routes": [],
       "voice": {
-        "action_ids": [
-          "route.kai_portfolio_performance"
-        ],
+        "action_ids": [],
         "delegate_agent_ids": [],
         "playbook_id": "route.one.kai.portfolio.performance"
       }
@@ -4648,8 +4913,8 @@
       "alias": null,
       "api_dependencies": [],
       "cache": {
-        "policy": "memory-only",
-        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "policy": "none",
+        "refresh_trigger": "none",
         "resource_classes": [
           "market_data",
           "financial_resource"
@@ -4660,12 +4925,10 @@
       "native_surface_id": "native-route-kai-portfolio-sources",
       "page_file": "app/one/kai/portfolio/sources/page.tsx",
       "pathname": "/one/kai/portfolio/sources",
-      "route_mode": "standard",
+      "route_mode": "redirect",
       "semantic_routes": [],
       "voice": {
-        "action_ids": [
-          "route.kai_portfolio_sources"
-        ],
+        "action_ids": [],
         "delegate_agent_ids": [],
         "playbook_id": "route.one.kai.portfolio.sources"
       }
@@ -5956,6 +6219,33 @@
         ],
         "delegate_agent_ids": [],
         "playbook_id": "route.profile.preferences.device"
+      }
+    },
+    {
+      "alias": null,
+      "api_dependencies": [],
+      "cache": {
+        "policy": "memory-only",
+        "refresh_trigger": "stale-aware background refresh; explicit user refresh may force",
+        "resource_classes": [
+          "unknown"
+        ]
+      },
+      "implementation_override": null,
+      "lifecycle": "canonical",
+      "native_surface_id": "native-route-profile",
+      "page_file": "app/one/profile/preferences/finance/page.tsx",
+      "pathname": "/one/profile/preferences/finance",
+      "route_mode": "standard",
+      "semantic_routes": [],
+      "voice": {
+        "action_ids": [
+          "help.open_examples",
+          "route.profile_preferences_panel",
+          "route.voice_settings"
+        ],
+        "delegate_agent_ids": [],
+        "playbook_id": "route.profile.preferences.finance"
       }
     },
     {
@@ -7753,27 +8043,27 @@
   "schema_version": "hushh.runtime_topology_index.v1",
   "source_sha256": {
     "a2a_scope_map": "a485c2152c81131c0483e42780697322248f448814393871c537fd071e014ca0",
-    "action_gateway": "3c2f92ab1a4069640cf7297fc777f408a58ca47bd9ffc23d04be3a9714db8235",
-    "agent_registry": "738697452cb5a62c094dd6fdfd12c7d38758dc2817bb1430446c8eba97415b3d",
-    "cache_manifest": "52324f02ad70b85adf668b24a4d9fd15a6ddd6a2be1460b833c6bd41f2095205",
+    "action_gateway": "9fdff5e474533974c9dcff52e82545eadfac34f59df09681c149a466ecd5d9f9",
+    "agent_registry": "7c2f1c495ba1cce89d7f084bcb2915aaf724fe0d1df537d9ccbac412f68fd42e",
+    "cache_manifest": "955d9691107381628b71b433b14c582ff75fd9a785985fa127d4540127f3587f",
     "data_plane": "03c5e1633be1522f877798c6679d82426e6c1c811ece26b4680e9153f7d42443",
     "in_process_dispatch": "f53996118ff741cf030fb48727736e31a99bcd2ba764712aaa15801b33278e28",
-    "one_specialist_tools": "b47b6e3edc9682948568d3195a0dc3087da242d5f6166e7b6482890de64681a4",
-    "route_index": "0cae9f61a6df7c78c5ff6763e5b9ebe510c114723efcfabf8db66741d8fbebe9",
-    "route_layout": "697a7ad1674b2c27c7f81469aa9800b5f6231f6bcba7568276afeac6f2e72f0a",
-    "surface_map": "9ac26a0408558f8d47d01995fac19df32ea6e96573e1b90483b5515a69ec8fc5",
-    "topology_contract": "f7648e6890e00ada03ed0a52648c819e937d33aa956a0cfb146629a1908e2779",
+    "one_specialist_tools": "d8023aa08347266f1efbc632588dab3b1584fd549f176ce24f4cc764f40e457a",
+    "route_index": "554baea374b55c5cce8270b99c1d53c91a9011843f594276310afbff73c165f5",
+    "route_layout": "516950dce657597627efdb5217b730ac08cdef9cf7401b64205cfe82b901f40d",
+    "surface_map": "241c20e1424657e8f51915f4083babc31928d30a5f3ebcda514fc94df0bb7ea1",
+    "topology_contract": "f308ff6ee829c0b50d16bed353809d0f5a3339854235af4f57794079e1261f69",
     "world_model_compat": "10fc27eefad30ff56c69ef71a8953b727ab323a6e982ec783711fbbe1c1ee425"
   },
   "summary": {
     "a2a_scope_gated_agents": 5,
-    "actions": 375,
+    "actions": 373,
     "agents": 24,
     "aliases": 4,
     "decision_required": 2,
     "in_process_specialists": 7,
     "one_specialist_tools": 6,
-    "physical_routes": 171,
+    "physical_routes": 183,
     "semantic_routes": 17,
     "table_families": 153
   }

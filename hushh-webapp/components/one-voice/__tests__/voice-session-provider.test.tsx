@@ -43,6 +43,9 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("next/navigation", () => ({ usePathname: () => harness.pathname }));
+vi.mock("@/lib/agent/main-chat-location-contract", () => ({
+  MAIN_CHAT_LOCATION_ENABLED: true,
+}));
 vi.mock("@/hooks/use-auth", () => ({
   useAuth: () => ({ user: harness.user, userId: harness.user?.uid ?? null }),
 }));
@@ -58,7 +61,7 @@ vi.mock("@/lib/services/api-service", () => ({
   ApiService: { getFirebaseIdToken: vi.fn(async () => "firebase-proof") },
   normalizeNativeBackendUrl: (value: string) => value,
 }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   getVoiceSurfaceMetadata: () => null,
 }));
 vi.mock("@/components/vault/vault-unlock-dialog", () => ({
@@ -1675,5 +1678,42 @@ describe("VoiceSessionProvider typed name edit", () => {
     expect(client.nameEdits.map(([id, name]) => [id, name])).toEqual([
       [CARD_ID, "Hush Garage V4"],
     ]);
+  });
+
+  it("F3: enables locationChatReview on /one/location and /one/location/* as well as Home, and omits it elsewhere", async () => {
+    harness.pathname = "/one/location";
+    const view = mount();
+    await act(async () => controller!.start());
+    expect(FakeClient.instances[0]!.options.auth()?.locationChatReview).toBe(true);
+    await act(async () => controller!.stop());
+
+    harness.pathname = "/one/location/map";
+    view.rerender(
+      <VoiceSessionProvider enabled deps={view.deps}>
+        <Probe />
+      </VoiceSessionProvider>,
+    );
+    await act(async () => controller!.start());
+    expect(FakeClient.instances[1]!.options.auth()?.locationChatReview).toBe(true);
+    await act(async () => controller!.stop());
+
+    harness.pathname = "/";
+    view.rerender(
+      <VoiceSessionProvider enabled deps={view.deps}>
+        <Probe />
+      </VoiceSessionProvider>,
+    );
+    await act(async () => controller!.start());
+    expect(FakeClient.instances[2]!.options.auth()?.locationChatReview).toBe(true);
+    await act(async () => controller!.stop());
+
+    harness.pathname = "/one/connect";
+    view.rerender(
+      <VoiceSessionProvider enabled deps={view.deps}>
+        <Probe />
+      </VoiceSessionProvider>,
+    );
+    await act(async () => controller!.start());
+    expect(FakeClient.instances[3]!.options.auth()?.locationChatReview).toBeUndefined();
   });
 });

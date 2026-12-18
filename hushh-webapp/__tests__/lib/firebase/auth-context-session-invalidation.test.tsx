@@ -52,7 +52,7 @@ describe("@feature_account_deletion @trace_loop AuthProvider terminal session in
     } }));
     mocks.apiGetAccountRegistrationStatus.mockImplementation(async () => Response.json({ state: "ready", review }));
     render(<AuthProvider><CleanupInterfaceProbe /></AuthProvider>);
-    await screen.findByRole("heading", { name: "Start fresh?" });
+    await screen.findByRole("heading", { name: "Welcome back" });
     expect(mocks.clearForUser).toHaveBeenCalledWith(ownerId, { deleteDurableReceipts: true });
     expect(mocks.clearDeviceSecretsForDeletedAccount).toHaveBeenCalledWith(ownerId);
     expect(mocks.clearForUser).not.toHaveBeenCalledWith("account-owner", { deleteDurableReceipts: true });
@@ -71,16 +71,19 @@ describe("@feature_account_deletion @trace_loop AuthProvider terminal session in
       return Response.json({ active: true });
     });
     render(<AuthProvider><CleanupInterfaceProbe /></AuthProvider>);
-    await screen.findByRole("heading", { name: "Start fresh?" });
+    await screen.findByRole("heading", { name: "Welcome back" });
     expect(snapshotValidatedAuthSessionOwner()).toBeNull();
-    const create = screen.getByRole("button", { name: "Create new account" });
-    expect(create).toBeDisabled();
-    fireEvent.click(screen.getByRole("checkbox"));
+    // One tap is the confirmation: no checkbox, no status button before an attempt.
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+    const create = screen.getByRole("button", { name: "Start fresh" });
+    expect(create).toBeEnabled();
     fireEvent.click(create);
     if (outcome === "lost_response") {
-      await screen.findByText("We couldn’t confirm the result. Refresh status before trying again.");
-      expect(screen.getByRole("button", { name: "Create new account" })).toBeDisabled();
-      fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
+      await screen.findByText("We couldn’t confirm that just now. Check again before starting fresh.");
+      // Never a second automatic or repeated POST after a lost response.
+      expect(screen.getByRole("button", { name: "Start fresh" })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     }
     await screen.findByText("Vault content for account-owner");
     expect(snapshotValidatedAuthSessionOwner()?.userId).toBe(ownerId);
@@ -94,19 +97,16 @@ describe("@feature_account_deletion @trace_loop AuthProvider terminal session in
     expect(mocks.authServiceSignOut).not.toHaveBeenCalled();
   });
 
-  it("requires renewed confirmation when registration review terms change", async () => {
+  it("never starts an account until the person taps Start fresh", async () => {
     const review = { previous_generation: 0, cleanup_operation: "b99efb85-c1f2-4714-8a63-614d774a25a3",
       enrollment_operation: "86f55df8-4527-49e4-81f7-62d9ac3dde7a", expires_at: Math.floor(Date.now() / 1000) + 300, terms_version: 1, digest: "a".repeat(64) };
     mocks.apiGetAccountSessionStatus.mockImplementation(async () => Response.json({ detail: { code: "AUTH_ACCOUNT_NOT_FOUND" } }, { status: 401 }));
     mocks.apiGetAccountRegistrationStatus.mockImplementation(async () => Response.json({ state: "ready", review }));
     render(<AuthProvider><CleanupInterfaceProbe /></AuthProvider>);
-    await screen.findByRole("heading", { name: "Start fresh?" });
-    fireEvent.click(screen.getByRole("checkbox"));
-    expect(screen.getByRole("button", { name: "Create new account" })).toBeEnabled();
-    mocks.apiGetAccountRegistrationStatus.mockImplementation(async () => Response.json({ state: "ready", review: { ...review, digest: "b".repeat(64) } }));
-    fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
-    await waitFor(() => expect(screen.getByRole("checkbox")).not.toBeChecked());
-    expect(screen.getByRole("button", { name: "Create new account" })).toBeDisabled();
+    await screen.findByRole("heading", { name: "Welcome back" });
+    // Showing the screen never starts an account; only the tap does.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+    expect(screen.getByRole("button", { name: "Start fresh" })).toBeEnabled();
     expect(mocks.apiStartFreshAccount).not.toHaveBeenCalled();
   });
 
@@ -238,26 +238,18 @@ describe("@feature_account_deletion @trace_loop AuthProvider terminal session in
     expect(reads()).toBe(3);
   });
 
-  it("shows Checking… while a review refresh is pending and never disables Sign out", async () => {
+  it("never disables Sign out while starting fresh", async () => {
     const review = { previous_generation: 0, cleanup_operation: "b99efb85-c1f2-4714-8a63-614d774a25a3",
       enrollment_operation: "86f55df8-4527-49e4-81f7-62d9ac3dde7a", expires_at: Math.floor(Date.now() / 1000) + 300, terms_version: 1, digest: "a".repeat(64) };
     mocks.apiGetAccountSessionStatus.mockImplementation(async () => Response.json({ detail: { code: "AUTH_ACCOUNT_NOT_FOUND" } }, { status: 401 }));
     mocks.apiGetAccountRegistrationStatus.mockImplementation(async () => Response.json({ state: "ready", review }));
     render(<AuthProvider><CleanupInterfaceProbe /></AuthProvider>);
-    await screen.findByRole("heading", { name: "Start fresh?" });
-    const pending = deferred<Response>();
-    mocks.apiGetAccountSessionStatus.mockReturnValueOnce(pending.promise);
-    fireEvent.click(screen.getByRole("button", { name: "Refresh status" }));
-    expect(await screen.findByRole("button", { name: "Checking…" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Sign out" })).toBeEnabled();
-    await act(async () => { pending.resolve(Response.json({ detail: { code: "AUTH_ACCOUNT_NOT_FOUND" } }, { status: 401 })); await pending.promise; });
-    expect(await screen.findByRole("button", { name: "Refresh status" })).toBeEnabled();
-    // Creating the account keeps Sign out available too.
+    await screen.findByRole("heading", { name: "Welcome back" });
+    // Starting keeps Sign out available.
     const created = deferred<Response>();
     mocks.apiStartFreshAccount.mockReturnValueOnce(created.promise);
-    fireEvent.click(screen.getByRole("checkbox"));
-    fireEvent.click(screen.getByRole("button", { name: "Create new account" }));
-    expect(await screen.findByRole("button", { name: "Creating your account…" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Start fresh" }));
+    expect(await screen.findByRole("button", { name: "Starting…" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeEnabled();
     await act(async () => { created.resolve(Response.json({}, { status: 409 })); await created.promise; });
   });

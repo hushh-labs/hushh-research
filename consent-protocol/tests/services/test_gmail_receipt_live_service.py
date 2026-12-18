@@ -128,7 +128,7 @@ async def test_document_merchant_is_quote_bound_not_registry_only():
 
 
 async def test_quoted_merchant_normalizes_the_length_checked_in_its_evidence():
-    from api.routes.kai.gmail import GmailLiveReceiptScanResponse
+    from api.routes.finance.gmail import GmailLiveReceiptScanResponse
 
     name = "X" * 199
     quoted_name = f" {name} "
@@ -1794,7 +1794,10 @@ async def test_detail_is_account_bound_and_returns_only_labelled_bounded_excerpt
 
 
 async def test_shortest_provider_id_roundtrips_through_scan_detail_and_api_contracts():
-    from api.routes.kai.gmail import GmailLiveReceiptDetailResponse, GmailLiveReceiptScanResponse
+    from api.routes.finance.gmail import (
+        GmailLiveReceiptDetailResponse,
+        GmailLiveReceiptScanResponse,
+    )
 
     service = _service(
         [
@@ -1825,7 +1828,7 @@ async def test_shortest_provider_id_roundtrips_through_scan_detail_and_api_contr
 
 
 async def test_durable_source_locator_is_sealed_owner_account_and_connection_bound():
-    from api.routes.kai.gmail import (
+    from api.routes.finance.gmail import (
         GmailLiveReceiptDetailResponse,
         GmailLiveReceiptScanResponse,
     )
@@ -2535,7 +2538,7 @@ def test_tier0_jsonld_extracts_order_invoice_flight_and_enforces_cwe400_bounds()
 
 
 async def test_grounded_money_prose_jsonld_and_grounding_negative_controls(monkeypatch):
-    from api.routes.kai.gmail import GmailLiveReceiptScanResponse
+    from api.routes.finance.gmail import GmailLiveReceiptScanResponse
 
     # 1. Prose-only AED receipt with NO regex "Total:" label + 2. JSON-LD KWD Order + 3. Hallucinated amount + 4. Subtotal/tax mismatch.
     prose_msg = _message(
@@ -2669,7 +2672,7 @@ async def test_grounded_money_prose_jsonld_and_grounding_negative_controls(monke
 
 
 async def test_phase3_dynamic_categories_merchant_domains_and_reconciler(monkeypatch):
-    from api.routes.kai.gmail import GmailLiveReceiptScanResponse
+    from api.routes.finance.gmail import GmailLiveReceiptScanResponse
     from hushh_mcp.operons.mail.category_contract import normalize_dynamic_category
     from hushh_mcp.operons.mail.merchant_domain import resolve_sender_domain_hint
     from hushh_mcp.operons.mail.receipt_reconciler import (

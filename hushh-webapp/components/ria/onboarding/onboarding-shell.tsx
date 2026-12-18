@@ -197,7 +197,7 @@ export function OnboardingShell({
               ) : null}
             </div>
           ) : null}
-          <p className={cn(styles.eyebrow, "ui-text-section-label mb-2 block")}>{eyebrow}</p>
+          <p className={cn(styles.eyebrow, "mb-2 block")}>{eyebrow}</p>
           <h1
             data-one-type-role="title"
             className={cn(
@@ -238,7 +238,7 @@ export function OnboardingShell({
                 effect="fill"
                 size="lg"
                 fullWidth
-                className="h-12 text-one-caption"
+                className="h-[50px] text-one-caption"
                 data-one-type-role="action"
                 data-voice-control-id="ria-onboarding-continue"
                 data-voice-label="Continue"

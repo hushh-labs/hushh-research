@@ -56,6 +56,9 @@ export function NearbyDirectories({
           <FilterChip
             key={option.value}
             active={directory === option.value}
+            className={directory === option.value
+              ? "border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] text-[color:var(--app-label)] dark:text-[color:var(--app-label)]"
+              : undefined}
             onClick={() => selectDirectory(option.value as NearbyDirectory)}
             testId={`nearby-directory-${option.value}`}
           >

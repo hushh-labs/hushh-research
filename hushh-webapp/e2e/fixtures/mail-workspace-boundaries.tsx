@@ -11,8 +11,6 @@ const vault = { vaultKey: '12'.repeat(32), vaultOwnerToken: 'synthetic-owner-tok
 export const VaultContext = createContext(vault);
 export const useVault = () => vault;
 export const useEffectiveAvatarUrl = () => null;
-const verifiedAddressPeople = new Map();
-export const useVerifiedAddressPeople = () => verifiedAddressPeople;
 export const usePersonaState = () => ({ activePersona: 'investor', riaCapability: 'disabled', riaEntryRoute: '/ria', switchPersona() {} });
 export const useNativePresentationRegions = () => {};
 export const subscribeNativeShellInset = () => () => {};
@@ -104,7 +102,10 @@ const briefMail: Record<string, { subject: string; sender: string; at: number; b
  sent: { subject: 'Pricing sheet', sender: 'You', at: 60 * 24 * 4, body: 'Hi Priya,\n\nAttached is the approved pricing sheet.\n\nNeha' },
 };
 const briefEvidence = (name: string, direction: 'received' | 'sent', quote: string, on: string) => ({
- source_id: overviewId(name), from: direction === 'sent' ? 'You' : briefMail[name]!.sender, on, direction, quote,
+ source_id: overviewId(name), from: direction === 'sent' ? 'You'
+  : name === 'iit' && document.documentElement.dataset.portrait === 'fixture' ? "'[Dana Shaw]'" : briefMail[name]!.sender,
+ ...(name === 'iit' && document.documentElement.dataset.portrait === 'fixture' ? { sender_address: 'dana@example.test' } : {}),
+ on, direction, quote,
 });
 const briefAttention = (scenario: string) => {
  const items = [
@@ -168,6 +169,11 @@ const briefApi = async (path: string) => {
 };
 const overviewApi = async (path: string, options: { body?: string } = {}) => {
  if (path.endsWith('/brief') || path.endsWith('/completed')) return briefApi(path);
+ if (path.endsWith('/mailbox-portrait')) {
+  return document.documentElement.dataset.portrait === 'fixture'
+   ? window.fetch(path, { method: 'POST', body: options.body })
+   : overviewJson(null);
+ }
  const scenario = document.documentElement.dataset.overview || 'populated';
  const body = options.body ? JSON.parse(options.body) : {};
  if (scenario === 'slow') return new Promise<Response>(() => {});
@@ -216,6 +222,10 @@ const apiServiceStub: Record<string, unknown> = {
   : /^\/api\/kai\/gmail\/receipts\/(notice(\/source)?|detail)$/.test(path)
     ? window.fetch(path, options as RequestInit)
     : Promise.reject(new Error('Unhandled fixture network request')),
+ // The fixture serves Mail briefs through the client's JSON fallback.
+ apiFetchStream: (path: string) => path === '/api/one/mail/overview/brief/stream'
+  ? Promise.resolve(new Response(null, { status: 404 }))
+  : Promise.reject(new Error('Unhandled fixture stream request')),
  // The tracked-Follow-ups fixture stands in for an owner whose private runtime holds the mailbox.
  getPersonalAgentStatus: async () => ({ hostingMode: document.documentElement.dataset.fixturePrivateMail === 'true' ? 'byoc' : 'shared' }),
  getPersonalAgentStatusForRouting: async () => ({ hostingMode: document.documentElement.dataset.fixturePrivateMail === 'true' ? 'byoc' : 'shared' }),

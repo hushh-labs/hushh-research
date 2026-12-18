@@ -16,16 +16,16 @@ describe("card image share readiness", () => {
     vi.mocked(createWalletCardImageFile).mockResolvedValueOnce(first).mockImplementationOnce(() => new Promise(resolve => { resolveSecond = resolve; }));
     const profile = { ownerId: "first", displayName: "First Owner", shareUrl: "https://example.test/c/first" };
     const { rerender } = render(<WalletCardImageShareButton cardId="agent-one-profile" profile={profile} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Share card" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Share card image", exact: true })).toBeEnabled());
     rerender(<WalletCardImageShareButton cardId="agent-one-profile" profile={{ ...profile, ownerId: "second", shareUrl: "https://example.test/c/rotated" }} />);
-    expect(screen.getByRole("button", { name: "Share card" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Share card" }));
+    expect(screen.getByRole("button", { name: "Share card image", exact: true })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Share card image", exact: true }));
     expect(shareFile).not.toHaveBeenCalled();
     await act(async () => resolveSecond(second));
-    fireEvent.click(screen.getByRole("button", { name: "Share card" }));
+    fireEvent.click(screen.getByRole("button", { name: "Share card image", exact: true }));
     await waitFor(() => expect(shareFile).toHaveBeenCalledWith(expect.objectContaining({ file: second, title: "Agent One Profile", isEffectCurrent: expect.any(Function) })));
     rerender(<WalletCardImageShareButton cardId="agent-one-profile" profile={profile} disabled />);
-    expect(screen.getByRole("button", { name: "Share card" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Share card image", exact: true })).toBeDisabled();
   });
   it("does not deliver a late share or feedback after its owner changes", async () => {
     const file = new File(["card"], "card.png", { type: "image/png" });
@@ -34,8 +34,8 @@ describe("card image share readiness", () => {
     vi.mocked(shareFile).mockImplementationOnce(() => new Promise((_, reject) => { rejectShare = reject; }));
     const profile = { ownerId: "first", displayName: "First", shareUrl: "https://example.test/c/first" };
     const { rerender } = render(<WalletCardImageShareButton cardId="agent-one-profile" profile={profile} />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Share card" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Share card" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Share card image", exact: true })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Share card image", exact: true }));
     const current = vi.mocked(shareFile).mock.lastCall?.[0].isEffectCurrent;
     expect(current?.()).toBe(true);
     rerender(<WalletCardImageShareButton cardId="agent-one-profile" profile={{ ...profile, ownerId: "second" }} />);

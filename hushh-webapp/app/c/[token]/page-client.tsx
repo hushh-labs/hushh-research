@@ -109,9 +109,9 @@ function CardMessage({
   onRetry?: () => void;
 }) {
   return (
-    <div className="space-y-4 rounded-[var(--app-card-radius-standard)] border border-border/70 bg-[color:var(--app-card-surface-default-solid)] p-5 text-center shadow-[var(--shadow-xs)] sm:p-7">
+    <div className="space-y-4 rounded-[18px] border border-border/70 bg-[color:var(--app-card-surface-default-solid)] p-[18px] text-center shadow-[var(--shadow-xs)]">
       <div
-        className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
+        className="mx-auto flex size-11 items-center justify-center rounded-[10px] bg-[color:var(--app-accent-tint)] text-[color:var(--app-accent)]"
         aria-hidden="true"
       >
         <AlertTriangle className="size-5" />

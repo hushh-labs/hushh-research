@@ -29,7 +29,6 @@ import hashlib
 import logging
 import math
 import re
-import time
 import urllib.parse
 from datetime import datetime, timezone
 from typing import Annotated, Any
@@ -37,17 +36,18 @@ from typing import Annotated, Any
 import httpx
 from fastapi import APIRouter, HTTPException, Path, Query, Response
 
-from api.routes.kai._market_presentation import quote_observation_fields
-from api.routes.kai.market_insights import _get_or_refresh_public_module
+from api.routes.finance import market_insights as _market_insights
+from api.routes.finance._market_presentation import quote_observation_fields
+from api.routes.finance.market_insights import _get_or_refresh_public_module
 from hushh_mcp.market_data.http_pool import market_http_client
 from hushh_mcp.market_data.ports import MarketDataRequest
-from hushh_mcp.operons.kai.fetchers import fetch_market_data_batch
+from hushh_mcp.operons.finance.fetchers import fetch_market_data_batch
 from hushh_mcp.services.market_cache_store import get_market_cache_store_service
-from hushh_mcp.services.market_insights_cache import market_insights_cache
 from hushh_mcp.services.market_provider_cache import _resolve_closed_shared_quote_fallback
 from hushh_mcp.services.market_refresh_policy import (
     MarketPriceRefreshPaused,
     infer_symbol_exchange,
+    price_cache_retention_seconds,
     provider_live_quote_ttl_seconds,
     provider_logo_ttl_seconds,
     provider_quote_cache_ttl_seconds,
@@ -146,15 +146,16 @@ async def _load_delta_backed_quotes(
     fresh_ttl: int,
 ) -> dict[str, Any]:
     """Reuse per-symbol shared L1/L2 quote rows so overlapping portfolios fetch only delta tickers."""
-    now_ts = time.time()
+    now_ts = _market_insights.time()
     us_opened_at = us_market_session_opened_at(datetime.fromtimestamp(now_ts, tz=timezone.utc))
-    store = get_market_cache_store_service()
+    l1_cache = _market_insights.market_insights_cache
+    store = _market_insights.get_market_cache_store_service()
     merged: dict[str, Any] = {}
     missing: list[str] = []
 
     for sym in requested:
         sym_key = symbol_quote_cache_key(sym)
-        l1 = market_insights_cache.peek(sym_key)
+        l1 = l1_cache.peek(sym_key)
         if (
             l1 is not None
             and isinstance(l1.value, dict)
@@ -181,7 +182,7 @@ async def _load_delta_backed_quotes(
                 )
             ):
                 l2_row = dict(l2_entry.payload)
-                market_insights_cache.seed_entry(sym_key, l2_row, l2_entry.updated_at_ts)
+                l1_cache.seed_entry(sym_key, l2_row, l2_entry.updated_at_ts)
         except Exception:  # noqa: BLE001
             l2_row = None
         if l2_row is not None:
@@ -192,19 +193,20 @@ async def _load_delta_backed_quotes(
     if missing:
         fetched = await fetch_market_data_batch(missing, PUBLIC_AUDIENCE, None)
         if isinstance(fetched, dict):
-            write_ts = time.time()
+            write_ts = _market_insights.time()
             for sym, row in fetched.items():
                 if isinstance(row, dict) and (finite_number(row.get("price")) or 0) > 0:
                     clean_sym = str(sym).strip().upper()
                     merged[clean_sym] = row
                     sym_key = symbol_quote_cache_key(clean_sym)
-                    market_insights_cache.seed_entry(sym_key, row, write_ts)
+                    l1_cache.seed_entry(sym_key, row, write_ts)
+                    sym_stale_ttl = price_cache_retention_seconds(STALE_TTL_SECONDS)
                     try:
                         await store.set_entry(
                             cache_key=sym_key,
                             payload=row,
                             fresh_ttl_seconds=fresh_ttl,
-                            stale_ttl_seconds=STALE_TTL_SECONDS,
+                            stale_ttl_seconds=sym_stale_ttl,
                             provider_status={"provider": str(row.get("source") or "public_quotes")},
                         )
                     except Exception:  # noqa: BLE001

@@ -11,7 +11,7 @@ import { setObservabilityUserId } from "@/lib/observability/identity";
 import { refreshWebGtmPageContext } from "@/lib/observability/adapters/web-gtm";
 import { liveActivitySectionSubject, recordSectionVisit } from "@/components/observability/live-activity-section-subject";
 import { useAuth } from "@/hooks/use-auth";
-import { useKaiSession } from "@/lib/stores/kai-session-store";
+import { useKaiSession } from "@/lib/stores/finance-session-store";
 
 export function ObservabilityRouteObserver() {
   const pathname = usePathname();

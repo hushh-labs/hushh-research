@@ -23,4 +23,5 @@ Use this playbook when the owner asks to view, add, complete, or remove personal
   - `set_accent_color(accent="blue"|"gold")` for iOS Blue or Molten Gold accent palette.
   - `set_agent_name(name)` to rename the agent (updates `soul.md` cache cleanly; never address the owner by the agent's custom name).
   - `set_reasoning_trace(enabled=True|False)` to show or hide live thought summaries in chat.
+  - `set_queue_while_replying(enabled=True|False)` to choose whether messages sent while One is replying wait until the reply ends (`True`) or reach One right away (`False`, the default).
   - `check_or_enable_notifications(enable=False|True)` to inspect notification permission status or stage a tap-activated system notification prompt (browser and native OS permission prompts always require a physical tap).

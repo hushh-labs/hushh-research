@@ -341,6 +341,12 @@ async def _close_fences(store: ObjectStore) -> None:
         COMMANDS_OBJECT,
         MCP_OBJECT,
     )
+    from hushh_mcp.services.pod_fold_checkpoint import CORE_FILES_KEY as CORE_FILES_PROJECTION
+    from hushh_mcp.services.pod_fold_checkpoint import FEEDBACK_KEY as FEEDBACK_PROJECTION
+    from hushh_mcp.services.pod_fold_checkpoint import (
+        SPECIALIST_CHAT_KEY as SPECIALIST_CHAT_PROJECTION,
+    )
+    from hushh_mcp.services.pod_fold_checkpoint import TASKS_KEY as TASKS_PROJECTION
     from hushh_mcp.services.pod_mail_sync_state import (
         LEDGER_KEY as MAIL_SYNC_PROJECTION,  # noqa: PLC0415
     )
@@ -356,6 +362,10 @@ async def _close_fences(store: ObjectStore) -> None:
         LEGACY_OWNER_PROJECTION,
         OWNER_PROJECTION,
         MAIL_SYNC_PROJECTION,
+        FEEDBACK_PROJECTION,
+        CORE_FILES_PROJECTION,
+        TASKS_PROJECTION,
+        SPECIALIST_CHAT_PROJECTION,
     ):
         await _replace(store, key, ERASED_PROJECTION)
     for key in (COMMANDS_OBJECT, MCP_OBJECT):

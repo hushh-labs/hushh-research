@@ -652,7 +652,7 @@ export default function ProfileGmailOAuthReturnPageClient({
                     : calendar ? ROUTES.CALENDAR : buildProfileGmailReturnPath(),
               );
             }}
-            className="mt-4 w-full"
+            className="mt-4 min-h-11 w-full"
           >
             {returnToSetup ? "Back to setup" : returnToKyc ? "Back to KYC" : calendar ? "Back to Google Calendar" : "Back to Gmail"}
           </Button>
