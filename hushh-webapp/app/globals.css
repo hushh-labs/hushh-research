@@ -14274,7 +14274,12 @@ input[type="password"]::-ms-clear,
 }
 
 [data-sonner-toast][data-styled="true"] {
-  padding-right: 2.75rem;
+  padding-right: 3.5rem !important;
+}
+
+[data-sonner-toast][data-styled="true"] [data-content] {
+  min-width: 0;
+  padding-right: 0.25rem;
 }
 
 [data-sonner-toast][data-styled="true"] [data-close-button] {
@@ -14284,6 +14289,8 @@ input[type="password"]::-ms-clear,
   transform: translateY(-50%) !important;
   width: 40px !important;
   height: 40px !important;
+  min-width: 40px !important;
+  min-height: 40px !important;
   border: none !important;
   background: transparent !important;
 }
