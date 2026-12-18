@@ -210,7 +210,7 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
         <DialogTitle>{circle ? "Circle members" : "Create circle"}</DialogTitle>
         <DialogDescription className="sr-only">{circle ? "Manage members without leaving this conversation." : "Create a circle and choose its members."}</DialogDescription>
       </DialogHeader>
-      {circle ? <Button type="button" variant="plain" className="min-h-11 w-fit" disabled={busy} onClick={close}>
+      {circle ? <Button type="button" variant="plain" className="min-h-11 w-fit gap-1.5" disabled={busy} onClick={close}>
         <ArrowLeft className="size-4" aria-hidden="true" /> Back to chat
       </Button> : null}
       {circle ? <CircleDetailFlow circleId={circle.id} initialCircleSummary={circle} sessionScope={scope}
