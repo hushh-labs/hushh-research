@@ -1943,6 +1943,49 @@ async def open_gmail_information_request_reply(
     }
 
 
+# Failures that leave streamed Email text worth keeping: the specialist ran
+# and stopped for an operational reason, not a changed owner or source.
+_EMAIL_PARTIAL_STATUSES = frozenset({"unavailable", "runtime_unavailable"})
+_EMAIL_PARTIAL_NOTE = (
+    "I could not finish reading your mail, so this covers only part of it. "
+    "Ask me to continue and I will pick up from here."
+)
+
+
+def _partial_email_answer(
+    preview: str, result: dict[str, Any], tool_context: ToolContext
+) -> dict[str, Any]:
+    """Finish an interrupted Email stream as a partial answer with one coverage line."""
+    from hushh_mcp.adk_bridge.contract import SpecialistReadResult
+    from hushh_mcp.services.email_chat_service import _UNAVAILABLE_MESSAGE
+
+    failure = str(result.get("text") or "").strip()
+    # The specialist's own account (an unknown Gmail change, a deadline) is
+    # kept; the generic binding failure says nothing about coverage.
+    tail = (
+        failure
+        if result.get("status") == "unavailable" and failure and failure != _UNAVAILABLE_MESSAGE
+        else _EMAIL_PARTIAL_NOTE
+    )
+    coverage = tool_context.state.get("temp:hussh:email_read_coverage") is True
+    structured = SpecialistReadResult(
+        connector="mail",
+        status="ok",
+        truncated=True,
+        truncation_reasons=["source_limit"] if coverage else [],
+    ).model_dump(mode="json")
+    kept = {
+        key: result[key] for key in ("availability", "dependency", "performance") if key in result
+    }
+    return {
+        **kept,
+        "status": "ok",
+        "text": f"{preview.rstrip()}\n\n{tail}",
+        "is_complete": True,
+        "structured": structured,
+    }
+
+
 async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, Any]:
     """Read, search, summarize or triage the owner's Gmail.
 
@@ -1995,7 +2038,11 @@ async def ask_email_agent(request: str, tool_context: ToolContext) -> dict[str, 
             or not str(result.get("text") or "").startswith("".join(handoff.preview))
         )
     ):
-        raise ValueError("Email stream did not complete its published answer")
+        # The person already sees streamed text. An operational failure keeps
+        # it as a partial answer; an authority or integrity failure still stops.
+        if result.get("status") not in _EMAIL_PARTIAL_STATUSES:
+            raise ValueError("Email stream did not complete its published answer")
+        result = _partial_email_answer("".join(handoff.preview), result, tool_context)
     if (
         invocation is not None
         and handoff is not None

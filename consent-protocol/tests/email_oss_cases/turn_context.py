@@ -169,3 +169,17 @@ def test_owner_calendar_clock_uses_local_day_and_dst_without_query_rewriting():
     assert previous["date"] == "2026-03-08"
     assert previous["end_epoch"] - previous["start_epoch"] == 23 * 3600
     assert "q" not in facts
+
+
+def test_mail_brief_instruction_leads_with_priorities_and_next_steps():
+    """QA R207-02: a mail brief had no priorities or next steps."""
+    from datetime import datetime, timezone
+
+    from hushh_mcp.services.email_oss.prompts import build_email_instruction
+
+    instruction = build_email_instruction(
+        current_memory_md="", now_utc=datetime(2026, 12, 18, tzinfo=timezone.utc), timezone="UTC"
+    )
+    brief = instruction[instruction.index("For a brief, catch-up, digest or summary") :]
+    order = [brief.index(word) for word in ("Priorities:", "Next steps:", "Close with coverage")]
+    assert order == sorted(order)
