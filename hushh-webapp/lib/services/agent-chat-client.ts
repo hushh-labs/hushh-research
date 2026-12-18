@@ -57,6 +57,7 @@ import {
   type QueuedInputPorts,
 } from "@/lib/agent/agent-chat-live-turn-queue";
 import {
+  ChatKeyRefusalError,
   ChatKeyUnavailableError,
   chatKeyRefusalCode,
   noteChatKeyAccepted,
@@ -5058,14 +5059,51 @@ export async function renameAgentChatConversation(input: {
   return updateAgentChatConversation(input);
 }
 
+/**
+ * A chat deletion the server did not confirm. Carries the HTTP status (0 when
+ * no verified answer arrived) and the server request id so the caller can log
+ * the failure and show one plain cause, never the raw server text.
+ */
+export class AgentChatDeleteError extends Error {
+  readonly status: number;
+  readonly requestId: string | null;
+  constructor(input: { message: string; status: number; requestId: string | null }) {
+    super(input.message);
+    this.name = "AgentChatDeleteError";
+    this.status = input.status;
+    this.requestId = input.requestId;
+  }
+}
+
 export async function deleteAgentChatConversation(input: {
   conversationId: string;
   vaultOwnerToken: string;
   vaultKey: string;
-}): Promise<{ conversation_id: string; deleted: boolean }> {
+}): Promise<{ conversation_id: string; deleted: true }> {
   const response = await sendWithChatKey(() => ApiService.deleteAgentChatConversation(input));
+  const requestId = response.headers.get("x-request-id");
   if (!response.ok) {
-    throw new Error(await readError(response));
+    throw new AgentChatDeleteError({ message: await readError(response), status: response.status, requestId });
   }
-  return (await response.json()) as { conversation_id: string; deleted: boolean };
+  const body = asRecord(await response.json().catch(() => null));
+  // Only an explicit receipt for this exact chat counts as deleted.
+  if (!body || body.deleted !== true || body.conversation_id !== input.conversationId) {
+    throw new AgentChatDeleteError({ message: "CHAT_DELETE_UNVERIFIED", status: 0, requestId });
+  }
+  return { conversation_id: input.conversationId, deleted: true };
+}
+
+/** One plain sentence for a failed chat deletion; status-driven, never raw server text. */
+export function chatDeleteFailureCause(error: unknown): string {
+  if (error instanceof ChatKeyRefusalError) return "Unlock your vault, then try again.";
+  if (!(error instanceof AgentChatDeleteError)) {
+    return "Your private agent did not answer. Check your connection and try again.";
+  }
+  if (error.status === 401 || error.status === 403) return "Your session expired. Unlock again, then try again.";
+  if (error.status === 404) return "This chat was not found. Refresh your chats and try again.";
+  if (error.status === 409) return "This chat is protected and cannot be deleted.";
+  if (error.status === 0 || error.status >= 500) {
+    return "Your private agent did not answer. Try again in a moment.";
+  }
+  return "Something went wrong. Try again.";
 }
