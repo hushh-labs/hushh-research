@@ -2,12 +2,25 @@
 import { ApiService } from "@/lib/services/api-service";
 import { ownerContentIsPrivate } from "@/lib/services/private-agent-specialist-chat";
 import { assertNoUnguardedSecrets } from "@/lib/pkm/secret-span-guard";
-import type { ChatMemoryMessage, ChatMemorySession } from "./chat-memory-runtime";
+import type { MemoryV2OwnerRequest } from "@/lib/pkm/memory-v2";
+import type { ChatMemoryMessage, ChatMemoryRewrite, ChatMemorySession } from "./chat-memory-runtime";
+
+function readOwnerRequests(value: unknown): MemoryV2OwnerRequest[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry): entry is MemoryV2OwnerRequest => Boolean(entry) && typeof entry === "object" &&
+    typeof entry.page === "string" && typeof entry.quote === "string" &&
+    (entry.action === "correct" || entry.action === "remove"));
+}
 
 export async function rewriteChatMemory(
   session: ChatMemorySession,
-  input: { currentMarkdown: string; messages: ChatMemoryMessage[]; maxTokens: number; signal?: AbortSignal },
-): Promise<{ markdown: string }> {
+  input: {
+    currentMarkdown: string; messages: ChatMemoryMessage[]; maxTokens: number; signal?: AbortSignal;
+    /** v2: the paged one.memory.md.v2 document (Hussh-managed hub only). */
+    format?: "v1" | "v2";
+    mode?: "chat" | "edit" | "import";
+  },
+): Promise<ChatMemoryRewrite> {
   if (session.isCurrent && !session.isCurrent()) throw new Error("MEMORY_OWNER_CHANGED");
   assertNoUnguardedSecrets([input.currentMarkdown, ...input.messages.map(message => message.content)], { allowIdentifierProcessing: true });
   const privateOwner = await ownerContentIsPrivate();
@@ -20,6 +33,7 @@ export async function rewriteChatMemory(
       current_markdown: input.currentMarkdown,
       messages: input.messages.map(({ id, conversationId, role, content }) => ({ id, conversationId, role, content })),
       max_tokens: input.maxTokens,
+      ...(input.format === "v2" ? { format: "v2", mode: input.mode ?? "chat" } : {}),
     }),
   };
   const response = privateOwner
@@ -35,5 +49,6 @@ export async function rewriteChatMemory(
   if (!result || typeof result !== "object" || !("markdown" in result) || typeof result.markdown !== "string") {
     throw new Error("INVALID_MEMORY_DOCUMENT");
   }
-  return { markdown: result.markdown };
+  return { markdown: result.markdown,
+    ...("owner_requests" in result ? { ownerRequests: readOwnerRequests(result.owner_requests) } : {}) };
 }

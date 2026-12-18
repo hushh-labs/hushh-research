@@ -659,6 +659,11 @@
           "description": null,
           "name": "markdown",
           "type": "string"
+        },
+        {
+          "description": null,
+          "name": "owner_requests",
+          "type": "array"
         }
       ],
       "owner": "backend",
@@ -706,7 +711,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "d247fb355e75456281befc044bfd1304b971cb9d13d3d68b091a74bbd079c4cd",
+      "system_instruction_sha256": "6b03af34ff0795065a0f86f4f28a13bf8d6f511ca907213fb0709275358bb011",
       "telemetry_namespace": "agent.chat_memory",
       "tools": [],
       "ui_type": "chat",

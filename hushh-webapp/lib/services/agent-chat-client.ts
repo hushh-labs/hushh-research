@@ -106,6 +106,8 @@ import type { SharedWikiLibrary } from "@/lib/files/wiki/library";
 import { invalidateFilesMutationCache } from "@/lib/files/files-cache";
 import { LIVE_MIRROR_PACKET_HEADER } from "@/lib/pkm/live-mirror-agent-facts";
 import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity-agent-context";
+import { isMemoryV2Markdown } from "@/lib/pkm/memory-v2";
+import { peekMarkdownMemory } from "@/lib/pkm/markdown-memory";
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
 import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
 import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
@@ -2706,7 +2708,13 @@ async function streamAgentChatAttempt(input: {
     tools.push(...(PLAID_TOOL_DECLARATIONS as unknown as Tool[]));
   }
   const plaidEligible = Boolean(plaidToolsEligible && !input.consentContinuation);
-  const wikiToolsEligible = plaidToolsEligible;
+  // v2 (Hussh-managed hub) owners keep ALL long-term memory in the single
+  // memory.md sent in pkmContext. The Personal Wiki hot digest and Wiki recall
+  // tools are retired for them, so one fact cannot arrive from two stores.
+  const memoryV2Owner =
+    isMemoryV2Markdown(peekMarkdownMemory(input.userId)?.markdown) ||
+    /^<!--\s*PAGE:\s*memory\b/m.test(input.pkmContext ?? "");
+  const wikiToolsEligible = plaidToolsEligible && !memoryV2Owner;
   const wikiEligible = Boolean(wikiToolsEligible && !input.consentContinuation);
   const resolveTurnSharedWiki = async (): Promise<{
     wiki: SharedWikiLibrary | null;

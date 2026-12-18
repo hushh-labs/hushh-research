@@ -1,0 +1,451 @@
+/**
+ * One unified long-term memory document (`one.memory.md.v2`).
+ *
+ * The whole long-term memory is ONE Markdown document stored in the existing
+ * encrypted `one_memory.markdown` field. Logical wiki pages are delimited by
+ * HTML-comment markers, so the app can show many pages while the agent and the
+ * store see one source of truth:
+ *
+ *   <!-- PAGE: career-goals | folder: career | updated: 2026-12-18 | owner -->
+ *   # Career goals
+ *   ...
+ *
+ * Core pages (`memory`, `identity`, `soul`) are mandatory and always first.
+ * `owner` marks a page the owner edited by hand; the LLM may add to it, but may
+ * change or remove its text only on a verified owner request. This module is
+ * pure (no I/O) so it can be tested and reused by the runtime, editor and UI.
+ */
+
+export const MEMORY_V2_SCHEMA = "one.memory.md.v2";
+export const MEMORY_V2_MAX_CHARS = 96_000;
+export const MEMORY_V2_MAX_PAGES = 30;
+export const MEMORY_V2_CORE_PAGES = ["memory", "identity", "soul"] as const;
+export type MemoryV2CorePage = (typeof MEMORY_V2_CORE_PAGES)[number];
+/** Fixed folder vocabulary so the LLM groups pages instead of inventing one folder per page. */
+export const MEMORY_V2_FOLDERS = [
+  "identity",
+  "career",
+  "education",
+  "financial",
+  "health",
+  "projects",
+  "relationships",
+  "preferences",
+  "lifestyle",
+  "notes",
+] as const;
+export type MemoryV2Folder = (typeof MEMORY_V2_FOLDERS)[number];
+export const MEMORY_V2_REVISION_LIMIT = 20;
+/** Bounded so version history never makes the encrypted domain unreasonably large. */
+export const MEMORY_V2_REVISION_MAX_TOTAL_CHARS = 480_000;
+
+export type MemoryV2Page = {
+  slug: string;
+  /** Folder for non-core pages; core pages carry none. */
+  folder: MemoryV2Folder | null;
+  /** YYYY-MM-DD, stamped by the app when the page body actually changes. */
+  updated: string | null;
+  owner: boolean;
+  /** First `# ` heading text, or the slug. */
+  title: string;
+  /** Page content after the marker line (heading included), trimmed. */
+  body: string;
+};
+
+export type MemoryV2Parse =
+  | { ok: true; pages: MemoryV2Page[] }
+  | { ok: false; error: string };
+
+const MARKER_RE = /^<!--\s*PAGE:\s*(.+?)\s*-->\s*$/;
+const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const CORE_TITLES: Record<MemoryV2CorePage, string> = {
+  memory: "memory.md",
+  identity: "identity.md",
+  soul: "soul.md",
+};
+
+export function isMemoryV2CorePage(slug: string): slug is MemoryV2CorePage {
+  return (MEMORY_V2_CORE_PAGES as readonly string[]).includes(slug);
+}
+
+/**
+ * True when the document is paged, even if damaged (any marker survives), so a
+ * lost marker is repaired and never mistaken for an old document to replace.
+ */
+export function isMemoryV2Markdown(markdown: string | null | undefined): boolean {
+  if (!markdown) return false;
+  return /^<!--\s*PAGE:/m.test(markdown);
+}
+
+export function todayIso(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+function normalizeFolder(value: string | undefined): MemoryV2Folder {
+  const folder = (value ?? "").trim().toLowerCase();
+  return (MEMORY_V2_FOLDERS as readonly string[]).includes(folder) ? (folder as MemoryV2Folder) : "notes";
+}
+
+function parseMarker(raw: string): Omit<MemoryV2Page, "title" | "body"> | null {
+  const parts = raw.split("|").map((part) => part.trim()).filter(Boolean);
+  const slug = (parts.shift() ?? "").toLowerCase();
+  if (!SLUG_RE.test(slug)) return null;
+  let folder: string | undefined;
+  let updated: string | null = null;
+  let owner = false;
+  for (const part of parts) {
+    if (part.toLowerCase() === "owner") {
+      owner = true;
+      continue;
+    }
+    const match = /^([a-z]+)\s*:\s*(.+)$/i.exec(part);
+    if (!match) continue;
+    const key = match[1]!.toLowerCase();
+    const value = match[2]!.trim();
+    if (key === "folder") folder = value;
+    else if (key === "updated" && DATE_RE.test(value)) updated = value;
+  }
+  return {
+    slug,
+    folder: isMemoryV2CorePage(slug) ? null : normalizeFolder(folder),
+    updated,
+    owner,
+  };
+}
+
+function titleOf(slug: string, body: string): string {
+  const heading = /^#\s+(.+?)\s*$/m.exec(body);
+  if (heading) return heading[1]!.slice(0, 120);
+  return isMemoryV2CorePage(slug) ? CORE_TITLES[slug] : slug;
+}
+
+/**
+ * Split a v2 document into pages. A marker line always starts a page, even after
+ * an unclosed code fence, so one bad page can never swallow the pages after it.
+ */
+export function parseMemoryV2(markdown: string): MemoryV2Parse {
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const pages: MemoryV2Page[] = [];
+  let current: { meta: Omit<MemoryV2Page, "title" | "body">; lines: string[] } | null = null;
+  const seen = new Set<string>();
+  const flush = () => {
+    if (!current) return;
+    const body = current.lines.join("\n").trim();
+    pages.push({ ...current.meta, title: titleOf(current.meta.slug, body), body });
+  };
+  for (const line of lines) {
+    const match = MARKER_RE.exec(line);
+    if (match) {
+      const meta = parseMarker(match[1]!);
+      if (!meta) return { ok: false, error: `Invalid page marker: ${line.slice(0, 80)}` };
+      if (seen.has(meta.slug)) return { ok: false, error: `Duplicate page: ${meta.slug}` };
+      seen.add(meta.slug);
+      flush();
+      current = { meta, lines: [] };
+      continue;
+    }
+    if (!current) {
+      if (line.trim()) return { ok: false, error: "Text appears before the first page marker." };
+      continue;
+    }
+    current.lines.push(line);
+  }
+  flush();
+  if (!pages.length) return { ok: false, error: "No pages found." };
+  return { ok: true, pages };
+}
+
+/** Page text can never contain a marker line or leave a code fence open. */
+function cleanBody(body: string): string {
+  const lines = body.replace(/\r\n?/g, "\n").split("\n").filter((line) => !/^<!--\s*PAGE:/.test(line));
+  let fence: { marker: string; size: number } | null = null;
+  for (const line of lines) {
+    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (!delimiter) continue;
+    const marker = delimiter[1]![0]!;
+    if (!fence) fence = { marker, size: delimiter[1]!.length };
+    else if (marker === fence.marker && delimiter[1]!.length >= fence.size && !delimiter[2]!.trim()) fence = null;
+  }
+  if (fence) lines.push(fence.marker.repeat(fence.size));
+  return lines.join("\n").trim();
+}
+
+function hasEveryCorePage(pages: readonly MemoryV2Page[]): boolean {
+  return MEMORY_V2_CORE_PAGES.every((slug) => pages.some((page) => page.slug === slug));
+}
+
+/**
+ * Make any text a valid v2 document without dropping a word of it. Text with no
+ * page goes to `memory`, duplicate pages are joined, missing core pages come
+ * back empty. Deterministic, so a compare-and-swap of a repaired read is stable.
+ */
+export function repairMemoryV2(markdown: string): string {
+  const parsed = parseMemoryV2(markdown);
+  if (parsed.ok && hasEveryCorePage(parsed.pages)) return markdown;
+  const order: string[] = [];
+  const found = new Map<string, { meta: Omit<MemoryV2Page, "title" | "body">; parts: string[] }>();
+  const open = (meta: Omit<MemoryV2Page, "title" | "body">) => {
+    const existing = found.get(meta.slug);
+    const entry = existing ?? { meta, parts: [] };
+    if (existing) existing.meta = { ...existing.meta, owner: existing.meta.owner || meta.owner };
+    else { found.set(meta.slug, entry); order.push(meta.slug); }
+    entry.parts.push("");
+    return entry;
+  };
+  let target: ReturnType<typeof open> | null = null;
+  for (const line of markdown.replace(/\r\n?/g, "\n").split("\n")) {
+    const match = MARKER_RE.exec(line);
+    const meta = match ? parseMarker(match[1]!) : null;
+    if (meta) { target = open(meta); continue; }
+    if (/^<!--\s*PAGE:/.test(line)) continue; // An unreadable marker: keep its text on the current page.
+    if (!target && !line.trim()) continue;
+    target ??= open({ slug: "memory", folder: null, updated: null, owner: false });
+    target.parts[target.parts.length - 1] += `${line}\n`;
+  }
+  const empty = corePages();
+  const pages = order.map((slug) => {
+    const { meta, parts } = found.get(slug)!;
+    const body = cleanBody(parts.map((part) => part.trim()).filter(Boolean).join("\n\n"));
+    return { ...meta, body, title: titleOf(slug, body) };
+  });
+  for (const core of empty) if (!found.has(core.slug)) pages.push(core);
+  return serializeMemoryV2(pages);
+}
+
+function markerFor(page: MemoryV2Page): string {
+  const parts = [page.slug];
+  if (!isMemoryV2CorePage(page.slug)) parts.push(`folder: ${page.folder ?? "notes"}`);
+  if (page.updated) parts.push(`updated: ${page.updated}`);
+  if (page.owner) parts.push("owner");
+  return `<!-- PAGE: ${parts.join(" | ")} -->`;
+}
+
+/** Core pages first (fixed order), then the rest in their existing order. */
+export function serializeMemoryV2(pages: readonly MemoryV2Page[]): string {
+  const core = MEMORY_V2_CORE_PAGES.map((slug) => pages.find((page) => page.slug === slug)).filter(
+    (page): page is MemoryV2Page => Boolean(page),
+  );
+  const rest = pages.filter((page) => !isMemoryV2CorePage(page.slug));
+  return `${[...core, ...rest].map((page) => `${markerFor(page)}\n${cleanBody(page.body)}`).join("\n\n")}\n`;
+}
+
+function corePages(): MemoryV2Page[] {
+  const bodies: Record<MemoryV2CorePage, string> = {
+    memory: "# memory.md\n\n## Facts\n\n## Preferences\n\n## Commitments",
+    identity: "# identity.md\n\n## Owner Profile\n\n## Context & Work\n\n## Current Goals",
+    soul: "# soul.md\n\n## Persona\n\n## Voice & Style\n\n## Operating Principles",
+  };
+  return MEMORY_V2_CORE_PAGES.map((slug) => ({
+    slug, folder: null, updated: null, owner: false, title: CORE_TITLES[slug], body: bodies[slug],
+  }));
+}
+
+/** The fresh-start document: the three mandatory core pages, headings only. Undated, so it is stable. */
+export function emptyMemoryV2(): string {
+  return serializeMemoryV2(corePages());
+}
+
+/** True while no page holds anything beyond headings. */
+export function isMemoryV2Blank(markdown: string): boolean {
+  return !markdown.split("\n").some((line) => line.trim() && !/^#{1,6}\s/.test(line) && !MARKER_RE.test(line));
+}
+
+/** Date every page whose text differs from the previous document. */
+export function stampMemoryV2(previous: string, next: string, now: Date = new Date()): string {
+  const after = parseMemoryV2(next);
+  if (!after.ok) return next;
+  const before = parseMemoryV2(previous);
+  const bodies = new Map((before.ok ? before.pages : []).map((page) => [page.slug, page.body]));
+  return serializeMemoryV2(after.pages.map((page) =>
+    bodies.get(page.slug) === page.body ? page : { ...page, updated: todayIso(now) }));
+}
+
+/** Replace one page's body (owner edit) and mark it owner-authored. Creates the page when missing. */
+export function spliceMemoryV2Page(
+  markdown: string,
+  slug: string,
+  body: string,
+  options: { owner?: boolean; folder?: MemoryV2Folder; now?: Date } = {},
+): string {
+  const base = isMemoryV2Markdown(markdown) ? repairMemoryV2(markdown) : emptyMemoryV2();
+  const parsed = parseMemoryV2(base);
+  if (!parsed.ok) throw new Error(parsed.error);
+  const nextBody = cleanBody(body);
+  const updated = todayIso(options.now);
+  const pages = parsed.pages.map((page) =>
+    page.slug === slug
+      ? {
+          ...page,
+          body: nextBody,
+          title: titleOf(slug, nextBody),
+          owner: options.owner ?? true,
+          updated: page.body.trim() === nextBody ? page.updated : updated,
+        }
+      : page,
+  );
+  if (!pages.some((page) => page.slug === slug)) {
+    pages.push({
+      slug,
+      folder: isMemoryV2CorePage(slug) ? null : (options.folder ?? "notes"),
+      updated,
+      owner: options.owner ?? true,
+      title: titleOf(slug, nextBody),
+      body: nextBody,
+    });
+  }
+  return serializeMemoryV2(pages);
+}
+
+export function readMemoryV2Page(markdown: string, slug: string): MemoryV2Page | null {
+  if (!isMemoryV2Markdown(markdown)) return null;
+  const parsed = parseMemoryV2(markdown);
+  return parsed.ok ? (parsed.pages.find((page) => page.slug === slug) ?? null) : null;
+}
+
+export type MemoryV2UpdateMode = "chat" | "edit" | "import";
+
+/** The model's claim that the owner asked for a change, with the owner's own words as proof. */
+export type MemoryV2OwnerRequest = { page: string; action: "correct" | "remove"; quote: string };
+
+export type MemoryV2Validation =
+  | { ok: true; markdown: string; changedPages: string[]; restoredPages: string[] }
+  | { ok: false; reason: string };
+
+const words = (text: string) =>
+  text.normalize("NFKC").toLocaleLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
+
+/** Keep only claims whose quote the owner really wrote. Imported files are data, never requests. */
+function verifiedRequests(
+  requests: readonly MemoryV2OwnerRequest[], ownerText: readonly string[], mode: MemoryV2UpdateMode,
+): Map<string, Set<MemoryV2OwnerRequest["action"]>> {
+  const verified = new Map<string, Set<MemoryV2OwnerRequest["action"]>>();
+  if (mode === "import") return verified;
+  const sources = ownerText.map((text) => ` ${words(text)} `);
+  for (const request of requests) {
+    const quote = words(request.quote);
+    if (quote.length < 4 || !sources.some((source) => source.includes(` ${quote} `))) continue;
+    const slug = request.page.trim().toLowerCase().replace(/\.md$/, "");
+    verified.set(slug, (verified.get(slug) ?? new Set()).add(request.action));
+  }
+  return verified;
+}
+
+/** Every line the owner wrote is still there, in order; new lines may sit between them. */
+function onlyAddsTo(before: string, after: string): boolean {
+  const kept = after.split("\n").map((line) => line.trim());
+  let from = 0;
+  return before.split("\n").map((line) => line.trim()).filter(Boolean).every((line) => {
+    const at = kept.indexOf(line, from);
+    if (at < 0) return false;
+    from = at + 1;
+    return true;
+  });
+}
+
+/**
+ * The safety check every rewrite must pass before it is saved.
+ *
+ * A vanished page, or lost owner text on a hand-edited page, is put back unless
+ * the owner verifiably asked for it; the rest of the rewrite is kept. Rejects
+ * unparseable markers, > 30 pages, > 96k chars and a collapsed document. Owner
+ * flags and `updated` stamps are always decided by the app, never by the model.
+ */
+export function validateMemoryV2Rewrite(params: {
+  previous: string;
+  proposed: string;
+  mode: MemoryV2UpdateMode;
+  /** Owner-authored text that drove this rewrite (chat user turns, edit instruction). */
+  ownerText: readonly string[];
+  ownerRequests?: readonly MemoryV2OwnerRequest[];
+  now?: Date;
+}): MemoryV2Validation {
+  const proposedText = params.proposed.trim();
+  if (!proposedText) return { ok: false, reason: "empty_document" };
+  const next = parseMemoryV2(proposedText);
+  if (!next.ok) return { ok: false, reason: `unparseable:${next.error}` };
+
+  const previous = isMemoryV2Markdown(params.previous) ? repairMemoryV2(params.previous) : emptyMemoryV2();
+  const prev = parseMemoryV2(previous);
+  const prevPages = prev.ok ? prev.pages : [];
+  const prevBySlug = new Map(prevPages.map((page) => [page.slug, page]));
+  const asked = verifiedRequests(params.ownerRequests ?? [], params.ownerText, params.mode);
+  const today = todayIso(params.now);
+  const restoredPages: string[] = [];
+  const changedPages: string[] = [];
+
+  const pages = next.pages.map((proposed): MemoryV2Page => {
+    const page = { ...proposed, body: cleanBody(proposed.body) };
+    const before = prevBySlug.get(page.slug);
+    if (!before) {
+      changedPages.push(page.slug);
+      return { ...page, owner: false, updated: today };
+    }
+    if (before.body === page.body) return { ...page, owner: before.owner, updated: before.updated };
+    if (before.owner && !asked.has(page.slug) && !onlyAddsTo(before.body, page.body)) {
+      restoredPages.push(page.slug);
+      return before;
+    }
+    changedPages.push(page.slug);
+    return { ...page, owner: before.owner, updated: today };
+  });
+  const slugs = new Set(pages.map((page) => page.slug));
+  for (const before of prevPages) {
+    if (slugs.has(before.slug)) continue;
+    if (asked.get(before.slug)?.has("remove")) {
+      changedPages.push(before.slug);
+      // A core page is emptied, never removed.
+      const empty = corePages().find((page) => page.slug === before.slug);
+      if (empty) pages.push({ ...empty, updated: today });
+      continue;
+    }
+    restoredPages.push(before.slug);
+    pages.push(before);
+  }
+  if (pages.length > MEMORY_V2_MAX_PAGES) return { ok: false, reason: "too_many_pages" };
+
+  const markdown = serializeMemoryV2(pages);
+  if (markdown.length > MEMORY_V2_MAX_CHARS) return { ok: false, reason: "too_large" };
+  const removalAsked = [...asked.values()].some((actions) => actions.has("remove"));
+  if (!removalAsked && previous.length > 2_000 && markdown.length < previous.length * 0.6) {
+    return { ok: false, reason: "size_collapsed" };
+  }
+  return { ok: true, markdown, changedPages, restoredPages };
+}
+
+export type MemoryV2Revision = { markdown: string; saved_at: string; reason: string };
+
+/** Push the previous document onto the bounded ring (newest first). */
+export function pushMemoryV2Revision(
+  existing: unknown,
+  previousMarkdown: string,
+  reason: string,
+  now: Date = new Date(),
+): MemoryV2Revision[] {
+  const ring = readMemoryV2Revisions(existing);
+  if (!isMemoryV2Markdown(previousMarkdown)) return ring;
+  if (ring[0]?.markdown === previousMarkdown) return ring;
+  const next = [{ markdown: previousMarkdown, saved_at: now.toISOString(), reason: reason.slice(0, 64) }, ...ring];
+  const bounded: MemoryV2Revision[] = [];
+  let total = 0;
+  for (const revision of next) {
+    if (bounded.length >= MEMORY_V2_REVISION_LIMIT) break;
+    if (total + revision.markdown.length > MEMORY_V2_REVISION_MAX_TOTAL_CHARS) break;
+    bounded.push(revision);
+    total += revision.markdown.length;
+  }
+  return bounded;
+}
+
+export function readMemoryV2Revisions(value: unknown): MemoryV2Revision[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (entry): entry is MemoryV2Revision =>
+      Boolean(entry) &&
+      typeof entry === "object" &&
+      typeof (entry as MemoryV2Revision).markdown === "string" &&
+      typeof (entry as MemoryV2Revision).saved_at === "string" &&
+      typeof (entry as MemoryV2Revision).reason === "string",
+  );
+}

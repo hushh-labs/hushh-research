@@ -15,6 +15,7 @@ import {
   type ChatMemoryTrigger,
 } from "./chat-memory-runtime";
 import { rewriteChatMemory } from "./chat-memory-rewrite";
+import { resolveMemoryFormat } from "@/lib/pkm/memory-format";
 import type { SharedFilesAccess } from "@/lib/files/shared/store";
 import type { SynthesisBatchItemInput } from "@/lib/files/wiki/library";
 import type { WikiClaim } from "@/lib/files/wiki/contracts";
@@ -72,6 +73,8 @@ export function ownerChatMemory(input: {
         }
       : null;
   };
+  // Hussh Shared owners use the single paged memory.md (v2); Private Pod owners keep v1.
+  const memoryFormat = () => resolveMemoryFormat(input.userId);
 
   const resolveSharedWiki = async (options?: { initializeIfNeeded?: boolean }) => {
     const session = getSession();
@@ -81,6 +84,8 @@ export function ownerChatMemory(input: {
     } catch {
       return null;
     }
+    // v2 (hub) owners keep memory in the single memory.md; the Wiki store is retired.
+    if ((await memoryFormat()) === "v2") return null;
     const { ensureActiveSharedWiki, peekActiveSharedWiki } = await import(
       "@/lib/files/wiki/active-shared-wiki"
     );
@@ -599,6 +604,18 @@ export function ownerChatMemory(input: {
 
   const runtime = createChatMemoryRuntime({
     getSession,
+    memoryFormat,
+    onV2Saved: async ({ previousMarkdown, markdown, changedPages }) => {
+      const session = getSession();
+      if (!session) return;
+      const [{ syncStyleFromMemoryV2, clearCoreAgentMarkdownCache }, { clearAgentPkmContext }] = await Promise.all([
+        import("@/lib/pkm/agent-core-markdown-files"),
+        import("./agent-pkm-memory"),
+      ]);
+      clearCoreAgentMarkdownCache(session.userId);
+      clearAgentPkmContext(session.userId, { preserveMarkdown: true });
+      await syncStyleFromMemoryV2({ ...session, previousMarkdown, markdown, changedPages });
+    },
     rewrite: async (request) => {
       const session = getSession();
       if (!session) throw new Error("MEMORY_LOCKED");
@@ -687,6 +704,8 @@ export function ownerChatMemory(input: {
     },
     onWithdrawn: async ({ conversationId }) => {
       if (!current() || !conversationId) return;
+      // v2: deleting a chat does not touch the single memory.md; forgetting is explicit.
+      if ((await memoryFormat()) === "v2") return;
       const wiki = await resolveSharedWiki();
       if (!wiki || !current()) return;
       const {

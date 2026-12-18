@@ -37,6 +37,7 @@ import {
 import { omitCredentialsFromMemory } from "@/lib/pkm/secret-span-guard";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { readLabelledSoulFacts } from "@/lib/pkm/soul-labelled-facts";
+import { isMemoryV2Markdown, readMemoryV2Page, spliceMemoryV2Page, MEMORY_V2_MAX_CHARS } from "@/lib/pkm/memory-v2";
 import { PkmWriteCoordinator } from "@/lib/services/pkm-write-coordinator";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -45,6 +46,32 @@ export type CoreAgentMarkdownId = (typeof CORE_AGENT_MARKDOWN_IDS)[number];
 
 export function isCoreAgentMarkdownId(value: string | null | undefined): value is CoreAgentMarkdownId {
   return value === "memory.md" || value === "identity.md" || value === "soul.md" || value === "style.md";
+}
+
+/** v2 page slug for each core file. style.md is retired in v2; its rules live in soul.md. */
+const V2_CORE_SLUG: Partial<Record<CoreAgentMarkdownId, "memory" | "identity" | "soul">> = {
+  "memory.md": "memory",
+  "identity.md": "identity",
+  "soul.md": "soul",
+};
+
+/** The stored text of a core file: a v2 page body, or the legacy per-file field. */
+function storedCoreText(
+  memory: { markdown: string; identityMarkdown?: string; soulMarkdown?: string; styleMarkdown?: string } | null | undefined,
+  docId: CoreAgentMarkdownId,
+): string {
+  if (!memory) return "";
+  if (isMemoryV2Markdown(memory.markdown)) {
+    const slug = V2_CORE_SLUG[docId];
+    return slug ? (readMemoryV2Page(memory.markdown, slug)?.body ?? "") : "";
+  }
+  return docId === "memory.md"
+    ? memory.markdown
+    : docId === "identity.md"
+      ? (memory.identityMarkdown ?? "")
+      : docId === "style.md"
+        ? (memory.styleMarkdown ?? "")
+        : (memory.soulMarkdown ?? "");
 }
 
 export const CORE_AGENT_MARKDOWN_META: Record<
@@ -390,14 +417,7 @@ export function peekCoreAgentMarkdownFile(
   if (cached) return cached;
   const memory = peekMarkdownMemory(userId);
   if (!memory) return null;
-  const stored =
-    docId === "memory.md"
-      ? memory.markdown
-      : docId === "identity.md"
-        ? (memory.identityMarkdown ?? "")
-        : docId === "style.md"
-          ? (memory.styleMarkdown ?? "")
-          : (memory.soulMarkdown ?? "");
+  const stored = storedCoreText(memory, docId);
   if (!stored.trim()) return null;
   return {
     id: docId,
@@ -445,14 +465,7 @@ export async function loadCoreAgentMarkdownFile(params: {
     throw new DOMException("Vault locked while loading agent markdown file", "AbortError");
   }
 
-  const stored =
-    params.docId === "memory.md"
-      ? (memory?.markdown ?? "")
-      : params.docId === "identity.md"
-        ? (memory?.identityMarkdown ?? "")
-        : params.docId === "style.md"
-          ? (memory?.styleMarkdown ?? "")
-          : (memory?.soulMarkdown ?? "");
+  const stored = storedCoreText(memory, params.docId);
 
   const styleSettings = styleSnapshot
     ? ownerStyleFromIdentityDomain(styleSnapshot.data)
@@ -498,6 +511,61 @@ export async function saveCoreAgentMarkdownFile(params: {
       success: false,
       message: `${params.docId} is too long. Shorten it before saving.`,
     };
+  }
+
+  // v2: core files are pages of the single memory.md. An owner edit replaces
+  // only that page and marks it owner-authored.
+  const memoryNow = await loadMarkdownMemory({
+    userId: params.userId,
+    vaultKey: params.vaultKey,
+    vaultOwnerToken: params.vaultOwnerToken,
+  }).catch(() => null);
+  if (memoryNow && isMemoryV2Markdown(memoryNow.markdown)) {
+    const slug = V2_CORE_SLUG[params.docId];
+    if (!slug) return { success: false, message: "style.md is retired. Edit soul.md instead." };
+    const page = readMemoryV2Page(memoryNow.markdown, slug);
+    if ((page?.body ?? "").trim() !== params.expectedStoredMarkdown.trim()) {
+      return {
+        success: false,
+        conflict: true,
+        message: `${params.docId} changed while you were editing. Reload the latest version before saving.`,
+      };
+    }
+    const nextDocument = spliceMemoryV2Page(memoryNow.markdown, slug, nextMarkdown, { owner: true });
+    if (nextDocument.length > MEMORY_V2_MAX_CHARS) {
+      return { success: false, message: "Memory is full. Shorten a page before saving." };
+    }
+    const saved = await replaceMarkdownMemoryDocument({
+      userId: params.userId,
+      vaultKey: params.vaultKey,
+      vaultOwnerToken: params.vaultOwnerToken,
+      markdown: nextDocument,
+      expectedMarkdown: memoryNow.markdown,
+      expectedPersisted: memoryNow.persisted,
+      beforeEffect: params.beforeEffect,
+    });
+    if (!saved.success) return { success: false, conflict: saved.conflict, message: saved.message };
+    if (params.docId !== "memory.md") {
+      await syncClosedStyleChannelFromMarkdown({
+        userId: params.userId,
+        vaultKey: params.vaultKey,
+        vaultOwnerToken: params.vaultOwnerToken,
+        docId: params.docId as "identity.md" | "soul.md",
+        markdown: nextMarkdown,
+      });
+    }
+    clearAgentPkmContext(params.userId, { preserveMarkdown: true });
+    clearCoreAgentMarkdownCache(params.userId);
+    const doc: CoreAgentMarkdownDocument = {
+      id: params.docId,
+      markdown: nextMarkdown,
+      storedMarkdown: nextMarkdown,
+      persisted: true,
+      isDefaultTemplate: false,
+      updatedAt: peekMarkdownMemory(params.userId)?.updatedAt ?? new Date().toISOString(),
+    };
+    writeCachedDoc(params.userId, epoch, doc);
+    return { success: true, document: doc };
   }
 
   if (params.docId === "memory.md") {
@@ -623,4 +691,31 @@ export async function saveCoreAgentMarkdownFile(params: {
   };
   writeCachedDoc(params.userId, epoch, doc);
   return { success: true, document: doc };
+}
+
+/**
+ * v2: after the LLM saves a new memory.md, carry explicit "- Label: value"
+ * bullets from the identity and soul pages into the closed style settings, so
+ * "be shorter" said in chat changes how One replies. Only changed pages sync.
+ */
+export async function syncStyleFromMemoryV2(params: {
+  userId: string;
+  vaultKey: string;
+  vaultOwnerToken: string;
+  previousMarkdown: string;
+  markdown: string;
+  changedPages: readonly string[];
+}): Promise<void> {
+  for (const slug of ["identity", "soul"] as const) {
+    if (!params.changedPages.includes(slug)) continue;
+    const page = readMemoryV2Page(params.markdown, slug);
+    if (!page?.body.trim()) continue;
+    await syncClosedStyleChannelFromMarkdown({
+      userId: params.userId,
+      vaultKey: params.vaultKey,
+      vaultOwnerToken: params.vaultOwnerToken,
+      docId: slug === "identity" ? "identity.md" : "soul.md",
+      markdown: page.body,
+    }).catch(() => undefined);
+  }
 }
