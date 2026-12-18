@@ -122,8 +122,8 @@ describe("grouping grants by the person on the other end", () => {
     expect(groups).toHaveLength(2);
   });
 
-  it("labels the SMS lane with the product-facing Save My Soul copy", () => {
-    expect(grantLaneLabel(sos)).toBe("Save My Soul");
+  it("labels the SMS lane with the product-facing SMS copy", () => {
+    expect(grantLaneLabel(sos)).toBe("SMS");
     expect(grantLaneLabel(ordinary)).toBe("Location share");
   });
 });
@@ -302,7 +302,7 @@ describe("per-share Stop inside a person's row", () => {
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Stop viewing the Save My Soul share from Rohan Mehta",
+        name: "Stop viewing the SMS share from Rohan Mehta",
       }),
     );
     expect(onStopGrant).toHaveBeenCalledWith("grant_sos");
@@ -355,7 +355,7 @@ describe("one card per owner in Shared with me", () => {
     // ONE name, not two cards for the same person.
     expect(screen.getAllByText("Rohan Mehta")).toHaveLength(1);
     expect(screen.queryByText("Shared via SMS")).toBeNull();
-    expect(screen.getByText("Save My Soul")).toBeTruthy();
+    expect(screen.getByText("SMS")).toBeTruthy();
     // Both underlying shares, each with its OWN expiry. A single folded status
     // line could only ever have been right about one of them.
     expect(screen.getByTestId("one-location-received-share-lanes")).toBeTruthy();
@@ -382,7 +382,7 @@ describe("one card per owner in Shared with me", () => {
       />,
     );
     expect(screen.queryByTestId("one-location-share-lane")).toBeNull();
-    expect(screen.queryByText("Save My Soul")).toBeNull();
+    expect(screen.queryByText("SMS")).toBeNull();
   });
 });
 
