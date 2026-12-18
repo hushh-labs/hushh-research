@@ -139,6 +139,27 @@ def test_load_tools_call_in_history_counts_even_before_its_state_write_lands() -
     assert "calendar_free_slots" in _declared(request)
 
 
+def test_loading_a_domain_skill_joins_its_families_on_the_next_step() -> None:
+    request = _request("x", history=[_call("load_skill", {"skill_name": "gmail-correspondence"})])
+    state: dict[str, Any] = {}
+    scope_tools_on_use_before_model(SimpleNamespace(state=state), request)
+    assert "gmail_search_mail" in _declared(request)
+    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["gmail"]
+
+    unknown = _request("x", history=[_call("load_skill", {"skill_name": "not-a-skill"})])
+    scope_tools_on_use_before_model(SimpleNamespace(state={}), unknown)
+    assert set(_declared(unknown)) <= tool_scoping.CORE_TOOLS
+
+
+def test_skill_family_map_names_real_skills_and_reaches_every_family() -> None:
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+
+    skills = {skill.name for skill in load_one_domain_skills()}
+    mapped = tool_scoping.SKILL_TOOL_FAMILIES
+    assert set(mapped) <= skills
+    assert {family for families in mapped.values() for family in families} == set(TOOL_FAMILIES)
+
+
 @pytest.mark.parametrize(("provider", "family"), sorted(CONNECTOR_PROVIDER_FAMILIES.items()))
 def test_connector_continuation_marker_joins_its_family(provider: str, family: str) -> None:
     assert family in TOOL_FAMILIES

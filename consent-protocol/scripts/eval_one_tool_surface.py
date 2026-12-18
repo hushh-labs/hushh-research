@@ -63,7 +63,19 @@ DEFAULT_CASES_PATH = CONSENT_PROTOCOL_ROOT / "scripts" / "eval_cases" / "one_too
 DEFAULT_REPORT_DIR = CONSENT_PROTOCOL_ROOT / "artifacts"
 DEFAULT_MODEL = "gemini-4-hydrogen"
 DEFAULT_REPS = 2
-MAX_LOAD_STEPS = 3
+MAX_LOAD_STEPS = 4
+# The baseline runs dev's kernel line; the candidate adds the load_tools rule.
+KERNEL_LINE_BEFORE = (
+    "Progressive skills (`load_skill`): connectors are thin adapters; load domain "
+    "playbooks alongside Step 1 reads."
+)
+KERNEL_LINE_AFTER = (
+    "Progressive skills and tools: connectors are thin adapters. Only core tools start "
+    "declared; for any other area (mail, calendar, Drive, location, finance, settings and "
+    "the rest) call `load_skill` for its playbook or `load_tools` for its family, then act "
+    "in the same turn. Never say a tool is missing before loading it."
+)
+LOADING_TOOLS = frozenset({"load_tools", "list_skills", "load_skill", "load_skill_resource"})
 CALL_GAP_SECONDS = 1.0
 NO_TOOL = "no_tool"
 RUN_APP_ACTION = "run_app_action"
@@ -148,6 +160,11 @@ def capture_surfaces(cases: Sequence[SurfaceCase]) -> dict[tuple[str, ...], dict
     for row in capture_offline(profiles):
         sent = {item["name"] for item in row["after"]}
         row["before"] = [item for item in row["before"] if item["name"] in sent]
+        if KERNEL_LINE_AFTER not in row["instruction"]:
+            raise RuntimeError("kernel tools line changed; update KERNEL_LINE_* in this script")
+        row["instruction_before"] = row["instruction"].replace(
+            KERNEL_LINE_AFTER, KERNEL_LINE_BEFORE
+        )
         surfaces[tuple(row["connected"])] = row
     return surfaces
 
@@ -239,9 +256,15 @@ def _label(call: Any) -> str:
 
 
 def make_probe(*, model: str, thinking_level: str | None) -> Any:
+    from google.adk.skills.prompt import format_skills_as_xml
     from google.genai import types
 
-    from hushh_mcp.one_adk.tool_scoping import LOAD_TOOLS_TOOL_NAME, load_tools
+    from hushh_mcp.one_adk.skill_toolset import load_one_domain_skills
+    from hushh_mcp.one_adk.tool_scoping import (
+        LOAD_TOOLS_TOOL_NAME,
+        active_tool_families,
+        load_tools,
+    )
     from hushh_mcp.runtime_providers.factory import ManagedGeminiRuntimeBinding
     from hushh_mcp.runtime_providers.gemini_config import (
         build_generate_content_config,
@@ -284,41 +307,57 @@ def make_probe(*, model: str, thinking_level: str | None) -> Any:
         parts = [types.Part(text=tail)] if tail else []
         return types.Content(role="user", parts=[*parts, types.Part(text=prompt)])
 
-    def before(instruction: str, tail: str, prompt: str, declarations: list[Any]) -> Observation:
-        response = generate(instruction, [user_turn(tail, prompt)], declarations)
-        usage = getattr(response, "usage_metadata", None)
-        return Observation(
-            label=first_tool_from_response(response),
-            prompt_tokens=getattr(usage, "prompt_token_count", None),
-        )
+    skills = {skill.name: skill for skill in load_one_domain_skills()}
 
-    def after(
-        instruction: str, tail: str, prompt: str, candidates: list[Any], in_use: Sequence[str]
+    def loading_reply(call: Any, context: Any) -> dict[str, Any]:
+        """Real results for the loading steps (same bytes One's toolsets return)."""
+        args = dict(call.args or {})
+        if call.name == LOAD_TOOLS_TOOL_NAME:
+            return load_tools(list(args.get("families") or []), context)
+        if call.name == "list_skills":
+            return {"result": format_skills_as_xml(list(skills.values()))}
+        skill = skills.get(str(args.get("skill_name") or ""))
+        if call.name == "load_skill" and skill is not None:
+            return {
+                "skill_name": skill.name,
+                "instructions": skill.instructions,
+                "frontmatter": skill.frontmatter.model_dump(),
+            }
+        if call.name == "load_skill":
+            return {"error": "Skill not found.", "error_code": "SKILL_NOT_FOUND"}
+        return {"error": "Resource not found.", "error_code": "RESOURCE_NOT_FOUND"}
+
+    def follow(
+        instruction: str,
+        tail: str,
+        prompt: str,
+        declarations_for: Any,
+        state: dict[str, Any],
     ) -> Observation:
-        state: dict[str, Any] = {}
+        """Run model steps until the first tool that is not a loading step."""
         context = SimpleNamespace(state=state)
-        if in_use:
-            load_tools(list(in_use), tool_context=context)
         contents = [user_turn(tail, prompt)]
         observation = Observation(label=None, steps=0)
         for _step in range(MAX_LOAD_STEPS):
-            families = list(state.get("hussh:one_tool_families") or [])
-            response = generate(instruction, contents, scoped(candidates, families))
+            response = generate(instruction, contents, declarations_for(state, contents))
             observation.steps += 1
             if observation.prompt_tokens is None:
                 usage = getattr(response, "usage_metadata", None)
                 observation.prompt_tokens = getattr(usage, "prompt_token_count", None)
             first_tool_from_response(response)  # same completion validation as v1
             calls = _calls(response)
-            graded = [call for call in calls if call.name != LOAD_TOOLS_TOOL_NAME]
+            graded = [call for call in calls if call.name not in LOADING_TOOLS]
             if graded or not calls:
                 observation.label = _label(graded[0]) if graded else None
                 return observation
             contents.append(response.candidates[0].content)
             replies = []
             for call in calls:
-                result = load_tools(list((call.args or {}).get("families") or []), context)
-                observation.loaded.extend(result["loaded"])
+                result = loading_reply(call, context)
+                observation.loaded.extend(
+                    result.get("loaded")
+                    or ([f"skill:{result['skill_name']}"] if "skill_name" in result else [])
+                )
                 replies.append(
                     types.Part(
                         function_response=types.FunctionResponse(
@@ -327,8 +366,24 @@ def make_probe(*, model: str, thinking_level: str | None) -> Any:
                     )
                 )
             contents.append(types.Content(role="user", parts=replies))
-        observation.label = "load_tools_loop"
+        observation.label = "loading_loop"
         return observation
+
+    def before(instruction: str, tail: str, prompt: str, declarations: list[Any]) -> Observation:
+        return follow(instruction, tail, prompt, lambda _state, _contents: declarations, {})
+
+    def after(
+        instruction: str, tail: str, prompt: str, candidates: list[Any], in_use: Sequence[str]
+    ) -> Observation:
+        state: dict[str, Any] = {}
+        if in_use:
+            load_tools(list(in_use), tool_context=SimpleNamespace(state=state))
+
+        def declarations_for(current: dict[str, Any], contents: list[Any]) -> list[Any]:
+            # The production rule: stored families, then history, then continuation.
+            return scoped(candidates, active_tool_families(current, contents))
+
+        return follow(instruction, tail, prompt, declarations_for, state)
 
     return before, after
 
@@ -385,7 +440,10 @@ def run(args: argparse.Namespace) -> int:
                     row["before"].append(
                         vars(
                             run_before(
-                                surface["instruction"], surface["tail"], case.prompt, before_decls
+                                surface["instruction_before"],
+                                surface["tail"],
+                                case.prompt,
+                                before_decls,
                             )
                         )
                     )
