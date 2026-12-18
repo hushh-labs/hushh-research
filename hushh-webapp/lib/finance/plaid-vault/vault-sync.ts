@@ -27,6 +27,7 @@ import { clearPendingSeal, recordPendingSeal, recoverPendingSeals } from "@/lib/
 import {
   buildFinancialDomainSummary,
   getActiveStatementSnapshotId,
+  getStoredActiveSource,
   setActivePlaidSource,
   setActiveStatementSnapshot,
 } from "@/lib/finance/brokerage/financial-sources";
@@ -674,7 +675,7 @@ export function buildVaultPlaidStatus(
     configured: true,
     custody: "vault",
     user_id: userId,
-    source_preference: "plaid",
+    source_preference: getStoredActiveSource(financial) ?? "plaid",
     items,
     aggregate: {
       item_count: items.length,
