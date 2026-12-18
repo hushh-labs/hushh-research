@@ -29,7 +29,7 @@ def isolated(monkeypatch):
     from google.adk.tools import FunctionTool
 
     from db import connection, db_client
-    from hushh_mcp.one_adk import finance_accelerator_plugin, workspace_toolsets
+    from hushh_mcp.one_adk import workspace_toolsets
     from hushh_mcp.one_adk.encrypted_session_service import EncryptedAdkSessionService
     from hushh_mcp.one_adk.mcp_turn_scope import McpTurnResources
 
@@ -40,7 +40,6 @@ def isolated(monkeypatch):
     monkeypatch.setattr(FunctionTool, "run_async", forbidden)
     monkeypatch.setattr(McpTurnResources, "acquire", forbidden)
     monkeypatch.setattr(workspace_toolsets, "_pod_provider_connected", forbidden)
-    monkeypatch.setattr(finance_accelerator_plugin, "_run_prefetch", forbidden)
     for name in ("create_session", "get_session", "append_event"):
         monkeypatch.setattr(EncryptedAdkSessionService, name, forbidden)
 

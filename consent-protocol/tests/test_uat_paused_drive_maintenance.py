@@ -206,3 +206,35 @@ def test_workflow_skips_worker_mutations_only_with_verified_opt_in() -> None:
         in by_id["activate-account-deletion"]["run"]
     )
     assert "steps.scope.outputs.deploy_backend == 'true'" in by_id["postdeploy-db-gate"]["if"]
+
+
+def test_preserving_a_pause_is_opt_in_and_refused_once_the_workers_are_retired() -> None:
+    caller = yaml.safe_load((WORKFLOW.parent / "deploy-uat.yml").read_text(encoding="utf-8"))
+    shared = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    # YAML reads the workflow key "on" as True.
+    for inputs in (
+        caller[True]["workflow_dispatch"]["inputs"],
+        shared[True]["workflow_call"]["inputs"],
+    ):
+        assert inputs["preserve_paused_drive_worker"]["default"] is False
+
+    steps = shared["jobs"]["wait-capacity"]["steps"]
+    names = [step.get("name") for step in steps]
+    position = names.index("Refuse preserving a pause on retired Drive workers")
+    assert steps[position - 1]["id"] == "detect-drive-workers"
+    assert steps[position + 1]["id"] == "admission"
+    refuse = steps[position]
+    assert refuse["if"] == (
+        "inputs.preserve_paused_drive_worker == true"
+        " && steps.detect-drive-workers.outputs.retired == 'true'"
+    )
+    assert "preserve_paused_drive_worker=false" in refuse["run"]
+    result = subprocess.run(  # noqa: S603 -- Fixed local shell step under test.
+        ["bash", "-eo", "pipefail", "-c", refuse["run"]],  # noqa: S607
+        capture_output=True,
+        text=True,
+        env={"PATH": "/usr/bin:/bin", "GITHUB_STEP_SUMMARY": "/dev/null"},
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "::error" in result.stdout

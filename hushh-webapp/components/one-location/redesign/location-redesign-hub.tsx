@@ -3369,7 +3369,8 @@ function toggleAutoApproveCircle(
 }
 
 function scopeMemberCountLabel(count: number): string {
-  return `${count} ${count === 1 ? "person" : "people"}`;
+  if (count <= 1) return "Only you";
+  return `${count} people`;
 }
 
 const AUTO_APPROVE_DURATION_OPTIONS: ReadonlyArray<{
@@ -6097,12 +6098,18 @@ function ShareFlow({
                   }
                   vm.onConfirmShare();
                 }}
-                disabled={!vm.canShare || shareNoteLimitExceeded}
-                isLoading={vm.busy === "share"}
+                disabled={!vm.canShare || shareNoteLimitExceeded || vm.busy === "share"}
                 data-voice-control-id="one-location-confirm-share"
                 className={SHARE_CONFIRM_PRIMARY_CTA_CLASSNAME}
               >
-                {vm.busy === "share" ? "Starting sharing…" : "Start sharing"}
+                {vm.busy === "share" ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" />
+                    Starting sharing…
+                  </>
+                ) : (
+                  "Start sharing"
+                )}
               </Button>
             }
             secondary={

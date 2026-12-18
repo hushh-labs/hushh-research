@@ -22,7 +22,6 @@ from hushh_mcp.one_adk.plaid_connector_tools import (
 )
 from hushh_mcp.one_adk.queued_input import registry
 from hushh_mcp.one_adk.request_secrets import consume_request_secret, store_request_secret
-from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
 
 PLAID_READ_TIMEOUT = 25
 _IN_POD_PLAID_TOOLS = frozenset({"read_plaid_mirror", "read_plaid_financial_posture"})
@@ -57,9 +56,7 @@ class NativePlaidContext:
 
     @property
     def has_in_pod_mirror_path(self) -> bool:
-        return one_finance_chat_semantic_brain_enabled() and (
-            self._prefetched_mirror is not None or self._mirror_reader is not None
-        )
+        return self._prefetched_mirror is not None or self._mirror_reader is not None
 
     def offer(self, event: Event) -> bytes | None:
         if event.author != "one" or event.partial:

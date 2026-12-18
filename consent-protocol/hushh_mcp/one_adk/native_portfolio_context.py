@@ -25,11 +25,13 @@ from hushh_mcp.one_adk.portfolio_context_contract import (
 from hushh_mcp.one_adk.queued_input import registry
 from hushh_mcp.one_adk.receipt_client_tools import STATE_RECEIPT_RESULT
 from hushh_mcp.one_adk.request_secrets import consume_request_secret, store_request_secret
-from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
 
 PORTFOLIO_READ_TIMEOUT = 20
 STATE_IN_POD_PORTFOLIO_MIRROR = "temp:one_in_pod_portfolio_mirror"
 STATE_PORTFOLIO_THREAD_ID = "temp:one_thread_id"
+# Set by run_portfolio_optimizer when it must hand off to read_portfolio_context
+# so the decrypted read renders the optimizer card in the same turn.
+STATE_PORTFOLIO_OPTIMIZER_REQUESTED = "temp:one_portfolio_optimizer_requested"
 _EPHEMERAL_MIRROR_TTL_SECONDS = 900.0
 _EPHEMERAL_MIRROR_MAX_ENTRIES = 64
 _ephemeral_mirrors: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
@@ -149,9 +151,7 @@ class NativePortfolioContext:
 
     @property
     def has_in_pod_mirror_path(self) -> bool:
-        return one_finance_chat_semantic_brain_enabled() and (
-            self._prefetched_mirror is not None or self._mirror_reader is not None
-        )
+        return self._prefetched_mirror is not None or self._mirror_reader is not None
 
     def _can_serve_in_pod(self, request: dict[str, Any]) -> bool:
         if not self.has_in_pod_mirror_path or request.get("source") != "active":
@@ -473,13 +473,10 @@ class NativePortfolioContext:
 def _maybe_stage_optimizer_surface(
     tool_context: ToolContext, mirror_payload: dict[str, Any], call_id: str
 ) -> str | None:
-    """Stage a RAM-only PortfolioOptimizerSurface when a cold portfolio_optimize turn reads vault holdings."""
-    if not one_finance_chat_semantic_brain_enabled():
-        return None
+    """Stage a RAM-only PortfolioOptimizerSurface when the optimizer asked for this read."""
     state = getattr(tool_context, "state", None)
     getter = getattr(state, "get", None)
-    route_id = str(getter("temp:one_finance_route_id") or "") if callable(getter) else ""
-    if route_id != "finance.portfolio_optimize":
+    if not callable(getter) or getter(STATE_PORTFOLIO_OPTIMIZER_REQUESTED) is not True:
         return None
     try:
         from hushh_mcp.one_adk.finance_domain_toolset import (
