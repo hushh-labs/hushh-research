@@ -482,10 +482,15 @@ test("a typed SOS confirmation uses the reviewed roster and reports the actual d
   expect(router.reply?.("yes", "Resume location updates?")).toBe(false);
   expect(router.reply?.("yes, but don't send an alert", transcript.mock.lastCall?.[1])).toBe(false);
   const withoutNote = transcript.mock.lastCall?.[1];
-  await act(async () => { router.reply?.("note Meet at the entrance", withoutNote); });
+  await act(async () => { router.reply?.('"note" I am not safe', withoutNote); });
+  expect(transcript.mock.lastCall?.[1]).toContain("I am not safe");
+  const withFirstNote = transcript.mock.lastCall?.[1];
+  await act(async () => { router.reply?.("note Meet at the entrance", withFirstNote); });
   expect(transcript.mock.lastCall?.[1]).toContain("Meet at the entrance");
   expect(router.reply?.("yes", withoutNote)).toBe(false);
   expect(sendChatSos).not.toHaveBeenCalled();
+  const noteInput = screen.getByRole("textbox", { name: "SMS alert note" });
+  expect(noteInput).toHaveValue("Meet at the entrance");
   fireEvent.click(screen.getByRole("button", { name: "Send SMS alert" }));
   await waitFor(() => expect(sendChatSos).toHaveBeenCalledTimes(1));
   expect(sendChatSos).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ownerId: "owner", review, note: "Meet at the entrance" }));

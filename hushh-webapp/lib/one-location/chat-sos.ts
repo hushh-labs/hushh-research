@@ -1,8 +1,10 @@
 "use client";
 
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
+import { LocationAccountSettingsResource, updateLocationAccountSettings } from "@/lib/location/account-settings";
 import { DEFAULT_MAX_FIX_AGE_MS, publishPointToGrants } from "@/lib/location/publisher";
 import { activeOwnerGrants } from "@/lib/location/sharing-state";
+import { isLocationPermissionDeniedError } from "@/lib/one-location/location-readiness";
 import { OwnerOperationGate, stopSosShares } from "./command-sos";
 import { encryptLocationForRecipient } from "./encryption";
 import { LocationBus } from "./location-bus";
@@ -118,18 +120,47 @@ export async function sendChatSos(session: OwnerSession & {
   try {
     const recentFix =
       typeof LocationBus.getRecentMeasuredFix === "function"
-        ? LocationBus.getRecentMeasuredFix(ownerId, 30_000)
+        ? LocationBus.getRecentMeasuredFix(ownerId, 45_000)
         : null;
+    const captureSosPoint = async (): Promise<PlainLocationPoint> => {
+      try {
+        return await OneLocationService.captureCurrentPosition({
+          fresh: true,
+          requireMeasurement: true,
+          fastNetworkFallback: true,
+          ...(recentFix ? { maxAgeMs: 45_000 } : {}),
+        });
+      } catch (captureError) {
+        if (isLocationPermissionDeniedError(captureError)) throw captureError;
+        const fallback =
+          typeof OneLocationService.getRecentSosPosition === "function"
+            ? OneLocationService.getRecentSosPosition(ownerId)
+            : null;
+        if (fallback) {
+          const age = Date.now() - Date.parse(fallback.capturedAt);
+          if (Number.isFinite(age) && Math.abs(age) <= DEFAULT_MAX_FIX_AGE_MS) {
+            return fallback;
+          }
+        }
+        throw captureError;
+      }
+    };
     const [point, fresh] = await Promise.all([
-      OneLocationService.captureCurrentPosition({
-        fresh: true,
-        requireMeasurement: true,
-        fastNetworkFallback: true,
-        ...(recentFix ? { maxAgeMs: 30_000 } : {}),
-      }),
+      captureSosPoint(),
       loadChatSosReview({ ownerId, token, isCurrent }),
     ]);
     requireCurrent(isCurrent);
+    if (
+      typeof LocationAccountSettingsResource?.peek === "function" &&
+      typeof updateLocationAccountSettings === "function"
+    ) {
+      const cached = LocationAccountSettingsResource.peek(ownerId)?.settings;
+      if (cached && cached.os_permission_reported !== "granted") {
+        void updateLocationAccountSettings(token, { osPermissionReported: "granted" })
+          .then(({ settings }) => LocationAccountSettingsResource.write(ownerId, settings))
+          .catch(() => undefined);
+      }
+    }
     if (alertGrantIds(fresh).length) throw new Error("SMS alert is already active. Review the current alert here.");
     const recipients = fresh.recipients.filter(isSosShareReadyRecipient);
     const reviewedKeys = new Map(reviewedReady.map((person) => [person.userId, person.keyId]));
