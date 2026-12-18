@@ -927,6 +927,7 @@ class DirectMessagesService:
             "lastMessageAt": _iso(row.get("last_message_at")),
             "pinnedAt": _iso(row.get("pinned_at")),
             "archivedAt": _iso(row.get("archived_at")),
+            "muted": _truthy(row.get("muted")),
             "canSend": can_send,
             "disconnectedNotice": not can_send,
             # This is intentionally used only internally when callers need to
@@ -2271,6 +2272,7 @@ class DirectMessagesService:
               conversation.created_at,
               conversation.last_message_at,
               COALESCE(preferences.favorite, FALSE) AS favorite,
+              COALESCE(preferences.muted, FALSE) AS muted,
               preferences.pinned_at AS pinned_at,
               preferences.archived_at AS archived_at,
               peer_profile.public_person_ref AS peer_person_ref,

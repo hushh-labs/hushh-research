@@ -120,6 +120,17 @@ export function useNativeNavigationBlocked(active: boolean, owningLayer?: string
   }, [active, owningLayer]);
 }
 
+/** Imperative token for gesture owners. A drag claims isolation from a
+ * scheduled task outside React, so the first moved frame never commits React
+ * or wakes shell subscribers. Same registry as the hook above; idempotent release. */
+export function acquireNativeNavigationBlock(owningLayer: string): () => void {
+  if (!isNativeIOS()) return () => undefined;
+  const blocker = Symbol("native-navigation-gesture");
+  overlays.set(blocker, owningLayer);
+  publish();
+  return () => { if (overlays.delete(blocker)) publish(); };
+}
+
 /** Keep the existing overlay token through the actual panel exit, including
  * interrupted/reopened transitions. Descendant loading animations do not own it. */
 export function useNativeNavigationBlockedUntilSettled(active: boolean, owningLayer: string, ref: RefObject<HTMLElement | null>) {

@@ -182,6 +182,32 @@ describe("Feed history interactions", () => {
     expect(screen.queryByLabelText("Loading feed")).toBeNull();
   });
 
+  // First frame vs settled frame: every Feed placeholder row is a FeedRow in
+  // waiting (64px, a 30px icon well, text, time, 14px chevron well) inside the
+  // same inset group, so rows replace it in place.
+  const FEED_ROW_GEOMETRY = ["min-h-[64px]", "grid-cols-[30px_minmax(0,1fr)_auto_14px]", "px-3", "py-2.5", "gap-x-2"];
+  it("draws the cold Feed placeholder in the row's own geometry", () => {
+    mocks.resourceMissing = true;
+    mocks.historyLoading = true;
+    mocks.actionablesLoading = true;
+    render(<FeedPage />);
+    const rows = screen.getByRole("status", { name: "Loading feed" }).querySelectorAll("[data-feed-row-skeleton]");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).toHaveClass(...FEED_ROW_GEOMETRY);
+    expect(rows[0].querySelector(".size-\\[26px\\]")).not.toBeNull();
+  });
+
+  it("draws a lane that is still loading as rows, not a pill", async () => {
+    mocks.actionablesLoading = true;
+    render(<FeedPage />);
+    await screen.findByText("row-5");
+    const lane = screen.getByRole("region", { name: "Needs you status" });
+    const rows = lane.querySelectorAll("[data-feed-row-skeleton]");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).toHaveClass(...FEED_ROW_GEOMETRY);
+    expect(lane.querySelector(".h-12.rounded-2xl")).toBeNull();
+  });
+
   it("offers recovery for a failed lane while another cold lane is pending", () => {
     mocks.resourceMissing = true;
     mocks.historyLoading = true;

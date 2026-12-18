@@ -389,14 +389,12 @@ async def arrivals_elsewhere(reader, selection, origin, origin_thread):
     if not _ADDRESS.fullmatch(debtor):
         return {}
     since = datetime.fromisoformat(origin["received_at"])
-    from hushh_mcp.agents.email.chat_tools import _loaded_embedding_client
-
+    # Gmail order fused with keywords; no local model ranks cloud mail (2026-12-18).
     page = await reader.search_hybrid(
         intent=(selection.document or selection.fulfilment)[:160],
         queries=[f"from:{debtor} has:attachment after:{int(since.timestamp())}"],
         limit=8,
         read_top_bodies=_ELSEWHERE_READ,
-        embedding_client=_loaded_embedding_client(),
     )
     rows = page.get("untrusted_external_content") or []
     ids, threads = reader.offered_message_ids(), reader.offered_thread_ids()
@@ -1035,14 +1033,11 @@ async def assess_mail(
             "search_inbox", {"query": selection.query, "mailbox": "anywhere", "limit": 12}
         )
     elif operation == "overview-search":
-        from hushh_mcp.agents.email.chat_tools import _loaded_embedding_client
-
         page = await reader.search_hybrid(
             intent=selection.query,
             queries=[selection.query],
             limit=12,
             read_top_bodies=0,
-            embedding_client=_loaded_embedding_client(),
         )
     else:
         source = open_source_id(selection.source, owner_user_id=owner, key=key)
