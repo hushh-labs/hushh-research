@@ -439,6 +439,7 @@ class PodChatContext:
 
         async def prepare():
             from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
+            from hushh_mcp.one_adk.empty_reply_retry import empty_reply_retry_plugins
 
             head, memory, prepare_memory = await self._prepare_text_head(
                 options, include_client_receipt_tools=False
@@ -462,6 +463,7 @@ class PodChatContext:
                 plugins=[
                     _PrivateLiveAccessPlugin(self.require_access),
                     *product_activity_plugins("agent_one"),
+                    *empty_reply_retry_plugins(),
                 ],
                 finance_only=turn.state.get(STATE_DEV_FINANCE_VISUALS) is True,
             )
@@ -473,6 +475,7 @@ class PodChatContext:
         from hushh_mcp.hushh_adk.product_activity import product_activity_plugins
         from hushh_mcp.one_adk.agent_tree import ONE_APP_NAME, _PrivateLiveAccessPlugin
         from hushh_mcp.one_adk.agui_factory import build_authenticated_agui
+        from hushh_mcp.one_adk.empty_reply_retry import empty_reply_retry_plugins
         from hushh_mcp.one_adk.pod_agui_lifetime import PodTimedADKAgent
         from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 
@@ -489,6 +492,7 @@ class PodChatContext:
             plugins=[
                 _PrivateLiveAccessPlugin(self.require_access),
                 *product_activity_plugins("agent_one"),
+                *empty_reply_retry_plugins(),
             ],
         )
         agent.configure_pod_turn(

@@ -19,7 +19,10 @@ from google.adk.tools.base_toolset import BaseToolset
 from google.adk.tools.tool_context import ToolContext
 
 from hushh_mcp.one_adk.conversation_identity import main_chat_role, recent_chats
-from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+from hushh_mcp.one_adk.external_read_boundary import (
+    STATE_EXECUTION_SURFACE,
+    owner_typed_turn_untainted,
+)
 from hushh_mcp.one_adk.history_descriptors import (
     _event_text,
     _session_category_projection,
@@ -413,6 +416,15 @@ async def rename_chat(
     }
 
 
+def _opens_after_reply(what: str) -> str:
+    # The app changes chats only after this reply settles, so the reply is
+    # kept and One must not report an outcome the app has not reached yet.
+    return (
+        f"The app does this when your reply finishes. Say you are {what} in a few "
+        "words; do not say it is already open. The app shows the result."
+    )
+
+
 async def switch_chat(
     conversation_id: str,
     tool_context: ToolContext,
@@ -442,6 +454,9 @@ async def switch_chat(
     title = "One" if is_main else _chat_tool_title(session)
 
     route = "/one" if is_main else f"/one?conversation={clean_id}"
+    # Switching chats is one tap and one tap back. The owner's own typed
+    # request runs it; after outside text was read this turn, keep the card.
+    needs_confirmation = not owner_typed_turn_untainted(tool_context)
     directive = {
         "kind": "action",
         "payload": {
@@ -451,6 +466,7 @@ async def switch_chat(
             "title": title,
             "isMainChat": is_main,
             "route": route,
+            "needsConfirmation": needs_confirmation,
         },
     }
     tool_context.state[f"{STATE_PENDING_DIRECTIVE}:chat_switch"] = directive
@@ -462,7 +478,11 @@ async def switch_chat(
         "is_main_chat": is_main,
         "route": route,
         "directive": directive,
-        "message": f"Confirm to open {title or 'that conversation'}.",
+        "message": (
+            f"Confirm to open {title or 'that conversation'}."
+            if needs_confirmation
+            else _opens_after_reply(f"opening {title or 'that conversation'}")
+        ),
     }
 
 
@@ -475,6 +495,7 @@ async def start_new_chat(
     if err is not None or owner is None:
         return err or {"status": "blocked", "code": "POD_CHAT_OWNER_REQUIRED"}
     clean_title = _clean_text(title, limit=160) if title else ""
+    needs_confirmation = not owner_typed_turn_untainted(tool_context)
     directive = {
         "kind": "action",
         "payload": {
@@ -482,6 +503,7 @@ async def start_new_chat(
             "type": "chat.new",
             "title": clean_title or None,
             "route": "/one?new=1",
+            "needsConfirmation": needs_confirmation,
         },
     }
     tool_context.state[f"{STATE_PENDING_DIRECTIVE}:chat_new"] = directive
@@ -492,9 +514,13 @@ async def start_new_chat(
         "route": "/one?new=1",
         "directive": directive,
         "message": (
-            f"Confirm to start a draft. Its title '{clean_title}' will be saved after the first reply."
-            if clean_title
-            else "Confirm to start a fresh chat."
+            (
+                f"Confirm to start a draft. Its title '{clean_title}' will be saved after the first reply."
+                if clean_title
+                else "Confirm to start a fresh chat."
+            )
+            if needs_confirmation
+            else _opens_after_reply("starting a new chat")
         ),
     }
 

@@ -168,7 +168,7 @@ for (const width of [320, 393, 768, 1440]) {
     await expect(preview.getByRole("heading", { name: "Aarav Sharma", exact: true })).toBeVisible();
     await back();
     await expect(preview).toHaveCount(0);
-    await source.getByRole("button", { name: "Explore your network", exact: true }).click();
+    await source.getByRole("button", { name: "Explore the network", exact: true }).click();
     await expect(preview.getByRole("heading", { name: "Your network", exact: true })).toBeVisible();
     await expect(preview.getByRole("button", { name: "Open Aarav Sharma's profile" })).toBeVisible();
     await expect(preview.getByTestId("mutual-avatar-stack")).toHaveCount(4);
@@ -198,7 +198,7 @@ for (const width of [320, 393, 768, 1440]) {
     await expect(preview.getByRole("button", { name: "Open Third Degree Person's profile" })).toBeFocused();
     await back();
     await expect(preview).toHaveCount(0);
-    await expect(source.getByRole("button", { name: "Explore your network", exact: true })).toBeFocused();
+    await expect(source.getByRole("button", { name: "Explore the network", exact: true })).toBeFocused();
     expect(errors).toEqual([]);
   });
 }
@@ -212,7 +212,7 @@ for (const width of [320, 393, 1440]) {
     await page.goto("http://localhost:41839/one/connect?newNetwork=1");
     await mountBrowserFixtureModule(page, fixture.previewScript!);
     await expect(page).toHaveTitle("Extended network discovery");
-    const explore = page.getByRole("button", { name: "Explore your network", exact: true });
+    const explore = page.getByRole("button", { name: "Explore the network", exact: true });
     await explore.click();
     const preview = page.getByRole("dialog", { name: "Your network" });
     await preview.getByRole("button", { name: "My connections", exact: true }).click();

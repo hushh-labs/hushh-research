@@ -20,6 +20,7 @@ from hushh_mcp.one_adk.owner_ai_run_errors import (
     owner_ai_bridge_error,
     owner_ai_error_for_exception,
 )
+from hushh_mcp.one_adk.pod_adk_session_repository import PodAdkSessionCapacityReached
 from hushh_mcp.one_adk.portfolio_context_contract import PRIVATE_PORTFOLIO_ANSWER
 from hushh_mcp.one_adk.receipt_client_tools import PRIVATE_RECEIPT_ANSWER
 from hushh_mcp.one_adk.run_errors import (
@@ -48,6 +49,17 @@ CHAT_HISTORY_UPGRADING_RUN_ERROR = RunErrorEvent(
     message=CHAT_HISTORY_UPGRADING_MESSAGE,
     code=CHAT_HISTORY_UPGRADING,
 )
+CHAT_LIMIT_REACHED_CODE = "CHAT_LIMIT_REACHED"
+# The fixed text PodAdkSessionRepository raises when no new chat fits.
+_SESSION_CAPACITY_MESSAGE = "Pod conversation capacity reached."
+# Nothing was created and nothing ran, so the way on is to reuse or remove a chat.
+CHAT_LIMIT_RUN_ERROR = RunErrorEvent(
+    message=(
+        "You have 1,000 chats, the most One can keep. "
+        "Open an older chat to continue it, or delete one to start a new chat."
+    ),
+    code=CHAT_LIMIT_REACHED_CODE,
+)
 
 
 def normalize_history_error(event: BaseEvent) -> BaseEvent:
@@ -57,6 +69,9 @@ def normalize_history_error(event: BaseEvent) -> BaseEvent:
             return CHAT_HISTORY_UPGRADING_RUN_ERROR
         if event.message in CHAT_KEY_ERROR_MESSAGES:
             return CHAT_KEY_RUN_ERROR
+        # The AG-UI bridge reports a failed session create as str(exception).
+        if event.message == _SESSION_CAPACITY_MESSAGE:
+            return CHAT_LIMIT_RUN_ERROR
     # The owner's own key refused first: a 429 there is their quota, not our capacity.
     return (
         content_filtered_error(event)
@@ -73,6 +88,8 @@ def safe_exception_event(exc: Exception) -> RunErrorEvent:
         return CHAT_HISTORY_UPGRADING_RUN_ERROR
     if isinstance(exc, CHAT_KEY_ERRORS):
         return CHAT_KEY_RUN_ERROR
+    if isinstance(exc, PodAdkSessionCapacityReached):
+        return CHAT_LIMIT_RUN_ERROR
     return (
         content_filtered_error(exc)
         or managed_authority_error(exc)

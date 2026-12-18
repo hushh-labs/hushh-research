@@ -32,7 +32,20 @@ export type FileEntry = {
   receivedHash: string;
   state: "uploading" | "ready" | "trashed";
   revision: number;
+  /** Milliseconds; present on the owner's own agent. */
+  updatedAt?: number;
   organization?: { state: string; code?: string };
+};
+export type FilesSearchHit = FileEntry & {
+  match: "name" | "content";
+  matchedLine?: string;
+  path?: string;
+};
+export type FilesPurgeReceipt = {
+  operation: "purge";
+  files: number;
+  folders: number;
+  alreadyComplete?: boolean;
 };
 export type FilesPage = {
   entries: FileEntry[];
@@ -330,6 +343,43 @@ export const FilesService = {
     );
     invalidateFilesMutationCache(filesCacheOwner());
     notifyPodFilesUpdated(operation);
+    return res;
+  },
+  /** Recently changed files across folders (own agent). */
+  recent: async (signal?: AbortSignal) =>
+    (await json<{ entries: FileEntry[] }>("recent", undefined, "GET", signal)).entries,
+  /** Owner search over names and words inside small text files (own agent). */
+  search: async (query: string, signal?: AbortSignal) => {
+    const res = await json<{ entries: FilesSearchHit[] }>(
+      `search?${new URLSearchParams({ q: query.slice(0, 200) })}`,
+      undefined,
+      "GET",
+      signal,
+    );
+    return res.entries;
+  },
+  /** Save edited text over a .txt or .md file; a stale revision is refused. */
+  replaceText: async (entry: FileEntry, text: string, signal?: AbortSignal) => {
+    const res = await json<FileEntry>(
+      "replace",
+      { file_id: entry.id, revision: entry.revision, text },
+      "POST",
+      signal,
+    );
+    invalidateFilesMutationCache(filesCacheOwner());
+    notifyPodFilesUpdated("replace");
+    return res;
+  },
+  /** Delete a trashed entry for good. Callers ask the owner first. */
+  purge: async (entry: FileEntry, signal?: AbortSignal) => {
+    const res = await json<FilesPurgeReceipt>(
+      "purge",
+      { file_id: entry.id, revision: entry.revision, confirmed: true },
+      "POST",
+      signal,
+    );
+    invalidateFilesMutationCache(filesCacheOwner());
+    notifyPodFilesUpdated("purge");
     return res;
   },
   async upload(
