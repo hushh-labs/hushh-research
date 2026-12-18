@@ -73,6 +73,7 @@ from hushh_mcp.services.chat_key import (
     current_chat_key_markers,
     retain_request_chat_key,
 )
+from hushh_mcp.services.pod_resource_snapshot import current_memory_mb
 
 logger = logging.getLogger(__name__)
 
@@ -630,7 +631,6 @@ class TurnTiming:
         self.cost_usd_est = finance_snapshot["cost_usd_est"]
         _attach_finance_span_attributes(finance_snapshot)
         from api.middlewares.observability import get_request_id
-        from hushh_mcp.services.pod_resource_snapshot import current_memory_mb
 
         logger.info(
             "one_agent_chat_turn_complete head=%s run=%s first_visible_ms=%s "
