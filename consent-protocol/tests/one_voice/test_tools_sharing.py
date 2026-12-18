@@ -90,6 +90,9 @@ class FakeLocationService:
     def approve_request(self, **kwargs: Any) -> Any:
         return self._call("approve_request", **kwargs)
 
+    def list_active_owner_grants(self, **kwargs: Any) -> Any:
+        return self._call("list_active_owner_grants", **kwargs) or []
+
     def deny_request(self, **kwargs: Any) -> Any:
         return self._call("deny_request", **kwargs)
 
@@ -471,6 +474,156 @@ async def test_respond_request_approve_creates_grant_and_needs_publish():
         "duration_mode": "timed",
     }
     assert spec.summarize(ctx, args) == "approve that location request and share for 2 hours"
+
+
+SOS_GRANT_ID = "5d1e8a40-6b3f-4c2e-9a7d-0f1e2d3c4b5a"
+
+
+def _approved_one_hour(fake: FakeLocationService) -> None:
+    fake.results["approve_request"] = {
+        "request": _request(
+            ownerUserId=ME,
+            requesterUserId=AYESHA_ID,
+            status="approved",
+            requesterDisplayName="Ayesha Sharma",
+            approvedGrantId=GRANT_ID,
+        ),
+        "grant": _grant(durationHours=1.0, expiresAt=_iso_in(1)),
+        "recipient": {"userId": AYESHA_ID},
+    }
+
+
+async def _approve(ctx: ToolContext, hours: float = 1) -> Any:
+    spec = _tool("respond_request")
+    args = spec.input_model.model_validate(
+        {"request_id": REQUEST_ID, "approve": True, "duration_hours": hours}
+    )
+    return await spec.handler(ctx, args)
+
+
+async def test_respond_request_names_a_live_sos_share_that_outlasts_the_approval():
+    # Count is per person, time is per exposure: approving a 1-hour ask
+    # while an 8-hour SOS share to the same person is live must not leave the
+    # owner believing they are visible for one hour.
+    ctx, fake = _ctx()
+    _approved_one_hour(fake)
+    fake.results["list_active_owner_grants"] = [
+        _grant(durationHours=1.0, expiresAt=_iso_in(1)),
+        _grant(id=SOS_GRANT_ID, shareKind="sos", durationHours=8.0, expiresAt=_iso_in(8)),
+    ]
+    result = await _approve(ctx)
+    assert result.status == "approved"
+    assert result.grant_id == GRANT_ID
+    assert result.spoken_facts == [
+        "Approved. Share created for Ayesha Sharma for 1 hour; sending your position now.",
+        "Your SOS share still lets Ayesha Sharma see you for 8 hours.",
+    ]
+    assert fake.called("list_active_owner_grants") == {"owner_user_id": ME}
+    assert fake.called("list_state") is None
+
+
+async def test_respond_request_names_an_open_ended_sos_share():
+    ctx, fake = _ctx()
+    _approved_one_hour(fake)
+    fake.results["list_active_owner_grants"] = [
+        _grant(
+            id=SOS_GRANT_ID,
+            shareKind="sos",
+            durationMode="until_stopped",
+            durationHours=None,
+            expiresAt=None,
+        ),
+    ]
+    result = await _approve(ctx)
+    assert result.spoken_facts[-1] == (
+        "Your SOS share still lets Ayesha Sharma see you until you stop it."
+    )
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        # Ends before the approved share: the approval already states the longer time.
+        _grant(id=SOS_GRANT_ID, shareKind="sos", durationHours=0.5, expiresAt=_iso_in(0.5)),
+        # A different person's share says nothing about this person's exposure.
+        _grant(
+            id=SOS_GRANT_ID,
+            recipientUserId=BOB_ID,
+            shareKind="sos",
+            durationHours=8.0,
+            expiresAt=_iso_in(8),
+        ),
+        # Already ended or stopped.
+        _grant(id=SOS_GRANT_ID, shareKind="sos", status="revoked", expiresAt=_iso_in(8)),
+        # A one-time pin is not live visibility.
+        _grant(id=SOS_GRANT_ID, shareKind="pin", durationHours=24.0, expiresAt=_iso_in(24)),
+        _grant(
+            id=SOS_GRANT_ID,
+            shareKind="check_in",
+            shareMode="static_pin",
+            durationHours=24.0,
+            expiresAt=_iso_in(24),
+        ),
+        # A scheduled share that has not started yet is not exposure now.
+        _grant(
+            id=SOS_GRANT_ID,
+            durationHours=8.0,
+            startsAt=_iso_in(2),
+            expiresAt=_iso_in(10),
+        ),
+    ],
+    ids=["shorter", "other-person", "revoked", "pin", "static-pin", "not-started"],
+)
+async def test_respond_request_ignores_shares_that_do_not_extend_exposure(
+    other: dict[str, Any],
+):
+    ctx, fake = _ctx()
+    _approved_one_hour(fake)
+    fake.results["list_active_owner_grants"] = [_grant(), other]
+    result = await _approve(ctx)
+    assert result.spoken_facts == [
+        "Approved. Share created for Ayesha Sharma for 1 hour; sending your position now."
+    ]
+
+
+async def test_respond_request_open_ended_approval_skips_the_exposure_read():
+    ctx, fake = _ctx()
+    fake.results["approve_request"] = {
+        "request": _request(
+            ownerUserId=ME,
+            requesterUserId=AYESHA_ID,
+            status="approved",
+            requesterDisplayName="Ayesha Sharma",
+        ),
+        "grant": _grant(durationMode="until_stopped", durationHours=None, expiresAt=None),
+    }
+    result = await _approve(ctx)
+    assert result.spoken_facts == [
+        "Approved. Share created for Ayesha Sharma until you stop it; sending your position now."
+    ]
+    assert fake.called("list_active_owner_grants") is None
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OneLocationAgentError("LOCATION_STATE_UNAVAILABLE", "unavailable", status_code=503),
+        RuntimeError("database unavailable"),
+    ],
+    ids=["service-error", "unexpected-error"],
+)
+async def test_respond_request_keeps_the_approval_when_the_exposure_read_fails(
+    error: Exception,
+):
+    ctx, fake = _ctx()
+    _approved_one_hour(fake)
+    fake.errors["list_active_owner_grants"] = error
+    result = await _approve(ctx)
+    assert result.status == "approved"
+    assert result.grant_id == GRANT_ID
+    assert result.spoken_facts == [
+        "Approved. Share created for Ayesha Sharma for 1 hour; sending your position now."
+    ]
 
 
 async def test_respond_request_deny_and_summary():
