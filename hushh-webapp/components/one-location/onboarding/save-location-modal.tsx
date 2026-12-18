@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
@@ -844,14 +845,17 @@ export function SaveLocationModal({
     title?.focus({ preventScroll: true });
   }, [flowStep, open, rendererReady]);
 
-  useEffect(() => {
-    if (!open || flowStep !== "details" || !saveError) return;
-    const frame = window.requestAnimationFrame(() => {
+  const activeDetailsError = saveError || unifiedSaveError;
+  useLayoutEffect(() => {
+    if (!open || flowStep !== "details" || !activeDetailsError) return;
+    const scrollToBottom = () => {
       const body = detailsBodyRef.current;
       if (body) body.scrollTop = body.scrollHeight;
-    });
+    };
+    scrollToBottom();
+    const frame = window.requestAnimationFrame(scrollToBottom);
     return () => window.cancelAnimationFrame(frame);
-  }, [flowStep, open, saveError]);
+  }, [flowStep, open, activeDetailsError]);
 
   const normalizedAddressDetails =
     normalizeSavedLocationAddressDetails(addressDetails);
