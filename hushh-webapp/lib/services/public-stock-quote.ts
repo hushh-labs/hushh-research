@@ -1,4 +1,8 @@
 import { ApiService } from "@/lib/services/api-service";
+import {
+  peekCachedPublicStockQuote,
+  publishPublicStockQuotes,
+} from "@/lib/finance/public-quote-cache";
 
 export interface PublicStockQuote {
   symbol: string;
@@ -81,12 +85,19 @@ export async function loadPublicStockQuotesBatch(
   const payload = (await response.json()) as { quotes?: Array<Record<string, unknown>> };
   const map: Record<string, PublicStockQuote> = {};
   if (Array.isArray(payload.quotes)) {
+    const parsedRows: PublicStockQuote[] = [];
     for (const item of payload.quotes) {
       if (!item || typeof item !== "object") continue;
       const sym = typeof item.symbol === "string" ? item.symbol.trim().toUpperCase() : "";
       const parsed = sym ? parseQuoteRow(item, sym) : null;
       if (parsed) {
-        map[parsed.symbol] = parsed;
+        parsedRows.push(parsed);
+      }
+    }
+    if (parsedRows.length > 0) {
+      publishPublicStockQuotes(parsedRows);
+      for (const parsed of parsedRows) {
+        map[parsed.symbol] = peekCachedPublicStockQuote(parsed.symbol) ?? parsed;
       }
     }
   }
