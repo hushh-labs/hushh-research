@@ -1629,3 +1629,118 @@ async def test_side_by_side_reads_still_refuse_a_changed_record():
 
     with pytest.raises(PodLogTampered):
         await PodCommitLog(store, KEY).replay()
+
+
+class _GatedCountingStore(LocalObjectStore):
+    """Counts record reads; ``hold`` parks the next record read until it is set."""
+
+    def __init__(self, root: str) -> None:
+        super().__init__(root)
+        self.record_reads = 0
+        self.hold: Optional[asyncio.Event] = None
+        self.entered = asyncio.Event()
+
+    async def get(self, key: str) -> Optional[bytes]:
+        if key.startswith("records/"):
+            self.record_reads += 1
+            gate, self.hold = self.hold, None
+            if gate is not None:
+                self.entered.set()
+                await gate.wait()
+        return await super().get(key)
+
+
+@pytest.mark.asyncio
+async def test_concurrent_replays_share_one_walk_and_give_each_caller_its_own_list(tmp_path):
+    store = _GatedCountingStore(str(tmp_path / "flight"))
+    log = PodCommitLog(store, KEY)
+    for n in range(20):
+        await log.append("synthetic", {"n": n})
+    unseal = log._unseal
+    decrypted = 0
+
+    def counting_unseal(blob: bytes) -> dict[str, Any]:
+        nonlocal decrypted
+        decrypted += 1
+        return unseal(blob)
+
+    log._unseal = counting_unseal  # type: ignore[method-assign]
+    store.record_reads = 0
+
+    results = await asyncio.gather(*(log.replay() for _ in range(10)))
+
+    # One decrypted history in memory, not ten (downloads were already shared).
+    assert decrypted == 20
+    assert store.record_reads == 20
+    assert all(result == results[0] for result in results)
+    assert [record["payload"]["n"] for record in results[0]] == list(range(20))
+    assert len({id(result) for result in results}) == 10
+    assert log._replay_flight is None  # nothing keeps the history after the walk
+
+
+@pytest.mark.asyncio
+async def test_joined_replay_still_sees_a_commit_made_before_it_called(tmp_path):
+    store = _GatedCountingStore(str(tmp_path / "flight"))
+    log = PodCommitLog(store, KEY)
+    await log.append("synthetic", {"n": 0})
+    gate = store.hold = asyncio.Event()
+    first = asyncio.create_task(log.replay())
+    await store.entered.wait()  # the shared walk is parked on the old head
+
+    await log.append("synthetic", {"n": 1})
+    joined = asyncio.create_task(log.replay())
+    await asyncio.sleep(0)
+    flight = log._replay_flight
+    assert flight is not None and flight.waiters == 2  # it joined, it did not start its own
+    gate.set()
+
+    assert [r["payload"]["n"] for r in await first] == [0]
+    assert [r["payload"]["n"] for r in await joined] == [0, 1]
+
+
+@pytest.mark.asyncio
+async def test_concurrent_replays_all_receive_the_same_refusal(tmp_path):
+    root = tmp_path / "flight"
+    log = PodCommitLog(LocalObjectStore(str(root)), KEY)
+    for n in range(3):
+        await log.append("synthetic", {"n": n})
+    record = next((root / "records").iterdir())
+    data = bytearray(record.read_bytes())
+    data[-1] ^= 0x01
+    record.write_bytes(bytes(data))
+
+    outcomes = await asyncio.gather(*(log.replay() for _ in range(5)), return_exceptions=True)
+    assert all(isinstance(outcome, PodLogTampered) for outcome in outcomes)
+
+
+@pytest.mark.asyncio
+async def test_shared_replay_outlives_a_cancelled_caller_but_not_the_last_one(tmp_path):
+    store = _GatedCountingStore(str(tmp_path / "flight"))
+    log = PodCommitLog(store, KEY)
+    for n in range(3):
+        await log.append("synthetic", {"n": n})
+
+    gate = store.hold = asyncio.Event()
+    starter = asyncio.create_task(log.replay())
+    await store.entered.wait()
+    waiter = asyncio.create_task(log.replay())
+    await asyncio.sleep(0)
+    starter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await starter
+    flight = log._replay_flight
+    assert flight is not None and not flight.task.done()  # another waiter still needs it
+    gate.set()
+    assert len(await waiter) == 3
+
+    store.entered.clear()
+    store.hold = asyncio.Event()
+    lone = asyncio.create_task(log.replay())
+    await store.entered.wait()
+    shared = log._replay_flight
+    lone.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await lone
+    await asyncio.sleep(0)
+    assert shared is not None and shared.task.cancelled()  # no waiter left: walk stopped
+    assert log._replay_flight is None

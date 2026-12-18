@@ -268,6 +268,7 @@ def _log_request_summary(
     metadata: RequestTraceMetadata, start: float, response, *, failed: bool
 ) -> None:
     from db.query_telemetry import query_telemetry_snapshot
+    from hushh_mcp.services.pod_resource_snapshot import current_memory_mb
 
     method, route_template = metadata.method, metadata.route_template
     status_code = int(response.status_code)
@@ -284,6 +285,9 @@ def _log_request_summary(
         "service": _service_name(),
         "env": _environment(),
         "stream": "text/event-stream" in str(response.headers.get("content-type") or ""),
+        # Whole-container charged memory (cgroup v2 memory.current, which includes
+        # page cache, not process RSS) after the request, in MiB; None off Linux.
+        "container_mem_mb": current_memory_mb(),
         **_query_budget_payload(method, route_template, query_telemetry_snapshot()),
     }
     # Exception messages/tracebacks may contain provider credentials or OTPs.
