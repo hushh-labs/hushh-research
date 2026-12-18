@@ -1656,11 +1656,22 @@ async def test_concurrent_replays_share_one_walk_and_give_each_caller_its_own_li
     log = PodCommitLog(store, KEY)
     for n in range(20):
         await log.append("synthetic", {"n": n})
+    unseal = log._unseal
+    decrypted = 0
+
+    def counting_unseal(blob: bytes) -> dict[str, Any]:
+        nonlocal decrypted
+        decrypted += 1
+        return unseal(blob)
+
+    log._unseal = counting_unseal  # type: ignore[method-assign]
     store.record_reads = 0
 
     results = await asyncio.gather(*(log.replay() for _ in range(10)))
 
-    assert store.record_reads == 20  # one walk, not ten
+    # One decrypted history in memory, not ten (downloads were already shared).
+    assert decrypted == 20
+    assert store.record_reads == 20
     assert all(result == results[0] for result in results)
     assert [record["payload"]["n"] for record in results[0]] == list(range(20))
     assert len({id(result) for result in results}) == 10
