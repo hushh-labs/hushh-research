@@ -28,9 +28,41 @@ changes.
 
 from __future__ import annotations
 
-from typing import Any
+from collections import OrderedDict
+from typing import Any, TypeVar
 
-_TASK_CONTEXT_BY_SESSION: dict[str, dict[str, Any]] = {}
+_V = TypeVar("_V")
+
+# Every per-session store below is bounded. A session that never closes (a
+# dropped socket, a crashed tab) used to keep its entries for the life of the
+# process. 512 sessions is far above what one owner's private agent runs at
+# once; past it the least recently used session's guard state is forgotten,
+# which at worst lets that idle session repeat one action after it resumes.
+MAX_TRACKED_SESSIONS = 512
+
+
+class _SessionLru(OrderedDict[str, _V]):
+    """A per-session dict that drops the least recently used session past its limit."""
+
+    def __init__(self, limit: int = MAX_TRACKED_SESSIONS) -> None:
+        super().__init__()
+        self._limit = limit
+
+    def __setitem__(self, key: str, value: _V) -> None:
+        super().__setitem__(key, value)
+        self.move_to_end(key)
+        while len(self) > self._limit:
+            self.popitem(last=False)
+
+    def setdefault(self, key: str, default: _V) -> _V:
+        if key in self:
+            self.move_to_end(key)
+            return super().__getitem__(key)
+        self[key] = default
+        return default
+
+
+_TASK_CONTEXT_BY_SESSION: _SessionLru[dict[str, Any]] = _SessionLru()
 
 
 def publish_agent_task_context(session_id: str | None, context: dict[str, Any]) -> None:
@@ -74,7 +106,7 @@ def clear_agent_task_context(session_id: str | None) -> None:
 # hard loop, on an action that had already worked. Removing confirmation is
 # what exposed it: the card used to end One's turn, so a repeat was seconds
 # apart instead of immediate.
-_COMPLETED_ACTIONS_BY_SESSION: dict[str, dict[str, str]] = {}
+_COMPLETED_ACTIONS_BY_SESSION: _SessionLru[dict[str, str]] = _SessionLru()
 
 
 def record_completed_action(session_id: str | None, action_id: str, fingerprint: str) -> None:
@@ -128,7 +160,7 @@ def clear_completed_actions(session_id: str | None) -> None:
 # The reason text is kept, not just the fingerprint, so the refusal can hand
 # One the actual failure to report instead of a bare "stop". Telling a model to
 # stop without giving it anything to say is what makes it try again.
-_FAILED_ACTIONS_BY_SESSION: dict[str, dict[str, tuple[str, str]]] = {}
+_FAILED_ACTIONS_BY_SESSION: _SessionLru[dict[str, tuple[str, str]]] = _SessionLru()
 
 
 def record_failed_action(
@@ -178,7 +210,7 @@ def clear_failed_action(session_id: str | None, action_id: str) -> None:
 # a per-live-session count and clear it as soon as the person starts a new
 # request or the socket closes. A repeated unknown id can therefore never
 # become a standing refusal for a later, legitimate request.
-_UNKNOWN_ACTION_ATTEMPTS_BY_SESSION: dict[str, dict[str, int]] = {}
+_UNKNOWN_ACTION_ATTEMPTS_BY_SESSION: _SessionLru[dict[str, int]] = _SessionLru()
 
 
 def record_unknown_action_attempt(session_id: str | None, action_id: str) -> int:
@@ -226,7 +258,7 @@ def read_unknown_action_attempts(session_id: str | None, action_id: str) -> int:
 #
 # Fingerprinted deliberately WITHOUT the payload's own id: that is regenerated
 # per call, so including it would make every repeat look new.
-_PENDING_SPECIALIST_DIRECTIVES_BY_SESSION: dict[str, set[str]] = {}
+_PENDING_SPECIALIST_DIRECTIVES_BY_SESSION: _SessionLru[set[str]] = _SessionLru()
 
 
 def specialist_directive_fingerprint(agent_id: str, kind: str, directive_type: str) -> str:
