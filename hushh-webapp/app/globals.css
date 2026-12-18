@@ -14334,6 +14334,16 @@ input[type="password"]::-ms-clear,
 .dark [data-agent-state="online"] > [data-agent-edge] {
   background-color: rgb(48 209 88 / 0.3);
 }
+/* The agent cannot be reached or its setup failed: a still edge in the
+ * destructive token. No trail and no animation, so reduced motion needs no
+ * override. The subtitle names the fault in words. */
+[data-agent-state="error"] > [data-agent-edge] {
+  opacity: 1;
+  background-color: color-mix(in oklab, var(--destructive) 55%, transparent);
+}
+.dark [data-agent-state="error"] > [data-agent-edge] {
+  background-color: color-mix(in oklab, var(--destructive) 60%, transparent);
+}
 @keyframes agent-edge-trail {
   to {
     transform: translate(-50%, -50%) rotate(1turn);
