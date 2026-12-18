@@ -75,6 +75,7 @@ flowchart TB
 - [hussh Kai Index](finance/README.md)
 - [Frontend Native Surface Map](../development/contracts/frontend-native-surface-map.md)
 - [ADR: Proposed hosted Confidential Space memory runtime and key custody](hosted-confidential-memory-custody-adr.md)
+- [Proposed private managed tier: private, always on, resumable, operator cannot read](private-managed-tier-design.md)
 - [hussh Research: HushhTech UAT Client Disposition Matrix](hushh-tech-uat-client-disposition-matrix.md)
 - [HushhTech UAT Client](hushh-tech-uat-client.md)
 - [hussh IAM Reference](identity/README.md)
