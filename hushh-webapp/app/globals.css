@@ -1234,6 +1234,12 @@ html.native-keyboard-inset.kb-open
   --motion-side-pane-enter-ease: var(--motion-curve-enter);
   --motion-side-pane-exit-ease: var(--motion-curve-exit);
 
+  /* Drawer spring: SPRING_PRESETS.drawer in lib/motion/closed-form-spring.ts,
+   * emitted by springLinearEasing() (critically damped, 0.38 s response).
+   * Gesture releases run the same spring in script, seeded with velocity. */
+  --motion-spring-drawer-duration: 455ms;
+  --motion-spring-drawer-ease: linear(0, 0.0109, 0.0392, 0.0799, 0.1287, 0.1824, 0.2387, 0.2957, 0.3521, 0.4068, 0.4591, 0.5087, 0.5551, 0.5984, 0.6384, 0.6752, 0.7089, 0.7396, 0.7675, 0.7928, 0.8156, 0.8361, 0.8545, 0.8711, 0.8858, 0.899, 0.9108, 0.9212, 0.9305, 0.9388, 0.9461, 0.9526, 0.9583, 0.9634, 0.9678, 0.9718, 0.9753, 0.9783, 0.981, 0.9834, 0.9854, 0.9873, 0.9889, 0.9903, 0.9915, 0.9926, 0.9935, 0.9943, 1);
+
   /* 120fps Web blur budget: tight GPU-capped frost (<= 10px) strictly for
    * small static floating chrome (dock, header pills). Moving drawers, side
    * panes, and attachment sheets/popovers use crisp opaque elevated surfaces
@@ -1442,6 +1448,17 @@ html.native-keyboard-inset.kb-open
   --app-shell-surface-fill: var(--app-glass-surface);
   --app-shell-surface-shadow: var(--app-glass-shadow);
   --app-shell-surface-blur: 10px;
+}
+
+/* Side panes open and close on the drawer spring wherever CSS can express it
+ * (linear() easing). Older engines keep the base curve tokens above. */
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --motion-side-pane-enter-duration: var(--motion-spring-drawer-duration);
+    --motion-side-pane-exit-duration: var(--motion-spring-drawer-duration);
+    --motion-side-pane-enter-ease: var(--motion-spring-drawer-ease);
+    --motion-side-pane-exit-ease: var(--motion-spring-drawer-ease);
+  }
 }
 
 /* The scroll-collapsed app bar writes --top-chrome-progress and
@@ -2722,9 +2739,13 @@ html.kb-open:not(.kb-resizes) [data-agent-history-drawer][data-state="closed"] {
 }
 
 /* The drag must override both the closed state and dark theme. Keep the
-   finger attached to the drawer until release, then settle on the compositor. */
+   finger attached to the drawer until release, then settle with the drawer
+   spring on the compositor ("spring"): a CSS transition here would outrank
+   the Web Animations spring in the cascade, so none may run. */
 [data-retained-side-pane][data-profile-pull="drag"],
 [data-retained-side-pane-scrim][data-profile-pull="drag"],
+[data-retained-side-pane][data-profile-pull="spring"],
+[data-retained-side-pane-scrim][data-profile-pull="spring"],
 [data-agent-history-drawer][data-agent-history-preview="true"],
 [data-agent-history-scrim][data-agent-history-preview="true"] {
   visibility: visible !important;
