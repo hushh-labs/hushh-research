@@ -113,8 +113,8 @@ import { useNativeNavigationInstalled, useNativeNavigationScrollFollowing } from
 import { ObservabilityRouteObserver } from "@/components/observability/route-observer";
 import { touchSubagentFromPathname } from "@/lib/observability/subagent-email-touch-client";
 import {
-  resetKaiBottomChromeVisibility,
   useKaiBottomChromeProgressCssVar,
+  useRevealBottomChromeOnNavigation,
 } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import { recordDestinationEntry } from "@/lib/navigation/section-back-origin";
@@ -739,9 +739,9 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     behavior: "auto",
   });
 
-  useEffect(() => {
-    resetKaiBottomChromeVisibility();
-  }, [topShellScrollResetKey]);
+  // A tab change, and Profile closing back onto a tab, show the tab bar in
+  // the first painted frame (layout effect), never a frame late.
+  useRevealBottomChromeOnNavigation(topShellScrollResetKey, profilePaneOpen);
 
   useEffect(() => {
     setProfilePaneResume((current) => {

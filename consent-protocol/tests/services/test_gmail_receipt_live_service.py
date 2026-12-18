@@ -758,6 +758,7 @@ async def test_valid_myntra_receipt_uses_domain_mapping_and_preferred_total():
         "source": "gmail_live",
         "listed_count": 1,
         "candidate_count": 1,
+        "deferred_count": 0,
         "matched_count": 1,
         "pages_scanned": 1,
         "max_messages": 6,
@@ -1410,6 +1411,9 @@ async def test_overall_timeout_releases_owner_even_when_child_delays_cancellatio
     service._extractor = stubborn_extractor
     monkeypatch.setattr(live_receipts_module, "_DEADLINE_SECONDS", 0.01)
     monkeypatch.setattr(live_receipts_module, "_CANCEL_DRAIN_SECONDS", 0.01)
+    # This proves the hard page deadline, not budget planning: let the
+    # stubborn child start so its delayed cancellation is still exercised.
+    monkeypatch.setattr(live_receipts_module, "_usable_seconds", lambda _deadline: None)
 
     started_at = asyncio.get_running_loop().time()
     with pytest.raises(GmailApiError) as caught:
@@ -3223,3 +3227,369 @@ async def test_grounding_plugin_tracks_parallel_branch_stats_without_lost_update
     assert state["grounding_stats"] == stats
     plugin.clear("run-parallel-1")
     assert plugin.stats_for("run-parallel-1") == {"checked": 0, "rejected": {}}
+
+
+# Page budget: a batch branch that fails late must not cost the receipts the
+# other branch already verified (UAT, Dec 18: one "unavailable" branch sent its
+# refs to quarantine with ~25 s left and the whole page timed out with 504).
+
+
+def _budget_messages(count: int) -> list[dict]:
+    return [
+        _message(
+            f"budget-{i}",
+            subject=f"Receipt for order #BUDGET-{i:04d}",
+            sender="Apple <orders@apple.com>",
+            body=f"Order total: USD {i + 10}.00",
+        )
+        for i in range(count)
+    ]
+
+
+def _budget_service(messages: list[dict], *, history: bool = False) -> GmailLiveReceiptsService:
+    by_id = {message["id"]: message for message in messages}
+
+    def handler(request: httpx.Request):
+        path = request.url.path
+        if path.endswith("/profile"):
+            return _response({"historyId": "100"})
+        if path.endswith("/history"):
+            return _response(
+                {
+                    "historyId": "100",
+                    "history": [
+                        {
+                            "id": "90",
+                            "messagesAdded": [{"message": {"id": identity}} for identity in by_id],
+                        }
+                    ],
+                }
+            )
+        if path.endswith("/messages"):
+            return _response({"messages": [{"id": identity} for identity in by_id]})
+        return _response(by_id[path.rsplit("/", 1)[-1]])
+
+    return GmailLiveReceiptsService(
+        gmail=_Gmail(),
+        transport=httpx.MockTransport(handler),
+        source_secret=b"s" * 32,
+        extractor=_extractor,
+    )
+
+
+def _split_batch(clock: list[float], *, spend_to: float, second: str = "unavailable"):
+    """Branch A verifies its refs; branch B fails as ``second`` after ``spend_to`` seconds."""
+    from hushh_mcp.operons.mail.receipt_fencing import BatchBranchResult
+
+    async def batch(batch_inputs, _user, _token):
+        clock[0] = spend_to
+        half = len(batch_inputs) // 2
+        first = batch_inputs[:half]
+        failed = tuple(ref for ref, _ev, _mi in batch_inputs[half:])
+        return [
+            BatchBranchResult(
+                tuple(ref for ref, _ev, _mi in first),
+                {ref: _model_for(mi) for ref, _ev, mi in first},
+                None,
+                "ok",
+            ),
+            BatchBranchResult(failed, None, RuntimeError("synthetic"), second),
+        ]
+
+    return batch
+
+
+def _healthy_batch():
+    from hushh_mcp.operons.mail.receipt_fencing import BatchBranchResult
+
+    async def batch(batch_inputs, _user, _token):
+        refs = tuple(ref for ref, _ev, _mi in batch_inputs)
+        return [
+            BatchBranchResult(
+                refs, {ref: _model_for(mi) for ref, _ev, mi in batch_inputs}, None, "ok"
+            )
+        ]
+
+    return batch
+
+
+def _fake_page_clock(monkeypatch) -> list[float]:
+    clock = [0.0]
+    monkeypatch.setattr(live_receipts_module, "_page_clock", lambda: clock[0], raising=False)
+    return clock
+
+
+def _assert_coverage_sums(result: dict) -> None:
+    # The web client rejects any page whose counts do not add up.
+    coverage = result["coverage"]
+    counts = coverage["rejection_counts"]
+    assert (
+        counts["missing_receipt_signal"]
+        + counts["extractor_not_receipt"]
+        + coverage["matched_count"]
+        == coverage["candidate_count"]
+    )
+    assert all(
+        value <= coverage["candidate_count"] for value in coverage["evidence_counts"].values()
+    )
+
+
+async def test_late_unavailable_branch_defers_its_refs_and_keeps_verified_receipts(monkeypatch):
+    messages = _budget_messages(4)
+    service = _budget_service(messages)
+    clock = _fake_page_clock(monkeypatch)
+    single_calls: list[str] = []
+
+    async def overloaded(payload: dict, _user: str, _token: str) -> dict:
+        single_calls.append(payload["subject"])
+        raise GmailApiError(
+            "Receipt extraction is temporarily unavailable.",
+            status_code=503,
+            code="GMAIL_RECEIPT_EXTRACTION_UNAVAILABLE",
+        )
+
+    service._extractor = overloaded
+    # Branch B fails with 10 s of the 55 s page left: no single extraction fits.
+    service._batch_extractor = _split_batch(clock, spend_to=45.0)
+
+    result = await _scan(service, incremental=True, per_page=6)
+
+    assert single_calls == []  # Nothing is started that cannot finish in budget.
+    assert result["returned_count"] == 2
+    assert {item["order_id"] for item in result["items"]} == {"BUDGET-0000", "BUDGET-0001"}
+    authority = await service._authority(user_id="owner", require_access=_allowed)
+    assert result["deferred_events"] == [
+        service._event_id(authority, "budget-2"),
+        service._event_id(authority, "budget-3"),
+    ]
+    assert result["coverage"]["deferred_count"] == 2
+    assert result["coverage"]["candidate_count"] == 2
+    _assert_coverage_sums(result)
+    # The checkpoint must not pass the deferred messages: no completed
+    # checkpoint, and the cursor replays this same provider page.
+    assert result["checkpoint"] is None
+    assert result["has_more"] is True and result["next_cursor"]
+
+    clock[0] = 0.0
+    service._extractor = _extractor
+    service._batch_extractor = _healthy_batch()
+    replay = await _scan(
+        service, incremental=True, per_page=6, page=2, cursor=result["next_cursor"]
+    )
+    assert {item["order_id"] for item in replay["items"]} == {f"BUDGET-{i:04d}" for i in range(4)}
+    assert replay["deferred_events"] == []
+    assert replay["checkpoint"] and replay["has_more"] is False
+    _assert_coverage_sums(replay)
+
+
+async def test_late_unavailable_branch_is_still_quarantined_when_budget_remains(monkeypatch):
+    messages = _budget_messages(4)
+    service = _budget_service(messages)
+    clock = _fake_page_clock(monkeypatch)
+    single_calls: list[str] = []
+
+    async def single(payload: dict, user: str, token: str) -> dict:
+        single_calls.append(payload["subject"])
+        return await _extractor(payload, user, token)
+
+    service._extractor = single
+    service._batch_extractor = _split_batch(clock, spend_to=20.0)  # 35 s left.
+
+    result = await _scan(service, incremental=True, per_page=6)
+
+    assert sorted(single_calls) == [
+        "Receipt for order #BUDGET-0002",
+        "Receipt for order #BUDGET-0003",
+    ]
+    assert result["returned_count"] == 4
+    assert result.get("deferred_events", []) == []
+    assert result["checkpoint"] and result["has_more"] is False
+    _assert_coverage_sums(result)
+
+
+@pytest.mark.parametrize(
+    "kinds,status,code",
+    [
+        (("unavailable", "unavailable"), 503, "GMAIL_RECEIPT_EXTRACTION_UNAVAILABLE"),
+        (("timeout", "timeout"), 504, "GMAIL_RECEIPT_EXTRACTION_TIMEOUT"),
+        (("timeout", "unavailable"), 503, "GMAIL_RECEIPT_EXTRACTION_UNAVAILABLE"),
+    ],
+)
+async def test_page_still_fails_typed_when_no_branch_succeeded(monkeypatch, kinds, status, code):
+    from hushh_mcp.operons.mail.receipt_fencing import BatchBranchResult
+
+    service = _budget_service(_budget_messages(4))
+    clock = _fake_page_clock(monkeypatch)
+
+    async def failed_batch(batch_inputs, _user, _token):
+        clock[0] = 45.0
+        refs = [ref for ref, _ev, _mi in batch_inputs]
+        return [
+            BatchBranchResult(tuple(refs[:2]), None, RuntimeError("synthetic"), kinds[0]),
+            BatchBranchResult(tuple(refs[2:]), None, RuntimeError("synthetic"), kinds[1]),
+        ]
+
+    service._batch_extractor = failed_batch
+    with pytest.raises(GmailApiError) as caught:
+        await _scan(service, incremental=True, per_page=6)
+    assert caught.value.status_code == status
+    assert caught.value.code == code
+
+
+async def test_deferred_replays_are_bounded_and_then_fail_typed(monkeypatch):
+    from hushh_mcp.services.gmail_receipt_continuity import MAX_DEFERRED_REPLAYS
+
+    service = _budget_service(_budget_messages(4))
+    clock = _fake_page_clock(monkeypatch)
+    single_calls = 0
+
+    async def overloaded(_payload: dict, _user: str, _token: str) -> dict:
+        nonlocal single_calls
+        single_calls += 1
+        raise GmailApiError(
+            "Receipt extraction is temporarily unavailable.",
+            status_code=503,
+            code="GMAIL_RECEIPT_EXTRACTION_UNAVAILABLE",
+        )
+
+    service._extractor = overloaded
+    # Budget remains, so quarantine runs; the model is still overloaded, so the
+    # refs come back retryable instead of failing the verified half of the page.
+    service._batch_extractor = _split_batch(clock, spend_to=5.0)
+    cursor, page = None, 1
+    for _ in range(MAX_DEFERRED_REPLAYS):
+        clock[0] = 0.0
+        result = await _scan(service, incremental=True, per_page=6, page=page, cursor=cursor)
+        assert result["returned_count"] == 2 and len(result["deferred_events"]) == 2
+        assert result["checkpoint"] is None and result["next_cursor"]
+        cursor, page = result["next_cursor"], page + 1
+    assert single_calls == 2 * MAX_DEFERRED_REPLAYS
+    clock[0] = 0.0
+    with pytest.raises(GmailApiError) as caught:
+        await _scan(service, incremental=True, per_page=6, page=page, cursor=cursor)
+    assert caught.value.code == "GMAIL_RECEIPT_EXTRACTION_UNAVAILABLE"
+
+
+async def test_delta_page_does_not_advance_past_deferred_messages(monkeypatch):
+    from hushh_mcp.services.gmail_receipt_continuity import seal_state
+
+    service = _budget_service(_budget_messages(4), history=True)
+    clock = _fake_page_clock(monkeypatch)
+    authority = await service._authority(user_id="owner", require_access=_allowed)
+    checkpoint = seal_state(
+        service._secret(), service._sync_binding(authority), {"history": "80", "kind": "checkpoint"}
+    )
+    service._batch_extractor = _split_batch(clock, spend_to=45.0)
+
+    first = await _scan(service, checkpoint=checkpoint, per_page=6)
+
+    assert first["sync_mode"] == "delta" and first["returned_count"] == 2
+    assert first["deferred_events"] == [
+        service._event_id(authority, "budget-2"),
+        service._event_id(authority, "budget-3"),
+    ]
+    assert first["checkpoint"] is None and first["has_more"] and first["next_cursor"]
+    _assert_coverage_sums(first)
+
+    clock[0] = 0.0
+    service._batch_extractor = _healthy_batch()
+    replay = await _scan(
+        service, checkpoint=checkpoint, per_page=6, page=2, cursor=first["next_cursor"]
+    )
+    assert {item["order_id"] for item in replay["items"]} == {f"BUDGET-{i:04d}" for i in range(4)}
+    assert replay["deferred_events"] == [] and replay["checkpoint"] and not replay["has_more"]
+
+
+def _sequential_wave_runner(monkeypatch, clock: list[float], wave_ends: list[float]):
+    """Run the real wave loop with fake waves. Wave N ends at ``wave_ends[N]``."""
+    from hushh_mcp.one_adk import pod_chat_transport
+    from hushh_mcp.operons.mail import receipt_runner
+    from hushh_mcp.operons.mail.receipt_fencing import BatchBranchResult
+
+    monkeypatch.setenv("KAI_RECEIPT_BATCH_EXTRACTOR_ENABLED", "true")
+    monkeypatch.setenv("KAI_RECEIPT_BATCH_SIZE", "4")
+    # An active chat turn forces one batch per sequential wave.
+    monkeypatch.setattr(pod_chat_transport, "has_active_chat_turn", lambda _user: True)
+    wave_timeouts: list[float] = []
+
+    async def fake_wave(*, candidates, timeout_seconds, **_kwargs):
+        wave_timeouts.append(timeout_seconds)
+        clock[0] = wave_ends[len(wave_timeouts) - 1]
+        refs = tuple(ref for ref, _ev, _mi in candidates)
+        return [
+            BatchBranchResult(
+                refs, {ref: _model_for(mi) for ref, _ev, mi in candidates}, None, "ok"
+            )
+        ]
+
+    # The service holds the real runner; only its per-wave recursion is faked.
+    monkeypatch.setattr(receipt_runner, "run_receipt_batches", fake_wave)
+    return wave_timeouts
+
+
+async def test_each_sequential_wave_gets_only_the_budget_left(monkeypatch):
+    messages = _budget_messages(6)
+    service = _budget_service(messages)
+    service._extractor = service._run_extractor
+    clock = _fake_page_clock(monkeypatch)
+    # Wave 1 takes 28 s of the 55 s page; 55 - 28 - 2 s reserve = 25 s remain.
+    wave_timeouts = _sequential_wave_runner(monkeypatch, clock, wave_ends=[28.0, 40.0])
+
+    result = await _scan(service, incremental=True, per_page=6)
+
+    assert wave_timeouts == [40.0, 25.0]
+    assert result["returned_count"] == 6
+    _assert_coverage_sums(result)
+
+
+async def test_wave_that_cannot_fit_is_deferred_and_earlier_waves_are_kept(monkeypatch):
+    messages = _budget_messages(6)
+    service = _budget_service(messages)
+    service._extractor = service._run_extractor
+    clock = _fake_page_clock(monkeypatch)
+    # Wave 1 leaves 0.5 s: wave 2 is never started.
+    wave_timeouts = _sequential_wave_runner(monkeypatch, clock, wave_ends=[52.5])
+
+    result = await _scan(service, incremental=True, per_page=6)
+
+    assert wave_timeouts == [40.0]
+    assert {item["order_id"] for item in result["items"]} == {f"BUDGET-{i:04d}" for i in range(3)}
+    authority = await service._authority(user_id="owner", require_access=_allowed)
+    assert result["deferred_events"] == [
+        service._event_id(authority, f"budget-{i}") for i in range(3, 6)
+    ]
+    assert result["checkpoint"] is None and result["has_more"] and result["next_cursor"]
+    _assert_coverage_sums(result)
+
+
+async def test_late_timed_out_refs_defer_instead_of_overflowing_quarantine(monkeypatch):
+    from hushh_mcp.operons.mail.receipt_fencing import BatchBranchResult
+
+    messages = _budget_messages(12)
+    service = _budget_service(messages)
+    clock = _fake_page_clock(monkeypatch)
+
+    async def batch(batch_inputs, _user, _token):
+        clock[0] = 45.0
+        first, rest = batch_inputs[:2], batch_inputs[2:]
+        return [
+            BatchBranchResult(
+                tuple(ref for ref, _ev, _mi in first),
+                {ref: _model_for(mi) for ref, _ev, mi in first},
+                None,
+                "ok",
+            ),
+            BatchBranchResult(
+                tuple(ref for ref, _ev, _mi in rest), None, TimeoutError("late"), "timeout"
+            ),
+        ]
+
+    service._batch_extractor = batch
+    # Ten timed-out refs with 8 s left: none fits a quarantine call, so they
+    # defer instead of tripping the quarantine cap and failing the whole page.
+    result = await _scan(service, incremental=True, per_page=12)
+
+    assert result["returned_count"] == 2
+    assert result["coverage"]["deferred_count"] == 10
+    assert result["has_more"] and result["next_cursor"]
+    _assert_coverage_sums(result)

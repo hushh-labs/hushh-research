@@ -4,7 +4,7 @@ import asyncio
 import json
 import os
 import re
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -30,7 +30,7 @@ from hushh_mcp.services.calendar_availability_rules import (
     candidate_slots,
 )
 from hushh_mcp.services.calendar_booking_links import BookingLinks, OwnerRequest, PublicAction
-from hushh_mcp.services.calendar_booking_store import BookingStore
+from hushh_mcp.services.calendar_booking_store import SHORT_CODE, BookingStore
 from hushh_mcp.services.google_calendar_booking import event_payload
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 from tests.helpers.isolated_postgres import is_isolated_command_url
@@ -151,6 +151,9 @@ async def engine(monkeypatch):
             await conn.execute("CREATE TABLE actor_profiles(user_id text primary key)")
             await conn.execute("INSERT INTO actor_profiles VALUES($1)", owner)
             await conn.execute((Path("db/migrations/492_calendar_booking_links.sql")).read_text())
+            await conn.execute(
+                (Path("db/migrations/496_calendar_booking_short_links.sql")).read_text()
+            )
         service = BookingLinks(BookingStore(pool), Fake())
         monkeypatch.setattr(routes, "BookingLinks", lambda: service)
         yield service
@@ -232,6 +235,55 @@ async def test_adk_booking_link_review_and_confirmation(engine, monkeypatch, max
     assert (await engine.owner(owner, OwnerRequest()))["links"] == [confirmed]
 
 
+@pytest.mark.asyncio
+async def test_new_link_title_follows_its_length_unless_the_owner_named_it(engine):
+    """Chat prose, the review card, the saved link and the guest page all read this one record."""
+    review = await engine.owner(
+        owner, OwnerRequest(action="review", event={"duration_minutes": 45})
+    )
+    assert (review["event"]["title"], review["event"]["duration_minutes"]) == ("45 Min Meeting", 45)
+    named = await engine.owner(
+        owner, OwnerRequest(action="review", event={"duration_minutes": 45, "title": "Intro"})
+    )
+    assert named["event"]["title"] == "Intro"
+    link = await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    guest = await engine.page(link["public_token"], "UTC", None)
+    assert (guest["event"]["title"], guest["event"]["duration_minutes"]) == ("45 Min Meeting", 45)
+    # Negative control: editing a saved link keeps its title; only a new link is named from its length.
+    edit = await engine.owner(
+        owner, OwnerRequest(action="review", id=link["id"], event={"duration_minutes": 60})
+    )
+    assert (edit["event"]["title"], edit["event"]["duration_minutes"]) == ("45 Min Meeting", 60)
+
+
+@pytest.mark.asyncio
+async def test_new_links_get_a_short_first_party_address_that_resolves_to_the_same_link(engine):
+    review = await engine.owner(owner, OwnerRequest(action="review", event={}))
+    link = await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    code = link["id"]
+    assert SHORT_CODE.fullmatch(code) and link["url"].endswith("/b/" + code)
+    assert len(link["url"].rsplit("/b/", 1)[1]) == 10
+    # The short code and the full capability open the very same link.
+    short = await engine.page(await engine.capability_for(code), "UTC", None)
+    full = await engine.page(link["public_token"], "UTC", None)
+    assert short["event"] == full["event"] and short["slots"] == full["slots"]
+    # Negative controls: a full capability passes through untouched, and an unknown code opens nothing.
+    assert await engine.capability_for(link["public_token"]) == link["public_token"]
+    with pytest.raises(GoogleConnectionError) as unknown:
+        await engine.capability_for("AAAAAAAAAA")
+    assert unknown.value.status_code == 410
+    # Codes are unique across owners, so a code can never open someone else's link.
+    await engine.store.pool.execute("INSERT INTO actor_profiles VALUES($1)", "another-owner")
+    async with engine.store.session("another-owner", write=True) as db:
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await db.put("link", {**link, "revision": "x"})
+    # Pausing and removing the owner's record stops the code resolving.
+    async with engine.store.session(owner, write=True) as db:
+        await db.remove("link", code)
+    with pytest.raises(GoogleConnectionError):
+        await engine.capability_for(code)
+
+
 def test_booking_link_requires_manage_and_selects_writable_account():
     accounts = {"default": {"access_level": "read", "calendar_list_access": True}}
     with pytest.raises(GoogleConnectionError) as denied:
@@ -244,7 +296,7 @@ def test_booking_link_requires_manage_and_selects_writable_account():
 
 
 def test_guests_can_book_evenings_and_weekends_by_default():
-    """Unconfigured owners are bookable every day from 08:00 to 22:00, with 15 minutes notice."""
+    """Unconfigured owners are bookable all day, every day, with 15 minutes notice."""
     tz = "Asia/Kolkata"
     schedule = AvailabilitySchedule.booking_default(tz)
     assert sorted(schedule.weekly) == list(range(7))
@@ -255,9 +307,40 @@ def test_guests_can_book_evenings_and_weekends_by_default():
     ]
     saturday = [t for t in local if t.date().isoformat() == "2026-03-14"]
     sunday = [t for t in local if t.date().isoformat() == "2026-03-15"]
-    assert saturday[0].strftime("%H:%M") == "10:00" and saturday[-1].strftime("%H:%M") == "21:30"
-    assert sunday[0].strftime("%H:%M") == "08:00" and sunday[-1].strftime("%H:%M") == "21:30"
-    assert not any(t.hour < 8 or t.hour >= 22 for t in local)
+    assert saturday[0].strftime("%H:%M") == "10:00" and saturday[-1].strftime("%H:%M") == "23:30"
+    assert sunday[0].strftime("%H:%M") == "00:00" and sunday[-1].strftime("%H:%M") == "23:30"
+    assert any(t.hour < 8 for t in local) and any(t.hour >= 22 for t in local)
+
+
+def test_the_whole_day_default_is_one_full_civil_day_even_when_the_clocks_change():
+    """00:00 to 23:59 is stored (older pods reject 24:00) but read as the whole day, 23 or 25 hours long."""
+    for tz, day, hours in [
+        ("UTC", date(2026, 3, 14), 24),
+        ("America/Los_Angeles", date(2026, 3, 8), 23),
+        ("America/Los_Angeles", date(2026, 11, 1), 25),
+    ]:
+        ((opens, closes),) = AvailabilitySchedule.booking_default(tz).ranges(day)
+        assert (closes - opens) == timedelta(hours=hours)
+        assert opens.astimezone(ZoneInfo(tz)).strftime("%H:%M") == "00:00"
+    # Negative control: an owner's own 00:00 to 18:00 is not stretched to the whole day.
+    chosen = AvailabilitySchedule(time_zone="UTC", weekly={0: [{"start": "00:00", "end": "18:00"}]})
+    ((opens, closes),) = chosen.ranges(date(2026, 3, 9))
+    assert closes - opens == timedelta(hours=18)
+
+
+def test_both_default_generations_are_guest_hours_not_the_owners_working_hours():
+    for default in (
+        AvailabilitySchedule.booking_default("Asia/Kolkata"),
+        AvailabilitySchedule.legacy_booking_default("Asia/Kolkata"),
+    ):
+        assert default.is_booking_default()
+    assert not AvailabilitySchedule.standard("Asia/Kolkata").is_booking_default()
+    legacy = json.loads(
+        json.dumps(AvailabilitySchedule.legacy_booking_default("UTC").model_dump(mode="json"))
+    )
+    assert AvailabilitySchedule.is_legacy_booking_default(legacy)
+    legacy["weekly"]["0"] = [{"start": "08:00", "end": "21:00"}]
+    assert not AvailabilitySchedule.is_legacy_booking_default(legacy)
 
 
 @pytest.mark.parametrize(
@@ -309,7 +392,12 @@ async def test_hours_never_chosen_widen_but_chosen_hours_stay(engine):
     widened = (await engine.owner(owner, kolkata))["schedules"][0]
     assert widened["time_zone"] == "Europe/Berlin"
     assert sorted(map(int, widened["weekly"])) == list(range(7))
-    assert widened["weekly"]["0"] == [{"start": "08:00", "end": "22:00"}]
+    assert widened["weekly"]["0"] == [{"start": "00:00", "end": "23:59"}]
+
+    # The 08:00 to 22:00 daily default stored earlier is widened the same way.
+    await store(AvailabilitySchedule.legacy_booking_default("Europe/Berlin"))
+    legacy = (await engine.owner(owner, kolkata))["schedules"][0]
+    assert legacy["weekly"]["6"] == [{"start": "00:00", "end": "23:59"}]
 
     # Negative control: hours the owner chose are never rewritten.
     chosen = AvailabilitySchedule(
@@ -318,6 +406,31 @@ async def test_hours_never_chosen_widen_but_chosen_hours_stay(engine):
     await store(chosen)
     kept = (await engine.owner(owner, kolkata))["schedules"][0]
     assert kept["weekly"] == chosen.model_dump(mode="json")["weekly"]
+
+
+@pytest.mark.asyncio
+async def test_public_route_opens_a_short_code_and_refuses_anything_else(engine):
+    review = await engine.owner(owner, OwnerRequest(action="review", event={}))
+    link = await engine.owner(owner, OwnerRequest(action="confirm", id=review["id"]))
+    app = FastAPI()
+    app.include_router(routes.router)
+    month = (datetime.now(UTC) + timedelta(days=5)).strftime("%Y-%m")
+
+    async def read(value):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://test",
+            headers={"Authorization": "Booking " + value},
+        ) as client:
+            return await client.get("/booking/public", params={"time_zone": "UTC", "month": month})
+
+    short, full = await read(link["id"]), await read(link["public_token"])
+    assert short.status_code == full.status_code == 200, short.text
+    assert short.json()["event"] == full.json()["event"]
+    assert (await read("AAAAAAAAAA")).status_code == 410
+    # Neither a code of the wrong length nor one with other characters reaches the lookup.
+    for wrong in ("AAAAAAAAA", "AAAAAAAAAAA", "AAAAA.AAAA"):
+        assert (await read(wrong)).status_code == 404
 
 
 @pytest.mark.asyncio
