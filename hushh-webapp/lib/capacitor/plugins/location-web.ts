@@ -169,7 +169,10 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     // result it already had within a few hundred milliseconds.
     const REFINE_AFTER_FIRST_FIX_MS = 1_200;
     const EARLY_NETWORK_READ_DELAY_MS = 1_000;
-    const EARLY_NETWORK_ACCURACY_M = 100;
+    // Laptop/desktop Wi-Fi geolocation routinely reports 150m-1500m accuracy;
+    // accepting usable network fixes during fastNetworkFallback prevents 9s
+    // high-accuracy GPS timeouts on machines without a GPS chip.
+    const EARLY_NETWORK_ACCURACY_M = options?.fastNetworkFallback ? 2_000 : 100;
 
     const toFix = (position: GeolocationPosition): WebFix => ({
       latitude: position.coords.latitude,
@@ -190,10 +193,8 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
     };
 
     // How old a cached fix may be before the last-resort reader refuses it.
-    // Deliberately far below the 60s the backend allows between capture and
-    // confirmation, so a fix accepted here still passes the server's freshness
-    // check and still describes where the user actually is.
-    const LAST_RESORT_MAX_AGE_MS = 30_000;
+    // Safely below the 60s backend freshness window and 55s publish limit.
+    const LAST_RESORT_MAX_AGE_MS = 45_000;
 
     // Single-shot reader (used for the low-accuracy desktop fallback). Defaults
     // to a FRESH fix (maximumAge: 0) so a stale cached position from a previous
@@ -423,6 +424,11 @@ export class HushhLocationWeb extends WebPlugin implements HushhLocationPlugin {
           );
           denied.name = "LocationPermissionDeniedError";
           throw denied;
+        }
+        if (options?.knownGranted) {
+          throw new Error(
+            "Location permission is on, but your browser couldn't get a fresh location fix right now. Try again in a moment.",
+          );
         }
         throw new Error(
           "Could not get your location. Turn on Location for your device/browser and try again.",

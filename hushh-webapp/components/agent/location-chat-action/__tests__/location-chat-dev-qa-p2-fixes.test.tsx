@@ -238,6 +238,50 @@ describe("Location Chat Dev QA Phase-2 Action Fixes", () => {
     expect(document.body.textContent ?? "").not.toMatch(/save my soul|\bsos\b|email/i);
   });
 
+  it("BUG-2A-COMPOUND: matches unique prefix typo ('Roopman' -> 'ROOPMANN V') and offers 1-tap Send SMS alert carrying checkInMessage", async () => {
+    const contact = {
+      userId: "u-roopmann",
+      displayName: "ROOPMANN V",
+      keyId: "k-rv",
+      publicKeyJwk: { kty: "EC", crv: "P-256", x: "a", y: "b" },
+      canReceiveLocation: true,
+    };
+    mockGetState.mockResolvedValueOnce({ recipients: [], smsContactUserIds: [] });
+    mockListRecipients.mockResolvedValueOnce([contact]);
+    mockAddSmsContact.mockResolvedValueOnce(["u-roopmann"]);
+    const onStartSmsAlert = vi.fn();
+
+    render(
+      <LocationChatE2eActions
+        proposal={{
+          id: "77777777-7777-4777-8777-777777777780",
+          action: "sms_contacts",
+          smsContactOp: "add",
+          people: ["Roopman"],
+          checkInMessage: "I am not safe",
+        }}
+        ownerId="owner-1"
+        token="tok-1"
+        allowReview
+        onStartSmsAlert={onStartSmsAlert}
+      />,
+    );
+
+    const addBtn = await screen.findByRole("button", { name: "Add emergency contact" });
+    await waitFor(() => expect(addBtn).not.toBeDisabled());
+    fireEvent.click(addBtn);
+
+    await waitFor(() => {
+      expect(mockAddSmsContact).toHaveBeenCalledWith({
+        vaultOwnerToken: "tok-1",
+        recipientUserId: "u-roopmann",
+      });
+    });
+    const sendAlertBtn = await screen.findByRole("button", { name: "Send SMS alert" });
+    fireEvent.click(sendAlertBtn);
+    expect(onStartSmsAlert).toHaveBeenCalledExactlyOnceWith("I am not safe");
+  });
+
   it("BUG-3: withdraw_request cancels a pending outgoing location request after confirmation", async () => {
     mockGetState.mockResolvedValueOnce({
       requests: [
