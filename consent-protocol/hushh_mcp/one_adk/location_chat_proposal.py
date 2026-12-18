@@ -961,7 +961,12 @@ def propose_location_action(
             for fam in ("share", "stop"):
                 if tool_context.state.get(f"location_chat:restricted_terms:{fam}") == "conditional":
                     tool_context.state[f"location_chat:restricted_terms:{fam}"] = None
-        if complete_turn:
+        if complete_turn or action in {
+            "view_self",
+            "list_shares",
+            "list_requests",
+            "nearby_check_in",
+        }:
             from hushh_mcp.one_adk.search_answer import _sole_search
 
             invocation = getattr(tool_context, "_invocation_context", None)
