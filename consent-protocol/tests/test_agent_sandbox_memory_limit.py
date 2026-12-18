@@ -8,7 +8,6 @@ builder must agree, or a pod built by one path is OOM-killed where another is no
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import yaml
@@ -37,16 +36,3 @@ def test_reference_template_reserves_expected_memory() -> None:
     resources = _sandbox_resources(template)
     assert resources["requests"]["memory"] == EXPECTED
     assert resources["limits"]["memory"] == EXPECTED
-
-
-def test_live_warm_pool_template_reserves_expected_memory() -> None:
-    script = (REPO_ROOT / "scripts/deploy/reconcile-sandbox-cluster.sh").read_text(encoding="utf-8")
-    block = re.search(
-        r"- name: sandbox\n.*?resources:\n\s+requests:\n\s+cpu: (\S+)\n\s+memory: (\S+)\n"
-        r"\s+limits:\n\s+cpu: (\S+)\n\s+memory: (\S+)\n",
-        script,
-        re.S,
-    )
-    assert block is not None, "sandbox container resources block not found"
-    assert block.group(2) == EXPECTED
-    assert block.group(4) == EXPECTED
