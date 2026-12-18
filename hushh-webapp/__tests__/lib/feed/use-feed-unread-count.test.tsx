@@ -199,4 +199,20 @@ describe("useFeedUnreadCount account isolation", () => {
     await act(async () => settleOld(3));
     expect(result.current).toBe(1);
   });
+
+  it("preserves resolved unread count across same-session foreground chat priority pauses", async () => {
+    mocks.user = { uid: "user-a", getIdToken: async () => "token-a" };
+    mocks.unreadCount.mockResolvedValue(4);
+    const { result } = renderHook(() => useFeedUnreadCount());
+    await waitFor(() => expect(result.current).toBe(4));
+
+    let release!: () => void;
+    act(() => {
+      release = beginForegroundChatPriority();
+    });
+    expect(result.current).toBe(4);
+
+    act(() => release());
+    await waitFor(() => expect(result.current).toBe(4));
+  });
 });

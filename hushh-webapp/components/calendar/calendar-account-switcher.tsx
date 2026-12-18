@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessory";
-import { Check, ChevronDown, Plus, Users } from "@/components/icons";
+import { Check, ChevronDown, Plus, SlidersHorizontal, Users } from "@/components/icons";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { TaskDialogContent, TaskSurfaceBody, TaskSurfaceFooter } from "@/lib/morphy-ux/ui/task-surfaces";
@@ -14,17 +14,15 @@ import own from "./calendar-account-switcher.module.css";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
 import { verifiedCalendarAccountPhoto, type CalendarHusshPeople } from "@/lib/calendar/calendar-hussh-people";
 import { ACCOUNT_DOTS, accountSlot } from "@/lib/calendar/calendar-timeline-model";
+import { calendarAccountKind } from "@/lib/calendar/calendar-account-kind";
 import type { CSSProperties } from "react";
 
 const ALL = "all";
+// One row grammar for every entry: a 34px icon, a text column that takes the width, an accessory on the right. All rows share one left padding.
 const ROW = `${styles.accountRow} ${own.menuRow} min-h-[52px] rounded-[12px] px-2.5`;
-const RADIO = `${ROW} pl-3.5 [&>span:first-child]:hidden`;
+const RADIO = `${ROW} [&>span:first-child]:hidden`;
 
-/** What the account is, read from its own address: "gmail.com" is Gmail, "hushh.ai" is Hushh. Nothing is invented. */
-export function calendarAccountKind(email: string | null | undefined): string {
-  const domain = String(email ?? "").split("@")[1]?.split(".")[0] ?? "";
-  return domain ? domain.charAt(0).toUpperCase() + domain.slice(1) : "Google Calendar";
-}
+export { calendarAccountKind };
 
 type Manage = { onAddAccount: () => void; onDisconnect: (accountId: string) => void; onReconnect: (accountId: string) => void; busy: boolean };
 
@@ -78,7 +76,7 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
           {includeAll && accounts.length > 1 ? <DropdownMenuRadioItem value={ALL} disabled={busy} className={RADIO}>
             <span className={own.slot} data-tone="all" aria-hidden="true"><Users size={16} strokeWidth={1.75} /></span>
             <span className={own.stack}><strong>All calendars</strong><small>{usable.length} accounts</small></span>
-            <span className={styles.accountMeta}>{all ? checked : null}</span>
+            {all ? <span className={`${styles.accountMeta} ${own.accessory}`}>{checked}</span> : null}
           </DropdownMenuRadioItem> : null}
           {usable.map(account => <DropdownMenuRadioItem key={account.account_id} value={account.account_id} disabled={busy} className={RADIO}>
             <span className={own.slot} style={dotOf(account.account_id)}>
@@ -87,14 +85,14 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
               <i className={own.status} aria-hidden="true" />
             </span>
             <span className={own.stack}><strong>{account.google_email || "Google account"}</strong><small>{calendarAccountKind(account.google_email)}</small></span>
-            <span className={styles.accountMeta}>{!all && account.account_id === chosen?.account_id ? checked : null}</span>
+            {!all && account.account_id === chosen?.account_id ? <span className={`${styles.accountMeta} ${own.accessory}`}>{checked}</span> : null}
           </DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup>
         {/* An account whose permission lapsed still counts toward the limit. Choosing it opens Google sign-in directly. */}
         {lapsed.map(account => <DropdownMenuItem key={account.account_id} disabled={busy} className={ROW} onSelect={() => manage.onReconnect(account.account_id)}>
           <span className={own.slot} style={dotOf(account.account_id)} data-lapsed="true" aria-hidden="true">{(account.google_email || "G").charAt(0).toUpperCase()}<i className={own.status} /></span>
           <span className={own.stack}><strong>{account.google_email || "Google account"}</strong><small>Sign in again</small></span>
-          <span className={styles.accountMeta}><span className={styles.lapsedDot} aria-hidden="true" /><span className="sr-only">Sign-in needed</span></span>
+          <span className={`${styles.accountMeta} ${own.accessory}`}><span className={styles.lapsedDot} aria-hidden="true" /><span className="sr-only">Sign-in needed</span></span>
         </DropdownMenuItem>)}
         <DropdownMenuSeparator className={styles.menuRule} />
         {canAdd ? <DropdownMenuItem disabled={busy} className={`${ROW} ${styles.addRow}`} onSelect={() => manage.onAddAccount()}>
@@ -102,7 +100,10 @@ export function CalendarAccountSwitcher({ accounts, value, onSelect, includeAll,
           <span className={own.stack}><strong>Add account</strong></span>
           <span className={own.count} aria-hidden="true">{accounts.length}/{limit}</span>
         </DropdownMenuItem> : null}
-        <DropdownMenuItem disabled={busy} className={`${ROW} ${own.link}`} onSelect={() => setManaging(true)}>Manage calendars</DropdownMenuItem>
+        <DropdownMenuItem disabled={busy} className={`${ROW} ${own.link}`} onSelect={() => setManaging(true)}>
+          <span className={own.slot} data-tone="add" aria-hidden="true"><SlidersHorizontal size={16} strokeWidth={1.75} /></span>
+          <span className={own.stack}><strong>Manage calendars</strong></span>
+        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>)}
     <Dialog modal open={managing} onOpenChange={setManaging}>

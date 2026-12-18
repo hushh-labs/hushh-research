@@ -1,10 +1,10 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { CalendarMeetingIcon, calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
 import { declineLabel } from "@/lib/calendar/calendar-decline-label";
 import { meetingPhase, occurrenceKey, overlappingEvents, rangeLabel, type MeetingPhase } from "@/lib/calendar/calendar-schedule-model";
-import { ACCOUNT_DOTS, accountSlot, hourLabel, type TimelineBlock, type TimelineLayout, type TimelineVariant } from "@/lib/calendar/calendar-timeline-model";
+import { ACCOUNT_DOTS, accountSlot, hourLabel, timelineFocusMinute, timelineScrollTop, type TimelineBlock, type TimelineLayout, type TimelineVariant } from "@/lib/calendar/calendar-timeline-model";
 import type { CalendarBoardAccount, CalendarEventSummary } from "@/lib/services/google-calendar-service";
 import styles from "./calendar-day-timeline.module.css";
 
@@ -59,38 +59,56 @@ function Block({ block, startHour, hours, events, accounts, accountIds, now, zon
     <button type="button" className={styles.block} aria-haspopup="dialog" aria-pressed={selected} title={[multiAccount ? event.account_email : "", block.minutes < TALL_BLOCK_MINUTES ? status : ""].filter(Boolean).join(" · ") || undefined}
       aria-label={label} onClick={click => onOpen(event, click.currentTarget)}>
       <strong className={styles.title}>{event.title}</strong>
-      {block.minutes >= TALL_BLOCK_MINUTES ? <span className={styles.meta}>{provider ? <CalendarMeetingIcon provider={provider} /> : null}<span>{range}</span>{status ? <span className={styles.status}>{status}</span> : null}</span> : null}
+      {block.minutes >= TALL_BLOCK_MINUTES ? <span className={styles.meta}>{provider ? <CalendarMeetingIcon provider={provider} /> : null}<span className={styles.range}>{range}</span>{status ? <span className={styles.status}>{status}</span> : null}</span> : null}
     </button>
     <i className={styles.dot} aria-hidden="true" />
   </li>;
 }
 
 /**
- * The day as an hourly timeline: the red current-time line sits behind the meeting blocks, which carry
+ * The day as an hourly timeline inside a fixed-height card. The card scrolls inside itself, so the page
+ * never grows to midnight, and it opens on the first meeting still ahead (or the clock, or 8 AM) so a late
+ * meeting is in view without hunting. The red current-time line sits behind the meeting blocks, which carry
  * the meeting's tint and an identity dot for the account that owns it.
  */
-export function CalendarDayTimeline({ layout, accounts, accountIds, now, zone, nextKey, multiAccount, selectedKey, onOpen, emptyText }: {
-  layout: TimelineLayout; accounts: CalendarBoardAccount[]; accountIds: string[]; now: number; zone: string; nextKey: string | null;
+export function CalendarDayTimeline({ layout, accounts, accountIds, now, zone, date, today, nextKey, multiAccount, selectedKey, onOpen, emptyText }: {
+  layout: TimelineLayout; accounts: CalendarBoardAccount[]; accountIds: string[]; now: number; zone: string; date: string; today: string; nextKey: string | null;
   multiAccount: boolean; selectedKey: string | null; emptyText: string;
   onOpen: (event: CalendarEventSummary, trigger: HTMLButtonElement) => void;
 }) {
   const { startHour, endHour, blocks } = layout;
   const hours = endHour - startHour;
   const events = useMemo(() => blocks.map(block => block.event), [blocks]);
-  return <section className={styles.card} aria-label="Day timeline" data-calendar-timeline>
-    <div className={styles.plot} style={{ height: layout.height }}>
-      <div className={styles.axis} aria-hidden="true">
-        {Array.from({ length: hours + 1 }, (_, index) => <span key={index} className={styles.hour} style={{ top: `${index / hours * 100}%` }}>{hourLabel(startHour + index)}</span>)}
+  const scroller = useRef<HTMLElement>(null);
+  const opened = useRef("");
+  // Scroll once per day and again when its meetings first arrive. A clock tick or a pick never moves the card under the owner's hand.
+  const focusKey = `${date}|${zone}|${blocks.length ? "meetings" : "none"}`;
+  useEffect(() => {
+    const node = scroller.current;
+    if (!node || opened.current === focusKey) return;
+    opened.current = focusKey;
+    const top = timelineScrollTop(layout, timelineFocusMinute(layout, { date, today, now, zone }));
+    const calm = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (typeof node.scrollTo === "function") node.scrollTo({ top, behavior: calm ? "auto" : "smooth" });
+    else node.scrollTop = top;
+  }, [focusKey, layout, date, today, now, zone]);
+  return <div className={styles.card} data-calendar-timeline>
+    {/* The frame is fixed and rounded; the section inside scrolls. A keyboard reaches it with Tab and moves it with the arrow keys. */}
+    <section ref={scroller} className={styles.scroller} aria-label="Day timeline" tabIndex={0} data-calendar-timeline-scroll>
+      <div className={styles.plot} style={{ height: layout.height }}>
+        <div className={styles.axis} aria-hidden="true">
+          {Array.from({ length: hours + 1 }, (_, index) => <span key={index} className={styles.hour} style={{ top: `${index / hours * 100}%` }}>{hourLabel(startHour + index)}</span>)}
+        </div>
+        <div className={styles.field}>
+          {Array.from({ length: hours + 1 }, (_, index) => <i key={index} className={styles.rule} style={{ top: `${index / hours * 100}%` }} />)}
+          {layout.nowOffset !== null ? <div className={styles.now} style={{ top: `${layout.nowOffset}%` }} data-now-line aria-hidden="true"><i /></div> : null}
+          <ol className={styles.blocks} aria-label="Meetings">
+            {blocks.map(block => <Block key={block.key} block={block} startHour={startHour} hours={hours} events={events} accounts={accounts} accountIds={accountIds} now={now} zone={zone}
+              nextKey={nextKey} multiAccount={multiAccount} selected={selectedKey === block.key} onOpen={onOpen} />)}
+          </ol>
+        </div>
       </div>
-      <div className={styles.field}>
-        {Array.from({ length: hours + 1 }, (_, index) => <i key={index} className={styles.rule} style={{ top: `${index / hours * 100}%` }} />)}
-        {layout.nowOffset !== null ? <div className={styles.now} style={{ top: `${layout.nowOffset}%` }} data-now-line aria-hidden="true"><i /></div> : null}
-        <ol className={styles.blocks} aria-label="Meetings">
-          {blocks.map(block => <Block key={block.key} block={block} startHour={startHour} hours={hours} events={events} accounts={accounts} accountIds={accountIds} now={now} zone={zone}
-            nextKey={nextKey} multiAccount={multiAccount} selected={selectedKey === block.key} onOpen={onOpen} />)}
-        </ol>
-        {!blocks.length ? <p className={styles.empty}>{emptyText}</p> : null}
-      </div>
-    </div>
-  </section>;
+    </section>
+    {!blocks.length ? <p className={styles.empty}>{emptyText}</p> : null}
+  </div>;
 }
