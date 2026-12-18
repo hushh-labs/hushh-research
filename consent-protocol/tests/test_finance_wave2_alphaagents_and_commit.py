@@ -113,7 +113,6 @@ async def test_wave2a_run_stock_debate_and_debate_engine_persist_real_artifact_a
     from hushh_mcp.one_adk import finance_domain_toolset as fdt
     from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
     monkeypatch.setattr(
         fdt,
@@ -414,7 +413,6 @@ async def test_proof1a_run_stock_debate_real_loaders_reach_specialists(monkeypat
     from hushh_mcp.operons.finance import fetchers as kai_fetchers
 
     clear_committee_caches()
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
 
     # Mock ONLY the shared upstream market runtime & public sources (not run_stock_debate's dossier).
@@ -619,7 +617,6 @@ async def test_proof1b_missing_evidence_marks_unavailable_and_excludes_from_vote
     from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
 
     clear_committee_caches()
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
 
     monkeypatch.setattr(
@@ -800,7 +797,6 @@ async def test_proof2a_cross_process_pod_chat_tool_opens_review_without_hub_memo
     from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
     from hushh_mcp.one_adk.state_keys import STATE_PENDING_DIRECTIVE
 
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
 
     # Pod process has its own fresh, empty artifact service (zero shared memory with Hub).
@@ -3227,7 +3223,7 @@ async def test_wave2c_live_vertex_eval_harness_measures_real_tokens_ttft_hops_an
 
     # Invalid runtime_mode still restores os.environ cleanly inside try/finally.
     sentinel = "preserve-before-eval"
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", sentinel)
+    monkeypatch.setenv("ONE_FINANCE_CROSS_AGENT_FLYWHEEL", sentinel)
     with pytest.raises(ValueError, match="Unsupported live runtime_mode"):
         await efc.run_live_vertex_eval_suite(
             mode="live",
@@ -3235,7 +3231,7 @@ async def test_wave2c_live_vertex_eval_harness_measures_real_tokens_ttft_hops_an
             strict_slo=False,
             adk_model=None,
         )
-    assert os.environ.get("ONE_FINANCE_CHAT_SEMANTIC_BRAIN") == sentinel
+    assert os.environ.get("ONE_FINANCE_CROSS_AGENT_FLYWHEEL") == sentinel
 
 
 def test_wave2d_android_native_streaming_parity_contracts():
