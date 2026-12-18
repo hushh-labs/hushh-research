@@ -19,7 +19,7 @@ flowchart TB
   clients["Owner Devices<br/>Web · iOS · Android · Local Replica"]
   control["hussh Control Plane<br/>Identity · Consent · Placement"]
   edge["Stateless TLS Edge Gateway"]
-  runtime["Unified Sovereign Agent Runtime<br/>Confidential Sandbox · BYOC · Local Puppy"]
+  runtime["Unified Sovereign Agent Runtime<br/>Private Sandbox · BYOC · Local Puppy"]
   one["One & Specialists<br/>Kai · Mail · Files · Browser · Terminal · Voice"]
   information["Encrypted Per-Owner Namespace<br/>PKM Mirror · Wiki · Chat · Files"]
   services["Sentinel Egress & Connected Services"]
@@ -44,9 +44,9 @@ flowchart TB
 | [Files and documents](modules/files.md) | Encrypted file explorer (`4 MiB` incremental CAS chunks) and bounded document workflows with separate processing approval |
 | [Connected services](modules/connections.md) | Multi-account OAuth and MCP connections mediated via stateless multi-replica Sentinel egress with prompt-injection quarantine |
 | [Sharing and MCP](modules/sharing.md) | Unified Zero-Knowledge Information Exchange, single-item Secrets sharing, paid escrow settlement, and `@hushh/mcp` |
-| [Hosting and lifecycle](modules/hosting.md) | Single-container sovereign runtime (`2 vCPU / 4 GiB`, `$0` idle) across `hussh` Confidential Sandbox (GKE Autopilot), Bring Your Own Cloud (GCP/Azure), and Local Puppy |
+| [Hosting and lifecycle](modules/hosting.md) | Single-container sovereign runtime (`2 vCPU / 4 GiB`, `$0` idle) across `hussh` Private Sandbox (GKE Autopilot), Bring Your Own Cloud (GCP/Azure), and Local Puppy |
 | [Browser](modules/browser.md) | Owner-supervised Chromium inside a qualified sandbox with direct takeover, saved Secrets login leases, and immediate stop controls |
-| [Puppy](modules/puppy.md) | Trusted local-computer model relay bound to an owner's BYOC pod or `hussh` Confidential Sandbox Edge Gateway relay |
+| [Puppy](modules/puppy.md) | Trusted local-computer model relay bound to an owner's BYOC pod or `hussh` Private Sandbox Edge Gateway relay |
 | [Finance specialist](modules/finance.md) | `Kai` financial analysis under One's task authority with explicit provenance and transparent degraded states |
 | [Delivery and operations](modules/delivery.md) | Exact-SHA validation, Merge Queue admission, and explicit environment promotion |
 

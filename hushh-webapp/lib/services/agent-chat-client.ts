@@ -2598,7 +2598,11 @@ async function streamAgentChatAttempt(input: {
         });
         if (output.status === "error") {
           activityAttempt?.settled("failed");
-          throw new Error(formatAgentChatErrorMessage("", output.errorCode));
+          const message = formatAgentChatErrorMessage("", output.errorCode);
+          // The pod restarted under a turn that may already have acted (the one
+          // safe automatic resend is spent). Retry checks history before sending.
+          if (output.errorCode === "SERVER_RESTARTING") throw new AgentChatStreamLostError(threadId, begun, message);
+          throw new Error(message);
         }
         if (!handlers.onNativeOutput && output.settledText) handlers.onToken?.(output.settledText);
         const interrupted = output.status === "awaiting_review";
