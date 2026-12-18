@@ -199,7 +199,7 @@ function RecipientOptions({ choices, label = "Choose a person", value, disabled,
       <FormLabel as="p" id={labelId}>{label}</FormLabel>
       <RadioGroup
         aria-labelledby={labelId}
-        className="gap-2"
+        className={cn("gap-2", choices.length > 4 && "max-h-60 overflow-y-auto pr-1")}
         disabled={disabled}
         value={value}
         onValueChange={onChange}

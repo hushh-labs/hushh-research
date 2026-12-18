@@ -459,11 +459,50 @@ export function LocationChatE2eActions({
     let active = true;
     async function runInitial() {
       setError(undefined);
-      if ((proposal.action === "stop" && proposal.stopAll) || proposal.action === "emergency_share") {
+      if (proposal.action === "stop" && proposal.stopAll) {
+        if (!allowReview) return;
+        let hasActiveShares = true;
+        try {
+          const state = await OneLocationService.getState(token);
+          if (!active) return;
+          if (state && Array.isArray(state.ownerGrants)) {
+            const nowMs = Date.now();
+            const liveGrants = state.ownerGrants.filter(
+              (grant) =>
+                grant.ownerUserId === ownerId &&
+                grant.status === "active" &&
+                (!grant.expiresAt || Date.parse(grant.expiresAt) > nowMs) &&
+                !isSmsTriggeredGrant(grant),
+            );
+            const liveLinks = Array.isArray(state.publicInvites)
+              ? state.publicInvites.filter(
+                  (invite) =>
+                    invite.ownerUserId === ownerId &&
+                    invite.status === "active" &&
+                    (!invite.expiresAt || Date.parse(invite.expiresAt) > nowMs),
+                )
+              : [];
+            if (liveGrants.length === 0 && liveLinks.length === 0) {
+              hasActiveShares = false;
+              const msg = "You’re not actively sharing your location or any public links right now.";
+              setResultTitle("Location sharing");
+              setStatus(msg);
+              setSettled(true);
+              onConversationText?.(msg);
+            }
+          }
+        } catch {
+          // Fail-safe: keep Stop all review card available if status read fails.
+        }
+        if (active && hasActiveShares) {
+          onConversationText?.("Review stopping all active location shares and public links below.");
+        }
+        return;
+      }
+
+      if (proposal.action === "emergency_share") {
         if (allowReview) {
-          onConversationText?.(proposal.action === "stop"
-            ? "Review stopping all active location shares and public links below."
-            : "Review starting SMS alert below.");
+          onConversationText?.("Review starting SMS alert below.");
         }
         return;
       }
@@ -919,7 +958,7 @@ export function LocationChatE2eActions({
         <LocationChatActionCard
           model={{
             phase: "result",
-            title: "Sharing stopped",
+            title: resultTitle ?? "Sharing stopped",
             status: status ?? "Stopped all active location shares.",
             error,
           }}
