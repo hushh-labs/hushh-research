@@ -148,7 +148,7 @@ def create_kai_official_a2a_app(*, host: str = "localhost", port: int = 8001) ->
     from google.adk.runners import Runner
     from google.adk.sessions.in_memory_session_service import InMemorySessionService
 
-    from hushh_mcp.agents.kai.agent import get_kai_agent
+    from hushh_mcp.agents.finance.agent import get_kai_agent
 
     def request_converter(context: Any, part_converter: Callable[..., Any]) -> Any:
         authority = dict(

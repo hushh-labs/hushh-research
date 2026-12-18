@@ -13,7 +13,7 @@ import type {
   PlaidSecurity,
   PlaidTx,
   PlaidVaultSnapshot,
-} from "@/lib/kai/plaid-vault/types";
+} from "@/lib/finance/plaid-vault/types";
 
 export const NOW = "2026-09-23T12:00:00.000Z";
 

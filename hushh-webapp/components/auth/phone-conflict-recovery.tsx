@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from "react";
 import { Button } from "@/lib/morphy-ux/button";
-import { kaiAppCardTitleClassName } from "@/components/kai/shared/kai-typography";
+import { kaiAppCardTitleClassName } from "@/components/finance/shared/finance-typography";
 import type { LinkedDeletionPreparation } from "@/lib/services/phone-recovery-service";
 import { cn } from "@/lib/utils";
 

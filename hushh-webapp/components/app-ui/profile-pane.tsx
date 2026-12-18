@@ -23,7 +23,7 @@ import { nativeShellOverlayBlocked, useNativeNavigationBlocked } from "@/lib/cap
 import { useNativeFullWindowOverlayReady } from "@/lib/capacitor/native-presentation-regions";
 import { customNativePresentationEnabled } from "@/lib/capacitor/native-presentation-policy";
 import { nativeDrawers, nativeDrawerAcknowledged, nativeDrawersPlatformEligible } from "@/lib/capacitor/native-drawers";
-import { VoiceSurfaceActivityBoundary } from "@/lib/kai/actions/voice-surface-activity";
+import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
 
 import { ArrowLeftIcon as ArrowLeft, XIcon as X } from "@/components/icons";
 import { usePathname, useSearchParams } from "next/navigation";

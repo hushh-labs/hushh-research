@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hushh_mcp.kai_import.extract_v2 import (
+from hushh_mcp.finance_import.extract_v2 import (
     ImportStrictParseError,
     parse_json_strict_v2,
     run_stream_pass_v2,

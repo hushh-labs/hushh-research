@@ -7,7 +7,7 @@ from typing import Any
 
 from hushh_mcp.integrations.plaid import PlaidApiError, PlaidHttpClient
 
-logger = logging.getLogger("api.routes.kai.plaid_vault")
+logger = logging.getLogger("api.routes.finance.plaid_vault")
 _ITEM_ERROR_MESSAGE = "The linked connection needs attention."
 
 # Transactions sync pages at most this many times per snapshot; the device

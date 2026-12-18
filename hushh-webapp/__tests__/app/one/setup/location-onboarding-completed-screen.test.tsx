@@ -54,7 +54,7 @@ vi.mock("@/lib/morphy-ux/morphy", () => ({
   morphyToast: {},
 }));
 
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
 }));
 

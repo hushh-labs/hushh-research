@@ -54,8 +54,8 @@ vi.mock("@/lib/services/account-chat-context", async importOriginal => ({
   ...await importOriginal<typeof import("@/lib/services/account-chat-context")>(), readAccountContext: accountRead,
 }));
 const portfolioRead = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/kai/portfolio-chat-context", async importOriginal => ({
-  ...await importOriginal<typeof import("@/lib/kai/portfolio-chat-context")>(),
+vi.mock("@/lib/finance/portfolio-chat-context", async importOriginal => ({
+  ...await importOriginal<typeof import("@/lib/finance/portfolio-chat-context")>(),
   readPortfolioContext: portfolioRead,
 }));
 const receiptResetSignal = vi.hoisted(() => ({ listener: null as null | ((owner: string) => void), unsubscribe: vi.fn() }));

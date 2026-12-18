@@ -10,9 +10,9 @@
     "hushh-webapp/app/one/email/page.voice-action-contract.json",
     "hushh-webapp/app/one/feed/page.voice-action-contract.json",
     "hushh-webapp/app/one/files/page.voice-action-contract.json",
+    "hushh-webapp/app/one/finance/analysis/page.voice-action-contract.json",
     "hushh-webapp/app/one/gmail/page.voice-action-contract.json",
     "hushh-webapp/app/one/identity-verification/page.voice-action-contract.json",
-    "hushh-webapp/app/one/kai/analysis/page.voice-action-contract.json",
     "hushh-webapp/app/one/location/page.voice-action-contract.json",
     "hushh-webapp/app/one/messages/page.voice-action-contract.json",
     "hushh-webapp/app/one/page.voice-action-contract.json",
@@ -54,15 +54,15 @@
     "hushh-webapp/components/consent/answer-request-card.voice-action-contract.json",
     "hushh-webapp/components/consent/consent-center-page.voice-action-contract.json",
     "hushh-webapp/components/consent/hosted-document-panel.voice-action-contract.json",
-    "hushh-webapp/components/kai/advisor/advisor-recommendations.voice-action-contract.json",
-    "hushh-webapp/components/kai/analysis-controls.voice-action-contract.json",
-    "hushh-webapp/components/kai/cards/stock-quote-header.voice-action-contract.json",
-    "hushh-webapp/components/kai/kai-command-bar-global.voice-action-contract.json",
-    "hushh-webapp/components/kai/kai-market-news-page.voice-action-contract.json",
-    "hushh-webapp/components/kai/kai-portfolio-detail-page.voice-action-contract.json",
-    "hushh-webapp/components/kai/views/dashboard-master-view.voice-action-contract.json",
-    "hushh-webapp/components/kai/views/kai-market-preview-view.voice-action-contract.json",
-    "hushh-webapp/components/kai/views/kai-stocks-view.voice-action-contract.json",
+    "hushh-webapp/components/finance/advisor/advisor-recommendations.voice-action-contract.json",
+    "hushh-webapp/components/finance/analysis-controls.voice-action-contract.json",
+    "hushh-webapp/components/finance/cards/stock-quote-header.voice-action-contract.json",
+    "hushh-webapp/components/finance/finance-command-bar-global.voice-action-contract.json",
+    "hushh-webapp/components/finance/finance-market-news-page.voice-action-contract.json",
+    "hushh-webapp/components/finance/finance-portfolio-detail-page.voice-action-contract.json",
+    "hushh-webapp/components/finance/views/dashboard-master-view.voice-action-contract.json",
+    "hushh-webapp/components/finance/views/finance-market-preview-view.voice-action-contract.json",
+    "hushh-webapp/components/finance/views/finance-stocks-view.voice-action-contract.json",
     "hushh-webapp/components/onboarding/setup/one-setup-hub.voice-action-contract.json",
     "hushh-webapp/components/ria/ria-client-account-detail.voice-action-contract.json",
     "hushh-webapp/components/ria/ria-client-request-detail.voice-action-contract.json",
@@ -312,6 +312,29 @@
     },
     {
       "schema_version": "kai.local_action_contract.v1",
+      "surface_id": "kai_analysis",
+      "surface_title": "Stocks and Analysis Workspace",
+      "docs_references": [
+        "docs/architecture/finance/kai-action-gateway-vnext.md"
+      ],
+      "contract_file": "hushh-webapp/app/one/finance/analysis/page.voice-action-contract.json",
+      "defaults": {
+        "reachability": {
+          "active_personas": [
+            "investor"
+          ]
+        }
+      },
+      "search": {},
+      "orchestration": {
+        "instruction_id": null,
+        "context_policy": null,
+        "trust_boundary": null,
+        "delegation_policy": null
+      }
+    },
+    {
+      "schema_version": "kai.local_action_contract.v1",
       "surface_id": "gmail",
       "surface_title": "Gmail",
       "docs_references": [
@@ -356,29 +379,6 @@
         "context_policy": null,
         "trust_boundary": "consent",
         "delegation_policy": "one_action_gate"
-      }
-    },
-    {
-      "schema_version": "kai.local_action_contract.v1",
-      "surface_id": "kai_analysis",
-      "surface_title": "Stocks and Analysis Workspace",
-      "docs_references": [
-        "docs/architecture/finance/kai-action-gateway-vnext.md"
-      ],
-      "contract_file": "hushh-webapp/app/one/kai/analysis/page.voice-action-contract.json",
-      "defaults": {
-        "reachability": {
-          "active_personas": [
-            "investor"
-          ]
-        }
-      },
-      "search": {},
-      "orchestration": {
-        "instruction_id": null,
-        "context_policy": null,
-        "trust_boundary": null,
-        "delegation_policy": null
       }
     },
     {
@@ -1563,7 +1563,7 @@
       "docs_references": [
         "hushh-webapp/docs/ui-contracts/finance.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/advisor/advisor-recommendations.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/advisor/advisor-recommendations.voice-action-contract.json",
       "defaults": {
         "speaker_persona": "kai",
         "reachability": {
@@ -1571,7 +1571,7 @@
             "investor"
           ],
           "routes": [
-            "/one/kai/portfolio/analysis"
+            "/one/finance/portfolio/analysis"
           ],
           "screens": [
             "kai_portfolio_analysis"
@@ -1595,7 +1595,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/analysis-controls.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/analysis-controls.voice-action-contract.json",
       "defaults": {
         "speaker_persona": "kai",
         "reachability": {
@@ -1603,7 +1603,7 @@
             "investor"
           ],
           "routes": [
-            "/one/kai?tab=analysis"
+            "/one/finance?tab=analysis"
           ],
           "screens": [
             "kai_analysis"
@@ -1627,7 +1627,7 @@
       "docs_references": [
         "hushh-webapp/docs/ui-contracts/finance.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/cards/stock-quote-header.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/cards/stock-quote-header.voice-action-contract.json",
       "defaults": {
         "speaker_persona": "kai",
         "reachability": {
@@ -1635,7 +1635,7 @@
             "investor"
           ],
           "routes": [
-            "/one/kai?tab=analysis"
+            "/one/finance?tab=analysis"
           ],
           "screens": [
             "kai_analysis"
@@ -1659,7 +1659,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/kai-command-bar-global.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/finance-command-bar-global.voice-action-contract.json",
       "defaults": {
         "reachability": {
           "active_personas": [
@@ -1714,7 +1714,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/kai-market-news-page.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/finance-market-news-page.voice-action-contract.json",
       "defaults": {
         "reachability": {
           "active_personas": [
@@ -1737,7 +1737,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/kai-portfolio-detail-page.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/finance-portfolio-detail-page.voice-action-contract.json",
       "defaults": {
         "reachability": {
           "active_personas": [
@@ -1760,7 +1760,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/views/dashboard-master-view.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/views/dashboard-master-view.voice-action-contract.json",
       "defaults": {
         "reachability": {
           "active_personas": [
@@ -1783,7 +1783,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/views/kai-market-preview-view.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/views/finance-market-preview-view.voice-action-contract.json",
       "defaults": {
         "reachability": {
           "active_personas": [
@@ -1806,7 +1806,7 @@
       "docs_references": [
         "hushh-webapp/docs/ui-contracts/finance.md"
       ],
-      "contract_file": "hushh-webapp/components/kai/views/kai-stocks-view.voice-action-contract.json",
+      "contract_file": "hushh-webapp/components/finance/views/finance-stocks-view.voice-action-contract.json",
       "defaults": {
         "speaker_persona": "kai",
         "reachability": {
@@ -1814,7 +1814,7 @@
             "investor"
           ],
           "routes": [
-            "/one/kai?tab=analysis"
+            "/one/finance?tab=analysis"
           ],
           "screens": [
             "kai_analysis"
@@ -5564,6 +5564,557 @@
       }
     },
     {
+      "action_id": "route.kai_analysis",
+      "surface_id": "kai_analysis",
+      "label": "Open Analysis Surface",
+      "aliases": [
+        "open analysis",
+        "go to analysis",
+        "open stocks",
+        "go to stocks",
+        "company facts"
+      ],
+      "search_keywords": [
+        "analysis",
+        "research"
+      ],
+      "meaning": "Navigates directly to the Finance analysis workspace and history route.",
+      "speaker_persona": "kai",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/finance?tab=analysis"
+        ],
+        "screens": [
+          "kai_analysis"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [
+          "investor"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "route",
+        "target": "/one/finance?tab=analysis"
+      },
+      "control_ids": [],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/finance/kai-action-gateway-vnext.md",
+        "app/one/finance/analysis/page.tsx"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/finance?tab=analysis"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.route.kai_analysis",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "route.kai_analysis",
+            "label": "Open Analysis Surface",
+            "failure_behavior": "stop",
+            "settlement_target": {
+              "route": "/one/finance?tab=analysis",
+              "screen": "kai_analysis"
+            }
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "route.analysis_history",
+      "surface_id": "kai_analysis",
+      "label": "Open Analysis History",
+      "aliases": [
+        "open analysis history",
+        "show past analysis"
+      ],
+      "search_keywords": [
+        "analysis history",
+        "history"
+      ],
+      "meaning": "Navigates to analysis page history context.",
+      "speaker_persona": "kai",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/finance?tab=analysis",
+          "/one/finance?tab=analysis&view=history"
+        ],
+        "screens": [
+          "kai_analysis"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [
+          "investor"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [],
+      "risk_level": "low",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "kai_command",
+        "target": "history"
+      },
+      "control_ids": [],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/finance/kai-action-gateway-vnext.md",
+        "docs/architecture/one/one-voice-kai-compatibility-runtime.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/finance?tab=analysis"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.route.analysis_history",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "route.analysis_history",
+            "label": "Open Analysis History",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "analysis.start",
+      "surface_id": "kai_analysis",
+      "label": "Start Stock Analysis",
+      "aliases": [
+        "analyze stock",
+        "start stock analysis",
+        "research stock"
+      ],
+      "search_keywords": [
+        "analyze",
+        "analysis",
+        "stock"
+      ],
+      "meaning": "Opens the stock comparison preview so the user can confirm context before the debate starts.",
+      "speaker_persona": "kai",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/finance?tab=analysis"
+        ],
+        "screens": [
+          "kai_analysis"
+        ],
+        "hidden_navigable": false,
+        "navigation_prerequisites": [],
+        "active_personas": [
+          "investor"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "analysis_idle_required"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "kai_command",
+        "target": "analyze",
+        "params": {
+          "requires_symbol": true
+        }
+      },
+      "control_ids": [
+        "analysis_stock_details_preview"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/finance/kai-action-gateway-vnext.md",
+        "docs/architecture/one/one-voice-kai-compatibility-runtime.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/finance?tab=analysis"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.analysis.start_debate",
+        "required_inputs": [
+          {
+            "name": "ticker",
+            "prompt": "Which stock should I analyze?",
+            "required": true,
+            "slot": "symbol",
+            "resolver": "ticker_symbol"
+          },
+          {
+            "name": "pick_source",
+            "prompt": "Which list should One use for this debate?",
+            "required": true,
+            "slot": "pickSource",
+            "resolver": "kai_pick_source",
+            "default_value": "default",
+            "options": [
+              "default"
+            ]
+          }
+        ],
+        "input_resolvers": [
+          "ticker_symbol",
+          "kai_pick_source"
+        ],
+        "slot_schema": {
+          "symbol": "ticker_symbol",
+          "pickSource": "kai_pick_source"
+        },
+        "workflow_steps": [
+          {
+            "type": "action",
+            "label": "Open stock analysis preview",
+            "failure_behavior": "stop",
+            "action_id": "analysis.start",
+            "settlement_target": {
+              "route": "/one/finance?tab=analysis",
+              "screen": "kai_analysis"
+            }
+          }
+        ],
+        "progress_contract": {
+          "mode": "milestone",
+          "milestone_events": [
+            "started",
+            "agent_complete",
+            "decision"
+          ]
+        },
+        "cancellation_contract": {
+          "cancellable": true,
+          "cancel_action_id": "analysis.cancel_active"
+        },
+        "result_contract": {
+          "summary_mode": "preview_ready"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "analysis.resume_active",
+      "surface_id": "kai_analysis",
+      "label": "Resume Active Analysis Run",
+      "aliases": [
+        "resume analysis",
+        "open active analysis"
+      ],
+      "search_keywords": [
+        "resume",
+        "active analysis"
+      ],
+      "meaning": "Attaches to currently running debate task and opens focused analysis route.",
+      "speaker_persona": "kai",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/finance?tab=analysis",
+          "/one/finance?tab=analysis&focus=active"
+        ],
+        "screens": [
+          "kai_analysis"
+        ],
+        "hidden_navigable": true,
+        "navigation_prerequisites": [
+          "active debate run must exist for this user"
+        ],
+        "active_personas": [
+          "investor"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "active_analysis_required",
+        "vault_unlocked"
+      ],
+      "risk_level": "medium",
+      "execution_policy": "allow_direct",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "voice_tool",
+        "target": "resume_active_analysis"
+      },
+      "control_ids": [
+        "analysis_open_active"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/finance/kai-action-gateway-vnext.md",
+        "docs/architecture/one/one-voice-kai-compatibility-runtime.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/finance?tab=analysis"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.analysis.resume_active",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "analysis.resume_active",
+            "label": "Resume Active Analysis Run",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": false,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
+      "action_id": "analysis.cancel_active",
+      "surface_id": "kai_analysis",
+      "label": "Cancel Active Analysis Run",
+      "aliases": [
+        "cancel analysis",
+        "stop analysis"
+      ],
+      "search_keywords": [
+        "cancel",
+        "stop analysis"
+      ],
+      "meaning": "Cancels running debate task and returns to history view.",
+      "speaker_persona": "kai",
+      "delegate_agent_id": null,
+      "reachability": {
+        "routes": [
+          "/one/finance?tab=analysis"
+        ],
+        "screens": [
+          "kai_analysis"
+        ],
+        "hidden_navigable": true,
+        "navigation_prerequisites": [
+          "active debate run must exist for this user"
+        ],
+        "active_personas": [
+          "investor"
+        ],
+        "requires_persona_switch_confirmation": false
+      },
+      "guard_ids": [
+        "active_analysis_required",
+        "explicit_user_confirmation",
+        "manual_user_execution"
+      ],
+      "risk_level": "high",
+      "execution_policy": "manual_only",
+      "activation_policy": "none",
+      "siri_mode": "unsupported",
+      "siri_requires_vault": false,
+      "siri_vault_locked_fallback_action_id": null,
+      "execution_target": {
+        "status": "wired",
+        "path": "voice_tool",
+        "target": "cancel_active_analysis"
+      },
+      "control_ids": [
+        "analysis_cancel"
+      ],
+      "state_exposure": [],
+      "docs_references": [
+        "docs/architecture/finance/kai-action-gateway-vnext.md",
+        "docs/architecture/one/one-voice-kai-compatibility-runtime.md"
+      ],
+      "workflow": null,
+      "external_callback": null,
+      "expected_effects": {
+        "state_changes": [
+          "current route becomes /one/finance?tab=analysis"
+        ],
+        "backend_effects": []
+      },
+      "trigger": {
+        "primary": "voice",
+        "supported": [
+          "voice",
+          "tap",
+          "keyboard",
+          "programmatic"
+        ]
+      },
+      "goal": {
+        "goal_id": "goal.analysis.cancel_active",
+        "required_inputs": [],
+        "input_resolvers": [],
+        "slot_schema": {},
+        "workflow_steps": [
+          {
+            "type": "action",
+            "action_id": "analysis.cancel_active",
+            "label": "Cancel Active Analysis Run",
+            "failure_behavior": "stop"
+          }
+        ],
+        "progress_contract": {
+          "mode": "none",
+          "milestone_events": []
+        },
+        "cancellation_contract": {
+          "cancellable": true,
+          "cancel_action_id": null
+        },
+        "result_contract": {
+          "summary_mode": "action_result"
+        },
+        "entrypoint_support": [
+          "voice",
+          "chat",
+          "typed_search",
+          "command_bar",
+          "ui"
+        ]
+      }
+    },
+    {
       "action_id": "profile.gmail.visit_merchant",
       "surface_id": "gmail",
       "label": "Visit merchant",
@@ -6999,557 +7550,6 @@
         },
         "cancellation_contract": {
           "cancellable": false,
-          "cancel_action_id": null
-        },
-        "result_contract": {
-          "summary_mode": "action_result"
-        },
-        "entrypoint_support": [
-          "voice",
-          "chat",
-          "typed_search",
-          "command_bar",
-          "ui"
-        ]
-      }
-    },
-    {
-      "action_id": "route.kai_analysis",
-      "surface_id": "kai_analysis",
-      "label": "Open Analysis Surface",
-      "aliases": [
-        "open analysis",
-        "go to analysis",
-        "open stocks",
-        "go to stocks",
-        "company facts"
-      ],
-      "search_keywords": [
-        "analysis",
-        "research"
-      ],
-      "meaning": "Navigates directly to the Kai analysis workspace and history route.",
-      "speaker_persona": "kai",
-      "delegate_agent_id": null,
-      "reachability": {
-        "routes": [
-          "/one/kai?tab=analysis"
-        ],
-        "screens": [
-          "kai_analysis"
-        ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [],
-        "active_personas": [
-          "investor"
-        ],
-        "requires_persona_switch_confirmation": false
-      },
-      "guard_ids": [],
-      "risk_level": "low",
-      "execution_policy": "allow_direct",
-      "activation_policy": "none",
-      "siri_mode": "unsupported",
-      "siri_requires_vault": false,
-      "siri_vault_locked_fallback_action_id": null,
-      "execution_target": {
-        "status": "wired",
-        "path": "route",
-        "target": "/one/kai?tab=analysis"
-      },
-      "control_ids": [],
-      "state_exposure": [],
-      "docs_references": [
-        "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "app/kai/analysis/page.tsx"
-      ],
-      "workflow": null,
-      "external_callback": null,
-      "expected_effects": {
-        "state_changes": [
-          "current route becomes /one/kai?tab=analysis"
-        ],
-        "backend_effects": []
-      },
-      "trigger": {
-        "primary": "voice",
-        "supported": [
-          "voice",
-          "tap",
-          "keyboard",
-          "programmatic"
-        ]
-      },
-      "goal": {
-        "goal_id": "goal.route.kai_analysis",
-        "required_inputs": [],
-        "input_resolvers": [],
-        "slot_schema": {},
-        "workflow_steps": [
-          {
-            "type": "action",
-            "action_id": "route.kai_analysis",
-            "label": "Open Analysis Surface",
-            "failure_behavior": "stop",
-            "settlement_target": {
-              "route": "/one/kai?tab=analysis",
-              "screen": "kai_analysis"
-            }
-          }
-        ],
-        "progress_contract": {
-          "mode": "none",
-          "milestone_events": []
-        },
-        "cancellation_contract": {
-          "cancellable": false,
-          "cancel_action_id": null
-        },
-        "result_contract": {
-          "summary_mode": "action_result"
-        },
-        "entrypoint_support": [
-          "voice",
-          "chat",
-          "typed_search",
-          "command_bar",
-          "ui"
-        ]
-      }
-    },
-    {
-      "action_id": "route.analysis_history",
-      "surface_id": "kai_analysis",
-      "label": "Open Analysis History",
-      "aliases": [
-        "open analysis history",
-        "show past analysis"
-      ],
-      "search_keywords": [
-        "analysis history",
-        "history"
-      ],
-      "meaning": "Navigates to analysis page history context.",
-      "speaker_persona": "kai",
-      "delegate_agent_id": null,
-      "reachability": {
-        "routes": [
-          "/one/kai?tab=analysis",
-          "/one/kai?tab=analysis&view=history"
-        ],
-        "screens": [
-          "kai_analysis"
-        ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [],
-        "active_personas": [
-          "investor"
-        ],
-        "requires_persona_switch_confirmation": false
-      },
-      "guard_ids": [],
-      "risk_level": "low",
-      "execution_policy": "allow_direct",
-      "activation_policy": "none",
-      "siri_mode": "unsupported",
-      "siri_requires_vault": false,
-      "siri_vault_locked_fallback_action_id": null,
-      "execution_target": {
-        "status": "wired",
-        "path": "kai_command",
-        "target": "history"
-      },
-      "control_ids": [],
-      "state_exposure": [],
-      "docs_references": [
-        "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "docs/architecture/one/one-voice-kai-compatibility-runtime.md"
-      ],
-      "workflow": null,
-      "external_callback": null,
-      "expected_effects": {
-        "state_changes": [
-          "current route becomes /one/kai?tab=analysis"
-        ],
-        "backend_effects": []
-      },
-      "trigger": {
-        "primary": "voice",
-        "supported": [
-          "voice",
-          "tap",
-          "keyboard",
-          "programmatic"
-        ]
-      },
-      "goal": {
-        "goal_id": "goal.route.analysis_history",
-        "required_inputs": [],
-        "input_resolvers": [],
-        "slot_schema": {},
-        "workflow_steps": [
-          {
-            "type": "action",
-            "action_id": "route.analysis_history",
-            "label": "Open Analysis History",
-            "failure_behavior": "stop"
-          }
-        ],
-        "progress_contract": {
-          "mode": "none",
-          "milestone_events": []
-        },
-        "cancellation_contract": {
-          "cancellable": false,
-          "cancel_action_id": null
-        },
-        "result_contract": {
-          "summary_mode": "action_result"
-        },
-        "entrypoint_support": [
-          "voice",
-          "chat",
-          "typed_search",
-          "command_bar",
-          "ui"
-        ]
-      }
-    },
-    {
-      "action_id": "analysis.start",
-      "surface_id": "kai_analysis",
-      "label": "Start Stock Analysis",
-      "aliases": [
-        "analyze stock",
-        "start stock analysis",
-        "research stock"
-      ],
-      "search_keywords": [
-        "analyze",
-        "analysis",
-        "stock"
-      ],
-      "meaning": "Opens the stock comparison preview so the user can confirm context before the debate starts.",
-      "speaker_persona": "kai",
-      "delegate_agent_id": null,
-      "reachability": {
-        "routes": [
-          "/one/kai?tab=analysis"
-        ],
-        "screens": [
-          "kai_analysis"
-        ],
-        "hidden_navigable": false,
-        "navigation_prerequisites": [],
-        "active_personas": [
-          "investor"
-        ],
-        "requires_persona_switch_confirmation": false
-      },
-      "guard_ids": [
-        "analysis_idle_required"
-      ],
-      "risk_level": "medium",
-      "execution_policy": "allow_direct",
-      "activation_policy": "none",
-      "siri_mode": "unsupported",
-      "siri_requires_vault": false,
-      "siri_vault_locked_fallback_action_id": null,
-      "execution_target": {
-        "status": "wired",
-        "path": "kai_command",
-        "target": "analyze",
-        "params": {
-          "requires_symbol": true
-        }
-      },
-      "control_ids": [
-        "analysis_stock_details_preview"
-      ],
-      "state_exposure": [],
-      "docs_references": [
-        "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "docs/architecture/one/one-voice-kai-compatibility-runtime.md"
-      ],
-      "workflow": null,
-      "external_callback": null,
-      "expected_effects": {
-        "state_changes": [
-          "current route becomes /one/kai?tab=analysis"
-        ],
-        "backend_effects": []
-      },
-      "trigger": {
-        "primary": "voice",
-        "supported": [
-          "voice",
-          "tap",
-          "keyboard",
-          "programmatic"
-        ]
-      },
-      "goal": {
-        "goal_id": "goal.analysis.start_debate",
-        "required_inputs": [
-          {
-            "name": "ticker",
-            "prompt": "Which stock should I analyze?",
-            "required": true,
-            "slot": "symbol",
-            "resolver": "ticker_symbol"
-          },
-          {
-            "name": "pick_source",
-            "prompt": "Which list should One use for this debate?",
-            "required": true,
-            "slot": "pickSource",
-            "resolver": "kai_pick_source",
-            "default_value": "default",
-            "options": [
-              "default"
-            ]
-          }
-        ],
-        "input_resolvers": [
-          "ticker_symbol",
-          "kai_pick_source"
-        ],
-        "slot_schema": {
-          "symbol": "ticker_symbol",
-          "pickSource": "kai_pick_source"
-        },
-        "workflow_steps": [
-          {
-            "type": "action",
-            "label": "Open stock analysis preview",
-            "failure_behavior": "stop",
-            "action_id": "analysis.start",
-            "settlement_target": {
-              "route": "/one/kai?tab=analysis",
-              "screen": "kai_analysis"
-            }
-          }
-        ],
-        "progress_contract": {
-          "mode": "milestone",
-          "milestone_events": [
-            "started",
-            "agent_complete",
-            "decision"
-          ]
-        },
-        "cancellation_contract": {
-          "cancellable": true,
-          "cancel_action_id": "analysis.cancel_active"
-        },
-        "result_contract": {
-          "summary_mode": "preview_ready"
-        },
-        "entrypoint_support": [
-          "voice",
-          "chat",
-          "typed_search",
-          "command_bar",
-          "ui"
-        ]
-      }
-    },
-    {
-      "action_id": "analysis.resume_active",
-      "surface_id": "kai_analysis",
-      "label": "Resume Active Analysis Run",
-      "aliases": [
-        "resume analysis",
-        "open active analysis"
-      ],
-      "search_keywords": [
-        "resume",
-        "active analysis"
-      ],
-      "meaning": "Attaches to currently running debate task and opens focused analysis route.",
-      "speaker_persona": "kai",
-      "delegate_agent_id": null,
-      "reachability": {
-        "routes": [
-          "/one/kai?tab=analysis",
-          "/one/kai?tab=analysis&focus=active"
-        ],
-        "screens": [
-          "kai_analysis"
-        ],
-        "hidden_navigable": true,
-        "navigation_prerequisites": [
-          "active debate run must exist for this user"
-        ],
-        "active_personas": [
-          "investor"
-        ],
-        "requires_persona_switch_confirmation": false
-      },
-      "guard_ids": [
-        "active_analysis_required",
-        "vault_unlocked"
-      ],
-      "risk_level": "medium",
-      "execution_policy": "allow_direct",
-      "activation_policy": "none",
-      "siri_mode": "unsupported",
-      "siri_requires_vault": false,
-      "siri_vault_locked_fallback_action_id": null,
-      "execution_target": {
-        "status": "wired",
-        "path": "voice_tool",
-        "target": "resume_active_analysis"
-      },
-      "control_ids": [
-        "analysis_open_active"
-      ],
-      "state_exposure": [],
-      "docs_references": [
-        "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "docs/architecture/one/one-voice-kai-compatibility-runtime.md"
-      ],
-      "workflow": null,
-      "external_callback": null,
-      "expected_effects": {
-        "state_changes": [
-          "current route becomes /one/kai?tab=analysis"
-        ],
-        "backend_effects": []
-      },
-      "trigger": {
-        "primary": "voice",
-        "supported": [
-          "voice",
-          "tap",
-          "keyboard",
-          "programmatic"
-        ]
-      },
-      "goal": {
-        "goal_id": "goal.analysis.resume_active",
-        "required_inputs": [],
-        "input_resolvers": [],
-        "slot_schema": {},
-        "workflow_steps": [
-          {
-            "type": "action",
-            "action_id": "analysis.resume_active",
-            "label": "Resume Active Analysis Run",
-            "failure_behavior": "stop"
-          }
-        ],
-        "progress_contract": {
-          "mode": "none",
-          "milestone_events": []
-        },
-        "cancellation_contract": {
-          "cancellable": false,
-          "cancel_action_id": null
-        },
-        "result_contract": {
-          "summary_mode": "action_result"
-        },
-        "entrypoint_support": [
-          "voice",
-          "chat",
-          "typed_search",
-          "command_bar",
-          "ui"
-        ]
-      }
-    },
-    {
-      "action_id": "analysis.cancel_active",
-      "surface_id": "kai_analysis",
-      "label": "Cancel Active Analysis Run",
-      "aliases": [
-        "cancel analysis",
-        "stop analysis"
-      ],
-      "search_keywords": [
-        "cancel",
-        "stop analysis"
-      ],
-      "meaning": "Cancels running debate task and returns to history view.",
-      "speaker_persona": "kai",
-      "delegate_agent_id": null,
-      "reachability": {
-        "routes": [
-          "/one/kai?tab=analysis"
-        ],
-        "screens": [
-          "kai_analysis"
-        ],
-        "hidden_navigable": true,
-        "navigation_prerequisites": [
-          "active debate run must exist for this user"
-        ],
-        "active_personas": [
-          "investor"
-        ],
-        "requires_persona_switch_confirmation": false
-      },
-      "guard_ids": [
-        "active_analysis_required",
-        "explicit_user_confirmation",
-        "manual_user_execution"
-      ],
-      "risk_level": "high",
-      "execution_policy": "manual_only",
-      "activation_policy": "none",
-      "siri_mode": "unsupported",
-      "siri_requires_vault": false,
-      "siri_vault_locked_fallback_action_id": null,
-      "execution_target": {
-        "status": "wired",
-        "path": "voice_tool",
-        "target": "cancel_active_analysis"
-      },
-      "control_ids": [
-        "analysis_cancel"
-      ],
-      "state_exposure": [],
-      "docs_references": [
-        "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "docs/architecture/one/one-voice-kai-compatibility-runtime.md"
-      ],
-      "workflow": null,
-      "external_callback": null,
-      "expected_effects": {
-        "state_changes": [
-          "current route becomes /one/kai?tab=analysis"
-        ],
-        "backend_effects": []
-      },
-      "trigger": {
-        "primary": "voice",
-        "supported": [
-          "voice",
-          "tap",
-          "keyboard",
-          "programmatic"
-        ]
-      },
-      "goal": {
-        "goal_id": "goal.analysis.cancel_active",
-        "required_inputs": [],
-        "input_resolvers": [],
-        "slot_schema": {},
-        "workflow_steps": [
-          {
-            "type": "action",
-            "action_id": "analysis.cancel_active",
-            "label": "Cancel Active Analysis Run",
-            "failure_behavior": "stop"
-          }
-        ],
-        "progress_contract": {
-          "mode": "none",
-          "milestone_events": []
-        },
-        "cancellation_contract": {
-          "cancellable": true,
           "cancel_action_id": null
         },
         "result_contract": {
@@ -24108,7 +24108,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
         "docs/development/quality/one-onboarding-architecture.md",
-        "hushh-webapp/components/kai/onboarding/KaiPreferencesWizard.tsx"
+        "hushh-webapp/components/finance/onboarding/FinancePreferencesWizard.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -24225,7 +24225,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
         "docs/development/quality/one-onboarding-architecture.md",
-        "hushh-webapp/components/kai/onboarding/KaiPreferencesWizard.tsx"
+        "hushh-webapp/components/finance/onboarding/FinancePreferencesWizard.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -24342,7 +24342,7 @@
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
         "docs/development/quality/one-onboarding-architecture.md",
-        "hushh-webapp/components/kai/onboarding/KaiPreferencesWizard.tsx"
+        "hushh-webapp/components/finance/onboarding/FinancePreferencesWizard.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -37257,7 +37257,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai/portfolio/analysis"
+          "/one/finance/portfolio/analysis"
         ],
         "screens": [
           "kai_portfolio_analysis"
@@ -37295,7 +37295,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai/portfolio/analysis"
+          "current route becomes /one/finance/portfolio/analysis"
         ],
         "backend_effects": []
       },
@@ -37358,7 +37358,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -37388,7 +37388,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "hushh-webapp/app/one/kai/analysis/page.tsx"
+        "hushh-webapp/app/one/finance/analysis/page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -37458,7 +37458,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -37488,7 +37488,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "hushh-webapp/app/one/kai/analysis/page.tsx"
+        "hushh-webapp/app/one/finance/analysis/page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -37558,7 +37558,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -37588,7 +37588,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "hushh-webapp/app/one/kai/analysis/page.tsx"
+        "hushh-webapp/app/one/finance/analysis/page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -37658,7 +37658,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -37688,7 +37688,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "hushh-webapp/app/one/kai/analysis/page.tsx"
+        "hushh-webapp/app/one/finance/analysis/page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -37761,7 +37761,7 @@
       "reachability": {
         "routes": [
           "/",
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "chat",
@@ -37795,7 +37795,7 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "hushh-webapp/app/one/kai/analysis/page.tsx"
+        "hushh-webapp/app/one/finance/analysis/page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
@@ -37866,7 +37866,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -37903,7 +37903,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai?tab=analysis"
+          "current route becomes /one/finance?tab=analysis"
         ],
         "backend_effects": []
       },
@@ -37965,8 +37965,8 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai?tab=market",
-          "/one/kai?tab=analysis",
+          "/one/finance?tab=market",
+          "/one/finance?tab=analysis",
           "/one/profile"
         ],
         "screens": [
@@ -38007,7 +38007,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai?tab=market"
+          "current route becomes /one/finance?tab=market"
         ],
         "backend_effects": []
       },
@@ -38071,7 +38071,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai/news"
+          "/one/finance/news"
         ],
         "screens": [
           "kai_market_news"
@@ -38095,19 +38095,19 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai/news"
+        "target": "/one/finance/news"
       },
       "control_ids": [],
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/kai/kai-market-news-page.tsx"
+        "components/finance/finance-market-news-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai/news"
+          "current route becomes /one/finance/news"
         ],
         "backend_effects": []
       },
@@ -38132,7 +38132,7 @@
             "label": "Open Market News",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/kai/news",
+              "route": "/one/finance/news",
               "screen": "kai_market_news"
             }
           }
@@ -38176,8 +38176,8 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai/portfolio/holdings",
-          "/one/kai?tab=portfolio"
+          "/one/finance/portfolio/holdings",
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_holdings",
@@ -38202,7 +38202,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai/portfolio/holdings"
+        "target": "/one/finance/portfolio/holdings"
       },
       "control_ids": [
         "show_portfolio_holdings"
@@ -38210,13 +38210,13 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/kai/kai-portfolio-detail-page.tsx"
+        "components/finance/finance-portfolio-detail-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai/portfolio/holdings"
+          "current route becomes /one/finance/portfolio/holdings"
         ],
         "backend_effects": []
       },
@@ -38241,7 +38241,7 @@
             "label": "Show Holdings",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/kai/portfolio/holdings",
+              "route": "/one/finance/portfolio/holdings",
               "screen": "kai_portfolio_holdings"
             }
           }
@@ -38284,8 +38284,8 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai/portfolio/allocation",
-          "/one/kai?tab=portfolio"
+          "/one/finance/portfolio/allocation",
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_allocation",
@@ -38310,7 +38310,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai/portfolio/allocation"
+        "target": "/one/finance/portfolio/allocation"
       },
       "control_ids": [
         "show_portfolio_allocation"
@@ -38318,13 +38318,13 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/kai/kai-portfolio-detail-page.tsx"
+        "components/finance/finance-portfolio-detail-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai/portfolio/allocation"
+          "current route becomes /one/finance/portfolio/allocation"
         ],
         "backend_effects": []
       },
@@ -38349,7 +38349,7 @@
             "label": "Show Allocation",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/kai/portfolio/allocation",
+              "route": "/one/finance/portfolio/allocation",
               "screen": "kai_portfolio_allocation"
             }
           }
@@ -38393,8 +38393,8 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai/portfolio/performance",
-          "/one/kai?tab=portfolio"
+          "/one/finance/portfolio/performance",
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_performance",
@@ -38419,7 +38419,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai/portfolio/performance"
+        "target": "/one/finance/portfolio/performance"
       },
       "control_ids": [
         "show_portfolio_performance"
@@ -38427,13 +38427,13 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/kai/kai-portfolio-detail-page.tsx"
+        "components/finance/finance-portfolio-detail-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai/portfolio/performance"
+          "current route becomes /one/finance/portfolio/performance"
         ],
         "backend_effects": []
       },
@@ -38458,7 +38458,7 @@
             "label": "Show Performance",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/kai/portfolio/performance",
+              "route": "/one/finance/portfolio/performance",
               "screen": "kai_portfolio_performance"
             }
           }
@@ -38501,7 +38501,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai/portfolio/analysis"
+          "/one/finance/portfolio/analysis"
         ],
         "screens": [
           "kai_portfolio_analysis"
@@ -38525,19 +38525,19 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai/portfolio/analysis"
+        "target": "/one/finance/portfolio/analysis"
       },
       "control_ids": [],
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/kai/kai-portfolio-detail-page.tsx"
+        "components/finance/finance-portfolio-detail-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai/portfolio/analysis"
+          "current route becomes /one/finance/portfolio/analysis"
         ],
         "backend_effects": []
       },
@@ -38562,7 +38562,7 @@
             "label": "Show portfolio analysis",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/kai/portfolio/analysis",
+              "route": "/one/finance/portfolio/analysis",
               "screen": "kai_portfolio_analysis"
             }
           }
@@ -38607,8 +38607,8 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai/portfolio/sources",
-          "/one/kai?tab=portfolio"
+          "/one/finance/portfolio/sources",
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_sources",
@@ -38633,7 +38633,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai/portfolio/sources"
+        "target": "/one/finance/portfolio/sources"
       },
       "control_ids": [
         "manage_portfolio"
@@ -38641,13 +38641,13 @@
       "state_exposure": [],
       "docs_references": [
         "docs/architecture/finance/kai-action-gateway-vnext.md",
-        "components/kai/kai-portfolio-detail-page.tsx"
+        "components/finance/finance-portfolio-detail-page.tsx"
       ],
       "workflow": null,
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai/portfolio/sources"
+          "current route becomes /one/finance/portfolio/sources"
         ],
         "backend_effects": []
       },
@@ -38672,7 +38672,7 @@
             "label": "Show Connected Sources",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/kai/portfolio/sources",
+              "route": "/one/finance/portfolio/sources",
               "screen": "kai_portfolio_sources"
             }
           }
@@ -38715,7 +38715,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai?tab=portfolio"
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_dashboard"
@@ -38737,7 +38737,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai?tab=portfolio"
+        "target": "/one/finance?tab=portfolio"
       },
       "control_ids": [],
       "state_exposure": [],
@@ -38749,7 +38749,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai?tab=portfolio"
+          "current route becomes /one/finance?tab=portfolio"
         ],
         "backend_effects": []
       },
@@ -38774,7 +38774,7 @@
             "label": "Open Portfolio Dashboard",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/kai?tab=portfolio",
+              "route": "/one/finance?tab=portfolio",
               "screen": "kai_portfolio_dashboard"
             }
           }
@@ -38816,7 +38816,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai/import"
+          "/one/finance/import"
         ],
         "screens": [
           "kai_portfolio_dashboard",
@@ -38853,7 +38853,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai/import"
+          "current route becomes /one/finance/import"
         ],
         "backend_effects": []
       },
@@ -38918,7 +38918,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai?tab=market"
+          "/one/finance?tab=market"
         ],
         "screens": [
           "kai_market"
@@ -38940,7 +38940,7 @@
       "execution_target": {
         "status": "wired",
         "path": "route",
-        "target": "/one/kai?tab=market"
+        "target": "/one/finance?tab=market"
       },
       "control_ids": [
         "top_agent_section_finance"
@@ -38954,7 +38954,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai?tab=market"
+          "current route becomes /one/finance?tab=market"
         ],
         "backend_effects": []
       },
@@ -38979,7 +38979,7 @@
             "label": "Open Market Home",
             "failure_behavior": "stop",
             "settlement_target": {
-              "route": "/one/kai?tab=market",
+              "route": "/one/finance?tab=market",
               "screen": "kai_market"
             }
           }
@@ -39022,7 +39022,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai?tab=market"
+          "/one/finance?tab=market"
         ],
         "screens": [
           "kai_market"
@@ -39062,7 +39062,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai?tab=market"
+          "current route becomes /one/finance?tab=market"
         ],
         "backend_effects": []
       },
@@ -39126,7 +39126,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai?tab=market"
+          "/one/finance?tab=market"
         ],
         "screens": [
           "kai_market"
@@ -39166,7 +39166,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai?tab=market"
+          "current route becomes /one/finance?tab=market"
         ],
         "backend_effects": []
       },
@@ -39229,7 +39229,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai?tab=market"
+          "/one/finance?tab=market"
         ],
         "screens": [
           "kai_market"
@@ -39269,7 +39269,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai?tab=market"
+          "current route becomes /one/finance?tab=market"
         ],
         "backend_effects": []
       },
@@ -39332,7 +39332,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai?tab=market"
+          "/one/finance?tab=market"
         ],
         "screens": [
           "kai_market"
@@ -39372,7 +39372,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai?tab=market"
+          "current route becomes /one/finance?tab=market"
         ],
         "backend_effects": []
       },
@@ -39436,7 +39436,7 @@
       "delegate_agent_id": null,
       "reachability": {
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -39473,7 +39473,7 @@
       "external_callback": null,
       "expected_effects": {
         "state_changes": [
-          "current route becomes /one/kai?tab=analysis"
+          "current route becomes /one/finance?tab=analysis"
         ],
         "backend_effects": []
       },

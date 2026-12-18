@@ -20,7 +20,7 @@ import { KAI_MARKET_PATH, ROUTES } from "@/lib/navigation/routes";
 
 const domains = [
   {
-    name: "Kai",
+    name: "Finance",
     href: ROUTES.KAI_PORTFOLIO,
     icon: TrendingUp,
     status: "active",
@@ -58,7 +58,7 @@ export function AppSidebar() {
                   <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-primary text-primary-foreground">
                     <Icon icon={Home} size="sm" />
                   </div>
-                  <span className="ml-2">Kai</span>
+                  <span className="ml-2">Finance</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
