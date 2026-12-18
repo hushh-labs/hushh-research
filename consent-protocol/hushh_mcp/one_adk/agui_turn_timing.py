@@ -24,6 +24,7 @@ import time
 from collections.abc import AsyncGenerator, Awaitable, Callable, Iterator
 from contextlib import aclosing
 from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
 from typing import Any, cast
 from uuid import uuid4
 
@@ -73,6 +74,7 @@ from hushh_mcp.services.chat_key import (
     current_chat_key_markers,
     retain_request_chat_key,
 )
+from hushh_mcp.services.pod_resource_snapshot import current_memory_mb
 
 logger = logging.getLogger(__name__)
 
@@ -648,7 +650,7 @@ class TurnTiming:
             "output_tokens=%s thoughts_tokens=%s total_tokens=%s "
             "preroute_ms=%s preroute_route=%s preroute_score=%.3f prefetch_wait_ms=%s "
             "prefetch_hit=%s skill_load_ms=%s portfolio_bounce_ms=%s quote_fetch_ms=%s "
-            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s",
+            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s container_mem_mb=%s",
             self.head,
             self.run,
             _ms_since(self.started_at, self.first_visible_at),
@@ -707,6 +709,7 @@ class TurnTiming:
             round(finance_snapshot["a2ui_emit_ms"]),
             float(finance_snapshot["cost_usd_est"]),
             get_request_id() or "-",
+            current_memory_mb(),
         )
 
 
@@ -1224,6 +1227,46 @@ def record_finance_thinking_level(level: str) -> None:
         timing.set_thinking_level(level)
 
 
+@dataclass(frozen=True)
+class _ModelPrice:
+    """USD per 1M tokens: uncached input, cache-read input, output plus thinking."""
+
+    input_per_m: float
+    cached_per_m: float
+    output_per_m: float
+
+
+# Vertex AI standard tier, global endpoint, prompts up to 200K tokens, read on
+# 2026-12-18 from https://cloud.google.com/vertex-ai/generative-ai/pricing.
+# Each family lists (first UTC day the price applies, price), oldest first.
+# Non-global endpoints are 10% higher; One chat runs on the global endpoint.
+_FLASH_3X_PRICES: tuple[tuple[date, _ModelPrice], ...] = (
+    (date.min, _ModelPrice(0.75, 0.075, 3.75)),
+    (date(2027, 1, 1), _ModelPrice(1.50, 0.15, 7.50)),
+)
+# Only the two supported text releases (plus the allowed Carbon receipt) are named
+# here; the two-release policy forbids naming retired ids on code lines.
+_MODEL_PRICES: dict[str, tuple[tuple[date, _ModelPrice], ...]] = {
+    "gemini-4-hydrogen": ((date.min, _ModelPrice(1.50, 0.075, 7.50)),),
+    "gemini-4-carbon": ((date.min, _ModelPrice(4.00, 0.20, 20.00)),),
+    "gemini-3.8-flash": _FLASH_3X_PRICES,
+}
+# An unrecognised or missing id is priced as the fleet text model, never as a
+# cheaper tier, so the log cannot understate spend.
+_DEFAULT_PRICED_MODEL = "gemini-4-hydrogen"
+
+
+def _model_price(model_id: str, on: date) -> _ModelPrice:
+    normalized = str(model_id or "").strip().lower()
+    family = max(
+        (name for name in _MODEL_PRICES if normalized.startswith(name)),
+        key=len,
+        default=_DEFAULT_PRICED_MODEL,
+    )
+    applicable = [price for since, price in _MODEL_PRICES[family] if since <= on]
+    return applicable[-1]
+
+
 def _estimate_turn_cost_usd(
     *,
     model_id: str,
@@ -1231,33 +1274,22 @@ def _estimate_turn_cost_usd(
     cached_tokens: int,
     output_tokens: int,
     thoughts_tokens: int,
+    on: date | None = None,
 ) -> float:
-    """Estimate per-turn USD token cost from numeric usage counters only.
+    """Return per-turn USD model cost from numeric usage counters only.
 
-    Uses conservative published Gemini Flash/Pro tier rates per 1M tokens so
-    regression budgets compare relative spend consistently across PRs.
+    ``prompt_tokens`` includes ``cached_tokens``; cached tokens bill at the cache
+    read rate and the rest at the input rate. Thinking bills as output.
     """
-    normalized = str(model_id or "").strip().lower()
-    if "pro" in normalized:
-        input_per_m = 1.25
-        cached_per_m = 0.125
-        output_per_m = 10.00
-    elif "lite" in normalized:
-        input_per_m = 0.10
-        cached_per_m = 0.01
-        output_per_m = 0.40
-    else:
-        input_per_m = 0.30
-        cached_per_m = 0.03
-        output_per_m = 2.50
+    price = _model_price(model_id, on or datetime.now(UTC).date())
     clamped_prompt = max(0, int(prompt_tokens))
     clamped_cached = min(clamped_prompt, max(0, int(cached_tokens)))
     uncached_prompt = max(0, clamped_prompt - clamped_cached)
     billed_output = max(0, int(output_tokens)) + max(0, int(thoughts_tokens))
     cost = (
-        (uncached_prompt * input_per_m)
-        + (clamped_cached * cached_per_m)
-        + (billed_output * output_per_m)
+        (uncached_prompt * price.input_per_m)
+        + (clamped_cached * price.cached_per_m)
+        + (billed_output * price.output_per_m)
     ) / 1_000_000.0
     return round(max(0.0, cost), 6)
 

@@ -404,6 +404,7 @@ def test_p2_bug2_sos_dry_run_counts_only_configured_emergency_contacts(monkeypat
     assert empty_res["emergencyContactCount"] == 0
     assert empty_res["orderedContacts"] == []
     assert "no emergency contacts configured" in empty_res["summary"].lower()
+    assert "save my soul" not in empty_res["summary"].lower()
 
     # Once the connection is actually added as an emergency contact, dry-run reports them ready.
     monkeypatch.setattr(svc, "list_sms_contact_ids", lambda *, owner_user_id: ["u-conn"])
@@ -411,6 +412,42 @@ def test_p2_bug2_sos_dry_run_counts_only_configured_emergency_contacts(monkeypat
     assert ready_res["recipientCount"] == 1
     assert ready_res["emergencyContactCount"] == 1
     assert ready_res["orderedContacts"] == ["Neelesh Meena"]
+    assert "save my soul" not in ready_res["summary"].lower()
+
+
+def test_sms_chat_instructions_prioritize_add_before_alert_and_ban_save_my_soul():
+    """Compound SMS add+alert proposes sms_contacts(add) first; sos_review accepts check_in_message."""
+    from hushh_mcp.one_adk.location_chat_proposal import (
+        LOCATION_CHAT_INSTRUCTION,
+        LOCATION_CHAT_TYPED_INSTRUCTION,
+    )
+
+    ctx = SimpleNamespace(state={STATE_LOCATION_CHAT_CONVERSATION: True})
+    sms_with_note = propose_location_action(
+        action="sos_review",
+        check_in_message="I am not safe",
+        tool_context=ctx,
+    )
+    assert sms_with_note["status"] == "proposal_ready"
+    assert sms_with_note["action"] == "sos_review"
+    assert sms_with_note["checkInMessage"] == "I am not safe"
+
+    compound = propose_location_action(
+        action="sms_contacts",
+        sms_contact_op="add",
+        people=["Roopmann"],
+        check_in_message="I am not safe",
+        tool_context=ctx,
+    )
+    assert compound["status"] == "proposal_ready"
+    assert compound["action"] == "sms_contacts"
+    assert compound["smsContactOp"] == "add"
+    assert compound["checkInMessage"] == "I am not safe"
+
+    assert "never SOS and never Save My Soul" in LOCATION_CHAT_TYPED_INSTRUCTION
+    assert "FIRST propose sms_contacts(sms_contact_op='add'" in LOCATION_CHAT_TYPED_INSTRUCTION
+    assert "FIRST propose sms_contacts(sms_contact_op='add'" in LOCATION_CHAT_INSTRUCTION
+    assert "cannot see the review card" in LOCATION_CHAT_TYPED_INSTRUCTION
 
 
 def test_p2_proposals_support_sms_contact_op_withdraw_turn_off_place_and_delete_circle():
@@ -499,17 +536,10 @@ def test_p2_proposals_support_sms_contact_op_withdraw_turn_off_place_and_delete_
     assert del_circle["circles"] == ["Weekend QA"]
 
 
-def test_p2_tool_scoping_triggers_location_pack_on_sos_checkin_and_places():
-    """BUG-9 latency: SOS, emergency contact, check-in, and saved-place prompts activate location tools on turn 1."""
-    from hushh_mcp.one_adk.tool_scoping import _PACK_KEYWORDS
+def test_p2_location_family_holds_sos_checkin_and_place_reads():
+    """BUG-9: SOS, check-in and place reads join together via one load_tools step."""
+    from hushh_mcp.one_adk.tool_scoping import TOOL_FAMILIES, load_tools
 
-    location_keywords = next(kws for name, _tools, kws in _PACK_KEYWORDS if name == "location")
-    for expected in (
-        "sos",
-        "save my soul",
-        "emergency contact",
-        "check in",
-        "geofence",
-        "saved place",
-    ):
-        assert expected in location_keywords
+    summary, names = TOOL_FAMILIES["location"]
+    assert {"get_last_sos_summary", "get_location_checkin_history", "get_my_location"} <= names
+    assert f"- location: {summary}" in (load_tools.__doc__ or "")

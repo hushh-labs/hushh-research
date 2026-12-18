@@ -236,15 +236,27 @@ _LOCATION_ACTIONS = (
     "Location sharing in Hussh, enable_device_location to enable or check device "
     "Location permission, and resume_updates to resume paused updates. For an "
     "onboarded user, handle account and device recovery from Chat. "
-    "Use sos_review when asked to open, send, or check a Save My Soul alert "
-    "(also called SMS in Location). Use sos_stop to stop an active alert. "
-    "Use sos_test for a dry-run Save My Soul test (no location or alert sent). "
-    "Use sms_contacts when asked to see, add, remove, or prioritize emergency contacts: "
+    "Use sos_review when asked to open, send, or check an SMS alert "
+    "(pass check_in_message when the user gives a message or note to include). "
+    "Use sos_stop to stop an active SMS alert. "
+    "Use sos_test for a dry-run SMS alert test (no location or alert sent). "
+    "Use sms_contacts when asked to see, add, remove, or prioritize SMS emergency contacts "
+    "(including requests phrased as 'add X to my SMS circle'): "
     "pass sms_contact_op='add' with people/circles to add emergency contacts, "
     "sms_contact_op='remove' with people to remove emergency contacts, "
-    "sms_contact_op='priority' with people/circles to set Save My Soul alert priority order, "
-    "or omit people/circles to view the current list. The saved emergency "
-    "contact list determines who receives the alert. SMS here means Save My Soul. "
+    "sms_contact_op='priority' with people/circles to set SMS alert priority order, "
+    "or omit people/circles to view the current list. "
+    "When a single message asks to BOTH add a contact to the SMS circle/list AND send an SMS alert, "
+    "FIRST propose sms_contacts(sms_contact_op='add', people=[...], check_in_message=...) "
+    "(carrying check_in_message if the user gave an alert note) so the contact is added to the "
+    "emergency roster before sending the alert — never skip directly to sos_review or emergency_share "
+    "before the contact is added; once added, the card offers a direct Send SMS alert button. "
+    "Whenever the user asks to retry an SMS alert, says they cannot see the review card or button, "
+    "says their location is already turned on, or supplies a note/message for an SMS alert (even as "
+    "'note ...' or '\"note\" ...'), ALWAYS call propose_location_action(action='sos_review', "
+    "check_in_message=...) in THIS turn so a fresh visible confirmation renders at the bottom of "
+    "the chat — NEVER tell the user to scroll up to an earlier card or type into a note field on a card. "
+    "The saved emergency contact list determines who receives the alert. "
     "After any required onboarding, handle the alert, contacts and permission "
     "recovery in Chat. Explaining how SMS works or "
     "asking a safety question does not send an alert. "
@@ -281,7 +293,7 @@ _LOCATION_ACTIONS = (
     "attendees, then pass include_eta=True, ends_at, destination, and task_label on share_live. "
     "For sharing history, call get_location_sharing_history(days=7) or propose sharing_history. "
     "For check-in history, call get_location_checkin_history(days=30). "
-    "For last SOS details, call get_last_sos_summary. "
+    "For last SMS alert details, call get_last_sos_summary. "
     "For active/expired public links or setup readiness, call list_my_public_location_links "
     "or get_location_setup_status. "
     "For forgetting history, propose forget_location_history(history_days=7). "
@@ -328,12 +340,14 @@ _LOCATION_TYPED_FOLLOWUP = (
     "or list_my_connections for reads, and propose_location_action for active shares "
     "(list_shares), pending requests (list_requests), and all Location mutations; "
     "never call stripped legacy share/request list tools or delegate to ask_location_agent. "
-    "Never claim a review card, modal, or button was prepared or is visible unless "
+    "Never claim a review card, modal, note field, or button was prepared or is visible unless "
     "propose_location_action actually returned status='proposal_ready' in THIS turn; "
-    "for any Location action request, always call propose_location_action first instead of "
-    "describing a card in prose. If a tool failed or returned unavailable, "
-    "state that plainly instead. Always call the emergency feature SMS (Save My Soul) in "
-    "user-facing replies, never SOS. "
+    "for ANY Location action request, retry, parameter/note update, 'my location is already on', "
+    "or 'I cannot see the card', ALWAYS call propose_location_action in THIS turn so a fresh "
+    "visible review card renders directly below your reply — never tell the user to scroll up "
+    "to an earlier card or describe a card in prose without proposing it. If a tool failed or "
+    "returned unavailable, state that plainly instead. Always call the emergency feature SMS "
+    "or SMS alert in user-facing replies, never SOS and never Save My Soul. "
     "Match an existing action before offering navigation. Safety questions never send alerts. "
     "Report changes only after verified app receipts. Keep non-Location requests on their routes."
 )
@@ -359,7 +373,7 @@ LOCATION_CHAT_TYPED_INSTRUCTION = (
     "user-stated revised terms. Use stop(stop_all=True) only when stopping everyone; a named stop "
     "never means everyone. Use list_shares outgoing for 'who can see me' and incoming with name "
     "for 'is X sharing with me'. Set complete_turn=True when the in-chat control answers the turn. "
-    "Let the app ask final confirmation for shares, links, auto-approval, or SOS; never supply "
+    "Let the app ask final confirmation for shares, links, auto-approval, or SMS alerts; never supply "
     "your own confirmation question or re-propose on bare yes/no. Only a verified receipt proves "
     "sharing started. How-to questions, hypotheticals, quotes, and negations propose nothing. "
     "Carry unchanged choices from the current Location card on follow-ups. "
@@ -675,10 +689,17 @@ class LocationChatIntent(BaseModel):
             raise ValueError("Supply both place_latitude and place_longitude together.")
         if self.never_share_history is not None and self.action != "manage_settings":
             raise ValueError("never_share_history applies only to manage_settings.")
-        if (
-            self.check_in_place is not None or self.check_in_message is not None
-        ) and self.action not in {"check_in", "set_geofence"}:
-            raise ValueError("Check-in fields apply only to check_in or set_geofence.")
+        if self.check_in_place is not None and self.action not in {"check_in", "set_geofence"}:
+            raise ValueError("Check-in place applies only to check_in or set_geofence.")
+        if self.check_in_message is not None and self.action not in {
+            "check_in",
+            "set_geofence",
+            "sos_review",
+            "sms_contacts",
+        }:
+            raise ValueError(
+                "Check-in message applies only to check_in, set_geofence, sos_review, or sms_contacts."
+            )
         if self.source_owner is not None and self.action != "refer_location_share":
             raise ValueError("source_owner applies only to refer_location_share.")
         if self.auto_stop_on_arrival is not None and self.action != "share_live":
@@ -781,11 +802,12 @@ def propose_location_action(
     revoke all active shares or on manage_links to revoke all public links. Use circle_member_op=
     'add'|'remove'|'create'|'rename'|'delete' (with new_circle_name for rename) on manage_circles.
     Use sms_contact_op='add'|'remove'|'priority' on sms_contacts when adding, removing, or prioritizing
-    Save My Soul emergency contacts. Use sharing_state='off' on manage_settings to turn off account-level
+    SMS emergency contacts. Use sharing_state='off' on manage_settings to turn off account-level
     Location sharing. Use place_label (and place_latitude/place_longitude only if explicitly typed by the
     user) on manage_places to prefill saving a place. Use withdraw_request(people=[name]) to cancel an
     outgoing pending location request. Use check_in_place/check_in_message on check_in or set_geofence
-    (with check_in_on_arrival / check_in_on_departure). Use source_owner on refer_location_share.
+    (with check_in_on_arrival / check_in_on_departure), or check_in_message on sos_review or
+    sms_contacts(add) for an SMS alert note. Use source_owner on refer_location_share.
     Use never_share_history=True on manage_settings to block location history sharing.
     terms_check classifies all requested limits, including those from earlier turns.
     as_requested means every term is expressible. explicit_replacement requires explicitly revised terms.
@@ -961,7 +983,12 @@ def propose_location_action(
             for fam in ("share", "stop"):
                 if tool_context.state.get(f"location_chat:restricted_terms:{fam}") == "conditional":
                     tool_context.state[f"location_chat:restricted_terms:{fam}"] = None
-        if complete_turn:
+        if complete_turn or action in {
+            "view_self",
+            "list_shares",
+            "list_requests",
+            "nearby_check_in",
+        }:
             from hushh_mcp.one_adk.search_answer import _sole_search
 
             invocation = getattr(tool_context, "_invocation_context", None)

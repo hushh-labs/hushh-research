@@ -240,8 +240,8 @@ describe("Location Chat E2E Audit Regression Fixes (F1-F12)", () => {
       />,
     );
 
-    expect(await screen.findByText(/You have no active Save My Soul alert right now\./i)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Stop Save My Soul" })).toBeNull();
+    expect(await screen.findByText(/You have no active SMS alert right now\./i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop SMS alert" })).toBeNull();
     expect(mockStopEmergency).not.toHaveBeenCalled();
   });
 });

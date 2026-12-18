@@ -954,10 +954,19 @@ export function CalendarAgentPage({
         {unlockDialog}
         {transitionDialog}
         {checkingConnection && !connected ? (
-          <div role="status" aria-live="polite" className={`${presentationStyles.status} flex items-center justify-center gap-2 text-muted-foreground`}>
-            <Loader2 className="size-4 animate-spin" aria-hidden />
-            {connectionPending ? "Finishing Calendar connection…" : "Checking Calendar connection…"}
-          </div>
+          // On the Calendar tab the check is one quick read whose answer is either the schedule (which
+          // has its own placeholder in its final shape) or setup. A spinner here was a third shape that
+          // flashed before the schedule's own; the check stays neutral and announced, but draws nothing.
+          journeyVariant === "workspace" && !connectionPending ? (
+            <div role="status" aria-live="polite" className={presentationStyles.status}>
+              <span className="sr-only">Checking Calendar connection…</span>
+            </div>
+          ) : (
+            <div role="status" aria-live="polite" className={`${presentationStyles.status} flex items-center justify-center gap-2 text-muted-foreground`}>
+              <Loader2 className="size-4 animate-spin" aria-hidden />
+              {connectionPending ? "Finishing Calendar connection…" : "Checking Calendar connection…"}
+            </div>
+          )
         ) : !status && statusError ? (
           journeyVariant === "onboarding" ? (
             <SurfaceCard className="flex flex-col items-center gap-4 rounded-[18px] p-[18px] text-center">

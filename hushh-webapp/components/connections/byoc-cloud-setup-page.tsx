@@ -592,7 +592,17 @@ function OwnerCloudSetupPage({
   const shownError = error ?? azureSignIn.error;
   // Azure is named only on a build where it can actually be chosen.
   const azureSelectable = isAzureHomeSelectable();
-  const hostingOptions = hostingOptionsFor({ azureSelectable, hostedUnderMaintenance, ownCloudAvailable });
+  // UAT and Production show Bring your own cloud as Coming soon. That disables
+  // only the own-cloud card; it must never hide the sandbox from an unplaced
+  // person, or setup has no way forward (UAT, 2026-12-18).
+  const byocSelectable = isByocSelectableOnBuild();
+  const ownCloudSelectable = ownCloudAvailable && byocSelectable;
+  const hostingOptions = hostingOptionsFor({
+    azureSelectable,
+    hostedUnderMaintenance,
+    ownCloudAvailable,
+    ownCloudComingSoon: !byocSelectable,
+  });
   const consentIntent = consentPendingEntry(job);
   const attachBlocked = (job as { attachBlocked?: string | null } | null)?.attachBlocked ?? null;
   const ownerCloudSourceLabel =
@@ -642,7 +652,7 @@ function OwnerCloudSetupPage({
           label: hostedSaving
             ? "Setting that up…"
             : sandboxChoiceEnabled
-              ? "Start Hussh Confidential Sandbox"
+              ? "Start Hussh Private Sandbox"
               : "Set up Hussh Pods",
           onClick: () => void chooseHosted(),
           disabled: hostedSaving,
@@ -1270,7 +1280,7 @@ function OwnerCloudSetupPage({
               Keep the current setup. We will show the available choice after its status is confirmed.
             </p>
           </div>
-        ) : !isByocSelectableOnBuild() && hostingMode !== "byoc" && (choice === "own" || hostingMode !== "hussh_pods") ? (
+        ) : !byocSelectable && hostingMode === "hussh_pods" && choice === "own" ? (
           <div className="space-y-4" data-testid="byoc-coming-soon-card">
             {hostingMode === "hussh_pods" ? (
               <HusshPodsActiveCard deploymentTarget={agentTarget} />
@@ -1313,7 +1323,7 @@ function OwnerCloudSetupPage({
                   className="motion-step-enter space-y-4"
                 >
                   {selectedSandboxHosting === "own" ? (
-                    ownCloudAvailable ? (
+                    ownCloudSelectable ? (
                       <OwnerCloudProviderChoice
                         onProjectNamed={handleProjectNamed}
                         projectBusy={saving}
@@ -1420,7 +1430,7 @@ function OwnerCloudSetupPage({
                   : undefined
               }
             >
-              {selectedHosting === "own" && ownCloudAvailable ? (
+              {selectedHosting === "own" && ownCloudSelectable ? (
                 <div key="own" className="motion-step-enter">
                   <OwnerCloudProviderChoice
                     onProjectNamed={handleProjectNamed}

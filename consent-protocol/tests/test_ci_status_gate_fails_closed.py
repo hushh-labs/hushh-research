@@ -135,13 +135,24 @@ AUTHORITY = (
     "dco-check",
 )
 PULL_REQUEST_ONLY = ("pr-base-policy",)
+# Backup compute: skipped unless Preflight Gate chose Cloud Build or shadow.
+BACKUP_COMPUTE = ("cloudbuild-lanes",)
 ALL_JOBS = sorted(
-    {*AUTHORITY, *PULL_REQUEST_ONLY, *(lane for lanes in LANES.values() for lane in lanes)}
+    {
+        *AUTHORITY,
+        *PULL_REQUEST_ONLY,
+        *BACKUP_COMPUTE,
+        *(lane for lanes in LANES.values() for lane in lanes),
+    }
 )
 
 EXPRESSION_RE = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 NEEDS_RESULT_RE = re.compile(r"needs(?:\['([\w-]+)'\]|\.([\w-]+))\.result")
 PATHS_OUTPUT_RE = re.compile(r"needs(?:\.paths|\['preflight-gate'\])\.outputs\.(\w+)")
+# A Linux lane's result: the Cloud Build verdict when it ran there, else the GitHub job.
+LANE_RESULT_RE = re.compile(
+    r"needs\['cloudbuild-lanes'\]\.outputs\['([\w-]+)'\] \|\| needs\['([\w-]+)'\]\.result"
+)
 
 
 @dataclass(frozen=True)
@@ -154,6 +165,8 @@ class Run:
     inputs: dict[str, str] = field(default_factory=dict)
     outputs: dict[str, str] = field(default_factory=dict)
     results: dict[str, str] = field(default_factory=dict)
+    # Per-lane verdicts Cloud Build Lanes published; empty when it was skipped.
+    cloudbuild_outputs: dict[str, str] = field(default_factory=dict)
 
     def with_result(self, job: str, result: str) -> Run:
         return replace(self, results={**self.results, job: result})
@@ -164,6 +177,7 @@ def _selected(**outputs: bool) -> Run:
     selected = {name: bool(outputs.get(name)) for name in LANES}
     required = {lane for name, on in selected.items() if on for lane in LANES[name]}
     results = {job: "success" for job in (*AUTHORITY, *PULL_REQUEST_ONLY)}
+    results.update({job: "skipped" for job in BACKUP_COMPUTE})
     for lanes in LANES.values():
         for lane in lanes:
             results[lane] = "success" if lane in required else "skipped"
@@ -252,6 +266,9 @@ def _gate() -> dict:
 def _resolve(text: str, run: Run) -> str:
     def value(match: re.Match[str]) -> str:
         expression = match.group(1)
+        if lane := LANE_RESULT_RE.fullmatch(expression):
+            assert lane.group(1) == lane.group(2), expression
+            return run.cloudbuild_outputs.get(lane.group(1)) or run.results[lane.group(2)]
         if needs := NEEDS_RESULT_RE.fullmatch(expression):
             return run.results[needs.group(1) or needs.group(2)]
         if output := PATHS_OUTPUT_RE.fullmatch(expression):
@@ -316,6 +333,9 @@ def _verdict(run: Run, tmp_path: Path) -> tuple[bool, str]:
             conditions = {
                 "github.event_name == 'workflow_dispatch'": run.event == "workflow_dispatch",
                 "github.run_attempt > 1": run.attempt > 1,
+                "needs['preflight-gate'].outputs.compute == 'shadow'": (
+                    run.outputs.get("compute") == "shadow"
+                ),
                 "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/New_memory_architecutre'": (
                     run.event == "workflow_dispatch"
                     and run.ref == "refs/heads/New_memory_architecutre"
@@ -932,3 +952,55 @@ def test_database_shards_defer_only_on_explicit_false_selection() -> None:
     assert deferred("dev", **both) == "true"
     assert deferred("dev", **{**both, "frontend": ""}) == "true"
     assert deferred("dev", **{**both, "frontend": "false"}) == "false"
+
+
+# iOS stays on GitHub in every mode: the macOS build and the Linux web export
+# it consumes as an artifact are never Cloud Build lanes.
+GITHUB_ONLY_LANES = frozenset({"ios-native-check", "ios-web-export"})
+CLOUD_BUILD_LANES = tuple(
+    lane for lanes in LANES.values() for lane in lanes if lane not in GITHUB_ONLY_LANES
+)
+
+
+def _on_cloud_build(run: Run, verdict: str = "success", lanes_job: str = "success") -> Run:
+    """The same run with its Linux lanes on Cloud Build: the GitHub jobs are skipped."""
+    lanes = {lane for lane in CLOUD_BUILD_LANES if run.results.get(lane) == "success"}
+    return replace(
+        run,
+        outputs={**run.outputs, "compute": "cloudbuild"},
+        results={
+            **run.results,
+            "cloudbuild-lanes": lanes_job,
+            **{lane: "skipped" for lane in lanes},
+        },
+        cloudbuild_outputs={lane: verdict for lane in lanes},
+    )
+
+
+def test_cloud_build_verdicts_stand_in_for_skipped_github_lanes(tmp_path):
+    passed, output = _verdict(_on_cloud_build(EVERYTHING), tmp_path)
+    assert passed, output
+    assert "web-core-check=success" in output
+
+
+@pytest.mark.parametrize("lanes_job", ["failure", "cancelled", "skipped"])
+def test_cloud_build_mode_fails_closed_when_cloud_build_lanes_did_not_succeed(tmp_path, lanes_job):
+    passed, output = _verdict(_on_cloud_build(EVERYTHING, lanes_job=lanes_job), tmp_path)
+    assert not passed, output
+    assert f"Cloud Build Lanes reported {lanes_job}" in output
+
+
+def test_a_failed_cloud_build_lane_fails_the_gate_although_its_github_job_skipped(tmp_path):
+    run = _on_cloud_build(EVERYTHING)
+    run = replace(run, cloudbuild_outputs={**run.cloudbuild_outputs, "protocol-check": "failure"})
+    passed, output = _verdict(run, tmp_path)
+    assert not passed, output
+    assert "protocol-check=failure" in output
+
+
+def test_github_mode_ignores_cloud_build_outputs(tmp_path):
+    """Without the switch, a stray Cloud Build verdict cannot turn a failed GitHub lane green."""
+    run = EVERYTHING.with_result("protocol-check", "failure")
+    run = replace(run, cloudbuild_outputs={"protocol-check": "success"})
+    passed, output = _verdict(run, tmp_path)
+    assert not passed, output

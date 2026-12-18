@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { SurfaceCard } from "@/components/app-ui/surfaces";
 import {
   bookingUrl,
   BookingConfirmationPending,
+  BookingSlotTaken,
   guestRequest,
   loadBookingReceipt,
   loadMonth,
@@ -45,6 +46,11 @@ function calendarUrl(r: Receipt) {
 function monthKey(d: Date) {
   return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0");
 }
+function shiftMonth(month: string, by: number) {
+  const [year, number] = month.split("-").map(Number);
+  return monthKey(new Date(year!, number! - 1 + by, 1));
+}
+const NEARBY_OPENINGS = 3;
 export function CalendarBooker() {
   const [token, setToken] = useState("");
   const [zone, setZone] = useState("");
@@ -58,11 +64,21 @@ export function CalendarBooker() {
   const [meetRetry, setMeetRetry] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [changeZone, setChangeZone] = useState(false);
+  const [clash, setClash] = useState<string>();
   const [copied, setCopied] = useState(false);
   const [moving, setMoving] = useState(false);
   const [reload, setReload] = useState(0);
   const consumed = useRef(false);
+  // Every month this guest has seen, or that was fetched a moment ahead. Flipping months is a lookup, never a wait.
+  const cache = useRef(new Map<string, Page>());
+  const inflight = useRef(new Map<string, Promise<Page>>());
+  const lifetime = useRef<AbortController>(undefined);
+  const pageRef = useRef<Page>(undefined);
+  pageRef.current = page;
+  useEffect(() => {
+    lifetime.current = new AbortController();
+    return () => lifetime.current?.abort();
+  }, []);
   useLayoutEffect(() => {
     if (consumed.current) return;
     consumed.current = true;
@@ -79,21 +95,58 @@ export function CalendarBooker() {
     setZone(localZone());
     setToken(key);
   }, []);
-  useEffect(() => {
-    if (!token) return;
-    const controller = new AbortController();
-    loadMonth(token, zone, month, controller.signal)
+  const fetchMonth = useCallback((target: string) => {
+    const key = token + "|" + zone + "|" + target;
+    const known = cache.current.get(key);
+    if (known) return Promise.resolve(known);
+    const pending = inflight.current.get(key);
+    if (pending) return pending;
+    const request = loadMonth(token, zone, target, lifetime.current!.signal)
       .then((data) => {
-        if (controller.signal.aborted) return;
+        cache.current.set(key, data);
+        // The first read asks for no month; the answer names the month it chose.
+        if (!target) cache.current.set(token + "|" + zone + "|" + data.month, data);
+        return data;
+      })
+      .finally(() => inflight.current.delete(key));
+    inflight.current.set(key, request);
+    return request;
+  }, [token, zone]);
+  function warm(by: number) {
+    if (page && token) void fetchMonth(shiftMonth(shown, by)).catch(() => undefined);
+  }
+  function refresh() {
+    cache.current.clear();
+    setReload((v) => v + 1);
+  }
+  useEffect(() => {
+    if (!token || !zone) return;
+    let live = true;
+    let idle: number | undefined;
+    fetchMonth(month)
+      .then((data) => {
+        if (!live) return;
         setPage(data);
-        setDay(data.first_available_date || "");
+        // A re-read of the same month keeps the day the guest is on while it still has openings.
+        setDay((current) => (data.day_counts[current] ? current : data.first_available_date || ""));
         if (data.booking && !moving) setReceipt(data.booking);
+        // When the browser is idle, fetch the following month so the next tap is already answered. A hover,
+        // focus or touch on the month buttons does the same where idle callbacks do not exist.
+        if (!data.cancel_only && typeof window.requestIdleCallback === "function") {
+          idle = window.requestIdleCallback(() => void fetchMonth(shiftMonth(data.month, 1)).catch(() => undefined), { timeout: 3000 });
+        }
       })
       .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
+        if (!live) return;
+        setError(e.message);
+        // A month that would not load leaves the guest on the month they can see.
+        if (pageRef.current) setMonth(pageRef.current.month);
       });
-    return () => controller.abort();
-  }, [token, month, zone, moving, reload]);
+    return () => {
+      live = false;
+      if (idle !== undefined && typeof window.cancelIdleCallback === "function") window.cancelIdleCallback(idle);
+    };
+  }, [token, month, zone, moving, reload, fetchMonth]);
   useEffect(() => {
     if (!hold || confirmationPending || busy) return;
     const id = setTimeout(
@@ -101,7 +154,7 @@ export function CalendarBooker() {
         setHold(undefined);
         setSlot(undefined);
         setError("Your hold expired. Choose a time again.");
-        setReload((v) => v + 1);
+        refresh();
       },
       Math.max(0, Date.parse(hold.expires_at) - Date.now()),
     );
@@ -134,7 +187,7 @@ export function CalendarBooker() {
   }, [pendingMeetToken, zone, meetRetry]);
   function change() {
     setError("");
-    setPage(undefined);
+    setClash(undefined);
     setSlot(undefined);
   }
   async function run(fn: () => Promise<void>) {
@@ -160,8 +213,16 @@ export function CalendarBooker() {
             hold_id: hold?.hold_id,
           }),
         );
+        setClash(undefined);
       } catch (e) {
         setSlot(previous);
+        if (e instanceof BookingSlotTaken) {
+          // Calm, in place: say the time went, offer the nearest openings, and re-read the month behind it.
+          setClash(s.start_at);
+          setHold(undefined);
+          refresh();
+          return;
+        }
         throw e;
       }
     });
@@ -169,11 +230,23 @@ export function CalendarBooker() {
   const local = (value: string, full = false) =>
     new Date(value).toLocaleString(undefined, {
       timeZone: zone,
+      hour12: true,
       ...(full
         ? { dateStyle: "full", timeStyle: "short" }
-        : { hour: "numeric", minute: "2-digit", timeZoneName: "short" }),
+        : { hour: "numeric", minute: "2-digit" }),
     });
-  const first = new Date((page?.month || "2000-01") + "-01T12:00");
+  // The month on screen is the one asked for; its grid stays mounted while its openings arrive.
+  const shown = month || page?.month || "2000-01";
+  const ready = Boolean(page && page.month === shown);
+  const first = new Date(shown + "-01T12:00");
+  const earliest = monthKey(new Date());
+  const nearby = clash && page
+    ? page.slots
+        .filter((s) => s.start_at !== clash)
+        .sort((a, b) => Math.abs(Date.parse(a.start_at) - Date.parse(clash)) - Math.abs(Date.parse(b.start_at) - Date.parse(clash)))
+        .slice(0, NEARBY_OPENINGS)
+        .sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at))
+    : [];
   const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
   const meet = receipt?.meet && safeMeetingUrl(receipt.meet);
   return (
@@ -189,7 +262,7 @@ export function CalendarBooker() {
                 onClick={() => {
                   setHold(undefined);
                   change();
-                  setReload((v) => v + 1);
+                  refresh();
                 }}
               >
                 Refresh
@@ -210,7 +283,7 @@ export function CalendarBooker() {
               <>
                 <h2 className="font-semibold">{receipt.title}</h2>
                 <p>
-                  {local(receipt.start_at, true)} · {zone}
+                  {local(receipt.start_at, true)}
                 </p>
                 {receipt.location?.value && <p>{receipt.location.value}</p>}
                 <div className="flex flex-wrap gap-2">
@@ -258,6 +331,7 @@ export function CalendarBooker() {
                       className={pill}
                       onClick={() => {
                         change();
+                        setPage(undefined);
                         setMoving(true);
                         setToken(receipt.manage_token);
                         setReceipt(undefined);
@@ -302,42 +376,6 @@ export function CalendarBooker() {
                 <p>Each request needs host approval.</p>
               )}
             </header>
-            {changeZone ? (
-              <label>
-                Time zone
-                <input
-                  autoFocus
-                  className={field}
-                  list="zones"
-                  defaultValue={zone}
-                  onChange={(e) => {
-                    if (
-                      Intl.supportedValuesOf("timeZone").includes(
-                        e.target.value,
-                      ) ||
-                      e.target.value === "UTC"
-                    ) {
-                      change();
-                      setZone(e.target.value);
-                      setChangeZone(false);
-                    }
-                  }}
-                />
-                <datalist id="zones">
-                  {["UTC", ...Intl.supportedValuesOf("timeZone")].map((z) => (
-                    <option key={z}>{z}</option>
-                  ))}
-                </datalist>
-              </label>
-            ) : (
-              <button
-                className={pill}
-                disabled={busy || confirmationPending}
-                onClick={() => setChangeZone(true)}
-              >
-                {zone} ▾
-              </button>
-            )}
             <div className="grid gap-5 sm:grid-cols-[1fr_11rem]">
               <section>
                 <div className="flex items-center justify-between">
@@ -347,24 +385,19 @@ export function CalendarBooker() {
                         key={n}
                         className={pill}
                         aria-label={n < 0 ? "Previous month" : "Next month"}
-                        disabled={busy || confirmationPending}
+                        disabled={busy || confirmationPending || (n < 0 && shown <= earliest)}
+                        onPointerEnter={() => warm(n)}
+                        onFocus={() => warm(n)}
+                        onTouchStart={() => warm(n)}
                         onClick={() => {
                           change();
-                          setMonth(
-                            monthKey(
-                              new Date(
-                                first.getFullYear(),
-                                first.getMonth() + n,
-                                1,
-                              ),
-                            ),
-                          );
+                          setMonth(shiftMonth(shown, n));
                         }}
                       >
                         {n < 0 ? "‹" : "›"}
                       </button>
                     ) : (
-                      <strong key={n}>
+                      <strong key={n} aria-live="polite">
                         {first.toLocaleString(undefined, {
                           month: "long",
                           year: "numeric",
@@ -380,12 +413,11 @@ export function CalendarBooker() {
                     </span>
                   ))}
                   {Array.from({ length: days }, (_, i) => {
-                    const date =
-                      page.month + "-" + String(i + 1).padStart(2, "0");
+                    const date = shown + "-" + String(i + 1).padStart(2, "0");
                     return (
                       <button
                         key={date}
-                        disabled={busy || confirmationPending || !page.day_counts[date]}
+                        disabled={busy || confirmationPending || !ready || !page.day_counts[date]}
                         style={
                           i === 0
                             ? { gridColumnStart: first.getDay() + 1 }
@@ -397,6 +429,7 @@ export function CalendarBooker() {
                         onClick={() => {
                           setDay(date);
                           setSlot(undefined);
+                          setClash(undefined);
                         }}
                       >
                         {i + 1}
@@ -405,8 +438,46 @@ export function CalendarBooker() {
                   })}
                 </div>
               </section>
-              <div className="grid max-h-64 grid-cols-2 gap-2 overflow-y-auto sm:grid-cols-1">
-                {day ? (
+              <div
+                className="grid max-h-64 grid-cols-2 content-start gap-2 overflow-y-auto sm:grid-cols-1"
+                aria-busy={!ready}
+              >
+                {!ready ? (
+                  [0, 1, 2, 3].map((n) => (
+                    <span
+                      key={n}
+                      aria-hidden="true"
+                      className="h-11 animate-pulse rounded-full bg-muted motion-reduce:animate-none"
+                    />
+                  ))
+                ) : clash ? (
+                  <div role="status" className="col-span-full space-y-2 rounded-[14px] bg-muted p-3 text-sm">
+                    <p className="font-medium">That time was just taken.</p>
+                    {nearby.length ? (
+                      <>
+                        <p className="text-muted-foreground">Pick another opening:</p>
+                        <div className="grid gap-2">
+                          {nearby.map((s) => (
+                            <button
+                              key={s.start_at}
+                              className={pill + " bg-background"}
+                              disabled={busy || confirmationPending}
+                              onClick={() => {
+                                setClash(undefined);
+                                setDay(s.date);
+                                reserve(s);
+                              }}
+                            >
+                              {s.date === day ? local(s.start_at) : `${new Date(s.start_at).toLocaleDateString(undefined, { timeZone: zone, month: "short", day: "numeric" })}, ${local(s.start_at)}`}
+                            </button>
+                          ))}
+                        </div>
+                      </>
+                    ) : (
+                      <p className="text-muted-foreground">No other openings right now. Try another day.</p>
+                    )}
+                  </div>
+                ) : day ? (
                   page.slots
                     .filter((s) => s.date === day)
                     .map((s) => (
@@ -457,6 +528,13 @@ export function CalendarBooker() {
                       setCopied(false);
                     } catch (failure) {
                       if (failure instanceof BookingConfirmationPending) setConfirmationPending(true);
+                      if (failure instanceof BookingSlotTaken) {
+                        setClash(slot.start_at);
+                        setHold(undefined);
+                        setSlot(undefined);
+                        refresh();
+                        return;
+                      }
                       throw failure;
                     }
                   });

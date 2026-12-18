@@ -72,6 +72,41 @@ _REPORTED_STALE_TEMP_STATE_LIMIT = 4096
 _REPORTED_STALE_TEMP_STATE_LOCK = threading.Lock()
 
 
+# The request ``runId`` a native message turn stamps on its events (see
+# ``native_turn_run_config``). After a pod restart the app resends the same
+# request once; this is how the replacement pod knows the message is saved.
+CLIENT_RUN_ID_KEY = "runId"
+
+
+def _client_run_id(event: Event) -> str | None:
+    """The request ``runId`` of a saved owner message, if it has one.
+
+    Joined (queued) input carries its own ``clientMessageId`` and ``kind`` and
+    is never matched here.
+    """
+    metadata = event.custom_metadata
+    if event.author != "user" or event.content is None or not isinstance(metadata, dict):
+        return None
+    if metadata.get("kind") is not None:
+        return None
+    run_id = metadata.get(CLIENT_RUN_ID_KEY)
+    return run_id if isinstance(run_id, str) and run_id else None
+
+
+def _reuse_saved_user_message(events: list[Event], event: Event) -> None:
+    """Keep the first saved copy of a resent owner message.
+
+    The resent event still applies its turn state (``temp:`` values the run
+    needs), so only its content is dropped: the model reads the saved message,
+    and history shows it once. A content-free user event is not rendered.
+    """
+    run_id = _client_run_id(event)
+    if run_id is None:
+        return
+    if any(_client_run_id(saved) == run_id for saved in events):
+        event.content = None
+
+
 def _first_stale_temp_report(key: tuple[str, str, str]) -> bool:
     """True the first time this process drops stale ``temp:`` values from ``key``'s row."""
     with _REPORTED_STALE_TEMP_STATE_LOCK:
@@ -1110,6 +1145,7 @@ class EncryptedAdkSessionService(BaseSessionService):
             if latest is None:
                 raise RuntimeError("Encrypted ADK session disappeared.")
             running = _invocation_state(session.state)
+            _reuse_saved_user_message(latest.events, event)
             append_started_at = time.perf_counter()
             try:
                 persisted_event = await super().append_event(latest, event)
@@ -1123,6 +1159,7 @@ class EncryptedAdkSessionService(BaseSessionService):
             self._set_revision(session, self._revision(latest))
             object.__setattr__(session, "_hushh_partial_history", False)
         else:
+            _reuse_saved_user_message(session.events, event)
             append_started_at = time.perf_counter()
             try:
                 persisted_event = await super().append_event(session, event)
@@ -1268,6 +1305,7 @@ class EncryptedAdkSessionService(BaseSessionService):
 
 
 __all__ = [
+    "CLIENT_RUN_ID_KEY",
     "EncryptedAdkSessionService",
     "EncryptedAdkSessionUnavailableError",
     "EncryptedSessionCheckpointStore",

@@ -1009,7 +1009,7 @@ locator survives encrypted device snapshots without exposing the Gmail ID.
 
 | Method | Path | Auth | Description |
 | ------ | ---- | ---- | ----------- |
-| POST | `/api/kai/gmail/receipts/scan` | Firebase + `VAULT_OWNER` | Body `{user_id,page?,per_page?,cursor?,incremental?,checkpoint?,account_key?}` with `page<=50` and `per_page<=6`. Search a bounded receipt-like Gmail page, fetch bounded content only for those candidates, run at most two manifest-owned Email receipt extractors concurrently, and return normalized live items plus honest page coverage. Receipt scans use owner-scoped expiring task leases; timeout, cancellation, and caller disconnect release the lane without changing Gmail connection state. Incremental requests capture a pre-listing Gmail history baseline, then reconcile authenticated history changes. Responses add stable `event_id`, `sync_mode`, sealed `checkpoint`, and bounded `unavailable_events`. The requested account must match current server authority. Page 50 may return `has_more:true` with `reached_limit:true` and a signed rollover cursor for a later page-1 batch; it never advances a partially consumed checkpoint. Expired history/continuations return safe typed recovery codes. A successful empty provider page is `200` with `items:[]`; provider, authorization, malformed-response, timeout, and extraction failures remain typed non-empty errors. |
+| POST | `/api/kai/gmail/receipts/scan` | Firebase + `VAULT_OWNER` | Body `{user_id,page?,per_page?,cursor?,incremental?,checkpoint?,account_key?}` with `page<=50` and `per_page<=6`. Search a bounded receipt-like Gmail page, fetch bounded content only for those candidates, run at most two manifest-owned Email receipt extractors concurrently, and return normalized live items plus honest page coverage. Receipt scans use owner-scoped expiring task leases; timeout, cancellation, and caller disconnect release the lane without changing Gmail connection state. Incremental requests capture a pre-listing Gmail history baseline, then reconcile authenticated history changes. Responses add stable `event_id`, `sync_mode`, sealed `checkpoint`, and bounded `unavailable_events`. A candidate the model cannot assess inside the page budget is listed in bounded `deferred_events` (counted as `coverage.deferred_count`, outside `candidate_count`) while every verified receipt on the page is returned; the cursor then replays the same position and no checkpoint is issued, so a deferred message is never skipped. After two consecutive deferred replays of one position the page fails typed and retryable. The requested account must match current server authority. Page 50 may return `has_more:true` with `reached_limit:true` and a signed rollover cursor for a later page-1 batch; it never advances a partially consumed checkpoint. Expired history/continuations return safe typed recovery codes. A successful empty provider page is `200` with `items:[]`; provider, authorization, malformed-response, timeout, and extraction failures remain typed non-empty errors. |
 | POST | `/api/kai/gmail/receipts/detail` | Firebase + `VAULT_OWNER` | Body `{user_id,source_id}`. Verify the signed owner/account-bound source handle, re-fetch only that Gmail message, and return its current normalized item plus an optional bounded object labelled `email_excerpt` / `Email preview`; it is never represented as a full invoice. |
 | POST | `/api/one/mail/overview/mailbox-portrait` | `VAULT_OWNER` (Shared owners) | Body `{expected_account}`. Returns the exact connected mailbox's Google account subject, verified address, optional name and optional photo URL, or `null`. Uses existing identity permissions and an owner-scoped mailbox cache. The client requests it after the brief renders. HTTP responses are private, no-store. |
 | POST | `/api/one/mail/overview/recent` | `VAULT_OWNER` (Shared owners) | Body `{expected_account?,limit<=25}`. Newest-first Inbox page for the connected Mail account with a short preview and an opaque `ms1.` source id per row. Refuses (never falls back) when `expected_account` is not the connected account. Never cached. |
@@ -2736,16 +2736,10 @@ A mid-stream failure aborts the body without a success footer. The platform-awar
 account service accepts bulk JSON beyond the generic small-API 10 MiB cap, but
 requires the complete successful envelope and cancels stalled reads after 240
 seconds. Partial JSON never becomes an apparently complete encrypted backup.
-The Memory download preserves its existing readable-only fallback with explicit
-`meta.restorable_error` when the encrypted half fails and tells the person that
-the encrypted backup was not included. The browser download validates JSON grammar,
-UTF-8, all ten sections, the successful envelope and actual EOF incrementally.
-It composes the existing `meta/readable/restorable` file from Blob parts, excluding
-the top-level consent audit without parsing or reserializing encrypted history.
-The object-returning API remains available for compatibility. Browser Blob storage
-is proportional to file size and its backing store is implementation-dependent;
-this does not establish constant-memory downloads. Native HTTP and share-sheet
-base64 handling remain buffered. Downloaded-file restoration is not implemented.
+The Memory screen's **Download Memory** control does not use this bundle. It
+decrypts only the long-term memory document on the device and saves it as
+`memory.md`. The account export route itself is
+unchanged.
 
 Phone metadata refreshes cannot transfer a verified phone to another actor,
 regardless of their descriptive source. Only a server-validated Firebase phone

@@ -23,6 +23,7 @@ from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 from typing import Any, Callable
 
 from sqlalchemy import text
@@ -177,6 +178,10 @@ _CIRCLE_ID_RE = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-"
     r"[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
 )
+
+
+class _DescriptionOmitted(Enum):
+    VALUE = "omitted"
 
 
 class OneLocationCircleError(RuntimeError):
@@ -663,6 +668,11 @@ class OneLocationCircleService:
             "id": str(row.get("id") or ""),
             "name": name,
             "photoUrl": row.get("photo_url") or None,
+            **(
+                {"description": row["description"]}
+                if isinstance(row.get("description"), str) and row["description"]
+                else {}
+            ),
             "kind": str(row.get("kind") or "other"),
             **(
                 {"customTypeLabel": row["custom_type_label"]}
@@ -950,6 +960,7 @@ class OneLocationCircleService:
                 SELECT
                   c.id, c.name, c.kind, c.member_limit, c.is_system, c.photo_url,
                   c.metadata->>'customTypeLabel' AS custom_type_label,
+                  c.metadata->>'description' AS description,
                   c.system_kind,
                   c.created_at, c.updated_at,
                   c.owner_user_id, :user_id AS viewer_user_id, mine.role,
@@ -1006,6 +1017,7 @@ class OneLocationCircleService:
                 SELECT
                   c.id, c.name, c.kind, c.member_limit, c.is_system, c.photo_url,
                   c.metadata->>'customTypeLabel' AS custom_type_label,
+                  c.metadata->>'description' AS description,
                   c.system_kind,
                   c.created_at, c.updated_at,
                   c.owner_user_id, :user_id AS viewer_user_id, mine.role,
@@ -1207,6 +1219,7 @@ class OneLocationCircleService:
                 SELECT
                   c.id, c.name, c.kind, c.member_limit, c.is_system, c.photo_url,
                   c.metadata->>'customTypeLabel' AS custom_type_label,
+                  c.metadata->>'description' AS description,
                   c.system_kind, c.created_at, c.updated_at,
                   c.owner_user_id, :user_id AS viewer_user_id, mine.role,
                   owner_identity.display_name AS owner_display_name,
@@ -2125,6 +2138,7 @@ class OneLocationCircleService:
         name: str | None,
         kind: str | None,
         custom_type_label: str | None = None,
+        description: str | None | _DescriptionOmitted = _DescriptionOmitted.VALUE,
     ) -> dict[str, Any]:
         if kind is not None and connection is not None:
             self._lock_user_circle_memberships(connection, user_id=owner_user_id)
@@ -2142,8 +2156,10 @@ class OneLocationCircleService:
                 UPDATE one_location_circles
                 SET name = COALESCE(:name, name),
                     kind = COALESCE(:kind, kind),
-                    metadata = CASE WHEN :kind IS NULL THEN metadata
-                      ELSE (COALESCE(metadata, '{}'::jsonb) - 'customTypeLabel') || CAST(:type_metadata AS JSONB) END,
+                    metadata = (
+                      CASE WHEN :kind IS NULL THEN COALESCE(metadata, '{}'::jsonb)
+                      ELSE (COALESCE(metadata, '{}'::jsonb) - 'customTypeLabel') || CAST(:type_metadata AS JSONB) END
+                    ) - CAST(:description_keys AS TEXT[]) || CAST(:description_metadata AS JSONB),
                     updated_at = NOW()
                 WHERE id = CAST(:circle_id AS UUID)
                   AND owner_user_id = :owner_user_id
@@ -2155,6 +2171,10 @@ class OneLocationCircleService:
             "owner_user_id": owner_user_id,
             "name": name,
             "kind": kind,
+            "description_keys": [] if description is _DescriptionOmitted.VALUE else ["description"],
+            "description_metadata": json.dumps(
+                {"description": description} if isinstance(description, str) else {}
+            ),
             "type_metadata": json.dumps(
                 {"customTypeLabel": custom_type_label} if custom_type_label else {}
             ),
@@ -2395,6 +2415,7 @@ class OneLocationCircleService:
         name: str | None = None,
         kind: str | None = None,
         custom_type_label: str | None = None,
+        description: str | None | _DescriptionOmitted = _DescriptionOmitted.VALUE,
         command_operation_id: str | None = None,
         command_binding: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
@@ -2402,7 +2423,21 @@ class OneLocationCircleService:
         cleaned_name = _clean_name(name) if name is not None else None
         cleaned_kind = _clean_kind(kind) if kind is not None else None
         cleaned_type = _clean_custom_type_label(custom_type_label, cleaned_kind or "")
-        if cleaned_name is None and cleaned_kind is None:
+        supplied_description = description is not _DescriptionOmitted.VALUE
+        cleaned_description = description
+        if supplied_description:
+            if description is not None and (
+                not isinstance(description, str) or len(description) > 500 or "\x00" in description
+            ):
+                raise OneLocationCircleError(
+                    "LOCATION_CIRCLE_DESCRIPTION_INVALID",
+                    "Use a description of 500 characters or fewer.",
+                    status_code=422,
+                )
+            cleaned_description = (
+                description.strip() or None if isinstance(description, str) else None
+            )
+        if cleaned_name is None and cleaned_kind is None and not supplied_description:
             raise OneLocationCircleError(
                 "LOCATION_CIRCLE_UPDATE_EMPTY",
                 "Change the Circle name or type before saving.",
@@ -2411,6 +2446,12 @@ class OneLocationCircleService:
         affected_user_ids: list[str] = []
         renamed_circle_name = cleaned_name or ""
         if command_operation_id is not None or command_binding is not None:
+            if supplied_description:
+                raise OneLocationCircleError(
+                    "LOCATION_CIRCLE_COMMAND_REVIEW_REQUIRED",
+                    "Save the description separately.",
+                    status_code=409,
+                )
             if kind is not None or custom_type_label is not None or cleaned_name is None:
                 raise OneLocationCircleError(
                     "LOCATION_CIRCLE_COMMAND_REVIEW_REQUIRED",
@@ -2468,6 +2509,7 @@ class OneLocationCircleService:
                     name=cleaned_name,
                     kind=cleaned_kind,
                     custom_type_label=cleaned_type,
+                    description=cleaned_description,
                 )
                 if cleaned_name is not None:
                     affected_user_ids = self._active_circle_user_ids(conn, cleaned_circle_id)
@@ -6484,6 +6526,140 @@ class OneLocationCircleService:
                 status_code=409,
             )
 
+    @staticmethod
+    def _purge_erased_account_circle_rows(conn: Any, *, circle_id: str) -> None:
+        """Delete residual circle child rows owned by fully-erased accounts.
+
+        `account_retired_generation_update` (migration 419) blocks `UPDATE` on
+        any row whose identity column references a retired/erased account. When
+        an active owner deletes their Circle, purging residual erased-account
+        child rows via `DELETE` lets the soft-delete complete instead of failing
+        with `LOCATION_PEER_UNAVAILABLE`.
+        """
+        has_tombstones = conn.execute(
+            text(
+                """
+                SELECT EXISTS (
+                  SELECT 1
+                  FROM information_schema.columns
+                  WHERE table_schema = 'public'
+                    AND table_name = 'account_deletion_tombstones'
+                    AND column_name = 'erasure_phase'
+                )
+                """
+            )
+        ).scalar()
+        if not has_tombstones:
+            return
+        params = {"circle_id": circle_id}
+        conn.execute(
+            text(
+                """
+                DELETE FROM one_location_circle_memberships m
+                WHERE m.circle_id = CAST(:circle_id AS UUID)
+                  AND m.status = 'active'
+                  AND EXISTS (
+                    SELECT 1 FROM public.account_deletion_tombstones t
+                    WHERE t.cleanup_intent_kind = 'full_account'
+                      AND t.erasure_phase = 'erased'
+                      AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(m.user_id, 'UTF8')), 'hex')
+                  )
+                """
+            ),
+            params,
+        )
+        conn.execute(
+            text(
+                """
+                DELETE FROM one_location_circle_invite_codes c
+                WHERE c.circle_id = CAST(:circle_id AS UUID)
+                  AND c.status = 'active'
+                  AND EXISTS (
+                    SELECT 1 FROM public.account_deletion_tombstones t
+                    WHERE t.cleanup_intent_kind = 'full_account'
+                      AND t.erasure_phase = 'erased'
+                      AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(c.created_by_user_id, 'UTF8')), 'hex')
+                  )
+                """
+            ),
+            params,
+        )
+        conn.execute(
+            text(
+                """
+                DELETE FROM one_location_circle_member_invites i
+                WHERE i.circle_id = CAST(:circle_id AS UUID)
+                  AND i.status = 'pending'
+                  AND (
+                    EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(i.inviter_user_id, 'UTF8')), 'hex')
+                    )
+                    OR EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(i.invitee_user_id, 'UTF8')), 'hex')
+                    )
+                  )
+                """
+            ),
+            params,
+        )
+        conn.execute(
+            text(
+                """
+                DELETE FROM one_location_share_grants g
+                WHERE g.source_circle_id = CAST(:circle_id AS UUID)
+                  AND g.status = 'active'
+                  AND (
+                    EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(g.owner_user_id, 'UTF8')), 'hex')
+                    )
+                    OR EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(g.recipient_user_id, 'UTF8')), 'hex')
+                    )
+                  )
+                """
+            ),
+            params,
+        )
+        conn.execute(
+            text(
+                """
+                DELETE FROM connection_origins o
+                USING connections conn_row
+                WHERE o.connection_id = conn_row.id
+                  AND o.source_circle_id = CAST(:circle_id AS UUID)
+                  AND o.origin_kind = 'named_circle'
+                  AND o.status = 'active'
+                  AND (
+                    EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(conn_row.user_a_id, 'UTF8')), 'hex')
+                    )
+                    OR EXISTS (
+                      SELECT 1 FROM public.account_deletion_tombstones t
+                      WHERE t.cleanup_intent_kind = 'full_account'
+                        AND t.erasure_phase = 'erased'
+                        AND t.user_id_hash = 'sha256:' || encode(sha256(convert_to(conn_row.user_b_id, 'UTF8')), 'hex')
+                    )
+                  )
+                """
+            ),
+            params,
+        )
+
     def delete_circle(
         self,
         *,
@@ -6538,6 +6714,10 @@ class OneLocationCircleService:
                         "Only the Circle owner can delete it.",
                         status_code=403,
                     )
+                self._purge_erased_account_circle_rows(
+                    conn,
+                    circle_id=cleaned_circle_id,
+                )
                 member_rows = _all(
                     conn.execute(
                         text(

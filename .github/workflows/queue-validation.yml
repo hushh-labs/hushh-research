@@ -61,6 +61,16 @@ jobs:
   combined-checks:
     name: "Combined source"
     needs: admission
+    # ci.yml's backup compute planner and Cloud Build Lanes request id-token:
+    # write; a called workflow can never exceed its caller's grant, so the
+    # default GitHub-compute run needs it declared here too (unused unless
+    # vars.CI_COMPUTE_BACKEND opts in).
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      security-events: read
+      id-token: write
     if: needs.admission.outputs.reuse == 'false'
     uses: ./.github/workflows/ci.yml
 

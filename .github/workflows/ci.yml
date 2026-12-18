@@ -1006,6 +1006,14 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # actions: read and id-token: write serve only the backup compute planner
+    # steps below, which are skipped unless vars.CI_COMPUTE_BACKEND opts in.
+    permissions:
+      contents: read
+      pull-requests: read
+      security-events: read
+      actions: read
+      id-token: write
     outputs:
       frontend: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'false' || needs.paths.outputs.frontend }}
       backend: ${{ needs.paths.outputs.backend_required }}
@@ -1018,6 +1026,8 @@ jobs:
       backend_test_files: ${{ needs.paths.outputs.backend_test_files }}
       integration_lane: ${{ needs.paths.outputs.integration_lane }}
       mcp_lane: ${{ needs.paths.outputs.mcp_lane }}
+      # github (or empty) | cloudbuild | shadow. Empty unless the switch opts in.
+      compute: ${{ steps.compute-plan.outputs.compute }}
     steps:
       - name: Validate cheap authority checks before expensive lanes
         shell: bash
@@ -1113,12 +1123,70 @@ jobs:
   # ============================================================================
   # Frontend (Next.js + Capacitor)
   # ============================================================================
+
+      # Backup Linux compute (docs/operations/ci/cloud-build-compute-mirror.md).
+      # Every step below is skipped while vars.CI_COMPUTE_BACKEND is unset or
+      # github, so the default run is unchanged. Any planner doubt keeps GitHub.
+      - name: Check out backup compute policy
+        if: &compute_planning >-
+          (vars.CI_COMPUTE_BACKEND == 'cloudbuild' || vars.CI_COMPUTE_BACKEND == 'auto' || vars.CI_COMPUTE_BACKEND == 'shadow') &&
+          (github.event_name == 'pull_request' || github.event_name == 'merge_group') &&
+          (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) &&
+          inputs.uat_candidate_sha == '' && inputs.production_recovery_sha == ''
+        uses: actions/checkout@v6
+        with:
+          # Trusted base: the planner, policy and build config never come from the PR head.
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          sparse-checkout: |
+            config
+            deploy
+            scripts/ci
+          persist-credentials: false
+      - if: *compute_planning
+        name: Read the tested ci.yml as data
+        run: |
+          git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          git show "$GITHUB_SHA:.github/workflows/ci.yml" > "$RUNNER_TEMP/tested-ci.yml"
+          echo "CI_COMPUTE_TESTED_WORKFLOW=$RUNNER_TEMP/tested-ci.yml" >> "$GITHUB_ENV"
+      - name: Read backup compute identity
+        id: compute-policy
+        if: *compute_planning
+        run: python3 scripts/ci/ci_compute_backend.py identity >> "$GITHUB_OUTPUT"
+      - name: Authenticate backup compute
+        id: compute-auth
+        if: *compute_planning
+        continue-on-error: true
+        uses: google-github-actions/auth@v3
+        with: &compute_auth
+          workload_identity_provider: ${{ steps.compute-policy.outputs.provider }}
+          service_account: ${{ steps.compute-policy.outputs.service_account }}
+          project_id: ${{ steps.compute-policy.outputs.project }}
+          create_credentials_file: true
+          export_environment_variables: true
+      - name: Set up Cloud SDK for backup compute
+        id: compute-sdk
+        if: steps.compute-auth.outcome == 'success'
+        continue-on-error: true
+        uses: google-github-actions/setup-gcloud@v3
+      - name: Plan Linux lane compute
+        id: compute-plan
+        if: *compute_planning
+        continue-on-error: true
+        env:
+          CI_COMPUTE_BACKEND: ${{ vars.CI_COMPUTE_BACKEND }}
+          CI_COMPUTE_AUTH_OUTCOME: ${{ steps.compute-sdk.outcome }}
+          CI_COMPUTE_EXACT_SOURCE: ${{ inputs.uat_candidate_sha }}${{ inputs.production_recovery_sha }}
+          CI_COMPUTE_NEEDS_JSON: ${{ toJSON(needs) }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci/ci_compute_backend.py plan
+
   web-core-check:
     name: "Web Core (Next.js)"
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.frontend == 'true')
+      (needs['preflight-gate'].outputs.frontend == 'true') &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -1192,7 +1260,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.frontend == 'true')
+      (needs['preflight-gate'].outputs.frontend == 'true') &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -1228,7 +1297,8 @@ jobs:
     needs: [preflight-gate, ui-contracts]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.frontend == 'true')
+      (needs['preflight-gate'].outputs.frontend == 'true') &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     # Unknown impact retains all tests through native Vitest sharding.
     timeout-minutes: 45
@@ -1660,7 +1730,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.android == 'true')
+      (needs['preflight-gate'].outputs.android == 'true') &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -1735,7 +1806,8 @@ jobs:
     needs: [preflight-gate]
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
-      (needs['preflight-gate'].outputs.backend == 'true')
+      (needs['preflight-gate'].outputs.backend == 'true') &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     services: &protocol_services
@@ -1827,7 +1899,8 @@ jobs:
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.backend == 'true') &&
-      needs['preflight-gate'].outputs.backend_tests != 'affected'
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     services: *protocol_services
@@ -1841,7 +1914,8 @@ jobs:
     if: >-
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.backend == 'true') &&
-      needs['preflight-gate'].outputs.backend_tests != 'affected'
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     services: *protocol_services
@@ -1858,7 +1932,8 @@ jobs:
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.backend == 'true') &&
-      needs['preflight-gate'].outputs.database != 'false'
+      needs['preflight-gate'].outputs.database != 'false' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -1933,7 +2008,8 @@ jobs:
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.backend == 'true') &&
       needs['preflight-gate'].outputs.database != 'false' &&
-      needs['preflight-gate'].outputs.backend_tests != 'affected'
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -1950,7 +2026,8 @@ jobs:
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.backend == 'true') &&
       needs['preflight-gate'].outputs.database != 'false' &&
-      needs['preflight-gate'].outputs.backend_tests != 'affected'
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -1967,7 +2044,8 @@ jobs:
       inputs.production_recovery_sha == '' && !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.backend == 'true') &&
       needs['preflight-gate'].outputs.database != 'false' &&
-      needs['preflight-gate'].outputs.backend_tests != 'affected'
+      needs['preflight-gate'].outputs.backend_tests != 'affected' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -1984,7 +2062,8 @@ jobs:
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.backend == 'true') &&
-      needs['preflight-gate'].outputs.mcp_lane != 'false'
+      needs['preflight-gate'].outputs.mcp_lane != 'false' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -2019,7 +2098,8 @@ jobs:
     if: >-
       !cancelled() && needs['preflight-gate'].result == 'success' &&
       (needs['preflight-gate'].outputs.frontend == 'true' || needs['preflight-gate'].outputs.backend == 'true' || needs['preflight-gate'].outputs.document == 'true') &&
-      needs['preflight-gate'].outputs.integration_lane != 'false'
+      needs['preflight-gate'].outputs.integration_lane != 'false' &&
+      needs['preflight-gate'].outputs.compute != 'cloudbuild'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -2218,6 +2298,68 @@ jobs:
   # must report `success`, and so must the authority checks that have no path
   # filter at all. `if: always()` is deliberate; `!cancelled()` would let a
   # cancelled run leave this check skipped, which GitHub reads as a pass.
+  # ============================================================================
+  # Backup Linux compute: the same lane jobs as Cloud Build builds
+  # (docs/operations/ci/cloud-build-compute-mirror.md). Skipped unless Preflight
+  # Gate chose cloudbuild or shadow; Actions stays the only verdict issuer.
+  # ============================================================================
+  cloudbuild-lanes:
+    name: "Cloud Build Lanes"
+    needs: [preflight-gate, ui-contracts]
+    if: >-
+      !cancelled() && needs['preflight-gate'].result == 'success' &&
+      (needs['preflight-gate'].outputs.compute == 'cloudbuild' || needs['preflight-gate'].outputs.compute == 'shadow')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      web-core-check: ${{ steps.lanes.outputs['web-core-check'] }}
+      web-targeted-check: ${{ steps.lanes.outputs['web-targeted-check'] }}
+      web-full-suite-check: ${{ steps.lanes.outputs['web-full-suite-check'] }}
+      android-native-check: ${{ steps.lanes.outputs['android-native-check'] }}
+      protocol-check: ${{ steps.lanes.outputs['protocol-check'] }}
+      protocol-check-two: ${{ steps.lanes.outputs['protocol-check-two'] }}
+      protocol-check-three: ${{ steps.lanes.outputs['protocol-check-three'] }}
+      protocol-database-check: ${{ steps.lanes.outputs['protocol-database-check'] }}
+      protocol-database-check-two: ${{ steps.lanes.outputs['protocol-database-check-two'] }}
+      protocol-database-check-three: ${{ steps.lanes.outputs['protocol-database-check-three'] }}
+      protocol-database-check-four: ${{ steps.lanes.outputs['protocol-database-check-four'] }}
+      mcp-package-check: ${{ steps.lanes.outputs['mcp-package-check'] }}
+      integration-check: ${{ steps.lanes.outputs['integration-check'] }}
+      shadow_results: ${{ steps.lanes.outputs.shadow_results }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          # Trusted base: the planner, policy and build config never come from the PR head.
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          sparse-checkout: |
+            config
+            deploy
+            scripts/ci
+          persist-credentials: false
+      - name: Read the tested ci.yml as data
+        run: |
+          git fetch --quiet --no-tags --depth=1 origin "$GITHUB_SHA"
+          git show "$GITHUB_SHA:.github/workflows/ci.yml" > "$RUNNER_TEMP/tested-ci.yml"
+          echo "CI_COMPUTE_TESTED_WORKFLOW=$RUNNER_TEMP/tested-ci.yml" >> "$GITHUB_ENV"
+      - name: Read backup compute identity
+        id: compute-policy
+        run: python3 scripts/ci/ci_compute_backend.py identity >> "$GITHUB_OUTPUT"
+      - uses: google-github-actions/auth@v3
+        with: *compute_auth
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Run Linux lanes on Cloud Build
+        id: lanes
+        env:
+          CI_COMPUTE_MODE: ${{ needs['preflight-gate'].outputs.compute }}
+          CI_COMPUTE_NEEDS_JSON: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/ci_compute_backend.py run --mode "$CI_COMPUTE_MODE"
+      - name: Cancel this run's Cloud Build lanes
+        if: cancelled()
+        run: python3 scripts/ci/ci_compute_backend.py cancel
+
   ci-status:
     name: ${{ github.event_name == 'merge_group' && 'Combined Result Gate' || github.event_name == 'workflow_dispatch' && 'Branch Validation Gate' || (github.event.pull_request.draft && 'Draft Safety Gate' || 'CI Status Gate') }}
     permissions:
@@ -2246,6 +2388,7 @@ jobs:
       - protocol-database-check-four
       - mcp-package-check
       - integration-check
+      - cloudbuild-lanes
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -2288,6 +2431,25 @@ jobs:
           IOS_SELECTED="${{ needs['preflight-gate'].outputs.ios }}"
           ANDROID_SELECTED="${{ needs['preflight-gate'].outputs.android }}"
           EDITOR_SELECTED="${{ needs['preflight-gate'].outputs.editor }}"
+          # Backup compute: empty unless Preflight Gate chose cloudbuild or shadow.
+          COMPUTE="${{ needs['preflight-gate'].outputs.compute }}"
+          CLOUDBUILD_LANES="${{ needs['cloudbuild-lanes'].result }}"
+          if [ "$COMPUTE" = cloudbuild ]; then
+            # Same lane names and rules; results come from the Cloud Build builds.
+            WEB_CORE="${{ needs['cloudbuild-lanes'].outputs['web-core-check'] || needs['web-core-check'].result }}"
+            WEB_TARGETED="${{ needs['cloudbuild-lanes'].outputs['web-targeted-check'] || needs['web-targeted-check'].result }}"
+            WEB_FULL_SUITE="${{ needs['cloudbuild-lanes'].outputs['web-full-suite-check'] || needs['web-full-suite-check'].result }}"
+            ANDROID_NATIVE="${{ needs['cloudbuild-lanes'].outputs['android-native-check'] || needs['android-native-check'].result }}"
+            PROTOCOL="${{ needs['cloudbuild-lanes'].outputs['protocol-check'] || needs['protocol-check'].result }}"
+            PROTOCOL_TWO="${{ needs['cloudbuild-lanes'].outputs['protocol-check-two'] || needs['protocol-check-two'].result }}"
+            PROTOCOL_THREE="${{ needs['cloudbuild-lanes'].outputs['protocol-check-three'] || needs['protocol-check-three'].result }}"
+            PROTOCOL_DATABASE="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check'] || needs['protocol-database-check'].result }}"
+            PROTOCOL_DATABASE_TWO="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check-two'] || needs['protocol-database-check-two'].result }}"
+            PROTOCOL_DATABASE_THREE="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check-three'] || needs['protocol-database-check-three'].result }}"
+            PROTOCOL_DATABASE_FOUR="${{ needs['cloudbuild-lanes'].outputs['protocol-database-check-four'] || needs['protocol-database-check-four'].result }}"
+            MCP_PACKAGE="${{ needs['cloudbuild-lanes'].outputs['mcp-package-check'] || needs['mcp-package-check'].result }}"
+            INTEGRATION="${{ needs['cloudbuild-lanes'].outputs['integration-check'] || needs['integration-check'].result }}"
+          fi
           DATABASE_SELECTED="${{ needs['preflight-gate'].outputs.database }}"
           # Database contracts are required whenever backend is selected,
           # except on a pull request to dev that touches no database input.
@@ -2343,6 +2505,10 @@ jobs:
           printf 'integration-check=%s\n' "$INTEGRATION"
 
           fail=0
+          if [ "$COMPUTE" = cloudbuild ] && [ "$CLOUDBUILD_LANES" != success ]; then
+            echo "Linux lanes ran on Cloud Build; Cloud Build Lanes reported ${CLOUDBUILD_LANES:-missing}."
+            fail=1
+          fi
           if [ "$UI_CONTRACTS" != "success" ]; then
             echo "UI contracts (Back and Search) must pass; skipped checks cannot approve a PR."
             fail=1
@@ -2574,6 +2740,9 @@ jobs:
             fi
             echo "| iOS | $(selection_state "$IOS_SELECTED") | export=$IOS_WEB_EXPORT; native=$IOS_NATIVE |"
             echo "| Android | $(selection_state "$ANDROID_SELECTED") | native=$ANDROID_NATIVE |"
+            if [ -n "$COMPUTE" ]; then
+              echo "| Linux lane compute | $COMPUTE | Cloud Build Lanes=$CLOUDBUILD_LANES |"
+            fi
             echo "| Detailed presentation | local development | explicit Safari/performance commands |"
             echo "| Auth-health focus | $(selection_state "$AUTH_HEALTH_ONLY") | focused tests run through Governance=$REPO_GOVERNANCE |"
             echo ""
@@ -2587,6 +2756,29 @@ jobs:
             exit 1
           fi
           echo "All required CI jobs passed or were intentionally skipped."
+
+      - name: Compare shadow Cloud Build lanes
+        if: needs['preflight-gate'].outputs.compute == 'shadow'
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          python3 -I - <<'PY'
+          import json, os
+          needs = json.loads(os.environ["NEEDS_JSON"])
+          shadow = json.loads(needs["cloudbuild-lanes"]["outputs"].get("shadow_results") or "{}")
+          rows = ["### Shadow parity: GitHub verdict vs Cloud Build", "",
+                  "| Lane job | GitHub | Cloud Build | Match |", "| --- | --- | --- | --- |"]
+          mismatches = 0
+          for job, cloud in sorted(shadow.items()):
+              github = needs.get(job, {}).get("result", "missing")
+              match = github == cloud
+              mismatches += not match
+              rows.append(f"| {job} | {github} | {cloud} | {'yes' if match else 'NO'} |")
+          rows += ["", f"Cloud Build Lanes job: {needs['cloudbuild-lanes']['result']}; mismatches: {mismatches}."]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("\n".join(rows) + "\n")
+          print("\n".join(rows))
+          PY
 
       - name: Verify Akshat sandbox CI inputs
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/New_memory_architecutre'
