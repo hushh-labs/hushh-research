@@ -2,10 +2,10 @@
 
 [Architecture](README.md) · [Product overview](../product/README.md) · [Documentation](../README.md)
 
-Every part of **`hussh` One** is designed around one simple rule: **your private information stays encrypted with keys only you hold, and nothing leaves your vault without your explicit consent.**
+Every part of **`hussh` One** is designed around one simple rule: **your vault stays encrypted with a key only you hold, and nothing leaves it without your explicit consent.** Where your agent runs decides who operates it: `hussh` operates the Private Sandbox, while Bring Your Own Cloud keeps data and keys in your own account.
 
 1. **Your Device (`one.hussh.si` on Web, iOS, Android):** Unlocks your encrypted vault locally in memory and caches encrypted reads on-device so chats, files, and notes open instantly.
-2. **Zero-Knowledge Control Plane:** Coordinates sign-in (`id.hussh.ai`), consent grants, and waking sleeping agents without ever holding your decryption keys or reading plaintext.
+2. **Control Plane:** Coordinates sign-in (`id.hussh.ai`), consent grants, and waking sleeping agents. It never holds your vault key. For the managed Private Sandbox it wraps the pod data key with a server secret and model prompts pass through the `Sentinel` proxy, so `hussh` can technically read that agent's data.
 3. **Isolated Agent One Runtime:** Runs **One** and its specialists (`Kai` for finance, Mail, Calendar, Files, Browser, Terminal, Live Voice) inside a single-use Managed Sandbox, your own cloud (BYOC), or your own computer (`Puppy`).
 4. **Out-of-Sandbox Sentinel Egress:** Mediates every external network call outside your agent container so user pods never store raw platform credentials.
 
@@ -69,7 +69,7 @@ The root private agent is **One**; **Kai** is its finance specialist. Some inter
 <summary><strong>For coding agents: system seams and verification</strong></summary>
 
 - **Read vs compute plane:** Passive reads hydrate from `hushh-owner-ui-cache` (AES-256-GCM IndexedDB) and the Zero-Knowledge Central Encrypted PKM Mirror (`get_encrypted_scoped_export`), while active turns traverse `pst1.` 12-hour placement sessions via `edge_gateway_app.py`.
-- **Single-container runtime invariant:** Every `hussh` Confidential Sandbox pod runs `1` container (`2 vCPU / 4 GiB`, zero mounted service-account tokens, out-of-sandbox `Sentinel` company-key mediation).
+- **Single-container runtime invariant:** Every `hussh` Private Sandbox pod runs `1` container (`2 vCPU / 4 GiB`, zero mounted service-account tokens, out-of-sandbox `Sentinel` company-key mediation).
 - **Verification:** Run `./bin/hushh docs verify` after any system topology edit.
 
 </details>

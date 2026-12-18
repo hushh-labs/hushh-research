@@ -21,7 +21,7 @@ flowchart TB
   subgraph Control["Control plane"]
     gate["Identity, consent and placement"]
   end
-  subgraph Private["Private Pod · Confidential Sandbox or owner cloud"]
+  subgraph Private["Private Pod · Private Sandbox or owner cloud"]
     admit["Check owner, grant and active session"]
     wake["Approved schedule and execution lease"]
     one["One · Google ADK"]
@@ -53,7 +53,7 @@ The arrows show who makes each decision. Network relays can carry the connection
 | Situation | What the owner should see |
 | --- | --- |
 | Opening history | A local view where available. Opening a pane should not start a model or mutate a grant. Locking the vault removes protected views. |
-| Asking One | Eligible owners use Confidential Sandbox by default. Honor an existing owner-cloud choice. If placement is uncertain, show recovery and keep the request private. |
+| Asking One | Eligible owners use Private Sandbox by default. Honor an existing owner-cloud choice. If placement is uncertain, show recovery and keep the request private. |
 | Using a linked account | Distinguish connected, authorized, readable, empty and temporarily unavailable. A failed read cannot establish that permission is missing. |
 | Switching tabs or devices | Attach to the existing run when available. After worker loss, recover the last supported outcome or explain what is unknown. |
 | Working in the background | An approved schedule has its own authority and deadline. Leaving a chat open does not create one. |
