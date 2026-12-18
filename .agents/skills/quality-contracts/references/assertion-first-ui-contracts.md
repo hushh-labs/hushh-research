@@ -61,3 +61,13 @@ Every UI verification in a browser, simulator or physical device judges each tra
 3. **Report time to settle** for each transition (`t0` to settle, in ms) next to the captures, with the build, surface and theme. A transition with no measured settle time is unverified.
 4. **Keep the experimental native renderer off.** Every QA run (browser, simulator, TestFlight, physical device) uses the React path: the `experimentalNativeInterface` setting is unset or `false`. Only explicitly named native qualification tests (`testLocalNative*`) opt in.
 5. Fix the owning layer (render order, reserved geometry, retained state, preloading) rather than hiding the frame with a longer transition or a delay.
+
+## 5. Micro-Interactions and Gesture Motion
+
+Every touch-driven or tap-driven motion (drawers, panes, sheets, swipe pagers, swipe-to-dismiss rows, toggles, pills, press states) must feel like the platform's own. A gesture that settles in the right place but stutters on the way fails.
+
+1. **Track the finger 1:1.** From the point a gesture is recognized, the surface follows the pointer with no catch-up jump, at most one compositor write (`transform` or `opacity`) per animation frame, no React state change, layout read or non-compositor style write during the move, and rubber-banding past the ends.
+2. **Settle with a velocity-seeded spring.** Release, tap open and tap close use one critically damped spring (no bounce) whose initial velocity equals the release velocity, so motion is continuous from finger to rest. Tap and gesture share the same spring. Fixed-duration curves are not a substitute. Animations are interruptible: a new touch continues from the current position. Linked layers (scrim, chrome) derive from the same progress, never from a separate timer.
+3. **Measure on the device, not by eye.** Record rAF frame gaps during the drag and the settle on a physical device or simulator with the perf probe. The bar at 60 Hz is zero frames over `16.7ms` during the drag, p95 at or under `16.7ms` overall, and a hitch ratio at or under `5ms/s`. A desktop browser reading cannot certify a mobile gesture.
+4. **Press feedback within the first frame.** Every pressable shows its pressed state on `pointerdown`, before any work it triggers.
+5. Report per interaction: surface, build, drag p95 and frames over budget, settle duration, and whether it was interrupted cleanly.
