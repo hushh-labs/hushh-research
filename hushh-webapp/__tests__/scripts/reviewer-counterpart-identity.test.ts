@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   resolveReviewerCounterpartIdentity,
   resolveReviewerTestIdentity,
+  resolveTestSurfaceIdentity,
 } from "../../scripts/testing/reviewer-test-identity.mjs";
 
 const COUNTERPART_KEYS = [
@@ -135,4 +137,119 @@ describe("reviewer counterpart identity resolver", () => {
     expect(() => resolveReviewerCounterpartIdentity({ required: true, requireVaultPassphrase: false })).toThrow(/REVIEWER_COUNTERPART_UID/);
   });
 
+});
+
+describe("test surface identity resolver", () => {
+  const SURFACE_KEYS = [
+    "REVIEWER_UID",
+    "REVIEWER_VAULT_PASSPHRASE",
+    ...["UID", "VAULT_PASSPHRASE", "ENV", "DEVICE", "ORIGIN"].map(
+      (field) => `HUSHH_TEST_SURFACE_IPHONE_${field}`,
+    ),
+  ];
+  let fixtureRoot = "";
+  let envFile = "";
+  const savedEnv: Record<string, string | undefined> = {};
+
+  const writeEnv = (lines: string[]) => writeFileSync(envFile, [...lines, ""].join("\n"));
+
+  beforeEach(() => {
+    fixtureRoot = mkdtempSync(path.join(tmpdir(), "hushh-test-surface-"));
+    envFile = path.join(fixtureRoot, ".env.local");
+    for (const key of SURFACE_KEYS) {
+      savedEnv[key] = process.env[key];
+      delete process.env[key];
+    }
+  });
+
+  afterEach(() => {
+    rmSync(fixtureRoot, { recursive: true, force: true });
+    for (const key of SURFACE_KEYS) {
+      if (savedEnv[key] === undefined) delete process.env[key];
+      else process.env[key] = savedEnv[key];
+    }
+  });
+
+  it("resolves a surface's own account and placement, with process.env first", () => {
+    writeEnv([
+      "REVIEWER_UID=reviewer_uid",
+      "REVIEWER_VAULT_PASSPHRASE=reviewer-passphrase",
+      "HUSHH_TEST_SURFACE_IPHONE_UID=file_phone_uid",
+      "HUSHH_TEST_SURFACE_IPHONE_VAULT_PASSPHRASE=phone-passphrase",
+      "HUSHH_TEST_SURFACE_IPHONE_ENV=uat",
+      "HUSHH_TEST_SURFACE_IPHONE_DEVICE=00008140-000A1B2C3D4E5F6A",
+    ]);
+    process.env.HUSHH_TEST_SURFACE_IPHONE_UID = "env_phone_uid";
+
+    expect(resolveTestSurfaceIdentity({ surface: "iphone", envFiles: [envFile] })).toMatchObject({
+      surface: "IPHONE",
+      reviewerUid: "env_phone_uid",
+      reviewerVaultPassphrase: "phone-passphrase",
+      environment: "uat",
+      device: "00008140-000A1B2C3D4E5F6A",
+      fallbackToReviewer: false,
+    });
+  });
+
+  it("falls back to the reviewer pair when the surface has no account of its own", () => {
+    writeEnv([
+      "REVIEWER_UID=reviewer_uid",
+      "REVIEWER_VAULT_PASSPHRASE=reviewer-passphrase",
+      "HUSHH_TEST_SURFACE_IPHONE_DEVICE=00008140-000A1B2C3D4E5F6A",
+      "HUSHH_TEST_SURFACE_IPHONE_UID=replace_with_phone_uid",
+    ]);
+
+    expect(resolveTestSurfaceIdentity({ surface: "IPHONE", envFiles: [envFile] })).toMatchObject({
+      reviewerUid: "reviewer_uid",
+      reviewerVaultPassphrase: "reviewer-passphrase",
+      device: "00008140-000A1B2C3D4E5F6A",
+      fallbackToReviewer: true,
+    });
+  });
+
+  it("rejects malformed or half-configured surfaces without echoing values", () => {
+    const secret = "phone-secret-passphrase";
+    const cases: Array<[string[], RegExp]> = [
+      [[`HUSHH_TEST_SURFACE_IPHONE_VAULT_PASSPHRASE=${secret}`], /set without HUSHH_TEST_SURFACE_IPHONE_UID/],
+      [["HUSHH_TEST_SURFACE_IPHONE_UID=phone_uid"], /set both or neither/],
+      [["HUSHH_TEST_SURFACE_IPHONE_UID=two words", `HUSHH_TEST_SURFACE_IPHONE_VAULT_PASSPHRASE=${secret}`], /_UID must be/],
+      [["HUSHH_TEST_SURFACE_IPHONE_ENV=staging"], /_ENV must be one of dev, uat, prod/],
+      [["HUSHH_TEST_SURFACE_IPHONE_DEVICE=bad device!"], /_DEVICE must be/],
+      [["HUSHH_TEST_SURFACE_IPHONE_ORIGIN=http://localhost:3000/one"], /_ORIGIN must be an exact/],
+    ];
+    for (const [lines, message] of cases) {
+      writeEnv(["REVIEWER_UID=reviewer_uid", "REVIEWER_VAULT_PASSPHRASE=reviewer-passphrase", ...lines]);
+      let error: unknown;
+      try {
+        resolveTestSurfaceIdentity({ surface: "IPHONE", envFiles: [envFile] });
+      } catch (caught) {
+        error = caught;
+      }
+      expect(String(error)).toMatch(message);
+      expect(String(error)).not.toContain(secret);
+    }
+    expect(() => resolveTestSurfaceIdentity({ surface: "watch", envFiles: [] })).toThrow(
+      /unknown test surface/,
+    );
+  });
+
+  it("exports the surface pair under the names the UI tests already read", () => {
+    const output = execFileSync(
+      process.execPath,
+      [path.resolve(__dirname, "../../scripts/testing/export-reviewer-test-env.mjs"), "--surface", "iphone"],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          HUSHH_TEST_SURFACE_IPHONE_UID: "phone_uid",
+          HUSHH_TEST_SURFACE_IPHONE_VAULT_PASSPHRASE: "phone-passphrase",
+          HUSHH_TEST_SURFACE_IPHONE_ORIGIN: "http://localhost:3000",
+        },
+      },
+    );
+    expect(output).toContain("export HUSHH_UI_TEST_REVIEWER_UID='phone_uid'\n");
+    expect(output).toContain("export HUSHH_UI_TEST_REVIEWER_VAULT_PASSPHRASE='phone-passphrase'\n");
+    expect(output).toContain("export HUSHH_UI_TEST_SURFACE='IPHONE'\n");
+    expect(output).toContain("export HUSHH_UI_TEST_SURFACE_ORIGIN='http://localhost:3000'\n");
+  });
 });
