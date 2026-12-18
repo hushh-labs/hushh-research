@@ -19,7 +19,7 @@ import {
   type SavedAiConfiguration,
   type SupportedByokProvider,
 } from "@/lib/one/ai-selection-vault";
-import type { KaiPreferencesUpdate } from "@/lib/services/kai-profile-service";
+import type { KaiPreferencesUpdate } from "@/lib/services/finance-profile-service";
 import {
   addSavedLocation,
   defaultLabelForCategory,
@@ -632,7 +632,7 @@ export class PreVaultSensitiveDraftService {
       if (wasCancelled()) return;
       const preferences = financePreferences.get(params.userId);
       if (preferences) {
-        const { KaiProfileService } = await import("@/lib/services/kai-profile-service");
+        const { KaiProfileService } = await import("@/lib/services/finance-profile-service");
         if (wasCancelled()) return;
         if (financePreferences.get(params.userId) !== preferences) continue;
         await KaiProfileService.savePreferences({

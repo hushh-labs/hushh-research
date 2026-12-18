@@ -346,7 +346,7 @@ export async function dispatchA2uiSurfaceIntent(
       ctx.vaultAccess?.vaultOwnerToken
     ) {
       try {
-        const { connectVaultPlaid } = await import("@/lib/kai/plaid-vault/vault-sync");
+        const { connectVaultPlaid } = await import("@/lib/finance/plaid-vault/vault-sync");
         const linked = await connectVaultPlaid({
           userId: ctx.vaultAccess.userId,
           vaultKey: ctx.vaultAccess.vaultKey,
@@ -424,7 +424,7 @@ export async function dispatchA2uiSurfaceIntent(
     if (action === "review_portfolio_import") {
       if (ctx.vaultAccess?.userId) {
         const { requestOpenChatStatementReview } = await import(
-          "@/lib/kai/import/chat-statement-import"
+          "@/lib/finance/import/chat-statement-import"
         );
         if (requestOpenChatStatementReview(ctx.vaultAccess.userId)) {
           ctx.notifySuccess?.("Opened your uploaded holdings for review before saving to your vault.");
@@ -452,7 +452,7 @@ export async function dispatchA2uiSurfaceIntent(
       }
       try {
         const { commitStagedChatStatementImport } = await import(
-          "@/lib/kai/import/chat-statement-import"
+          "@/lib/finance/import/chat-statement-import"
         );
         const committed = await commitStagedChatStatementImport({
           userId: ctx.vaultAccess.userId,
@@ -485,7 +485,7 @@ export async function dispatchA2uiSurfaceIntent(
       const artifactId = target || stringDataField(ctx.surface, "artifact_id") || stringDataField(ctx.surface, "artifactId");
       if (ctx.vaultAccess?.userId) {
         const { discardActiveChatStatementReview } = await import(
-          "@/lib/kai/import/chat-statement-import"
+          "@/lib/finance/import/chat-statement-import"
         );
         discardActiveChatStatementReview(ctx.vaultAccess.userId, artifactId || null);
       }

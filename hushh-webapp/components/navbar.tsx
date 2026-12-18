@@ -29,8 +29,8 @@ import { prefetchInternalRoute, requestInternalAppNavigation } from "@/lib/utils
 import { useSessionChromeSuppressed } from "@/lib/auth/use-session-chrome-suppression";
 import { useConsentPendingSummaryCount } from "@/lib/consent/use-consent-pending-summary-count";
 import { useFeedUnreadCount } from "@/lib/feed/use-feed-unread-count";
-import { useKaiSession } from "@/lib/stores/kai-session-store";
-import { getKaiChromeState } from "@/lib/navigation/kai-chrome-state";
+import { useKaiSession } from "@/lib/stores/finance-session-store";
+import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import type { SegmentedPillOption } from "@/lib/morphy-ux/ui";
 import { BottomNavigationSurface } from "@/components/app-ui/bottom-navigation-surface";
 import { KAI_MARKET_PATH, ROUTES } from "@/lib/navigation/routes";
@@ -55,7 +55,7 @@ import { resolveAgentNavigationContextForPath } from "@/lib/navigation/agent-sec
 import { useInteractionIntents } from "@/lib/interaction/interaction-intent-coordinator";
 import { useNativeControlAppearance } from "@/lib/capacitor/native-control-appearance";
 import { useNativeNavigation, NATIVE_NAVIGATION_TABS, type NativeNavigationTab } from "@/lib/capacitor/native-navigation";
-import { useVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { useVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const BOTTOM_GAP_PX = 4;
 

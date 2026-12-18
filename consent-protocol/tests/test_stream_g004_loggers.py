@@ -3,7 +3,7 @@ HTTP proof tests for G004 logger fixes in kai/stream.py.
 
 Canonical attach points
 -----------------------
-api.routes.kai.stream.stream_analyze -> GET /kai/analyze/stream
+api.routes.finance.stream.stream_analyze -> GET /kai/analyze/stream
 
 Ten logger calls used f-string interpolation (ruff G004).  They are now
 converted to %-style lazy formatting so ruff passes clean.
@@ -15,7 +15,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import api.routes.kai.stream as stream_mod
+import api.routes.finance.stream as stream_mod
 from api.middleware import require_vault_owner_token
 
 VALID_UID = "test-uid"

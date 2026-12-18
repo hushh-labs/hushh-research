@@ -5,15 +5,15 @@ from __future__ import annotations
 import pytest
 from fastapi import HTTPException
 
-from api.routes.kai.stream import (
+from api.routes.finance.stream import (
     _context_row_analyze_eligibility,
     _require_known_ticker_or_422,
     _resolve_symbol_eligibility,
 )
-from hushh_mcp.agents.kai.debate_engine import DebateEngine
-from hushh_mcp.agents.kai.fundamental_agent import FundamentalInsight
-from hushh_mcp.agents.kai.sentiment_agent import SentimentInsight
-from hushh_mcp.agents.kai.valuation_agent import ValuationInsight
+from hushh_mcp.agents.finance.debate_engine import DebateEngine
+from hushh_mcp.agents.finance.fundamental_agent import FundamentalInsight
+from hushh_mcp.agents.finance.sentiment_agent import SentimentInsight
+from hushh_mcp.agents.finance.valuation_agent import ValuationInsight
 from hushh_mcp.market_data.history import (
     UnsupportedHistoryListing,
     require_us_equity_listing,
@@ -206,7 +206,7 @@ def test_project_advisors_state_accepts_fee_structure_list_without_crashing() ->
 
 
 def test_derive_fair_value_reconciles_with_valuation_recommendation() -> None:
-    from api.routes.kai.stream import _derive_fair_value
+    from api.routes.finance.stream import _derive_fair_value
 
     label_over, score_over, gap_over = _derive_fair_value(
         price_targets={"base_case": 440.0},
@@ -229,7 +229,7 @@ def test_derive_fair_value_reconciles_with_valuation_recommendation() -> None:
 
 
 def test_fundamental_agent_detects_etf_and_avoids_degraded_flag() -> None:
-    from hushh_mcp.agents.kai.fundamental_agent import FundamentalAgent
+    from hushh_mcp.agents.finance.fundamental_agent import FundamentalAgent
 
     agent = FundamentalAgent()
     assert agent._is_etf_or_fund_security("SPY", {}) is True
@@ -277,7 +277,7 @@ def test_optimizer_payload_includes_cash_balance_and_total_denominator() -> None
 
 
 def test_etf_committee_evidence_admits_spy_without_sec_10k_or_screening() -> None:
-    from hushh_mcp.agents.kai.stock_committee_adk import assess_committee_evidence
+    from hushh_mcp.agents.finance.stock_committee_adk import assess_committee_evidence
 
     spy_dossier = {
         "ticker": "SPY",
@@ -337,7 +337,7 @@ def test_etf_committee_evidence_admits_spy_without_sec_10k_or_screening() -> Non
 async def test_fetch_shared_peer_quotes_seeds_etf_benchmark_peers_for_spy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from hushh_mcp.agents.kai.stock_committee_adk import fetch_shared_peer_quotes
+    from hushh_mcp.agents.finance.stock_committee_adk import fetch_shared_peer_quotes
     from hushh_mcp.one_adk import finance_market_tools
 
     captured: list[list[str]] = []

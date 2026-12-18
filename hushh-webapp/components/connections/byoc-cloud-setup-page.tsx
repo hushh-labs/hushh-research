@@ -95,7 +95,7 @@ import {
 } from "@/lib/navigation/routes";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { useCloudSetupManagementReturn } from "./use-cloud-setup-management-return";
 

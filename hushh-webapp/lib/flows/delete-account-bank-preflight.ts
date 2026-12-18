@@ -25,7 +25,7 @@ export async function revokeVaultBanksBeforeErasure(params: {
 }): Promise<void> {
   if (params.isCurrent?.() === false) throw new Error("Account deletion cancelled before submission.");
   if (!params.vaultKey) return;
-  const { revokeAllVaultPlaidAtPlaid } = await import("@/lib/kai/plaid-vault/vault-sync");
+  const { revokeAllVaultPlaidAtPlaid } = await import("@/lib/finance/plaid-vault/vault-sync");
   if (params.isCurrent?.() === false) throw new Error("Account deletion cancelled before submission.");
   const outcome = await revokeAllVaultPlaidAtPlaid({
     userId: params.userId,

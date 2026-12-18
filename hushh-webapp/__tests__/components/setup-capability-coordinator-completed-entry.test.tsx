@@ -48,7 +48,7 @@ vi.mock("@/lib/services/pre-vault-user-state-service", () => ({
 vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ vaultOwnerToken: "synthetic-owner-token" }),
 }));
-vi.mock("@/components/kai/kai-flow", () => ({
+vi.mock("@/components/finance/finance-flow", () => ({
   KaiFlow: ({ onSetupSourceSettled }: { onSetupSourceSettled: typeof mocks.sourceSettler }) => {
     mocks.sourceSettler = onSetupSourceSettled;
     return null;
@@ -76,7 +76,7 @@ vi.mock("@/lib/utils/browser-navigation", () => ({
     mocks.requestNavigation(...args),
 }));
 
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
 }));
 

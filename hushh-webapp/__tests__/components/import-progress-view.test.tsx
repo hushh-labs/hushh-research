@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { ImportProgressView } from "@/components/kai/views/import-progress-view";
-import { replaceLiveHoldingPreviewRows } from "@/lib/kai/import/live-holdings-preview";
+import { ImportProgressView } from "@/components/finance/views/import-progress-view";
+import { replaceLiveHoldingPreviewRows } from "@/lib/finance/import/live-holdings-preview";
 
 describe("ImportProgressView", () => {
   it("reports the current step with a forward-only progress bar and no stream", () => {

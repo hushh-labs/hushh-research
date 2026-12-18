@@ -41,7 +41,7 @@ vi.mock("@/lib/services/personal-knowledge-model-service", () => ({
 
 const financialHydrateMock = vi.fn();
 const financialPrimeMock = vi.fn();
-vi.mock("@/lib/kai/kai-financial-resource", () => ({
+vi.mock("@/lib/finance/finance-financial-resource", () => ({
   KaiFinancialResourceService: {
     hydrateFromSecureCache: (...a: unknown[]) => financialHydrateMock(...a),
     primeFromFinancialDomain: (...a: unknown[]) => financialPrimeMock(...a),
@@ -49,7 +49,7 @@ vi.mock("@/lib/kai/kai-financial-resource", () => ({
 }));
 
 const profileSyncMock = vi.fn();
-vi.mock("@/lib/services/kai-profile-sync-service", () => ({
+vi.mock("@/lib/services/finance-profile-sync-service", () => ({
   KaiProfileSyncService: {
     syncPendingToVault: (...a: unknown[]) => profileSyncMock(...a),
   },
@@ -117,7 +117,7 @@ vi.mock("@/lib/cache/cache-sync-service", () => ({
   },
 }));
 
-vi.mock("@/lib/kai/pick-source-selection", () => ({
+vi.mock("@/lib/finance/pick-source-selection", () => ({
   getKaiActivePickSource: vi.fn(() => "kai"),
 }));
 
@@ -168,13 +168,13 @@ vi.mock("@/lib/one-marketplace/delivery-sweep", () => ({
 }));
 
 const recoverPendingSealsMock = vi.fn();
-vi.mock("@/lib/kai/plaid-vault/pending-seal", () => ({
+vi.mock("@/lib/finance/plaid-vault/pending-seal", () => ({
   recoverPendingSeals: (...a: unknown[]) => recoverPendingSealsMock(...a),
 }));
 
 const loadFinancialForVaultMock = vi.fn();
 const refreshVaultConnectionsMock = vi.fn();
-vi.mock("@/lib/kai/plaid-vault/vault-sync", () => ({
+vi.mock("@/lib/finance/plaid-vault/vault-sync", () => ({
   loadFinancialForVault: (...a: unknown[]) => loadFinancialForVaultMock(...a),
   refreshVaultConnections: (...a: unknown[]) => refreshVaultConnectionsMock(...a),
 }));
