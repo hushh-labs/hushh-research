@@ -1,6 +1,13 @@
 import { type KaiHomeInsightsV2 } from "@/lib/services/api-service";
 import { KaiMarketHomeResourceService } from "@/lib/finance/finance-market-home-resource";
 import { CacheService } from "@/lib/services/cache-service";
+import { peekCachedPublicStockQuote } from "@/lib/finance/public-quote-cache";
+import { inferListingCurrency } from "@/lib/finance/market-value-format";
+import { isMarketSessionOpen } from "@/lib/finance/use-live-market-quotes";
+import {
+  loadPublicStockQuote,
+  type PublicStockQuote,
+} from "@/lib/services/public-stock-quote";
 
 export type TickerMarketSnapshot = {
   ticker: string;
@@ -152,10 +159,53 @@ export function extractTickerMarketSnapshotFromKaiHome(
     if (candidate) best = pickLatestCandidate(best, candidate);
   }
 
+  const pickRows = [
+    ...(Array.isArray(payload.renaissance_list) ? payload.renaissance_list : []),
+    ...(Array.isArray(payload.pick_rows) ? payload.pick_rows : []),
+  ];
+  for (const row of pickRows) {
+    const rowSymbol = row?.quote_symbol || row?.symbol;
+    const candidate = collectRowCandidate({
+      ticker: normalizedTicker,
+      source: "market_home.picks",
+      symbol: rowSymbol,
+      price: row?.price,
+      changePct: row?.change_pct,
+      observedAt: ("quoted_at" in row ? row.quoted_at : null) ?? row?.as_of,
+      companyName: row?.company_name,
+    });
+    if (candidate) best = pickLatestCandidate(best, candidate);
+  }
+
   if (!best) return null;
   return {
     ticker: normalizedTicker,
     ...best,
+  };
+}
+
+export function publicQuoteToMarketSnapshot(
+  quote: PublicStockQuote | null | undefined,
+  ticker: string,
+): TickerMarketSnapshot | null {
+  const normalizedTicker = String(ticker || "").trim().toUpperCase();
+  if (!normalizedTicker || !quote) return null;
+  const quoteSymbol = String(quote.symbol || "").trim().toUpperCase();
+  if (quoteSymbol && quoteSymbol !== normalizedTicker) return null;
+  if (typeof quote.price !== "number" || !Number.isFinite(quote.price) || quote.price <= 0) {
+    return null;
+  }
+  return {
+    ticker: normalizedTicker,
+    last_price: quote.price,
+    change_pct:
+      typeof quote.changePct === "number" && Number.isFinite(quote.changePct)
+        ? quote.changePct
+        : null,
+    observed_at:
+      typeof quote.quotedAt === "string" && toEpoch(quote.quotedAt) ? quote.quotedAt : null,
+    source: quote.source || "public_market_quotes",
+    currency: inferListingCurrency(normalizedTicker),
   };
 }
 
@@ -165,7 +215,10 @@ export function getLatestMarketSnapshotFromCache(
 ): TickerMarketSnapshot | null {
   const cache = CacheService.getInstance();
   const prefix = `kai_market_home_${userId}_`;
-  let best: TickerMarketSnapshot | null = null;
+  let best: TickerMarketSnapshot | null = publicQuoteToMarketSnapshot(
+    peekCachedPublicStockQuote(ticker),
+    ticker,
+  );
   for (const key of cache.getStats().keys) {
     if (!key.startsWith(prefix)) continue;
     const payload = cache.get<KaiHomeInsightsV2>(key);
@@ -189,16 +242,39 @@ export async function fetchLatestMarketSnapshot(
     daysBack?: number;
   }
 ): Promise<TickerMarketSnapshot | null> {
-  const payload = await KaiMarketHomeResourceService.getStaleFirst({
-    userId: params.userId,
-    vaultOwnerToken: params.vaultOwnerToken,
-    symbols: [params.ticker],
-    daysBack: params.daysBack ?? 7,
-    forceRefresh: false,
-    backgroundRefresh: true,
-    allowDefaultNetworkFallback: false,
-  });
-  return extractTickerMarketSnapshotFromKaiHome(payload, params.ticker);
+  const normalizedTicker = String(params.ticker || "").trim().toUpperCase();
+  if (!normalizedTicker) return null;
+
+  const controller = new AbortController();
+  const marketRegion = inferListingCurrency(normalizedTicker) === "INR" ? "IN" : "US";
+  const quoteReader =
+    isMarketSessionOpen(marketRegion) && loadPublicStockQuote.live
+      ? loadPublicStockQuote.live
+      : loadPublicStockQuote;
+
+  const [homeResult, publicQuoteResult] = await Promise.allSettled([
+    KaiMarketHomeResourceService.getStaleFirst({
+      userId: params.userId,
+      vaultOwnerToken: params.vaultOwnerToken,
+      symbols: [normalizedTicker],
+      daysBack: params.daysBack ?? 7,
+      forceRefresh: false,
+      backgroundRefresh: true,
+      allowDefaultNetworkFallback: false,
+    }),
+    quoteReader(normalizedTicker, controller.signal),
+  ]);
+
+  const homeSnapshot =
+    homeResult.status === "fulfilled"
+      ? extractTickerMarketSnapshotFromKaiHome(homeResult.value, normalizedTicker)
+      : null;
+  const publicSnapshot =
+    publicQuoteResult.status === "fulfilled"
+      ? publicQuoteToMarketSnapshot(publicQuoteResult.value, normalizedTicker)
+      : null;
+
+  return pickPreferredMarketSnapshot(homeSnapshot, publicSnapshot, normalizedTicker);
 }
 
 export function marketSnapshotForTicker(

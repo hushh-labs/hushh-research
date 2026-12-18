@@ -19,6 +19,48 @@ const usable = (value: unknown): value is number =>
 const timestamp = (value: string | null | undefined) =>
   value && Number.isFinite(Date.parse(value)) ? Date.parse(value) : 0;
 
+export function resolveStockHeaderQuote({
+  row,
+  quote,
+  sessionLive,
+}: {
+  row: KaiHomeRenaissanceItem;
+  quote: PublicStockQuote | null;
+  sessionLive: boolean;
+}): {
+  recovered: PublicStockQuote | null;
+  price: number | null;
+  change: number | null;
+  quotedAt: string | null | undefined;
+  delayed: boolean | undefined;
+} {
+  const symbol = row.quote_symbol || row.symbol;
+  const quoteTs = timestamp(quote?.quotedAt);
+  const rowQuotedTs = timestamp("quoted_at" in row ? row.quoted_at : null);
+  const recovered =
+    quote?.symbol === symbol &&
+    usable(quote.price) &&
+    (!usable(row.price) ||
+      (quoteTs > 0 && quoteTs >= rowQuotedTs) ||
+      (sessionLive && !quote.stale && (rowQuotedTs === 0 || quoteTs === 0 || quoteTs >= rowQuotedTs)))
+      ? quote
+      : null;
+  const price = recovered?.price ?? (usable(row.price) ? row.price : null);
+  const change = recovered
+    ? recovered.changePct
+    : typeof row.change_pct === "number" && Number.isFinite(row.change_pct)
+      ? row.change_pct
+      : null;
+  const quotedAt = recovered ? recovered.quotedAt : "quoted_at" in row ? row.quoted_at : row.as_of;
+  return {
+    recovered,
+    price,
+    change,
+    quotedAt,
+    delayed: recovered?.delayed,
+  };
+}
+
 /** A selected public quote read never derives a spot price from the history chart. */
 export function StockQuoteHeader({
   row,
@@ -31,7 +73,7 @@ export function StockQuoteHeader({
   loadQuote?: StockQuoteLoader;
   currency?: "USD" | "INR";
   market?: "US" | "IN";
-  onLiveQuote?: (quote: PublicStockQuote) => void;
+  onLiveQuote?: (quote: PublicStockQuote | null) => void;
 }) {
   const symbol = row.quote_symbol || row.symbol;
   const [quote, setQuote] = useState<PublicStockQuote | null>(null);
@@ -44,10 +86,21 @@ export function StockQuoteHeader({
   const prevPriceRef = useRef<number | null>(usable(row.price) ? row.price : null);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onLiveQuoteRef = useRef(onLiveQuote);
+  const latestRowRef = useRef(row);
+  const sessionLive = Boolean(loadQuote && isMarketSessionOpen(market) && !failed);
+  const sessionLiveRef = useRef(sessionLive);
 
   useEffect(() => {
     onLiveQuoteRef.current = onLiveQuote;
   }, [onLiveQuote]);
+
+  useEffect(() => {
+    latestRowRef.current = row;
+  }, [row]);
+
+  useEffect(() => {
+    sessionLiveRef.current = sessionLive;
+  }, [sessionLive]);
 
   useEffect(() => {
     prevPriceRef.current = usable(row.price) ? row.price : null;
@@ -79,7 +132,12 @@ export function StockQuoteHeader({
         const now = Date.now();
         setLastFetchedMs(now);
         setNowMs(now);
-        onLiveQuoteRef.current?.(result);
+        const resolved = resolveStockHeaderQuote({
+          row: latestRowRef.current,
+          quote: result,
+          sessionLive: sessionLiveRef.current,
+        });
+        onLiveQuoteRef.current?.(resolved.recovered);
       } else if (isInitial) {
         setFailed(true);
       }
@@ -152,7 +210,12 @@ export function StockQuoteHeader({
           const now = Date.now();
           setLastFetchedMs(now);
           setNowMs(now);
-          onLiveQuoteRef.current?.(result);
+          const resolved = resolveStockHeaderQuote({
+            row: latestRowRef.current,
+            quote: result,
+            sessionLive: sessionLiveRef.current,
+          });
+          onLiveQuoteRef.current?.(resolved.recovered);
         }
       } catch {
         failureStreak = Math.min(3, failureStreak + 1);
@@ -181,8 +244,6 @@ export function StockQuoteHeader({
     };
   }, [loadQuote, market, row.quote_status, symbol]);
 
-  const sessionLive = Boolean(loadQuote && isMarketSessionOpen(market) && !failed);
-
   useEffect(() => {
     if (!sessionLive || lastFetchedMs === null) return;
     const clock = setInterval(() => {
@@ -193,20 +254,17 @@ export function StockQuoteHeader({
     return () => clearInterval(clock);
   }, [lastFetchedMs, sessionLive]);
 
-  const quoteTs = timestamp(quote?.quotedAt);
-  const rowQuotedTs = timestamp(row.quoted_at);
-  const recovered =
-    quote?.symbol === symbol &&
-    (!usable(row.price) ||
-      (quoteTs > 0 && quoteTs >= rowQuotedTs) ||
-      (sessionLive && !quote.stale && (rowQuotedTs === 0 || quoteTs === 0 || quoteTs >= rowQuotedTs)))
-      ? quote
-      : null;
-  const price = recovered?.price ?? row.price;
-  const change = recovered ? recovered.changePct : row.change_pct;
-  const quotedAt = recovered ? recovered.quotedAt : "quoted_at" in row ? row.quoted_at : row.as_of;
+  const { recovered, price, change, quotedAt, delayed } = resolveStockHeaderQuote({
+    row,
+    quote,
+    sessionLive,
+  });
+
+  useEffect(() => {
+    onLiveQuoteRef.current?.(recovered);
+  }, [recovered]);
+
   const stale = failed || (recovered ? recovered.stale : row.degraded);
-  const delayed = recovered?.delayed;
   const observed = timestamp(quotedAt)
     ? new Date(quotedAt!).toLocaleString(undefined, {
         month: "short",
