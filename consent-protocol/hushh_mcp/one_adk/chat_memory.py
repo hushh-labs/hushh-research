@@ -38,8 +38,9 @@ _PENDING: dict[tuple[str, str, str], asyncio.Task] = {}
 _MAX_PENDING = 64
 _RECENT_TURNS = 4
 
-# Hussh Shared typed chat only. The hub route sets this flag on every request;
-# a Private Pod or on-device run never carries it and keeps its own policy.
+# Typed chat for owners on the one memory.md. The hub route sets this flag on
+# every request, and the Confidential Sandbox sets it when the app asks for single
+# memory. Own-cloud and on-device runs never carry it and keep their own policy.
 SHARED_CHAT_KEY = "temp:hussh:shared_hub_chat"
 _ATTEMPT_KEY = "temp:hussh:chat_summary_attempt"
 SHARED_SUMMARY_TOKENS = 24_000
@@ -233,7 +234,7 @@ def _text(event: Any) -> str:
 
 
 def is_shared_chat(state: Any) -> bool:
-    """True only for a Hussh Shared typed-chat turn admitted by the hub route."""
+    """True only for a typed-chat turn that uses the rolling summary."""
     return bool(state is not None and hasattr(state, "get") and state.get(SHARED_CHAT_KEY) is True)
 
 
@@ -269,7 +270,7 @@ def _invocation_start(events: list[Any], index: int) -> int:
 
 
 def shared_summary_boundary(session: Any) -> int | None:
-    """Where the next Hussh Shared summary should end, or None when none is due."""
+    """Where the next rolling summary should end, or None when none is due."""
     covered = len(checkpoint_prefix(session, session.state.get(CHECKPOINT_KEY)) or [])
     messages = [item for item in _chat_messages(session.events) if item[0] >= covered]
     if len(messages) <= SHARED_RECENT_MESSAGES:
