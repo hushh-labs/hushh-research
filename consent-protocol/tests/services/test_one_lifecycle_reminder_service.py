@@ -1168,3 +1168,148 @@ def test_lifecycle_service_never_joins_nonexistent_actor_profiles_display_name()
     assert "actor_profiles ap_recv" not in source
     assert "actor_profiles ap_owner" not in source
     assert "actor_identity_cache" in source
+
+
+@pytest.mark.asyncio
+async def test_overdue_checkin_sweep_captures_pre_trigger_rating_visit_id_and_matches_ended_at():
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    presence_id = uuid4()
+    visit_id = uuid4()
+    conn = AsyncMock()
+    conn.fetchval = AsyncMock(side_effect=[True, True, False, False, False])
+    executed_fetch_sql: list[str] = []
+
+    async def fake_fetch(sql: str, *_args, **_kwargs):
+        executed_fetch_sql.append(sql)
+        if "UPDATE public.one_location_nearby_presences" in sql:
+            return [
+                {
+                    "id": presence_id,
+                    "owner_user_id": "u-repeat",
+                    "checked_in_at": now - timedelta(minutes=35),
+                    "expires_at": now - timedelta(minutes=5),
+                    "rating_visit_id": visit_id,
+                }
+            ]
+        if "FROM public.one_location_nearby_presences p" in sql:
+            return [
+                {
+                    "presence_id": presence_id,
+                    "owner_user_id": "u-repeat",
+                    "checked_in_at": now - timedelta(minutes=35),
+                    "expires_at": now - timedelta(minutes=5),
+                    "visit_id": visit_id,
+                    "visit_expires_at": now + timedelta(days=7),
+                }
+            ]
+        return []
+
+    conn.fetch = AsyncMock(side_effect=fake_fetch)
+    conn.execute = AsyncMock()
+
+    candidates = await svc._sweep_location_candidates(conn, now)
+    assert len(candidates) == 1
+    assert candidates[0].trigger_key == "location.checkin_expired"
+    assert candidates[0].entity_id == str(visit_id)
+
+    update_sql = next(
+        s for s in executed_fetch_sql if "UPDATE public.one_location_nearby_presences" in s
+    )
+    assert "WITH due AS MATERIALIZED" in update_sql
+    assert "due.rating_visit_id" in update_sql
+    assert "LIMIT 50" in update_sql
+    assert "FOR UPDATE SKIP LOCKED" in update_sql
+
+    nearby_sql = next(
+        s for s in executed_fetch_sql if "FROM public.one_location_nearby_presences p" in s
+    )
+    assert "v.ended_at BETWEEN p.expires_at - INTERVAL '5 minutes'" in nearby_sql
+
+    assert conn.execute.await_count == 1
+    assert "WHERE id = $1" in conn.execute.await_args.args[0]
+    assert conn.execute.await_args.args[1] == visit_id
+
+
+@pytest.mark.asyncio
+async def test_verify_still_actionable_handles_reused_repeat_visit_ended_at_and_extension():
+    now = datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc)
+    visit_id = str(uuid4())
+    row = {
+        "trigger_key": "location.checkin_expired",
+        "owner_user_id": "u1",
+        "entity_id": visit_id,
+        "entity_revision": 1,
+        "payload_safe": {"visit_id": visit_id},
+    }
+
+    # 1. Reused repeat visit (checked_in_at days earlier, ended_at matches presence.expires_at) -> actionable
+    conn_expired = AsyncMock()
+    conn_expired.fetchval = AsyncMock(side_effect=[True, True, False, True])
+    conn_expired.fetchrow = AsyncMock(
+        side_effect=[
+            {
+                "rated_at": None,
+                "checked_in_at": now - timedelta(days=3),
+                "expires_at": now + timedelta(days=6),
+                "ended_at": now - timedelta(minutes=5),
+            },
+            {
+                "status": "expired",
+                "checked_out_at": None,
+                "checked_in_at": now - timedelta(minutes=35),
+                "expires_at": now - timedelta(minutes=5),
+                "rating_visit_id": None,
+            },
+        ]
+    )
+    assert await svc._verify_still_actionable(conn_expired, row, now) == (True, None)
+
+    # 2. Reused repeat visit manually checked out early -> suppressed
+    conn_checked_out = AsyncMock()
+    conn_checked_out.fetchval = AsyncMock(side_effect=[True, True, False, True])
+    conn_checked_out.fetchrow = AsyncMock(
+        side_effect=[
+            {
+                "rated_at": None,
+                "checked_in_at": now - timedelta(days=3),
+                "expires_at": now + timedelta(days=6),
+                "ended_at": now - timedelta(minutes=20),
+            },
+            {
+                "status": "checked_out",
+                "checked_out_at": now - timedelta(minutes=20),
+                "checked_in_at": now - timedelta(minutes=35),
+                "expires_at": now + timedelta(minutes=10),
+                "rating_visit_id": None,
+            },
+        ]
+    )
+    assert await svc._verify_still_actionable(conn_checked_out, row, now) == (
+        False,
+        "already_checked_out",
+    )
+
+    # 3. Reused repeat visit extended via active presence pointing to same rating_visit_id -> suppressed
+    conn_extended = AsyncMock()
+    conn_extended.fetchval = AsyncMock(side_effect=[True, True, False, True])
+    conn_extended.fetchrow = AsyncMock(
+        side_effect=[
+            {
+                "rated_at": None,
+                "checked_in_at": now - timedelta(days=3),
+                "expires_at": now + timedelta(days=6),
+                "ended_at": None,
+            },
+            {
+                "status": "active",
+                "checked_out_at": None,
+                "checked_in_at": now - timedelta(minutes=35),
+                "expires_at": now + timedelta(minutes=25),
+                "rating_visit_id": visit_id,
+            },
+        ]
+    )
+    assert await svc._verify_still_actionable(conn_extended, row, now) == (
+        False,
+        "checkin_extended",
+    )
