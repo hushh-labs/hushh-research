@@ -401,7 +401,11 @@ class PodChatContext:
 
         await self._core_files.list_overrides(self.owner)
         memory, prepare = await build_memory_hooks(
-            self, owner_model=owner_model, provider=provider, model=model
+            self,
+            owner_model=owner_model,
+            provider=provider,
+            model=model,
+            single_memory=options.single_memory,
         )
 
         from hushh_mcp.services.pod_consent_read import PodConsentReadPort
@@ -414,6 +418,7 @@ class PodChatContext:
                 include_thought_summaries=True,
                 include_client_receipt_tools=include_client_receipt_tools,
                 consent_bundle_lookup=PodConsentReadPort(self).lookup,
+                single_memory=options.single_memory,
             )
 
         async def prepare_chat(turn: Any) -> None:
