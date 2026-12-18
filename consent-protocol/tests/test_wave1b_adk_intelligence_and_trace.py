@@ -533,18 +533,25 @@ async def test_multistep_read_and_proposal_chaining_plus_compact_proposal_retent
 
 @pytest.mark.asyncio
 async def test_nonblocking_telemetry_and_owner_display_name_and_tool_scoping(monkeypatch):
-    # 1. Non-Gemini lexical tool pruning is disabled by default (multilingual & prefix-cache parity).
-    decls = [
-        types.FunctionDeclaration(name=name) for name in [*tool_scoping.ALL_SCOPED_LEAF_TOOLS][:20]
-    ]
-    req = SimpleNamespace(
-        model="gpt-4.1",
-        contents=[types.Content(role="user", parts=[types.Part(text="東京の予定を教えて")])],
-        tools_dict={d.name: SimpleNamespace(name=d.name) for d in decls},
-        config=types.GenerateContentConfig(tools=[types.Tool(function_declarations=decls)]),
-    )
-    tool_scoping.scope_leaf_tools_before_model(SimpleNamespace(state={}), req)
-    assert len(req.tools_dict) == len(decls)
+    # 1. No lexical pruning on any model: a Japanese calendar request with no
+    #    calendar family in use declares the same list as any other wording, and
+    #    the callable table is never narrowed.
+    names = sorted(tool_scoping.TOOL_FAMILIES["calendar"][1])[:20]
+    decls = [types.FunctionDeclaration(name=name) for name in names]
+
+    def _request(text: str) -> SimpleNamespace:
+        return SimpleNamespace(
+            model="gpt-4.1",
+            contents=[types.Content(role="user", parts=[types.Part(text=text)])],
+            tools_dict={d.name: SimpleNamespace(name=d.name) for d in decls},
+            config=types.GenerateContentConfig(tools=[types.Tool(function_declarations=decls)]),
+        )
+
+    japanese, english = _request("東京の予定を教えて"), _request("what is on my calendar")
+    for req in (japanese, english):
+        tool_scoping.scope_tools_on_use_before_model(SimpleNamespace(state={}), req)
+        assert len(req.tools_dict) == len(decls)
+    assert japanese.config.tools == english.config.tools
 
     # 2. _owner_display_name_for_turn never blocks on Gmail profile HTTP when display name is empty.
     slow_refresh_started = asyncio.Event()

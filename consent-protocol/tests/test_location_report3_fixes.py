@@ -12,25 +12,13 @@ from hushh_mcp.services.location_public_link_writer import write_public_link
 from hushh_mcp.services.one_location_agent_service import OneLocationAgentService
 
 
-def test_tool_scoping_matches_report3_location_queries_on_turn_1() -> None:
-    """F3/Latency: core Location queries must activate Location tools on Turn 1."""
-    queries = (
-        "Where am I right now?",
-        "Check me in here",
-        "Save this place as Home",
-        "Who can see my location?",
-        "Stop sharing my location",
-        "Hide my location",
-        "Test my Save My Soul SOS setup",
-    )
-    location_keywords = next(
-        keywords
-        for pack_id, _tools, keywords in tool_scoping._PACK_KEYWORDS
-        if pack_id == "location"
-    )
-    for query in queries:
-        lowered = query.lower()
-        assert any(kw in lowered for kw in location_keywords), f"Turn-1 miss for: {query}"
+def test_location_reads_are_one_load_tools_step_away_on_turn_1() -> None:
+    """F3/Latency: Location reads join on turn 1 through load_tools, not keywords."""
+    ctx = SimpleNamespace(state={})
+    result = tool_scoping.load_tools(["location"], tool_context=ctx)
+    assert result["loaded"] == ["location"]
+    assert ctx.state[tool_scoping.STATE_ACTIVE_TOOL_FAMILIES] == ["location"]
+    assert "list_my_location_shares" in result["tools"]["location"]
 
 
 @pytest.mark.asyncio
