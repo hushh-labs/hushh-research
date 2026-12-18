@@ -6,6 +6,7 @@ import { MaterialRipple } from "./material-ripple";
 import {
   createPointerVelocityTracker,
   runCompositorTransformSpring,
+  SPRING_PRESETS,
   type SpringDriverHandle,
 } from "../physics/closed-form-spring";
 import { cn } from "@/lib/utils";
@@ -217,9 +218,10 @@ export const SegmentedPill = React.forwardRef<
         element: indicatorRef.current,
         from: currentPos,
         to: activeIndex,
+        // Tap selection: the press preset, shortened so a tap lands quickly.
         options: {
+          ...SPRING_PRESETS.press,
           visualDuration: 0.18,
-          bounce: 0.05,
           initialVelocity: initialVel,
           restDelta: 0.002,
           restSpeed: 0.04,
@@ -332,9 +334,9 @@ export const SegmentedPill = React.forwardRef<
         element: indicatorRef.current,
         from: currentPos,
         to: activeIndex,
+        // Drag release: the press preset, seeded with the finger's velocity.
         options: {
-          visualDuration: 0.24,
-          bounce: 0.06,
+          ...SPRING_PRESETS.press,
           initialVelocity: slotVel,
           restDelta: 0.002,
           restSpeed: 0.04,
