@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type CSSProperties } from "react";
-import { PersonAvatar as FaceAvatar } from "@/components/ui/person-avatar";
+import { PersonAvatar as FaceAvatar } from "@/components/app-ui/person-avatar";
 import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
 import styles from "./mail-brief.module.css";
 
