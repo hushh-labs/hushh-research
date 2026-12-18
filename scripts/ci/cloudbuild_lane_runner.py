@@ -786,6 +786,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         "steps": runner.records,
     }
     Path(args.result).write_text(json.dumps(result, indent=2), encoding="utf-8")
+    # One word for the verdict step, whose image has no Python to parse JSON.
+    Path(f"{args.result}.conclusion").write_text(conclusion, encoding="utf-8")
     print(f"Lane {result['lane']}: {conclusion} in {result['seconds']}s", flush=True)
     return 0
 

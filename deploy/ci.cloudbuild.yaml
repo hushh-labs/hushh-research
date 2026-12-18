@@ -67,9 +67,14 @@ steps:
         if [ -d /workspace/artifacts ] && [ -n "$$(ls -A /workspace/artifacts)" ]; then
           gcloud storage cp --quiet --recursive /workspace/artifacts "gs://${_RESULTS_BUCKET}/artifacts/$BUILD_ID/" || true
         fi
-        python3 /workspace/trusted/scripts/ci/cloudbuild_lane_runner.py verdict \
-          --result /workspace/lane-result.json \
-          --upload "gs://${_RESULTS_BUCKET}/results/$BUILD_ID.json"
+        # Shell only (this image has no interpreter for JSON); the lane wrote one word.
+        conclusion="$$(cat /workspace/lane-result.json.conclusion 2>/dev/null || echo missing)"
+        if [ -f /workspace/lane-result.json ]; then
+          gcloud storage cp --quiet /workspace/lane-result.json "gs://${_RESULTS_BUCKET}/results/$BUILD_ID.json" \
+            || echo "Result upload failed; the build status still carries the verdict."
+        fi
+        echo "Lane verdict: $$conclusion"
+        test "$$conclusion" = success
 
 substitutions:
   _SHA: ""
