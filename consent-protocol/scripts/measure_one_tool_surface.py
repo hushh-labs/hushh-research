@@ -77,8 +77,15 @@ def _declaration_json(declaration: Any) -> dict[str, Any]:
     return cast(dict[str, Any], declaration.model_dump(exclude_none=True, mode="json"))
 
 
-async def capture_scenarios() -> list[dict[str, Any]]:
-    """Run one offline turn per scenario; return before/after declaration JSON."""
+Profile = tuple[str, tuple[str, ...], tuple[str, ...]]
+
+
+async def capture_scenarios(profiles: list[Profile] | None = None) -> list[dict[str, Any]]:
+    """Run one offline turn per (label, connected, families) profile.
+
+    Returns the before/after declaration JSON plus the assembled system
+    instruction and dynamic turn tail seen by the scoping callback.
+    """
     from types import SimpleNamespace
 
     from google.adk.models.llm_response import LlmResponse
@@ -93,6 +100,7 @@ async def capture_scenarios() -> list[dict[str, Any]]:
     from hushh_mcp.one_adk.native_chat_output import STATE_NATIVE_VISUAL_CHAT
     from hushh_mcp.one_adk.pod_agui_context import PodChatContext
     from hushh_mcp.one_adk.tool_scoping import (
+        LOAD_TOOLS_TOOL_NAME,
         STATE_ACTIVE_TOOL_FAMILIES,
         scope_tools_on_use_before_model,
     )
@@ -107,14 +115,24 @@ async def capture_scenarios() -> list[dict[str, Any]]:
     async def refuse_private_connectors(_: Any) -> bool:
         return False
 
-    captured: dict[str, list[dict[str, Any]]] = {}
+    captured: dict[str, Any] = {}
 
     def snapshot(label: str):  # type: ignore[no-untyped-def]
         def capture(_callback_context: Any, llm_request: Any) -> Any:
+            if label == "before":
+                captured["instruction"] = str(llm_request.config.system_instruction or "")
+                captured["tail"] = "\n".join(
+                    part.text
+                    for content in llm_request.contents
+                    for part in content.parts or []
+                    if part.text and part.text.startswith(tree._DYNAMIC_TURN_CONTEXT_MARKER)
+                )
+            # "before" is the dev baseline: every declaration, without load_tools.
             captured[label] = [
                 _declaration_json(declaration)
                 for tool in llm_request.config.tools or []
                 for declaration in tool.function_declarations or []
+                if label == "after" or declaration.name != LOAD_TOOLS_TOOL_NAME
             ]
             if label == "after":
                 return LlmResponse(
@@ -144,7 +162,7 @@ async def capture_scenarios() -> list[dict[str, Any]]:
     )
     rows: list[dict[str, Any]] = []
     async with Runner(app=app, session_service=sessions) as runner:
-        for label, connected, families in scenarios():
+        for label, connected, families in profiles or scenarios():
             state, _ = _trusted_turn_state(
                 label,
                 dict(
@@ -190,6 +208,8 @@ async def capture_scenarios() -> list[dict[str, Any]]:
                     "families": list(families),
                     "before": captured.pop("before"),
                     "after": captured.pop("after"),
+                    "instruction": captured.pop("instruction"),
+                    "tail": captured.pop("tail"),
                 }
             )
     return rows
@@ -225,7 +245,22 @@ def _live_token_counter(model: str):  # type: ignore[no-untyped-def]
     return lambda declarations: prompt_tokens(declarations) - baseline
 
 
+def downstream_pruned(rows: list[dict[str, Any]]) -> set[str]:
+    """Names later callbacks drop on every typed turn (not scoping): learned from
+    the scenario where every family is in use, so scoping removes nothing."""
+    from hushh_mcp.one_adk.tool_scoping import LOAD_TOOLS_TOOL_NAME
+
+    everything = next(row for row in rows if row["scenario"] == "d_everything_used")
+    after = {item["name"] for item in everything["after"]}
+    return {item["name"] for item in everything["before"]} - after - {LOAD_TOOLS_TOOL_NAME}
+
+
 def build_report(rows: list[dict[str, Any]], *, count_tokens: Any = None) -> dict[str, Any]:
+    pruned = downstream_pruned(rows)
+    rows = [
+        {**row, "before": [item for item in row["before"] if item["name"] not in pruned]}
+        for row in rows
+    ]
     scenarios_out = []
     for row in rows:
         entry: dict[str, Any] = {
@@ -251,8 +286,18 @@ def build_report(rows: list[dict[str, Any]], *, count_tokens: Any = None) -> dic
         "generated_at": datetime.now(UTC).isoformat(),
         "chars_per_token_estimate": CHARS_PER_TOKEN,
         "tokens": "measured" if count_tokens is not None else "estimated",
+        "baseline_excludes_downstream_pruned": sorted(pruned),
         "scenarios": scenarios_out,
     }
+
+
+def capture_offline(profiles: list[Profile] | None = None) -> list[dict[str, Any]]:
+    """Capture with no network and a synthetic single-owner Pod environment."""
+    with (
+        patch.dict(os.environ, _OFFLINE_ENV, clear=True),
+        patch.object(socket.socket, "connect", side_effect=AssertionError("offline capture")),
+    ):
+        return asyncio.run(capture_scenarios(profiles))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -261,11 +306,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--report-dir", type=Path, default=CONSENT_PROTOCOL_ROOT / "artifacts")
     args = parser.parse_args(argv)
-    with (
-        patch.dict(os.environ, _OFFLINE_ENV, clear=True),
-        patch.object(socket.socket, "connect", side_effect=AssertionError("offline capture")),
-    ):
-        rows = asyncio.run(capture_scenarios())
+    rows = capture_offline()
     counter = _live_token_counter(args.model) if args.count_tokens else None
     report = build_report(rows, count_tokens=counter)
     args.report_dir.mkdir(parents=True, exist_ok=True)
