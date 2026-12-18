@@ -12,7 +12,7 @@
 import { AlertTriangle, MicOff, Settings, X } from "@/components/icons";
 
 import { Button } from "@/components/ui/button";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import type { VoiceError } from "@/lib/one-voice/session-types";
 import { cn } from "@/lib/utils";
 

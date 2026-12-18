@@ -1,4 +1,4 @@
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 // @vitest-environment jsdom
 import {
   act,

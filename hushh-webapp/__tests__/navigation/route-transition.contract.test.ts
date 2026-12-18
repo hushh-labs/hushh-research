@@ -2,12 +2,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { resolveRouteTransitionDirection } from "@/lib/morphy-ux/hooks/use-route-transition";
+import { resolveRouteTransitionDirection } from "@hushh/morphy/ui/hooks/use-route-transition";
 
 describe("shared route transition contract", () => {
   it("uses one provider-mounted synchronous History observer for every pathname change", () => {
     const driver = readFileSync(
-      join(process.cwd(), "lib/morphy-ux/hooks/use-route-transition.ts"),
+      join(process.cwd(), "packages/morphy/src/ui/hooks/use-route-transition.ts"),
       "utf8",
     );
     const providers = readFileSync(join(process.cwd(), "app/providers.tsx"), "utf8");
@@ -34,7 +34,7 @@ describe("shared route transition contract", () => {
 
   it("drives fluid Native View Transitions without capturing shell controls and Apple HIG motion tokens", () => {
     const driver = readFileSync(
-      join(process.cwd(), "lib/morphy-ux/hooks/use-route-transition.ts"),
+      join(process.cwd(), "packages/morphy/src/ui/hooks/use-route-transition.ts"),
       "utf8",
     );
     const styles = readFileSync(join(process.cwd(), "app/globals.css"), "utf8");

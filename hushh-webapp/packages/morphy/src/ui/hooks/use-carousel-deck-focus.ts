@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, type MutableRefObject } from "react";
-import { getGsap, prefersReducedMotion } from "@/lib/morphy-ux/gsap";
-import { ensureMorphyGsapReady, getMorphyEaseName } from "@/lib/morphy-ux/gsap-init";
-import { getMotionCssVars } from "@/lib/morphy-ux/motion";
+import { getGsap, prefersReducedMotion } from "../gsap";
+import { ensureMorphyGsapReady, getMorphyEaseName } from "../gsap-init";
+import { getMotionCssVars } from "../../tokens/motion";
 
 export function useCarouselDeckFocus(params: {
   activeIndex: number;

@@ -11,7 +11,7 @@ function read(relativePath: string) {
 
 describe("Morphy expressive content-enter contract", () => {
   it("uses the route-enter expression for async component mounts", () => {
-    const source = read("lib/morphy-ux/hooks/use-page-enter.ts");
+    const source = read("packages/morphy/src/ui/hooks/use-page-enter.ts");
 
     expect(source).toContain("semantic layout/component mount");
     expect(source).toContain("{ opacity: 0, y: 8 }");
@@ -21,7 +21,7 @@ describe("Morphy expressive content-enter contract", () => {
   });
 
   it("keeps controlled pager panels free of content-enter motion", () => {
-    const swipeViews = read("lib/morphy-ux/ui/swipe-views.tsx");
+    const swipeViews = read("packages/morphy/src/ui/swipe-views.tsx");
 
     expect(swipeViews).toContain('data-no-auto-fade="true"');
     expect(swipeViews).not.toContain('data-morphy-enter="true"');

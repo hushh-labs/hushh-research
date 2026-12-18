@@ -5,7 +5,7 @@
 import { useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 
 import {
   AudioLines,
@@ -43,7 +43,7 @@ import {
   formatTextAttachmentSize,
   type AgentTextAttachment,
 } from "@/lib/agent/large-text-attachment";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 
 /**
  * Attachments sent with a user turn:

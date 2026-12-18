@@ -114,7 +114,7 @@ describe("tabbed ambient chrome contract", () => {
   });
 
   it("samples past the content-facing mask edge instead of sampling chrome", () => {
-    const ambient = read("lib/morphy-ux/ambient-chrome.ts");
+    const ambient = read("packages/morphy/src/ui/ambient-chrome.ts");
 
     expect(ambient).toContain(
       'const contentEdge = edge === "top" ? rect.bottom : rect.top',
@@ -189,7 +189,7 @@ describe("tabbed ambient chrome contract", () => {
   });
 
   it("keeps both chrome edges on the one live token contract", () => {
-    const ambient = read("lib/morphy-ux/ambient-chrome.ts");
+    const ambient = read("packages/morphy/src/ui/ambient-chrome.ts");
 
     expect(ambient).not.toContain("baseBackground");
     expect(ambient).not.toContain("writeBottomBase");

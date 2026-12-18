@@ -7,7 +7,7 @@ import {
   CardContent as MorphyCardContent,
   CardHeader as MorphyCardHeader,
   CardTitle as MorphyCardTitle,
-} from "@/lib/morphy-ux/card";
+} from "@hushh/morphy/ui/card";
 import {
   Zap,
   ExternalLink,
@@ -44,7 +44,7 @@ import {
   CHART_ANIMATION_ACTIVE,
   CHART_TOOLTIP_TRIGGER,
 } from "@/components/ui/chart";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import { toStockAnalysisDecisionLabel } from "@/lib/copy/investor-language";
 
 // ============================================================================

@@ -8,7 +8,7 @@ import { Database, FileUp, Loader2 } from "@/components/icons";
 import { AppPageContentRegion } from "@/components/app-ui/app-page-shell";
 import { PageHeader } from "@/components/app-ui/page-sections";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
 import { cn } from "@/lib/utils";
 import finance from "@/components/finance/shared/finance-workspace.module.css";

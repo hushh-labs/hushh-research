@@ -55,7 +55,7 @@ import { trackReviewHandoffOpened } from "@/lib/observability/location-events";
 import type { OneLocationPlaceRating } from "@/lib/one-location/types";
 import { isNative } from "@/lib/capacitor/platform";
 import { cn } from "@/lib/utils";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 
 /** One row: the server's rating, with the vault's note folded in where there
  *  is one to fold. */

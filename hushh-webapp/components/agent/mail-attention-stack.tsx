@@ -13,7 +13,7 @@ import {
   type MailAttentionItem,
 } from "@/lib/agent/use-mail-attention";
 import { formatRelativeTime } from "@/lib/format/relative-time";
-import { SEMANTIC_ROLE_CLASSES } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { SEMANTIC_ROLE_CLASSES } from "@hushh/morphy/tokens/semantic-roles";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { cn } from "@/lib/utils";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";

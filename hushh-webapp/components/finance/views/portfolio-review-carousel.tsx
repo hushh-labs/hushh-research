@@ -8,7 +8,7 @@ import {
   formatSavedPortfolioMoney,
   resolveModelCurrency,
 } from "@/lib/finance/market-value-format";
-import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
+import { useMediaQuery } from "@hushh/morphy/ui/use-media-query";
 import { portfolioDownsideFacts } from "./portfolio-analysis-facts";
 import type { DashboardViewModel } from "./dashboard-data-mapper";
 

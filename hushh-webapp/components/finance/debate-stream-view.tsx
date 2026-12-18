@@ -1,9 +1,9 @@
 "use client";
 
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { Loader2, AlertCircle, RefreshCw, X, WifiOff, ShieldAlert, Clock, CheckCircle2 } from "@/components/icons";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import { setKaiVaultOwnerToken } from "@/lib/services/finance-service";
 import { type AnalysisHistoryEntry } from "@/lib/services/finance-history-service";
 import { type DecisionResult } from "./views/decision-card";
@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import {
   Card as MorphyCard,
   CardContent as MorphyCardContent,
-} from "@/lib/morphy-ux/card";
+} from "@hushh/morphy/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import type { KaiHomeInsightsV2 } from "@/lib/services/api-service";

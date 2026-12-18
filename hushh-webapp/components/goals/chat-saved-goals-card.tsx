@@ -1,9 +1,9 @@
 "use client";
 
-import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import type { Goal } from "@/lib/goals/goal-model";

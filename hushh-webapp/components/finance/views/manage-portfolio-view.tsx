@@ -20,8 +20,8 @@ import { Kbd } from "@/components/ui/kbd";
 
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { cn } from "@/lib/utils";
-import { Card, CardContent, CardHeader, CardTitle } from "@/lib/morphy-ux/card";
-import { Button } from "@/lib/morphy-ux/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@hushh/morphy/ui/card";
+import { Button } from "@hushh/morphy/ui/button";
 import { useStepProgress } from "@/lib/progress/step-progress-context";
 import { useVault } from "@/lib/vault/vault-context";
 import { useAuth } from "@/lib/firebase";

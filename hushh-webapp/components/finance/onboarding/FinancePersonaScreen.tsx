@@ -3,8 +3,8 @@
 import { Shield, TrendingUp, LineChart, type LucideIcon } from "@/components/icons";
 
 import type { RiskProfile } from "@/lib/services/finance-profile-service";
-import { Button } from "@/lib/morphy-ux/button";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Button } from "@hushh/morphy/ui/button";
+import { Icon } from "@hushh/morphy/ui";
 import { cn } from "@/lib/utils";
 
 const PERSONA_CONFIG: Record<

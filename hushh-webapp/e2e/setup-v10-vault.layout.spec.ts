@@ -52,7 +52,7 @@ test.beforeAll(async () => {
         "@/lib/firebase/config",
         "@/lib/flows/delete-account",
       ].map(find => ({ find, replacement: boundaries })),
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: {

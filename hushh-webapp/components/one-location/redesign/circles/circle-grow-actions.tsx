@@ -15,7 +15,7 @@
  * introduced here — joining a Circle stays relationship-consent only.
  */
 
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 import { Check, Loader2, Send, Share2, UserPlus } from "@/components/icons";
@@ -27,7 +27,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
-import { AdaptiveSheetContent as UnscopedAdaptiveSheetContent, TaskSurfaceToolbar, TaskSurfaceBody, TaskSurfaceFooter, taskSurfaceStyles } from "@/lib/morphy-ux/ui/task-surfaces";
+import { AdaptiveSheetContent as UnscopedAdaptiveSheetContent, TaskSurfaceToolbar, TaskSurfaceBody, TaskSurfaceFooter, taskSurfaceStyles } from "@hushh/morphy/ui/task-surfaces";
 import { SheetCount, SheetSearch } from "@/components/app-ui/sheet-parts";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { EmptyState } from "@/components/one-location/redesign/primitives";

@@ -42,7 +42,7 @@ vi.mock("sonner", () => ({
   toast: { error: mocks.toastError, success: mocks.toastSuccess, warning: mocks.toastWarning },
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { promise: vi.fn() } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { promise: vi.fn() } }));
 
 vi.mock("next/navigation", () => ({
   useRouter: () => ({

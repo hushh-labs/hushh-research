@@ -35,7 +35,7 @@ test.beforeAll(async () => {
     resolve: {
       alias: [
         ...STUBBED.map((find) => ({ find, replacement: boundaries })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
-import { SectionCard } from "@/lib/morphy-ux/ui/surface-primitives";
+import { SectionCard } from "@hushh/morphy/ui/surface-primitives";
 import { CalendarInsightsService, type PastMeetings } from "@/lib/services/calendar-insights-service";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
 import styles from "./calendar-insights.module.css";

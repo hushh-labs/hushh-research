@@ -1,7 +1,7 @@
 "use client";
 
 import { X } from "@/components/icons";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 
 /**
  * The reason voice failed to start -- mic permission denied, no device, the

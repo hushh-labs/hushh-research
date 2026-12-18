@@ -1,10 +1,10 @@
 "use client";
 import { useId, useMemo } from "react";
 import { OnboardingStepper } from "@/components/app-ui/onboarding-stepper";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { SectionLabel } from "@/components/app-ui/typography";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";

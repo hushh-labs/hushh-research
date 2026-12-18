@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import Image from "next/image";
 import Link from "next/link";
 import { Capacitor } from "@capacitor/core";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 
 import { ConnectorBrandMark, type ConnectorBrand } from "@/components/agent/connector-brand-mark";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
@@ -73,7 +73,7 @@ import {
   peekCoreAgentMarkdownFile,
   type CoreAgentMarkdownId,
 } from "@/lib/pkm/agent-core-markdown-files";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { ApiService } from "@/lib/services/api-service";
 import {
   captureNativeCameraPhoto,

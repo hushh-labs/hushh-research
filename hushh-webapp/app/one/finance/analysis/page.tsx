@@ -7,7 +7,7 @@ import { ArrowLeft, Loader2, X } from "@/components/icons";
 import { ClientRedirect } from "@/components/navigation/client-redirect";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 
 import { AppPageContentRegion } from "@/components/app-ui/app-page-shell";
 import { KaiWorkspaceHeader } from "@/components/finance/finance-workspace-header";
@@ -25,8 +25,8 @@ import { HistoryDebateReplay } from "@/components/finance/views/history-debate-r
 import { HistoryDetailView } from "@/components/finance/views/history-detail-view";
 import { StockComparisonPreview } from "@/components/finance/cards/stock-comparison-preview";
 import { SymbolAvatar } from "@/components/finance/shared/symbol-avatar";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
+import { Icon } from "@hushh/morphy/ui";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { ChevronDown } from "@/components/icons";
 import { useAuth } from "@/lib/firebase/auth-context";

@@ -4,7 +4,7 @@ import { Children, createContext, isValidElement, useContext, useEffect, useRef,
 import { useRouter } from "next/navigation";
 import { Check, Copy } from "@/components/icons";
 import { classifyChatHref, formatBareUrlLabel, isBareChatLink, parseInAppMailActionHref } from "@/lib/agent/chat-links";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { openExternalUrl } from "@/lib/utils/browser-navigation";
 import { cn } from "@/lib/utils";
 

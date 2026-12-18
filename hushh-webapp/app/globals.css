@@ -37,8 +37,8 @@
  * this entry the wash and hairline utilities it owns are never emitted and a
  * status pill loses its fill entirely.
  */
-@source "../lib/morphy-ux/tokens/semantic-roles.ts";
-@source "../lib/morphy-ux/tokens/one-typography.ts";
+@source "../packages/morphy/src/tokens/semantic-roles.ts";
+@source "../packages/morphy/src/tokens/one-typography.ts";
 
 /* Portaled connector and shared overlay classes must be present in the first
  * stylesheet, including in ignored development worktrees where automatic
@@ -1162,7 +1162,7 @@ html.native-keyboard-inset.kb-open
    *
    * The sluggishness had a larger and better-understood cause, now fixed: the
    * page-enter reveal staggered 14ms PER ELEMENT across up to 140 of them,
-   * a ~2s tail. See lib/morphy-ux/hooks/use-page-enter.ts.
+   * a ~2s tail. See packages/morphy/src/ui/hooks/use-page-enter.ts.
    *
    * Retune this only after the passkey coupling is understood. Shipping a
    * duplicate passkey prompt to make screens feel quicker is not a trade worth
@@ -1234,7 +1234,7 @@ html.native-keyboard-inset.kb-open
   --motion-side-pane-enter-ease: var(--motion-curve-enter);
   --motion-side-pane-exit-ease: var(--motion-curve-exit);
 
-  /* Drawer spring: SPRING_PRESETS.drawer in lib/motion/closed-form-spring.ts,
+  /* Drawer spring: SPRING_PRESETS.drawer in packages/morphy/src/physics/closed-form-spring.ts,
    * emitted by springLinearEasing() (critically damped, 0.38 s response).
    * Gesture releases run the same spring in script, seeded with velocity. */
   --motion-spring-drawer-duration: 455ms;
@@ -9278,7 +9278,7 @@ svg[data-canonical-icon="true"] {
  * The alarm rings and the breathing core of the SOS hold control. These used to
  * live in an inline <style> block inside sos-panel.tsx, which made the SOS
  * screen the only surface in the app running its own motion engine (see the
- * "one driver per concern" rule in lib/morphy-ux/README.md). They are declared
+ * "one driver per concern" rule in packages/morphy/README.md). They are declared
  * here so the SOS screen shares the app's single motion source, and so the
  * reduced-motion guard below cannot be forgotten by a future edit.
  * ------------------------------------------------------------------------- */
@@ -10165,7 +10165,7 @@ html.native-android [data-app-pane-material="profile"] {
 /* ==========================================================================
  * UNIFORM ROUTE TRANSITION — Native View Transitions + Direction-Aware HIG Motion
  * --------------------------------------------------------------------------
- * The single driver (lib/morphy-ux/hooks/use-route-transition.ts) classifies
+ * The single driver (packages/morphy/src/ui/hooks/use-route-transition.ts) classifies
  * every route switch into a spatial direction on <html> (`data-route-direction`:
  * `tab-forward` | `tab-back` | `push` | `pop` | `crossfade`):
  *

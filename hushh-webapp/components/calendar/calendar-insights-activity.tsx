@@ -8,7 +8,7 @@ import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vau
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { calendarRefreshKey } from "@/lib/calendar/calendar-refresh";
 import { CacheService } from "@/lib/services/cache-service";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
 import { archiveDay, firstFocusSlot, insightAttendees, insightKey, insightsFixes, insightsWeek,
   isArchiveMeeting, matchesArchive, topInsightPeople, type InsightEvent } from "@/lib/calendar/calendar-insights-model";

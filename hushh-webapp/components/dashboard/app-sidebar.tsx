@@ -13,7 +13,7 @@ import {
   SidebarMenuBadge,
   SidebarHeader,
 } from "@/components/ui/sidebar";
-import { HushhMark, Icon, SidebarMenuButton } from "@/lib/morphy-ux/ui";
+import { HushhMark, Icon, SidebarMenuButton } from "@hushh/morphy/ui";
 import { buildConsentCenterHref } from "@/lib/consent/consent-sheet-route";
 import { useConsentPendingSummaryCount } from "@/lib/consent/use-consent-pending-summary-count";
 import { KAI_MARKET_PATH, ROUTES } from "@/lib/navigation/routes";

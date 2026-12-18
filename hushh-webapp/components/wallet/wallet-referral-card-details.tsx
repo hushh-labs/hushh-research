@@ -11,7 +11,7 @@ import { WalletCardQr } from "@/components/wallet-card/wallet-card-qr";
 import {
   copyWalletCardLink,
 } from "@/components/wallet-card/wallet-card-share";
-import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button, morphyToast } from "@hushh/morphy/ui/morphy";
 import { withNativeFeedbackScope } from "@/lib/capacitor/native-feedback-sink";
 import type { ReferralSummary } from "@/lib/services/referral-service";
 import { WalletCardService } from "@/lib/services/wallet-card-service";

@@ -190,7 +190,7 @@ import { CACHE_KEYS } from "@/lib/services/cache-service";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { useFeedPendingConsentRefresh } from "@/lib/feed/use-feed-live-refresh";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { Button as ActionButton } from "@/components/ui/button";
 import { useArmedAction } from "@/lib/ui/use-armed-action";
 import { buildRiaClientWorkspaceRoute, ROUTES } from "@/lib/navigation/routes";
@@ -198,7 +198,7 @@ import {
   buildConsentCenterTabRoute,
   TOP_SHELL_TAB_REGISTRY,
 } from "@/lib/navigation/top-shell-tabs";
-import { SwipeViews } from "@/lib/morphy-ux/ui/swipe-views";
+import { SwipeViews } from "@hushh/morphy/ui/swipe-views";
 import { cn } from "@/lib/utils";
 import {
   bundleAllowLabel,

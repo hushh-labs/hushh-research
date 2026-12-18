@@ -17,7 +17,7 @@ import * as React from "react";
 import Link from "next/link";
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "./material-ripple";
 import { useSidebar } from "@/components/ui/sidebar";
 
 // ============================================================================

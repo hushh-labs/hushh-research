@@ -11,7 +11,7 @@ import {
   SettingsGroup,
   SettingsRow,
 } from "@/components/app-ui/settings-ui";
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
 import { PORTFOLIO_REVIEW_DISCLOSURE } from "@/lib/finance-sharing/portfolio-review-authorization";
 import type {
   PortfolioFreshness,

@@ -13,7 +13,7 @@ import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import calendarType from "@/components/calendar/calendar-presentation.module.css";
 import mailStyles from "@/components/gmail/mail-workspace.module.css";
 import { useAuth } from "@/hooks/use-auth";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   buildProfileGmailReturnPath,

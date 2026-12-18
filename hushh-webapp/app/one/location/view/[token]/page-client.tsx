@@ -26,7 +26,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   roleClasses,
   type SemanticRole,
-} from "@/lib/morphy-ux/tokens/semantic-roles";
+} from "@hushh/morphy/tokens/semantic-roles";
 import { usePublicLocationInvite } from "@/lib/one-location/use-public-location-invite";
 import type {
   OneLocationPublicInvite,

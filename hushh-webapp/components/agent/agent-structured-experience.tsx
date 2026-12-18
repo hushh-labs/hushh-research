@@ -75,7 +75,7 @@ import {
   UserRound,
 } from "@/components/icons";
 
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import type {
   AgentStructuredExperience,
   EvidenceBriefExperience,
@@ -89,7 +89,7 @@ import type {
 } from "@/lib/agent/agui-structured-experiences";
 import { parseAgentActivityExperience } from "@/lib/agent/agui-structured-experiences";
 import type { WorkspaceConnectorProvider } from "@/lib/agent/connector-read-receipt";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 
 export const AgentPersonSelectionContext = createContext<
   ((handle: string, name: string, sourceTool: PersonSelectionSourceTool) => void) | null

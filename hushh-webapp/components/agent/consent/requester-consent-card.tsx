@@ -16,7 +16,7 @@
  */
 import { createContext, type ReactNode } from "react";
 import { CheckCircle2, Clock, MinusCircle } from "@/components/icons";
-import { SEMANTIC_ROLE_CLASSES } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { SEMANTIC_ROLE_CLASSES } from "@hushh/morphy/tokens/semantic-roles";
 import { formatCommerceMoney } from "@/lib/services/scope-commerce-service";
 import { AccessEndedNotice } from "./access-ended-notice";
 import {

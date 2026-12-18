@@ -62,7 +62,7 @@ import {
 import { RiaOnboardingDraftLocalService } from "@/lib/services/ria-onboarding-draft-local-service";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { DeviceResourceCacheService } from "@/lib/services/device-resource-cache-service";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { ROUTES } from "@/lib/navigation/routes";
 import {
   mapRiaStatusToReviewProps,

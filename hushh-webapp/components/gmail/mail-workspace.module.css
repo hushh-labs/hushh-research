@@ -1,6 +1,6 @@
 /* Mail adopts Connect's compact roles; shared chrome keeps its own frame. */
 .typography {
-  composes: scale from "../../lib/morphy-ux/ui/connect-type-scale.module.css";
+  composes: scale from "../../packages/morphy/src/ui/connect-type-scale.module.css";
   --type-helper-text-size: 12px;
   --type-helper-text-line: 18px;
   --type-page-subtitle-size: 12px;

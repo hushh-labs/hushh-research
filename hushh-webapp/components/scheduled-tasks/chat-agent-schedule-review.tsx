@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import type { PodScheduleProposal } from "@/lib/agent/pod-schedule-proposal";
 import type { Goal } from "@/lib/goals/goal-model";
 import { GoalsPkmService } from "@/lib/services/goals-pkm-service";

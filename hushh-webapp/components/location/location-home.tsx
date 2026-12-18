@@ -50,19 +50,19 @@ import {
   hrefForLocationAction,
   hrefForLocationView,
 } from "@/lib/location/screen-ids";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   CARD_SURFACE,
   MUTED_TEXT,
   SUBCARD_SURFACE,
-} from "@/lib/morphy-ux/tokens/surfaces";
+} from "@hushh/morphy/tokens/surfaces";
 import {
   AvatarBubble,
   EmptyState,
   QuickPathRow,
   StatusPill,
   TaskFlowHeader,
-} from "@/lib/morphy-ux/ui/surface-primitives";
+} from "@hushh/morphy/ui/surface-primitives";
 import { ROUTES } from "@/lib/navigation/routes";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";

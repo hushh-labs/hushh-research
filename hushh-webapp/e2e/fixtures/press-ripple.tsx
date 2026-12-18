@@ -17,9 +17,9 @@ import { ShellActionSurface } from "../../components/app-ui/shell-action-surface
 import { AuthProviderButton } from "../../components/onboarding/AuthProviderButton";
 import { EmailSignInSection } from "../../components/onboarding/EmailSignInSection";
 import authStyles from "../../components/onboarding/AuthStepLight.module.css";
-import { AppleIcon, GoogleIcon } from "../../lib/morphy-ux/social-icons";
+import { AppleIcon, GoogleIcon } from "../../packages/morphy/src/ui/social-icons";
 import { Button as StockButton } from "../../components/ui/button";
-import { Button as MorphyButton } from "../../lib/morphy-ux/button";
+import { Button as MorphyButton } from "../../packages/morphy/src/ui/button";
 import {
   LOCATION_PEOPLE_ACTION_LABEL_CLASSNAME,
   LOCATION_PEOPLE_ACTION_TARGET_CLASSNAME,

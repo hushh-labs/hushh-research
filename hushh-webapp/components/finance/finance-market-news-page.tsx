@@ -26,7 +26,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { KaiMarketHomeResourceService } from "@/lib/finance/finance-market-home-resource";
 import { KaiMarketNewsResourceService } from "@/lib/finance/finance-market-news-resource";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { normalizeStaticExportPathname, ROUTES } from "@/lib/navigation/routes";
 import {
   MarketNewsSnapshotChangedError,

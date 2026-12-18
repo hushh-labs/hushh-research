@@ -4,9 +4,9 @@ import { useRouter } from "next/navigation";
 import { LineChart } from "@/components/icons";
 
 import { SymbolAvatar } from "@/components/finance/shared/symbol-avatar";
-import { Card as MorphyCard, CardContent as MorphyCardContent } from "@/lib/morphy-ux/card";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Card as MorphyCard, CardContent as MorphyCardContent } from "@hushh/morphy/ui/card";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { Icon } from "@hushh/morphy/ui";
 import { openExternalUrl } from "@/lib/utils/browser-navigation";
 import { cn } from "@/lib/utils";
 

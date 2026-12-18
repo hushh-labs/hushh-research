@@ -2,8 +2,8 @@ import {
   SEMANTIC_ROLE_CLASSES,
   type SemanticRole,
   type SemanticRoleClasses,
-} from "@/lib/morphy-ux/tokens/semantic-roles";
-import type { SurfaceAccent, SurfaceTone } from "@/lib/morphy-ux/surfaces";
+} from "@hushh/morphy/tokens/semantic-roles";
+import type { SurfaceAccent, SurfaceTone } from "@hushh/morphy/ui/surfaces";
 
 export const A2UI_CAPABILITY_ACCENTS = [
   "neutral",

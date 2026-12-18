@@ -106,7 +106,7 @@ vi.mock("@/lib/voice/location-voice-actions", () => ({
 vi.mock("@/lib/one-voice/session-store", () => ({
   useVoiceToolEffects: () => undefined,
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: harness.toast }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: harness.toast }));
 
 import { ShareLocationFlow } from "@/components/location/share/share-location-flow";
 

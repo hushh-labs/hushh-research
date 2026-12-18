@@ -55,7 +55,7 @@ import {
   useLocationSharingState,
   useOneLocationStateSnapshot,
 } from "@/lib/location/sharing-state";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { buildBackgroundShareSession } from "@/lib/one-location/background-share";
 import { syncBackgroundShare } from "@/lib/one-location/background-share-runtime";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";

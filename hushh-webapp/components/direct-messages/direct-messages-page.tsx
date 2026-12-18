@@ -54,7 +54,7 @@ import { ConnectionsService, type ConnectionSummaryEntry } from "@/lib/services/
 import { subscribeToConnectionGraphChanges } from "@/lib/connections/connection-graph-events";
 import { DirectMessageEmojiPicker } from "@/components/direct-messages/direct-message-emoji-picker";
 import { MessageReactionMenu } from "@/components/app-ui/message-reaction-menu";
-import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
+import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
 import {
   SWIPE_REPLY_THRESHOLD_PX,
   useSwipeToReply,
@@ -96,9 +96,9 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { Button as AppButton } from "@/components/ui/button";
-import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   Archive,
@@ -152,9 +152,9 @@ import {
 } from "@/lib/navigation/routes";
 import { requestAgentConversationAfterRoute } from "@/lib/agent/agent-voice-settings";
 import { useBackLayer } from "@/lib/navigation/back-layers";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
-import { EmptyState } from "@/lib/morphy-ux/ui/surface-primitives";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
+import { EmptyState } from "@hushh/morphy/ui/surface-primitives";
 import { cn } from "@/lib/utils";
 
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";

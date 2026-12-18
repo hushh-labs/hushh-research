@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Cloud, Database, Eye, LockKeyhole, PauseCircle, type LucideIcon } from "@/components/icons";
 
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 /**
  * The last stretch of setup, in plain language (dev-only, Workstream D3/D5).

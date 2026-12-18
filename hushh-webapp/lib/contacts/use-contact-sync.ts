@@ -40,7 +40,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { useTypographyToast } from "@/lib/morphy-ux/ui/use-typography-toast";
+import { useTypographyToast } from "@hushh/morphy/ui/use-typography-toast";
 import { contactCountBucket } from "./contact-count-bucket";
 import { useGoogleContactSync, type GoogleContactSyncController } from "./use-google-contact-sync-session";
 

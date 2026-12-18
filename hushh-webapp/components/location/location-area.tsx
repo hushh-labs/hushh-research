@@ -60,12 +60,12 @@ import {
   type LocationAction,
   type LocationView,
 } from "@/lib/location/screen-ids";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import {
   EmptyState,
   TaskFlowHeader,
-} from "@/lib/morphy-ux/ui/surface-primitives";
+} from "@hushh/morphy/ui/surface-primitives";
 import { OneLocationService } from "@/lib/one-location/service";
 import { useVault } from "@/lib/vault/vault-context";
 

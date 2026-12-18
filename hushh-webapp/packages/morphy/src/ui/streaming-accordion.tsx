@@ -31,7 +31,7 @@ import type { LucideIcon } from "@/components/icons";
 
 import { cn } from "./cn";
 import { StreamingCursor } from "./streaming-cursor";
-import { Icon } from "@/lib/morphy-ux/ui/icon";
+import { Icon } from "./icon";
 import {
   createParserContext,
   formatJsonChunk,

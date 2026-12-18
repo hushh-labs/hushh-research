@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 
-import { prefersReducedMotion } from "@/lib/morphy-ux/gsap";
+import { prefersReducedMotion } from "@hushh/morphy/ui/gsap";
 import { cn } from "@/lib/utils";
 import type { AgentVoiceStatus } from "@/lib/agent/agent-voice-state";
 

@@ -19,7 +19,7 @@ import {
   SurfaceCardHeader,
   SurfaceCardTitle,
 } from "@/components/app-ui/surfaces";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import {
   humanizeA2uiCopy,
   humanizeA2uiStatusLabel,

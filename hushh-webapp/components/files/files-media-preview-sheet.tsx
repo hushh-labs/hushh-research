@@ -37,8 +37,8 @@ import {
 } from "@/lib/files/ooxml-preview-parser";
 import { openBytesInSystemViewer } from "@/lib/files/open-native-file-viewer";
 import type { FileEntry } from "@/lib/files/service";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
+import { SegmentedTabs } from "@hushh/morphy/ui";
 import { cn } from "@/lib/utils";
 
 export type MediaPreviewKind =

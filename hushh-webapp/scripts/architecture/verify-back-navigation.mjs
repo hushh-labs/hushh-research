@@ -76,7 +76,7 @@ export async function verifyBackNavigation(root, stamp = false, index = createUi
     if (!byPath.has(pathname)) byPath.set(pathname, entry);
   }
   const sources = new Map();
-  for (const dir of ['app','components','lib']) {
+  for (const dir of ['app','components','lib','packages']) {
     for (const file of index.files) {
       if (!file.startsWith(path.join(root, dir) + path.sep) || file.split(path.sep).includes('__tests__') || !/\.[jt]sx?$/.test(file)) continue;
       sources.set(path.relative(root, file).split(path.sep).join('/'), index.read(file));

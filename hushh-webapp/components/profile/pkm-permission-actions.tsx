@@ -1,5 +1,5 @@
 "use client";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { Switch } from "@/components/ui/switch";
 import { EyeIcon as Eye } from "@/components/icons";
 import { ScopeTariffEditor } from "@/components/consent/scope-tariff-editor";

@@ -2,7 +2,7 @@
 // GSAP Helpers for Morphy (Material 3 expressive inspired)
 // =============================================================================
 
-import { motionDefaults, motionEasings } from "./motion";
+import { motionDefaults, motionEasings } from "../tokens/motion";
 
 type GSAPCore = {
   to: (target: unknown, vars: Record<string, unknown>) => unknown;

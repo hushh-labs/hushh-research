@@ -7,7 +7,7 @@ vi.mock("@/lib/vault/vault-context", () => ({ useVault: () => ({ vaultKey: mocks
 vi.mock("@/components/vault/vault-unlock-dialog", () => ({ VaultUnlockDialog: () => null }));
 vi.mock("@/lib/one-location/service", () => ({ OneLocationService: { listRecipientsPage: mocks.directory, getState: mocks.state } }));
 vi.mock("@/lib/wallet/wallet-card-share", () => ({ openWalletCardShare: mocks.open }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: { error: mocks.error } }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: { error: mocks.error } }));
 import { WalletSharedCardMessage } from "@/components/wallet/wallet-shared-card-message";
 const props = { content: "encrypted-card-envelope", peerPersonRef: "person-alice", senderIsViewer: false };
 const card = { pan: "4111111111111111", cardholderName: "Alice", brand: "visa" as const, expiryMonth: 4, expiryYear: 2030, issuingRegion: "US" };

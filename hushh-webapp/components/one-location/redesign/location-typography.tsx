@@ -1,6 +1,6 @@
 "use client";
 
-import { ConnectTypeScale } from "@/lib/morphy-ux/ui/connect-type-scale";
+import { ConnectTypeScale } from "@hushh/morphy/ui/connect-type-scale";
 import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 
 const LocationTypographyContext = createContext(false);

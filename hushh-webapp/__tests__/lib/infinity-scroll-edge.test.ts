@@ -7,7 +7,7 @@ import {
   INFINITY_SCROLL_STAGE_ATTR,
   resolveInfinityMaskTarget,
   syncInfinityScrollElement,
-} from "@/lib/morphy-ux/infinity-scroll-edge";
+} from "@hushh/morphy/ui/infinity-scroll-edge";
 
 function defineScrollGeometry(
   el: HTMLElement,

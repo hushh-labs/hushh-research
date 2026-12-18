@@ -27,8 +27,8 @@ import {
   PieChart,
   Wallet,
 } from "@/components/icons";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
+import { Icon } from "@hushh/morphy/ui";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PortfolioReviewHoldingsTable } from "@/components/finance/holdings/portfolio-review-holdings-table";

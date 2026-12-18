@@ -7,7 +7,7 @@ import type { StockHistoryLoader } from "@/lib/finance/stock-history-resource";
 import { isMarketSessionOpen } from "@/lib/finance/use-live-market-quotes";
 import type { PublicStockQuote } from "@/lib/services/public-stock-quote";
 import { isNetworkOnline } from "@/lib/runtime/network-status";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 export type { StockHistoryLoader } from "@/lib/finance/stock-history-resource";
 

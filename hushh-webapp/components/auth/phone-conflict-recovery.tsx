@@ -1,5 +1,5 @@
 import { useState, type CSSProperties } from "react";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { kaiAppCardTitleClassName } from "@/components/finance/shared/finance-typography";
 import type { LinkedDeletionPreparation } from "@/lib/services/phone-recovery-service";
 import { cn } from "@/lib/utils";

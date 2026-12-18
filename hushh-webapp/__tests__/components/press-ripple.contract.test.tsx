@@ -33,12 +33,12 @@ import { AppStreamSection } from "@/components/app-ui/stream-progress-panel";
 import { AuthProviderButton } from "@/components/onboarding/AuthProviderButton";
 import { IntroStep } from "@/components/onboarding/IntroStep";
 import { Button as StockButton } from "@/components/ui/button";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 
 vi.mock("@/components/onboarding/OnboardingHeroBackground", () => ({
   OnboardingHeroBackground: () => null,
 }));
-vi.mock("@/lib/morphy-ux/gsap", () => ({
+vi.mock("@hushh/morphy/ui/gsap", () => ({
   getGsap: vi.fn(async () => null),
 }));
 
@@ -203,7 +203,7 @@ describe("scanners (negative controls)", () => {
 
 describe("no bounce", () => {
   it("keeps press scale and springs out of every app source", () => {
-    const offenders = ["app", "components", "lib"]
+    const offenders = ["app", "components", "lib", "packages"]
       .flatMap(listSourceFiles)
       .filter((file) => file.endsWith(".ts") || file.endsWith(".tsx"))
       .flatMap((file) =>
@@ -213,7 +213,7 @@ describe("no bounce", () => {
   });
 
   it("keeps active transforms limited to the specified Chat and mentor onboarding controls", () => {
-    const offenders = ["app", "components", "lib"]
+    const offenders = ["app", "components", "lib", "packages"]
       .flatMap(listSourceFiles)
       .filter((file) => file.endsWith(".css"))
       .flatMap((file) =>
@@ -361,7 +361,7 @@ describe("named buttons from the founder report", () => {
     expect(authStep).toMatch(/authOptions\.map\(\(option\) => \(\s*<AuthProviderButton/);
     expect(findBounceClasses(authStep)).toEqual([]);
     expect(read("components/onboarding/AuthProviderButton.tsx")).toContain(
-      'from "@/lib/morphy-ux/button"',
+      'from "@hushh/morphy/ui/button"',
     );
 
     render(

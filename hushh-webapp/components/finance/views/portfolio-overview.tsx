@@ -8,7 +8,7 @@ import { PortfolioValueCard } from "@/components/finance/cards/portfolio-value-c
 import { allocationColor } from "@/lib/finance/allocation-colors";
 import { cn } from "@/lib/utils";
 import { formatSavedPortfolioMoney, resolvePortfolioCurrency } from "@/lib/finance/market-value-format";
-import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
+import { useMediaQuery } from "@hushh/morphy/ui/use-media-query";
 import type { KaiPortfolioSection } from "@/lib/navigation/routes";
 import styles from "@/components/finance/shared/finance-workspace.module.css";
 import type { DashboardViewModel } from "./dashboard-data-mapper";

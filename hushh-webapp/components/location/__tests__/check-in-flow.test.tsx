@@ -75,7 +75,7 @@ vi.mock("@/lib/location/sharing-state", () => ({
 vi.mock("@/lib/one-location/encryption", () => ({
   encryptLocationForRecipient: vi.fn(),
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: toast }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: toast }));
 vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
 }));

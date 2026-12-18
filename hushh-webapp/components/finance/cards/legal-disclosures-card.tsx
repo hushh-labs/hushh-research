@@ -16,10 +16,10 @@
 import { useState } from "react";
 import { FileText, ChevronDown, ChevronUp, Shield, Scale } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { Card, CardContent, CardHeader, CardTitle } from "@/lib/morphy-ux/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@hushh/morphy/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/lib/morphy-ux/button";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Button } from "@hushh/morphy/ui/button";
+import { Icon } from "@hushh/morphy/ui";
 import {
   Collapsible,
   CollapsibleContent,

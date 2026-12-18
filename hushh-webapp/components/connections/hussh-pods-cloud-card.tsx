@@ -22,7 +22,7 @@ import {
 } from "@/lib/auth/session-owner";
 import { useAuth } from "@/hooks/use-auth";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
-import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button, morphyToast } from "@hushh/morphy/ui/morphy";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import {

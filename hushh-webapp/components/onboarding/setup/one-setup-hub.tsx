@@ -29,7 +29,7 @@ import { AccountIdentityService } from "@/lib/services/account-identity-service"
 import { useInitialContacts } from "@/components/onboarding/initial-contacts-bridge";
 import { InitialContactsOnboardingService as InitialContacts } from "@/lib/services/initial-contacts-onboarding-service";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import styles from "./one-setup-hub.module.css";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { isPersonalAgentReadyFromCachedFeed } from "@/lib/feed/personal-agent-readiness";

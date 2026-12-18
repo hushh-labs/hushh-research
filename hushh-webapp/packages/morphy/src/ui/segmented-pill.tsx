@@ -2,12 +2,12 @@
 
 import * as React from "react";
 
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "./material-ripple";
 import {
   createPointerVelocityTracker,
   runCompositorTransformSpring,
   type SpringDriverHandle,
-} from "@/lib/motion/closed-form-spring";
+} from "../physics/closed-form-spring";
 import { cn } from "@/lib/utils";
 import { appHaptic } from "@/lib/capacitor/app-haptics";
 

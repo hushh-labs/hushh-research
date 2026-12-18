@@ -600,7 +600,7 @@ describe("cloud step placement states", () => {
   it("hides legacy Prior cloud source-pod retirement on Dev Private Sandbox (ace) and fires a one-time modular toast instead of a lingering top pill", async () => {
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");
 
-    const { morphyToast } = await import("@/lib/morphy-ux/morphy");
+    const { morphyToast } = await import("@hushh/morphy/ui/morphy");
     const { __resetSandboxCutoverToastForTests } = await import(
       "@/lib/one/sandbox-cutover-toast"
     );

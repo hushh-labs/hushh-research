@@ -39,7 +39,7 @@ test.beforeAll(async () => {
     ],
     resolve: { alias: [
       { find: "@/lib/services/api-service", replacement: path.join(root, "e2e/fixtures/press-ripple-boundaries.ts") },
-      { find: "@", replacement: root },
+      { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
     ] },
     define: {
       "process.env.NODE_ENV": JSON.stringify("production"),

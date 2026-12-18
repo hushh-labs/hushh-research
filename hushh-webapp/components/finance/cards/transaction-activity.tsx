@@ -29,7 +29,7 @@ import {
   SurfaceCardTitle,
   SurfaceInset,
 } from "@/components/app-ui/surfaces";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 
 import { formatSavedPortfolioMoney as formatCurrency } from "@/lib/finance/market-value-format";
 // =============================================================================

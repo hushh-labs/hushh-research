@@ -1,6 +1,6 @@
 "use client";
 
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import { NativeLocationLayer } from "./redesign/native-location-workspace";
 import { SavedLocationCategoryIcon, savedLocationCategoryPresentation } from "./saved-location-category-icon";
 import { checkedInPlaceCategory, type CheckedInPlaceCategory } from "@/lib/one-location/nearby-places";

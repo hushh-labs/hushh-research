@@ -14,7 +14,7 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import { Home } from "@/components/icons";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import { KAI_MARKET_PATH, ROUTES } from "@/lib/navigation/routes";
 
 const pathNameMap: Record<string, string> = {

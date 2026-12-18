@@ -40,7 +40,7 @@ import { SOS_SEND_INTENT_MAX_AGE_MS, SOS_SEND_EXPIRED_MESSAGE } from "@/lib/one-
 // render clock. Keep production motion in location-switch.layout.spec.ts and
 // one-location-people-rows.layout.spec.ts, which inspect actual browser frames.
 // Do not mock operation/gesture owners or relax the behavioral assertions here.
-vi.mock("@/lib/morphy-ux/hooks/use-page-enter", () => ({
+vi.mock("@hushh/morphy/ui/hooks/use-page-enter", () => ({
   usePageEnterAnimation: () => undefined,
 }));
 
@@ -351,7 +351,7 @@ vi.mock("@/components/vault/vault-lock-guard", () => ({
 // Location redesign uses SwipeViews for its route-owned tabs. This suite tests
 // the Location views, so replace the browser viewport primitive with controls
 // that simulate a swipe by reporting the selected tab upward.
-vi.mock("@/lib/morphy-ux/ui/swipe-views", () => ({
+vi.mock("@hushh/morphy/ui/swipe-views", () => ({
   SwipeViews: ({
     children,
     options,

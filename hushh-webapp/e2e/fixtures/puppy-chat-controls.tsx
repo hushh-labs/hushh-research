@@ -9,8 +9,8 @@ import { AgentDockPortal, AgentDockProvider, AgentDockVoiceBoundary } from "../.
 import { AgentBarSurface, RetainedAgentBar } from "../../components/agent/agent-bar-surface";
 
 import { PrivatePuppyInferencePanel } from "../../components/agent/private-puppy-inference-panel";
-import { useMediaQuery } from "../../lib/morphy-ux/use-media-query";
-import { SegmentedControl } from "../../lib/morphy-ux/ui/segmented-control";
+import { useMediaQuery } from "../../packages/morphy/src/ui/use-media-query";
+import { SegmentedControl } from "../../packages/morphy/src/ui/segmented-control";
 
 /** Render the real saved transcript and portalled controls against both header sizes. */
 function MainChat() {

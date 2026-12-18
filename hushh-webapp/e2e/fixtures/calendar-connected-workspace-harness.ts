@@ -40,7 +40,7 @@ export function registerCalendarConnectedFixture() {
         { find: /^(?:@\/lib\/services\/|\.\/)auth-service$/, replacement: boundary },
         { find: "@/lib/services/private-agent-specialist-chat", replacement: boundary },
         { find: "next/navigation", replacement: boundary },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       build: { outDir, emptyOutDir: false, lib: { entry: path.join(root, "e2e/fixtures/calendar-connected-workspace.tsx"), name: "CalendarFixture", formats: ["iife"], fileName: () => "fixture.js" } },

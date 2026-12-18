@@ -24,8 +24,8 @@ import {
   ConnectionsService,
   type ConnectionSummaryEntry,
 } from "@/lib/services/connections-service";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import type { EmailDraftPrimaryAction, GmailSendReadiness } from "@/lib/agent/email-draft-tool-result";
 import { deliveryFailure, recipientProblem } from "@/components/agent/email-draft-delivery";
 import { EmailDraftGmailNotice, useGmailSendGap, type GmailSendGap } from "@/components/agent/email-draft-gmail-readiness";
