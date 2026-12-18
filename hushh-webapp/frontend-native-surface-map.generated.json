@@ -6307,10 +6307,14 @@
       "voice_action_contract_ids": [
         "messages.ask_question",
         "messages.copy_text",
+        "messages.edit_circle_description",
+        "messages.filter_people_chats",
+        "messages.people_favorite_chat",
         "messages.people_mute_chat",
         "messages.request_card",
         "messages.retry_shared_card",
         "messages.start_voice_call",
+        "messages.withdraw_location_request",
         "route.messages_connections"
       ],
       "api_dependencies": [],
@@ -12677,5 +12681,5 @@
       "thread_and_consent_contract": null
     }
   ],
-  "content_sha256": "86b7b8729af688c961334b1a59b3747bb7875cf54490a4441f76872958568d14"
+  "content_sha256": "4c0c0f52067cc7d2fc0eaef2bc252d72d452d2096b8a44bc9ea6b1d244df41a4"
 }
