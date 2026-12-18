@@ -104,6 +104,7 @@ tests/services/test_google_calendar_oauth_scopes.py
 tests/services/test_google_connection_account_binding.py
 tests/test_google_connection_routes.py
 tests/services/test_calendar_native_optional_scope.py
+tests/services/test_calendar_working_hours.py
 tests/services/test_google_calendar_guest_photo_token.py
 tests/services/test_google_calendar_event_type.py
 tests/services/test_google_calendar_profile_photos.py
