@@ -337,7 +337,7 @@ describe("the specialist tabs ask the owner's agent with a closed focus", () => 
     ).toContain("paused");
   });
 
-  it("routes a Confidential Sandbox (hussh_pods) owner's specialist tab and Memory preparation to their Private Pod, never the hub", async () => {
+  it("routes a Private Sandbox (hussh_pods) owner's specialist tab and Memory preparation to their Private Pod, never the hub", async () => {
     calls.hosting = { hostingMode: "hussh_pods", deploymentTarget: "ace", state: "active" } as never;
     calls.directReply = () => ({ cards: [], domain_manifest_drafts: [] });
     const { EmailChatService } =

@@ -35,7 +35,7 @@ _PROVIDERS = frozenset({"drive", "gmail", "contacts", "calendar"})
 def workspace_unavailable_message(connector: str) -> str:
     return (
         f"I can’t check {connector} in this session. "
-        "Open One in Confidential Sandbox or your own cloud to check access."
+        "Open One in your Private Sandbox or your own cloud to check access."
     )
 
 
