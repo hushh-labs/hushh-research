@@ -59,6 +59,7 @@ const SHEET_CONSUMERS = [
   "components/connect/circles/circle-photo-editor.tsx",
   "components/connections/contact-invitation-sheet.tsx",
   "components/design-system/core-lab-specimens.tsx",
+  "components/files/edit-memory-sheet.tsx",
   "components/files/files-markdown-document-sheet.tsx",
   "components/finance/onboarding/FinancePreferencesSheet.tsx",
   "components/finance/share/portfolio-share-sheet.tsx",
