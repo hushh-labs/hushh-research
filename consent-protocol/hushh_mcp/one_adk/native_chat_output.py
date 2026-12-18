@@ -1066,14 +1066,10 @@ def _finance_tool_a2ui_surfaces(
 ) -> list[dict[str, Any]]:
     """Zero-hop deterministic Morphy-One A2UI v1.0 auto-projection for Finance tools.
 
-    Gated behind ``one_finance_chat_semantic_brain`` so UAT/Production stay untouched
-    until Phase 4 sign-off while Dev eliminates the 2.5-4s follow-up card-emit LLM hop.
+    Projects the card directly from the tool result, removing the follow-up card-emit
+    LLM hop.
     """
     from hushh_mcp.one_adk.agui_turn_timing import record_finance_stage
-    from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
-
-    if not one_finance_chat_semantic_brain_enabled():
-        return []
 
     started = time.perf_counter()
     surfaces: list[dict[str, Any]] = []

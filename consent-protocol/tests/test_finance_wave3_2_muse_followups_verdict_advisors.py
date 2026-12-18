@@ -417,7 +417,6 @@ def test_receipt_after_model_dedups_portfolio_and_allows_in_pod_parallel(monkeyp
 
     from google.adk.models.llm_response import LlmResponse
 
-    from hushh_mcp import runtime_settings
     from hushh_mcp.one_adk.native_portfolio_context import STATE_IN_POD_PORTFOLIO_MIRROR
     from hushh_mcp.one_adk.portfolio_context_contract import (
         PORTFOLIO_CONTEXT_TOOL,
@@ -460,7 +459,6 @@ def test_receipt_after_model_dedups_portfolio_and_allows_in_pod_parallel(monkeyp
     assert list((cold_state.get(STATE_RECEIPT_PENDING) or {}).keys()) == ["call_p1"]
 
     # Case 2: In-pod mirror active -> parallel market + portfolio batch is preserved.
-    monkeypatch.setattr(runtime_settings, "one_finance_chat_semantic_brain_enabled", lambda: True)
     warm_state = {
         "hussh:user_id": "owner_1",
         "hussh:consent_token": "tok_1",
@@ -523,16 +521,14 @@ def test_synthesize_finance_follow_ups_skips_read_only_refusal_and_prioritizes_v
     assert any("META" in c for c in chips)
 
 
-def test_prerouter_slices_enforce_market_and_advisor_before_portfolio_read() -> None:
-    from hushh_mcp.one_adk.semantic_prerouter import FINANCE_ROUTE_SPECS
-
-    by_id = {spec.route_id: spec.layer3_slice for spec in FINANCE_ROUTE_SPECS}
-    stock_slice = by_id["finance.stock_verdict_debate"]
-    advisor_slice = by_id["finance.advisor_ria"]
-    assert "FIRST BEFORE any read_portfolio_context call" in stock_slice
-    assert "FinanceStockPreview for confirmation" in stock_slice
-    assert "FIRST BEFORE any read_portfolio_context call" in advisor_slice
-    assert "7-day read-only revocable" in advisor_slice
+def test_finance_skill_orders_market_and_advisor_reads_before_portfolio_read() -> None:
+    skill = (
+        Path(__file__).resolve().parents[1]
+        / "hushh_mcp/agents/one/skills/finance-and-wallet/SKILL.md"
+    ).read_text(encoding="utf-8")
+    assert skill.count("FIRST before any `read_portfolio_context` call") == 2
+    assert "FinanceStockPreview" in skill
+    assert "7-day read-only revocable" in skill
 
 
 def test_advisor_directory_opposite_personas_produce_different_order() -> None:

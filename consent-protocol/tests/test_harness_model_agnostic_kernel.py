@@ -65,12 +65,9 @@ from hushh_mcp.services.pod_commit_log import LocalObjectStore, PodCommitLog
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("finance", ["false", "true"])
 def test_three_layer_prompt_kernel_is_byte_stable_lean_and_hygiene_clean(
-    monkeypatch: pytest.MonkeyPatch, finance: str
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The Dev and UAT default used to append a second finance playbook to every turn.
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", finance)
     ctx_a = SimpleNamespace(
         state={
             STATE_EXECUTION_SURFACE: "typed_chat",
