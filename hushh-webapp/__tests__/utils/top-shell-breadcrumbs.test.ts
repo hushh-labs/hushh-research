@@ -4,6 +4,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 import {
   resolveTopShellBreadcrumb,
   resolveTopShellTitleSlot,
+  showsTopShellBackArrow,
   visibleTopShellBreadcrumbItems,
 } from "@/lib/navigation/top-shell-breadcrumbs";
 
@@ -1220,4 +1221,46 @@ it("labels the Mail entry by its rendered purpose and preserves its authored par
   expect(crumb?.backHref).toBe(ROUTES.ONE_HOME);
   const profile = resolveTopShellBreadcrumb(ROUTES.EMAIL_AGENT, new URLSearchParams({ from: ROUTES.PROFILE }));
   expect(profile?.items?.map(item => item.label)).toEqual(["Profile", "Mail Agent"]);
+});
+
+// Tab roots have no back arrow: Chat, Dashboard, Connect and Feed are peers in
+// the bottom tab bar, not children of one another. The title and the
+// declared parent (used by system Back) stay; only the visible arrow goes.
+// A nested state inside a tab (a Circle, mutuals, a Feed record) keeps it.
+describe("visible back arrow on tab roots", () => {
+  function arrow(href: string): boolean {
+    const url = new URL(href, "https://one.test");
+    return showsTopShellBackArrow(
+      url.pathname,
+      resolveTopShellBreadcrumb(url.pathname, url.searchParams, { setupDismissed: true }),
+    );
+  }
+
+  it.each([
+    "/one/connect",
+    "/one/connect?tab=all",
+    "/one/connect?tab=all&view=connections",
+    "/one/connect?tab=circles",
+    "/one/feed",
+    "/one",
+    "/",
+  ])("hides the arrow on the tab root %s", (href) => {
+    expect(arrow(href)).toBe(false);
+  });
+
+  it.each([
+    "/one/connect?tab=circles&action=circle-detail&circleId=sample",
+    "/one/connect?tab=circles&action=create-circle",
+    "/one/connect?tab=all&q=Kushal&mutuals=sample",
+    "/one/feed?analysis_id=sample",
+    "/one/feed?from=/one/profile",
+    "/one/calendar",
+    "/one/pkm",
+  ])("keeps the arrow on the nested screen %s", (href) => {
+    expect(arrow(href)).toBe(true);
+  });
+
+  it("keeps the declared parent for system Back on a tab root", () => {
+    expect(resolveTopShellBreadcrumb("/one/connect")?.backHref).toBe("/one");
+  });
 });
