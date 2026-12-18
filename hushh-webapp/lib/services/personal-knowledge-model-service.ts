@@ -1266,7 +1266,7 @@ export class PersonalKnowledgeModelService {
           Number(payload.seed_updates || 0) +
           Number(payload.enrichment_updated || 0);
         if (changeCount > 0) {
-          const { preloadTickerUniverse } = await import("@/lib/kai/ticker-universe-cache");
+          const { preloadTickerUniverse } = await import("@/lib/finance/ticker-universe-cache");
           if (params.isEffectCurrent && !params.isEffectCurrent()) return;
           await preloadTickerUniverse({ forceRefresh: true }).catch(() => undefined);
         }

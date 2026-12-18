@@ -36,7 +36,7 @@ vi.mock("@/lib/files/wiki/writer", () => ({
 import {
   buildPlaidWikiPostureSummary,
   syncPlaidPostureToPersonalWiki,
-} from "@/lib/kai/plaid-vault/wiki-posture-sync";
+} from "@/lib/finance/plaid-vault/wiki-posture-sync";
 
 const SYNTHETIC_FINANCIAL = {
   connections_v1: {

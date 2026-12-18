@@ -87,14 +87,14 @@ const REQUIRED_CANONICAL_ROUTES = {
   RIA_CLIENTS: "/ria/clients",
   RIA_REQUESTS: "/ria/requests",
   RIA_SETTINGS: "/ria/settings",
-  KAI_HOME: "/one/kai?tab=market",
+  KAI_HOME: "/one/finance?tab=market",
   ONE_SETUP: "/one/setup",
   ONE_SETUP_FINANCE: "/one/setup/finance",
   ONE_SETUP_KAI: "/one/setup/kai",
   KAI_SETUP: "/one/setup/finance",
-  KAI_IMPORT: "/one/kai/import",
-  KAI_DASHBOARD: "/one/kai?tab=portfolio",
-  KAI_ANALYSIS: "/one/kai?tab=analysis",
+  KAI_IMPORT: "/one/finance/import",
+  KAI_DASHBOARD: "/one/finance?tab=portfolio",
+  KAI_ANALYSIS: "/one/finance?tab=analysis",
   KAI_OPTIMIZE_COMPAT: "/one/kai/optimize",
 };
 

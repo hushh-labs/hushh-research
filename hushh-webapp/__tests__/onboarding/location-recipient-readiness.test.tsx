@@ -20,7 +20,7 @@ vi.mock("@/lib/services/cache-service", () => ({ CacheService: { getInstance: ()
 vi.mock("@/lib/services/capability-tour-service", () => ({ CapabilityTourService: { loadExploredIds: async () => [] } }));
 vi.mock("@/lib/services/gmail-receipts-service", () => ({ GmailReceiptsService: {} }));
 vi.mock("@/lib/services/google-calendar-service", () => ({ GoogleCalendarService: {} }));
-vi.mock("@/lib/services/kai-profile-service", () => ({ KaiProfileService: {} }));
+vi.mock("@/lib/services/finance-profile-service", () => ({ KaiProfileService: {} }));
 vi.mock("@/lib/services/auth-service", () => ({ AuthService: {} }));
 vi.mock("@/lib/services/ria-service", () => ({ RiaService: {} }));
 import { useCapabilitySetupStates } from "@/lib/onboarding/use-capability-setup-states";

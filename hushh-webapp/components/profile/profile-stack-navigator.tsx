@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 
 import { SettingsPresentationProvider } from "@/components/app-ui/settings-ui";
 import { PageHeader } from "@/components/app-ui/page-sections";
-import { useVoiceSurfaceActive } from "@/lib/kai/actions/voice-surface-activity";
+import { useVoiceSurfaceActive } from "@/lib/finance/actions/voice-surface-activity";
 import { cn } from "@/lib/utils";
 
 // Synced with `--motion-stack-duration` in app/globals.css (unified physics).

@@ -16,7 +16,7 @@ class LegacyMarketDataAdapter:
     name = "legacy"
 
     async def fetch(self, request: MarketDataRequest) -> Any:
-        from hushh_mcp.operons.kai import fetchers
+        from hushh_mcp.operons.finance import fetchers
 
         symbol = request.symbols[0] if request.symbols else ""
         if request.operation == "quote":

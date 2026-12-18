@@ -3,7 +3,7 @@ HTTP proof tests for offset cap + user_id Path bounds on the decisions endpoint.
 
 Canonical attach point
 ----------------------
-api.routes.kai.decisions.get_decision_history -> GET /kai/decisions/{user_id}
+api.routes.finance.decisions.get_decision_history -> GET /kai/decisions/{user_id}
 
 Two bugs fixed:
 1. offset had no upper bound (ge=0 only) — a caller could send offset=1_000_000,
@@ -20,7 +20,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-import api.routes.kai.decisions as decisions_mod
+import api.routes.finance.decisions as decisions_mod
 from api.middleware import require_vault_owner_token
 
 VALID_UID = "test-uid"

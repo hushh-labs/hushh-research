@@ -12,7 +12,7 @@ import {
 } from "@/lib/services/capability-setup-state-service";
 import { GmailReceiptsService } from "@/lib/services/gmail-receipts-service";
 import { GoogleCalendarService } from "@/lib/services/google-calendar-service";
-import { KaiProfileService, type KaiProfileV2 } from "@/lib/services/kai-profile-service";
+import { KaiProfileService, type KaiProfileV2 } from "@/lib/services/finance-profile-service";
 import {
   PreVaultUserStateService,
   type PreVaultUserState,

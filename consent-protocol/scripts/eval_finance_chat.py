@@ -637,7 +637,7 @@ async def run_eval_suite(
     from google.adk.events.event_actions import EventActions
     from google.genai import types as genai_types
 
-    from hushh_mcp.agents.kai.stock_committee_adk import (
+    from hushh_mcp.agents.finance.stock_committee_adk import (
         TEMP_KEY_FUNDAMENTAL,
         TEMP_KEY_SENTIMENT,
         TEMP_KEY_VALUATION,

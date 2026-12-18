@@ -36,7 +36,7 @@ def _check_patterns(path: Path, patterns: list[str]) -> dict[str, Any]:
 def main() -> int:
     checks = [
         _check_patterns(
-            ROOT / "hushh_mcp/adk_bridge/kai_agent.py",
+            ROOT / "hushh_mcp/adk_bridge/finance_agent.py",
             [
                 r"X-Consent-Token",
                 r"validate_a2a_consent_token_with_db\(\"agent_kai\",\s*consent_token\)",
@@ -71,14 +71,14 @@ def main() -> int:
             ],
         ),
         _check_patterns(
-            ROOT / "api/routes/kai/analyze.py",
+            ROOT / "api/routes/finance/analyze.py",
             [
                 r"Depends\(hub_content_owner\)",
                 r"RealtimeDataUnavailable",
             ],
         ),
         _check_patterns(
-            ROOT / "api/routes/kai/stream.py",
+            ROOT / "api/routes/finance/stream.py",
             [
                 r"CanonicalSSEStream",
                 r"Depends\(hub_content_owner\)",
@@ -89,7 +89,7 @@ def main() -> int:
             ],
         ),
         _check_patterns(
-            ROOT / "hushh_mcp/agents/kai/fundamental_agent.py",
+            ROOT / "hushh_mcp/agents/finance/fundamental_agent.py",
             [
                 r"fetch_sec_filings",
                 r"fetch_market_data",
@@ -97,13 +97,13 @@ def main() -> int:
             ],
         ),
         _check_patterns(
-            ROOT / "hushh_mcp/agents/kai/sentiment_agent.py",
+            ROOT / "hushh_mcp/agents/finance/sentiment_agent.py",
             [
                 r"fetch_market_news",
             ],
         ),
         _check_patterns(
-            ROOT / "hushh_mcp/agents/kai/valuation_agent.py",
+            ROOT / "hushh_mcp/agents/finance/valuation_agent.py",
             [
                 r"fetch_peer_data",
             ],

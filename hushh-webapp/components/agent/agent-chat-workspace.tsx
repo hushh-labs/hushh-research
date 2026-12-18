@@ -130,7 +130,7 @@ import {
   readChatStatementImport,
   subscribeChatStatementImport,
   tryStartAttachedPortfolioImport,
-} from "@/lib/kai/import/chat-statement-import";
+} from "@/lib/finance/import/chat-statement-import";
 import {
   consumeRefreshComposerDraft,
   useWebReleaseUpdate,
@@ -164,8 +164,8 @@ import {
 } from "@/lib/connections/connector-adapter-registry";
 import { notifyCalendarConnectionChanged } from "@/lib/calendar/use-calendar-connection-status";
 import { CustomConnectorChatContext } from "@/components/agent/custom-connector-probe-card";
-import { vaultConnections } from "@/lib/kai/plaid-vault/vault-sync";
-import type { FinancialDomain } from "@/lib/kai/plaid-vault/types";
+import { vaultConnections } from "@/lib/finance/plaid-vault/vault-sync";
+import type { FinancialDomain } from "@/lib/finance/plaid-vault/types";
 import {
   claimConsentContinuation,
   collectOutgoingRequestCards,
@@ -483,7 +483,7 @@ import {
   isBottomChromeTouchActive,
   onContentScroll as onKaiBottomChromeScroll,
   snapKaiBottomChromeVisible,
-} from "@/lib/navigation/kai-bottom-chrome-visibility";
+} from "@/lib/navigation/finance-bottom-chrome-visibility";
 import {
   createQueuedInputPorts,
   deleteAgentChatConversation,
@@ -558,7 +558,7 @@ import {
   runLocationDirective,
   type DelegateResult,
 } from "@/lib/agent/specialist-directive-runtime";
-import { useKaiSession } from "@/lib/stores/kai-session-store";
+import { useKaiSession } from "@/lib/stores/finance-session-store";
 import {
   ROUTES,
   buildGmailWorkspaceRoute,
@@ -613,7 +613,7 @@ import { CONSENT_STATE_CHANGED_EVENT, dispatchConsentStateChanged } from "@/lib/
 import { subscribeInformationRequest } from "@/lib/consent/information-request-reads";
 import { wakeLiveAccessWatch, watchLiveAccess } from "@/lib/consent/live-access-watch";
 import { VaultUnlockDialog } from "@/components/vault/vault-unlock-dialog";
-import { deriveVoiceRouteScreen } from "@/lib/kai/actions/route-screen-derivation";
+import { deriveVoiceRouteScreen } from "@/lib/finance/actions/route-screen-derivation";
 import { useRootChatDeferredReady } from "@/lib/navigation/use-root-chat-deferred-ready";
 import { useAgentRuntimeStateOptional } from "@/lib/agent/agent-runtime-context";
 import {
@@ -667,9 +667,9 @@ import {
   takeDriveChatRecovery,
   type DriveChatRecoveryReason,
 } from "@/lib/agent/drive-oauth-chat-recovery";
-import type { AppRuntimeState } from "@/lib/kai/actions/voice-types";
-import { getVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+import type { AppRuntimeState } from "@/lib/finance/actions/voice-types";
+import { getVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { buildOneVoiceStructuredScreenContext } from "@/lib/voice/screen-context-builder";
 import {
   EmailDeliveryService,
@@ -8926,7 +8926,7 @@ export function AgentChatWorkspace({
         }
         if (userId) {
           const { requestOpenChatStatementReview } = await import(
-            "@/lib/kai/import/chat-statement-import"
+            "@/lib/finance/import/chat-statement-import"
           );
           if (requestOpenChatStatementReview(userId)) {
             setComposerImportDismissed(false);
@@ -8984,7 +8984,7 @@ export function AgentChatWorkspace({
         }
         try {
           const { commitStagedChatStatementImport } = await import(
-            "@/lib/kai/import/chat-statement-import"
+            "@/lib/finance/import/chat-statement-import"
           );
           const committed = await commitStagedChatStatementImport({
             userId,
