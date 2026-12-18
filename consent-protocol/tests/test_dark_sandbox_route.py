@@ -440,6 +440,7 @@ def test_chat_tasks_in_the_ordinary_sandbox_pool(tmp_path, environment, expected
             "DARK_EDGE_TAG": "",
             "ONE_CHAT_TASKS_ENABLED": "1",
             "IMAGE_REF": IMAGE,
+            "SANDBOX_MEMORY_LIMIT": "6Gi",
             "SENTINEL_CLUSTER_IP": "192.0.2.1",
             "WARM_REPLICAS": "1",
             "SANDBOX_OAUTH_ENV": "",
