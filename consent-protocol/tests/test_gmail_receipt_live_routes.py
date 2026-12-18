@@ -42,7 +42,10 @@ def test_captured_live_uat_scan_passes_actual_response_model():
         "sync_mode": "bootstrap",
         "checkpoint": None,
         "unavailable_events": [],
+        "deferred_events": [],
         **payload,
+        # A capture from before deferral existed still validates, with none deferred.
+        "coverage": {"deferred_count": 0, **payload["coverage"]},
     }
 
 
