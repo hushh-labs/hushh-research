@@ -36,6 +36,7 @@ import {
 import { isPreviewableTextFilename } from "@/lib/files/files-cache";
 import type { FilesAction } from "./files-settings-panel";
 import { DeleteForeverDialog } from "./files-delete-forever";
+import { FilesShareAccessDialog } from "./files-share-access-dialog";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ScheduleFileDialog } from "@/components/scheduled-tasks/schedule-file-dialog";
 import { formatFileSize } from "@/lib/files/file-details";
@@ -90,6 +91,7 @@ export function FilesEntryRow({
   const [confirmTrash, setConfirmTrash] = useState(false);
   const [confirmPurge, setConfirmPurge] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
+  const [shareAccessOpen, setShareAccessOpen] = useState(false);
   const [downloads, setDownloads] = useState<
     Record<string, DownloadCheckpoint>
   >({});
@@ -100,6 +102,13 @@ export function FilesEntryRow({
   );
   const actions: ActionMenuItem[] = [];
   if (!trash) {
+    if (entry.kind === "file" && entry.state === "ready") {
+      actions.push({
+        id: "share-access",
+        label: "Share & access",
+        onSelect: () => setShareAccessOpen(true),
+      });
+    }
     actions.push(
       {
         id: "rename",
@@ -402,6 +411,13 @@ export function FilesEntryRow({
           file={{ id: entry.id, name: entry.name }}
           open={scheduleOpen}
           onOpenChange={setScheduleOpen}
+        />
+      )}
+      {shareAccessOpen && entry.kind === "file" && !trash && (
+        <FilesShareAccessDialog
+          entry={entry}
+          open={shareAccessOpen}
+          onOpenChange={setShareAccessOpen}
         />
       )}
       <DeleteForeverDialog

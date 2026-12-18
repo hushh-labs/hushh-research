@@ -134,7 +134,7 @@ describe("Navbar bottom chrome contract", () => {
     expect(globalStyles).not.toContain(
       ".kai-bottom-nav-pill {\n  color: var(--foreground);\n  border: 0 !important;",
     );
-    const chromeState = read("lib/navigation/kai-chrome-state.ts");
+    const chromeState = read("lib/navigation/finance-chrome-state.ts");
     expect(chromeState).not.toContain("path === ROUTES.HOME ||");
   });
 

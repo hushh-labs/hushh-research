@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
-from api.routes.kai import market_insights
+from api.routes.finance import market_insights
 
 _TOO_LONG = "x" * 129
 

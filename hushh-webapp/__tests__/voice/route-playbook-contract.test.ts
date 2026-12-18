@@ -1,7 +1,7 @@
 import surfaceMap from "@/frontend-native-surface-map.generated.json";
 import { APP_ROUTE_LAYOUT_CONTRACT, resolveAppRouteLayout } from "@/lib/navigation/app-route-layout";
 import { PUBLIC_ROUTES, PUBLIC_ROUTE_SEMANTICS } from "@/lib/seo/site";
-import { deriveVoiceRouteScreen } from "@/lib/kai/actions/route-screen-derivation";
+import { deriveVoiceRouteScreen } from "@/lib/finance/actions/route-screen-derivation";
 import { describe, expect, it } from "vitest";
 import { resolveTopShellBreadcrumb } from "@/lib/navigation/top-shell-breadcrumbs";
 import { TOP_SHELL_TAB_REGISTRY } from "@/lib/navigation/top-shell-tabs";
@@ -15,7 +15,7 @@ describe("One route voice playbooks", () => {
       .map((route: { id: string; canonical_url: string }) => [route.id, route.canonical_url]);
     const views = (surfaceMap as unknown as { semantic_views?: { id: string; route: string }[] }).semantic_views ?? [];
     expect(views.map(view => [view.id, view.route])).toEqual(expected);
-    expect(views.some(view => view.route === "/one/kai?tab=portfolio")).toBe(true);
+    expect(views.some(view => view.route === "/one/finance?tab=portfolio")).toBe(true);
     const paths = new Set(views.map(view => view.route));
     for (const definition of Object.values(TOP_SHELL_TAB_REGISTRY)) {
       if (!definition.queryParam) continue;

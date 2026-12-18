@@ -39,16 +39,16 @@ Every emitted observability event carries centrally added shared params:
 | `onboarding_step_completed` | Preference or persona step completion result | `action`, `result` | `hushh-webapp/app/kai/onboarding/page.tsx` | step-level friction and abandon points | GA DebugView |
 | `onboarding_completed` | Final onboarding completion or skip | `action`, `result` | `hushh-webapp/app/kai/onboarding/page.tsx` | supporting signal for investor funnel | GA DebugView, funnel SQL |
 | `import_upload_started` | Portfolio import upload started | `result` | `hushh-webapp/lib/services/api-service.ts` | import-start baseline and drop-off | GA DebugView |
-| `import_parse_completed` | Portfolio import parse finished | `result` | `hushh-webapp/lib/services/api-service.ts`, `hushh-webapp/components/kai/kai-flow.tsx` | parse success/error rate | GA DebugView |
-| `import_quality_gate_passed` | Import passed validation | `result` | `hushh-webapp/lib/services/api-service.ts`, `hushh-webapp/components/kai/kai-flow.tsx` | portfolio quality signal | GA DebugView |
-| `import_quality_gate_failed` | Import failed validation | `result` | `hushh-webapp/lib/services/api-service.ts`, `hushh-webapp/components/kai/kai-flow.tsx` | import quality failures | GA DebugView |
-| `import_save_completed` | Parsed import save result | `result` | `hushh-webapp/lib/services/api-service.ts`, `hushh-webapp/components/kai/kai-flow.tsx` | save completion baseline | GA DebugView |
+| `import_parse_completed` | Portfolio import parse finished | `result` | `hushh-webapp/lib/services/api-service.ts`, `hushh-webapp/components/finance/finance-flow.tsx` | parse success/error rate | GA DebugView |
+| `import_quality_gate_passed` | Import passed validation | `result` | `hushh-webapp/lib/services/api-service.ts`, `hushh-webapp/components/finance/finance-flow.tsx` | portfolio quality signal | GA DebugView |
+| `import_quality_gate_failed` | Import failed validation | `result` | `hushh-webapp/lib/services/api-service.ts`, `hushh-webapp/components/finance/finance-flow.tsx` | import quality failures | GA DebugView |
+| `import_save_completed` | Parsed import save result | `result` | `hushh-webapp/lib/services/api-service.ts`, `hushh-webapp/components/finance/finance-flow.tsx` | save completion baseline | GA DebugView |
 | `market_insights_loaded` | Market insights baseline load health | `result` | `hushh-webapp/lib/services/api-service.ts` | latency/status quality | GA DebugView, API health checks |
-| `portfolio_viewed` | Usable portfolio state rendered to the user | `result`, `portfolio_source` | `hushh-webapp/components/kai/views/dashboard-master-view.tsx` | high-intent product engagement and platform mix | `npm run verify:analytics`, sandbox audit, BigQuery feature query |
+| `portfolio_viewed` | Usable portfolio state rendered to the user | `result`, `portfolio_source` | `hushh-webapp/components/finance/views/dashboard-master-view.tsx` | high-intent product engagement and platform mix | `npm run verify:analytics`, sandbox audit, BigQuery feature query |
 | `recommendation_viewed` | Final recommendation visible to the user | `result`, `portfolio_source` | `hushh-webapp/app/kai/analysis/page.tsx` | high-intent product engagement and investor activation support | `npm run verify:analytics`, sandbox audit, BigQuery feature query |
 | `profile_picks_loaded` | Profile picks load health | `result` | `hushh-webapp/lib/services/api-service.ts` | product readiness and latency | GA DebugView |
 | `analysis_stream_started` | Analysis stream session started | `result` | `hushh-webapp/lib/services/api-service.ts` | analysis start rate | GA DebugView |
-| `analysis_stream_terminal_decision` | Stream reached final terminal decision | `result` | `hushh-webapp/components/kai/debate-stream-view.tsx` | product completion and investor activation support | GA DebugView, investor funnel validation |
+| `analysis_stream_terminal_decision` | Stream reached final terminal decision | `result` | `hushh-webapp/components/finance/debate-stream-view.tsx` | product completion and investor activation support | GA DebugView, investor funnel validation |
 | `analysis_stream_aborted` | Stream ended through an expected early-stop path | `result` | `hushh-webapp/lib/services/api-service.ts` | controlled abort rate | GA DebugView |
 | `analysis_stream_error` | Stream ended with an error | `result` | `hushh-webapp/lib/services/api-service.ts` | analysis failure rate | GA DebugView |
 

@@ -408,7 +408,7 @@ table lives in the baseline report and re-ranks the remaining work.
 - `hushh-webapp/__tests__/ui/layer-order.contract.test.ts` pins the `--z-*` ladder;
   `hushh-webapp/e2e/profile-pane-layer-order.spec.ts` proves the browser stacks it.
 - `hushh-webapp/__tests__/morphy-ux/blur-promotion.contract.test.ts`,
-  `hushh-webapp/__tests__/components/kai-charts-animation.contract.test.ts`,
+  `hushh-webapp/__tests__/components/finance-charts-animation.contract.test.ts`,
   `hushh-webapp/__tests__/components/profile-pane-contract.test.ts` (passive gestures),
   `hushh-webapp/__tests__/components/profile-pane-admission.test.tsx` (the pane
   commits only its header and a static shell for the first slide frame and

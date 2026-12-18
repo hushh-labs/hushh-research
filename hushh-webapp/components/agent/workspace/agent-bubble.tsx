@@ -108,10 +108,10 @@ import {
 } from "./agent-message-transforms";
 
 const InlineAdvisorRequestFlow = dynamic(() =>
-  import("@/components/kai/advisor/advisor-request-flow").then((module) => module.AdvisorRequestFlow),
+  import("@/components/finance/advisor/advisor-request-flow").then((module) => module.AdvisorRequestFlow),
 );
 const InlineAdvisorWorkspace = dynamic(() =>
-  import("@/components/kai/advisor/advisor-workspace").then((module) => module.AdvisorWorkspace),
+  import("@/components/finance/advisor/advisor-workspace").then((module) => module.AdvisorWorkspace),
 );
 
 function useAnimatedAssistantText(targetText: string, active: boolean) {
@@ -942,7 +942,7 @@ export const AgentBubble = memo(function AgentBubble({
             isCurrent,
             isSessionCurrent,
           };
-          const { KaiFinancialResourceService } = await import("@/lib/kai/kai-financial-resource");
+          const { KaiFinancialResourceService } = await import("@/lib/finance/finance-financial-resource");
           const saved = await KaiFinancialResourceService.readForAnswer(shareContext, isCurrent);
           if (!isCurrent() || !saved?.isCurrent() || !saved.resource?.activePortfolio) {
             return false;

@@ -47,7 +47,7 @@ import {
   preloadTickerUniverse,
   searchTickerUniverseRemote,
   type TickerUniverseRow,
-} from "@/lib/kai/ticker-universe-cache";
+} from "@/lib/finance/ticker-universe-cache";
 import { useStaleResource } from "@/lib/cache/use-stale-resource";
 import { Button } from "@/lib/morphy-ux/button";
 import { ROUTES } from "@/lib/navigation/routes";
@@ -65,7 +65,7 @@ import {
   type RiaScreeningSection,
 } from "@/lib/services/ria-service";
 import { cn } from "@/lib/utils";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 type PicksSource = "kai" | "my";
 type PicksCategory = "top-picks" | "avoid" | "screening";
@@ -2838,7 +2838,7 @@ export default function RiaPicksPage() {
                         Investor debate context
                       </h2>
                       <p className="text-sm leading-6 text-muted-foreground">
-                        Shared only via active Picks permission — Kai cites it
+                        Shared only via active Picks permission - Finance cites it
                         as advisor context when an investor debates this list.
                       </p>
                     </div>

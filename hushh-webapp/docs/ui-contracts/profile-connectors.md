@@ -234,8 +234,8 @@ Owners: [Gmail](../../lib/services/gmail-receipts-service.ts) →
 [Gmail backend](../../../consent-protocol/api/routes/kai/gmail.py);
 [Calendar](../../lib/services/google-calendar-service.ts) → One proxy →
 [Calendar backend](../../../consent-protocol/api/routes/one/calendar.py);
-[Plaid disconnect](../../lib/kai/plaid-vault/vault-sync.ts) /
-[passthrough](../../lib/kai/plaid-vault/vault-client.ts) →
+[Plaid disconnect](../../lib/finance/plaid-vault/vault-sync.ts) /
+[passthrough](../../lib/finance/plaid-vault/vault-client.ts) →
 [Plaid backend](../../../consent-protocol/api/routes/kai/plaid_vault.py).
 
 ### Custom connector: configuration and tools

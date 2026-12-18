@@ -1,7 +1,7 @@
-import { readActiveKaiDebateRun, type ActiveKaiDebateRequest } from "./kai-active-debate-read";
+import { readActiveKaiDebateRun, type ActiveKaiDebateRequest } from "./finance-active-debate-read";
 import { requestPhoneTransfer } from "./account-phone-api";
 import { readPersonalAgentStatus, readCloudRemovalAvailability, readHostingInspection } from "./personal-agent-hosting";
-import { marketInsightsQuery } from "@/lib/kai/market-insights-query";
+import { marketInsightsQuery } from "@/lib/finance/market-insights-query";
 /**
  * Platform-aware API routing. Web hub requests use Next.js proxies; native hub
  * requests use Cloud Run. Admitted owner-pod requests use their signed endpoint
@@ -12,8 +12,8 @@ import { marketInsightsQuery } from "@/lib/kai/market-insights-query";
 
 import { MarketInsightsEmptyError, MarketNewsSnapshotChangedError } from "@/lib/services/market-errors";
 export { MarketInsightsEmptyError, MarketNewsSnapshotChangedError, isMarketInsightsEmptyError } from "@/lib/services/market-errors";
-import { readKaiCompanyFacts } from "@/lib/services/kai-company-facts-read";
-import { readKaiStockHistory } from "@/lib/services/kai-stock-history-read";
+import { readKaiCompanyFacts } from "@/lib/services/finance-company-facts-read";
+import { readKaiStockHistory } from "@/lib/services/finance-stock-history-read";
 import { Capacitor, CapacitorHttp } from "@capacitor/core";
 import {
   HushhVault,
@@ -31,7 +31,7 @@ import type { PortfolioSharePayload } from "@/lib/portfolio-share/contract";
 import {
   isKaiStreamEnvelope,
   type KaiStreamEnvelope,
-} from "@/lib/streaming/kai-stream-types";
+} from "@/lib/streaming/finance-stream-types";
 import { AuthService } from "@/lib/services/auth-service";
 import { decodeFirebaseTokenSubject } from "@/lib/auth/firebase-token-subject";
 import { isFirebaseSessionOwnerCurrent } from "@/lib/auth/firebase-session-owner";
@@ -49,7 +49,7 @@ import {
   type HostedSourceRetirementStatus,
   type HostedUmbrellaCellsStatus,
 } from "@/lib/services/hosted-pod-migration";
-import type { AppRuntimeState } from "@/lib/kai/actions/voice-types";
+import type { AppRuntimeState } from "@/lib/finance/actions/voice-types";
 import {
   toDurationBucket,
   trackApiRequestCompleted,
@@ -3880,7 +3880,7 @@ export class ApiService {
       }
     }
 
-    return apiFetch("/api/kai/consent/grant", {
+    return apiFetch("/api/finance/consent/grant", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${authToken}`,
@@ -3933,7 +3933,7 @@ export class ApiService {
       });
     }
 
-    return apiFetch("/api/kai/analyze", {
+    return apiFetch("/api/finance/analyze", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${vaultOwnerToken}`,
@@ -3987,7 +3987,7 @@ export class ApiService {
     }
 
     // Web: Use VAULT_OWNER token for consent-gated access
-    return apiFetch("/api/kai/chat", {
+    return apiFetch("/api/finance/chat", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${data.vaultOwnerToken}`,
@@ -5277,7 +5277,7 @@ export class ApiService {
 
     // Native: use Kai plugin for real-time SSE (WKWebView buffers fetch() response body)
     if (Capacitor.isNativePlatform()) {
-      const nativeStreamPath = "/api/kai/portfolio/import/stream";
+      const nativeStreamPath = "/api/finance/portfolio/import/stream";
       const requestOwner = snapshotVaultOwnerStreamSession();
       try {
         const file = params.formData.get("file") as File;
@@ -5443,7 +5443,7 @@ export class ApiService {
     }
 
     // Web: use Next.js proxy
-    return apiFetch("/api/kai/portfolio/import/stream", {
+    return apiFetch("/api/finance/portfolio/import/stream", {
       method: "POST",
       body: params.formData,
       headers,
@@ -5469,7 +5469,7 @@ export class ApiService {
       portfolioStreamLastError: "",
     });
     try {
-      const response = await apiFetch("/api/kai/portfolio/import/run/start", {
+      const response = await apiFetch("/api/finance/portfolio/import/run/start", {
         method: "POST",
         body: params.formData,
         headers: {
@@ -5521,7 +5521,7 @@ export class ApiService {
   }): Promise<Response> {
     const query = new URLSearchParams({ user_id: params.userId });
     return apiFetch(
-      `/api/kai/portfolio/import/run/active?${query.toString()}`,
+      `/api/finance/portfolio/import/run/active?${query.toString()}`,
       {
         method: "GET",
         signal: params.signal,
@@ -5548,7 +5548,7 @@ export class ApiService {
       portfolioStreamLastError: "",
     });
     if (Capacitor.isNativePlatform()) {
-      const nativeStreamPath = `/api/kai/portfolio/import/run/${encodeURIComponent(params.runId)}/stream`;
+      const nativeStreamPath = `/api/finance/portfolio/import/run/${encodeURIComponent(params.runId)}/stream`;
       const requestOwner = snapshotVaultOwnerStreamSession();
       try {
         const vaultOwnerToken = params.vaultOwnerToken;
@@ -5723,7 +5723,7 @@ export class ApiService {
       cursor: String(Math.max(0, params.cursor ?? 0)),
     });
     return apiFetch(
-      `/api/kai/portfolio/import/run/${encodeURIComponent(params.runId)}/stream?${query.toString()}`,
+      `/api/finance/portfolio/import/run/${encodeURIComponent(params.runId)}/stream?${query.toString()}`,
       {
         method: "GET",
         headers: {
@@ -5742,7 +5742,7 @@ export class ApiService {
   }): Promise<Response> {
     const query = new URLSearchParams({ user_id: params.userId });
     return apiFetch(
-      `/api/kai/portfolio/import/run/${encodeURIComponent(params.runId)}/cancel?${query.toString()}`,
+      `/api/finance/portfolio/import/run/${encodeURIComponent(params.runId)}/cancel?${query.toString()}`,
       {
         method: "POST",
         headers: {
@@ -5861,7 +5861,7 @@ export class ApiService {
     userId: string;
     vaultOwnerToken: string;
   }): Promise<Response> {
-    return apiFetch(`/api/kai/portfolio/summary/${data.userId}`, {
+    return apiFetch(`/api/finance/portfolio/summary/${data.userId}`, {
       method: "GET",
       headers: {
         Authorization: `Bearer ${data.vaultOwnerToken}`,
@@ -5885,7 +5885,7 @@ export class ApiService {
   static async getKaiUsdInrRate(data: { userId: string; signal?: AbortSignal }): Promise<KaiUsdInrRate> {
     const authToken = await this.getFirebaseToken();
     if (!authToken) throw new Error("Missing authentication for the exchange rate");
-    const response = await apiFetch(`/api/kai/market/fx/usd-inr/${data.userId}`, {
+    const response = await apiFetch(`/api/finance/market/fx/usd-inr/${data.userId}`, {
       method: "GET",
       signal: data.signal,
       headers: { Authorization: `Bearer ${authToken}` },
@@ -5904,7 +5904,7 @@ export class ApiService {
     };
   }
 
-  static async getKaiStockPriceHistory(userId: string, symbol: string, signal?: AbortSignal, market: "US" | "IN" = "US", period: "1d" | "1mo" = "1mo"): Promise<import("@/lib/kai/price-history").StockPriceHistory> {
+  static async getKaiStockPriceHistory(userId: string, symbol: string, signal?: AbortSignal, market: "US" | "IN" = "US", period: "1d" | "1mo" = "1mo"): Promise<import("@/lib/finance/price-history").StockPriceHistory> {
     const authToken = await this.getFirebaseToken();
     if (!authToken) throw new Error("Missing authentication for price history");
     return readKaiStockHistory(userId, symbol, authToken, apiFetch, signal, market, period);
@@ -5929,7 +5929,7 @@ export class ApiService {
     }
     if (data.market === "IN") query.set("market", "IN");
     const suffix = query.toString() ? `?${query.toString()}` : "";
-    const path = `/api/kai/market/insights/baseline/${data.userId}${suffix}`;
+    const path = `/api/finance/market/insights/baseline/${data.userId}${suffix}`;
 
     const response = await apiFetch(path, {
       method: "GET",
@@ -5968,7 +5968,7 @@ export class ApiService {
   }): Promise<KaiHomeInsightsV2> {
     const startedAt = Date.now();
     const suffix = marketInsightsQuery(data, resolveClientTimezone());
-    const path = `/api/kai/market/insights/${data.userId}${suffix}`;
+    const path = `/api/finance/market/insights/${data.userId}${suffix}`;
 
     const response = await apiFetch(path, {
       method: "GET",
@@ -6015,7 +6015,7 @@ export class ApiService {
       query.set("days_back", String(data.daysBack));
     const suffix = query.toString() ? `?${query.toString()}` : "";
     const response = await apiFetch(
-      `/api/kai/market/news/baseline/${data.userId}${suffix}`,
+      `/api/finance/market/news/baseline/${data.userId}${suffix}`,
       {
         method: "GET",
         signal: data.signal,
@@ -6051,7 +6051,7 @@ export class ApiService {
     if (data.market === "IN") query.set("market", "IN");
     const suffix = query.toString() ? `?${query.toString()}` : "";
     const response = await apiFetch(
-      `/api/kai/market/news/${data.userId}${suffix}`,
+      `/api/finance/market/news/${data.userId}${suffix}`,
       {
         method: "GET",
         signal: data.signal,
@@ -6079,7 +6079,7 @@ export class ApiService {
       query.set("pick_source", data.pickSource.trim());
     }
     const response = await apiFetch(
-      `/api/kai/stock-preview/${data.userId}?${query.toString()}`,
+      `/api/finance/stock-preview/${data.userId}?${query.toString()}`,
       {
         method: "GET",
         signal: data.signal,
@@ -6113,7 +6113,7 @@ export class ApiService {
       query.set("limit", String(data.limit));
     }
     const suffix = query.toString() ? `?${query.toString()}` : "";
-    const path = `/api/kai/dashboard/profile-picks/${data.userId}${suffix}`;
+    const path = `/api/finance/dashboard/profile-picks/${data.userId}${suffix}`;
     const dedupeKey = this.dashboardProfilePicksKey(data);
     const existing = this.dashboardProfilePicksInflight.get(dedupeKey);
     if (existing) {
@@ -6168,7 +6168,7 @@ export class ApiService {
       conversation_id: data.conversationId,
     };
 
-    return apiFetch("/api/kai/chat/analyze-loser", {
+    return apiFetch("/api/finance/chat/analyze-loser", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${data.vaultOwnerToken}`,
@@ -6246,7 +6246,7 @@ export class ApiService {
       }
     }
 
-    return apiFetch("/api/kai/portfolio/analyze-losers", {
+    return apiFetch("/api/finance/portfolio/analyze-losers", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${data.vaultOwnerToken}`,
@@ -6313,7 +6313,7 @@ export class ApiService {
 
     // Native: use Kai plugin for real-time SSE (WKWebView buffers fetch() response body)
     if (Capacitor.isNativePlatform()) {
-      const nativeStreamPath = "/api/kai/portfolio/analyze-losers/stream";
+      const nativeStreamPath = "/api/finance/portfolio/analyze-losers/stream";
       const requestOwner = snapshotVaultOwnerStreamSession();
       try {
         const vaultOwnerToken = data.vaultOwnerToken;
@@ -6434,7 +6434,7 @@ export class ApiService {
     }
 
     // For web, use the Next.js proxy
-    return apiFetch("/api/kai/portfolio/analyze-losers/stream", {
+    return apiFetch("/api/finance/portfolio/analyze-losers/stream", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${data.vaultOwnerToken}`,
@@ -6501,7 +6501,7 @@ export class ApiService {
       }
     }
 
-    return apiFetch("/api/kai/analyze", {
+    return apiFetch("/api/finance/analyze", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${data.vaultOwnerToken}`,
@@ -6550,7 +6550,7 @@ export class ApiService {
 
     // Native: use Kai plugin and expose a ReadableStream of SSE text
     if (Capacitor.isNativePlatform()) {
-      const nativeStreamPath = "/api/kai/analyze/stream";
+      const nativeStreamPath = "/api/finance/analyze/stream";
       const requestOwner = snapshotVaultOwnerStreamSession();
       try {
         const vaultOwnerToken = data.vaultOwnerToken;
@@ -6674,7 +6674,7 @@ export class ApiService {
     }
 
     // For web, use the Next.js proxy
-    return apiFetch("/api/kai/analyze/stream", {
+    return apiFetch("/api/finance/analyze/stream", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${data.vaultOwnerToken}`,
@@ -6691,7 +6691,7 @@ export class ApiService {
    * start followed by a separate stream request lands on another process and
    * 404s (every UAT debate, 2026-09-26/27), so the first attach must ride on
    * the request that creates the run. Web and native both reach
-   * `POST /api/kai/analyze/stream`; native plugins forward this body as-is.
+   * `POST /api/finance/analyze/stream`; native plugins forward this body as-is.
    */
   static async startKaiDebateRunStream(data: {
     userId: string;
@@ -6732,7 +6732,7 @@ export class ApiService {
   }): Promise<Response> {
     const query = new URLSearchParams({ user_id: data.userId }).toString();
     const response = await apiFetch(
-      `/api/kai/analyze/run/${encodeURIComponent(data.runId)}/cancel?${query}`,
+      `/api/finance/analyze/run/${encodeURIComponent(data.runId)}/cancel?${query}`,
       {
         method: "POST",
         headers: {
@@ -6770,7 +6770,7 @@ export class ApiService {
     };
 
     if (Capacitor.isNativePlatform()) {
-      const nativeStreamPath = `/api/kai/analyze/run/${encodeURIComponent(data.runId)}/stream`;
+      const nativeStreamPath = `/api/finance/analyze/run/${encodeURIComponent(data.runId)}/stream`;
       const requestOwner = snapshotVaultOwnerStreamSession();
       try {
         const vaultOwnerToken = data.vaultOwnerToken;
@@ -6896,7 +6896,7 @@ export class ApiService {
       cursor: String(data.resumeCursor ?? 0),
     }).toString();
     return apiFetch(
-      `/api/kai/analyze/run/${encodeURIComponent(data.runId)}/stream?${query}`,
+      `/api/finance/analyze/run/${encodeURIComponent(data.runId)}/stream?${query}`,
       {
         method: "GET",
         headers: {

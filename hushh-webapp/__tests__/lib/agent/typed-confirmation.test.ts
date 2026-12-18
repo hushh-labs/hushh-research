@@ -13,7 +13,7 @@ import {
   typedYesDecision,
   type ConfirmedAnswer,
 } from "@/lib/agent/typed-confirmation";
-import { listKaiActions } from "@/lib/kai/actions/kai-action-gateway";
+import { listKaiActions } from "@/lib/finance/actions/finance-action-gateway";
 import { LOCAL_CHAT_CLIENT_ACTION_IDS } from "@/lib/services/agent-chat-client";
 
 const open = { trustedActivationRequired: false, requireTapConfirmation: false };
