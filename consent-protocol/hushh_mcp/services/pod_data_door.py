@@ -753,18 +753,47 @@ def project_location_summary_state(raw: dict[str, Any]) -> dict[str, Any]:
     for row in raw_checkin_entries[:100]:
         if not isinstance(row, dict):
             raise ValueError("location summary checkin entry invalid")
-        checkin_entries.append(
-            {
-                "place": _bounded_str(
-                    row.get("place") or "Check-in", limit=120, field="checkin.place"
-                )
-                or "Check-in",
-                "recipientLabel": _safe_display_label(
-                    row.get("recipientLabel"), fallback="Connection"
-                ),
-                "createdAt": _project_feed_timestamp(row.get("createdAt")),
-            }
+        entry: dict[str, Any] = {
+            "place": _bounded_str(row.get("place") or "Check-in", limit=120, field="checkin.place")
+            or "Check-in",
+            "recipientLabel": _safe_display_label(row.get("recipientLabel"), fallback="Connection"),
+            "createdAt": _project_feed_timestamp(row.get("createdAt")),
+        }
+        kind_val = _bounded_str(row.get("kind"), limit=32, field="checkin.kind")
+        if kind_val:
+            entry["kind"] = kind_val
+        status_val = _bounded_str(row.get("status"), limit=32, field="checkin.status")
+        if status_val:
+            entry["status"] = status_val
+        checkin_entries.append(entry)
+    raw_active_checkin = raw_checkins.get("activeCheckIn")
+    active_checkin: dict[str, Any] | None = None
+    if isinstance(raw_active_checkin, dict) and raw_active_checkin.get("active") is not False:
+        place_val = _bounded_str(
+            raw_active_checkin.get("place") or "Nearby venue",
+            limit=120,
+            field="checkin.active.place",
         )
+        if place_val:
+            rem_raw = raw_active_checkin.get("remainingMinutes")
+            rem_val = (
+                _bounded_int(rem_raw, field="checkin.active.remainingMinutes", minimum=0)
+                if rem_raw is not None
+                else None
+            )
+            active_checkin = {
+                "active": True,
+                "place": place_val,
+                "checkedInAt": _project_feed_timestamp(raw_active_checkin.get("checkedInAt")),
+                "expiresAt": _project_feed_timestamp(raw_active_checkin.get("expiresAt")),
+                "remainingMinutes": rem_val,
+                "kind": _bounded_str(
+                    raw_active_checkin.get("kind") or "nearby",
+                    limit=32,
+                    field="checkin.active.kind",
+                )
+                or "nearby",
+            }
     raw_by_place = raw_checkins.get("byPlace") or {}
     if not isinstance(raw_by_place, dict) or len(raw_by_place) > 100:
         raise ValueError("location summary byPlace invalid")
@@ -937,6 +966,8 @@ def project_location_summary_state(raw: dict[str, Any]) -> dict[str, Any]:
         },
         "checkinHistory": {
             "days": _bounded_int(raw_checkins.get("days", 90), field="checkin.days", minimum=1),
+            "isCheckedIn": active_checkin is not None,
+            "activeCheckIn": active_checkin,
             "totalCount": len(checkin_entries),
             "byPlace": by_place,
             "entries": checkin_entries,
