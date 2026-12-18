@@ -232,13 +232,14 @@ def _chars(declarations: list[dict[str, Any]]) -> int:
 
 
 def _live_token_counter(model: str):  # type: ignore[no-untyped-def]
-    from google import genai
     from google.genai import types
 
-    project = os.environ.get("GENAI_GOOGLE_CLOUD_PROJECT", "").strip()
-    if not project:
+    from hushh_mcp.runtime_providers.factory import ManagedGeminiRuntimeBinding
+
+    os.environ.setdefault("GOOGLE_GENAI_USE_VERTEXAI", "true")
+    if not os.environ.get("GENAI_GOOGLE_CLOUD_PROJECT", "").strip():
         raise SystemExit("GENAI_GOOGLE_CLOUD_PROJECT is required for --count-tokens")
-    client = genai.Client(vertexai=True, project=project, location="global")
+    client = ManagedGeminiRuntimeBinding.from_environment().build_direct_client(location="global")
 
     def prompt_tokens(declarations: list[dict[str, Any]] | None) -> int:
         tools: list[Any] | None = None
