@@ -2634,6 +2634,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   onOpen={() => openConversation(conversation)}
                   actions={user && userId ? <MessageMuteMenuItem key={`${userId}:${conversation.id}`}
                     ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()}
+                    initialMuted={Boolean(conversation.muted)}
                     onMutedChanged={(muted) => {
                       setInbox((current) =>
                         current && current.ownerId === userId
