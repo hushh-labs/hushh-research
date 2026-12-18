@@ -35,7 +35,7 @@ import { CalendarConflictPanel } from "./calendar-conflict-panel";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { CalendarInvitationsBoard } from "./calendar-invitations-board";
 import { CalendarPersonAvatar } from "./calendar-person-avatar";
-import { CalendarDateNavigation } from "./calendar-date-navigation";
+import { CalendarDateField } from "./calendar-date-dialog";
 import { CalendarInsights } from "./calendar-insights";
 import { CalendarInsightsActivity } from "./calendar-insights-activity";
 import { CalendarAccountSwitcher } from "./calendar-account-switcher";
@@ -46,7 +46,6 @@ import type { BriefItem } from "@/lib/calendar/calendar-schedule-brief";
 import { eventIdentity as focusEventIdentity } from "@/lib/calendar/calendar-focus-blocks";
 import type { ScheduleTaskActions, ScheduleTasks } from "@/lib/calendar/use-schedule-tasks";
 import { CalendarMeetingWorkspace } from "./calendar-meeting-workspace";
-import { CalendarMeetingInfo } from "./calendar-meeting-info";
 import { useMeetingExtras } from "./calendar-meeting-detail";
 import { prepCandidates, usePrepSourcesState } from "./use-schedule-prep";
 import { useFocusBlockState, useScheduleBrief } from "./use-schedule-brief";
@@ -428,16 +427,11 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     const interval = eventInterval(event);
     if (interval) changeMeeting(event, "reschedule", button, { slot: { start: window.start, end: window.start + (interval.end - interval.start) } });
   };
-  const protectFocus = (slot: ScheduleInterval, accountId: string | null, button: HTMLButtonElement) => {
-    focusTask.current = null;
-    openBooking({ start_at: new Date(slot.start).toISOString(), end_at: new Date(slot.end).toISOString() }, accountId, button, "Focus time");
-  };
   const readDay = useCallback(async (day: string, signal: AbortSignal) => readScheduleDay({
     firebaseIdToken: await tokenGetter.current(), date: day, timeZone: zone, durationMinutes: BOARD_MIN_OPENING_MINUTES,
     accounts: readAccounts.current, unsupportedAccountCount, signal, isEffectCurrent: () => !signal.aborted,
   }), [zone, unsupportedAccountCount]);
   const extras = useMeetingExtras({ userId, event: selectedEvent ?? null, date, zone, accountEmail: selectedAccount?.google_email ?? null, getIdToken });
-  const detailEvent = extras?.event ?? selectedEvent;
   // Files exist only for meetings that have ended; ask Drive nothing about the future.
   const fileScopeKey = `${userId}:${date}:${zone}:${scope}:${revision}:${ownerKey}:${accountGeneration}`;
   const fileKinds = useScheduleFiles({ enabled: tab === "board" && date <= today && period !== "free", userId, board, accounts: scopeAccounts(board, scope).filter(account => !primaryOnly(account.account_id)), date, zone, scopeKey: fileScopeKey, privateOwner, now, getIdToken });
@@ -450,7 +444,6 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
   // inspector's own header, Join, attendees and Move/Cancel, in the inspector card or the sheet.
   const detailBody = selected && selectedEvent && selectedAccount ? <>
             {resolving && board ? <CalendarConflictPanel key={identity(selected)} board={board} keep={{ account_id: selected.accountId, calendar_id: selected.calendarId, event_id: selected.eventId }} getIdToken={getIdToken} initialDraft={conflictDraft} onDraftChange={setConflictDraft} onBusyChange={setActionBusy} onChooseKeep={ref => setSelected({ accountId: ref.account_id, calendarId: ref.calendar_id, eventId: ref.event_id })} onMailConnect={onMailConnect} onConfirmed={() => { refreshOnClose.current = true; }} onDone={close} /> : <>
-            {!resolving && !selectedSeries && detailEvent ? <details className={sideStyles.more}><summary>Meeting details</summary><CalendarMeetingInfo event={detailEvent} zone={zone} viewerEmail={selectedAccount.google_email} calendarLabel={detailEvent.calendar_name && detailEvent.calendar_name !== selectedAccount.google_email ? detailEvent.calendar_name : ""} ended={false} /></details> : null}
             {!resolving && selectedDeclines ? <div className={styles.declinedNote} data-testid="calendar-declined-note">
               {selectedDeclines.main ? <section><strong><CalendarPersonAvatar name={selectedDeclines.main.title} photoUrl={calendarHusshPerson(people, selectedDeclines.main.email)?.photoUrl ?? null} className={styles.inlineAvatar} size="xs" source="hussh" />{selectedDeclines.main.title}</strong>{selectedDeclines.main.detail ? <small>{selectedDeclines.main.detail}</small> : null}<p>{selectedDeclines.main.reason}</p></section> : null}
               {selectedDeclines.others.length ? <section><strong>{selectedDeclines.main ? "Also declined" : `Declined (${selectedDeclines.others.length})`}</strong><ul>{selectedDeclines.others.map(guest => <li key={guest.email}><span><CalendarPersonAvatar name={guest.name} photoUrl={calendarHusshPerson(people, guest.email)?.photoUrl ?? null} className={styles.inlineAvatar} size="xs" source="hussh" />{guest.name}</span>{guest.name !== guest.email ? <small>{guest.email}</small> : null}<p className={!guest.comment?.trim() ? styles.noReason : undefined}>{declineReason(guest.comment)}</p></li>)}</ul></section> : null}
@@ -491,7 +484,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
                 setSelected(null);
                 setRevision(value => value + 1);
               }
-            }} /> : <p className={styles.readOnly}>This event stays on its calendar. Attendance changes are available for invitations to this account.</p>}
+            }} /> : null}
             </>}
           </> : null;
   const inspectorNode = selected && selectedEvent && selectedAccount ? <CalendarMeetingInspector key={identity(selected)} event={selectedEvent} account={selectedAccount}
@@ -509,7 +502,7 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
     range={range} rangeError={rangeSnapshot.key === rangeKey ? rangeSnapshot.error : null}
     brief={brief} briefKey={`${date}:${scope}`} onBriefAction={openBriefAction} briefBusy={Boolean(booking) || actionBusy}
     selectedKey={selected && selectedEvent ? identity(selected) : null} inline={inline} inspector={inline ? inspectorNode : null}
-    onMoveHere={moveHere} onProtectFocus={protectFocus}
+    onMoveHere={moveHere}
     onOpenEvent={openSchedule} onOpenGroup={(events, button) => openSchedule(events[0]!, button)} onOpenOccasion={setOccasionAccountId}
     onBook={bookSlot} onRecover={recoverAccount} onAdd={addMeeting}
     onReviewClash={() => { setInvitationDate(date); setTab("invitations"); }}
@@ -548,11 +541,12 @@ export function CalendarAccountBoard({ userId, status, calendarPeople, busy, con
           <BookingWorkspace key={userId + String(connectionRevision)} variant="pill" getIdToken={getIdToken} status={status} preferredAccountId={invitationAccount} />
         </div>
 
-        {scope === "all" && visibleAccounts.length > 1 ? <CalendarDateNavigation date={invitationDate} today={today} onChange={setInvitationDate} label="Invitation date" /> : null}
+        {/* One date for every account on screen. `18 December 2026` opens the same Choose date dialog as the Schedule's month. */}
+        <div className={styles.invitationDate}><CalendarDateField date={invitationDate} today={today} onChange={setInvitationDate} /></div>
         {visibleAccounts.map(account => account.connected ? <CalendarInvitationsBoard key={account.account_id} userId={userId}
           accountId={account.account_id} accountEmail={account.google_email} zone={zone} now={now} getIdToken={getIdToken}
           accountDot={ACCOUNT_DOTS[accountSlot((status.accounts || []).map(item => item.account_id), account.account_id)]} hideNeedsTitle
-          sharedDate={scope === "all" && visibleAccounts.length > 1 ? invitationDate : undefined}
+          sharedDate={invitationDate}
           busy={busy} connectionRevision={connectionRevision}
           onReconnectAccount={id => id === "default" ? onConnect("manage", true) : onReconnectAccount(id)}
           onConnect={account.account_id === "default" ? onConnect : () => onReconnectAccount(account.account_id)}
