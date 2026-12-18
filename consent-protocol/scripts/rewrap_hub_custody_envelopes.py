@@ -4,7 +4,7 @@
 Runs as a one-off Cloud Run job built from the serving backend revision (same image,
 runtime identity, secrets and database binding), so every KMS call is made by the hub
 runtime service account and lands in Cloud Audit Logs. See
-docs/operations/hub-custody-cloud-kms.md.
+docs/operations/hosting/hub-custody-cloud-kms.md.
 
 Dry run is the default and calls no cloud API. ``--execute`` re-wraps. Prints one JSON
 line of counts; never an owner id, pod id, or key material. Re-running is the resume:

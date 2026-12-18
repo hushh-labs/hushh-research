@@ -1227,7 +1227,7 @@ esac
 # envelope's own tag, so flipping this never strands an existing key. Environment-scoped
 # in git (same shape as DEFAULT_SANDBOX_MEMORY in reconcile-sandbox-cluster.sh): every
 # lane stays OFF (hub_aead) until its key exists and the runbook in
-# docs/operations/hub-custody-cloud-kms.md has granted the hub runtime identity. Flip one
+# docs/operations/hosting/hub-custody-cloud-kms.md has granted the hub runtime identity. Flip one
 # lane at a time by changing its default below in a reviewed PR.
 #
 # The key NAME is bound whenever the key exists, independent of the backend, so turning
