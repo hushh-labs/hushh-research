@@ -58,7 +58,7 @@ def _mark_truncated(read_receipt: dict, reason: str) -> None:
 def _reading_window(runtime, turn) -> float:
     """Seconds left for Gmail reads before the answer reserve begins."""
     elapsed = time.monotonic() - turn.started
-    return runtime.deadline_seconds - runtime.answer_reserve_seconds - elapsed
+    return float(runtime.deadline_seconds - runtime.answer_reserve_seconds - elapsed)
 
 
 _DEADLINE_NOTHING_READ = (
