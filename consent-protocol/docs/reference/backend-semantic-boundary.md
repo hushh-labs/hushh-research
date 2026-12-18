@@ -1687,7 +1687,7 @@ agent is added.
   1. Model-declared capability gating in `live_run_config` (avoiding
      unsupported provider handshake fields on Vertex AI).
   2. Placement admission in `live_placement` (Vertex AI on Google Cloud BYOC
-     and Confidential Sandbox; explicit `voice_disabled` on Azure and AWS pods).
+     and Private Sandbox; explicit `voice_disabled` on Azure and AWS pods).
   3. Per-tool consent re-verification (`LiveConsentBoundaryPlugin`), per-turn
      CaMeL untrusted-read provenance blocking (`LiveCaMeLTaintPlugin`, keeping
      `tools` immutable for Vertex prefix caching), deterministic outcome

@@ -82,7 +82,7 @@ export function describeOneVoiceLiveStatus(readiness: OneVoiceReadiness): {
   if (readiness.microphoneOwner === "pod_commands") {
     const description =
       readiness.hostingMode === "hussh_pods" && readiness.deploymentTarget === "ace"
-        ? "Recorded commands run privately on your Confidential Sandbox."
+        ? "Recorded commands run in your Private Sandbox."
         : readiness.hostingMode === "hussh_pods"
           ? "Recorded commands run privately on your hosted pod."
           : "Recorded commands use your BYOC pod. Its private connection must be available.";
@@ -93,7 +93,7 @@ export function describeOneVoiceLiveStatus(readiness: OneVoiceReadiness): {
     if (readiness.microphoneOwner === "pod_live") {
       const targetLabel =
         readiness.hostingMode === "hussh_pods" && readiness.deploymentTarget === "ace"
-          ? "your Confidential Sandbox"
+          ? "your Private Sandbox"
           : readiness.hostingMode === "byoc"
             ? "your Google Cloud pod"
             : "your private pod";
@@ -119,7 +119,7 @@ export function describeOneVoiceLiveStatus(readiness: OneVoiceReadiness): {
         status: "unavailable",
         label: "Unavailable",
         description:
-          "Voice is not supported on Azure hosting yet. Switch to Confidential Sandbox or Google Cloud in Hosting to use voice.",
+          "Voice is not supported on Azure hosting yet. Switch to Private Sandbox or Google Cloud in Hosting to use voice.",
       };
     }
     return { status: "unavailable", label: "Unavailable", description: "Live voice needs an available agent connection. Use typed chat or check Hosting." };

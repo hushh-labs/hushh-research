@@ -81,12 +81,12 @@ export function PrivateAgentCard({
       ? "Running, but not answering health checks right now."
       : isAgentAsleep(health)
         ? "Live and yours. Resting right now, and it wakes the moment you use it."
-        : "Live and yours, running on your own compute, isolated to you alone."
+        : "Live and yours, running in its own isolated container."
     : inFlight
       ? "Being built in the background. Nothing for you to do."
       : state === "failed"
         ? "Setup did not finish. You can ask for it again."
-        : "Agent One that runs on compute you own, holding your records where only you can reach them.";
+        : "Agent One in its own isolated container, with your records encrypted at rest.";
 
   return (
     <SettingsGroup title="Agent One">
