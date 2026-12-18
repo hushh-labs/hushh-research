@@ -358,10 +358,13 @@ async function mutateSavedLocations(params: {
         ])
       : undefined;
 
-  const runSave = (
-    impact: Awaited<ReturnType<typeof fetchSharingImpact>>,
-  ) =>
-    PkmWriteCoordinator.saveMergedDomain({
+  // Bound the optional sharing-impact probe so a slow GET never stalls Save Place
+  // for 45+ seconds before the actual vault write even starts. If sharing changed
+  // or the initial probe timed out, refresh sharing impact and retry once cleanly.
+  let sharingImpact = await fetchSharingImpact(8_000);
+  let result: Awaited<ReturnType<typeof PkmWriteCoordinator.saveMergedDomain>> | null = null;
+  for (let impactAttempt = 0; impactAttempt < 2; impactAttempt += 1) {
+    result = await PkmWriteCoordinator.saveMergedDomain({
       userId,
       domain: LOCATION_PKM_DOMAIN,
       vaultKey,
@@ -370,10 +373,10 @@ async function mutateSavedLocations(params: {
         confirmedByUser: true,
         surface: "web",
         source: params.source,
-        ...(impact
+        ...(sharingImpact
           ? {
-              sharingImpact: impact,
-              sharingImpactAcknowledged: impact.activeRecipientCount > 0,
+              sharingImpact,
+              sharingImpactAcknowledged: sharingImpact.activeRecipientCount > 0,
             }
           : {}),
       },
@@ -398,25 +401,19 @@ async function mutateSavedLocations(params: {
         );
       },
     });
-
-  // Bound the optional sharing-impact probe so a slow GET never stalls Save Place
-  // for 45+ seconds before the actual vault write even starts. If sharing changed
-  // or the initial probe timed out, refresh sharing impact and retry once cleanly.
-  const initialImpact = await fetchSharingImpact(8_000);
-  let result = await runSave(initialImpact);
-  if (
-    !result.success &&
-    (result.conflict ||
-      !initialImpact ||
-      Boolean(result.message && /sharing changed/i.test(result.message)))
-  ) {
+    if (result.success) break;
+    const shouldRetryImpact =
+      impactAttempt === 0 &&
+      (result.conflict ||
+        !sharingImpact ||
+        Boolean(result.message && /sharing changed/i.test(result.message)));
+    if (!shouldRetryImpact) break;
     const refreshedImpact = await fetchSharingImpact(10_000);
-    if (refreshedImpact) {
-      result = await runSave(refreshedImpact);
-    }
+    if (!refreshedImpact) break;
+    sharingImpact = refreshedImpact;
   }
 
-  if (!result.success) throw new Error(result.message || "Could not save locations to your vault.");
+  if (!result?.success) throw new Error(result?.message || "Could not save locations to your vault.");
   if (params.source !== "one_location_saved_place_edit_confirm") recordSavedPlaceChanges(previousLocations, persistedLocations, activityOwner);
   return persistedLocations;
 }
