@@ -95,7 +95,7 @@ def test_list_only_grows_and_each_family_appends_after_the_previous_prefix() -> 
     state: dict[str, Any] = {}
     ctx = SimpleNamespace(state=state)
     seen: list[list[str]] = []
-    for family in (None, "calendar", "tasks", "gmail"):
+    for family in (None, "calendar_read", "calendar_write", "tasks", "gmail_read", "gmail_write"):
         if family:
             load_tools([family], tool_context=ctx)
         request = _request("so what?")
@@ -112,7 +112,13 @@ def test_list_only_grows_and_each_family_appends_after_the_previous_prefix() -> 
         "gmail_search_mail",
         "open_gmail_email_draft",
     ]
-    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["calendar", "tasks", "gmail"]
+    assert state[STATE_ACTIVE_TOOL_FAMILIES] == [
+        "calendar_read",
+        "calendar_write",
+        "tasks",
+        "gmail_read",
+        "gmail_write",
+    ]
 
     # Compacted history, a reload or an unrelated turn never shrinks the list.
     again = _request("thanks")
@@ -134,9 +140,57 @@ def test_family_joins_from_call_history_and_is_recorded_for_later_turns() -> Non
 
 
 def test_load_tools_call_in_history_counts_even_before_its_state_write_lands() -> None:
-    request = _request("x", history=[_call(LOAD_TOOLS_TOOL_NAME, {"families": ["calendar"]})])
+    request = _request("x", history=[_call(LOAD_TOOLS_TOOL_NAME, {"families": ["calendar_read"]})])
     scope_tools_on_use_before_model(SimpleNamespace(state={}), request)
     assert "calendar_free_slots" in _declared(request)
+
+
+def test_using_a_read_tool_never_declares_the_write_tools() -> None:
+    request = _request("x", history=[_call("gmail_search_mail")])
+    state: dict[str, Any] = {}
+    scope_tools_on_use_before_model(SimpleNamespace(state=state), request)
+    assert "gmail_search_mail" in _declared(request)
+    assert "open_gmail_email_draft" not in _declared(request)
+    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["gmail_read"]
+
+
+def _load_tools_description(request: LlmRequest) -> str:
+    return next(
+        str(declaration.description)
+        for tool in request.config.tools or []
+        for declaration in tool.function_declarations or []
+        if declaration.name == LOAD_TOOLS_TOOL_NAME
+    )
+
+
+def test_connected_connectors_get_a_front_door_line_from_declared_tools_only() -> None:
+    # gmail tools are declared upstream only while Gmail is connected.
+    connected = _request("hello")
+    scope_tools_on_use_before_model(SimpleNamespace(state={}), connected)
+    door = _load_tools_description(connected)
+    assert "Connected now." in door
+    assert "- gmail: gmail_read, gmail_write, gmail_insights, gmail_manage" in door
+    assert "- calendar: calendar_read, calendar_write" in door
+    assert "open_gmail_email_draft" not in _declared(connected)
+
+    # Nothing connected: same description as the static docstring, no front door.
+    names = [*_CORE_SAMPLE]
+    bare = LlmRequest(
+        model="gemini-4-hydrogen",
+        contents=[genai_types.Content(role="user", parts=[genai_types.Part.from_text(text="hi")])],
+        config=genai_types.GenerateContentConfig(
+            tools=[
+                genai_types.Tool(
+                    function_declarations=[
+                        genai_types.FunctionDeclaration(name=n, description=n) for n in names
+                    ]
+                )
+            ]
+        ),
+        tools_dict={n: _StubTool(n) for n in names},
+    )
+    scope_tools_on_use_before_model(SimpleNamespace(state={}), bare)
+    assert "Connected now." not in _load_tools_description(bare)
 
 
 def test_loading_a_domain_skill_joins_its_families_on_the_next_step() -> None:
@@ -144,7 +198,8 @@ def test_loading_a_domain_skill_joins_its_families_on_the_next_step() -> None:
     state: dict[str, Any] = {}
     scope_tools_on_use_before_model(SimpleNamespace(state=state), request)
     assert "gmail_search_mail" in _declared(request)
-    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["gmail"]
+    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["gmail_read"]
+    assert "open_gmail_email_draft" not in _declared(request)  # a skill never implies write
 
     unknown = _request("x", history=[_call("load_skill", {"skill_name": "not-a-skill"})])
     scope_tools_on_use_before_model(SimpleNamespace(state={}), unknown)
@@ -157,7 +212,9 @@ def test_skill_family_map_names_real_skills_and_reaches_every_family() -> None:
     skills = {skill.name for skill in load_one_domain_skills()}
     mapped = tool_scoping.SKILL_TOOL_FAMILIES
     assert set(mapped) <= skills
-    assert {family for families in mapped.values() for family in families} == set(TOOL_FAMILIES)
+    assert {family for families in mapped.values() for family in families} <= set(TOOL_FAMILIES)
+    writes = {family for family in TOOL_FAMILIES if family.endswith(("_write", "_manage"))}
+    assert writes and writes.isdisjoint(family for fams in mapped.values() for family in fams)
 
 
 @pytest.mark.parametrize(("provider", "family"), sorted(CONNECTOR_PROVIDER_FAMILIES.items()))
@@ -191,15 +248,17 @@ def test_users_words_never_change_the_declared_list() -> None:
 def test_load_tools_contract() -> None:
     state: dict[str, Any] = {}
     ctx = SimpleNamespace(state=state)
-    result = load_tools([" Calendar ", "gmail", "not_a_family", "calendar"], tool_context=ctx)
+    result = load_tools(
+        [" Calendar_Read ", "gmail_read", "not_a_family", "calendar_read"], tool_context=ctx
+    )
     assert result["status"] == "ok"
-    assert result["loaded"] == ["calendar", "gmail"]
+    assert result["loaded"] == ["calendar_read", "gmail_read"]
     assert result["unknown"] == ["not_a_family"]
-    assert result["tools"]["calendar"] == sorted(TOOL_FAMILIES["calendar"][1])
-    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["calendar", "gmail"]
+    assert result["tools"]["calendar_read"] == sorted(TOOL_FAMILIES["calendar_read"][1])
+    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["calendar_read", "gmail_read"]
     # Loading again is idempotent and keeps join order.
-    load_tools(["gmail", "calendar", "tasks"], tool_context=ctx)
-    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["calendar", "gmail", "tasks"]
+    load_tools(["gmail_read", "calendar_read", "tasks"], tool_context=ctx)
+    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["calendar_read", "gmail_read", "tasks"]
     assert load_tools(["nope"], tool_context=SimpleNamespace(state={}))["status"] == (
         "unknown_family"
     )

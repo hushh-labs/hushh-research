@@ -265,8 +265,8 @@ def test_tool_families_latch_from_state_and_are_never_evicted(monkeypatch) -> No
     scope_tools_on_use_before_model(ctx, req0)
     assert "create_drive_file" not in {d.name for d in req0.config.tools[0].function_declarations}
 
-    load_tools(["drive"], tool_context=ctx)
-    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["drive"]
+    load_tools(["drive_write"], tool_context=ctx)
+    assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["drive_write"]
     req1 = request("check my drive files tomorrow")
     scope_tools_on_use_before_model(ctx, req1)
     assert "create_drive_file" in {d.name for d in req1.config.tools[0].function_declarations}

@@ -157,7 +157,7 @@ def test_one_routing_distinguishes_private_files_from_drive_and_workspace(
 
 def test_private_files_stay_core_and_drive_joins_only_from_state() -> None:
     assert "files" in CORE_TOOLS
-    drive_tools = TOOL_FAMILIES["drive"][1]
+    drive_tools = TOOL_FAMILIES["drive_read"][1] | TOOL_FAMILIES["drive_write"][1]
 
     class _StubTool(BaseTool):
         def __init__(self, tool_name: str) -> None:
@@ -193,7 +193,7 @@ def test_private_files_stay_core_and_drive_joins_only_from_state() -> None:
     worded = run_scope("ask Kushal for his 2026 Schwab pdf statement", SimpleNamespace(state={}))
     assert drive_tools.isdisjoint(worded)
     loaded_ctx = SimpleNamespace(state={})
-    load_tools(["drive"], tool_context=loaded_ctx)
+    load_tools(["drive_read", "drive_write"], tool_context=loaded_ctx)
     assert drive_tools <= run_scope("ask Kushal for his 2026 Schwab pdf statement", loaded_ctx)
 
 
