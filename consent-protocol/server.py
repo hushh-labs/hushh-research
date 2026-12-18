@@ -768,42 +768,14 @@ async def startup_ticker_cache():
 
 
 @app.on_event("startup")
-async def startup_action_retrieval_warmup() -> None:
-    """Load One's action-search model after startup so no first turn pays for it.
+async def startup_email_router_warmup() -> None:
+    """Load the email router's baked encoder after startup so no first turn pays for it.
 
-    ``list_app_actions`` ranks the generated action catalog with a small
-    embedding model. Loaded lazily, the first search on each instance paid for
-    the model load and for embedding the whole catalog. The image now bakes the
-    catalog's vectors (``scripts/ops/bake_action_catalog_vectors.py``), so this
-    loads the model and reads them; a missing or stale file falls back to
-    embedding here, as before. Only an image that
-    bakes the model warms it (the Dockerfile sets its directory), so local
-    runs and tests never load a model at startup. Runs in a worker thread and
-    never blocks readiness or health; a failure leaves the lazy path in place.
+    One's app action search no longer loads a local model at all: its catalog
+    vectors are a checked-in hosted-embedding artifact and a turn embeds only
+    its query in the owner's cloud (2026-12-18), so there is nothing to warm.
     """
-    from hushh_mcp.services.embedding_client_leaf import BAKED_MODEL_DIR, BAKED_MODEL_DIR_ENV
-
     await warm_email_router_for_startup(logger)
-
-    if os.getenv(BAKED_MODEL_DIR_ENV) != BAKED_MODEL_DIR or not os.path.isdir(BAKED_MODEL_DIR):
-        return
-
-    async def _warm() -> None:
-        started_at = time.perf_counter()
-        try:
-            from hushh_mcp.one_adk.action_retrieval import warm_action_retrieval
-
-            available = await asyncio.to_thread(warm_action_retrieval)
-        except Exception as exc:
-            logger.warning("startup.action_retrieval_warm_failed reason=%s", type(exc).__name__)
-            return
-        logger.info(
-            "startup.action_retrieval_warmed available=%s duration_ms=%.0f",
-            available,
-            (time.perf_counter() - started_at) * 1000,
-        )
-
-    _track_startup_background_task(asyncio.create_task(_warm(), name="action-retrieval-warmup"))
 
 
 @app.on_event("startup")

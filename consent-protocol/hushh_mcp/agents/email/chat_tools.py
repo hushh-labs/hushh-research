@@ -96,20 +96,6 @@ def _make_require_access(tool_context: ToolContext, user_id: str):
     return require_access
 
 
-def _loaded_embedding_client() -> Any | None:
-    """Return the process-warmed multilingual-e5-small client ONLY if already loaded.
-
-    Never triggers a cold HuggingFace download during a live chat turn.
-    """
-    try:
-        from hushh_mcp.one_adk.action_retrieval import get_embedding_client
-
-        client = get_embedding_client()
-        return client if getattr(client, "is_loaded", False) else None
-    except Exception:  # noqa: BLE001 - degrades cleanly to REST + lexical RRF
-        return None
-
-
 def _normalize_mailbox(raw: str, *, default: Mailbox = "anywhere") -> Mailbox:
     cleaned = str(raw or "").strip().lower()
     if cleaned in _VALID_MAILBOXES:
@@ -711,6 +697,8 @@ async def gmail_search_mail(
     result: dict[str, Any] = {"untrusted_external_content": [], "coverage": {}}
     if include_primary:
         try:
+            # Ranked by Gmail's order fused with keywords. No embedding client
+            # is passed: cloud agents never load a local model (2026-12-18).
             result = await reader.search_hybrid(
                 intent=str(intent or "").strip()[:500],
                 queries=tuple(pinned_queries),
@@ -719,7 +707,6 @@ async def gmail_search_mail(
                 read_top_bodies=bounded_bodies,
                 max_candidates=max(25, bounded_limit),
                 include_spam=bool(include_spam),
-                embedding_client=_loaded_embedding_client(),
                 pure_recency=not has_user_queries,
             )
         except GmailMetadataError as exc:
@@ -784,7 +771,6 @@ async def gmail_search_mail(
                     limit=bounded_limit,
                     read_top_bodies=bounded_bodies,
                     include_spam=bool(include_spam),
-                    embedding_client=_loaded_embedding_client(),
                 )
                 for _, _, r in extra_tasks
             ),
@@ -1082,7 +1068,6 @@ async def gmail_read_thread(
             limit=bounded_limit,
             read_top_bodies=0,
             max_candidates=15,
-            embedding_client=_loaded_embedding_client(),
         )
     except GmailMetadataError as exc:
         return _error_payload(exc.code, tool_context)
