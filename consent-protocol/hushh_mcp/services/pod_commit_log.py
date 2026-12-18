@@ -65,6 +65,7 @@ try:
     import fcntl
 except ImportError:  # pragma: no cover - Windows dev hosts lack POSIX fcntl
     fcntl = None  # type: ignore[assignment]
+from hushh_mcp.services.pod_log_fold import forget as forget_log_folds
 from hushh_mcp.services.pod_log_replay import (
     replay_chain,
 )
@@ -1026,6 +1027,16 @@ class _SharedRecordReads:
         return out
 
 
+class _ReplayFlight:
+    """One shared full-history walk and the callers currently awaiting it."""
+
+    __slots__ = ("task", "waiters")
+
+    def __init__(self, task: asyncio.Task[Any]) -> None:
+        self.task = task
+        self.waiters = 0
+
+
 class PodCommitLog:
     """Append-only, sealed, chained. The pod's one durable truth."""
 
@@ -1063,6 +1074,11 @@ class PodCommitLog:
         self._blob_cache: OrderedDict[str, bytes] = OrderedDict()
         self._blob_cache_bytes = 0
         self._shared_reads = _SharedRecordReads()
+        # At most one full replay runs per log; concurrent callers join it.
+        self._replay_flight: Optional[_ReplayFlight] = None
+        # Bumped whenever read caches are invalidated (tamper, fence), so derived
+        # projections keyed to this log restart from a full verified fold.
+        self._read_epoch = 0
 
     @property
     def object_store(self) -> ObjectStore:
@@ -1074,11 +1090,21 @@ class PodCommitLog:
         """Domain-separated 32-byte subkey for authority-bound Live session resumption."""
         return self._live_resumption_subkey
 
+    @property
+    def read_epoch(self) -> int:
+        """Changes whenever read caches are invalidated; derived caches must restart."""
+        return self._read_epoch
+
     def _invalidate_read_caches(self) -> None:
         self._open_verified_at = None
         self._blob_cache.clear()
         self._blob_cache_bytes = 0
         self._shared_reads.clear()
+        self._read_epoch += 1
+        # Later callers start a fresh walk; current waiters keep their own outcome.
+        self._replay_flight = None
+        # Decrypted status folds must not outlive a fence or a tamper refusal.
+        forget_log_folds(self)
 
     def _record_open_verified(self) -> None:
         if self._open_lease_seconds > 0.0:
@@ -1349,7 +1375,66 @@ class PodCommitLog:
         raise PodLogConflict("the log head kept moving; giving up after retries")
 
     async def replay(self) -> list[dict[str, Any]]:
-        """Every record, oldest first, chain-verified. Raises on tampering."""
+        """Every record, oldest first, chain-verified. Raises on tampering.
+
+        Concurrent calls on this log share one verified walk instead of each
+        decrypting the whole history. A caller that joins a walk already in
+        progress then verifies the tail from that walk's anchor to the head it
+        observes, so it still sees every commit made before it called (and is
+        still refused after an erasure fence). Every caller gets its own list;
+        the record dicts are shared and must be treated as read-only. The shared
+        walk stops when its last waiter is cancelled, and nothing keeps its
+        records once every waiter has returned.
+        """
+        loop = asyncio.get_running_loop()
+        while True:
+            active = self._replay_flight
+            if active is not None and not active.task.done() and active.task.get_loop() is loop:
+                flight, joined = active, True
+            else:
+                flight, joined = self._start_replay_flight(loop), False
+            flight.waiters += 1
+            try:
+                records, cursor = await asyncio.shield(flight.task)
+            except asyncio.CancelledError:
+                current = asyncio.current_task()
+                if flight.task.cancelled() and current is not None and not current.cancelling():
+                    # The last other waiter stopped the shared walk; start a new one.
+                    continue
+                if not flight.task.done() and flight.waiters <= 1:
+                    flight.task.cancel()
+                    self._release_replay_flight(flight)
+                raise
+            finally:
+                flight.waiters -= 1
+            break
+        if joined:
+            return await self._replay_catch_up(records, cursor)
+        return list(records)
+
+    def _start_replay_flight(self, loop: asyncio.AbstractEventLoop) -> _ReplayFlight:
+        flight = _ReplayFlight(loop.create_task(self._replay_verified()))
+        self._replay_flight = flight
+        flight.task.add_done_callback(lambda _done: self._release_replay_flight(flight))
+        return flight
+
+    def _release_replay_flight(self, flight: _ReplayFlight) -> None:
+        if self._replay_flight is flight:
+            self._replay_flight = None
+
+    async def _replay_catch_up(
+        self, records: list[dict[str, Any]], cursor: PodLogCursor | None
+    ) -> list[dict[str, Any]]:
+        """Extend a joined walk to the head this caller observes, chain-anchored."""
+        try:
+            tail, _ = await self.replay_since(cursor)
+        except PodLogConflict:
+            # A tail past the bounded catch-up limits: verify the whole history.
+            fresh, _ = await self._replay_verified()
+            return fresh
+        return [*records, *tail]
+
+    async def _replay_verified(self) -> tuple[list[dict[str, Any]], PodLogCursor | None]:
         started = time.monotonic()
         head_bytes, _ = await self._store.get_with_generation(self.HEAD)
         head = self._read_head(head_bytes)
@@ -1362,7 +1447,8 @@ class PodCommitLog:
         for key, blob in reversed(newly_fetched):
             self._cache_sealed_blob(key, blob)
         pod_phase("replay_verified", started, records=len(records))
-        return records
+        cursor = PodLogCursor(head["seq"], head["key"], head["sha"]) if head else None
+        return records, cursor
 
     async def replay_since(
         self,
