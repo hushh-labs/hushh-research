@@ -649,7 +649,7 @@ class TurnTiming:
             "output_tokens=%s thoughts_tokens=%s total_tokens=%s "
             "preroute_ms=%s preroute_route=%s preroute_score=%.3f prefetch_wait_ms=%s "
             "prefetch_hit=%s skill_load_ms=%s portfolio_bounce_ms=%s quote_fetch_ms=%s "
-            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s rss_mb=%s",
+            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s container_mem_mb=%s",
             self.head,
             self.run,
             _ms_since(self.started_at, self.first_visible_at),

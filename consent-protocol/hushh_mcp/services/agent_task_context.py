@@ -36,7 +36,8 @@ _V = TypeVar("_V")
 # Every per-session store below is bounded. A session that never closes (a
 # dropped socket, a crashed tab) used to keep its entries for the life of the
 # process. 512 sessions is far above what one owner's private agent runs at
-# once; past it the least recently used session's guard state is forgotten,
+# once; past it the least recently used session (reading or writing a guard
+# both count as use) has its guard state forgotten,
 # which at worst lets that idle session repeat one action after it resumes.
 MAX_TRACKED_SESSIONS = 512
 
@@ -53,6 +54,13 @@ class _SessionLru(OrderedDict[str, _V]):
         self.move_to_end(key)
         while len(self) > self._limit:
             self.popitem(last=False)
+
+    def touch(self, key: str) -> _V | None:
+        """Read a session's entry and mark the session as recently used."""
+        if key not in self:
+            return None
+        self.move_to_end(key)
+        return super().__getitem__(key)
 
     def setdefault(self, key: str, default: _V) -> _V:
         if key in self:
@@ -77,7 +85,7 @@ def read_agent_task_context(session_id: str | None) -> dict[str, Any] | None:
     clean_id = str(session_id or "").strip()
     if not clean_id:
         return None
-    return _TASK_CONTEXT_BY_SESSION.get(clean_id)
+    return _TASK_CONTEXT_BY_SESSION.touch(clean_id)
 
 
 def clear_agent_task_context(session_id: str | None) -> None:
@@ -124,7 +132,7 @@ def read_completed_action(session_id: str | None, action_id: str) -> str | None:
     clean_action = str(action_id or "").strip()
     if not clean_id or not clean_action:
         return None
-    return _COMPLETED_ACTIONS_BY_SESSION.get(clean_id, {}).get(clean_action)
+    return (_COMPLETED_ACTIONS_BY_SESSION.touch(clean_id) or {}).get(clean_action)
 
 
 def clear_completed_actions(session_id: str | None) -> None:
@@ -186,7 +194,7 @@ def read_failed_action(session_id: str | None, action_id: str) -> tuple[str, str
     clean_action = str(action_id or "").strip()
     if not clean_id or not clean_action:
         return None
-    return _FAILED_ACTIONS_BY_SESSION.get(clean_id, {}).get(clean_action)
+    return (_FAILED_ACTIONS_BY_SESSION.touch(clean_id) or {}).get(clean_action)
 
 
 def clear_failed_action(session_id: str | None, action_id: str) -> None:
@@ -201,7 +209,7 @@ def clear_failed_action(session_id: str | None, action_id: str) -> None:
     clean_action = str(action_id or "").strip()
     if not clean_id or not clean_action:
         return
-    session_failures = _FAILED_ACTIONS_BY_SESSION.get(clean_id)
+    session_failures = _FAILED_ACTIONS_BY_SESSION.touch(clean_id)
     if session_failures is not None:
         session_failures.pop(clean_action, None)
 
@@ -231,7 +239,7 @@ def read_unknown_action_attempts(session_id: str | None, action_id: str) -> int:
     clean_action = str(action_id or "").strip()[:128]
     if not clean_session or not clean_action:
         return 0
-    return _UNKNOWN_ACTION_ATTEMPTS_BY_SESSION.get(clean_session, {}).get(clean_action, 0)
+    return (_UNKNOWN_ACTION_ATTEMPTS_BY_SESSION.touch(clean_session) or {}).get(clean_action, 0)
 
 
 # Specialist directives already in front of the person and still unanswered.
@@ -287,7 +295,7 @@ def read_pending_specialist_directive(session_id: str | None, fingerprint: str) 
     clean_fingerprint = str(fingerprint or "").strip()
     if not clean_id or not clean_fingerprint:
         return False
-    return clean_fingerprint in _PENDING_SPECIALIST_DIRECTIVES_BY_SESSION.get(clean_id, set())
+    return clean_fingerprint in (_PENDING_SPECIALIST_DIRECTIVES_BY_SESSION.touch(clean_id) or set())
 
 
 def clear_pending_specialist_directives(session_id: str | None) -> None:
