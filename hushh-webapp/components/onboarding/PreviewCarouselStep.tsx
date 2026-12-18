@@ -50,7 +50,7 @@ export function PreviewCarouselStep({
         title: "Your world,",
         accent: "kept private",
         subtitle:
-          "Everything lives in an encrypted vault. Only you hold the key, not even we can read it.",
+          "Your vault is encrypted with a key only you hold. Not even we can read it.",
         preview: <VaultPreviewCompact />,
       },
       {

@@ -21,7 +21,7 @@ flowchart TB
   subgraph Control["Control plane"]
     gate["Identity, consent and placement"]
   end
-  subgraph Private["Private Pod · Confidential Sandbox or owner cloud"]
+  subgraph Private["Private Pod · Private Sandbox or owner cloud"]
     admit["Check owner, grant and active session"]
     wake["Approved schedule and execution lease"]
     one["One · Google ADK"]
@@ -53,7 +53,7 @@ The arrows show who makes each decision. Network relays can carry the connection
 | Situation | What the owner should see |
 | --- | --- |
 | Opening history | A local view where available. Opening a pane should not start a model or mutate a grant. Locking the vault removes protected views. |
-| Asking One | Eligible owners use Confidential Sandbox by default. Honor an existing owner-cloud choice. If placement is uncertain, show recovery and keep the request private. |
+| Asking One | Eligible owners use Private Sandbox by default. Honor an existing owner-cloud choice. If placement is uncertain, show recovery and keep the request private. |
 | Using a linked account | Distinguish connected, authorized, readable, empty and temporarily unavailable. A failed read cannot establish that permission is missing. |
 | Switching tabs or devices | Attach to the existing run when available. After worker loss, recover the last supported outcome or explain what is unknown. |
 | Working in the background | An approved schedule has its own authority and deadline. Leaving a chat open does not create one. |
@@ -159,6 +159,7 @@ For Goals, compare a cold rebuild with a verified checkpoint plus the new log re
 
 - The app can be opening before a pod exists. Show the app title first. In Chat, distinguish a pending connection check from a reported wake or provisioning step. Keep the composer available. A fast check should finish inside the existing 200 ms reveal window without flashing a label.
 - Measure `hushh:wake:{mount|foreground|interaction}:verdict` for a completed physical probe. Coalesced callers share the measurement. This browser-local duration ends at the wake reply. Measure the first usable response separately. Report errors and missing observations alongside successful timings.
+- When a pod stops (deploy, scale-down or Spot preemption), new turns get the busy refusal and each open turn ends with the retryable `SERVER_RESTARTING` error before its run is cancelled. The app resends a native turn once only when no tool had started; otherwise Retry checks history first. The edge logs a chat stream with no terminal event as `outcome=unterminated`. See the [drain test](../../../consent-protocol/tests/test_pod_agent_chat_runs.py).
 - End the text cursor at AG-UI `TEXT_MESSAGE_END` or a settled native message. A later text segment may resume writing. A card without text replaces the pending dots. Preserve actual tool activity, Stop, pending owner review and the terminal receipt gate.
 - Exercise [delayed replies and startup](../../../hushh-webapp/e2e/agent-new-chat.layout.spec.ts) with Chromium and WebKit. Verify brief, cold and interrupted returns with the [wake hook](../../../hushh-webapp/lib/feed/__tests__/use-proactive-agent-wake.test.ts). Confirm on hardware before reporting native timing.
 
