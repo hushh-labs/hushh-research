@@ -32,7 +32,7 @@ _FAMILY_SAMPLE = [
     "calendar_free_slots",
     "propose_calendar_event",
     "gmail_search_mail",
-    "open_gmail_email_draft",
+    "open_gmail_reply_draft",
     "list_my_location_shares",
     "list_tasks",
     "mcp_0123456789abcdef",
@@ -110,7 +110,7 @@ def test_list_only_grows_and_each_family_appends_after_the_previous_prefix() -> 
         "propose_calendar_event",
         "list_tasks",
         "gmail_search_mail",
-        "open_gmail_email_draft",
+        "open_gmail_reply_draft",
     ]
     assert state[STATE_ACTIVE_TOOL_FAMILIES] == [
         "calendar_read",
@@ -150,32 +150,12 @@ def test_using_a_read_tool_never_declares_the_write_tools() -> None:
     state: dict[str, Any] = {}
     scope_tools_on_use_before_model(SimpleNamespace(state=state), request)
     assert "gmail_search_mail" in _declared(request)
-    assert "open_gmail_email_draft" not in _declared(request)
+    assert "open_gmail_reply_draft" not in _declared(request)
     assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["gmail_read"]
 
 
-def _load_tools_description(request: LlmRequest) -> str:
-    return next(
-        str(declaration.description)
-        for tool in request.config.tools or []
-        for declaration in tool.function_declarations or []
-        if declaration.name == LOAD_TOOLS_TOOL_NAME
-    )
-
-
-def test_connected_connectors_get_a_front_door_line_from_declared_tools_only() -> None:
-    # gmail tools are declared upstream only while Gmail is connected.
-    connected = _request("hello")
-    scope_tools_on_use_before_model(SimpleNamespace(state={}), connected)
-    door = _load_tools_description(connected)
-    assert "Connected now." in door
-    assert "- gmail: gmail_read, gmail_write, gmail_insights, gmail_manage" in door
-    assert "- calendar: calendar_read, calendar_write" in door
-    assert "open_gmail_email_draft" not in _declared(connected)
-
-    # Nothing connected: same description as the static docstring, no front door.
-    names = [*_CORE_SAMPLE]
-    bare = LlmRequest(
+def _declared_for(names: list[str], state: dict[str, Any]) -> list[str]:
+    request = LlmRequest(
         model="gemini-4-hydrogen",
         contents=[genai_types.Content(role="user", parts=[genai_types.Part.from_text(text="hi")])],
         config=genai_types.GenerateContentConfig(
@@ -189,8 +169,28 @@ def test_connected_connectors_get_a_front_door_line_from_declared_tools_only() -
         ),
         tools_dict={n: _StubTool(n) for n in names},
     )
-    scope_tools_on_use_before_model(SimpleNamespace(state={}), bare)
-    assert "Connected now." not in _load_tools_description(bare)
+    scope_tools_on_use_before_model(SimpleNamespace(state=state), request)
+    return _declared(request)
+
+
+def test_connected_connector_front_door_comes_from_declared_tools_only() -> None:
+    gmail = ["gmail_search_mail", "open_gmail_email_draft", "open_gmail_reply_draft"]
+    # Gmail tools are declared upstream only while Gmail is connected.
+    connected = _declared_for([*_CORE_SAMPLE, *gmail], {})
+    assert connected == sorted([*_CORE_SAMPLE, "open_gmail_email_draft"])
+    # Disconnected: no Gmail tool reaches the request, so no front door either.
+    assert _declared_for(list(_CORE_SAMPLE), {}) == sorted(_CORE_SAMPLE)
+    # The front door never joins its family: the rest of gmail_write stays out.
+    state: dict[str, Any] = {}
+    assert "open_gmail_reply_draft" not in _declared_for([*_CORE_SAMPLE, *gmail], state)
+    assert state.get(STATE_ACTIVE_TOOL_FAMILIES, []) == []
+
+
+def test_every_gated_connector_has_exactly_one_front_door_in_its_own_families() -> None:
+    for provider in tool_scoping.CONNECTION_GATED_PROVIDERS:
+        door = tool_scoping.CONNECTOR_FRONT_DOORS[provider]
+        assert tool_family(door) in tool_scoping.CONNECTOR_FAMILIES[provider]
+    assert set(tool_scoping.CONNECTOR_FRONT_DOORS) == set(tool_scoping.CONNECTION_GATED_PROVIDERS)
 
 
 def test_loading_a_domain_skill_joins_its_families_on_the_next_step() -> None:
@@ -199,7 +199,7 @@ def test_loading_a_domain_skill_joins_its_families_on_the_next_step() -> None:
     scope_tools_on_use_before_model(SimpleNamespace(state=state), request)
     assert "gmail_search_mail" in _declared(request)
     assert state[STATE_ACTIVE_TOOL_FAMILIES] == ["gmail_read"]
-    assert "open_gmail_email_draft" not in _declared(request)  # a skill never implies write
+    assert "open_gmail_reply_draft" not in _declared(request)  # a skill never implies write
 
     unknown = _request("x", history=[_call("load_skill", {"skill_name": "not-a-skill"})])
     scope_tools_on_use_before_model(SimpleNamespace(state={}), unknown)

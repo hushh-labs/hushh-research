@@ -190,10 +190,9 @@ def case_declarations(surface: dict[str, Any]) -> tuple[list[Any], list[Any]]:
 
 
 def scoped(candidates: list[Any], families: Sequence[str]) -> list[Any]:
-    from hushh_mcp.one_adk.tool_scoping import _ordered_scoped_declarations
+    from hushh_mcp.one_adk.tool_scoping import scope_declarations
 
-    ordered, _removed = _ordered_scoped_declarations(list(candidates), list(families))
-    return ordered
+    return scope_declarations(list(candidates), list(families))
 
 
 def _chars(declarations: Sequence[Any]) -> int:

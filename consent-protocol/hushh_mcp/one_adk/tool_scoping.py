@@ -10,10 +10,16 @@ use. A family joins when, and only when:
 2. the model called ``load_tools`` naming the family (same turn: the next
    model step already declares it); or
 3. the person just finished connecting that connector in Chat (the typed
-   ``connectorContinuation`` provider marker).
+   ``connectorContinuation`` provider marker); or
+4. One loaded the matching domain skill with ``load_skill`` (read families).
+
+Large connectors are split into read, write and management families, so using
+a read tool never declares the write tools.
 
 Connection still gates connector families upstream: a Workspace toolset with
-no connected account emits no declarations whatever this module decides.
+no connected account emits no declarations whatever this module decides. While
+a gated connector is connected, its one front-door entry tool (the tool the
+root kernel routes that connector to) stays declared with the core set.
 Nothing here reads the person's words. There are no keyword lists: the model
 chooses families through ``load_tools`` and session state records the choice.
 
@@ -21,7 +27,8 @@ Within a conversation the declared list only grows. The active families are
 stored in session state in the order they joined, and declarations are
 emitted as the sorted core first, then each family's sorted tools in join
 order. Adding a family therefore appends to the end of the list, so the cached
-prompt prefix changes at most once per family per conversation.
+prompt prefix changes at most once per family per conversation (and once per
+connection change, for front doors).
 
 Only declarations are scoped. ``llm_request.tools_dict`` keeps every tool, so
 a call to a tool that is not declared yet still reaches the same tool code and
@@ -602,16 +609,16 @@ load_tools.__doc__ = (
 
 
 def _ordered_scoped_declarations(
-    declarations: list[Any], families: list[str]
+    declarations: list[Any], families: list[str], front_doors: frozenset[str] = frozenset()
 ) -> tuple[list[Any], set[str]]:
-    """Core sorted by name, then each active family's tools sorted, in join order."""
+    """Core and front doors sorted by name, then each active family's tools, in join order."""
     family_rank = {family: index for index, family in enumerate(families)}
     kept: list[tuple[int, str, Any]] = []
     removed: set[str] = set()
     for declaration in declarations:
         name = str(getattr(declaration, "name", "") or "")
         family = tool_family(name)
-        if family is None:
+        if family is None or name in front_doors:
             kept.append((-1, name, declaration))
         elif family in family_rank:
             kept.append((family_rank[family], name, declaration))
@@ -625,6 +632,16 @@ def _ordered_scoped_declarations(
 # tool is the connection state (workspace_toolsets.py gates them upstream).
 CONNECTION_GATED_PROVIDERS: tuple[str, ...] = ("gmail", "calendar", "drive", "contacts")
 
+# Front door: while a gated connector is connected, the one entry tool the root
+# kernel routes that connector's requests to stays declared with the core set.
+# Its family still joins only by use or load_tools.
+CONNECTOR_FRONT_DOORS: dict[str, str] = {
+    "gmail": "open_gmail_email_draft",
+    "calendar": "calendar_events",
+    "drive": "discover_workspace_tools",
+    "contacts": "search_my_contacts",
+}
+
 
 def connected_connector_families(declarations: Iterable[Any]) -> dict[str, tuple[str, ...]]:
     """Connected gated connectors -> their families, read from this turn's declarations."""
@@ -636,26 +653,12 @@ def connected_connector_families(declarations: Iterable[Any]) -> dict[str, tuple
     }
 
 
-def connected_front_door(connected: Mapping[str, tuple[str, ...]]) -> str:
-    """One line per connected connector, appended to the load_tools description."""
-    if not connected:
-        return ""
-    lines = "\n".join(
-        f"- {provider}: {', '.join(families)}" for provider, families in connected.items()
-    )
-    return (
-        "\n\nConnected now. Their tools are not declared until loaded; to draft, send, "
-        "create, change or share anything in them, load the matching _write family first:\n" + lines
-    )
-
-
-def _with_connected_front_door(declaration: Any, connected: Mapping[str, tuple[str, ...]]) -> Any:
-    if getattr(declaration, "name", None) != LOAD_TOOLS_TOOL_NAME or not connected:
-        return declaration
-    description = str(getattr(declaration, "description", "") or "")
-    return declaration.model_copy(
-        update={"description": description + connected_front_door(connected)}
-    )
+def scope_declarations(declarations: list[Any], families: list[str]) -> list[Any]:
+    """The declarations one model step sends: core, connected front doors, families."""
+    connected = connected_connector_families(declarations)
+    front_doors = frozenset(CONNECTOR_FRONT_DOORS[provider] for provider in connected)
+    ordered, _removed = _ordered_scoped_declarations(declarations, families, front_doors)
+    return ordered
 
 
 def scope_tools_on_use_before_model(callback_context: Any, llm_request: Any) -> None:
@@ -682,9 +685,7 @@ def scope_tools_on_use_before_model(callback_context: Any, llm_request: Any) -> 
         remainder = tool.model_dump(exclude={"function_declarations"}, exclude_none=True)
         if remainder:
             others.append(tool.model_copy(update={"function_declarations": None}))
-    connected = connected_connector_families(declarations)
-    ordered, _removed = _ordered_scoped_declarations(declarations, families)
-    ordered = [_with_connected_front_door(item, connected) for item in ordered]
+    ordered = scope_declarations(declarations, families)
     scoped: list[Any] = list(others)
     if ordered:
         scoped.append(genai_types.Tool(function_declarations=ordered))

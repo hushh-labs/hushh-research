@@ -592,6 +592,7 @@ def test_every_root_tool_is_core_or_reachable_through_load_tools(
 
     from hushh_mcp.one_adk.agent_tree import _one_roster_tools
     from hushh_mcp.one_adk.tool_scoping import (
+        CONNECTOR_FRONT_DOORS,
         CORE_TOOLS,
         LOAD_TOOLS_TOOL_NAME,
         TOOL_FAMILIES,
@@ -631,8 +632,10 @@ def test_every_root_tool_is_core_or_reachable_through_load_tools(
     fresh = _build_req("adjust verbosity posture")
     scope_tools_on_use_before_model(SimpleNamespace(state={}), fresh)
     fresh_names = {d.name for d in fresh.config.tools[0].function_declarations}
-    assert fresh_names == {name for name in roster_names if tool_family(name) is None}
-    assert fresh_names <= CORE_TOOLS
+    # Core, plus one front-door entry tool per connected gated connector.
+    front_doors = set(fresh_names) - CORE_TOOLS
+    assert front_doors <= set(CONNECTOR_FRONT_DOORS.values())
+    assert fresh_names - front_doors == {n for n in roster_names if tool_family(n) is None}
     # Declarations are scoped; the callable table is never narrowed.
     assert set(fresh.tools_dict) == set(roster_names)
 
