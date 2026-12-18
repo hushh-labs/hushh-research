@@ -169,6 +169,7 @@ RiskSnapshot.load(str(manifest))
     _check("architecture-fitness-baseline", "python3", ".agents/skills/repo-context/scripts/architecture_fitness.py", "--baseline", "docs/development/quality/architecture-fitness-baseline.json", "--limit", "20", diagnostic=True),
     _check("pr-governance-sections", "python3", "scripts/ci/verify-pr-governance-sections.py", groups=("operations",)),
     _check("pr-inbox", "python3", "scripts/ci/test_pr_inbox.py", groups=("operations",)),
+    _check("ci-compute-mirror", "python3", "scripts/ci/test_ci_compute_backend.py", groups=("operations",)),
     _check("governance-plan-selection", "python3", "scripts/ci/test_repo_governance_plan.py", groups=("operations",)),
     _check("protected-pipeline-edits", "python3", "scripts/ci/verify-protected-pipeline-edits.py", groups=("operations",)),
     _check("protected-pipeline-selftest", "python3", "scripts/ci/verify-protected-pipeline-edits.py", "--self-test", groups=("operations",)),
