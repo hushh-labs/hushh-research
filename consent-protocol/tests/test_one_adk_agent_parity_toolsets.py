@@ -705,7 +705,8 @@ async def test_tasks_and_feed_toolset_crud_confirmation_and_feed_dismiss(
         assert dismissed["dismissed"] is True
         assert dismissed["dismissal_token"] == "tok_undo_101"
         assert dismissed["undoable"] is True
-        assert f"{STATE_PENDING_DIRECTIVE}:feed_dismiss" in ctx.state
+        # Already done on the server: no confirmation card follows.
+        assert f"{STATE_PENDING_DIRECTIVE}:feed_dismiss" not in ctx.state
 
 
 # ---------------------------------------------------------------------------
@@ -715,12 +716,13 @@ async def test_tasks_and_feed_toolset_crud_confirmation_and_feed_dismiss(
 
 @pytest.mark.asyncio
 async def test_preferences_toolset_undo_receipts_and_action_tools_reexports() -> None:
-    # Verify action_tools re-exports all 5 preference tools
+    # Verify action_tools re-exports all 6 preference tools
     for fn_name in (
         "set_theme",
         "set_accent_color",
         "set_agent_name",
         "set_reasoning_trace",
+        "set_queue_while_replying",
         "check_or_enable_notifications",
     ):
         assert hasattr(action_tools, fn_name)
@@ -762,6 +764,22 @@ async def test_preferences_toolset_undo_receipts_and_action_tools_reexports() ->
     assert trace_res["status"] == "ok"
     assert trace_res["enabled"] is True
     assert trace_res["undo_receipt"]["previous_value"] is False
+
+    # Queueing is off by default: asking One to turn it on stages one reversible
+    # client action, and its Undo restores the previous value.
+    queue_res = await preferences_tools.set_queue_while_replying(True, ctx)
+    assert queue_res["status"] == "ok"
+    assert queue_res["enabled"] is True
+    assert queue_res["undo_receipt"]["previous_value"] is False
+    assert queue_res["undo_receipt"]["undo_slots"] == {"enabled": False}
+    queue_directive = ctx.state[f"{STATE_PENDING_DIRECTIVE}:pref_queue_while_replying"]
+    assert queue_directive["payload"]["actionId"] == "preferences.set_queue_while_replying"
+    assert queue_directive["payload"]["slots"] == {"enabled": True}
+    bad_queue = await preferences_tools.set_queue_while_replying("yes", ctx)  # type: ignore[arg-type]
+    assert bad_queue["status"] == "invalid_argument"
+    queued_on_ctx = _typed_ctx(screen_state={"queue_while_replying_enabled": True})
+    queue_off = await preferences_tools.set_queue_while_replying(False, queued_on_ctx)
+    assert queue_off["undo_receipt"]["previous_value"] is True
 
     notif_check = await preferences_tools.check_or_enable_notifications(ctx, enable=False)
     assert notif_check["status"] == "ok"
@@ -820,6 +838,7 @@ def test_pod_root_roster_wires_all_new_toolsets_and_15_clean_skills(
         "set_accent_color",
         "set_agent_name",
         "set_reasoning_trace",
+        "set_queue_while_replying",
         "check_or_enable_notifications",
         "manage_connector",
         "files",
@@ -1360,8 +1379,9 @@ async def test_owner_feed_pod_feed_port_reads_signed_feed_without_postgres(
             assert "PRIVATE_DM_PREVIEW" not in str(res)
 
             dismissed = await tasks_feed_tools.dismiss_feed_item("501", ctx)
-            assert dismissed["status"] == "ok"
-            assert dismissed["dismissed"] is True
+            # The signed pod Feed is read-only: the card is the dismissal.
+            assert dismissed["status"] == "confirmation_required"
+            assert dismissed["dismissed"] is False
             assert (
                 ctx.state[f"{STATE_PENDING_DIRECTIVE}:feed_dismiss"]["payload"]["actionId"]
                 == "feed.dismiss_item"

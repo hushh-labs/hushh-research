@@ -1,4 +1,5 @@
 import { compactActivityReceipts } from "@/lib/agent/compact-activity-receipt";
+import { OWNER_REQUESTED_CHAT_ACTIONS } from "@/lib/agent/chat-navigation";
 import { parseConsentAccess, type AgentChatConsentAccess } from "@/lib/agent/chat-consent-access";
 export { parseConsentAccess, type AgentChatConsentAccess } from "@/lib/agent/chat-consent-access";
 import { loadAgentTurnFinancialProjection } from "@/lib/kai/plaid-vault/agent-turn-nws";
@@ -520,6 +521,7 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "preferences.set_accent_color": "Switch accent color",
   "preferences.set_agent_name": "Rename agent",
   "preferences.set_reasoning_trace": "Toggle reasoning trace",
+  "preferences.set_queue_while_replying": "Queue messages while One is replying",
   "preferences.enable_notifications": "Enable notifications",
   "chat.rename_conversation": "Refresh chat title",
   "chat.switch_conversation": "Switch chat",
@@ -540,9 +542,10 @@ const LOCAL_CHAT_CLIENT_ACTION_LABELS: Readonly<Record<string, string>> = {
   "finance.commit_portfolio_artifact": "Save imported portfolio to vault",
 };
 
+/** Every chat-local action id; each one can arrive as a review card. */
+export const LOCAL_CHAT_CLIENT_ACTION_IDS: readonly string[] = Object.keys(LOCAL_CHAT_CLIENT_ACTION_LABELS);
+
 const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
-  "chat.start_new",
-  "chat.switch_conversation",
   "chat.clear_main",
   "chat.delete_conversation",
   "chat.clear_conversation",
@@ -555,6 +558,16 @@ const CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS = new Set([
   "earnings.update_request_pricing",
   "finance.commit_portfolio_artifact",
 ]);
+
+/**
+ * Switching or starting a chat is one tap and one tap back. The server clears
+ * the card only for the owner's own typed request with no outside text read
+ * in that turn; anything else, including an older server, keeps the card.
+ */
+function localClientActionNeedsCard(actionId: string, payload: Record<string, unknown> | null): boolean {
+  if (CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS.has(actionId)) return true;
+  return OWNER_REQUESTED_CHAT_ACTIONS.has(actionId) && payload?.needsConfirmation !== false;
+}
 
 export function parseNativeClientDirectiveToToolEvent(
   directive: { id: string; kind: "action" | "confirm_action" | "navigate"; payload: Record<string, unknown> },
@@ -576,7 +589,7 @@ export function parseNativeClientDirectiveToToolEvent(
     directive.kind === "confirm_action" ||
     directive.kind === "navigate" ||
     payload.needsConfirmation === true ||
-    CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS.has(actionId) ||
+    localClientActionNeedsCard(actionId, payload) ||
     action?.execution_policy === "confirm_required";
   const trustedActivationRequired =
     payload.trustedActivationRequired === true ||
@@ -635,7 +648,7 @@ export function parseStateActionDirective(
 
   const needsConfirmation =
     payload?.needsConfirmation === true ||
-    CONFIRM_REQUIRED_LOCAL_CLIENT_ACTIONS.has(actionId) ||
+    localClientActionNeedsCard(actionId, payload) ||
     action?.execution_policy === "confirm_required";
   const trustedActivationRequired =
     payload?.trustedActivationRequired === true ||
@@ -1516,6 +1529,11 @@ const SERVER_TOOL_PRESENTATION: Record<
     message: "Updating your reasoning display preference.",
     activity: "Updating reasoning display",
   },
+  set_queue_while_replying: {
+    label: "Preferences",
+    message: "Updating how messages send while One replies.",
+    activity: "Updating message sending",
+  },
   check_or_enable_notifications: {
     label: "Notifications",
     message: "Checking your notification preference.",
@@ -1833,6 +1851,23 @@ function formatFailedAdkTraceSummary(trace: AdkToolTrace): string {
   return `Could not finish checking ${providerLabel} right now. Try again.`;
 }
 
+const TRACE_DAY_FORMAT = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+function traceDay(value: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(value)) return null;
+  const date = new Date(`${value.slice(0, 10)}T00:00:00Z`);
+  return Number.isNaN(date.getTime()) ? null : TRACE_DAY_FORMAT.format(date);
+}
+
+/** The searched period in words ("over 7 days", "from Dec 1 to Dec 7"), never "7d" or raw ISO dates. */
+export function traceWindowNote(window: AdkToolTraceWindow | undefined): string {
+  if (window?.days) return window.days === 1 ? " over 1 day" : ` over ${window.days} days`;
+  const start = window?.start_date ? traceDay(window.start_date) : null;
+  const end = window?.end_date ? traceDay(window.end_date) : null;
+  if (!start || !end) return "";
+  return start === end ? ` on ${start}` : ` from ${start} to ${end}`;
+}
+
 export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
   if (trace.status === "blocked") {
     if (trace.provider === "calendar") return "Needs Google Calendar access.";
@@ -1854,11 +1889,7 @@ export function formatAdkTraceSummary(trace: AdkToolTrace): string | null {
   }
   if (typeof trace.item_count !== "number") return null;
   const count = trace.item_count;
-  const windowNote = trace.window?.days
-    ? ` (${trace.window.days}d)`
-    : trace.window?.start_date && trace.window?.end_date
-      ? ` (${trace.window.start_date} to ${trace.window.end_date})`
-      : "";
+  const windowNote = traceWindowNote(trace.window);
   if (trace.tool === "calendar_free_slots" || trace.tool === "calendar_shared_free_slots") {
     return `${count} ${count === 1 ? "slot" : "slots"} found${windowNote}.`;
   }
@@ -2105,7 +2136,8 @@ export function formatAgentChatErrorMessage(message: string, code?: string): str
     return "One's configured model is not available for this runtime.";
   }
   if (code === "AGENT_RUNTIME_EMPTY_RESPONSE") {
-    return "One did not receive a response from the configured model. Please try again.";
+    // The pod already asked the model once more when nothing had run yet.
+    return "The reply did not finish. Try again.";
   }
   if (code === "DATABASE_UNAVAILABLE" || code === "DATABASE_EXECUTION_ERROR") {
     return "One's conversation history is temporarily unavailable. Please try again.";

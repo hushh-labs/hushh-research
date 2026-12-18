@@ -90,8 +90,9 @@ describe("profile security deletion contract", () => {
     expect(deleteFlowSource).toContain("CacheSyncService.onAccountDeleted");
     expect(deleteFlowSource).toContain("UserLocalStateService.clearForUser");
     expect(deleteFlowSource).toContain("DELETE_ACCOUNT_DIALOG_TITLE");
+    expect(deleteFlowSource).toContain('DELETE_ACCOUNT_DIALOG_TITLE = "Delete your account?"');
     expect(deleteFlowSource).toContain(
-      "Deletes your account, vault, memory, chats, and connections.",
+      "Everything will be gone forever, including your memory.",
     );
     expect(profilePageSource).toContain("DELETE_ACCOUNT_DIALOG_TITLE");
     expect(onboardingSource).toContain("DELETE_ACCOUNT_DIALOG_TITLE");

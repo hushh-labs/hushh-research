@@ -27,8 +27,6 @@ import { Button } from "@/components/ui/button";
 import type { ChatOnboardingController } from "@/lib/agent/chat-onboarding/use-chat-onboarding";
 import type { ChatOnboardingTurn } from "@/lib/agent/chat-onboarding/chat-onboarding-machine";
 import {
-  CHAT_ONBOARDING_QUESTIONS,
-  CHAT_ONBOARDING_SKIP_HELP,
   ONE_NAME_QUESTION,
   suggestedOneName,
   type ChatOnboardingChip,
@@ -196,10 +194,8 @@ function OnboardingNameA2uiCard({
       onKeyDown={handleArrowKeyNavigation}
       className="mt-2.5 w-full max-w-md rounded-[18px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default)] p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.04)]"
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium tracking-[0.01em] text-muted-foreground">
-          Step 1 of {CHAT_ONBOARDING_QUESTIONS.length}
-        </span>
+      {/* No step counter: a first hello is a conversation, not a survey. */}
+      <div className="flex items-center justify-end gap-2">
         {skipChip ? (
           <button
             type="button"
@@ -216,12 +212,9 @@ function OnboardingNameA2uiCard({
       <p className="mt-1 text-[14.5px] font-semibold leading-5 text-foreground">
         {ONE_NAME_QUESTION}
       </p>
-      <p className="mt-0.5 text-[12.5px] leading-4 text-muted-foreground">
-        {CHAT_ONBOARDING_SKIP_HELP.name}
-      </p>
 
       {presetChips.length > 0 ? (
-        <div className="mt-3 grid grid-cols-3 gap-2">
+        <div className="mt-3 grid grid-cols-2 gap-2">
           {presetChips.map((chip) => (
             <button
               key={chip.id}
@@ -336,10 +329,8 @@ function OnboardingToneA2uiCard({
       onKeyDown={handleArrowKeyNavigation}
       className="mt-2.5 w-full max-w-md rounded-[18px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default)] p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.04)]"
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] font-medium tracking-[0.01em] text-muted-foreground">
-          Step 2 of {CHAT_ONBOARDING_QUESTIONS.length}
-        </span>
+      {/* No step counter: a first hello is a conversation, not a survey. */}
+      <div className="flex items-center justify-end gap-2">
         {skipChip ? (
           <button
             type="button"
@@ -379,9 +370,6 @@ function OnboardingToneA2uiCard({
         ))}
       </div>
 
-      <p className="mt-2.5 text-[11.5px] leading-4 text-muted-foreground">
-        {CHAT_ONBOARDING_SKIP_HELP.tone}
-      </p>
     </div>
   );
 }
