@@ -11,9 +11,15 @@ existing ``*_from_records`` loops.
 
 Safety:
 
-* Tamper and erasure checks are unchanged: every call reads the head, verifies
-  the new tail back to the cached anchor and rechecks the fence. A fenced log
-  raises, so no cached value is ever returned after erasure closed the log.
+* Integrity, as with ``pod_config``'s cursor cache: the first call verifies the
+  whole chain; each later call reads the head, verifies only the records added
+  since the cached anchor (hash chain back to that anchor, which must still be
+  an ancestor of the head) and rechecks the erasure fence. Older history is not
+  re-verified on every call; a full ``replay()`` still re-verifies everything.
+  A fenced log raises, so no cached value is returned after erasure closed it.
+* Erasure and tamper also drop the cached values: ``PodCommitLog`` clears this
+  log's entries when it invalidates its read caches, so decrypted values do not
+  outlive the fence in memory.
 * Any failure drops the cached entry; the next call refolds the full history.
 * A log whose read caches were invalidated (tamper, erasure fence) restarts
   from a full fold, keyed by ``PodCommitLog.read_epoch``.

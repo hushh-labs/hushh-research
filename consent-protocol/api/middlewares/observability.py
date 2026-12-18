@@ -285,8 +285,9 @@ def _log_request_summary(
         "service": _service_name(),
         "env": _environment(),
         "stream": "text/event-stream" in str(response.headers.get("content-type") or ""),
-        # Container memory after the request, in MiB; a number only, never content.
-        "rss_mb": current_memory_mb(),
+        # Whole-container charged memory (cgroup v2 memory.current, which includes
+        # page cache, not process RSS) after the request, in MiB; None off Linux.
+        "container_mem_mb": current_memory_mb(),
         **_query_budget_payload(method, route_template, query_telemetry_snapshot()),
     }
     # Exception messages/tracebacks may contain provider credentials or OTPs.

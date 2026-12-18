@@ -65,6 +65,7 @@ try:
     import fcntl
 except ImportError:  # pragma: no cover - Windows dev hosts lack POSIX fcntl
     fcntl = None  # type: ignore[assignment]
+from hushh_mcp.services.pod_log_fold import forget as forget_log_folds
 from hushh_mcp.services.pod_log_replay import (
     replay_chain,
 )
@@ -1102,6 +1103,8 @@ class PodCommitLog:
         self._read_epoch += 1
         # Later callers start a fresh walk; current waiters keep their own outcome.
         self._replay_flight = None
+        # Decrypted status folds must not outlive a fence or a tamper refusal.
+        forget_log_folds(self)
 
     def _record_open_verified(self) -> None:
         if self._open_lease_seconds > 0.0:

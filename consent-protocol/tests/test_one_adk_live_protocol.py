@@ -530,8 +530,8 @@ def test_per_session_task_state_is_bounded_and_drops_the_least_recent_session():
         ctx.record_completed_action(f"bounded-{index}", "a", "f")
         if index == 0:
             continue
-        # Touching the first session keeps it most recent.
-        ctx.record_completed_action("bounded-0", "a", "f")
+        # Only READING the first session's guard keeps that session most recent.
+        assert ctx.read_completed_action("bounded-0", "a") == "f"
     assert len(ctx._COMPLETED_ACTIONS_BY_SESSION) == ctx.MAX_TRACKED_SESSIONS
     assert ctx.read_completed_action("bounded-0", "a") == "f"
     assert ctx.read_completed_action("bounded-1", "a") is None
