@@ -1410,3 +1410,179 @@ def test_queue_jobs_outlast_the_whole_permission_wait():
     waiting = {name: job["timeout-minutes"] * 60 for name, job in jobs.items() if "timeout-minutes" in job}
     assert len(waiting) == 2, waiting
     assert all(limit >= needed for limit in waiting.values()), waiting
+
+
+# Real Dev queue evidence, 2026-12-18. GitHub lists only OPEN PRs in a workflow
+# run's pull_requests. A predecessor the queue merged while a later group's
+# Merge permission was inspecting it read back as [], which refused the group
+# with "Validation run does not identify this queued PR".
+#   Case 1, PR 11310 group e5b5caed (finish, run 50305986885, 13:34:45 to
+#   13:35:30): PR 11312 landed at 13:35:22 as 052a18df; its PR Validation run
+#   50288063859 now reports pull_requests=[].
+#   Case 2, PR 11317 group b7d49e92 (admission, run 50302090341, 13:11:04 to
+#   13:12:14): PRs 11307 and 11313 landed at 13:11:35; run 50279763739 for
+#   11307 now reports pull_requests=[].
+REPO = "hushh-labs/hushh-research"
+LANDED = {
+    11312: {"head": "29c1cc5aec0962c46f9f2776b35c98c7eb980118",
+            "combined": "052a18dfb125b4cd500a8b782d498741ca16fee1",
+            "branch": "fix/dev-finance-ux-polish-3-items", "run": 50288063859,
+            "run_created": "2026-12-18T11:42:26Z", "pr_created": "2026-12-18T11:42:22Z",
+            "merged_at": "2026-12-18T13:35:22Z"},
+    11307: {"head": "efd13cc94633647c2b650fbe174ff5dbaf19672c",
+            "combined": "c905bbac4317ec34f0cb1b66f2bda310cb6edeb3",
+            "branch": "fix/mail-receipt-scan-budget", "run": 50279763739,
+            "run_created": "2026-12-18T10:50:19Z", "pr_created": "2026-12-18T10:50:16Z",
+            "merged_at": "2026-12-18T13:11:35Z"},
+}
+
+
+def landed_fixture(number):
+    fact = LANDED[number]
+    member = {"number": number, "head": fact["head"], "combined": fact["combined"]}
+    run = {"id": fact["run"], "path": ".github/workflows/ci.yml", "name": "PR Validation",
+           "event": "pull_request", "head_sha": fact["head"], "head_branch": fact["branch"],
+           "head_repository": {"full_name": REPO, "owner": {"login": "hushh-labs"}},
+           "status": "completed", "conclusion": "success", "created_at": fact["run_created"],
+           "run_started_at": fact["run_created"], "updated_at": fact["run_created"],
+           "run_attempt": 1, "pull_requests": []}
+    pr = {"number": number, "state": "closed", "created_at": fact["pr_created"],
+          "closed_at": fact["merged_at"], "merged_at": fact["merged_at"],
+          "merge_commit_sha": fact["combined"],
+          "head": {"sha": fact["head"], "ref": fact["branch"], "repo": {"full_name": REPO}},
+          "base": {"ref": "dev", "repo": {"full_name": REPO}}}
+    return member, run, pr
+
+
+def validate_landed(member, run, rows, *, branch="dev"):
+    owner = queue._module("verify-queue-entry-reuses-pr-validation.py", "landed_validation_owner")
+    state = {"repository": REPO, "branch": branch, "members": [member]}
+
+    def read(path):
+        if "/runs?" in path:
+            return {"total_count": 1, "workflow_runs": [run]}
+        if "/jobs?" in path:
+            return {"total_count": 1, "jobs": [{"name": "CI Status Gate", "conclusion": "success"}]}
+        if "/pulls?" in path:
+            assert path == (f"repos/{REPO}/pulls?state=all&head=hushh-labs:"
+                            f"{run['head_branch'].replace('/', '%2F')}&per_page=100"), path
+            return rows
+        return run
+
+    with patch.object(queue, "_module", return_value=owner):
+        return queue.current_validations(state, read=read)
+
+
+@pytest.mark.parametrize("number", sorted(LANDED))
+def test_predecessor_that_landed_during_inspection_keeps_its_own_evidence(number):
+    member, run, pr = landed_fixture(number)
+    assert validate_landed(member, run, [pr]) == [
+        {"number": number, "head": member["head"], "run": run["id"], "attempt": 1}]
+    # An older PR from the same branch, closed at another head before the run, stays allowed.
+    earlier = {**pr, "number": 9001, "merged_at": None, "merge_commit_sha": "1" * 40,
+               "closed_at": "2026-12-01T00:00:00Z", "head": {**pr["head"], "sha": "2" * 40}}
+    assert validate_landed(member, run, [pr, earlier])[0]["number"] == number
+
+
+def _landed_adversarial_cases():
+    member, run, pr = landed_fixture(11312)
+    return [
+        ("still_open_unlisted", member, run, [{**pr, "state": "open", "merged_at": None, "closed_at": None}]),
+        ("closed_without_merge", member, run, [{**pr, "merged_at": None}]),
+        ("landed_at_another_commit", member, run, [{**pr, "merge_commit_sha": "3" * 40}]),
+        ("member_without_group_commit", {k: v for k, v in member.items() if k != "combined"}, run, [pr]),
+        ("other_pr_number", {**member, "number": 11399}, run, [pr]),
+        ("other_destination", member, run, [{**pr, "base": {"ref": "uat", "repo": {"full_name": REPO}}}]),
+        ("other_base_repository", member, run, [{**pr, "base": {"ref": "dev", "repo": {"full_name": "x/y"}}}]),
+        ("pr_head_moved", member, run, [{**pr, "head": {**pr["head"], "sha": "4" * 40}}]),
+        ("pr_from_other_repository", member, run,
+         [{**pr, "head": {**pr["head"], "repo": {"full_name": "evil/hushh-research"}}}]),
+        ("pr_opened_after_run", member, run, [{**pr, "created_at": "2026-12-18T11:42:27Z"}]),
+        ("competing_open_pr_same_head", member, run,
+         [pr, {**pr, "number": 11400, "state": "open", "merged_at": None, "closed_at": None,
+               "merge_commit_sha": None, "base": {"ref": "uat", "repo": {"full_name": REPO}}}]),
+        ("competing_closed_same_head", member, run,
+         [pr, {**pr, "number": 11401, "merged_at": None, "closed_at": "2026-12-18T11:00:00Z"}]),
+        ("competing_closed_after_run", member, run,
+         [pr, {**pr, "number": 11402, "merged_at": None, "closed_at": "2026-12-18T12:00:00Z",
+               "head": {**pr["head"], "sha": "5" * 40}}]),
+        ("duplicate_member_row", member, run, [pr, pr]),
+        ("truncated_pulls_page", member, run,
+         [pr] + [{**pr, "number": 9000 + i, "merged_at": None, "closed_at": "2026-12-01T00:00:00Z",
+                  "head": {**pr["head"], "sha": "6" * 40}} for i in range(99)]),
+        ("run_owner_mismatch", member,
+         {**run, "head_repository": {"full_name": REPO, "owner": {"login": "evil"}}}, [pr]),
+        ("deleted_head_repository", member, {**run, "head_repository": None}, [pr]),
+        ("branch_query_injection", member, {**run, "head_branch": "fix?state=open"}, [pr]),
+    ]
+
+
+@pytest.mark.parametrize("label,member,run,rows", _landed_adversarial_cases(),
+                         ids=[case[0] for case in _landed_adversarial_cases()])
+def test_landed_predecessor_proof_refuses_anything_but_its_exact_landing(label, member, run, rows):
+    with pytest.raises(queue.Refused, match="does not identify this queued PR"):
+        validate_landed(member, run, rows)
+
+
+def test_landed_proof_needs_a_queue_destination():
+    member, run, pr = landed_fixture(11312)
+    with pytest.raises(queue.Refused, match="does not identify this queued PR"):
+        validate_landed(member, run, [{**pr, "base": {"ref": "feature/x", "repo": {"full_name": REPO}}}],
+                        branch="feature/x")
+
+
+# Case 1 at the Merge permission boundary: authorize_queue read Dev at 211aa04b
+# (members 11312, 11310); 11312 landed as 052a18df before the final recheck.
+DEV_211 = "211aa04b5e116dc93f26aed9ca61a8f7f3bb2507"
+GROUP_11310 = "e5b5caedf5be948de734666cd60f7a6469266128"
+QUEUE_11310 = f"gh-readonly-queue/dev/pr-11310-{LANDED[11312]['combined']}"
+MEMBERS_11310 = [
+    {"number": 11312, "head": LANDED[11312]["head"], "combined": LANDED[11312]["combined"]},
+    {"number": 11310, "head": "e31252ae97099d504fab3b6f804824f772ec2d9e", "combined": GROUP_11310},
+]
+
+
+def authorize_real_queue(destination_after, queue_after=GROUP_11310):
+    import os
+
+    import github_team_authority as team
+
+    reads = {f"repos/{REPO}/git/ref/heads/{QUEUE_11310}": [GROUP_11310, queue_after],
+             f"repos/{REPO}/git/ref/heads/dev": [DEV_211, destination_after]}
+
+    def read(path):
+        return {"object": {"sha": reads[path].pop(0)}}
+
+    run = {"head_branch": QUEUE_11310, "head_sha": GROUP_11310}
+    with patch.object(team, "fetch_objects"), \
+         patch.object(queue, "queue_entries", return_value=[]), \
+         patch.object(queue, "members", return_value=copy.deepcopy(MEMBERS_11310)), \
+         patch.object(queue, "authorize"), \
+         patch.object(queue, "current_validations") as validations, \
+         patch.dict(os.environ, {"GITHUB_SHA": "1e57066a7de6f64e272b64d1e43c7ebe24346a2c"}):
+        state = team.authorize_queue(read, run, {})
+    validations.assert_called_once()
+    return state
+
+
+def test_merge_permission_accepts_predecessor_landing_on_the_group_chain():
+    for after in (DEV_211, LANDED[11312]["combined"]):
+        state = authorize_real_queue(after)
+        # The decision stays the exact authorized base and members; the
+        # consumer settles to the landed prefix by combined commit.
+        assert state["base"] == DEV_211 and state["head"] == GROUP_11310
+        assert [m["number"] for m in state["members"]] == [11312, 11310]
+
+
+@pytest.mark.parametrize("after,queue_after", [
+    (GROUP_11310, GROUP_11310),          # the group head itself never lands mid-check
+    ("8" * 40, GROUP_11310),             # off-chain destination motion
+    (LANDED[11307]["combined"], GROUP_11310),  # backwards motion
+    (DEV_211, "9" * 40),                 # queue ref replaced
+    (LANDED[11312]["combined"], "9" * 40),
+])
+def test_merge_permission_still_refuses_any_other_motion(after, queue_after):
+    import github_team_authority as team
+
+    with pytest.raises(team.Refused, match="advanced during authorization"):
+        authorize_real_queue(after, queue_after)
