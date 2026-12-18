@@ -431,7 +431,7 @@ export function LocationChatE2eActions({
         if (allowReview) {
           onConversationText?.(proposal.action === "stop"
             ? "Review stopping all active location shares and public links below."
-            : "Review starting SMS (Save My Soul) below.");
+            : "Review starting SMS alert below.");
         }
         return;
       }
@@ -882,7 +882,7 @@ export function LocationChatE2eActions({
           phase: "review",
           title: "Stop all location sharing",
           description:
-            "Ends all active live location shares and temporary public links immediately. Active SMS (Save My Soul) alerts stay separate.",
+            "Ends all active live location shares and temporary public links immediately. Active SMS alerts stay separate.",
           confirmLabel: "Stop all shares",
           confirmTone: "destructive",
           error,

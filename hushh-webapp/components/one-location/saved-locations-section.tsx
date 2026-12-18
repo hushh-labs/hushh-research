@@ -741,6 +741,7 @@ export function SavedLocationsSection({
         );
       } catch (error) {
         if (!isCurrentVaultSession(session)) return;
+        console.error("[SavedLocationsSection] Save place failed:", error);
         const message =
           error instanceof DuplicateSavedLocationError
             ? error.message

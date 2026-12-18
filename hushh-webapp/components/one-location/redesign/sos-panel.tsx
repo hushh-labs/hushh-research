@@ -211,11 +211,9 @@ export function SosPanel({
   const activeStatus = dispatchStatus === "sending" ? "Sending alert…"
     : dispatchStatus === "failed" ? "Alert could not be sent"
     : dispatchStatus === "unconfirmed" ? "Delivery not confirmed"
-    : dispatchStatus === "email-only"
-      ? formattedConfirmedNames
-        ? `Alert sent by email to ${formattedConfirmedNames}.`
-        : "Alert sent by email"
-    : dispatchStatus === "sent" || (sentRecipientNames && sentRecipientNames.length > 0)
+    : dispatchStatus === "sent" ||
+        dispatchStatus === "email-only" ||
+        (sentRecipientNames && sentRecipientNames.length > 0)
       ? sentStatusLabel
       : "Alert active";
   const alertedSummary = dispatchStatus === "failed"
@@ -224,8 +222,9 @@ export function SosPanel({
       ? "Call for help directly if you need it. You can still stop this alert."
       : dispatchStatus === "sending"
         ? "Checking delivery."
-        : dispatchStatus === "email-only" ? "In-app delivery could not be confirmed."
-        : dispatchStatus === "sent" ? "Live location sharing is active" : "You can stop this alert.";
+        : dispatchStatus === "sent" || dispatchStatus === "email-only"
+          ? "Live location sharing is active."
+          : "You can stop this alert.";
   const messageDescribedBy = customMessageLimitExceeded
     ? "sos-short-message-error sos-short-message-count"
     : "sos-short-message-count";
@@ -424,20 +423,20 @@ export function SosPanel({
     { key: "contacts", rows: [{ key: "contacts", label: formattedRecipientNames || recipientCountLabel, detail: recipientsLoading ? "Checking emergency contacts…" : noContacts ? "Add emergency contacts before sending an alert." : locationBlocked ? "Location is off. Turn it on to include your location, or send without it." : "Your live location is included." }, { key: "edit-contacts", label: "Edit emergency contacts", enabled: !busy, run: onEditContacts }] },
     ...(!nativeMessageEditing ? [{ key: "message", rows: [...QUICK_MESSAGES.map(message => ({ key: message, label: message, selected: customMessage === message, enabled: !hardDisabled, run: () => { cancelHold(); setNativeSafetyRevision(value => value + 1); setCustomMessage(message); } })),
       { key: "edit-message", label: customMessage ? "Edit message" : "Add a message", detail: customMessage || "Optional", enabled: !busy, run: () => setNativeMessageEditing(true) },
-    ] }, { key: "activation", rows: [{ key: `sos-trigger:${nativeSafetyRevision}`, label: "SOS", sosActivation: "hold" as const, enabled: !disabled, run: fireTrigger },
+    ] }, { key: "activation", rows: [{ key: `sos-trigger:${nativeSafetyRevision}`, label: "SMS", sosActivation: "hold" as const, enabled: !disabled, run: fireTrigger },
       ...(locationBlocked && onSendWithoutLocation ? [{ key: "send-without-location", label: "Send without location", enabled: !disabled && !sendingWithoutLocation, pending: sendingWithoutLocation, run: () => void handleSendWithoutLocation() }] : []),
       ...(customMessageInvalid ? [{ key: "message-error", label: "Message is too long", detail: `${customMessageLength} / ${ONE_LOCATION_SHARE_NOTE_MAX_LENGTH}` }] : []),
       { key: "close", label: "Cancel", enabled: !busy, run: onClose },
     ] }] : []),
   ];
   return (
-    <NativeLocationLayer flow="sos" title="SOS" viewKey={nativeMessageEditing ? "sos:message" : active ? "sos:active" : "sos:ready"} sections={nativeSections} textEditor={nativeMessageEditing && !active ? { key: "sos-message", label: "Optional message", placeholder: "What should they know?", maximum: ONE_LOCATION_SHARE_NOTE_MAX_LENGTH, value: customMessage, change: setCustomMessage, enabled: !customMessageInvalid, busy, submitLabel: "Done", submit: () => setNativeMessageEditing(false), cancel: () => setNativeMessageEditing(false) } : undefined} confirmation={stopConfirmOpen ? { title: "Stop sharing?", description: "End the live location sharing started by this alert.", confirm: { key: "stop-sos", label: "Stop sharing", destructive: true, enabled: !stopBusy, pending: stopBusy, run: () => { setStopConfirmOpen(false); onStopSos(); } }, cancelLabel: "Keep sharing", cancel: () => setStopConfirmOpen(false) } : undefined}><section
+    <NativeLocationLayer flow="sos" title="SMS" viewKey={nativeMessageEditing ? "sos:message" : active ? "sos:active" : "sos:ready"} sections={nativeSections} textEditor={nativeMessageEditing && !active ? { key: "sos-message", label: "Optional message", placeholder: "What should they know?", maximum: ONE_LOCATION_SHARE_NOTE_MAX_LENGTH, value: customMessage, change: setCustomMessage, enabled: !customMessageInvalid, busy, submitLabel: "Done", submit: () => setNativeMessageEditing(false), cancel: () => setNativeMessageEditing(false) } : undefined} confirmation={stopConfirmOpen ? { title: "Stop sharing?", description: "End the live location sharing started by this alert.", confirm: { key: "stop-sos", label: "Stop sharing", destructive: true, enabled: !stopBusy, pending: stopBusy, run: () => { setStopConfirmOpen(false); onStopSos(); } }, cancelLabel: "Keep sharing", cancel: () => setStopConfirmOpen(false) } : undefined}><section
       data-testid="sms-safety-screen"
       className="flex min-w-0 w-full flex-col pb-6"
     >
       <header className="space-y-2">
         <h1 className="ui-text-page-title">
-          SOS
+          SMS
         </h1>
         <PageSubtitle data-location-type-role="row-description">
           Send your location to emergency contacts.
@@ -486,7 +485,7 @@ export function SosPanel({
       ) : !active && noContacts ? (
         <div className="mt-6 space-y-5" data-testid="sms-empty-setup-guide">
           <div className="space-y-4 rounded-[20px] bg-[color:var(--app-card-surface-default-solid)] p-5">
-            <RowLabel as="h2">How SOS works</RowLabel>
+            <RowLabel as="h2">How SMS works</RowLabel>
             <ol className="space-y-3">
               <li className="flex items-start gap-3">
                 <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[color:var(--app-destructive)]/12 text-[12px] font-semibold text-[color:var(--app-destructive)]">
@@ -714,7 +713,7 @@ export function SosPanel({
               <button
                 type="button"
                 disabled={disabled}
-                aria-label={`Press and hold for two seconds to send SOS alert${locationBlocked ? "" : " with your live location"} to ${formattedRecipientNames || recipientCountLabel}`}
+                aria-label={`Press and hold for two seconds to send SMS alert${locationBlocked ? "" : " with your live location"} to ${formattedRecipientNames || recipientCountLabel}`}
                 onPointerDown={handlePointerDown}
                 onLostPointerCapture={handleLostPointerCapture}
                 onPointerUp={handlePointerEnd}
