@@ -51,6 +51,8 @@ export const buttonVariants = cva(
          */
         standard:
           "ui-text-button-label min-h-9 h-9 [@media(pointer:coarse)]:min-h-10 rounded-full px-4 has-[>svg]:px-3.5",
+        action: "ui-text-button-label h-11 min-h-11 px-4",
+        flow: "ui-text-button-label h-[50px] min-h-[50px] px-5",
         prominent:
           "ui-text-button-label min-h-10 h-10 [@media(pointer:coarse)]:min-h-11 rounded-full px-5 has-[>svg]:px-4 [&_svg:not([class*='size-'])]:size-4",
         compact:

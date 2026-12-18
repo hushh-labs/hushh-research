@@ -59,7 +59,18 @@ import {
   type ExplicitPkmSaveJobResult,
 } from "@/lib/pkm/pkm-save-job";
 import { isCommittedPkmSave, type AgentPkmPreviewCard } from "@/lib/agent/agent-pkm-memory";
-import { chatNavigation, chatRenameReceipt, openReviewedChat, titleRevision } from "@/lib/agent/chat-navigation";
+import { chatChangeReady, chatNavigation, chatRenameReceipt, openReviewedChat, runsAfterReply, titleRevision } from "@/lib/agent/chat-navigation";
+import {
+  calendarProposalNeedsTap,
+  forgetsConfirmation,
+  repeatedConfirmation,
+  typedYesAllowed,
+  typedYesDecision,
+  type ChatActivity,
+  type ConfirmedAnswer,
+  type PendingCardAnswer,
+} from "@/lib/agent/typed-confirmation";
+import { readVoicePreferences } from "@/lib/agent/voice-preferences";
 import { coreFileReplacement, describeDirectiveForOwner, directMessageProposal, nativeActionReview, resolveAdvisorReviewCreateFields } from "@/lib/agent/action-directive-summary";
 import { useSettings } from "@/lib/services/settings-service";
 import { useMediaQuery } from "@/lib/morphy-ux/use-media-query";
@@ -256,7 +267,8 @@ import {
   type EmailDeliveryHistoryItem,
 } from "@/components/agent/email-delivery-history-card";
 import { bucketEmailDeliveryTimelineItems } from "@/lib/agent/agent-chat-email-delivery-timeline";
-import { bucketOpenEndedTimelineItems } from "@/lib/agent/open-ended-timeline";
+import { bucketOpenEndedTimelineItems, resolveEffectiveTimelineMs } from "@/lib/agent/open-ended-timeline";
+import { useRotatingWakeLine } from "@/lib/agent/use-rotating-wake-line";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import {
   SIDE_PANE_CLOSE_EVENT,
@@ -567,7 +579,6 @@ import {
   retireReceiptAnswer,
   withoutSyncingReceiptCard,
 } from "@/lib/agent/receipt-answer-redaction";
-import { humanizeConsentDescription } from "@/lib/consent/consent-display";
 import { cn } from "@/lib/utils";
 import {
   useConsentActions,
@@ -615,7 +626,9 @@ import { dedupeAdjacentAgentMessages } from "@/lib/agent/agent-chat-turn-safety"
 import {
   canJoinAgentTurn,
   combineQueuedPromptText,
+  composerSendRoute,
   editQueuedAgentPrompt,
+  offerQueuedPromptsInOrder,
   removeQueuedAgentPrompt,
   SerialAgentOperationQueue,
   type QueuedAgentPrompt,
@@ -672,6 +685,8 @@ import {
 } from "@/lib/services/gmail-information-requests-service";
 
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
+import { feedDismissOutcome } from "@/lib/agent/feed-dismiss-outcome";
+import { sharedAccessStreamItem } from "@/lib/agent/one-stream-shared-access";
 import {
   AGENT_PKM_CAPTURE_DEADLINE_MS,
   AGENT_PKM_EXPLICIT_SAVE_DEADLINE_MS,
@@ -1753,6 +1768,8 @@ export function AgentChatWorkspace({
   // generation appears here without a client release.
   const { modelPreference, modelPreferenceSaving, handleOneModelChange } = useOneModelPreference(user, isCanonicalChatActive && !isPuppySurface && isVaultUnlocked);
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedAgentPrompt[]>([]);
+  const queuedPromptsRef = useRef(queuedPrompts);
+  queuedPromptsRef.current = queuedPrompts;
   const [queuedDeliveryUnconfirmed, setQueuedDeliveryUnconfirmed] = useState(false);
   const [queuedDeliveryChecking, setQueuedDeliveryChecking] = useState(false);
   // A typed turn is running that Stop can end at its next step.
@@ -3260,9 +3277,11 @@ export function AgentChatWorkspace({
       chatWake.isWaking ||
       chatWake.isWarmingUp ||
       chatWake.livePresence === "waking");
+  const isConfirmedStart = isAgentWaking && !(chatWake.isChecking && !isTurnWaking && !chatWake.isWaking);
+  const wakeLine = useRotatingWakeLine(isConfirmedStart);
   const wakeStatus = chatWake.isChecking && !isTurnWaking && !chatWake.isWaking
     ? "Checking connection…"
-    : "Starting your agent…";
+    : wakeLine;
 
   const liveReply = isStreaming
     ? messages.findLast(message => message.role === "assistant" && message.status === "streaming")
@@ -3879,6 +3898,8 @@ export function AgentChatWorkspace({
     conversationId,
     visiblePrompts: welcomePrompts,
   });
+  // Until onboarding is finished (or known not to be due) the chat stays onboarding.
+  const chatOnboardingPending = !chatOnboarding.resolved;
   const onboardingToken = useCallback(() => user?.getIdToken() ?? Promise.resolve(""), [user]);
   const onboardingGmail = useGmailConnectorStatus({
     userId: applicationOwnerId,
@@ -5655,6 +5676,8 @@ export function AgentChatWorkspace({
           );
         }
 
+        // The first chat is onboarding. Feed cards wait until it is finished.
+        if (chatOnboardingPending) return;
         const feed = await FeedService.list({
           idToken,
           userId: applicationOwnerId,
@@ -5664,69 +5687,11 @@ export function AgentChatWorkspace({
         for (const item of feed.items) {
           if (!item?.id || item.read) continue;
           if (item.event_type === "consent_granted") {
-            const meta = (item.metadata ?? {}) as Record<string, unknown>;
-            const actor =
-              item.actor_label?.trim() ||
-              (typeof meta.owner_name === "string" && meta.owner_name.trim()) ||
-              (typeof meta.actor_name === "string" && meta.actor_name.trim()) ||
-              (typeof meta.requester_name === "string" && meta.requester_name.trim()) ||
-              null;
-            const actorPhotoUrl =
-              typeof meta.actor_photo_url === "string" && meta.actor_photo_url.trim()
-                ? meta.actor_photo_url.trim()
-                : null;
-            const rawScopeLabel =
-              (typeof meta.scope_label === "string" && meta.scope_label.trim()) ||
-              (typeof meta.scope_name === "string" && meta.scope_name.trim()) ||
-              (typeof meta.bundle_label === "string" && meta.bundle_label.trim()) ||
-              (typeof meta.scope_description === "string" && meta.scope_description.trim()) ||
-              null;
-            const scopeLabel = humanizeConsentDescription(rawScopeLabel);
-            const durationLabel =
-              typeof meta.duration_label === "string" && meta.duration_label.trim()
-                ? meta.duration_label.trim()
-                : null;
-            const feedTitle =
-              typeof meta.title === "string" && meta.title.trim() ? meta.title.trim() : null;
-            const rawFeedBody =
-              typeof meta.summary === "string" && meta.summary.trim()
-                ? meta.summary.trim()
-                : typeof meta.body === "string" && meta.body.trim()
-                  ? meta.body.trim()
-                  : null;
-            const feedBody = humanizeConsentDescription(rawFeedBody);
-            const isPersonalAgentStanding = Boolean(
-              (rawScopeLabel && /personal agent standing read|nav-governed/i.test(rawScopeLabel)) ||
-                (rawFeedBody && /personal agent standing read|nav-governed/i.test(rawFeedBody)) ||
-                (feedTitle && /personal agent standing read|nav-governed/i.test(feedTitle)),
+            const card = sharedAccessStreamItem(
+              item,
+              `${ROUTES.CONSENTS}?tab=active&from=${pathname || ROUTES.ONE_HOME}`,
             );
-            if (isPersonalAgentStanding) continue;
-            const headline =
-              actor && scopeLabel
-                ? `${actor} shared ${scopeLabel}`
-                : actor
-                  ? `${actor} approved your request`
-                  : feedTitle || "Information shared with you";
-            const detailParts = [
-              !headline.includes(scopeLabel ?? "\u0000") ? scopeLabel : null,
-              durationLabel,
-              feedBody && feedBody !== headline ? feedBody : null,
-              "Available to view on this device",
-            ].filter(Boolean);
-            appendStreamItem(
-              {
-                id: `feed:${item.id}`,
-                eventKind: "shared_access_unlocked",
-                actorLabel: actor || "Connection",
-                actorPhotoUrl,
-                headline,
-                detail: detailParts.join(" · "),
-                href: `${ROUTES.CONSENTS}?tab=active&from=${pathname || ROUTES.ONE_HOME}`,
-                status: "pending",
-              },
-              "",
-              item.created_at ?? null,
-            );
+            if (card) appendStreamItem(card, "", item.created_at ?? null);
           } else if (item.event_type === "funding_transfer_status") {
             const summary =
               typeof item.metadata?.summary === "string"
@@ -5777,6 +5742,7 @@ export function AgentChatWorkspace({
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [
+    chatOnboardingPending,
     getVaultOwnerToken,
     isCanonicalChatRoute,
     isPuppySurface,
@@ -7707,77 +7673,192 @@ export function AgentChatWorkspace({
     }
   };
 
-  const handleSpecialistOrAppActionBareReply = (text: string): boolean => {
+  // The tap and a typed yes confirm an app action card through this one path.
+  const confirmAppActionCard = async (pending: NonNullable<typeof pendingAppAction>): Promise<string> => {
+    if (appActionBusyRef.current) return "Still finishing that action.";
+    setAppActionBusy(true);
+    try {
+      const result = await pending.execute();
+      if (pendingAppActionRef.current === pending &&
+          pending.event.raw.protocol === "native-adk-v1" &&
+          result.status !== "succeeded" && result.status !== "started") {
+        addErrorMessage("I couldn’t complete the confirmed action.");
+      }
+      return result.resultSummary || (result.status === "succeeded" || result.status === "started"
+        ? "Done." : "I couldn’t complete the confirmed action.");
+    } catch {
+      if (pendingAppActionRef.current === pending) {
+        addErrorMessage("The app could not complete the confirmed action.");
+      }
+      return "The app could not complete the confirmed action.";
+    } finally {
+      setPendingAppAction(current => current === pending ? null : current);
+      setAppActionBusy(false);
+    }
+  };
+
+  // The latest card answered by a typed yes, so a second yes repeats its result.
+  const lastTypedConfirmationRef = useRef<ConfirmedAnswer | null>(null);
+  const forgetTypedConfirmationOn = (activity: ChatActivity) => {
+    if (forgetsConfirmation(lastTypedConfirmationRef.current, activity)) lastTypedConfirmationRef.current = null;
+  };
+  // A changed chat, a new reply from any source (typed, voice, mirrored), or a
+  // new card each end the repeat window; see forgetsConfirmation for the rules.
+  useEffect(() => { forgetTypedConfirmationOn({ kind: "chat" }); }, [conversationId]);
+  const latestChatMessageId = messages[messages.length - 1]?.id;
+  useEffect(() => {
+    if (latestChatMessageId) forgetTypedConfirmationOn({ kind: "message", id: latestChatMessageId });
+  }, [latestChatMessageId]);
+  useEffect(() => {
+    if (pendingAppAction || pendingSpecialistDirective || pendingMcpReviews.length) {
+      forgetTypedConfirmationOn({ kind: "card" });
+    }
+  }, [pendingAppAction, pendingSpecialistDirective, pendingMcpReviews.length]);
+
+  // New activity ends the repeat window (see forgetsConfirmation).
+  const noteChatActivity = forgetTypedConfirmationOn;
+
+  // Messages the confirmation itself adds belong to it and keep the window open.
+  const claimForConfirmation = (record: ConfirmedAnswer | null, id: string) => {
+    record?.ownMessageIds.add(id);
+    return id;
+  };
+
+  const replyInChat = (text: string, record: ConfirmedAnswer | null = null) => appendMessage({
+    id: claimForConfirmation(record, `msg-${Date.now()}-typed-confirm-${crypto.randomUUID()}`),
+    role: "assistant",
+    text,
+    ...stampNow(),
+    status: "done",
+    renderAsPlainAssistantMessage: true,
+  });
+
+  const echoTypedReply = (text: string, suffix: string, record: ConfirmedAnswer | null = null) => appendWorkspaceMessage({
+    id: claimForConfirmation(record, `msg-${Date.now()}-${suffix}-${crypto.randomUUID()}`),
+    role: "user",
+    text,
+    ...stampNow(),
+    status: "done",
+  });
+
+  // Repeats the first result for a second yes, inside the same window.
+  const repeatTypedConfirmation = (text: string, record: ConfirmedAnswer, conversation: string | null) => {
+    echoTypedReply(text, "typed-confirm-repeat", record);
+    void record.result.then(summary => {
+      if (conversationIdRef.current === conversation) replyInChat(summary, record);
+    });
+  };
+
+  /**
+   * A bare typed yes or no while app or specialist cards wait. The composer
+   * text is the person's own message, never retrieved content. A yes confirms
+   * the single waiting card through the tap's own path; two or more cards get
+   * a question; consent, sign-in, credentials, money, mail and sharing cards
+   * stay tap only.
+   */
+  const handleSpecialistOrAppActionBareReply = (text: string, otherCards = 0): boolean => {
     const directive = pendingSpecialistDirectiveRef.current;
     const appAction = pendingAppActionRef.current;
-    if (!directive && !appAction) return false;
+    const affirmative = isBareAffirmativeReviewReply(text);
+    const conversation = conversationIdRef.current;
+    const last = lastTypedConfirmationRef.current;
+    const repeat = affirmative && last && repeatedConfirmation(last, conversation, Date.now()) ? last : null;
+    if (!directive && !appAction && otherCards === 0) {
+      if (!repeat) return false;
+      repeatTypedConfirmation(text, repeat, conversation);
+      return true;
+    }
 
     if (specialistBusyRef.current || appActionBusyRef.current) {
+      if (repeat) {
+        repeatTypedConfirmation(text, repeat, conversation);
+        return true;
+      }
       pulseActiveReviewCard("Still finishing that action. One moment.");
       return true;
     }
 
-    if (
-      directive?.delegateAgentId === "agent_calendar" &&
-      (directive.directive.payload as Record<string, unknown>).type ===
-        "calendar.execute_proposal"
-    ) {
-      const payload = directive.directive.payload as Record<string, unknown>;
-      if (isPersonalCalendarBlockProposal(payload, user?.email)) {
-        if (isBareAffirmativeReviewReply(text)) {
-          const reviewError = calendarProposalReviewError(payload);
-          if (reviewError) {
-            addErrorMessage(reviewError);
-            return true;
-          }
-          const token = getVaultOwnerToken();
-          if (!token || !applicationOwnerId) {
-            addErrorMessage("Vault access expired. Unlock again to continue.");
-            return true;
-          }
-          if (calendarSlot) {
-            const constraintError =
-              calendarSlot.selection.ownerId !== applicationOwnerId ||
-              calendarSlot.conversationId !== conversationIdRef.current
-                ? "This selection belongs to a different conversation. Choose a time again."
-                : calendarSlotProposalError(calendarSlot.selection, payload);
-            if (constraintError) {
-              addErrorMessage(constraintError);
-              return true;
-            }
-          }
-          appendWorkspaceMessage({
-            id: `msg-${Date.now()}-calendar-confirm-reply`,
-            role: "user",
-            text,
-            ...stampNow(),
-            status: "done",
-          });
-          enqueueCalendarDirective(directive, token, applicationOwnerId);
-          return true;
-        }
-        if (isBareNegativeReviewReply(text)) {
-          appendWorkspaceMessage({
-            id: `msg-${Date.now()}-calendar-cancel-reply`,
-            role: "user",
-            text,
-            ...stampNow(),
-            status: "done",
-          });
-          cancelCalendarDirective();
-          return true;
-        }
-      }
+    const calendarPayload = directive?.delegateAgentId === "agent_calendar"
+      ? directive.directive.payload as Record<string, unknown>
+      : null;
+    const calendarTyped = Boolean(calendarPayload && !calendarProposalNeedsTap(calendarPayload));
+    const cards: PendingCardAnswer[] = [
+      ...Array.from({ length: otherCards }, (): PendingCardAnswer => "tap_only"),
+      ...(directive ? [calendarTyped ? "typed_ok" as const : "tap_only" as const] : []),
+      ...(appAction
+        ? [typedYesAllowed(appAction.event.actionId ?? "", {
+            trustedActivationRequired: appAction.event.trustedActivationRequired === true,
+            // No owner means no preference to read: fail closed to a tap.
+            requireTapConfirmation: !applicationOwnerId ||
+              readVoicePreferences(applicationOwnerId).requireTapConfirmation,
+          }) ? "typed_ok" as const : "tap_only" as const]
+        : []),
+    ];
 
-      pulseActiveReviewCard(
-        "Review the guest details and tap the button on the Calendar card to confirm.",
-      );
+    if (!affirmative) {
+      // A bare no cancels only a single Calendar card, as before.
+      if (cards.length === 1 && directive && calendarTyped && isBareNegativeReviewReply(text)) {
+        echoTypedReply(text, "calendar-cancel-reply");
+        cancelCalendarDirective();
+        return true;
+      }
+      pulseActiveReviewCard("Tap the confirmation button on the review card to continue.");
       return true;
     }
 
-    pulseActiveReviewCard(
-      "Tap the confirmation button on the review card to continue.",
-    );
+    const decision = typedYesDecision(cards);
+    if (decision.kind === "ask_which") {
+      pulseActiveReviewCard();
+      replyInChat("More than one card is waiting. Tap Confirm on the one you mean.");
+      return true;
+    }
+    if (decision.kind !== "confirm") {
+      pulseActiveReviewCard("This one needs a tap. Tap Confirm on the card.");
+      return true;
+    }
+
+    if (directive && calendarPayload) {
+      const reviewError = calendarProposalReviewError(calendarPayload);
+      if (reviewError) {
+        addErrorMessage(reviewError);
+        return true;
+      }
+      const token = getVaultOwnerToken();
+      if (!token || !applicationOwnerId) {
+        addErrorMessage("Vault access expired. Unlock again to continue.");
+        return true;
+      }
+      if (calendarSlot) {
+        const constraintError =
+          calendarSlot.selection.ownerId !== applicationOwnerId ||
+          calendarSlot.conversationId !== conversationIdRef.current
+            ? "This selection belongs to a different conversation. Choose a time again."
+            : calendarSlotProposalError(calendarSlot.selection, calendarPayload);
+        if (constraintError) {
+          addErrorMessage(constraintError);
+          return true;
+        }
+      }
+      // A second yes while it runs gets the busy note; the directive key
+      // dedupes the run, and Calendar reports its own result.
+      echoTypedReply(text, "calendar-confirm-reply");
+      enqueueCalendarDirective(directive, token, applicationOwnerId);
+      return true;
+    }
+
+    if (appAction) {
+      const record: ConfirmedAnswer = {
+        conversationId: conversation, settledAtMs: null, result: Promise.resolve(""), ownMessageIds: new Set(),
+      };
+      lastTypedConfirmationRef.current = record;
+      echoTypedReply(text, "app-action-confirm-reply", record);
+      record.result = confirmAppActionCard(appAction).finally(() => { record.settledAtMs = Date.now(); });
+      void record.result.then(summary => {
+        if (conversationIdRef.current === conversation) replyInChat(summary, record);
+      });
+      return true;
+    }
+    pulseActiveReviewCard();
     return true;
   };
 
@@ -7802,6 +7883,10 @@ export function AgentChatWorkspace({
       // A card that is loading, busy or dead has no buttons to point at.
       if (!actionableMcpReviewsRef.current.has(review.reference.directiveId)) return false;
       if (!review.isCurrent() || !(Date.parse(review.reference.expiresAt) > serverNow())) return false;
+      // With another card also waiting, a yes cannot say which one it means.
+      if (pendingSpecialistDirectiveRef.current || pendingAppActionRef.current) {
+        return handleSpecialistOrAppActionBareReply(text, 1);
+      }
       pulseActiveReviewCard();
       appendMessage({
         id: `msg-${Date.now()}-review-reply`,
@@ -7961,6 +8046,8 @@ export function AgentChatWorkspace({
       options.source === "typed" && !options.queuedPrompts && attachments.length === 0 &&
       !options.personSelectionHandle && interceptBareReviewReply(text)
     ) return;
+    // Any new turn, typed or queued, ends a typed confirmation's repeat window.
+    noteChatActivity({ kind: "turn" });
     // A person starting a new turn owns the workspace. Invalidate any ambient
     // initial-history restoration so a late warmup cannot replace this turn.
     historyRestoreEpochRef.current += 1;
@@ -7980,6 +8067,8 @@ export function AgentChatWorkspace({
     const assistantMessageId = `msg-${turnId}-assistant`;
     const executedToolCalls = new Set<string>();
     const nativeReviews: AgentChatToolEvent[] = [];
+    // Owner-requested navigation and chat changes wait for the reply to settle.
+    const afterReply: AgentChatToolEvent[] = [];
     const renamedChats = new Map<string, NonNullable<ReturnType<typeof chatRenameReceipt>>>();
     const reviewIsCurrent = () =>
       isWorkspaceMountedRef.current && chatSessionRef.current.isCurrent(chatEpoch) &&
@@ -8343,6 +8432,33 @@ export function AgentChatWorkspace({
         };
       }
 
+      if (toolEvent.actionId === "preferences.set_queue_while_replying") {
+        const nextEnabled = toolEvent.slots?.enabled === true;
+        const previousEnabled = appSettings?.queueWhileReplying === true;
+        await updateAppSettings({ queueWhileReplying: nextEnabled });
+        toast.success(
+          nextEnabled
+            ? "Messages now wait while One is replying."
+            : "Messages now reach One right away.",
+          {
+            duration: 6000,
+            action: {
+              label: "Undo",
+              onClick: () => void updateAppSettings({ queueWhileReplying: previousEnabled }),
+            },
+          },
+        );
+        return {
+          status: "succeeded",
+          actionId: toolEvent.actionId,
+          label: toolEvent.label,
+          routeBefore: pathname,
+          resultSummary: nextEnabled
+            ? "Messages sent while One is replying now wait."
+            : "Messages sent while One is replying now go right away.",
+        };
+      }
+
       if (toolEvent.actionId === "preferences.enable_notifications") {
         if (Capacitor.isNativePlatform()) {
           const { FirebaseMessaging } = await import("@capacitor-firebase/messaging");
@@ -8383,8 +8499,12 @@ export function AgentChatWorkspace({
 
       if (toolEvent.actionId === "chat.switch_conversation" || toolEvent.actionId === "chat.start_new") {
         const result = await openReviewedChat(chatNavigation(toolEvent.actionId, toolEvent.slots), {
-          ready: () => reviewIsCurrent() && !chatControlsRef.current.busy &&
-            !currentDraftRef.current.input && !currentDraftRef.current.attachment,
+          ready: () => reviewIsCurrent() && chatChangeReady({
+            busy: chatControlsRef.current.busy,
+            conversationId: conversationIdRef.current,
+            hasDraft: Boolean(currentDraftRef.current.input || currentDraftRef.current.attachment),
+            queued: queuedPromptsRef.current.length,
+          }),
           current: () => conversationIdRef.current,
           newDraft: (title) => {
             chatControlsRef.current.create();
@@ -8518,37 +8638,30 @@ export function AgentChatWorkspace({
           };
         }
         const { FeedService } = await import("@/lib/services/feed-service");
-        const dismissal = await FeedService.dismiss({ idToken, userId, itemId });
-        if (!dismissal) {
-          return {
-            status: "failed",
-            actionId: toolEvent.actionId,
-            label: toolEvent.label,
-            routeBefore: pathname,
-            resultSummary: "Could not dismiss that Feed item right now.",
-          };
-        }
-        toast.success("Feed item dismissed.", {
-          action: {
-            label: "Undo",
-            onClick: () => {
-              void FeedService.restore({
-                idToken,
-                userId,
-                itemId,
-                dismissalToken: dismissal.token,
-              }).then(() => {
-                toast.success("Feed item restored.");
-              });
+        const outcome = feedDismissOutcome(await FeedService.dismiss({ idToken, userId, itemId }));
+        if (outcome.kind === "dismissed") {
+          toast.success("Feed item dismissed.", {
+            action: {
+              label: "Undo",
+              onClick: () => {
+                void FeedService.restore({
+                  idToken,
+                  userId,
+                  itemId,
+                  dismissalToken: outcome.undoToken,
+                }).then(() => {
+                  toast.success("Feed item restored.");
+                });
+              },
             },
-          },
-        });
+          });
+        }
         return {
           status: "succeeded",
           actionId: toolEvent.actionId,
           label: toolEvent.label,
           routeBefore: pathname,
-          resultSummary: "Dismissed that Feed item.",
+          resultSummary: outcome.summary,
         };
       }
 
@@ -9021,6 +9134,39 @@ export function AgentChatWorkspace({
           setActiveFrontendToolCount((count) => Math.max(0, count - 1));
         }
       }
+    };
+
+    // Runs the one owner-requested navigation or chat change after the reply
+    // has settled, then reports what really happened with a way back.
+    const runAfterReplyActions = async () => {
+      const pending = afterReply.splice(0);
+      if (!pending.length || turnStopped || streamAbortController.signal.aborted || !reviewIsCurrent()) return;
+      const [event] = pending;
+      if (!event || pending.length > 1) {
+        toast.info("This reply named more than one place. Tell me which one to open.");
+        return;
+      }
+      const leftConversationId = conversationIdRef.current;
+      const leftHref = `${window.location.pathname}${window.location.search}`;
+      const result = await executeFrontendTool(event);
+      if (result.status !== "succeeded") {
+        if (result.resultSummary) toast.info(result.resultSummary);
+        return;
+      }
+      const chatChange = event.actionId === "chat.switch_conversation" || event.actionId === "chat.start_new";
+      const back = chatChange
+        ? leftConversationId && leftConversationId !== conversationIdRef.current
+          ? () => void chatControlsRef.current.select(leftConversationId)
+          : null
+        : () => router.push(leftHref);
+      const chatTitle = typeof event.slots?.title === "string" ? event.slots.title.trim() : "";
+      const place = event.actionId === "chat.switch_conversation"
+        ? chatTitle || "that chat"
+        : event.label.replace(/^Open\s+/i, "");
+      toast.success(
+        event.actionId === "chat.start_new" ? "Started a new chat." : `Opened ${place}.`,
+        back ? { duration: 6000, action: { label: "Back", onClick: back } } : { duration: 4000 },
+      );
     };
 
     const stageToolForConfirmation = (
@@ -9708,6 +9854,8 @@ export function AgentChatWorkspace({
               : {}),
             screen_state: {
               ...context.one_voice_context?.screen_state,
+              // Lets "turn queueing off" carry an exact Undo.
+              queue_while_replying_enabled: appSettings?.queueWhileReplying === true,
               ...(isVaultUnlocked && cachedFinancial
                 ? {
                     plaid_connected: plaidCount > 0,
@@ -9911,9 +10059,10 @@ export function AgentChatWorkspace({
               return;
             }
             // Chat-first boundary: navigation directives (route.*, path === "route",
-            // connected_system.crm.*) never silently push the user out of Chat.
-            // Stage them behind the inline tap-to-open card; only inline, non-navigating
-            // allow_direct parked directives (such as pkm.add) run automatically.
+            // connected_system.crm.*) leave Chat only when the server cleared the
+            // card for the owner's own typed request, and only after the reply
+            // settles. Otherwise they stay behind the inline tap-to-open card;
+            // inline allow_direct parked directives (such as pkm.add) run at once.
             const parkedAction = toolEvent.actionId ? getKaiActionById(toolEvent.actionId) : null;
             const isParkedNavigation = Boolean(
               toolEvent.actionId &&
@@ -9922,6 +10071,14 @@ export function AgentChatWorkspace({
                     parkedAction.execution_target.path === "route") ||
                   toolEvent.actionId.startsWith("connected_system.crm.")),
             );
+            // The owner asked in their own message and the server cleared the
+            // card: open it once the reply settles, so leaving Chat keeps it.
+            if (toolEvent.actionId && runsAfterReply(toolEvent, isParkedNavigation)) {
+              if (executedToolCalls.has(toolEvent.callId)) return;
+              executedToolCalls.add(toolEvent.callId);
+              afterReply.push(toolEvent);
+              return;
+            }
             if (
               toolEvent.raw.parked === true &&
               toolEvent.actionId &&
@@ -10443,6 +10600,7 @@ export function AgentChatWorkspace({
         abort: null,
       });
       finalizeSettledTurn(finalConversationId, true);
+      void runAfterReplyActions();
     } catch (error) {
       if (turnStopped || !isTurnSessionActive()) return;
       setActiveToolCalls([]);
@@ -10601,6 +10759,8 @@ export function AgentChatWorkspace({
     } = {},
   ): Promise<FollowUpTurnResult> => {
     if (!hasChatAccess || !applicationOwnerId) return "failed";
+    // A hidden continuation is a new turn too.
+    noteChatActivity({ kind: "turn" });
     const chatEpoch = chatSessionRef.current.value;
     const updateMessage: typeof updateWorkspaceMessage = (...args) => {
       if (chatSessionRef.current.isCurrent(chatEpoch)) updateWorkspaceMessage(...args);
@@ -10954,6 +11114,7 @@ export function AgentChatWorkspace({
    * an in-place unlock instead.
    */
   const runIntroTurn = async (textInput: string, replaceAssistantMessageId?: string) => {
+    noteChatActivity({ kind: "turn" });
     const chatEpoch = chatSessionRef.current.value;
     const updateIntroMessage: typeof updateWorkspaceMessage = (...args) => {
       if (chatSessionRef.current.isCurrent(chatEpoch)) updateWorkspaceMessage(...args);
@@ -11365,6 +11526,20 @@ export function AgentChatWorkspace({
   };
 
   /**
+   * The one place queued text is offered to the running turn. Text reaches it
+   * only from enqueuePrompt, which the secret guard screens first.
+   */
+  const offerQueuedPromptToTurn = async (
+    queue: LiveTurnQueue,
+    prompt: QueuedAgentPrompt,
+    isCurrent: () => boolean,
+  ): Promise<"joining" | "waiting"> => {
+    const placement = await queue.offer(prompt.id, prompt.text);
+    if (placement === "joining" && isCurrent()) setQueuedPlacement([prompt.id], "joining");
+    return placement;
+  };
+
+  /**
    * Offer waiting messages to the running turn, oldest first, one request at a
    * time so the server receives them in queue order. A message may join only
    * when every message ahead of it is joining too; otherwise it would overtake
@@ -11393,9 +11568,8 @@ export function AgentChatWorkspace({
         if (queuedPromptsCount > 1 || prompt.text.includes("?")) return;
         if (!canJoinAgentTurn(prompt) || queue.liveConversationId === null) return;
         if (queue.liveConversationId !== conversationIdRef.current) return;
-        const placement = await queue.offer(prompt.id, prompt.text);
+        const placement = await offerQueuedPromptToTurn(queue, prompt, isCurrent);
         if (!isCurrent() || placement !== "joining") return;
-        setQueuedPlacement([prompt.id], "joining");
       }
     }).catch(() => undefined);
   };
@@ -11620,6 +11794,29 @@ export function AgentChatWorkspace({
     }
   };
 
+  /**
+   * Hand every queued message to the running reply, in order, so One reads
+   * them at its next step without stopping. True only when all of them are
+   * now with the reply; anything held when the caller then stops comes back
+   * through Stop's receipt, so nothing is lost or sent twice.
+   */
+  const joinRunningReply = async (queue: LiveTurnQueue, isCurrent: () => boolean): Promise<boolean> => {
+    let allJoined = false;
+    queuedOfferChainRef.current = queuedOfferChainRef.current.then(async () => {
+      const live = () => isCurrent() && queue.liveConversationId !== null &&
+        queue.liveConversationId === conversationIdRef.current;
+      if (!live()) return;
+      const result = await offerQueuedPromptsInOrder(
+        operationQueueRef.current.snapshot().map((operation) => operation.prompt),
+        (prompt) => offerQueuedPromptToTurn(queue, prompt, isCurrent),
+        live,
+      );
+      allJoined = result.allJoined;
+    }).catch(() => undefined);
+    await queuedOfferChainRef.current;
+    return allJoined && isCurrent();
+  };
+
   const canInterruptAndSend = Boolean(
     stoppableTurn &&
     (isStreaming || isChatLoading) &&
@@ -11630,8 +11827,9 @@ export function AgentChatWorkspace({
   );
 
   // Admit the replacement before stopping. Existing queued messages retain
-  // their own receipts and FIFO order.
-  const sendImmediately = async (nativeText?: string, trustedComposer = false) => {
+  // their own receipts and FIFO order. A queued row's Send now leaves the
+  // composer draft alone (`includeDraft` false).
+  const sendImmediately = async (nativeText?: string, trustedComposer = false, includeDraft = true) => {
     if (sendingImmediatelyRef.current || !canInterruptAndSend) return;
     const stop = stopActiveTurnRef.current;
     if (!stop) return;
@@ -11644,7 +11842,7 @@ export function AgentChatWorkspace({
     const editorText = nativeText ?? input;
     const draftText = attachment?.isExpanded ? "" : editorText;
     const attachmentText = attachment?.isExpanded ? editorText : attachment?.text ?? "";
-    const hasDraft = Boolean(draftText.trim() || attachmentText.trim() || readyMediaAttachments.length);
+    const hasDraft = includeDraft && Boolean(draftText.trim() || attachmentText.trim() || readyMediaAttachments.length);
     const hasPendingEdit = Boolean(editingQueuedPromptId && editingQueuedPromptText.trim());
     const hasQueued = operationQueueRef.current.snapshot().some((item) => Boolean(item.prompt));
     if (!hasDraft && !hasPendingEdit && !hasQueued) return;
@@ -11678,6 +11876,10 @@ export function AgentChatWorkspace({
           return;
         }
       }
+      if (!currentReply()) { release(); return; }
+      // First choice: the running reply takes them at its next step and keeps
+      // going. Otherwise stop it; the queue then sends them next, in order.
+      if (queue && await joinRunningReply(queue, currentReply)) { release(); return; }
       if (!currentReply()) { release(); return; }
       queue?.stopAccepting();
       await queuedOfferChainRef.current;
@@ -12536,7 +12738,7 @@ export function AgentChatWorkspace({
 
   const queueWhileReplying = appSettings?.queueWhileReplying === true;
   const sendComposer = (nativeText: string | undefined, trustedComposer: boolean) =>
-    canInterruptAndSend && !queueWhileReplying
+    composerSendRoute({ replyRunning: canInterruptAndSend, queueWhileReplying }) === "send-now"
       ? sendImmediately(nativeText, trustedComposer)
       : submitComposerText(nativeText, { trustedComposer });
 
@@ -13033,11 +13235,42 @@ export function AgentChatWorkspace({
     atMs: chatOnboarding.shownTurnTimes.get(turn.id) ?? null,
     label: chatOnboarding.shownTurns.get(turn.id) ?? null,
   });
+  const openEndedTimelineEnabled = Boolean(
+    isOneStreamActive &&
+      !isPuppySurface &&
+      !voiceActive &&
+      !chatOnboarding.turns.length &&
+      hasChatAccess &&
+      isVaultUnlocked &&
+      !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed),
+  );
+  const {
+    requests: openEndedTimelineRequests,
+    markEngaged: markOpenEndedEngaged,
+    markCompleted: markOpenEndedCompleted,
+  } = useOpenEndedTimelineRequests(openEndedTimelineEnabled);
+  const openEndedTimeline = useMemo(
+    () =>
+      bucketOpenEndedTimelineItems(
+        openEndedTimelineEnabled ? openEndedTimelineRequests : [],
+        visibleMessages,
+      ),
+    [openEndedTimelineEnabled, openEndedTimelineRequests, visibleMessages],
+  );
+  // Each owner request takes its own place in time, with its own separator, so
+  // nothing gathers above the first loaded message as a pinned stack.
+  const openEndedTimelineItem = (
+    item: (typeof openEndedTimelineRequests)[number],
+  ): ChatTimelineItem => ({
+    id: `open-ended:${item.requestId}`,
+    atMs: resolveEffectiveTimelineMs(item),
+  });
   const timelineItems: ChatTimelineItem[] = [
     ...turnsForSlot(chatOnboarding.turns, { kind: "top" }).map(onboardingTimelineItem),
   ];
   for (const message of visibleMessages) {
     timelineItems.push(
+      ...(openEndedTimeline.itemsBeforeMessage.get(message.id) ?? []).map(openEndedTimelineItem),
       ...turnsForSlot(chatOnboarding.turns, {
         kind: "before",
         messageId: message.id,
@@ -13056,31 +13289,9 @@ export function AgentChatWorkspace({
       id: message.id,
       atMs: message.sentAtMs ?? null,
     })),
+    ...openEndedTimeline.trailingItems.map(openEndedTimelineItem),
   );
   const timeSeparators = computeChatTimeSeparators(timelineItems);
-  const openEndedTimelineEnabled = Boolean(
-    isOneStreamActive &&
-      !isPuppySurface &&
-      !voiceActive &&
-      !chatOnboarding.turns.length &&
-      hasChatAccess &&
-      isVaultUnlocked &&
-      !(hasChatAccess && isVaultUnlocked && !historyReadyForSlot && !slotHistoryFailed),
-  );
-  const {
-    requests: openEndedTimelineRequests,
-    markEngaged: markOpenEndedEngaged,
-    markCompleted: markOpenEndedCompleted,
-  } = useOpenEndedTimelineRequests(openEndedTimelineEnabled);
-  const [showAllClosedOpenEnded, setShowAllClosedOpenEnded] = useState(false);
-  const openEndedTimeline = useMemo(
-    () =>
-      bucketOpenEndedTimelineItems(
-        openEndedTimelineEnabled ? openEndedTimelineRequests : [],
-        visibleMessages,
-      ),
-    [openEndedTimelineEnabled, openEndedTimelineRequests, visibleMessages],
-  );
   const emailDeliveryTimeline = useMemo(
     () =>
       bucketEmailDeliveryTimelineItems(
@@ -13512,62 +13723,39 @@ export function AgentChatWorkspace({
       const s = String(status || "").toLowerCase();
       return s === "declined" || s === "not_found" || s === "cancelled" || s === "revoked";
     };
-    const closedItems = items.filter((req) => isClosedStatus(req.status));
-    const activeItems = items.filter((req) => !isClosedStatus(req.status));
-    const hiddenCount =
-      !showAllClosedOpenEnded && closedItems.length > 3 ? closedItems.length - 3 : 0;
-    const visibleClosed = hiddenCount > 0 ? closedItems.slice(-3) : closedItems;
     return (
       <div className="my-2 space-y-2.5" data-testid={containerTestId}>
-        {visibleClosed.length > 0 ? (
-          <div
-            className="one-card-swap-enter overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/50 bg-card/75 divide-y divide-[color:var(--app-separator)]/35 dark:bg-white/[0.03]"
-            data-testid="open-ended-closed-group"
-          >
-            {visibleClosed.map((req) => (
-              <div key={req.requestId} data-testid="open-ended-timeline-item">
-                <OpenEndedOwnerFulfillmentCard
-                  request={req}
-                  grouped
-                  onEngaged={markOpenEndedEngaged}
-                  onCompleted={markOpenEndedCompleted}
-                  onLaunchBrowserPrompt={(prompt) => {
-                    markOpenEndedEngaged(req.requestId);
-                    handleWelcomePromptSelect(prompt);
-                  }}
-                  onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
-                />
-              </div>
-            ))}
-            {closedItems.length > 3 ? (
-              <button
-                type="button"
-                onClick={() => setShowAllClosedOpenEnded((prev) => !prev)}
-                className="flex min-h-[36px] w-full items-center justify-center px-4 py-1.5 text-[12px] font-medium text-muted-foreground transition-colors [@media(hover:hover)]:hover:bg-foreground/[0.025] [@media(hover:hover)]:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--app-focus-ring)]"
+        {items.map((req) => {
+          const closed = isClosedStatus(req.status);
+          const separator = timeSeparators.get(`open-ended:${req.requestId}`);
+          const card = (
+            <OpenEndedOwnerFulfillmentCard
+              request={req}
+              grouped={closed}
+              onEngaged={markOpenEndedEngaged}
+              onCompleted={markOpenEndedCompleted}
+              onLaunchBrowserPrompt={(prompt) => {
+                markOpenEndedEngaged(req.requestId);
+                handleWelcomePromptSelect(prompt);
+              }}
+              onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
+            />
+          );
+          return (
+            <Fragment key={req.requestId}>
+              {separator ? <ChatTimeSeparatorRow separator={separator} /> : null}
+              <div
+                data-testid="open-ended-timeline-item"
+                data-open-ended-closed={closed ? "true" : undefined}
+                className={closed
+                  ? "overflow-hidden rounded-[var(--app-card-radius-standard)] border border-[color:var(--app-separator)]/50 bg-card/75 dark:bg-white/[0.03]"
+                  : undefined}
               >
-                {showAllClosedOpenEnded ? "Show fewer" : `Show ${hiddenCount} earlier`}
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-        {activeItems.length > 0 ? (
-          <div className="space-y-3">
-            {activeItems.map((req) => (
-              <div key={req.requestId} data-testid="open-ended-timeline-item">
-                <OpenEndedOwnerFulfillmentCard
-                  request={req}
-                  onEngaged={markOpenEndedEngaged}
-                  onCompleted={markOpenEndedCompleted}
-                  onLaunchBrowserPrompt={(prompt) => {
-                    markOpenEndedEngaged(req.requestId);
-                    handleWelcomePromptSelect(prompt);
-                  }}
-                  onAddMonthlyTaskPrompt={handleWelcomePromptSelect}
-                />
+                {card}
               </div>
-            ))}
-          </div>
-        ) : null}
+            </Fragment>
+          );
+        })}
       </div>
     );
   };
@@ -15266,6 +15454,10 @@ export function AgentChatWorkspace({
                   screen rather than the workspace. */}
               <div
                 data-agent-chat-identity-pill="true"
+                data-agent-state={isPuppySurface ? undefined
+                  : isConfirmedStart ? "starting"
+                  : headerPresenceDot === "idle" || headerPresenceDot === "active" ? "online"
+                  : undefined}
                 role="button"
                 tabIndex={0}
                 aria-label={isPuppySurface ? "Open Puppy One status and switch agent" : `Open ${oneDisplayName} status and profile`}
@@ -15294,6 +15486,7 @@ export function AgentChatWorkspace({
                 })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
                   icon={headerTool?.icon ?? (isVisiblePkmMemoryWorking ? "memory" : undefined)}
                   presenceDot={headerPresenceDot} />
+                <span aria-hidden="true" data-agent-edge="true"><span data-agent-edge-trail="true" /></span>
               </div>
             </div>
 
@@ -16530,22 +16723,7 @@ export function AgentChatWorkspace({
                     onConfirm={async () => {
                       const pending = pendingAppAction;
                       if (!pending || appActionBusy) return;
-                      setAppActionBusy(true);
-                      try {
-                        const result = await pending.execute();
-                        if (pendingAppActionRef.current === pending &&
-                            pending.event.raw.protocol === "native-adk-v1" &&
-                            result.status !== "succeeded" && result.status !== "started") {
-                          addErrorMessage("I couldn’t complete the confirmed action.");
-                        }
-                      } catch {
-                        if (pendingAppActionRef.current === pending) {
-                          addErrorMessage("The app could not complete the confirmed action.");
-                        }
-                      } finally {
-                        setPendingAppAction(current => current === pending ? null : current);
-                        setAppActionBusy(false);
-                      }
+                      await confirmAppActionCard(pending);
                     }}
                     onCancel={() => {
                       const pending = pendingAppAction;
@@ -17590,7 +17768,12 @@ export function AgentChatWorkspace({
                   onRemove={(id) => {
                     void removeQueuedPrompt(id);
                   }}
-                  onSendNow={canInterruptAndSend ? () => { void sendImmediately(); } : undefined}
+                  onSendNow={() => {
+                    // Nothing running to interrupt (starting or offline): the
+                    // queue already sends as soon as One is ready.
+                    if (canInterruptAndSend) void sendImmediately(undefined, false, false);
+                    else void drainOperationQueue();
+                  }}
                 />
                 {activeDriveSearchSelection && !nativeDockPorts?.owned ? (
                   <div className="mb-2 px-0.5">

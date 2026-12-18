@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { Button } from "@/components/ui/button";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
@@ -276,24 +277,22 @@ export default function MarketplaceRiaProfilePageClient() {
           <RiaSurface>
             <div className="flex flex-wrap gap-3">
               {activePersona === "investor" && isConnectable ? (
-                <button
+                <Button
                   type="button"
+                  size="action"
                   data-voice-control-id="marketplace_ria_request_advisory"
-                  className="inline-flex min-h-11 items-center justify-center rounded-full bg-foreground px-5 text-sm font-medium text-background disabled:opacity-50"
                   onClick={() => setConfirmRequestOpen(true)}
                   disabled={actionLoading}
                 >
                   {actionLoading ? "Sending request..." : "Request advisory"}
-                </button>
+                </Button>
               ) : null}
               {activePersona === "ria" ? (
-                <Link
-                  href={ROUTES.RIA_PROFILE}
-                  data-voice-control-id="marketplace_ria_manage_profile"
-                  className="inline-flex min-h-11 items-center justify-center rounded-full bg-foreground px-5 text-sm font-medium text-background"
-                >
-                  Manage your profile
-                </Link>
+                <Button asChild size="action">
+                  <Link href={ROUTES.RIA_PROFILE} data-voice-control-id="marketplace_ria_manage_profile">
+                    Manage your profile
+                  </Link>
+                </Button>
               ) : null}
               <Link
                 href={ROUTES.MARKETPLACE}

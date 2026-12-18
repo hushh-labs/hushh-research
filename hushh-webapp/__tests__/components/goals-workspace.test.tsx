@@ -315,6 +315,9 @@ describe("Goals workspace", () => {
     const completeGoal = screen.getByRole("button", { name: "Mark goal complete" });
     expect(mocks.setStatus).not.toHaveBeenCalled();
     fireEvent.click(completeGoal);
+    const confirmation = await screen.findByRole("alertdialog");
+    expect(mocks.setStatus).not.toHaveBeenCalled();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Mark complete", exact: true }));
     await screen.findByText("Goal marked complete.");
     expect(mocks.setStatus).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       goalId: secondGoal.id, expectedRevision: 4, confirmedByUser: true, status: "completed",

@@ -118,6 +118,9 @@ class BrowserTaskReceipt(StrictContract):
     review_id: str | None = Field(default=None, max_length=128)
     review_purpose: Purpose | None = None
     conversation_id: str | None = Field(default=None, max_length=256)
+    # Finished in a conversation, result not yet given to One: the app sends a
+    # hidden browser continuation so the result reaches the chat unasked.
+    findings_pending: bool = False
 
 
 @dataclass(frozen=True)

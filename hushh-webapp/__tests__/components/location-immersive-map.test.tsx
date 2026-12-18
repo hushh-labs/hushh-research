@@ -264,6 +264,7 @@ vi.mock(
     NearbyCheckInSheet: ({
       open,
       onOpenChange,
+      onExit,
       onStateChange,
       onSearchAreaChange,
       onPlaceFocusChange,
@@ -276,6 +277,7 @@ vi.mock(
       onStartupReadyChange?: (ready: boolean) => void;
       rendererAccess?: ReactNode;
       open: boolean;
+      onExit?: () => void;
       onOpenChange: (open: boolean) => void;
       onStateChange: (state: unknown, confirmedCheckIn?: true) => void;
       onSearchAreaChange: (point: unknown) => void;
@@ -304,6 +306,7 @@ vi.mock(
             Capture current check-in position
           </button>
         ) : null}
+        {onExit ? <button data-testid="exit-check-in" onClick={onExit}>Close Check in</button> : null}
         <button data-testid="finish-check-in-startup" onClick={() => onStartupReadyChange?.(true)}>Finish startup</button>
         <button
           type="button"
@@ -1076,10 +1079,10 @@ describe("LocationImmersiveMap demo experience", () => {
     );
     expect(screen.getByTestId("one-location-map-people-tray")).toHaveStyle({
       width:
-        "min(34rem, calc(100vw - 1.5rem - env(safe-area-inset-left) - env(safe-area-inset-right)))",
+        "min(34rem, calc(100% - 1.5rem - env(safe-area-inset-left) - env(safe-area-inset-right)))",
       height:
         "clamp(56px, 334px, min(29.5rem, calc(100dvh - 6.5rem - env(safe-area-inset-top) - env(safe-area-inset-bottom))))",
-      borderRadius: "1.75rem",
+      borderRadius: "18px",
     });
     expect(screen.getByTestId("one-location-map-tray-body")).toHaveClass(
       "min-h-0",
@@ -1323,7 +1326,7 @@ describe("LocationImmersiveMap demo experience", () => {
     );
     fireEvent.click(screen.getByTestId("one-location-map-nearby-check-in"));
     expect(navigationHarness.push).toHaveBeenCalledWith(
-      "/one/location/check-in",
+      "/one/location/check-in?from=map",
       { scroll: false },
     );
 
@@ -1383,7 +1386,7 @@ describe("LocationImmersiveMap demo experience", () => {
       }),
     );
     expect(navigationHarness.push).toHaveBeenCalledWith(
-      "/one/location/check-in",
+      "/one/location/check-in?from=map",
       { scroll: false },
     );
   });
@@ -2318,6 +2321,21 @@ describe("LocationImmersiveMap demo experience", () => {
       expect(navigationHarness.replace).not.toHaveBeenCalled();
     });
   }
+
+  it("exits dedicated Check in with one click and returns to the originating map", async () => {
+    experienceHarness.demoMode = false;
+    experienceHarness.nearbyAvailable = true;
+    experienceHarness.query = "from=map";
+    seedConsentedRenderer();
+    render(<LocationImmersiveMap surface="check-in" frameOnWeb />);
+    expect(await screen.findByTestId("one-location-map")).toHaveAttribute("data-location-map-frame", "web");
+    await waitFor(() => expect(screen.getByTestId("nearby-check-in-sheet-mock")).toHaveAttribute("data-open", "true"));
+    navigationHarness.replace.mockClear();
+
+    fireEvent.click(screen.getByTestId("exit-check-in"));
+
+    await waitFor(() => expect(navigationHarness.replace).toHaveBeenCalledExactlyOnceWith("/one/location/map", { scroll: false }));
+  });
 
   it("keeps the sheet dismissed while the route re-renders", async () => {
     // The dismissal is a ref rather than URL state, and the effect that syncs

@@ -650,6 +650,56 @@ describe("native Cloud chat", () => {
     expect(mockTransport.runAgent).not.toHaveBeenCalled();
   });
 
+  // The pod accepted the POST and the network then fails mid-body (a TypeError
+  // from fetch's reader), not a clean end of stream.
+  const brokenStream = (frames: string) => {
+    let sent = false;
+    return new Response(new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (!sent && frames) {
+          sent = true;
+          controller.enqueue(new TextEncoder().encode(frames));
+          return;
+        }
+        controller.error(new TypeError("network error"));
+      },
+    }), { headers: { "Content-Type": "text/event-stream" } });
+  };
+
+  // Regression guard: the bounded event reader turns a mid-body network error
+  // into a clean end of stream, so an admitted turn surfaces as lost.
+  it("checks for the reply instead of resending when the network drops an admitted native turn", async () => {
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(
+      brokenStream('event: start\ndata: {"sessionId":"native-thread"}\n\n'),
+    );
+    // Retry must look for this turn in history: the pod already has it and may
+    // be acting on it, so sending it again could repeat that action.
+    await expect(streamAgentChat(input)).rejects.toMatchObject({
+      name: "AgentChatStreamLostError", conversationId: "native-thread",
+    });
+    expect(vi.mocked(ApiService.ownerPodRequest).mock.calls.filter(([path]) => path === "agent-chat"))
+      .toHaveLength(1);
+    expect(mockTransport.runAgent).not.toHaveBeenCalled();
+  });
+
+  it("keeps an ordinary error when the request fails before the pod admits the turn", async () => {
+    vi.mocked(ApiService.ownerPodRequest).mockRejectedValueOnce(new TypeError("network error"));
+    const turn = streamAgentChat(input);
+    await expect(turn).rejects.toThrow();
+    // Never admitted: nothing ran, so Retry may safely send it again.
+    await expect(turn).rejects.not.toBeInstanceOf(AgentChatStreamLostError);
+  });
+
+  it("keeps a reported turn error an ordinary error after the turn was admitted", async () => {
+    vi.mocked(ApiService.ownerPodRequest).mockResolvedValueOnce(new Response(
+      'event: start\ndata: {"sessionId":"native-thread"}\n\nevent: error\ndata: {"code":"AGENT_ERROR"}\n\n',
+      { headers: { "Content-Type": "text/event-stream" } },
+    ));
+    const turn = streamAgentChat(input);
+    await expect(turn).rejects.toThrow();
+    await expect(turn).rejects.not.toBeInstanceOf(AgentChatStreamLostError);
+  });
+
   it.each(["holdings", "allocation"] as const)("reads current %s on demand after reopening a native conversation", async (section) => {
     vi.stubEnv("NEXT_PUBLIC_ONE_NATIVE_ADK_CHAT", "0");
     vi.stubEnv("NEXT_PUBLIC_APP_ENV", "dev");

@@ -44,6 +44,7 @@ import { customNativePresentationEnabled } from "@/lib/capacitor/native-presenta
 import { stripTransientOverlaySearchString } from "@/lib/navigation/route-query-without-overlays";
 import {
   RetainedPrimaryTabDeck,
+  resolveRetainedDeckAdmission,
   resolveRetainedPrimaryTabSlot,
 } from "@/components/app-ui/retained-primary-tab-deck";
 import { StepProgressProvider } from "@/lib/progress/step-progress-context";
@@ -119,7 +120,7 @@ import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import { recordDestinationEntry } from "@/lib/navigation/section-back-origin";
 import { useWebHistoryBack } from "@/lib/navigation/web-history-back";
 import { isFocusedConnectCircleTask } from "@/lib/navigation/connect-routes";
-import { isFocusedLocationBottomTask } from "@/lib/navigation/location-routes";
+import { isFocusedLocationBottomTask, isFocusedLocationMapRoute } from "@/lib/navigation/location-routes";
 import {
   ROUTES,
   isFoundationPublicRoute,
@@ -328,9 +329,10 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     () => getKaiChromeState(shellPathname),
     [shellPathname],
   );
+  const shellPlatform = Capacitor.isNativePlatform() ? "native" : "web";
   const routeLayout = useMemo(
-    () => resolveAppRouteLayout(shellPathname),
-    [shellPathname],
+    () => resolveAppRouteLayout(shellPathname, shellPlatform),
+    [shellPathname, shellPlatform],
   );
   const routeLayoutMode = routeLayout.mode;
   // Chrome visibility is primarily route-owned. A small set of focused
@@ -374,6 +376,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
   const bottomChromeHidden =
     productionVoiceRouteHidden ||
     hidesPersistentChrome ||
+    routeLayout.persistentChrome === "top-only" ||
     routeLayout.route === ROUTES.ONE_SETUP ||
     routeLayout.route === ROUTES.ONE_SETUP_CONNECTIONS ||
     focusedLocationBottomTask ||
@@ -386,8 +389,9 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
   const topShellRouteProfile = useMemo(() => {
     return resolveTopShellRouteProfile(
       overlayFreeSearch ? `${shellPathname}?${overlayFreeSearch}` : shellPathname,
+      shellPlatform,
     );
-  }, [overlayFreeSearch, shellPathname]);
+  }, [overlayFreeSearch, shellPathname, shellPlatform]);
   const topShellModel = topShellRouteProfile.model;
   const routeSwipeTabSet = useMemo(() => {
     if (
@@ -479,13 +483,19 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     rootInviteMarkers.length === 1 &&
     rootInviteMarkers[0] === "one" &&
     !rootRedirectTarget;
-  const retainedDeckEnabled =
-    enableRetainedPrimaryTabs &&
-    isAuthenticated &&
-    !authLoading &&
-    !sessionVerificationRequired &&
-    isVaultUnlocked &&
-    !customNativePresentationEnabled();
+  const retainedDeckAdmittedOwnerRef = useRef<string | null>(null);
+  const retainedDeckAdmission = resolveRetainedDeckAdmission({
+    featureEnabled: enableRetainedPrimaryTabs,
+    nativePresentation: customNativePresentationEnabled(),
+    isVaultUnlocked,
+    userId: userId ?? null,
+    isAuthenticated,
+    authLoading,
+    sessionVerificationRequired,
+    admittedOwner: retainedDeckAdmittedOwnerRef.current,
+  });
+  retainedDeckAdmittedOwnerRef.current = retainedDeckAdmission.admittedOwner;
+  const retainedDeckEnabled = retainedDeckAdmission.enabled;
   const activeRetainedSlot = resolveRetainedPrimaryTabSlot(
     normalizedShellPathname,
     {
@@ -511,9 +521,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     normalizedShellPathname.startsWith(`${ROUTES.PROFILE}/`) ||
     normalizedShellPathname === "/profile" ||
     normalizedShellPathname.startsWith("/profile/");
-  const isImmersiveMapRoute =
-    normalizedShellPathname === ROUTES.ONE_LOCATION_MAP ||
-    normalizedShellPathname.startsWith(`${ROUTES.ONE_LOCATION_MAP}/`);
+  const focusedLocationMap = isFocusedLocationMapRoute(normalizedShellPathname);
   const showNotificationPermissionDialog =
     isAuthenticated &&
     !authLoading &&
@@ -525,7 +533,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     !isPublicRoute(normalizedShellPathname) &&
     !isOneSetupSurfaceRoute(normalizedShellPathname) &&
     !isProfileSurfaceRoute &&
-    !isImmersiveMapRoute &&
+    !focusedLocationMap &&
     !focusedLocationChromeFlow &&
     !focusedConnectCircleChromeFlow &&
     !profilePaneOpen;
@@ -542,7 +550,7 @@ function AppShellFrame({ children, enableRetainedPrimaryTabs = false }: Provider
     !isPublicRoute(normalizedShellPathname) &&
     !isOneSetupSurfaceRoute(normalizedShellPathname) &&
     !isProfileSurfaceRoute &&
-    !isImmersiveMapRoute &&
+    !focusedLocationMap &&
     !focusedLocationChromeFlow &&
     !focusedConnectCircleChromeFlow &&
     !profilePaneOpen;

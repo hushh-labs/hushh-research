@@ -69,7 +69,7 @@ describe("VaultUnlockDialog", () => {
         onOpenChange={onOpenChange}
         onSuccess={vi.fn()}
         title="Set a lock"
-        description="Only you can open what you save."
+        description="This password keeps your private information locked. Only you can open it."
       />,
     );
 
@@ -214,7 +214,7 @@ describe("VaultUnlockDialog", () => {
         onOpenChange={onOpenChange}
         onSuccess={vi.fn()}
         title="Set a lock"
-        description="Only you can open what you save."
+        description="This password keeps your private information locked. Only you can open it."
       />,
     );
 

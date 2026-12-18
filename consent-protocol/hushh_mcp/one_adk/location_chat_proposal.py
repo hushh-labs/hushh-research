@@ -167,8 +167,8 @@ _TIME_ACTIONS = frozenset(
 _LOCATION_REVIEW_TOOL = (
     "Use propose_location_action for every Location request in this Chat instead of "
     "older share tools, delegation, or navigation. Never transfer or delegate to "
-    "ask_location_agent. For a one-time static position or snapshot for another person "
-    "without live tracking, propose action='share_live' with share_mode='static_pin' "
+    "ask_location_agent. To send the current location once ('send my current location "
+    "to X') without live tracking, propose action='share_live' with share_mode='static_pin' "
     "and the named recipient (never pass action='share_pin'). 'Where am I?' uses view_self. "
 )
 
@@ -206,8 +206,8 @@ _TYPED_SHARE_FLOW = (
     "at the duration step, propose share_live with the current audience and "
     "duration_hours=0.5. Use duration_mode='until_stopped' ONLY when the user explicitly "
     "says 'until I stop' or 'indefinitely' — NEVER default 'send my current location' to "
-    "until_stopped (use share_mode='static_pin' for a one-time current location, or leave "
-    "duration empty so the user chooses how long for live sharing). "
+    "until_stopped or live sharing: it means one position, so use share_mode='static_pin'. "
+    "For live sharing with no stated time, leave duration empty so the user chooses how long. "
     "If the original request already provides the audience or duration, carry those "
     "terms forward and ask only for what is missing. For 'Share my location with "
     "NM circle for 1 hour', immediately propose share_live with circles=['NM'] and "

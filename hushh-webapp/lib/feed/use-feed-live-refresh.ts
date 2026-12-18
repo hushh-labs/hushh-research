@@ -69,7 +69,9 @@ export type FeedRefreshScope = "consent" | "connections";
 export function useFeedLiveRefresh(
   refresh: (scope?: FeedRefreshScope) => void,
   enabled: boolean = true,
+  options?: { skipInitialMountRefresh?: boolean },
 ): void {
+  const skipInitialMountRefresh = options?.skipInitialMountRefresh ?? false;
   const refreshRef = useRef(refresh);
   useEffect(() => {
     refreshRef.current = refresh;
@@ -112,7 +114,7 @@ export function useFeedLiveRefresh(
     // therefore did no network at all, and the first forced request went out
     // 45s later: a 105-second worst case on the screen someone opened
     // precisely to see what just happened.
-    if (document.visibilityState === "visible") {
+    if (!skipInitialMountRefresh && document.visibilityState === "visible") {
       run();
     }
 
@@ -152,7 +154,7 @@ export function useFeedLiveRefresh(
       window.removeEventListener(FEED_STATE_CHANGED_EVENT, onFeedStateChanged);
       window.removeEventListener(FEED_CONNECTION_REQUESTS_CHANGED_EVENT, onConnectionRequestsChanged);
     };
-  }, [enabled, taskId]);
+  }, [enabled, skipInitialMountRefresh, taskId]);
 }
 
 /**

@@ -608,7 +608,7 @@ async def gmail_search_mail(
     mailbox: str = "anywhere",
     after_date: str = "",
     before_date: str = "",
-    limit: int = 12,
+    limit: int = 25,
     read_top_bodies: int = 3,
     include_spam: bool = False,
     sensitive_masking: str = "none",
@@ -640,7 +640,7 @@ async def gmail_search_mail(
         after_date: Optional inclusive local start date ``YYYY-MM-DD`` pinned
             to owner timezone midnight (avoids Gmail's Pacific Time bug).
         before_date: Optional exclusive local end date ``YYYY-MM-DD``.
-        limit: Number of ranked messages to return (1 to 25, default 12).
+        limit: Number of ranked messages to return (1 to 50, default 25).
         read_top_bodies: Number of top-ranked messages whose full sanitized
             body text is returned immediately in this call (0 to 5, default 3).
         include_spam: Set True ONLY when the owner explicitly asks to check
@@ -662,7 +662,7 @@ async def gmail_search_mail(
         or "UTC"
     )
     target_mailbox = _normalize_mailbox(mailbox, default="inbox" if not queries else "anywhere")
-    bounded_limit = max(1, min(limit, 25)) if type(limit) is int else 12
+    bounded_limit = max(1, min(limit, 50)) if type(limit) is int else 25
     bounded_bodies = (
         max(0, min(read_top_bodies, MAX_BODY_MESSAGES)) if type(read_top_bodies) is int else 3
     )

@@ -9,6 +9,7 @@ import { RadioGroup } from "@/components/ui/radio-group";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { cn } from "@/lib/utils";
 import { Button } from "@/lib/morphy-ux/button";
+import { Button as ActionButton } from "@/components/ui/button";
 import { useKaiPreferencesWizard, type KaiPreferencesWizardModel, type WizardAnswers, type WizardCompletePayload } from "./use-finance-preferences-wizard";
 import {
   AlertDialog,
@@ -19,7 +20,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { kaiAppSectionTitleClassName } from "@/components/finance/shared/finance-typography";
 import { FormLabel, SectionLabel } from "@/components/app-ui/typography";
 import finance from "@/components/finance/shared/finance-workspace.module.css";
 
@@ -137,7 +137,7 @@ export function KaiPreferencesWizard(props: {
                 aria-level={1}
                 className={cn(
                   "text-balance text-foreground",
-                  isPageLayout ? "type-title1" : kaiAppSectionTitleClassName
+                  "ui-text-page-title"
                 )}
               >
                 {activeQuestion.prompt}
@@ -157,27 +157,16 @@ export function KaiPreferencesWizard(props: {
             </RadioGroup>
 
             <div className={cn("space-y-3", isPageLayout ? "pt-8" : "mt-auto pt-6")}>
-              <Button
+              <ActionButton
                 type="button"
-                variant="none"
-                effect="fill"
-                size="lg"
-                fullWidth
+                size="flow"
+                className="w-full"
                 onClick={handlePrimary}
+                aria-busy={isSubmitting}
                 disabled={!canContinue || isSubmitting}
-                loading={isSubmitting}
-                showRipple
-                className={cn(
-                  "h-12 rounded-full type-headline",
-                  "transition-[background-color,transform] duration-[var(--motion-duration-sm)] ease-[var(--motion-ease-standard)]",
-                  "motion-reduce:transition-none",
-                  canContinue
-                    ? "!bg-primary !text-primary-foreground hover:!bg-primary/90"
-                    : "!bg-muted !text-muted-foreground"
-                )}
               >
                 {isSubmitting ? "Saving..." : primaryLabel}
-              </Button>
+              </ActionButton>
             </div>
           </div>
         </div>

@@ -1,14 +1,13 @@
 "use client";
 
 import { useMemo, useState, type ReactNode } from "react";
-import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Clock, Plus, RefreshCw } from "@/components/icons";
+import { CalendarDays, ChevronDown, Clock, Plus, RefreshCw } from "@/components/icons";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { MorphyCombobox, type MorphyComboboxOption } from "@/lib/morphy-ux/ui/searchable-combobox";
 import { calendarAccountLimit } from "@/lib/calendar/calendar-account-status";
 import { isCountedBoardEvent, boardOccasionKind } from "@/lib/calendar/calendar-board-event";
 import {
   clockLabel, dayBounds, dedupeOccurrences, eventInterval, isAllDayEvent, isBusyMeeting, meetingCountLabel,
-  meetingPhase, openingSlots, rangeLabel, shiftDate, shiftMonth, sortByStart, summarizeDay,
+  meetingPhase, openingSlots, rangeLabel, sortByStart, summarizeDay,
   timeSensitiveMeetings, occurrenceKey, type ScheduleInterval,
 } from "@/lib/calendar/calendar-schedule-model";
 import { freeWindows, layoutTimeline, slotWithin, type FreeWindow } from "@/lib/calendar/calendar-timeline-model";
@@ -16,6 +15,7 @@ import type { BriefItem } from "@/lib/calendar/calendar-schedule-brief";
 import type { BriefState } from "./use-schedule-brief";
 import type { CalendarBoardAccount, CalendarBoardDay, CalendarBoardRange, CalendarEventSummary, CalendarOpening, GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import { calendarResponse, meetingProvider } from "./calendar-schedule-presentation";
+import { CalendarDateDialog, CalendarDateTrigger, calendarMonthTitle } from "./calendar-date-dialog";
 import { CalendarDayTimeline } from "./calendar-day-timeline";
 import { CalendarFreeTimeCard } from "./calendar-free-time-card";
 import { canChangeMeeting } from "./calendar-meeting-inspector";
@@ -26,12 +26,6 @@ import sideStyles from "./calendar-schedule-side.module.css";
 export type SchedulePeriod = "day" | "week" | "month" | "free";
 export type { ScheduleFileKinds } from "./use-schedule-files";
 const DURATIONS = [15, 30, 60] as const;
-const SCHEDULE_VIEW_OPTIONS: readonly MorphyComboboxOption[] = [
-  { value: "day", label: "Day" },
-  { value: "week", label: "Week" },
-  { value: "month", label: "Month" },
-  { value: "free", label: "Free time" },
-];
 
 function dateText(date: string, options: Intl.DateTimeFormatOptions) {
   return new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...options }).format(new Date(`${date}T12:00:00Z`));
@@ -58,7 +52,6 @@ export type CalendarScheduleViewProps = {
   /** True on a tablet or laptop: the inspector sits beside the day timeline instead of rising as a sheet. */
   inline: boolean;
   onMoveHere: (event: CalendarEventSummary, window: FreeWindow, trigger: HTMLButtonElement) => void;
-  onProtectFocus: (slot: ScheduleInterval, accountId: string | null, trigger: HTMLButtonElement) => void;
   onOpenEvent: (event: CalendarEventSummary, trigger: HTMLButtonElement | null, file?: "notes" | "recording") => void;
   onOpenGroup: (events: CalendarEventSummary[], trigger: HTMLButtonElement) => void;
   onOpenOccasion: (accountId: string) => void;
@@ -124,6 +117,7 @@ function FreeTime({ props, events, openings, complete, accountId, scoped }: { pr
   return <section className={styles.free} aria-label="Available times">
     <header className={styles.freeHead}>
       <h2>Free time</h2>
+      <button type="button" className={styles.backLink} onClick={() => props.onPeriod("day")}>Back to schedule</button>
       {signal ? <button type="button" className={styles.signal} data-phase={signal.phase} onClick={click => props.onOpenEvent(signal.meetings[0]!, click.currentTarget)}>
         <span className={styles.signalState}><i aria-hidden="true" />{signal.phase === "live" ? "Live now" : `In ${signal.startsInMinutes} min`}</span>
         <strong>{signal.meetings.length === 1 ? signal.meetings[0]!.title : `${signal.meetings.length} meetings`}</strong>
@@ -184,39 +178,28 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
   const pickedInterval = picked ? eventInterval(picked) : null;
   const pickedMinutes = pickedInterval ? Math.round((pickedInterval.end - pickedInterval.start) / 60_000) : undefined;
   const phaseSummary = meetingCountLabel(summary.count);
-  const stepUnit = period === "month" ? "month" : period === "week" ? "week" : "day";
-  const step = (direction: 1 | -1) => props.onDate(period === "month" ? shiftMonth(date, direction) : shiftDate(date, direction * (period === "week" ? 7 : 1)));
-  const select = period === "free" ? "free" : period;
+  const [picking, setPicking] = useState(false);
   const incomplete = scoped.filter(account => account.status !== "complete");
   const selectedTopic = topic.key === props.briefKey ? topic.topic : "";
   const bookWindow = (window: FreeWindow, trigger: HTMLButtonElement) => props.onBook(slotWithin(window, 30), accountId, trigger);
   const freeCard = (contextual: boolean) => <CalendarFreeTimeCard windows={windows} complete={complete} zone={zone} date={date} today={today}
     disabled={props.disabled} contextual={contextual} moveMinutes={contextual ? pickedMinutes : undefined}
     onBook={bookWindow} onMoveHere={picked && canChangeMeeting(picked, now, zone) ? (window, trigger) => props.onMoveHere(picked, window, trigger) : undefined}
-    onProtect={(window, trigger) => props.onProtectFocus(slotWithin(window, 120), accountId, trigger)} onSeeAll={() => props.onPeriod("free")} />;
+    onSeeAll={() => props.onPeriod("free")} />;
 
   return <div className={styles.schedule} data-calendar-schedule data-period={period} data-split={split || undefined}>
     <section className={styles.sheet} aria-labelledby="schedule-heading">
       <header className={styles.dateHeader}>
-        <div className={styles.titleGroup}>
-          <h2 id="schedule-heading"><time dateTime={date.slice(0, 7)}>{dateText(date, { month: "long", year: "numeric" })}</time></h2>
-          <MorphyCombobox aria-label="Calendar view" size="sm" variant="ghost" value={select} className={styles.viewMenu}
-            disabled={props.disabled} onValueChange={val => props.onPeriod(val as SchedulePeriod)} options={SCHEDULE_VIEW_OPTIONS} />
-        </div>
-        <div className={styles.controls}>
-          <div className={styles.stepper}>
-            <button type="button" className={styles.step} disabled={props.disabled} aria-label={`Previous ${stepUnit}`} onClick={() => step(-1)}><ChevronLeft aria-hidden className="size-4" /></button>
-            <button type="button" className={styles.today} disabled={props.disabled} aria-label="Go to today" onClick={() => props.onDate(today)}>Today</button>
-            <button type="button" className={styles.step} disabled={props.disabled} aria-label={`Next ${stepUnit}`} onClick={() => step(1)}><ChevronRight aria-hidden className="size-4" /></button>
-          </div>
-        </div>
+        {/* The month is the one date control: it opens Choose date, shared with Invitations. The day strip below glides across weeks. */}
+        <h2 id="schedule-heading"><CalendarDateTrigger size="title" disabled={props.disabled} onClick={() => setPicking(true)}>
+          <time dateTime={date.slice(0, 7)}>{calendarMonthTitle(date)}</time></CalendarDateTrigger></h2>
       </header>
       {period === "month" ? <MonthGrid date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} />
         : period === "week" ? <WeekBoard date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} onOpenEvent={(event, trigger) => props.onOpenEvent(event, trigger)} onOpenGroup={props.onOpenGroup} />
-        : <WeekStrip date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} open />}
+        : <WeekStrip date={date} today={today} zone={zone} events={stripEvents} onPick={props.onDate} open read={props.range ? { from: props.range.start_date, to: props.range.end_date } : { from: date, to: date }} />}
       {period !== "free" ? <header className={styles.agendaHead}>
         <div><h2>{date === today ? "Today's schedule" : dateText(date, { weekday: "long", day: "numeric", month: "long" })}</h2>
-          {board ? <span>{phaseSummary} · {new Intl.DateTimeFormat("en", { timeZone: zone, timeZoneName: "short" }).formatToParts(new Date(now)).find(part => part.type === "timeZoneName")?.value || zone}</span> : null}
+          {board ? <span>{phaseSummary}</span> : null}
         </div>
         {props.onAdd ? <button type="button" className={styles.addMeeting} disabled={props.disabled} onClick={click => props.onAdd?.(click.currentTarget)}><Plus aria-hidden size={14} strokeWidth={1.75} />Add</button> : null}
       </header> : null}
@@ -242,7 +225,7 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
               {/* Open, the timeline is the whole width; picking a meeting slides the inspector in beside it. */}
               <div className={styles.dayLayout} data-split={split || undefined}>
                 <div className={styles.dayMain}>
-                  <CalendarDayTimeline layout={layout} accounts={scoped} accountIds={accountIds} now={now} zone={zone} nextKey={nextMeeting ? occurrenceKey(nextMeeting) : null}
+                  <CalendarDayTimeline layout={layout} accounts={scoped} accountIds={accountIds} now={now} zone={zone} date={date} today={today} nextKey={nextMeeting ? occurrenceKey(nextMeeting) : null}
                     multiAccount={multiAccount} selectedKey={props.selectedKey} onOpen={props.onOpenEvent} emptyText={date === today ? "No meetings today." : "No meetings scheduled."} />
                 </div>
                 <aside className={styles.daySide} aria-label={split ? "Selected meeting" : undefined} inert={!split}>
@@ -253,5 +236,6 @@ export function CalendarScheduleView(props: CalendarScheduleViewProps) {
             </section>}
         </> : null}
     </section>
+    <CalendarDateDialog open={picking} onOpenChange={setPicking} value={date} today={today} onSelect={props.onDate} />
   </div>;
 }

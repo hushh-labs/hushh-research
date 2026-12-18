@@ -157,9 +157,7 @@
 }
 
 .threadTitle h2,
-.unauthenticated h1,
-.emptyInbox h2,
-.selectThread h2 {
+.unauthenticated h1 {
   margin: 0;
   color: var(--foreground);
   font: inherit;
@@ -169,7 +167,6 @@
 .inboxHeader p,
 .threadTitle p,
 .emptyInbox p,
-.selectThread p,
 .unauthenticated p {
   margin: 0.25rem 0 0;
   color: var(--muted-foreground);
@@ -1116,7 +1113,6 @@ form.composer { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px a
 .loading,
 .emptyInbox,
 .emptyThread,
-.selectThread,
 .unauthenticated {
   color: var(--muted-foreground);
   text-align: center;
@@ -1129,7 +1125,6 @@ form.composer { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px a
 
 .emptyInbox,
 .emptyThread,
-.selectThread,
 .unauthenticated {
   display: grid;
   max-width: 22rem;
@@ -1139,9 +1134,7 @@ form.composer { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px a
   padding: 1.75rem;
 }
 
-.emptyInbox svg,
 .emptyThread svg,
-.selectThread svg,
 .unauthenticated svg {
   color: var(--app-accent);
 }
@@ -1317,7 +1310,7 @@ form.composer { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px a
     font-size: var(--one-type-title-size) !important; line-height: 22px !important; font-weight: 600 !important;
     font-family: var(--font-app-body) !important;
   }
-  .shell[data-app-shell-width] .page :is(.emptyInbox, .selectThread, .emptyThread) h2,
+  .shell[data-app-shell-width] .page .emptyThread h2,
   .unauthenticated h1 {
     font-family: var(--font-app-body) !important;
     font-size: var(--one-type-title-size) !important;
@@ -1661,7 +1654,6 @@ article[data-message-role="peer"] .messageCluster {
   --one-chat-raised: var(--chat-surface);
   --one-chat-row-hover: var(--chat-surface-2);
   --one-chat-row-active: var(--chat-row-active);
-  background: #ffffff;
 }
 .page[data-theme="dark"] {
   --chat-accent: var(--chat-ios-accent);
@@ -1691,10 +1683,10 @@ article[data-message-role="peer"] .messageCluster {
   --one-chat-raised: var(--chat-surface);
   --one-chat-row-hover: var(--chat-surface-2);
   --one-chat-row-active: var(--chat-row-active);
-  background: #090a0d;
 }
 .page {
   grid-template-columns: var(--app-messages-sidebar-width) minmax(0, 1fr);
+  background: var(--app-grouped-background);
   font-family: var(--font-app-body);
   color: var(--chat-text);
   transition: background .18s ease-out, color .18s ease-out;
@@ -1711,7 +1703,6 @@ article[data-message-role="peer"] .messageCluster {
 .inbox, .thread, .messageList { background: transparent; }
 .inbox {
   border-right: 1px solid var(--chat-line);
-  background: var(--chat-surface);
 }
 .inboxHeader {
   min-height: var(--messages-header-size);
@@ -1745,10 +1736,21 @@ article[data-message-role="peer"] .messageCluster {
 }
 .inboxSearch { padding: 4px var(--messages-pane-inset) 10px; }
 .inboxLaneSwitcher { min-width: 0; padding: 0 var(--messages-pane-inset) 12px; }
+.selectThread {
+  width: min(100% - 2 * var(--messages-pane-inset), 24rem);
+  margin: auto;
+}
+.emptyCard,
+.inboxEmptyCard {
+  padding: 18px;
+}
+.inboxEmptyCard {
+  margin: 0 calc(var(--messages-pane-inset) - var(--messages-list-inset));
+}
 .inboxSearchField {
   min-height: 42px;
   border-radius: 14px;
-  background: var(--chat-surface-2);
+  background: var(--chat-surface);
   color: var(--chat-muted);
 }
 .inboxSearchField input { font-size: var(--one-type-body-size); }
@@ -1842,7 +1844,8 @@ article[data-message-role="peer"] .messageCluster {
 .threadTitle h2,
 .shell[data-app-shell-width] .page .threadTitle h2 {
   font-family: var(--font-app-body) !important;
-  font-size: var(--one-type-title-size) !important;
+  --one-type-title-size: 14px;
+  font-size: 14px !important;
   font-weight: 600 !important;
   line-height: 22px !important;
   color: var(--chat-text);
@@ -1940,15 +1943,15 @@ article[data-message-role] .messageActions .messageActionButton[aria-haspopup="m
 .voiceSpeedButton { flex: none; min-width: var(--messages-control-size); min-height: var(--messages-control-size); font-size: 12px; color: var(--chat-accent); }
 .attachmentPreview { display: flex; width: 100%; align-items: center; gap: 8px; padding: 4px 8px; color: var(--foreground); font-size: 12px; }
 .attachmentPreview span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.attachmentPreview button { flex: none; min-width: var(--messages-control-size); min-height: var(--messages-control-size); }
+.attachmentPreview button { flex: none; display: grid; place-items: center; padding: 0; border-radius: 50%; min-width: var(--messages-control-size); min-height: var(--messages-control-size); }
 .messageAttachment { display: grid; gap: 4px; margin-top: 5px; }
 .messageAttachment img, .messageAttachment video { display: block; max-width: min(320px, 100%); max-height: 260px; border-radius: 10px; }
 .messageAttachment a, .messageAttachment button { font-size: var(--one-type-action-size); color: inherit; text-decoration: underline; text-align: left; }
 .messageAttachment .fileMessageCard button, .messageAttachment .voiceSpeedButton { color: var(--chat-accent); text-decoration: none; text-align: center; }
 .messageAttachment .voicePlayButton { color: #fff; text-decoration: none; }
 .newChatAction { margin-top: 8px; }
-.newChatDialog { --chat-line: var(--border); --chat-surface: var(--app-card-surface-default-solid); --chat-text: var(--foreground); --chat-muted: var(--muted-foreground); --chat-ios-accent: var(--app-accent); width: min(440px, calc(100vw - 32px)); border: 1px solid var(--chat-line, var(--border)); background: var(--chat-surface, var(--background)); color: var(--chat-text); box-shadow: none; }
-.newChatSearch { width: 100%; min-height: var(--messages-control-size); padding: 0 14px; border: 1px solid var(--chat-line); border-radius: var(--app-input-radius); background: var(--chat-surface); color: var(--chat-text); font-size: 14px; line-height: 22px; font-weight: 400; outline-color: var(--chat-ios-accent); }
+.newChatDialog { --chat-line: var(--border); --chat-surface: var(--app-card-surface-default-solid); --chat-text: var(--foreground); --chat-muted: var(--muted-foreground); --chat-ios-accent: var(--app-accent); border: 1px solid var(--chat-line, var(--border)); background: var(--chat-surface, var(--background)); color: var(--chat-text); box-shadow: none; }
+.newChatSearch { width: 100%; min-height: 44px; padding: 0 14px; border: 1px solid var(--chat-line); border-radius: 14px; background: var(--chat-surface); color: var(--chat-text); font-size: 14px; line-height: 22px; font-weight: 400; outline-color: var(--chat-ios-accent); }
 .newChatSearch::placeholder { color: var(--chat-muted); }
 .newChatResults { max-height: min(50dvh, 420px); overflow-y: auto; display: grid; gap: 2px; }
 .newChatResults > p { padding: 16px; color: var(--chat-muted); font-size: var(--one-type-caption-size); }
@@ -1967,6 +1970,9 @@ article[data-message-role] .messageActions .messageActionButton[aria-haspopup="m
   .thread {
     align-self: start;
     height: max(0px, calc(100% - var(--direct-message-bottom-clearance)));
+  }
+  .inboxEmptyCard > :has(> .inboxEmptyAction) {
+    display: none;
   }
   .messageCluster,
   article[data-message-role="peer"] .messageCluster {
@@ -2069,7 +2075,7 @@ article[data-message-role] .messageActions .messageActionButton[aria-haspopup="m
    content, receipts and the two bubble palettes separate from navigation UI. */
 .page .inboxSearchField input,
 .page .threadSearchField input { font-family: var(--font-app-body); font-size: 14px; line-height: 22px; font-weight: 400; }
-.page :is(.loading, .emptyInbox p, .emptyThread p, .selectThread p, .threadError p, .errorState p, .readOnlyNotice, .composerError, .messageActionError) {
+.page :is(.loading, .emptyInbox p, .emptyThread p, .threadError p, .errorState p, .readOnlyNotice, .composerError, .messageActionError) {
   font-family: var(--font-app-body);
   font-size: var(--one-type-caption-size);
   line-height: 18px;
@@ -2101,9 +2107,9 @@ article[data-message-role] .messageActions .messageActionButton[aria-haspopup="m
   .page .threadHeaderActions { width: 100%; justify-content: flex-end; margin-left: 0; }
 }
 
-.photoDraftPreview { position: relative; flex-basis: 100%; width: 100%; max-width: 100%; }
+.photoDraftPreview { position: relative; display: inline-flex; flex-basis: auto; width: fit-content; max-width: 100%; }
 .photoDraftPreview img { display: block; max-width: min(240px, 100%); max-height: 180px; object-fit: contain; border-radius: 12px; }
-.photoDraftPreview > button { position: absolute; top: 4px; right: 8px; width: var(--messages-control-size); border-radius: 50%; background: var(--chat-surface, var(--background)); }
+.photoDraftPreview > button { position: absolute; top: 8px; right: 12px; display: grid; place-items: center; padding: 0; width: var(--messages-control-size); height: var(--messages-control-size); border-radius: 50%; border: 1px solid var(--chat-line); background: color-mix(in srgb, var(--chat-surface, var(--background)) 92%, transparent); box-shadow: 0 2px 8px rgb(0 0 0 / 0.14); }
 .photoMessage { display: grid; place-items: center; min-width: 160px; min-height: 120px; max-width: 100%; color: var(--chat-accent); overflow: hidden; border-radius: 10px; }
 .photoMessage:has(img) { min-width: 0; min-height: 0; }
 .photoMessage img { display: block; }

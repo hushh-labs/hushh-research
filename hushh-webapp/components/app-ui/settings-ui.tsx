@@ -1104,6 +1104,7 @@ export type AdaptiveDetailSurfaceProps = {
   showMobileCloseButton?: boolean;
   desktopMaxWidthClassName?: string;
   desktopMaxWidth?: string;
+  taskSize?: "form" | "detail";
   /** Keep record identities complete when the caller cannot safely abbreviate them. */
   headerTextOverflow?: "truncate" | "wrap";
 };
@@ -1128,6 +1129,7 @@ export function AdaptiveDetailSurface({
   showMobileCloseButton = showCloseButton,
   desktopMaxWidthClassName,
   desktopMaxWidth,
+  taskSize,
   headerTextOverflow = "truncate",
 }: AdaptiveDetailSurfaceProps) {
   const isMobileViewport = useIsMobile();
@@ -1189,7 +1191,7 @@ export function AdaptiveDetailSurface({
     if (mobilePresentation === "sheet" || presentation === "sheet") {
       return (
         <Sheet open={open} onOpenChange={onOpenChange} modal>
-          <TaskSheetContent
+          <TaskSheetContent size={taskSize}
             side="bottom"
             contentDragDismiss={false}
             onCloseAutoFocus={onCloseAutoFocus}
@@ -1307,14 +1309,14 @@ export function AdaptiveDetailSurface({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} modal>
-      <TaskDialogContent size="lg"
+      <TaskDialogContent size={taskSize ?? "lg"}
         data-settings-detail-panel="true"
         onCloseAutoFocus={onCloseAutoFocus}
         showCloseButton={false}
         style={desktopMaxWidth ? { maxWidth: desktopMaxWidth } : undefined}
         className={cn(
           "w-[calc(100%-1.5rem)] overflow-hidden p-0",
-          desktopMaxWidthClassName || "sm:!max-w-[720px]",
+          desktopMaxWidthClassName || (!taskSize && "sm:!max-w-[720px]"),
           surfaceClassName,
           contentClassName,
         )}

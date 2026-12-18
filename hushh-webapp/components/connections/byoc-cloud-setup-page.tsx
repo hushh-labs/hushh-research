@@ -1304,7 +1304,7 @@ function OwnerCloudSetupPage({
                 data-testid="cloud-tier-detail-region"
                 className={
                   isFirstRunFunnel
-                    ? "min-h-[13.5rem] transition-[min-height] duration-150 ease-out"
+                    ? "min-h-[13.5rem]"
                     : undefined
                 }
               >
@@ -1323,10 +1323,7 @@ function OwnerCloudSetupPage({
                     ) : null
                   ) : (
                     <>
-                      <HusshPodsActiveCard
-                        deploymentTarget={agentTarget}
-                        compactBelowPicker
-                      />
+                      <HusshPodsActiveCard deploymentTarget={agentTarget} compactBelowPicker />
                       {agentTarget !== "ace" ? (
                         <PooledSandboxSwitchCard
                           hasAssignedCloudPod
@@ -1419,7 +1416,7 @@ function OwnerCloudSetupPage({
               data-testid="cloud-tier-detail-region"
               className={
                 isFirstRunFunnel
-                  ? "min-h-[4.5rem] transition-[min-height] duration-150 ease-out"
+                  ? "min-h-[4.5rem]"
                   : undefined
               }
             >
@@ -1703,7 +1700,7 @@ function OwnerCloudSetupPage({
   return (
     <AppPageShell
       as="main"
-      width="reading"
+      width="agent"
       nativeTest={{
         routeId: owningRoute,
         marker:

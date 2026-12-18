@@ -1,3 +1,4 @@
+import { mountBrowserFixtureModule, readBrowserFixtureModule, type BrowserFixtureModule } from "./fixtures/browser-fixture-module";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import fs from "node:fs";
 import os from "node:os";
@@ -30,7 +31,7 @@ import {
  * contract, so the assertions are shown to detect the defect they guard.
  */
 
-let script: string;
+let script: BrowserFixtureModule;
 let css: string;
 
 const CONTRACT_SOURCE = `
@@ -107,12 +108,12 @@ test.beforeAll(async () => {
       lib: {
         entry: path.join(root, "e2e/fixtures/settings-row-surface.tsx"),
         name: "Fixture",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
   });
-  script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  script = readBrowserFixtureModule(outDir);
   const { compile } = await import("tailwindcss");
   const compiler = await compile(
     fs
@@ -155,7 +156,7 @@ async function openFixture(
   );
   await page.goto("http://localhost/settings-row-fixture");
   await page.addScriptTag({ content: CONTRACT_SOURCE });
-  await page.addScriptTag({ content: script });
+  await mountBrowserFixtureModule(page, script);
   await awaitProductFont(page);
   await expect(page.getByTestId("consumer-legacy")).toBeVisible();
   return errors;
