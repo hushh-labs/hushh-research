@@ -79,7 +79,7 @@ Explore [System Architecture](docs/architecture/system.md), [Hosting and Confide
 | Who you are | Best starting path |
 | --- | --- |
 | **New to `hussh`** | [Product overview](docs/product/README.md) · [Personal Information Agent principles](docs/product/principles/agent-ontology.md) |
-| **Cloud & sandbox engineers** | [System architecture](docs/architecture/system.md) · [Hosting & Confidential Sandbox](docs/architecture/modules/hosting.md) · [MicroVM & Google ACE architecture](docs/roadmap/personal-agent/agent-sandbox-microvm-plan.md) |
+| **Cloud & sandbox engineers** | [System architecture](docs/architecture/system.md) · [Hosting & Confidential Sandbox](docs/architecture/modules/hosting.md) · [Agent sandbox plan](docs/roadmap/personal-agent/agent-sandbox-plan.md) |
 | **App & protocol builders** | [Getting started](docs/development/guides/getting-started.md) · [Repository map](docs/development/repository-map.md) · [Contributor guide](contributing.md) |
 | **Operators & self-hosters** | [Operations runbooks](docs/operations/README.md) · [Environments](docs/operations/environments.md) · [Portable Kubernetes manifests](deploy/agent-sandbox/README.md) |
 | **Coding agents** | [AGENTS.md](AGENTS.md) · [llms.txt](llms.txt) · [`.agents` framework](.agents/README.md) |

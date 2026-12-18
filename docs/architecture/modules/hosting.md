@@ -35,6 +35,18 @@ stateDiagram-v2
   ConfidentialSandbox --> Removed: Explicit owner removal
 ```
 
+## Isolation and infrastructure names
+
+Use these names in docs, skills, tool descriptions and replies. Each managed agent runs in a `gVisor` container, not a microVM.
+
+| Name | What it is | Status, checked 2026-12-17 |
+| --- | --- | --- |
+| **`hussh` Confidential Sandbox** | Our managed agent: one single-use `gVisor` container per person on GKE Autopilot, using GKE Agent Sandbox | Running |
+| **`ace` in our code** | The internal key for the Confidential Sandbox above. It does not mean the agent runs on Google Agent Compute Engine | Running |
+| **[Google Agent Compute Engine](https://cloud.google.com/blog/topics/ai-infrastructure/introducing-agent-compute-engine-and-expanded-agent-governance/)** | Google's managed microVM service for agents, with pause and restore | Announced 2026-10-22. Google says preview comes in the coming months. Not used by `hussh` |
+| **[Agent Substrate on GKE](https://docs.cloud.google.com/kubernetes-engine/ai-ml/about-agent-substrate)** | Google's open-source runtime that pauses and restores agents, on `gVisor` or microVMs | Needs GKE Standard 1.37 or later. Autopilot and E2 machines are not supported. Not used by `hussh` |
+| **Kata microVM (`microvm`, `kata`)** | Runtime classes our manifest renderer accepts | Not deployed or qualified |
+
 ## Owner journey
 
 1. **Choose your placement deliberately:** Select **`hussh` Confidential Sandbox**, **Bring Your Own Cloud** (Google Cloud or Azure), or **Your Own Computer (`Puppy`)**. Unplaced, unknown, and pending states stay distinct and never silently degrade.
@@ -51,7 +63,7 @@ stateDiagram-v2
 
 ## Related references
 
-- [Agent Sandbox microVM pool and Google ACE alignment](../../roadmap/personal-agent/agent-sandbox-microvm-plan.md)
+- [Agent Sandbox plan and Google Agent Compute Engine evaluation](../../roadmap/personal-agent/agent-sandbox-plan.md)
 - [Portable Kubernetes manifests](../../../deploy/agent-sandbox/README.md)
 - [Private deployment operations](../../operations/hosting/dev-pod-first-light-runbook.md)
 - [Deployment standard](../deployment-standard.md)
