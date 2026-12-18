@@ -33,6 +33,7 @@ case "${PROJECT_ID}" in
   hushh-pda-dev)
     DEPLOY_ENV="dev"
     DEFAULT_SANDBOX_MEMORY="6Gi"
+    DEFAULT_SANDBOX_SPOT="true"
     DEFAULT_CLUSTER="hussh-one-sandbox-dev"
     DEFAULT_EDGE_SA="hussh-sandbox-edge-dev@${PROJECT_ID}.iam.gserviceaccount.com"
     DEFAULT_WARM_REPLICAS="1"
@@ -42,6 +43,7 @@ case "${PROJECT_ID}" in
   hushh-pda-uat)
     DEPLOY_ENV="uat"
     DEFAULT_SANDBOX_MEMORY="6Gi"
+    DEFAULT_SANDBOX_SPOT="false"
     DEFAULT_CLUSTER="hussh-one-sandbox-uat"
     DEFAULT_EDGE_SA="hussh-sandbox-edge-uat@${PROJECT_ID}.iam.gserviceaccount.com"
     DEFAULT_WARM_REPLICAS="2"
@@ -51,6 +53,7 @@ case "${PROJECT_ID}" in
   hushh-pda)
     DEPLOY_ENV="production"
     DEFAULT_SANDBOX_MEMORY="4Gi"
+    DEFAULT_SANDBOX_SPOT="false"
     DEFAULT_CLUSTER="hussh-one-sandbox-prod"
     DEFAULT_EDGE_SA="hussh-sandbox-edge-prod@${PROJECT_ID}.iam.gserviceaccount.com"
     DEFAULT_WARM_REPLICAS="2"
@@ -65,6 +68,22 @@ esac
 # Agent sandbox memory is scoped per environment. Dev and UAT run 6Gi (UAT
 # agents peaked at 4.48 GB over 72 h on 2026-12-18, above the old 4Gi limit).
 # Production stays 4Gi until its capacity check at the 23 Dec go or no-go.
+# Owner agents hold a live chat stream, so a reclaimed Spot machine drops the
+# answer mid-turn (UAT, 2026-12-18: two preemptions in three minutes, both
+# turns lost). UAT and production run on standard capacity; dev stays on Spot.
+SANDBOX_SPOT="${SANDBOX_SPOT:-${DEFAULT_SANDBOX_SPOT}}"
+case "${SANDBOX_SPOT}" in
+  true)
+    SANDBOX_NODE_SELECTOR=$'\n      nodeSelector:\n        cloud.google.com/gke-spot: "true"'
+    ;;
+  false)
+    SANDBOX_NODE_SELECTOR=""
+    ;;
+  *)
+    echo "Sandbox cluster reconcile (${DEPLOY_ENV}): invalid SANDBOX_SPOT (${SANDBOX_SPOT})." >&2
+    exit 1
+    ;;
+esac
 SANDBOX_MEMORY_LIMIT="${SANDBOX_MEMORY_LIMIT:-${DEFAULT_SANDBOX_MEMORY}}"
 if [[ ! "${SANDBOX_MEMORY_LIMIT}" =~ ^[0-9]+(Mi|Gi)$ ]]; then
   echo "Sandbox cluster reconcile (${DEPLOY_ENV}): invalid SANDBOX_MEMORY_LIMIT (${SANDBOX_MEMORY_LIMIT})." >&2
@@ -749,9 +768,8 @@ spec:
         hussh.ai/pool: ${template_name}
         hussh.ai/egress-enforced: sentinel
     spec:
-      runtimeClassName: gvisor
-      nodeSelector:
-        cloud.google.com/gke-spot: "true"
+      runtimeClassName: gvisor${SANDBOX_NODE_SELECTOR}
+      terminationGracePeriodSeconds: 25
       automountServiceAccountToken: false
       restartPolicy: Never
       hostAliases:
