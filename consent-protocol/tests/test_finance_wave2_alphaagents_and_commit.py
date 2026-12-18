@@ -52,7 +52,7 @@ class _StubSpecialist(BaseAgent):
 @pytest.mark.asyncio
 async def test_wave2a_alphaagents_default_model_is_gemini_4_hydrogen_and_risk_weighted(monkeypatch):
     from hushh_mcp import constants as constants_mod
-    from hushh_mcp.agents.kai.stock_committee_adk import (
+    from hushh_mcp.agents.finance.stock_committee_adk import (
         DEFAULT_COMMITTEE_MODEL,
         build_kai_stock_committee_agent,
         compute_alphaagents_consensus,
@@ -102,8 +102,8 @@ async def test_wave2a_alphaagents_default_model_is_gemini_4_hydrogen_and_risk_we
 async def test_wave2a_run_stock_debate_and_debate_engine_persist_real_artifact_and_scrub_jargon(
     monkeypatch,
 ):
-    from hushh_mcp.agents.kai.debate_engine import DebateEngine
-    from hushh_mcp.agents.kai.stock_committee_adk import (
+    from hushh_mcp.agents.finance.debate_engine import DebateEngine
+    from hushh_mcp.agents.finance.stock_committee_adk import (
         TEMP_KEY_DECISION_CARD,
         TEMP_KEY_FUNDAMENTAL,
         TEMP_KEY_REBUTTAL_PREFIX,
@@ -364,7 +364,7 @@ async def test_wave2a_run_stock_debate_and_debate_engine_persist_real_artifact_a
 
 @pytest.mark.asyncio
 async def test_wave2a_committee_never_fabricates_verdict_when_specialists_fail():
-    from hushh_mcp.agents.kai.stock_committee_adk import run_kai_stock_committee
+    from hushh_mcp.agents.finance.stock_committee_adk import run_kai_stock_committee
 
     class _FailingAgent(BaseAgent):
         async def _run_async_impl(self, ctx):
@@ -401,7 +401,7 @@ async def test_wave2a_committee_never_fabricates_verdict_when_specialists_fail()
 @pytest.mark.asyncio
 async def test_proof1a_run_stock_debate_real_loaders_reach_specialists(monkeypatch):
     """Proof 1A: run_stock_debate uses real shared loaders so filings, news, and peer quotes reach specialists."""
-    from hushh_mcp.agents.kai.stock_committee_adk import (
+    from hushh_mcp.agents.finance.stock_committee_adk import (
         TEMP_KEY_DECISION_CARD,
         TEMP_KEY_FUNDAMENTAL,
         TEMP_KEY_SENTIMENT,
@@ -411,7 +411,7 @@ async def test_proof1a_run_stock_debate_real_loaders_reach_specialists(monkeypat
     from hushh_mcp.one_adk import finance_domain_toolset as fdt
     from hushh_mcp.one_adk import finance_market_tools as fmt
     from hushh_mcp.one_adk.pod_artifact_service import PodEncryptedArtifactService
-    from hushh_mcp.operons.kai import fetchers as kai_fetchers
+    from hushh_mcp.operons.finance import fetchers as kai_fetchers
 
     clear_committee_caches()
     monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
@@ -608,7 +608,7 @@ async def test_proof1a_run_stock_debate_real_loaders_reach_specialists(monkeypat
 @pytest.mark.asyncio
 async def test_proof1b_missing_evidence_marks_unavailable_and_excludes_from_vote(monkeypatch):
     """Proof 1B: missing filings/news mark specialists unavailable and never let them cast a vote."""
-    from hushh_mcp.agents.kai.stock_committee_adk import (
+    from hushh_mcp.agents.finance.stock_committee_adk import (
         TEMP_KEY_DECISION_CARD,
         TEMP_KEY_FUNDAMENTAL,
         TEMP_KEY_SENTIMENT,
@@ -840,7 +840,7 @@ async def test_proof2a_cross_process_pod_chat_tool_opens_review_without_hub_memo
     assert len(surfaces) == 1
 
     # Also verify portfolio.py has zero hub-side statement staging references.
-    portfolio_route_src = (CONSENT_ROOT / "api" / "routes" / "kai" / "portfolio.py").read_text(
+    portfolio_route_src = (CONSENT_ROOT / "api" / "routes" / "finance" / "portfolio.py").read_text(
         encoding="utf-8"
     )
     assert "stage_statement_import_artifact" not in portfolio_route_src
@@ -852,8 +852,8 @@ async def test_proof2b_zero_raw_statement_bytes_remain_on_hub_after_finish_fail_
     """Proof 2: no raw statement bytes remain on the hub after parsing finishes, fails, or is cancelled."""
     import asyncio
 
-    from api.routes.kai._streaming import CanonicalSSEStream
-    from api.routes.kai.import_run_manager import KaiPortfolioImportRunManager
+    from api.routes.finance._streaming import CanonicalSSEStream
+    from api.routes.finance.import_run_manager import KaiPortfolioImportRunManager
 
     raw_sentinel = b"Account,Symbol,Quantity,Value\nSECRET_ACCT_998877,NVDA,50,6800.00\n"
     sentinel_text = "SECRET_ACCT_998877"
@@ -951,10 +951,10 @@ async def test_proof3_live_analyze_route_reaches_adk_committee_and_enforces_evid
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    from api.routes.kai.analyze import router as analyze_router
-    from hushh_mcp.agents.kai import debate_engine as de_mod
-    from hushh_mcp.agents.kai import orchestrator as orch_mod
-    from hushh_mcp.agents.kai import stock_committee_adk as committee_mod
+    from api.routes.finance.analyze import router as analyze_router
+    from hushh_mcp.agents.finance import debate_engine as de_mod
+    from hushh_mcp.agents.finance import orchestrator as orch_mod
+    from hushh_mcp.agents.finance import stock_committee_adk as committee_mod
     from hushh_mcp.one_adk import finance_market_tools as fmt
     from hushh_mcp.services.consent_db import ConsentDBService
 
@@ -1143,11 +1143,11 @@ async def test_proof3b_live_analyze_run_start_stream_reaches_adk_committee_resum
     import httpx
     from fastapi import FastAPI
 
-    from api.routes.kai import run_manager as run_manager_mod
-    from api.routes.kai import stream as stream_mod
-    from api.routes.kai.run_manager import KaiAnalyzeRunManager
-    from hushh_mcp.agents.kai import debate_engine as de_mod
-    from hushh_mcp.agents.kai import stock_committee_adk as committee_mod
+    from api.routes.finance import run_manager as run_manager_mod
+    from api.routes.finance import stream as stream_mod
+    from api.routes.finance.run_manager import KaiAnalyzeRunManager
+    from hushh_mcp.agents.finance import debate_engine as de_mod
+    from hushh_mcp.agents.finance import stock_committee_adk as committee_mod
     from hushh_mcp.one_adk import finance_market_tools as fmt
     from hushh_mcp.services.consent_db import ConsentDBService
 
@@ -1520,11 +1520,11 @@ async def test_proof3c_live_stream_split_round2_rebuttal_flips_consensus_and_pre
     import httpx
     from fastapi import FastAPI
 
-    from api.routes.kai import run_manager as run_manager_mod
-    from api.routes.kai import stream as stream_mod
-    from api.routes.kai.run_manager import KaiAnalyzeRunManager
-    from hushh_mcp.agents.kai import debate_engine as de_mod
-    from hushh_mcp.agents.kai import stock_committee_adk as committee_mod
+    from api.routes.finance import run_manager as run_manager_mod
+    from api.routes.finance import stream as stream_mod
+    from api.routes.finance.run_manager import KaiAnalyzeRunManager
+    from hushh_mcp.agents.finance import debate_engine as de_mod
+    from hushh_mcp.agents.finance import stock_committee_adk as committee_mod
     from hushh_mcp.one_adk import finance_market_tools as fmt
     from hushh_mcp.services.consent_db import ConsentDBService
 
@@ -1855,8 +1855,8 @@ async def test_proof1c_committee_negative_controls_stale_sec_negated_stance_and_
     monkeypatch,
 ):
     """Proof 1c: negative controls for stale all-None SEC facts, negated stances, 0.0 confidence, and RIA precedence."""
-    from api.routes.kai import stream as stream_mod
-    from hushh_mcp.agents.kai.stock_committee_adk import (
+    from api.routes.finance import stream as stream_mod
+    from hushh_mcp.agents.finance.stock_committee_adk import (
         _has_real_sec_filing_evidence,
         build_committee_dossier_prompt,
         compute_alphaagents_consensus,
@@ -1963,8 +1963,8 @@ async def test_proof1c_committee_negative_controls_stale_sec_negated_stance_and_
 @pytest.mark.asyncio
 async def test_proof1d_real_advisor_thesis_source_and_round2_peer_summaries_reach_model():
     """Proof 1d (review 6364574031): real _build_authorized_advisor_thesis_source and Round-2 peer summaries."""
-    from api.routes.kai import stream as stream_mod
-    from hushh_mcp.agents.kai.stock_committee_adk import (
+    from api.routes.finance import stream as stream_mod
+    from hushh_mcp.agents.finance.stock_committee_adk import (
         build_committee_dossier_prompt,
         run_kai_stock_committee,
     )
@@ -2183,11 +2183,11 @@ async def test_fetch_shared_sec_facts_public_loader_uses_real_http_pool_import(m
     """Regression guard: public SEC loader imports hushh_mcp.market_data.http_pool.market_http_client cleanly."""
     import httpx
 
-    from hushh_mcp.agents.kai.stock_committee_adk import (
+    from hushh_mcp.agents.finance.stock_committee_adk import (
         _has_real_sec_filing_evidence,
         fetch_shared_sec_facts,
     )
-    from hushh_mcp.operons.kai import fetchers as fetchers_mod
+    from hushh_mcp.operons.finance import fetchers as fetchers_mod
 
     class _FakeResp:
         def __init__(self, payload: dict[str, Any]) -> None:
@@ -2273,7 +2273,7 @@ async def test_fetch_shared_sec_facts_public_loader_uses_real_http_pool_import(m
 
 def test_proof1e_passive_single_line_metadata_blocks_newline_breakout():
     """Proof 1e: multi-line advisor metadata and Round-2 peer qualifiers stay confined to single lines."""
-    from hushh_mcp.agents.kai.stock_committee_adk import (
+    from hushh_mcp.agents.finance.stock_committee_adk import (
         TEMP_KEY_FUNDAMENTAL,
         TEMP_KEY_SENTIMENT,
         TEMP_KEY_VALUATION,
@@ -2361,11 +2361,11 @@ async def test_proof3d_round2_agent_complete_preserves_held_round1_stance_and_co
     import httpx
     from fastapi import FastAPI
 
-    from api.routes.kai import run_manager as run_manager_mod
-    from api.routes.kai import stream as stream_mod
-    from api.routes.kai.run_manager import KaiAnalyzeRunManager
-    from hushh_mcp.agents.kai import debate_engine as de_mod
-    from hushh_mcp.agents.kai import stock_committee_adk as committee_mod
+    from api.routes.finance import run_manager as run_manager_mod
+    from api.routes.finance import stream as stream_mod
+    from api.routes.finance.run_manager import KaiAnalyzeRunManager
+    from hushh_mcp.agents.finance import debate_engine as de_mod
+    from hushh_mcp.agents.finance import stock_committee_adk as committee_mod
     from hushh_mcp.one_adk import finance_market_tools as fmt
     from hushh_mcp.services.consent_db import ConsentDBService
 
@@ -2618,11 +2618,11 @@ async def test_proof3d_round2_agent_complete_preserves_held_round1_stance_and_co
 
 def test_proof3e_analysis_measurements_treats_degraded_specialists_as_neutral_none():
     """Proof 3e: unavailable/degraded specialists pass None (neutral) instead of 0.0 into company_strength_score."""
-    from api.routes.kai import stream as stream_mod
-    from api.routes.kai._analysis_presentation import _analysis_measurements
-    from hushh_mcp.agents.kai.fundamental_agent import FundamentalInsight
-    from hushh_mcp.agents.kai.sentiment_agent import SentimentInsight
-    from hushh_mcp.agents.kai.valuation_agent import ValuationInsight
+    from api.routes.finance import stream as stream_mod
+    from api.routes.finance._analysis_presentation import _analysis_measurements
+    from hushh_mcp.agents.finance.fundamental_agent import FundamentalInsight
+    from hushh_mcp.agents.finance.sentiment_agent import SentimentInsight
+    from hushh_mcp.agents.finance.valuation_agent import ValuationInsight
 
     debate_result = SimpleNamespace(decision="buy", confidence=0.8)
     active_sentiment = SentimentInsight(

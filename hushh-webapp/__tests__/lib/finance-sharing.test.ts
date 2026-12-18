@@ -1,11 +1,11 @@
 import { webcrypto } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
+import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 import { committedFinanceConfig, committedFinanceProjection, financeContext, financeDigest, projectFinance, projectAdvisorFinance, readFinanceProjection, type FinancePolicy, type FinanceSelection } from "@/lib/finance-sharing/contract";
 import { financePolicySchema } from "@/lib/finance-sharing/contract";
 import { resolveFinancePortfolio } from "@/lib/finance-sharing/saved-source";
 
-import { applyConnectionLink, applySnapshot, toPortfolioData } from "@/lib/kai/plaid-vault/projection";
+import { applyConnectionLink, applySnapshot, toPortfolioData } from "@/lib/finance/plaid-vault/projection";
 import { firstPlatypusSnapshot, FIRST_PLATYPUS, NOW } from "./plaid-vault/fixtures";
 
 const source = { kind: "statement" as const, snapshotId: "selected" };

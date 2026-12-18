@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { normalizePriceHistory, priceHistoryRanges, slicePriceHistory } from "@/lib/kai/price-history";
-import { readKaiStockHistory } from "@/lib/services/kai-stock-history-read";
+import { normalizePriceHistory, priceHistoryRanges, slicePriceHistory } from "@/lib/finance/price-history";
+import { readKaiStockHistory } from "@/lib/services/finance-stock-history-read";
 
 describe("Observed chart history", () => {
   it("keeps saved provenance and rejects malformed provider dates before rendering", async () => {

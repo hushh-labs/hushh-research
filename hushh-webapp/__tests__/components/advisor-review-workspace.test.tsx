@@ -28,7 +28,7 @@ vi.mock("@/lib/advisor-review/service", () => ({
   AdvisorReviewService: mocks,
   advisorRequest: mocks.request,
 }));
-vi.mock("@/lib/services/kai-profile-service", () => ({
+vi.mock("@/lib/services/finance-profile-service", () => ({
   KaiProfileService: {
     getProfile: mocks.profile,
     savePreferences: mocks.savePreferences,
@@ -36,7 +36,7 @@ vi.mock("@/lib/services/kai-profile-service", () => ({
 }));
 vi.mock("@/lib/services/google-calendar-service", () => ({ GoogleCalendarService: { status: mocks.calendarStatus } }));
 vi.mock("next/navigation", () => ({ usePathname: () => "/ria/clients", useRouter: () => ({ push: mocks.push }) }));
-vi.mock("@/components/app-ui/kai-control-surface", () => ({
+vi.mock("@/components/app-ui/finance-control-surface", () => ({
   KaiControlSurface: ({
     title,
     children,
@@ -62,8 +62,8 @@ vi.mock("@/components/app-ui/kai-control-surface", () => ({
     </section>
   ) : null,
 }));
-import { AdvisorWorkspace } from "@/components/kai/advisor/advisor-workspace";
-import { AdvisorDiscovery } from "@/components/kai/advisor/advisor-discovery";
+import { AdvisorWorkspace } from "@/components/finance/advisor/advisor-workspace";
+import { AdvisorDiscovery } from "@/components/finance/advisor/advisor-discovery";
 import { unwindBackLayer } from "@/lib/navigation/back-layers";
 
 const context = {

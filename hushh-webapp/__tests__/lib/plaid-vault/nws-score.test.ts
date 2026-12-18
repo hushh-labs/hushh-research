@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computePlaidNwsV1, type NwsAccount, type NwsTransaction } from "@/lib/kai/plaid-vault/nws-score";
+import { computePlaidNwsV1, type NwsAccount, type NwsTransaction } from "@/lib/finance/plaid-vault/nws-score";
 
 const checking: NwsAccount = {
   key: "a",

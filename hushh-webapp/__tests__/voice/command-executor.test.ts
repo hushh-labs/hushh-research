@@ -12,7 +12,7 @@ vi.mock("@/lib/morphy-ux/morphy", () => ({
   },
 }));
 
-import { executeKaiCommand } from "@/lib/kai/command-executor";
+import { executeKaiCommand } from "@/lib/finance/command-executor";
 
 function baseInput() {
   return {

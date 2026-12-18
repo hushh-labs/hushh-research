@@ -74,7 +74,7 @@ import {
   getAppScrollRoot,
   useScrollReset,
 } from "@/lib/navigation/use-scroll-reset";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
@@ -167,8 +167,8 @@ import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition
 import {
   VOICE_CONFIRM_DATA_KEY,
   VOICE_DISAMBIGUATION_DATA_KEY,
-} from "@/lib/kai/actions/voice-action-card";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+} from "@/lib/finance/actions/voice-action-card";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { ConnectionPersonAvatar } from "@/components/connections/connection-person-avatar";
 import { ConnectionStatusBadges } from "@/components/connections/connection-status-badges";
 import {

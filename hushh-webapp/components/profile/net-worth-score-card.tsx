@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronRightIcon } from "@/components/icons";
-import type { NwsReport } from "@/lib/kai/plaid-vault/nws-score";
+import type { NwsReport } from "@/lib/finance/plaid-vault/nws-score";
 
 export type NwsCardAction = { label: string; run: () => void };
 

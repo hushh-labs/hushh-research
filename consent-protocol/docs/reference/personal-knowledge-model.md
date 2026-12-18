@@ -1310,7 +1310,7 @@ Freeform chat must not invent arbitrary new canonical financial structures that 
 
 ### Linked accounts: records for syncing, a view for people
 
-The bank-connection lane (`hushh-webapp/lib/kai/plaid-vault/`) keeps its records in
+The bank-connection lane (`hushh-webapp/lib/finance/plaid-vault/`) keeps its records in
 `connections_v1` .. `derived_v1`, keyed by Plaid's own ids and typed with Plaid's
 codes, because refresh and de-duplication need exactly that. Browsed directly they
 read as `Accounts V1 > <random id>`, repeated once per re-link. Measured 2026-09-27

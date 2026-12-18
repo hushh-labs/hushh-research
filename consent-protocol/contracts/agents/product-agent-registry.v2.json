@@ -2803,91 +2803,6 @@
       "action_ids": [],
       "authorities": {
         "actions": [],
-        "data": [],
-        "invocation": []
-      },
-      "availability": {
-        "enable_flag": null,
-        "environments": [
-          "development",
-          "uat"
-        ],
-        "loopback_only": false
-      },
-      "capabilities": {},
-      "credential_policy": {
-        "allowed": [
-          "hushh_managed_vertex"
-        ],
-        "default": "hushh_managed_vertex"
-      },
-      "description": "US profile identity verification with Stripe-hosted government ID, selfie, and SSN checks.",
-      "evaluations": [],
-      "failure_states": [],
-      "icon": "shield-check",
-      "id": "agent_identity_verification",
-      "inputs": [],
-      "legacy_ids": [],
-      "manifest_path": "consent-protocol/hushh_mcp/agents/identity_verification/agent.yaml",
-      "manifest_version": 2,
-      "model": "gemini-default",
-      "name": "Identity Verification",
-      "native_requirements": [],
-      "one_exposure": null,
-      "optional_scopes": [],
-      "outputs": [],
-      "owner": "backend",
-      "parent": "agent_one",
-      "performance": {
-        "latency_p95_ms": 30000,
-        "max_output_tokens": 4096
-      },
-      "pkm": {
-        "behavior": "none",
-        "mutation_contract": null
-      },
-      "privacy": {
-        "context_allowlist": [],
-        "plaintext_telemetry": false
-      },
-      "prompt_reference": null,
-      "required_scopes": [],
-      "rollout": {
-        "kill_switch": null,
-        "rollback": "Disable the Identity integration and hide its KYC roster entry.",
-        "strategy": "internal"
-      },
-      "runtime": {
-        "adk_mode": "single_turn",
-        "factory": null,
-        "kind": "deterministic",
-        "transport": [
-          "in_process"
-        ]
-      },
-      "side_effects": [],
-      "status": "experimental",
-      "subagents": [],
-      "surfaces": {
-        "a2a": false,
-        "android": true,
-        "chat": false,
-        "ios": true,
-        "mcp": false,
-        "not_applicable_reason": "Owner-initiated screen only. No chat, voice, A2A or MCP invocation.",
-        "voice": false,
-        "web": true
-      },
-      "system_instruction_sha256": "b5fbcb928a090b61271f92e77ba72168c550930f7b5f962bee399fa1343f1b8f",
-      "telemetry_namespace": "agent.identity_verification",
-      "tools": [],
-      "ui_type": "screen",
-      "version": "1.0.0"
-    },
-    {
-      "action_ids": [],
-      "authorities": {
-        "actions": [],
         "data": [
           "consented_financial_projection"
         ],
@@ -2930,7 +2845,7 @@
         }
       ],
       "legacy_ids": [],
-      "manifest_path": "consent-protocol/hushh_mcp/agents/kai/agent.yaml",
+      "manifest_path": "consent-protocol/hushh_mcp/agents/finance/agent.yaml",
       "manifest_version": 2,
       "model": {
         "credential_ref": null,
@@ -3708,25 +3623,25 @@
         "voice": false,
         "web": false
       },
-      "system_instruction_sha256": "d9b42384145a45485ad50b80a7f0aac3e10e9527f48cc4d1dcba9fd1271ee9d7",
+      "system_instruction_sha256": "718e82ca4245c399064eedefc05f793c32b68f064a83701d9c0517aa88590a1c",
       "telemetry_namespace": "agent.kai",
       "tools": [
         {
           "description": "Analyze business fundamentals (SEC filings, Moat, Resilience).",
           "name": "perform_fundamental_analysis",
-          "py_func": "hushh_mcp.agents.kai.tools.perform_fundamental_analysis",
+          "py_func": "hushh_mcp.agents.finance.tools.perform_fundamental_analysis",
           "required_scope": "agent.kai.analyze"
         },
         {
           "description": "Analyze market sentiment (News, Social, Analyst Ratings).",
           "name": "perform_sentiment_analysis",
-          "py_func": "hushh_mcp.agents.kai.tools.perform_sentiment_analysis",
+          "py_func": "hushh_mcp.agents.finance.tools.perform_sentiment_analysis",
           "required_scope": "agent.kai.analyze"
         },
         {
           "description": "quantitative valuation models (DCF, Comps).",
           "name": "perform_valuation_analysis",
-          "py_func": "hushh_mcp.agents.kai.tools.perform_valuation_analysis",
+          "py_func": "hushh_mcp.agents.finance.tools.perform_valuation_analysis",
           "required_scope": "agent.kai.analyze"
         },
         {
@@ -3750,6 +3665,91 @@
       ],
       "ui_type": "chat",
       "version": "2.1.0"
+    },
+    {
+      "action_ids": [],
+      "authorities": {
+        "actions": [],
+        "data": [],
+        "invocation": []
+      },
+      "availability": {
+        "enable_flag": null,
+        "environments": [
+          "development",
+          "uat"
+        ],
+        "loopback_only": false
+      },
+      "capabilities": {},
+      "credential_policy": {
+        "allowed": [
+          "hushh_managed_vertex"
+        ],
+        "default": "hushh_managed_vertex"
+      },
+      "description": "US profile identity verification with Stripe-hosted government ID, selfie, and SSN checks.",
+      "evaluations": [],
+      "failure_states": [],
+      "icon": "shield-check",
+      "id": "agent_identity_verification",
+      "inputs": [],
+      "legacy_ids": [],
+      "manifest_path": "consent-protocol/hushh_mcp/agents/identity_verification/agent.yaml",
+      "manifest_version": 2,
+      "model": "gemini-default",
+      "name": "Identity Verification",
+      "native_requirements": [],
+      "one_exposure": null,
+      "optional_scopes": [],
+      "outputs": [],
+      "owner": "backend",
+      "parent": "agent_one",
+      "performance": {
+        "latency_p95_ms": 30000,
+        "max_output_tokens": 4096
+      },
+      "pkm": {
+        "behavior": "none",
+        "mutation_contract": null
+      },
+      "privacy": {
+        "context_allowlist": [],
+        "plaintext_telemetry": false
+      },
+      "prompt_reference": null,
+      "required_scopes": [],
+      "rollout": {
+        "kill_switch": null,
+        "rollback": "Disable the Identity integration and hide its KYC roster entry.",
+        "strategy": "internal"
+      },
+      "runtime": {
+        "adk_mode": "single_turn",
+        "factory": null,
+        "kind": "deterministic",
+        "transport": [
+          "in_process"
+        ]
+      },
+      "side_effects": [],
+      "status": "experimental",
+      "subagents": [],
+      "surfaces": {
+        "a2a": false,
+        "android": true,
+        "chat": false,
+        "ios": true,
+        "mcp": false,
+        "not_applicable_reason": "Owner-initiated screen only. No chat, voice, A2A or MCP invocation.",
+        "voice": false,
+        "web": true
+      },
+      "system_instruction_sha256": "b5fbcb928a090b61271f92e77ba72168c550930f7b5f962bee399fa1343f1b8f",
+      "telemetry_namespace": "agent.identity_verification",
+      "tools": [],
+      "ui_type": "screen",
+      "version": "1.0.0"
     },
     {
       "action_ids": [],

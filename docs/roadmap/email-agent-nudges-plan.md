@@ -61,7 +61,7 @@ Consent is still enforced per request via `VAULT_OWNER`.
   newer_than:30d`, ≤25 threads), fetches thread metadata, maps to `NudgeThread`,
   and calls `derive_nudges`. Helpers: `_get_thread_metadata`,
   `_nudge_thread_from_payload`, `_message_received_at`.
-- **`api/routes/kai/gmail.py`** — `GET /gmail/nudges/{user_id}?limit=` — verifies
+- **`api/routes/finance/gmail.py`** — `GET /gmail/nudges/{user_id}?limit=` — verifies
   `VAULT_OWNER` consent before any inbox read (same gate as `/gmail/receipts`).
 - **`tests/test_gmail_nudges.py`** *(new)* — 9 tests over the derivation logic.
 
@@ -181,7 +181,7 @@ All paths under `consent-protocol/` (backend) or `hushh-webapp/` (frontend).
 | `hushh_mcp/services/gmail_nudges.py` | **Pure** nudge logic (needs-reply + meetings). Start here. No I/O. |
 | `hushh_mcp/services/gmail_receipts_service.py` | Gmail I/O. `list_nudges`, `search_inbox`, meeting fetchers. Reuses the receipts OAuth connection. |
 | `hushh_mcp/services/email_chat_service.py` | Inbox chatbot (Gemini function-calling loop; read-only tools). |
-| `api/routes/kai/gmail.py` | `GET /gmail/nudges/{user_id}`. |
+| `api/routes/finance/gmail.py` | `GET /gmail/nudges/{user_id}`. |
 | `api/routes/one/email_chat.py` | `POST /api/one/email/chat` (registered in `api/routes/one/__init__.py`). |
 | `tests/test_gmail_nudges.py`, `tests/test_email_chat_service.py` | Unit tests (no live Gmail/LLM/DB). |
 | `lib/services/gmail-receipts-service.ts` | `listNudges` + `GmailNudge` types. |

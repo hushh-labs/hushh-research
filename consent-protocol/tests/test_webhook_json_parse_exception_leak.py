@@ -28,11 +28,11 @@ _WEBHOOK_CASES = [("/api/kai/gmail/webhook", "GMAIL_WEBHOOK_INVALID_JSON")]
 @pytest.fixture(scope="module")
 def client() -> TestClient:
     """Test app with the real webhook routers mounted at their product paths."""
-    from api.routes.kai import gmail
+    from api.routes.finance import gmail
 
     app = FastAPI()
     # The gmail router is mounted under the /api/kai prefix in production
-    # (api/routes/kai/__init__.py). Reproduce the production mount point here.
+    # (api/routes/finance/__init__.py). Reproduce the production mount point here.
     app.include_router(gmail.router, prefix="/api/kai")
     return TestClient(app, raise_server_exceptions=False)
 

@@ -3,13 +3,13 @@
 import { useState } from "react";
 import { PortfolioSourceDetails } from "@/components/agent/finance-portfolio-source-details";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
-import { PortfolioAllocationBar } from "@/components/kai/charts/portfolio-allocation-bar";
-import { PortfolioHistoryChart } from "@/components/kai/charts/portfolio-history-chart";
-import { PerformanceStrip } from "@/components/kai/performance/performance-strip";
+import { PortfolioAllocationBar } from "@/components/finance/charts/portfolio-allocation-bar";
+import { PortfolioHistoryChart } from "@/components/finance/charts/portfolio-history-chart";
+import { PerformanceStrip } from "@/components/finance/performance/performance-strip";
 import { asRecord } from "@/lib/agent/tool-result-envelope";
-import { formatSavedPortfolioMoney } from "@/lib/kai/market-value-format";
-import type { SinceBought } from "@/lib/kai/portfolio-performance";
-import { normalizePriceHistory } from "@/lib/kai/price-history";
+import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
+import type { SinceBought } from "@/lib/finance/portfolio-performance";
+import { normalizePriceHistory } from "@/lib/finance/price-history";
 
 function amount(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;

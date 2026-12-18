@@ -9,7 +9,7 @@ import { openPersonPreviewHistory, closePersonPreviewHistory, personPreviewHisto
 import { ConnectionsService } from "@/lib/services/connections-service";
 import { getAuthSessionGeneration, subscribeAuthSessionGeneration } from "@/lib/auth/session-owner";
 import { PERSON_PROFILE_PREVIEW_EVENT, type PersonProfilePreviewIdentity } from "@/lib/connections/person-profile-preview";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { TypographyScopeProvider } from "@/lib/morphy-ux/ui/typography-scope";
 import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";

@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { describe, expect, it } from "vitest";
-import { toHoldingViewModel } from "@/components/kai/holdings/holding-view-model";
-import { projectSavedPortfolio } from "@/components/kai/views/portfolio-save-projection";
-import { formatPlaidBalanceDate, formatStatementBalanceDate, portfolioImportLabel } from "@/components/kai/views/portfolio-display-facts";
+import { toHoldingViewModel } from "@/components/finance/holdings/holding-view-model";
+import { projectSavedPortfolio } from "@/components/finance/views/portfolio-save-projection";
+import { formatPlaidBalanceDate, formatStatementBalanceDate, portfolioImportLabel } from "@/components/finance/views/portfolio-display-facts";
 
 const WEBAPP_ROOT = path.resolve(__dirname, "../..");
 
@@ -66,10 +66,10 @@ describe("Portfolio workspace hierarchy", () => {
   });
 
   it("uses the dedicated portfolio cards without duplicate navigation", () => {
-    const dashboard = read("components/kai/views/dashboard-master-view.tsx");
+    const dashboard = read("components/finance/views/dashboard-master-view.tsx");
 
     expect(dashboard).toContain("<PortfolioOverview");
-    const overview = read("components/kai/views/portfolio-overview.tsx");
+    const overview = read("components/finance/views/portfolio-overview.tsx");
     expect(overview).toContain('testId="portfolio-explore"');
     for (const section of ["holdings", "allocation", "performance"]) {
       expect(overview).toContain(`onOpenSection("${section}")`);
@@ -101,12 +101,12 @@ describe("Portfolio workspace hierarchy", () => {
     const sections = ["holdings", "allocation", "performance", "analysis", "sources"];
 
     for (const section of sections) {
-      const page = read(`app/one/kai/portfolio/${section}/page.tsx`);
+      const page = read(`app/one/finance/portfolio/${section}/page.tsx`);
       expect(page).toContain("KaiPortfolioDetailPage");
       expect(page).toContain(`section="${section}"`);
     }
 
-    const detail = read("components/kai/kai-portfolio-detail-page.tsx");
+    const detail = read("components/finance/finance-portfolio-detail-page.tsx");
     expect(detail).toContain('width="agent"');
     expect(detail).toContain("dashboardSection={section}");
 
