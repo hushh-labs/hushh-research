@@ -13,7 +13,7 @@ Use this playbook when resolving a person's contact details, scheduling meetings
 
 ## Owner-Cloud Custody Boundary
 - Google Contacts (`search_my_contacts`) runs exclusively inside `Deploy to Your Own Cloud` pods so directory entries remain inside the owner's cloud project.
-- If the owner asks to use or connect Google Contacts on a `Confidential Sandbox` pod (or before Contacts is connected on an owner-cloud pod), call `manage_connector(provider="contacts", operation="status")` so the inline A2UI Connector card renders the exact connection or owner-cloud deployment guidance. Never claim Contacts was searched when the tool is absent or disconnected.
+- If the owner asks to use or connect Google Contacts on a `Private Sandbox` pod (or before Contacts is connected on an owner-cloud pod), call `manage_connector(provider="contacts", operation="status")` so the inline A2UI Connector card renders the exact connection or owner-cloud deployment guidance. Never claim Contacts was searched when the tool is absent or disconnected.
 
 ## Ordinal-Sealed Scheduling and Addressing
 - When scheduling a Calendar event with someone from Google Contacts, call `search_my_contacts(query=<name>, for_calendar=True)` first, then pass the returned `contact_ordinals` into `propose_calendar_event` (after checking `calendar_free_slots` when open times are needed). Never copy raw contact email addresses into `attendees` strings after a Contacts lookup.

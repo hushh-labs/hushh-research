@@ -1618,15 +1618,27 @@ function OwnerVaultFlow({
   ) : null;
   // The 44px escape targets already leave 24px below their 20px labels.
   // Keep the last-resort copy in the same secondary group without extra gaps.
+  // A destructive escape never flashes through a transient state. While an
+  // unlock runs (an automatic passkey unlock can show this screen only for
+  // that moment) it keeps its place, so the settled form does not move, but
+  // it is neither visible nor reachable.
+  const lostVaultDeleteBusy = isUnlocking || isSigningOut;
   const lostVaultDeleteEscape = onSignOut ? (
-    <div className="mx-auto flex max-w-[21rem] flex-col items-center gap-[var(--app-form-related-gap)] text-center type-footnote">
+    <div
+      data-vault-destructive-escape=""
+      aria-hidden={isUnlocking || undefined}
+      className={cn(
+        "mx-auto flex max-w-[21rem] flex-col items-center gap-[var(--app-form-related-gap)] text-center type-footnote",
+        isUnlocking && "invisible",
+      )}
+    >
       <p className="text-muted-foreground">Lost every way in?</p>
       <button
         type="button"
         data-testid="vault-delete-and-start-fresh"
         className="min-h-11 inline-flex items-start justify-center font-semibold leading-5 text-[color:var(--app-destructive)] underline-offset-2 hover:underline focus-visible:rounded-[var(--app-radius-sm)]"
         onClick={() => setShowLostVaultDeletion(true)}
-        disabled={isSigningOut}
+        disabled={lostVaultDeleteBusy}
       >
         Delete account and start fresh
       </button>

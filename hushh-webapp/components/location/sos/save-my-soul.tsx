@@ -253,10 +253,10 @@ export function SaveMySoul() {
     userId
       ? {
           screenId: SCREEN_ID,
-          title: "Save My Soul",
+          title: "SMS",
           purpose:
             "Alert your emergency contacts with your precise live location for eight hours.",
-          spokenSubject: "Location, Save My Soul",
+          spokenSubject: "Location, SMS",
           actions: VOICE_ACTIONS,
           availableActions: VOICE_ACTIONS.map((action) => action.label),
         }
@@ -580,7 +580,7 @@ export function SaveMySoul() {
         setVoiceSos(null);
         setTapDelivery(null);
         morphyToast.success(
-          "Save My Soul stopped. Your live location is no longer shared.",
+          "SMS alert stopped. Your live location is no longer shared.",
         );
       } else {
         const remaining: SosIncident = {
@@ -610,7 +610,7 @@ export function SaveMySoul() {
     <section className="space-y-5" data-testid="one-location-sos">
       <TaskFlowHeader
         eyebrow="Location"
-        title="Save My Soul"
+        title="SMS"
         description="Sends your precise live location to your emergency contacts for eight hours. It does not call emergency services."
       />
 
@@ -696,7 +696,7 @@ export function SaveMySoul() {
             />
             <div className="min-w-0 flex-1">
               <p className="ui-text-row-label-emphasized">
-                Save My Soul is active
+                SMS alert is active
               </p>
               <p className={MUTED_TEXT}>
                 {activeSosGrants.length
@@ -890,8 +890,8 @@ export function SaveMySoul() {
           <div className={cn(SUBCARD_SURFACE, "space-y-3 p-4")}>
             <p className={MUTED_TEXT}>
               {sharing.precision === "approximate"
-                ? "Your precision setting is approximate, but Save My Soul always sends your precise position."
-                : "Save My Soul always sends your precise position, whatever your precision setting."}
+                ? "Your precision setting is approximate, but SMS always sends your precise position."
+                : "SMS always sends your precise position, whatever your precision setting."}
             </p>
             {osBlocked ? (
               <p className="ui-text-row-description text-[color:var(--app-destructive)]">

@@ -352,7 +352,7 @@ export function ReferenceStorybook() {
                     <SettingsRow title="Status" description="Managed automatically" />
                     <SettingsRow
                       title="Current version"
-                      description="Confidential Sandbox · Latest"
+                      description="Private Sandbox · Latest"
                       chevron
                     />
                   </SettingsGroup>
@@ -409,10 +409,10 @@ export function ReferenceStorybook() {
               </div>
             </SpecimenSection>
 
-            {/* Specimen 3: Living Confidential Sandbox Hero Card */}
+            {/* Specimen 3: Living Private Sandbox Hero Card */}
             <SpecimenSection
               eyebrow="03 · Compute & Custody"
-              title="Living Confidential Sandbox Hero Card"
+              title="Living Private Sandbox Hero Card"
               description="Zero-truncation hosting tier identity, living presence beacon, cloud provenance pill, integrated footer action, and zero duplicate option beneath Switch hosting."
             >
               <div className="space-y-3">
@@ -435,7 +435,7 @@ export function ReferenceStorybook() {
                         </span>
                       </div>
                       <p className="text-[16px] font-semibold leading-[22px] tracking-[-0.015em] text-foreground">
-                        Hussh Confidential Sandbox
+                        Hussh Private Sandbox
                       </p>
                       <p className="text-[12.5px] leading-[18px] text-muted-foreground">
                         Isolated memory · Auto-sleep · Built-in AI

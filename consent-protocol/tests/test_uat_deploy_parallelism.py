@@ -142,6 +142,7 @@ kctl() {
             "IMAGE_REF": UAT_BACKEND_IMAGE,
             "SANDBOX_OAUTH_ENV": "",
             "SANDBOX_MEMORY_LIMIT": "6Gi",
+            "SANDBOX_NODE_SELECTOR": "",
             "SENTINEL_CLUSTER_IP": "192.0.2.1",
             "UAT_MAIL_SIDECAR": "",
             "WARM_REPLICAS": "1",

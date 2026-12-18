@@ -133,6 +133,18 @@ def credentials_from_records(
     """(newest credential per connector, newest ``issuedAtMs`` per connector)."""
     current: dict[str, ConnectorCredential] = {}
     floors: dict[str, int] = {}
+    _apply_credential_records(current, floors, records, hushh_id=hushh_id)
+    return current, floors
+
+
+def _apply_credential_records(
+    current: dict[str, ConnectorCredential],
+    floors: dict[str, int],
+    records: Any,
+    *,
+    hushh_id: str,
+) -> None:
+    """Advance ``current`` and ``floors`` in place over ``records``, oldest first."""
     for record in records or []:
         kind = str((record or {}).get("kind") or "")
         if kind not in CREDENTIAL_RECORD_KINDS | CREDENTIAL_CLEARED_KINDS:
@@ -155,7 +167,29 @@ def credentials_from_records(
             current.pop(key, None)
         else:
             current[key] = credential
-    return current, floors
+
+
+_CredentialState = tuple[dict[str, ConnectorCredential], dict[str, int]]
+
+
+async def _folded_credentials(log: Any, *, hushh_id: str) -> tuple[dict, dict, int]:
+    """Credentials folded incrementally from the log; same result as a full replay."""
+    from hushh_mcp.services.pod_log_fold import fold_kinds
+
+    def _reduce(state: _CredentialState, batch: Any) -> _CredentialState:
+        current, floors = dict(state[0]), dict(state[1])
+        _apply_credential_records(current, floors, batch, hushh_id=hushh_id)
+        return current, floors
+
+    (current, floors), last_seq = await fold_kinds(
+        log,
+        kinds=CREDENTIAL_RECORD_KINDS | CREDENTIAL_CLEARED_KINDS,
+        key=("connector_credentials", hushh_id),
+        initial=({}, {}),
+        reducer=_reduce,
+    )
+    # Callers may edit what they receive; the cached state stays untouched.
+    return dict(current), dict(floors), last_seq
 
 
 async def _snapshot(log: Any, *, hushh_id: str) -> tuple[dict, dict, int]:
@@ -169,16 +203,15 @@ async def _snapshot(log: Any, *, hushh_id: str) -> tuple[dict, dict, int]:
         log, authority_log, hushh_id
     )
     recovered = await replay_owner_records_with_cursor(log) if shared else None
-    if recovered is not None:
-        records, cursor = recovered
-        # Unrelated commits advance the CAS head even when no records were retained.
-        last_seq = cursor.seq if cursor else 0
-    else:
-        records = await log.replay()
+    if recovered is None:
+        folded = await _folded_credentials(log, hushh_id=hushh_id)
         if shared:
-            # The projection budget can force a long full replay after its lease check.
+            # The projection budget can force a long history fold after its lease check.
             await authority.require_held()
-        last_seq = int(records[-1]["seq"]) if records else 0
+        return folded
+    records, cursor = recovered
+    # Unrelated commits advance the CAS head even when no records were retained.
+    last_seq = cursor.seq if cursor else 0
     current, floors = credentials_from_records(records, hushh_id=hushh_id)
     return current, floors, last_seq
 

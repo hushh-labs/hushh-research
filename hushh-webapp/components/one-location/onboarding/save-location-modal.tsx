@@ -97,7 +97,7 @@ const SheetContent = withLocationTypography(UnscopedSheetContent);
 const touchTargetClassName =
   "after:absolute after:left-1/2 after:top-1/2 after:h-11 after:w-11 after:-translate-x-1/2 after:-translate-y-1/2 after:content-['']";
 
-const iconButtonClassName = `press-scale absolute flex h-10 w-10 items-center justify-center rounded-full bg-transparent text-[color:var(--app-secondary-label)] transition-colors hover:text-[color:var(--app-label)] disabled:opacity-45 ${touchTargetClassName}`;
+const iconButtonClassName = `press-scale absolute flex h-10 w-10 min-h-10 min-w-10 items-center justify-center rounded-full bg-transparent text-[color:var(--app-secondary-label)] transition-colors hover:bg-foreground/[0.05] hover:text-[color:var(--app-label)] disabled:opacity-45 ${touchTargetClassName}`;
 
 /**
  * The same control, laid out instead of absolutely positioned. Written as its
@@ -106,7 +106,7 @@ const iconButtonClassName = `press-scale absolute flex h-10 w-10 items-center ju
  * key and `relative` is the only one -- which is exactly the trap documented
  * on `touchTargetClassName`.
  */
-const inlineIconButtonClassName = `press-scale relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-transparent text-[color:var(--app-secondary-label)] transition-colors hover:text-[color:var(--app-label)] disabled:opacity-45 ${touchTargetClassName}`;
+const inlineIconButtonClassName = `press-scale relative flex h-10 w-10 min-h-10 min-w-10 shrink-0 items-center justify-center rounded-full bg-transparent text-[color:var(--app-secondary-label)] transition-colors hover:bg-foreground/[0.05] hover:text-[color:var(--app-label)] disabled:opacity-45 ${touchTargetClassName}`;
 
 const controlLabelClassName =
   "mb-1.5 block text-[13px] font-semibold leading-[18px] text-muted-foreground";
@@ -523,7 +523,7 @@ function SavedLocationCategoryPicker({
               disabled={disabled}
               className={cn(
                 "press-scale flex items-center justify-center gap-2 rounded-[14px] border px-2 transition-colors disabled:opacity-45",
-                compact ? "min-h-11 flex-row py-2" : "min-h-[82px] flex-col py-3",
+                compact ? "min-h-11 flex-row py-2" : "min-h-[72px] flex-col py-2.5",
                 selected
                   ? "border-[color:var(--app-accent)] bg-[color:var(--app-accent)]/10 text-[color:var(--app-accent)]"
                   : "border-border/70 bg-[color:var(--app-card-surface-default-solid)] text-muted-foreground hover:bg-foreground/[0.03]",
@@ -634,6 +634,7 @@ export function SaveLocationModal({
   const addressLineErrorId = useId();
   const mapTitleRef = useRef<HTMLHeadingElement | null>(null);
   const detailsTitleRef = useRef<HTMLHeadingElement | null>(null);
+  const detailsBodyRef = useRef<HTMLDivElement | null>(null);
   // The pin, its settle state and its resolved address all live inside the
   // picker, so a swipe or a dot tap has to ask it whether it may commit.
   const mapPickerRef = useRef<LocationPickerMapHandle | null>(null);
@@ -842,6 +843,15 @@ export function SaveLocationModal({
           : null;
     title?.focus({ preventScroll: true });
   }, [flowStep, open, rendererReady]);
+
+  useEffect(() => {
+    if (!open || flowStep !== "details" || !saveError) return;
+    const frame = window.requestAnimationFrame(() => {
+      const body = detailsBodyRef.current;
+      if (body) body.scrollTop = body.scrollHeight;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [flowStep, open, saveError]);
 
   const normalizedAddressDetails =
     normalizeSavedLocationAddressDetails(addressDetails);
@@ -1586,7 +1596,7 @@ export function SaveLocationModal({
                 aria-label="Close"
                 className={inlineIconButtonClassName}
               >
-                <X className="h-4.5 w-4.5" strokeWidth={2.4} />
+                <X className="h-5 w-5" strokeWidth={2.4} />
               </button>
             </div>
             {/* The sentence that used to sit under the title. The card below
@@ -1598,7 +1608,7 @@ export function SaveLocationModal({
             </p>
           </header>
 
-          <div className={SHEET_BODY_CLASSNAME}>
+          <div ref={detailsBodyRef} className={SHEET_BODY_CLASSNAME}>
             {/* The detected address, shown as the thing the fields below were
                   filled from. */}
             <div className="flex items-start gap-2.5 rounded-[14px] bg-[color:var(--app-card-surface-compact)] px-3.5 py-3">
@@ -1859,7 +1869,7 @@ export function SaveLocationModal({
             aria-label="Close"
             className={cn(iconButtonClassName, "right-4 top-4")}
           >
-            <X className="h-4.5 w-4.5" strokeWidth={2.4} />
+            <X className="h-5 w-5" strokeWidth={2.4} />
           </button>
 
           {/* This pane rendered no indicator and no grabber at all, so the

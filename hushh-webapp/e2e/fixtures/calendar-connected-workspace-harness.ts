@@ -14,7 +14,7 @@ let fixtureDirectory: string;
 export const screenshotDirectory = process.env.CALENDAR_QA_SCREENSHOT_DIR
   || fs.mkdtempSync(path.join(os.tmpdir(), "calendar-qa-evidence-"));
 
-export function registerCalendarConnectedFixture() {
+export function registerCalendarConnectedFixture(entry = "e2e/fixtures/calendar-connected-workspace.tsx") {
   test.use({ timezoneId: "Asia/Kolkata" });
   test.beforeAll(async () => {
     const root = process.cwd();
@@ -43,7 +43,7 @@ export function registerCalendarConnectedFixture() {
         { find: "@", replacement: root },
       ] },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
-      build: { outDir, emptyOutDir: false, lib: { entry: path.join(root, "e2e/fixtures/calendar-connected-workspace.tsx"), name: "CalendarFixture", formats: ["iife"], fileName: () => "fixture.js" } },
+      build: { outDir, emptyOutDir: false, lib: { entry: path.join(root, entry), name: "CalendarFixture", formats: ["iife"], fileName: () => "fixture.js" } },
     });
     script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
     const { compile } = await import("tailwindcss");

@@ -45,6 +45,11 @@ export type QueuedAgentPrompt = {
    * Otherwise it waits and is sent as the next turn.
    */
   placement?: "waiting" | "joining";
+  /**
+   * Sent as the very next turn: the transcript shows it as the person's own
+   * bubble from the tap, and the queued stack never lists it.
+   */
+  outgoing?: boolean;
 };
 
 export function enqueueAgentPrompt(
@@ -86,6 +91,28 @@ export function canJoinAgentTurn(prompt: QueuedAgentPrompt): boolean {
     !prompt.timeZoneOverride &&
     !prompt.gmailInformationRequestWorkflowId &&
     !prompt.kycInformationSaveConfirmed
+  );
+}
+
+/**
+ * Whether a prompt goes straight out as the next turn, so its bubble belongs
+ * in the transcript at the tap instead of the queued stack. Founder iPhone
+ * report: the sent bubble appeared about 2.5 s after Send, because the user
+ * row was first written by the turn runner after the queue's readiness and
+ * restore waits. Plain typed text with nothing running and nothing queued
+ * qualifies; a waking agent keeps the stack, whose status explains the wait.
+ */
+export function sendsAsNextTurn(input: {
+  prompt: QueuedAgentPrompt;
+  turnLive: boolean;
+  agentWaking: boolean;
+  queuedAhead: number;
+}): boolean {
+  return (
+    !input.turnLive &&
+    !input.agentWaking &&
+    input.queuedAhead === 0 &&
+    canJoinAgentTurn(input.prompt)
   );
 }
 
