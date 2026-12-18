@@ -224,6 +224,39 @@ class DefaultGraphUnchanged(unittest.TestCase):
             }
             self.assertFalse(gha.truthy(gha.evaluate(condition, ctx, status=STATUS)), value)
 
+    def test_fork_pull_requests_skip_workload_identity(self):
+        condition = next(
+            s
+            for s in WORKFLOW["jobs"]["preflight-gate"]["steps"]
+            if s.get("name") == "Check out backup compute policy"
+        )["if"]
+
+        def pr(head_repo):
+            return {
+                "vars": {"CI_COMPUTE_BACKEND": "cloudbuild"},
+                "inputs": {},
+                "github": {
+                    "event_name": "pull_request",
+                    "repository": "hushh-labs/hushh-research",
+                    "event": {"pull_request": {"head": {"repo": {"full_name": head_repo}}}},
+                },
+            }
+
+        self.assertFalse(gha.truthy(gha.evaluate(condition, pr("someone/fork"), status=STATUS)))
+        self.assertTrue(
+            gha.truthy(gha.evaluate(condition, pr("hushh-labs/hushh-research"), status=STATUS))
+        )
+        queue = {
+            "vars": {"CI_COMPUTE_BACKEND": "cloudbuild"},
+            "inputs": {},
+            "github": {
+                "event_name": "merge_group",
+                "repository": "hushh-labs/hushh-research",
+                "event": {},
+            },
+        }
+        self.assertTrue(gha.truthy(gha.evaluate(condition, queue, status=STATUS)))
+
     def test_coordinator_is_skipped_unless_planned(self):
         job = WORKFLOW["jobs"]["cloudbuild-lanes"]
         for compute, expected in (
@@ -528,6 +561,23 @@ class AdoptionTrust(unittest.TestCase):
         self.assertIn("lane fact job does not match", self.problems(other_lane, payload))
         secret = {**self.genuine(payload), "availableSecrets": {"secretManager": [{"env": "X"}]}}
         self.assertIn("build requests secrets", self.problems(secret, payload))
+
+    def test_source_env_and_destination_drift_is_rejected(self):
+        payload = self.payload()
+        source = {
+            **self.genuine(payload),
+            "source": {"storageSource": {"bucket": "x", "object": "y"}},
+        }
+        self.assertIn("build carries uploaded source", self.problems(source, payload))
+        genuine = self.genuine(payload)
+        env = {**genuine, "options": {**genuine["options"], "env": ["NODE_OPTIONS=--x"]}}
+        self.assertIn("build sets options.env", self.problems(env, payload))
+        logs = {**self.genuine(payload), "logsBucket": "gs://someone-else/logs"}
+        self.assertIn("logs bucket differs", self.problems(logs, payload))
+        for name, value in (("_PR", "999"), ("_RESULTS_BUCKET", "someone-else")):
+            build = self.genuine(payload)
+            build["substitutions"] = {**build["substitutions"], name: value}
+            self.assertIn(f"{name} does not match", self.problems(build, payload))
 
     def test_pull_request_build_is_never_adopted_for_merge_group(self):
         pr_build = self.genuine(self.payload("pull_request"))
