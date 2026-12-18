@@ -2119,7 +2119,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
           result.conversation.latestMessage ??
           existingItem?.latestMessage ??
           null,
-        latestMessageRemoval: false,
+        latestMessageRemoval: undefined,
       };
       return {
         ownerId: userId,
