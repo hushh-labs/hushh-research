@@ -16,10 +16,8 @@ from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.events import Event
 from google.adk.events.event_actions import EventActions
 from google.adk.models.google_llm import Gemini
-from google.adk.models.llm_request import LlmRequest
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
-from google.adk.tools.base_tool import BaseTool
 from google.genai import types as genai_types
 
 from hushh_mcp.one_adk import pod_agui_lifetime as pod
@@ -27,7 +25,6 @@ from hushh_mcp.one_adk.agui_turn_timing import TimedADKAgent
 from hushh_mcp.one_adk.chat_adk_app import _adk_context_cache_config, build_chat_adk_app
 from hushh_mcp.one_adk.native_chat_output import encode_native_chat_output
 from hushh_mcp.one_adk.native_chat_stream import native_chat_frames
-from hushh_mcp.one_adk.tool_scoping import scope_leaf_tools_before_model
 from hushh_mcp.services.pod_upgrade_admission import PodUpgradeAdmission, PodUpgradeInProgress
 from tests.helpers.agui_lifetime import DETACHED_ANSWER, _input, _slow_answer_agent
 
@@ -1512,121 +1509,6 @@ def test_context_cache_config_targets_native_gemini_only(monkeypatch):
 
     monkeypatch.setenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", "1")
     assert _adk_context_cache_config(SimpleNamespace(model=gemini_model)) is None
-
-
-def test_scope_leaf_tools_prunes_unrelated_domains_and_keeps_history(monkeypatch):
-    core_padding = [f"core_tool_{i}" for i in range(25)]
-    all_names = [
-        *core_padding,
-        "run_app_action",
-        "ask_consent_agent",
-        "calendar_summary",
-        "propose_calendar_event",
-        "list_my_location_circles",
-        "create_drive_file",
-        "list_active_grants",
-    ]
-    tool = genai_types.Tool(
-        function_declarations=[
-            genai_types.FunctionDeclaration(name=name, description=name) for name in all_names
-        ]
-    )
-
-    class _StubTool(BaseTool):
-        def __init__(self, tool_name: str) -> None:
-            super().__init__(name=tool_name, description=tool_name)
-
-    def make_request(text: str, *, history_tool: str | None = None) -> LlmRequest:
-        parts = [genai_types.Part(text=text)]
-        contents = [genai_types.Content(role="user", parts=parts)]
-        if history_tool:
-            contents.insert(
-                0,
-                genai_types.Content(
-                    role="model",
-                    parts=[
-                        genai_types.Part(
-                            function_call=genai_types.FunctionCall(name=history_tool, args={})
-                        )
-                    ],
-                ),
-            )
-        return LlmRequest(
-            model="gemini-2.5-flash",
-            contents=contents,
-            config=genai_types.GenerateContentConfig(tools=[tool]),
-            tools_dict={name: _StubTool(name) for name in all_names},
-        )
-
-    # Prefix-cache default: without opt-in flag, tool declarations stay stable across turns.
-    monkeypatch.delenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", raising=False)
-    default_req = make_request("analyze NVDA stock price")
-    scope_leaf_tools_before_model(None, default_req)
-    assert {d.name for d in default_req.config.tools[0].function_declarations} == set(all_names)
-
-    monkeypatch.setenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", "1")
-    generic_req = make_request("analyze NVDA stock price")
-    scope_leaf_tools_before_model(None, generic_req)
-    kept_generic = {d.name for d in generic_req.config.tools[0].function_declarations}
-    expected = {
-        *core_padding,
-        "run_app_action",
-        "ask_consent_agent",
-        "calendar_summary",
-        "propose_calendar_event",
-    }
-    assert kept_generic == expected
-    assert set(generic_req.tools_dict) == expected
-    # Calendar interpretation belongs to One, including fresh turns with no
-    # lexical calendar marker and short same-conversation references.
-    for wording in (
-        "Am I free Friday afternoon?",
-        "What calls do I have Monday?",
-        "Block 30 minutes Friday",
-        "kal khaali hoon?",
-        "move that one",
-        "shfit the 2nd one",
-        "मेरे पास सोमवार को क्या है?",
-    ):
-        request = make_request(wording)
-        scope_leaf_tools_before_model(None, request)
-        kept = {
-            decl.name for tool in request.config.tools for decl in tool.function_declarations or []
-        }
-        assert {"calendar_summary", "propose_calendar_event"} <= kept
-        assert {"calendar_summary", "propose_calendar_event"} <= set(request.tools_dict)
-        assert "create_drive_file" not in kept
-
-    cal_req = make_request("what meetings are on my calendar tomorrow?")
-    scope_leaf_tools_before_model(None, cal_req)
-    kept_cal = {d.name for d in cal_req.config.tools[0].function_declarations}
-    assert "calendar_summary" in kept_cal
-    assert "propose_calendar_event" in kept_cal
-    assert "create_drive_file" not in kept_cal
-
-    hist_req = make_request("thanks!", history_tool="list_active_grants")
-    scope_leaf_tools_before_model(None, hist_req)
-    kept_hist = {d.name for d in hist_req.config.tools[0].function_declarations}
-    assert "list_active_grants" in kept_hist
-
-    # Small synthetic fixture requests (<= 25 declarations) stay untouched.
-    small_tool = genai_types.Tool(
-        function_declarations=[
-            genai_types.FunctionDeclaration(
-                name="create_drive_file", description="create_drive_file"
-            )
-        ]
-    )
-    small_req = LlmRequest(
-        model="gemini-2.5-flash",
-        contents=[genai_types.Content(role="user", parts=[genai_types.Part(text="hi")])],
-        config=genai_types.GenerateContentConfig(tools=[small_tool]),
-        tools_dict={"create_drive_file": _StubTool("create_drive_file")},
-    )
-    scope_leaf_tools_before_model(None, small_req)
-    assert [d.name for d in small_req.config.tools[0].function_declarations] == [
-        "create_drive_file"
-    ]
 
 
 async def test_pod_chat_context_and_app_handle_fenced_pod_session_refused(monkeypatch):

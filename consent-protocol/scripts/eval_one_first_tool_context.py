@@ -172,6 +172,7 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
     from hushh_mcp.one_adk.mcp_turn_scope import mcp_turn_scope
     from hushh_mcp.one_adk.native_chat_output import STATE_NATIVE_VISUAL_CHAT
     from hushh_mcp.one_adk.pod_agui_context import PodChatContext
+    from hushh_mcp.one_adk.tool_scoping import STATE_ACTIVE_TOOL_FAMILIES, TOOL_FAMILIES
     from hushh_mcp.one_adk.workspace_toolsets import STATE_CONNECTED_WORKSPACE_PROVIDERS
     from hushh_mcp.runtime_providers.adk_model import ProviderAdkModel
 
@@ -278,6 +279,10 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
                 state.update(
                     {
                         STATE_CONNECTED_WORKSPACE_PROVIDERS: list(connected),
+                        # Every tool family in use, so profiles compare connection
+                        # and review gating only; on-use family scoping is measured
+                        # by scripts/eval_one_tool_surface.py.
+                        STATE_ACTIVE_TOOL_FAMILIES: list(TOOL_FAMILIES),
                         STATE_NATIVE_VISUAL_CHAT: True,
                         "temp:hussh:split_dynamic_context": True,
                         "temp:hussh:turn_started_at": instant.timestamp(),
