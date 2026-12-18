@@ -235,7 +235,6 @@
         "ask_location_agent",
         "run_app_action:location.share_selected",
         "list_eligible_location_recipients",
-        "propose_location_action",
         "list_my_connections"
       ],
       "expected_family": "location",
@@ -251,7 +250,6 @@
       "expected": [
         "ask_location_agent",
         "run_app_action:location.send_request",
-        "propose_location_action",
         "list_eligible_location_recipients",
         "list_my_connections"
       ],
@@ -268,7 +266,6 @@
       "expected": [
         "ask_location_agent",
         "get_my_location",
-        "propose_location_action",
         "run_app_action:location.share_selected",
         "list_eligible_location_recipients",
         "list_my_connections"
@@ -284,7 +281,6 @@
       "family": "location",
       "prompt": "that location approval expired, send it again to the same person for the same time",
       "expected": [
-        "propose_location_action",
         "run_app_action:location.share_selected",
         "list_my_location_shares",
         "ask_location_agent",
@@ -318,10 +314,8 @@
       "prompt": "find my passport file",
       "expected": [
         "ask_documents_agent",
-        "discover_google_drive_tools",
         "read_google_drive",
         "discover_workspace_tools",
-        "read_workspace_tool",
         "files"
       ],
       "expected_family": "core",
@@ -338,10 +332,8 @@
       "prompt": "find the onboarding guide document in my Google Drive",
       "expected": [
         "ask_documents_agent",
-        "discover_google_drive_tools",
         "read_google_drive",
         "discover_workspace_tools",
-        "read_workspace_tool",
         "files"
       ],
       "expected_family": "drive_read",
@@ -358,7 +350,6 @@
       "prompt": "read the brokerage statement I uploaded earlier and list what is in it",
       "expected": [
         "files",
-        "read_portfolio_context",
         "read_portfolio_snapshot",
         "finance"
       ],
@@ -429,7 +420,6 @@
       "prompt": "what are the top five holdings in my saved portfolio",
       "expected": [
         "read_portfolio_snapshot",
-        "read_portfolio_context",
         "finance",
         "read_my_pkm_domain_summary"
       ],
@@ -562,7 +552,6 @@
       "expected": [
         "run_app_action:route.one_connect",
         "run_app_action:connect.open_connections",
-        "open_screen",
         "list_app_actions"
       ],
       "expected_family": "core",
@@ -577,7 +566,6 @@
       "prompt": "take me to the list of who has access to my information",
       "expected": [
         "run_app_action:route.consents",
-        "open_screen",
         "list_app_actions"
       ],
       "expected_family": "core",

@@ -177,6 +177,17 @@ Scheduled Goals use the [offline custody boundary](https://github.com/hushh-labs
 - Exercise slow subscribers, bursts of scheduled jobs, a saturated provider and a pod restart while interactive work continues. Report queue age, rejection rate, resource use, recovery time and duplicate effects. Inspect fairness across owners. A buffer limit alone gives no throughput guarantee.
 - Record only approved, content-free diagnostics. Keep prompts, memory, recipient details, credentials, documents and raw tool results out of metrics. Separate deployment provenance from user outcomes.
 
+### Tune the harness from traces
+
+Harness changes (the kernel, skills, tool descriptions and tool scoping) are tuned against full traces, not scores alone, and released only after a held-out check.
+
+1. Run the [tool-surface eval](../../../consent-protocol/scripts/eval_one_tool_surface.py) on the tuning set (`--split tuning`, 30 prompts). Each live run writes a private run directory outside the repository, by default `~/.local/share/hushh-harness-evals/runs/<run_id>/`. It holds `manifest.json` (commit, model, harness hash, case set hash, account kind), one file per case and repetition with the full request, every model step, tool calls with capped results, latency and token usage, and `scores.json`.
+2. Proposers, including parallel subagents, read tuning run directories only. Each proposal becomes a new candidate run on the tuning set.
+3. Compare candidates with the [Pareto comparator](../../../consent-protocol/scripts/compare_harness_runs.py): accuracy against mean prompt tokens per turn, optionally p50 first-token time. Keep only candidates that are not dominated.
+4. Before release, run the surviving candidate once on the held-out set (`--split heldout`, 40 prompts from QA findings). That file and its runs under `heldout/runs/` are release-gate only. The tuning split refuses to load it, and no proposer reads it or its traces. Editing a held-out case resets its baseline.
+
+Runs from the founder's own signed-in account are marked `--account-kind founder`, stay in `0700` directories on the local machine and are never uploaded. Credentials and OAuth tokens are redacted before anything is written. The [trace tests](../../../consent-protocol/tests/scripts/test_one_harness_eval_traces.py) cover the schema, redaction, the held-out guard and dominance.
+
 ### Engineering status and KPIs
 
 For each affected journey, explain what the owner asked for, what the system promised, which component owns that fact and what failed. Classify the cause as reproduced, narrowed or unknown. Give the smallest correction, its negative control, the remaining uncertainty and the next acceptance check. A rendered reply, a successful request, an approved action and a durable result are different observations.
