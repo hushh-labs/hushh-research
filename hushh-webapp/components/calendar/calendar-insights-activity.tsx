@@ -1,22 +1,31 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Clock, FileText, RotateCcw, Search, ShieldAlert, ShieldCheck, Target } from "@/components/icons";
-import { Input } from "@/components/ui/input";
+import { AlertTriangle } from "@/components/icons";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import { CalendarCompactAction } from "./calendar-compact-action";
 import { calendarRefreshKey } from "@/lib/calendar/calendar-refresh";
 import { CacheService } from "@/lib/services/cache-service";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
-import { bookingLocalFields } from "@/lib/calendar/calendar-booking-time";
-import { archiveDay, firstFocusSlot, insightAttendees, insightKey, insightsFixes, insightsWeek,
-  isArchiveMeeting, matchesArchive, topInsightPeople, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
-import { bookedLabel, eventInterval, meetingCountLabel, type ScheduleInterval } from "@/lib/calendar/calendar-schedule-model";
-import { changeCalendarActivity, readCalendarActivity, saveCalendarOutcome } from "@/lib/services/calendar-insights-activity-service";
+import { useCalendarSplit } from "@/lib/calendar/use-calendar-split";
+import { insightKey, insightsWeek, type InsightEvent } from "@/lib/calendar/calendar-insights-model";
+import {
+  buildPastRows, filterRows, groupByDay, libraryEntries, meetingActions, rowsWith, weekSummary,
+  type LibraryEntry, type MeetingAction, type PastRow,
+} from "@/lib/calendar/calendar-insights-library-model";
+import { ACCOUNT_DOTS, accountSlot } from "@/lib/calendar/calendar-timeline-model";
+import { archiveDay } from "@/lib/calendar/calendar-insights-model";
+import { shiftDate } from "@/lib/calendar/calendar-schedule-model";
+import type { FollowupTask, ScheduleTaskActions } from "@/lib/calendar/use-schedule-tasks";
+import { CalendarFollowupsService } from "@/lib/services/calendar-followups-service";
+import { readCalendarActivity, saveCalendarOutcome } from "@/lib/services/calendar-insights-activity-service";
 import type { GoogleCalendarAccount } from "@/lib/services/google-calendar-service";
 import { GoogleCalendarError } from "@/lib/services/google-calendar-transport";
-import styles from "./calendar-insights-activity.module.css";
+import { CalendarInsightsView, PAST_PREVIEW, type NextStep } from "./calendar-insights-view";
+import { FollowupsSheet, LibrarySheet, MeetingSheet, WeekSheet } from "./calendar-insights-sheets";
+import { useMeetingFileIndex } from "./use-meeting-file-index";
+import palette from "./calendar-insights-palette.module.css";
+import styles from "./calendar-insights-view.module.css";
 
 type Account = Pick<GoogleCalendarAccount, "account_id" | "google_email" | "connected" | "access_level" | "status" | "grant_generation" | "provider_subject_sha256">;
 const readModes = ["activity", "history"] as const;
@@ -30,51 +39,33 @@ const needsRetry = (slice?: ReadSlice) => !!slice && (!slice.complete || !slice.
 const failedRead: ReadSlice = {
   events: [], complete: false, memoryComplete: false, next: null, loaded: false, updateRequired: false,
 };
-type HistoryFilter = "all" | "completed" | "cancelled";
+
+type Sheet =
+  | { kind: "notes" | "recordings" | "week" | "followups" }
+  | { kind: "meeting"; key: string; focus: "notes" | "recording" | null; from: "notes" | "recordings" | null };
 
 const emptyState: State = {};
-const hours = (minutes: number) => `${Math.round(minutes / 6) / 10} hrs`;
-const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
-const civil = (day: string, options: Intl.DateTimeFormatOptions) =>
-  new Intl.DateTimeFormat(undefined, { ...options, timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
-const time = (value: number, zone: string) => new Intl.DateTimeFormat(undefined, { timeZone: zone, hour: "numeric", minute: "2-digit" }).format(value);
-const label = (item: Account) => item.google_email || "Google Calendar";
+const label = (item: Pick<Account, "google_email">) => item.google_email || "Google Calendar";
+const dueWords = (due: string | null, today: string) => !due ? "" : due === today ? "Due today" : due === shiftDate(today, 1) ? "Due tomorrow"
+  : due < today ? "Overdue" : `Due ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format(new Date(`${due}T12:00:00Z`))}`;
 
-function Icon({ tone, children }: { tone: string; children: ReactNode }) {
-  return <span className={styles.icon} data-tone={tone} aria-hidden="true">{children}</span>;
-}
-
-function AccountPill({ event, accounts }: { event: InsightEvent; accounts: Account[] }) {
-  const index = accounts.filter(account => account.account_id !== "default").findIndex(account => account.account_id === event.account_id);
-  return <span className={styles.pill} data-account={event.account_id === "default" ? "primary" : index === 0 ? "secondary" : "third"}>
-    {event.account_email || "Google Calendar"}
-  </span>;
-}
-
-/** "14–20 Dec" when the week stays in one month, "28 Dec–3 Jan" when it does not. */
-function weekRange(first: string, last: string) {
-  const month = (value: string) => civil(value, { month: "short" });
-  const day = (value: string) => String(Number(value.slice(8)));
-  return month(first) === month(last) ? `${day(first)}–${day(last)} ${month(last)}` : `${day(first)} ${month(first)}–${day(last)} ${month(last)}`;
-}
-
-/** What One or the owner did to a meeting, in the words the owner uses: "Moved Sprint Retro to Thu 4:30 PM". */
-function movedLabel(event: InsightEvent, zone: string) {
-  const start = event.start?.dateTime;
-  if (!start) return `Updated ${event.title}`;
-  const instant = Date.parse(start);
-  if (!Number.isFinite(instant)) return `Updated ${event.title}`;
-  const day = civil(bookingLocalFields(new Date(instant).toISOString(), zone).date, { weekday: "short" });
-  return `Moved ${event.title} to ${day} ${time(instant, zone)}`;
-}
-
+/**
+ * Insights: what needs you after meetings, your notes and recordings, this week, and past
+ * meetings. Everything is read from what the owner already has: Calendar on every connected
+ * account, the follow-ups kept in their own To-do store, and notes or recordings only for
+ * accounts that already allowed them. It never asks for a new permission and never opens a
+ * sign-in; with Calendar alone the same page renders from Calendar and the owner's saved outcomes.
+ */
 export function CalendarInsightsActivity({
   userId, accounts, scope, today, zone, now, revision, getIdToken, getVaultOwnerToken, recoverVaultOwnerToken,
-  onReconnect, onChanged, files, initialFiles = false, followupsAvailable = false, coverageLimited = false,
+  onReconnect, files, initialFiles = false, followupsAvailable = false, coverageLimited = false,
+  followups = [], followupsSettled = true, taskActions = null, privateOwner = false, onChat,
 }: {
   userId: string; accounts: Account[]; scope: string; today: string; zone: string; now: number; revision?: number;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null; recoverVaultOwnerToken?: () => Promise<string | null>;
-  onReconnect?: (accountId: string) => void; onChanged?: () => void; files?: (close: () => void, showFollowups: boolean) => ReactNode; initialFiles?: boolean; followupsAvailable?: boolean; coverageLimited?: boolean;
+  onReconnect?: (accountId: string) => void; files?: (close: () => void, showFollowups: boolean) => ReactNode; initialFiles?: boolean; followupsAvailable?: boolean; coverageLimited?: boolean;
+  followups?: readonly FollowupTask[]; followupsSettled?: boolean; taskActions?: ScheduleTaskActions | null; privateOwner?: boolean;
+  onChat?: (prompt?: string) => void;
 }) {
   const accountList = useMemo(() => accounts.slice(0, 3), [accounts]);
   const authOwner = snapshotValidatedAuthSessionOwner();
@@ -85,21 +76,18 @@ export function CalendarInsightsActivity({
   current.current = identity;
   const inputs = useRef({ accountList, getIdToken });
   inputs.current = { accountList, getIdToken };
+  const wide = useCalendarSplit();
   const [result, setResult] = useState<{ key: string; data: State }>({ key: "", data: {} });
-  const [selectedDay, setSelectedDay] = useState(today);
-  const [pending, setPending] = useState<ScheduleInterval | null>(null);
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<HistoryFilter>("all");
-  const [person, setPerson] = useState("");
-  const [agenda, setAgenda] = useState<{ key: string; text: string } | null>(null);
-  const [outcome, setOutcome] = useState<{ key: string; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [sheet, setSheet] = useState<Sheet | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [showFiles, setShowFiles] = useState<"files" | "followups" | null>(initialFiles ? "files" : null);
   const [reload, setReload] = useState(0);
   const [historyBusy, setHistoryBusy] = useState(false);
-  const [visibleCount, setVisibleCount] = useState(40);
-  const running = useRef(false);
+  const [mail, setMail] = useState<{ key: string; connected: boolean }>({ key: "", connected: false });
   const data = result.key === identity ? result.data : emptyState;
   const read = useRef<AbortController | null>(null);
   const retryRead = useRef<((account: Account, modes: readonly ReadMode[]) => void) | null>(null);
@@ -151,110 +139,102 @@ export function CalendarInsightsActivity({
   }), [userId]);
 
   const selected = useMemo(() => accountList.filter(account => scope === "all" || account.account_id === scope), [accountList, scope]);
-  const activityLoading = selected.some(account => account.connected && !data[account.account_id]?.activity);
+  const connectedIds = useMemo(() => selected.filter(account => account.connected).map(account => account.account_id), [selected]);
   const historyLoading = selected.some(account => account.connected && !data[account.account_id]?.history);
   const failed = selected.flatMap(account => {
     const slices = data[account.account_id];
     const modes = readModes.filter(mode => needsRetry(slices?.[mode]));
     return !account.connected || modes.length ? [{ account, slices, modes }] : [];
   });
-  const selectedEvents = useMemo(() => selected.flatMap(account => data[account.account_id]?.activity?.events ?? []), [selected, data]);
-  const completeActivity = (account: Account) => data[account.account_id]?.activity?.complete === true;
-  const verified = !coverageLimited && accounts.length > 0 && accounts.length <= 3 && accountList.every(completeActivity);
-  const hasActivity = selectedEvents.length > 0 || selected.some(completeActivity);
-  const complete = selected.length > 0 && selected.every(completeActivity) && (scope !== "all" || !coverageLimited);
-  const recentComplete = complete && selected.every(account => data[account.account_id]?.activity?.memoryComplete);
+  const activityEvents = useMemo(() => selected.flatMap(account => data[account.account_id]?.activity?.events ?? []), [selected, data]);
+  const historyEvents = useMemo(() => selected.flatMap(account => data[account.account_id]?.history?.events ?? []), [selected, data]);
   const historyComplete = selected.length > 0 && selected.every(account => {
     const history = data[account.account_id]?.history;
     return history?.complete && history.memoryComplete;
   }) && (scope !== "all" || !coverageLimited);
-  const focusDestination = (scope === "all" ? accountList : selected).find(account => account.connected && account.access_level === "manage");
-  const week = useMemo(() => insightsWeek(selectedEvents, today, zone), [selectedEvents, today, zone]);
-  const currentDay = week.week.find(day => day.date === selectedDay) ?? week.week.find(day => day.date === today)!;
-  const max = Math.max(1, ...week.week.flatMap(day => [day.meetingMinutes, day.focusMinutes]));
-  const heaviest = week.week.reduce((highest, day) => day.meetingMinutes > highest.meetingMinutes ? day : highest);
-  const fixes = insightsFixes(selectedEvents, now).filter(fix => selected.some(account => account.account_id === fix.event.account_id && account.access_level === "manage"));
-  const recent = selectedEvents.flatMap(event => event.change && event.revision &&
-    Date.parse(event.change.changed_at) >= now - 7 * 86400_000 ? [{ event, ...event.change }] : [])
-    .sort((a, b) => b.changed_at.localeCompare(a.changed_at)).slice(0, 10);
-  const archive = selected.flatMap(account => data[account.account_id]?.history?.events ?? []).filter(event => isArchiveMeeting(event, now, zone));
-  const people = topInsightPeople(archive);
-  const archiveRows = archive.filter(event => {
-    if (filter === "cancelled" && event.status !== "cancelled" || filter === "completed" && event.status === "cancelled") return false;
-    return (!person || insightAttendees(event).some(item => item.key === person)) && matchesArchive(event, query, zone);
-  }).sort((a, b) => (archiveDay(b, zone) ?? "").localeCompare(archiveDay(a, zone) ?? "") ||
-    (eventInterval(b)?.start ?? 0) - (eventInterval(a)?.start ?? 0));
   const hasOlder = selected.some(account => data[account.account_id]?.history?.next != null);
+
+  // Notes and recordings: read only from accounts that already allowed them, never a prompt.
+  const fileIndex = useMeetingFileIndex({ enabled: !privateOwner && connectedIds.length > 0, userId, accountIds: connectedIds, today, zone, getIdToken });
+  const actions = useMemo<MeetingAction[]>(() => meetingActions(followups), [followups]);
+  const rows = useMemo(() => buildPastRows([...activityEvents, ...historyEvents], { now, zone, files: fileIndex.files, actions }), [activityEvents, historyEvents, now, zone, fileIndex.files, actions]);
+  const filtered = useMemo(() => filterRows(rows, query, zone), [rows, query, zone]);
+  const showAll = expanded || query.trim() !== "";
+  const visible = useMemo(() => showAll ? filtered : filtered.slice(0, PAST_PREVIEW), [showAll, filtered]);
+  const groups = useMemo(() => groupByDay(visible, today), [visible, today]);
+  const notesEntries = useMemo(() => libraryEntries(rows, "notes"), [rows]);
+  const recordingEntries = useMemo(() => libraryEntries(rows, "recording"), [rows]);
+  const week = useMemo(() => weekSummary(activityEvents, actions, today, zone, now), [activityEvents, actions, today, zone, now]);
+  const weekDays = useMemo(() => insightsWeek(activityEvents, today, zone).week.map(day => ({ date: day.date, meetings: day.meetings, minutes: day.meetingMinutes })), [activityEvents, today, zone]);
+
+  // The next step One would put in front of the owner: the soonest due, then the newest meeting.
+  const open = useMemo(() => actions.filter(action => !action.done)
+    .sort((a, b) => (a.due ?? "9999").localeCompare(b.due ?? "9999") || b.meetingDate.localeCompare(a.meetingDate)), [actions]);
+  const titles = useMemo(() => new Map(rows.flatMap(row => row.actions.map(action => [action.id, row.event.title] as const))), [rows]);
+  const top = open[0];
+  const next: NextStep | null = top ? { id: top.id, title: top.title, detail: [titles.get(top.id), dueWords(top.due, today)].filter(Boolean).join(" · ") || "Follow-up" } : null;
+
+  // Mail only when the owner already connected it: used to route Draft mail and to offer email follow-ups.
+  const mailAccount = connectedIds[0] ?? "";
+  const mailKey = `${userId}:${mailAccount}`;
+  useEffect(() => {
+    if (!followupsAvailable || !mailAccount) return;
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const status = await CalendarFollowupsService.status(userId, mailAccount, await inputs.current.getIdToken(), controller.signal);
+        if (!controller.signal.aborted) setMail({ key: mailKey, connected: status.mail_connected });
+      } catch { if (!controller.signal.aborted) setMail({ key: mailKey, connected: false }); }
+    })();
+    return () => controller.abort();
+  }, [followupsAvailable, mailAccount, mailKey, userId]);
+  const mailConnected = followupsAvailable && mail.key === mailKey && mail.connected;
+
+  const guard = () => {
+    const controller = read.current;
+    return () => current.current === identity && controller?.signal.aborted === false &&
+      isVaultSessionEpochCurrent(epoch) && (!authOwner || isValidatedAuthSessionOwnerCurrent(authOwner));
+  };
 
   async function loadEarlier() {
     const signal = read.current?.signal;
     if (historyBusy || !signal || signal.aborted) return;
     setHistoryBusy(true);
     await Promise.all(selected.map(async account => {
-      const page = data[account.account_id]?.history, next = page?.next;
-      if (next == null) return;
+      const page = data[account.account_id]?.history, nextOffset = page?.next;
+      if (nextOffset == null) return;
       try {
         const value = await readCalendarActivity({ accountId: account.account_id, accountEmail: account.google_email,
-          today, timeZone: zone, getIdToken, mode: "history", offset: next, signal });
-        if (!signal.aborted && current.current === identity && isVaultSessionEpochCurrent(epoch) &&
-          (!authOwner || isValidatedAuthSessionOwnerCurrent(authOwner))) {
+          today, timeZone: zone, getIdToken, mode: "history", offset: nextOffset, signal });
+        if (guard()()) {
           setResult(previous => {
             const old = previous.data[account.account_id];
             if (previous.key !== identity || !old?.history || old.history !== page) return previous;
-            const rows = new Map([...old.history.events, ...value.events].map(event => [insightKey(event), event]));
-            const history = { ...old.history, events: [...rows.values()], next: value.next_offset,
+            const merged = new Map([...old.history.events, ...value.events].map(event => [insightKey(event), event]));
+            const history = { ...old.history, events: [...merged.values()], next: value.next_offset,
               complete: old.history.complete && value.complete,
               memoryComplete: old.history.memoryComplete && value.memory_complete !== false };
             return { key: identity, data: { ...previous.data, [account.account_id]: { ...old, history } } };
           });
         }
       } catch {
-        if (!signal.aborted && current.current === identity && isVaultSessionEpochCurrent(epoch) &&
-          (!authOwner || isValidatedAuthSessionOwnerCurrent(authOwner))) setMessage(`Couldn't check older meetings for ${label(account)}. Try again.`);
+        if (guard()()) setMessage(`Couldn't check older meetings for ${label(account)}. Try again.`);
       }
     }));
     setHistoryBusy(false);
   }
 
-  async function change(accountId: string, change: Parameters<typeof changeCalendarActivity>[1], after: () => void) {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
+  /** The owner's own outcome for a meeting, saved to their Hushh record. Returns whether it was saved. */
+  async function saveOutcome(event: InsightEvent, value: string): Promise<boolean> {
+    if (saving) return false;
+    setSaving(true);
     setMessage("");
-    const controller = read.current;
-    const isCurrent = () => current.current === identity && controller?.signal.aborted === false &&
-      isVaultSessionEpochCurrent(epoch) && (!authOwner || isValidatedAuthSessionOwnerCurrent(authOwner));
-    try {
-      await changeCalendarActivity({ userId, accountId, zone, getVaultOwnerToken, recoverVaultOwnerToken, isCurrent }, change);
-      if (!isCurrent()) return;
-      after();
-      setMessage(change.kind === "focus" ? "Focus time protected." : change.kind === "undo" ? "Previous time restored." : change.kind === "agenda" ? "Agenda saved to the invite." : "Meeting shortened.");
-      if (onChanged) onChanged();
-      else setReload(value => value + 1);
-    } catch (error) {
-      if (isCurrent()) setMessage(error instanceof Error ? error.message : "Calendar could not apply this change.");
-    } finally {
-      running.current = false;
-      setBusy(false);
-    }
-  }
-
-  const eventDay = (event: InsightEvent) => archiveDay(event, zone) || today;
-
-  async function saveOutcome(event: InsightEvent, value: string) {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    setMessage("");
-    const controller = read.current;
-    const isCurrent = () => current.current === identity && controller?.signal.aborted === false &&
-      isVaultSessionEpochCurrent(epoch) && (!authOwner || isValidatedAuthSessionOwnerCurrent(authOwner));
+    const isCurrent = guard();
     try {
       const saved = await saveCalendarOutcome({
         userId, accountId: event.account_id, zone, getVaultOwnerToken, recoverVaultOwnerToken, isCurrent,
-      }, event, eventDay(event), value);
-      if (!isCurrent()) return;
-      setOutcome(null);
+      }, event, archiveDay(event, zone) || today, value);
+      if (!isCurrent()) return false;
       setResult(previous => {
         const entry = previous.data[event.account_id];
         if (previous.key !== identity || !entry?.history) return previous;
@@ -263,185 +243,95 @@ export function CalendarInsightsActivity({
         return { ...previous, data: { ...previous.data, [event.account_id]: { ...entry, history } } };
       });
       setMessage("Outcome saved.");
+      return true;
     } catch (error) {
       if (isCurrent()) setMessage(error instanceof Error ? error.message : "The outcome could not be saved.");
+      return false;
     } finally {
-      running.current = false;
-      setBusy(false);
+      setSaving(false);
     }
   }
 
-  const accountPill = (event: InsightEvent) => <AccountPill event={event} accounts={accountList} />;
-  const protect = () => {
-    const slot = firstFocusSlot(accountList.flatMap(account => data[account.account_id]?.activity?.events ?? []), today, zone, now);
-    setPending(slot);
-    setMessage(slot ? "" : "No two-hour window is open this week.");
-  };
-  if (showFiles && files) return <div className={styles.stack}>{files(() => setShowFiles(null), showFiles === "followups")}</div>;
+  async function markDone(id: string) {
+    const task = followups.find(item => item.id === id);
+    if (!task?.item.meetingFollowup) return;
+    if (!taskActions) { setMessage("Unlock your vault to save this."); return; }
+    setBusy(id);
+    setMessage("");
+    try { await taskActions.completeFollowup({ id, title: task.title, followup: task.item.meetingFollowup }); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "This could not be saved. Try again."); }
+    finally { setBusy(null); }
+  }
 
-  return <div className={`${styles.stack} ${connectTypography.surface}`}>
-    {failed.map(({ account, slices, modes }) => {
+  /** Draft mail goes to One when the owner's Mail is already connected; otherwise to their own mail app. No sign-in either way. */
+  function draftMail(subject: string, body: string, to: string[]) {
+    if (mailConnected && onChat) {
+      onChat(`Draft an email${to.length ? ` to ${to.join(", ")}` : ""} with the subject "${subject}". Say: ${body}. Show me the draft before anything is sent.`);
+      return;
+    }
+    const link = `mailto:${to.map(encodeURIComponent).join(",")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    window.open(link, "_self");
+  }
+
+  const viewRequest = (id: string) => {
+    const row = rows.find(item => item.actions.some(action => action.id === id));
+    setSheet(row ? { kind: "meeting", key: row.key, focus: null, from: null } : { kind: "followups" });
+  };
+  const close = () => setSheet(null);
+  const openEntry = (entry: LibraryEntry, from: "notes" | "recordings") => {
+    const row = entry.rows[0];
+    if (row) setSheet({ kind: "meeting", key: row.key, focus: from === "notes" ? "notes" : "recording", from });
+  };
+
+  if (showFiles && files) return <div className={`${palette.palette} ${styles.page}`}>{files(() => setShowFiles(null), showFiles === "followups")}</div>;
+
+  const meetingRow: PastRow | undefined = sheet?.kind === "meeting" ? rows.find(row => row.key === sheet.key) : undefined;
+  const account = meetingRow ? accountList.find(item => item.account_id === meetingRow.event.account_id) : undefined;
+  const dot = (id: string) => ACCOUNT_DOTS[accountSlot(accountList.map(item => item.account_id), id)] ?? "currentColor";
+  const banner = <>
+    {failed.map(({ account: failure, slices, modes }) => {
       const missing = [
-        slices?.activity && !slices.activity.complete ? "weekly activity" : "",
+        slices?.activity && !slices.activity.complete ? "this week" : "",
         slices?.activity?.loaded && !slices.activity.memoryComplete && !slices.activity.updateRequired ? "recent changes" : "",
         needsRetry(slices?.history) ? "meeting history" : "",
       ].filter(Boolean);
       const updateRequired = modes.some(mode => slices?.[mode]?.updateRequired);
-      return <div key={account.account_id} className={styles.banner} role="status">
+      return <div key={failure.account_id} className={styles.banner} role="status">
         <AlertTriangle size={16} strokeWidth={1.75} aria-hidden="true" />
-        <span>{label(account)} {account.connected
+        <span>{label(failure)} {failure.connected
           ? <>could only be checked in part. Limited coverage for {missing.join(", ")}.{updateRequired ? " More details need a private agent update." : ""}</>
           : "needs you to sign in again."}</span>
-        <CalendarCompactAction onClick={() => account.connected
-          ? retryRead.current?.(account, modes) : onReconnect?.(account.account_id)}>Retry</CalendarCompactAction>
+        <CalendarCompactAction onClick={() => failure.connected
+          ? retryRead.current?.(failure, modes) : onReconnect?.(failure.account_id)}>Retry</CalendarCompactAction>
       </div>;
     })}
     {message && <p className={styles.feedback} role="status">{message}</p>}
-    <section className={styles.card} aria-labelledby="calendar-insights-week">
-      <header className={styles.header}>
-        <div><h2 id="calendar-insights-week">This week at a glance</h2>
-          <p>{weekRange(week.week[0]!.date, week.week[6]!.date)} · Scheduled meetings &amp; uninterrupted ≥90m focus windows</p>
-        </div>
-        <CalendarCompactAction className={styles.protect} disabled={busy || !verified || !focusDestination} onClick={protect}>
-          <Target size={14} strokeWidth={1.75} aria-hidden="true" /> + Protect 2h focus
-        </CalendarCompactAction>
-      </header>
-      {pending && focusDestination && verified && <div className={styles.confirm} role="group" aria-label="Confirm focus time">
-        <span>{civil(bookingLocalFields(new Date(pending.start).toISOString(), zone).date, { weekday: "short", day: "numeric", month: "short" })} · {time(pending.start, zone)}–{time(pending.end, zone)} · {label(focusDestination)}</span>
-        <CalendarCompactAction disabled={busy} onClick={() => setPending(null)}>Cancel</CalendarCompactAction>
-        <CalendarCompactAction disabled={busy} onClick={() => void change(focusDestination.account_id, {
-          kind: "focus", ...pending, day: bookingLocalFields(new Date(pending.start).toISOString(), zone).date, accountIds: accountList.map(account => account.account_id),
-        }, () => setPending(null))}>Confirm focus time</CalendarCompactAction>
-      </div>}
-      <div className={styles.tiles}>
-        <div className={styles.tile}><Icon tone="blue"><Clock strokeWidth={1.75} /></Icon><div><p>Meeting time</p>
-          <strong>{hasActivity ? hours(week.meetingMinutes) : activityLoading ? "…" : "—"}</strong>
-          <small>{hasActivity ? meetingCountLabel(week.meetingCount) : "Calendar coverage unavailable"}{complete ? ` · ${week.delta === 0 ? "Same as last week" : `${bookedLabel(Math.abs(week.delta))} ${week.delta < 0 ? "lighter" : "more"} than last week`}` : ""}</small></div>
-        </div>
-        <div className={styles.tile}><Icon tone="teal"><Target strokeWidth={1.75} /></Icon><div><p>Deep focus</p>
-          <strong>{hasActivity ? hours(week.focusMinutes) : "—"}</strong><small>{complete ? `${count(week.focusCount, "block")} of ≥90m uninterrupted time` : hasActivity ? "Estimate from available calendars" : "Waiting for calendar coverage"}</small></div>
-        </div>
-        <div className={styles.tile}><Icon tone={fixes.length ? "amber" : "teal"}>
-          {fixes.length ? <ShieldAlert strokeWidth={1.75} /> : <ShieldCheck strokeWidth={1.75} />}</Icon>
-          <div><p>Schedule health</p><strong className={fixes.length ? styles.warning : styles.focus}>
-            {fixes.length ? count(fixes.length, "quick fix") : complete ? "All clear" : activityLoading ? "Checking calendars" : "Partial coverage"}
-          </strong><small>{fixes.length ? "Review below" : complete ? "No quick fixes needed" : "Schedule coverage is partial"}</small></div>
-        </div>
-      </div>
-      <div className={styles.legend}><span>Meetings</span><span>Deep focus (≥90m)</span><small>Tap a day</small></div>
-      <div className={styles.chart} aria-label="Meeting and deep focus time by day">
-        {week.week.map(day => <button key={day.date} type="button" className={styles.day} aria-pressed={currentDay.date === day.date}
-          aria-label={`${civil(day.date, { weekday: "long", month: "long", day: "numeric" })}, ${hasActivity ? `${bookedLabel(day.meetingMinutes)} meetings, ${bookedLabel(day.focusMinutes)} focus` : "Calendar coverage unavailable"}`}
-          onClick={() => setSelectedDay(day.date)}>
-          <small className={styles.chartValue}>{currentDay.date === day.date ? (hasActivity ? `${bookedLabel(day.meetingMinutes)} / ${bookedLabel(day.focusMinutes)}` : "—") : "\u00a0"}</small>
-          <span className={styles.bars} aria-hidden="true">
-            <i style={{ height: `${Math.max(4, 100 * day.meetingMinutes / max)}%` }} data-empty={!day.meetingMinutes} />
-            <i style={{ height: `${Math.max(4, hasActivity ? 100 * day.focusMinutes / max : 0)}%` }} data-empty={!hasActivity || !day.focusMinutes} />
-          </span>
-          <span className={styles.dayName}>{civil(day.date, { weekday: "short" })} {Number(day.date.slice(8))}{day.date === heaviest.date && day.meetingMinutes > 0 && <i title="Heaviest meeting day" />}</span>
-          <span className={styles.today} data-today={day.date === today}>{day.date === today ? "Today" : "\u00a0"}</span>
-        </button>)}
-      </div>
-      <div className={styles.daySummary} aria-live="polite">
-        <strong>{civil(currentDay.date, { weekday: "short", day: "numeric", month: "short" })}{currentDay.date === today ? " (Today)" : ""}</strong>
-        {" · "}{hasActivity ? `${bookedLabel(currentDay.meetingMinutes)} in ${meetingCountLabel(currentDay.meetings)}` : "Waiting for Calendar coverage"}
-        {hasActivity && <> · <b className={styles.focus}>{bookedLabel(currentDay.focusMinutes)} deep focus</b> across {count(currentDay.focus.length, "open block")}</>}
-      </div>
-    </section>
+  </>;
 
-    <section className={styles.card} aria-labelledby="calendar-insights-health">
-      <header className={styles.header}><h2 id="calendar-insights-health">Schedule health &amp; recent changes
-        {fixes.length > 0 && <small className={styles.healthBadge}>{count(fixes.length, "quick fix")}</small>}</h2><p>Live Calendar + Undo</p></header>
-      {!fixes.length && !recent.length && <p className={styles.empty}>{recentComplete ? "No quick fixes or recent changes." : activityLoading ? "Checking your schedule…" : "Some schedule fixes or recent changes could not be checked."}</p>}
-      {fixes.map(fix => {
-        const key = `${fix.kind}:${insightKey(fix.event)}`;
-        const editing = agenda?.key === key;
-        return <div key={key} className={styles.row}>
-          <Icon tone={fix.kind === "agenda" ? "indigo" : "amber"}>{fix.kind === "agenda" ? <FileText strokeWidth={1.75} /> : <AlertTriangle strokeWidth={1.75} />}</Icon>
-          <div className={styles.rowMain}>
-            <strong>{fix.kind === "agenda" ? "Missing agenda (<24h)" : "Back-to-back warning (0m gap)"}</strong>
-            <p>{fix.event.title}{fix.kind === "shorten" ? ` into ${fix.next.title}` : ""} {accountPill(fix.event)}</p>
-            {editing && <form className={styles.form} onSubmit={event => {
-              event.preventDefault();
-              const text = agenda.text.trim();
-              if (text) void change(fix.event.account_id, { kind: "agenda", event: fix.event, day: eventDay(fix.event), text }, () => setAgenda(null));
-            }}><Input aria-label="Meeting agenda" maxLength={320} value={agenda.text} onChange={event => setAgenda({ key, text: event.target.value })} autoFocus />
-              <CalendarCompactAction type="submit" disabled={busy || !agenda.text.trim()}>Save to invite</CalendarCompactAction>
-              <CalendarCompactAction onClick={() => setAgenda(null)}>Cancel</CalendarCompactAction>
-            </form>}
-          </div>
-          {!editing && (fix.kind === "agenda" ? <CalendarCompactAction disabled={busy} onClick={() => setAgenda({ key, text: "" })}>Add agenda</CalendarCompactAction>
-            : <CalendarCompactAction disabled={busy} onClick={() => {
-              void change(fix.event.account_id, {
-                kind: "shorten", event: fix.event, day: eventDay(fix.event), minutes: fix.minutes,
-              }, () => undefined);
-            }}>Shorten to {fix.minutes}m</CalendarCompactAction>)}
-        </div>;
-      })}
-      {recent.map(item => <div key={insightKey(item.event)} className={styles.row}>
-        <Icon tone="indigo"><RotateCcw strokeWidth={1.75} /></Icon><div className={styles.rowMain}>
-          <strong><span className={styles.auditBadge}>{item.agent ? "One changed this" : "Calendar changed"}</span> {movedLabel(item.event, zone)}</strong>
-          <p>{time(Date.parse(item.start_at), zone)}–{time(Date.parse(item.end_at), zone)}
-            {item.event.start?.dateTime && item.event.end?.dateTime && <> → {time(Date.parse(item.event.start.dateTime), zone)}–{time(Date.parse(item.event.end.dateTime), zone)}</>} {accountPill(item.event)}</p>
-        </div><CalendarCompactAction className={styles.undo} disabled={busy} onClick={() => void change(item.event.account_id,
-          { kind: "undo", event: item.event, day: eventDay(item.event), startAt: item.start_at, endAt: item.end_at },
-          () => undefined)}>Undo</CalendarCompactAction>
-      </div>)}
-    </section>
-
-    <section className={styles.card} aria-labelledby="calendar-insights-archive">
-      <header className={styles.header}>
-        <div><h2 id="calendar-insights-archive">Past &amp; cancelled meetings</h2><p>Searchable 90+ day history with saved cancel reasons &amp; outcomes</p></div>
-        <div className={styles.headerActions}>
-          {files && <CalendarCompactAction onClick={() => setShowFiles("files")}>Meeting files</CalendarCompactAction>}
-          {files && followupsAvailable && <CalendarCompactAction onClick={() => setShowFiles("followups")}>Follow-ups</CalendarCompactAction>}
-        </div>
-      </header>
-      <div className={styles.filters}>
-        <label className={styles.search}><Search size={16} strokeWidth={1.75} aria-hidden="true" /><Input type="search" aria-label="Search past meetings" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search person, topic, cancel reason, or date..." /></label>
-        <div className={styles.segmented} role="group" aria-label="Meeting status">
-          {(["all", "completed", "cancelled"] as const).map(value => <button type="button" key={value} aria-pressed={value === filter} onClick={() => setFilter(value)}>{value[0]!.toUpperCase() + value.slice(1)}</button>)}
-        </div>
-      </div>
-      <div className={styles.people} role="group" aria-label="Top people">
-        <button type="button" aria-pressed={!person} onClick={() => setPerson("")}>All people</button>
-        {people.map((item, index) => <button key={item.key} type="button" aria-pressed={person === item.key} onClick={() => setPerson(item.key)}>
-          <span data-tone={["blue", "teal", "indigo", "amber"][index % 4]}>{item.label.slice(0, 2).toUpperCase()}</span>{item.label} · {item.count}
-        </button>)}
-      </div>
-      {!archiveRows.length && <p className={styles.empty}>{historyLoading ? "Checking past meetings…" : !historyComplete ? "Some meeting history could not be checked." : query || person || filter !== "all" ? "No meetings match these filters." : "No past meetings in this window."}</p>}
-      {archiveRows.slice(0, visibleCount).map(event => {
-        const date = archiveDay(event, zone), interval = eventInterval(event), cancelled = event.status === "cancelled";
-        const attendees = insightAttendees(event).slice(0, 4);
-        const editing = outcome?.key === insightKey(event);
-        return <div className={styles.row} key={insightKey(event)}>
-          <div className={styles.date}><span>{date ? civil(date, { month: "short" }) : "Date"}</span><b>{date ? Number(date.slice(8)) : "—"}</b></div>
-          <div className={styles.rowMain}>
-            <strong className={cancelled ? styles.cancelled : undefined}>{event.title}</strong>
-            {cancelled && <small className={styles.cancelBadge}>Cancelled</small>} {accountPill(event)}
-            <p>{interval ? `${time(interval.start, zone)}–${time(interval.end, zone)} · ${bookedLabel((interval.end - interval.start) / 60_000)}` : date ? "All day" : ""}
-              {attendees.length > 0 && ` · With ${attendees.map(item => item.label).join(", ")}`}</p>
-            {event.cancel_reason && <p className={styles.cancelBadge}>Reason: {event.cancel_reason}</p>}
-            {event.outcome && <p className={styles.outcome}>Outcome: {event.outcome}{!cancelled && date && !editing && <> <button type="button" className={styles.editOutcome} disabled={busy} aria-label={`Edit outcome for ${event.title}`}
-              onClick={() => setOutcome({ key: insightKey(event), text: event.outcome || "" })}>Edit</button></>}</p>}
-            {editing && <form className={styles.form} onSubmit={submit => {
-              submit.preventDefault();
-              if (outcome.text.trim()) void saveOutcome(event, outcome.text);
-            }}>
-              <Input autoFocus aria-label="Meeting outcome" maxLength={320} value={outcome.text}
-                onChange={input => setOutcome({ key: insightKey(event), text: input.target.value })} />
-              <CalendarCompactAction type="submit" disabled={busy || !outcome.text.trim()}>Save outcome</CalendarCompactAction>
-              <CalendarCompactAction onClick={() => setOutcome(null)}>Cancel</CalendarCompactAction>
-            </form>}
-          </div>
-          {!cancelled && date && !editing && !event.outcome && <CalendarCompactAction disabled={busy}
-            onClick={() => setOutcome({ key: insightKey(event), text: "" })}>
-            + Add outcome
-          </CalendarCompactAction>}
-        </div>;
-      })}
-      {archiveRows.length > visibleCount && <CalendarCompactAction onClick={() => setVisibleCount(value => value + 40)}>Show more meetings</CalendarCompactAction>}
-      {hasOlder && <CalendarCompactAction disabled={historyBusy} onClick={() => void loadEarlier()}>{historyBusy ? "Checking…" : "Load earlier meetings"}</CalendarCompactAction>}
-    </section>
-  </div>;
+  return <>
+    <CalendarInsightsView zone={zone} next={next} nextBusy={busy === top?.id} followupsChecking={!followupsSettled} openCount={open.length}
+      notesCount={rowsWith(rows, "notes").length} recordingsCount={rowsWith(rows, "recording").length} filesChecking={fileIndex.state === "loading"}
+      week={week} groups={groups} shown={visible.length} total={filtered.length} query={query} expanded={expanded}
+      historyChecking={historyLoading} canLoadEarlier={hasOlder} earlierBusy={historyBusy}
+      emptyText={!historyComplete && !historyLoading ? "Some meeting history could not be checked." : query ? "No meetings match that search." : "No past meetings in this window."}
+      onQuery={setQuery} onToggleAll={() => setExpanded(value => !value)} onLoadEarlier={() => void loadEarlier()}
+      onViewRequest={viewRequest} onMarkDone={id => void markDone(id)} onOpenFollowups={() => setSheet({ kind: "followups" })}
+      onOpenNotes={() => setSheet({ kind: "notes" })} onOpenRecordings={() => setSheet({ kind: "recordings" })} onOpenWeek={() => setSheet({ kind: "week" })}
+      onOpenMeeting={row => setSheet({ kind: "meeting", key: row.key, focus: null, from: null })} banner={banner} />
+    {sheet?.kind === "notes" ? <LibrarySheet kind="notes" entries={notesEntries} today={today} wide={wide} checking={fileIndex.state === "loading" || historyLoading}
+      onClose={close} onOpen={entry => openEntry(entry, "notes")} /> : null}
+    {sheet?.kind === "recordings" ? <LibrarySheet kind="recordings" entries={recordingEntries} today={today} wide={wide} checking={fileIndex.state === "loading" || historyLoading}
+      onClose={close} onOpen={entry => openEntry(entry, "recordings")} /> : null}
+    {sheet?.kind === "week" ? <WeekSheet week={week} days={weekDays} scope={scope === "all" ? "All calendars" : label(selected[0] ?? { google_email: "" })} zone={zone} now={now} wide={wide} onClose={close} /> : null}
+    {sheet?.kind === "followups" ? <FollowupsSheet actions={open} titles={titles} wide={wide} checking={!followupsSettled} busy={busy}
+      emailAvailable={mailConnected && Boolean(files)} onMarkDone={id => void markDone(id)} onOpenEmail={() => { close(); setShowFiles("followups"); }} onClose={close} /> : null}
+    {sheet?.kind === "meeting" && meetingRow ? <MeetingSheet key={meetingRow.key} row={meetingRow}
+      series={meetingRow.series ? rows.filter(row => row.series === meetingRow.series) : [meetingRow]}
+      zone={zone} today={today} userId={userId} account={account} accountDot={dot(meetingRow.event.account_id)}
+      calendarLabel={meetingRow.event.calendar_name || meetingRow.event.account_email || label(account ?? { google_email: "" })}
+      actions={meetingRow.actions} taskActions={taskActions} filesFor={row => row.files} focus={sheet.focus} busy={busy} wide={wide}
+      onSaveOutcome={saveOutcome} onMarkDone={id => void markDone(id)} onDraftMail={draftMail}
+      getIdToken={getIdToken} getVaultOwnerToken={getVaultOwnerToken}
+      onClose={() => setSheet(sheet.from ? { kind: sheet.from } : null)} /> : null}
+  </>;
 }
