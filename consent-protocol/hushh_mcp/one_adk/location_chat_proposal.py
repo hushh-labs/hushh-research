@@ -57,6 +57,7 @@ OfferedLocationChatAction = Literal[
     "manage_links",
     "check_in",
     "nearby_check_in",
+    "checkout_nearby",
     "view_self",
     "sharing_history",
     "forget_location_history",
@@ -139,6 +140,7 @@ _UNTARGETED_ACTIONS = frozenset(
         "disable_auto_approve",
         "manage_links",
         "nearby_check_in",
+        "checkout_nearby",
         "view_self",
         "sharing_history",
         "forget_location_history",
@@ -197,8 +199,9 @@ _TYPED_SHARE_FLOW = (
     "or ask for any required permission. Do not ask the person to confirm below or "
     "say that Location is on from a proposal alone. Use enable_device_location for "
     "an explicit request to check or enable GPS or device permission. "
-    "For 'share my location', propose share_live immediately and ask 'Who would you "
-    "like to share your location with?' Accept a connection or Circle name in Chat. "
+    "For 'share my location', propose share_live immediately (with complete_turn=True) so "
+    "the app shows interactive Connections / Circle / Public link options AND accepts typed replies. "
+    "Accept a connection, Circle name, or mode choice in Chat. "
     "For a recipient reply, including a bare name, propose share_live in that turn "
     "with the name exactly as supplied. Pass an unqualified name in people and an "
     "explicit Circle in circles. The app resolves the actual audience. If duration "
@@ -292,7 +295,8 @@ _LOCATION_ACTIONS = (
     "For event ETA ('KPR session'), check calendar_events first for start time, venue, and "
     "attendees, then pass include_eta=True, ends_at, destination, and task_label on share_live. "
     "For sharing history, call get_location_sharing_history(days=7) or propose sharing_history. "
-    "For check-in history, call get_location_checkin_history(days=30). "
+    "For 'am I checked in anywhere?', 'where am I checked in?', or check-in history, call "
+    "get_location_checkin_history(days=30) (it reports both live active nearby check-ins and recent history). "
     "For last SMS alert details, call get_last_sos_summary. "
     "For active/expired public links or setup readiness, call list_my_public_location_links "
     "or get_location_setup_status. "
@@ -311,10 +315,14 @@ _LOCATION_ACTIONS = (
     "off use disable_auto_approve. The owner reviews the scope in this chat. "
     "Use check_in for privately sharing a one-time check-in with a trusted person or "
     "Circle (pass people/circles, check_in_place, check_in_message). For 'check me in here', "
-    "'check in' without a recipient, checking in at a venue, nearby presence or checkout, "
-    "call nearby_check_in immediately. A fresh request opens the Check-in screen automatically. "
-    "Its venue picker uses the device's current position. Never infer a venue from memory. "
-    "The person chooses or confirms the venue change on the Check-in screen. Returning to "
+    "'check in' without a recipient, or checking in at a venue, call nearby_check_in immediately. "
+    "For 'I want to checkout', 'check me out', 'end my check-in', or 'leave this place', "
+    "NEVER call nearby_check_in — ALWAYS call propose_location_action(action='checkout_nearby', complete_turn=True) "
+    "immediately so the app checks whether the user is currently checked in and either confirms "
+    "checking out or tells them they are not checked in anywhere. "
+    "A fresh nearby_check_in request uses the device's current position to list real nearby venues. "
+    "Never infer a venue from memory. "
+    "The person chooses or confirms the venue change on the Check-in card. Returning to "
     "this conversation offers a control to reopen it. Use view_self for 'where am I' or 'show my current location' "
     "to offer a device location preview. This preview shares nothing. "
     "Never pass IDs, coordinates or inferred people. "
@@ -791,7 +799,7 @@ def propose_location_action(
     enable_location, enable_device_location, resume_updates, pause_updates, sos_review, sos_stop,
     sos_test, emergency_share, sms_contacts, manage_circles, manage_places, manage_ratings, manage_contacts,
     manage_settings, enable_auto_approve, disable_auto_approve, manage_links,
-    check_in, nearby_check_in, view_self, sharing_history, forget_location_history,
+    check_in, nearby_check_in, checkout_nearby, view_self, sharing_history, forget_location_history,
     set_geofence, manage_geofences, block_location_peer, refer_location_share, and stop_viewing.
     People and Circles are names as given, not IDs. Supply duration_hours as a number only when stated.
     For list direction use incoming, outgoing, or all. Use share_mode='static_pin' for a one-time
@@ -983,17 +991,21 @@ def propose_location_action(
             for fam in ("share", "stop"):
                 if tool_context.state.get(f"location_chat:restricted_terms:{fam}") == "conditional":
                     tool_context.state[f"location_chat:restricted_terms:{fam}"] = None
-        if complete_turn or action in {
-            "view_self",
-            "list_shares",
-            "list_requests",
-            "nearby_check_in",
-        }:
+        # All self-contained conversational Location proposals render their own
+        # authoritative copy & interactive controls in LocationChatActionPanel;
+        # skipping the redundant post-tool LLM summarization turn cuts 3-7s off
+        # every Location turn whenever propose_location_action is the sole tool.
+        if complete_turn or action != "share_pin":
             from hushh_mcp.one_adk.search_answer import _sole_search
 
             invocation = getattr(tool_context, "_invocation_context", None)
-            if invocation is not None and _sole_search(invocation, TOOL_NAME):
-                tool_context.actions.skip_summarization = True
+            actions_obj = getattr(tool_context, "actions", None)
+            if (
+                invocation is not None
+                and actions_obj is not None
+                and _sole_search(invocation, TOOL_NAME)
+            ):
+                actions_obj.skip_summarization = True
     return proposal.payload()
 
 

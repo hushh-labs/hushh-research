@@ -26,6 +26,10 @@ import {
   clearLocationWorkspaceMemory,
 } from "@/lib/one-location/location-workspace-memory";
 import {
+  discardAllLocationChatDirectories,
+  discardLocationChatDirectory,
+} from "@/lib/agent/location-chat-cache-store";
+import {
   clearAllOneLocationControlRuntime,
   clearOneLocationControlRuntime,
   forgetOneLocationControlPreference,
@@ -630,6 +634,7 @@ export class CacheSyncService {
     OneLocationStateResource.discard(userId);
     OneLocationMapPreferencesResource.discard(userId);
     clearLocationWorkspaceMemory(userId);
+    discardLocationChatDirectory(userId);
     clearOneLocationControlRuntime(userId);
     if (typeof options?.hasVault === "boolean") {
       cache.set(
@@ -834,6 +839,7 @@ export class CacheSyncService {
     this.onConnectionCapabilityMutated(userId);
     OneLocationStateResource.invalidate(userId);
     clearLocationWorkspaceMemory(userId);
+    discardLocationChatDirectory(userId);
     dispatchConnectionGraphChanged(userId, options);
   }
 
@@ -855,6 +861,7 @@ export class CacheSyncService {
     if (!userId) return;
     if (domains.some((domain) => domain !== "map_preferences")) {
       OneLocationStateResource.invalidate(userId);
+      discardLocationChatDirectory(userId);
     }
     if (domains.includes("map_preferences")) {
       if (context.eventId) {
@@ -1051,6 +1058,7 @@ export class CacheSyncService {
     OneLocationStateResource.discardAll();
     OneLocationMapPreferencesResource.discardAll();
     clearAllLocationWorkspaceMemory();
+    discardAllLocationChatDirectories();
     clearAllOneLocationControlRuntime();
     cache.clear();
     void import("@/lib/agent/agent-chat-history-cache")
