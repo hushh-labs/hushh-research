@@ -37,6 +37,13 @@ class RewriteMemoryRequest(BaseModel):
     current_markdown: str = Field(max_length=MAX_MEMORY_CHARS)
     messages: list[MemoryMessage] = Field(min_length=1, max_length=2048)
     max_tokens: int = Field(default=24_000, ge=256, le=24_000)
+    # v1 (default) keeps the existing single-document contract for every current
+    # caller, including Private Pods. v2 is the paged one.memory.md.v2 document
+    # used by the Hussh-managed hub chat.
+    format: Literal["v1", "v2"] = "v1"
+    # chat: ambient consolidation; edit: an explicit owner instruction from the
+    # Edit memory box; import: an owner-supplied .md file to merge.
+    mode: Literal["chat", "edit", "import"] = "chat"
 
     @model_validator(mode="after")
     def bounded_source(self):
@@ -60,23 +67,40 @@ class RewriteMemoryResponse(BaseModel):
         return value
 
 
+class MemoryOwnerRequest(BaseModel):
+    """The owner's own words asking to change or remove something on one page."""
+
+    model_config = ConfigDict(extra="forbid")
+    page: str = Field(min_length=1, max_length=64)
+    action: Literal["correct", "remove"]
+    quote: str = Field(min_length=1, max_length=2_000)
+
+
+class RewritePagedMemoryResponse(RewriteMemoryResponse):
+    # The app checks each quote against the real messages before it lets a
+    # hand-edited page change or a page disappear.
+    owner_requests: list[MemoryOwnerRequest] = Field(default_factory=list, max_length=60)
+
+
 async def rewrite_chat_memory(body: RewriteMemoryRequest, *, model: Any = None):
     manifest = ManifestLoader.load(
         str(Path(__file__).parents[1] / "agents/chat_memory_manager/agent.yaml")
     )
-    agent = build_single_turn_agent(manifest, output_schema=RewriteMemoryResponse, model=model)
+    schema = RewritePagedMemoryResponse if body.format == "v2" else RewriteMemoryResponse
+    agent = build_single_turn_agent(manifest, output_schema=schema, model=model)
+    payload: dict[str, Any] = {
+        "current_markdown": body.current_markdown,
+        "new_messages": [m.model_dump() for m in body.messages],
+        "target_tokens": min(body.max_tokens, 16_000),
+    }
+    if body.format == "v2":
+        payload["format"] = "v2"
+        payload["mode"] = body.mode
     result = await run_single_turn(
         agent,
         user_id=body.user_id,
         consent_token="owner-chat-memory-preparation",  # noqa: S106 - not an access credential
-        prompt_parts=json.dumps(
-            {
-                "current_markdown": body.current_markdown,
-                "new_messages": [m.model_dump() for m in body.messages],
-                "target_tokens": min(body.max_tokens, 16_000),
-            },
-            ensure_ascii=False,
-        ),
+        prompt_parts=json.dumps(payload, ensure_ascii=False),
         timeout_seconds=90,
     )
-    return RewriteMemoryResponse.model_validate(result)
+    return schema.model_validate(result)

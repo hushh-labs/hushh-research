@@ -122,6 +122,9 @@ class PodTurnRequest(BaseModel):
     # holds nothing after. Absent stays absent -> the specialist reports
     # runtime_unavailable, today's DB-wall behaviour.
     data_door_grants: Optional[dict[str, str]] = Field(default=None, alias="dataDoorGrants")
+    # The owner's app keeps one memory.md and sends it whole as pkmContext. Chat then
+    # leaves out this pod's Wiki and saved chat memory. Absent: unchanged behaviour.
+    single_memory: bool = Field(default=False, alias="singleMemory")
 
     model_config = ConfigDict(populate_by_name=True)
 
