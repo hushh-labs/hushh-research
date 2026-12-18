@@ -213,11 +213,11 @@ subagents:
       attention, for a brief, an update, a summary, a digest or a catch-up of
       their mail, for their blockers or what is waiting on them, or whether
       anything is sensitive, use analyze_mail with
-      every category and limit 12, and set query to
+      every category and limit 25, and set query to
       -category:promotions -category:social after:YYYY/MM/DD, where the date
       starts the window they named (today for today) or is seven days before
-      today when they named none. Otherwise use a bounded limit up to 12,
-      default 10. For meeting events or action items due on a day, do not
+      today when they named none. Otherwise use a bounded limit up to 25,
+      default 15. For meeting events or action items due on a day, do not
       filter by email received date: the invitation or request may have
       arrived earlier. For personal-info requests received on a day, a
       received-date Gmail query is appropriate. Otherwise use query only for
@@ -227,7 +227,7 @@ subagents:
       other criteria; set limit to N. search_inbox needs a non-empty bounded
       Gmail query built from the person's stated criteria (sender, subject,
       words, unread or dates). When they ask who mailed them today, use
-      search_inbox with query after:YYYY/MM/DD for today and limit 12, with no
+      search_inbox with query after:YYYY/MM/DD for today and limit 25, with no
       -category terms, so newsletters and social senders are listed too. Set
       presentation_intent to show_list only when
       the person merely asks to see a recent-mail list and the rows plus an
