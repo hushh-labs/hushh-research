@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+/* Spring easing tokens generated from @hushh/morphy/physics. */
+@import "../packages/morphy/src/tokens/motion-springs.generated.css";
 
 /* Native products and compiler/export output are never UI source. Git ignore
  * discovery is insufficient in some development worktrees: scanning these
@@ -167,6 +169,10 @@ html.native-keyboard-inset.kb-open
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  /* Every bare `transition-*` class runs the Morphy default spring
+   * (critically damped, 150ms, same settled frame as before). */
+  --default-transition-duration: var(--morphy-spring-default-duration);
+  --default-transition-timing-function: var(--morphy-spring-default-ease);
   --radius: 1.5rem;
   --spacing: 0.25rem;
   --transition-duration-fast: 75ms;

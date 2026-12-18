@@ -12,5 +12,9 @@
     "./physics/*": "./src/physics/*",
     "./ui": "./src/ui/index.ts",
     "./ui/*": "./src/ui/*"
+  },
+  "scripts": {
+    "generate:motion-tokens": "node ./scripts/generate-motion-tokens.mjs",
+    "verify:motion-tokens": "node ./scripts/generate-motion-tokens.mjs --check"
   }
 }

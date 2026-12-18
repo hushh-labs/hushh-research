@@ -158,10 +158,16 @@ export function runClosedFormSpring(params: {
  * (response = 1.2 x visualDuration); `bounce` 0 is critically damped.
  */
 export const SPRING_PRESETS = {
+  /** Every other surface: critically damped, no bounce. The default for new motion. */
+  default: { visualDuration: 0.28, bounce: 0 },
   /** Side drawers and panes: critically damped, 0.38 s response, visually settled in ~0.45 s like UIKit drawers, no bounce. */
   drawer: { visualDuration: 0.32, bounce: 0, restDelta: 0.5, restSpeed: 10 },
-  /** Small controls such as the segmented thumb: quick response with a trace of overshoot. */
-  snappy: { visualDuration: 0.24, bounce: 0.06 },
+  /**
+   * Press-release of small controls only (segmented thumb, toggles, chips):
+   * the one preset with a trace of overshoot. Never use it for panes, sheets,
+   * pagers or anything that travels.
+   */
+  press: { visualDuration: 0.24, bounce: 0.06 },
 } as const satisfies Record<string, ClosedFormSpringOptions>;
 
 export type SpringPresetName = keyof typeof SPRING_PRESETS;
