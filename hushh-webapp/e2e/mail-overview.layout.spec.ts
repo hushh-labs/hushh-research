@@ -1039,7 +1039,7 @@ for (const width of [375, 1024]) {
   });
 }
 
-test("Shared Mail renders initials before its mailbox portrait, then keeps the same pair across surfaces", async ({ page }, testInfo) => {
+test("Shared Mail renders a cartoon face before its mailbox portrait, then keeps the same pair across surfaces", async ({ page }, testInfo) => {
   const photo = "https://lh3.googleusercontent.com/a-/fixture-receiver";
   let releasePortrait!: () => void;
   const portraitReady = new Promise<void>(resolve => { releasePortrait = resolve; });
@@ -1058,8 +1058,9 @@ test("Shared Mail renders initials before its mailbox portrait, then keeps the s
   const card = overview.getByTestId("attention-card").first();
   const sender = card.getByTestId("attention-sender-avatar");
   const receiver = card.getByTestId("attention-mailbox-avatar");
-  await expect(sender).toHaveText("DS");
-  await expect(receiver).toHaveText("NE");
+  await expect(sender.locator('[data-person-avatar="cartoon"]')).toHaveCount(1);
+  await expect(receiver.locator('[data-person-avatar="cartoon"]')).toHaveCount(1);
+  const senderFace = await sender.innerHTML();
   const box = await receiver.boundingBox();
   const senderColour = await sender.evaluate(node => getComputedStyle(node).backgroundColor);
   await card.getByRole("button", { name: "Dana Shaw · dana@example.test" }).hover();
@@ -1077,11 +1078,12 @@ test("Shared Mail renders initials before its mailbox portrait, then keeps the s
   const detail = page.getByTestId("attention-detail");
   await expect(detail.getByTestId("attention-mailbox-avatar").locator("img")).toHaveAttribute("src", photo);
   await expect(detail.getByTestId("attention-sender-avatar")).toHaveCSS("background-color", senderColour);
+  expect(await detail.getByTestId("attention-sender-avatar").innerHTML()).toBe(senderFace);
   await page.keyboard.press("Escape");
 
   await page.getByRole("tab", { name: "Follow-ups" }).click();
   const followup = page.getByRole("tabpanel", { name: "Follow-ups" }).getByTestId("attention-card").first();
-  await expect(followup.getByTestId("attention-sender-avatar")).toHaveText("DS");
+  expect(await followup.getByTestId("attention-sender-avatar").innerHTML()).toBe(senderFace);
   await expect(followup.getByTestId("attention-sender-avatar")).toHaveCSS("background-color", senderColour);
   await expect(followup.getByTestId("attention-mailbox-avatar").locator("img")).toHaveAttribute("src", photo);
 });

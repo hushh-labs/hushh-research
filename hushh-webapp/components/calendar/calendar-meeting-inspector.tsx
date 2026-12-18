@@ -135,8 +135,8 @@ export function CalendarMeetingInspector({ event, account, accountIds, zone, now
       </div> : null}
 
       {canChange && mode === "view" ? <div className={styles.pair}>
-        <button type="button" className={`${styles.btn} ${styles.btnSlate}`} disabled={disabled} aria-label={`Move ${event.title}`} onClick={() => setMode("move")}>Move</button>
         <button type="button" className={`${styles.btn} ${styles.btnRose}`} disabled={disabled} aria-label={`Cancel ${event.title}`} onClick={() => setMode("cancel")}>Cancel</button>
+        <button type="button" className={`${styles.btn} ${styles.btnSlate}`} disabled={disabled} aria-label={`Move ${event.title}`} onClick={() => setMode("move")}>Move</button>
       </div> : null}
 
       {canChange && mode === "move" ? <form className={styles.form} aria-label="Move meeting" onSubmit={submit => {

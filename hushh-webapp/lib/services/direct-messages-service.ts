@@ -58,6 +58,7 @@ export type DirectMessageConversation = {
   lastMessageAt: string | null;
   pinnedAt?: string | null;
   archivedAt?: string | null;
+  muted?: boolean;
   latestMessage: DirectMessage | null;
   unreadCount: number;
 };
@@ -245,6 +246,7 @@ function parseConversation(value: unknown): DirectMessageConversation | null {
     lastMessageAt: asTrimmedString(source.lastMessageAt),
     pinnedAt: asTrimmedString(source.pinnedAt),
     archivedAt: asTrimmedString(source.archivedAt),
+    muted: source.muted === true,
     latestMessage: parseMessage(source.latestMessage),
     unreadCount: asNonNegativeInt(source.unreadCount),
   };
