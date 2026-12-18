@@ -160,7 +160,7 @@ class LegacyEmailChatOperations:
 
     async def _run_tool_loop(self, *, user_id: str, contents: list) -> tuple[str, bool]:
         types = self._types
-        from hushh_mcp.operons.kai.llm import build_kai_generation_config
+        from hushh_mcp.operons.finance.llm import build_kai_generation_config
 
         config = build_kai_generation_config(
             types,

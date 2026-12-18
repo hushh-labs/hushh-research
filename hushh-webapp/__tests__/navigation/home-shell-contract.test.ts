@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { resolveTopShellMetrics } from "@/components/app-ui/top-shell-metrics";
-import { getKaiChromeState } from "@/lib/navigation/kai-chrome-state";
+import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import { resolveAppRouteLayout } from "@/lib/navigation/app-route-layout";
 import { ROUTES } from "@/lib/navigation/routes";
 

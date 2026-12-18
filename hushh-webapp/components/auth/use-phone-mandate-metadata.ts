@@ -1,6 +1,6 @@
 "use client";
 
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { ROUTES } from "@/lib/navigation/routes";
 
 export function usePhoneMandateMetadata(active: boolean, verificationStep: "phone" | "code" | "linked") {

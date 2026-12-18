@@ -127,7 +127,7 @@ vi.mock("@/lib/services/vault-service", () => ({
   VaultService: { invalidateVaultStateCache: mocks.invalidateVaultState, issueVaultOwnerToken: mocks.issueVaultOwnerToken },
 }));
 
-vi.mock("@/lib/kai/kai-financial-resource", () => ({
+vi.mock("@/lib/finance/finance-financial-resource", () => ({
   KaiFinancialResourceService: {
     hydrateFromSecureCache: vi.fn().mockResolvedValue(null),
     invalidate: vi.fn(),

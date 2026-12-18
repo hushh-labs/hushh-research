@@ -66,9 +66,10 @@ for (const width of [375, 1440]) {
     await page.locator("section").evaluate(el => el.style.setProperty("--infinity-shell-top-edge", "1"));
     for (const dark of [false, true]) {
       await page.evaluate(enabled => document.documentElement.classList.toggle("dark", enabled), dark);
-      const [opacity, gradient, pointerEvents] = await dim();
-      expect(opacity).toBe("1");
-      expect(gradient).toContain(`rgba(0, 0, 0, ${dark ? "0.28" : "0.12"})`);
+      // The veil eases in over 180ms; read it once it has settled.
+      await expect.poll(async () => (await dim())[0]).toBe("1");
+      const [, gradient, pointerEvents] = await dim();
+      expect(gradient).toContain(`rgba(0, 0, 0, ${dark ? "0.32" : "0.12"})`);
       expect(pointerEvents).toBe("none");
       const mask = await page.locator("[data-one-transcript-viewport]").evaluate(el => getComputedStyle(el).maskImage);
       expect(mask).toMatch(/^linear-gradient\(rgb\(0, 0, 0\) 0px/);
@@ -77,7 +78,7 @@ for (const width of [375, 1440]) {
         el.dataset.agentSurfaceMode = "puppy";
         el.style.setProperty("--infinity-puppy-top-edge", "0.5");
       });
-      expect((await dim())[0]).toBe("0.5");
+      await expect.poll(async () => (await dim())[0]).toBe("0.5");
       await page.locator("section").evaluate(el => { el.dataset.agentSurfaceMode = "one"; });
       const box = await header.boundingBox();
       expect(box).toMatchObject({ x: 0, y: 0, width });
@@ -280,7 +281,11 @@ for (const width of [375, 1440]) {
           });
         });
         await expect(page.locator("[data-one-transcript-viewport]")).toHaveAttribute("data-infinity-scroll-active", "true");
-        expect(edge).toBeGreaterThan(0);
+        // The first scroll event can land before the 180ms ease-in begins.
+        expect(edge).toBeGreaterThanOrEqual(0);
+        await expect.poll(() => page.locator(".agent-chat-header").evaluate(
+          header => Number(getComputedStyle(header, "::before").opacity),
+        )).toBeGreaterThan(0);
         expect((await promptBox.boundingBox())!.y).toBeCloseTo(24, -1);
         for (const theme of ["light", "dark"]) {
           await page.evaluate(theme => document.documentElement.classList.toggle("dark", theme === "dark"), theme);

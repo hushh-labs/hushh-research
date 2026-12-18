@@ -55,13 +55,14 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).not.toContain(
       '.agent-chat-header[data-one-centered-header="true"]::after',
     );
-    expect(styles).toContain("--one-chat-top-fade-skirt: 22px;");
+    expect(styles).toContain("--one-chat-top-fade-skirt: var(--top-veil-skirt, 12px);");
+    expect(styles).toContain("--top-veil-skirt: 12px;");
     expect(styles).toContain("--one-chat-top-fade-span: 44px;");
     expect(styles).toContain('[data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]');
     expect(styles).toContain('[data-one-transcript-viewport="true"][data-infinity-scroll-active="true"]');
     expect(styles).toContain('[data-infinity-scroll-self="true"][data-infinity-scroll-active="true"]');
     expect(styles).toContain("--infinity-mask-top-edge: var(--infinity-top-edge, 0);");
-    expect(styles).toContain("rgba(0, 0, 0, calc(1 - var(--infinity-mask-top-edge))) 0px");
+    expect(styles).toContain("rgba(0, 0, 0, calc(1 - var(--infinity-top-cut-0, 1) * var(--infinity-mask-top-edge))) 0px");
     expect(styles).toContain('--infinity-mask-top-edge: 0;');
     expect(styles).toContain("rgba(0, 0, 0, calc(1 - var(--infinity-bottom-edge, 0))) 100%");
     expect(styles).toContain(

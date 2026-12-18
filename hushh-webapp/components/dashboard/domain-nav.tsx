@@ -11,7 +11,7 @@ import { ROUTES } from "@/lib/navigation/routes";
 
 const domains = [
   {
-    name: "Kai",
+    name: "Finance",
     href: ROUTES.KAI_PORTFOLIO,
     icon: TrendingUp,
     status: "active" as const,

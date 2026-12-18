@@ -35,7 +35,7 @@ import { RouteSuspenseFallback } from "@/components/system/route-suspense-fallba
 import { VaultLockGuard } from "@/components/vault/vault-lock-guard";
 import { requestInfinityScrollScan } from "@/lib/morphy-ux/infinity-scroll-edge";
 import { appInteractionCoordinator } from "@/lib/interaction/interaction-intent-coordinator";
-import { VoiceSurfaceActivityBoundary } from "@/lib/kai/actions/voice-surface-activity";
+import { VoiceSurfaceActivityBoundary } from "@/lib/finance/actions/voice-surface-activity";
 import { ROUTES } from "@/lib/navigation/routes";
 import { useRedeemReferralAttribution } from "@/lib/referral/use-redeem-referral-attribution";
 
@@ -50,6 +50,51 @@ const PREWARM_ORDER: readonly PrimaryRetainedTabSlot[] = [
 
 const INITIAL_PREWARM_QUIET_MS = 450;
 const INTER_SLOT_PREWARM_MS = 220;
+
+export interface RetainedDeckAdmissionInput {
+  featureEnabled: boolean;
+  nativePresentation: boolean;
+  isVaultUnlocked: boolean;
+  userId: string | null;
+  isAuthenticated: boolean;
+  authLoading: boolean;
+  sessionVerificationRequired: boolean;
+  /** Owner admitted by the last fully settled session, held in memory only. */
+  admittedOwner: string | null;
+}
+
+export interface RetainedDeckAdmission {
+  enabled: boolean;
+  admittedOwner: string | null;
+}
+
+/**
+ * Decide whether the retained tab deck stays mounted.
+ *
+ * A short session recheck (Firebase re-reporting the same user, a transport
+ * blip) must not unmount every tab: that dropped cached chat and scroll and
+ * showed "Checking session..." on every return to a tab. While the same
+ * owner's recheck is in flight the deck stays mounted; each slot's
+ * VaultLockGuard still hides its content behind the privacy gate until the
+ * recheck settles. Vault lock, sign-out, a different owner, and native
+ * presentation still tear the deck down.
+ */
+export function resolveRetainedDeckAdmission(
+  input: RetainedDeckAdmissionInput,
+): RetainedDeckAdmission {
+  const closed = { enabled: false, admittedOwner: null };
+  if (!input.featureEnabled || input.nativePresentation) return closed;
+  if (!input.isVaultUnlocked || !input.userId) return closed;
+  const rechecking = input.authLoading || input.sessionVerificationRequired;
+  if (!rechecking) {
+    return input.isAuthenticated
+      ? { enabled: true, admittedOwner: input.userId }
+      : closed;
+  }
+  return input.admittedOwner === input.userId
+    ? { enabled: true, admittedOwner: input.userId }
+    : closed;
+}
 
 export function resolveRetainedPrimaryTabSlot(
   normalizedShellPathname: string,

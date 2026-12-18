@@ -48,25 +48,25 @@ vi.mock("@/lib/vault/vault-context", () => ({
     vaultOwnerToken: mocks.vaultOwnerToken,
   }),
 }));
-vi.mock("@/lib/kai/kai-financial-resource", () => ({
+vi.mock("@/lib/finance/finance-financial-resource", () => ({
   KaiFinancialResourceService: { readForAnswer: mocks.resource },
 }));
-vi.mock("@/lib/kai/plaid-vault/vault-sync", () => ({
+vi.mock("@/lib/finance/plaid-vault/vault-sync", () => ({
   connectVaultPlaid: mocks.connectPlaid,
 }));
-vi.mock("@/lib/kai/plaid-vault/wiki-posture-sync", () => ({
+vi.mock("@/lib/finance/plaid-vault/wiki-posture-sync", () => ({
   syncPlaidPostureToPersonalWikiBestEffort: mocks.wikiSync,
 }));
 vi.mock("@/lib/services/api-service", () => ({
   ApiService: { getKaiStockPreview: mocks.stockPreview },
 }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
 }));
 vi.mock("@/lib/agent/local-onboarding-actions", () => ({
   useLocalOnboardingActionHandler: vi.fn(),
 }));
-vi.mock("@/lib/kai/import/chat-statement-import", () => ({
+vi.mock("@/lib/finance/import/chat-statement-import", () => ({
   subscribeChatStatementImport: () => () => {},
   readChatStatementImport: () => mocks.importState,
   readChatStatementImportMeta: () => mocks.importMeta,
@@ -112,7 +112,7 @@ vi.mock("@/lib/advisor-review/service", () => ({
     history: mocks.advisorHistory,
   },
 }));
-vi.mock("@/components/kai/advisor/portfolio-agent-review", () => ({
+vi.mock("@/components/finance/advisor/portfolio-agent-review", () => ({
   PortfolioAgentReview: ({ onConnectAdvisor }: { onConnectAdvisor: () => void }) => (
     <div data-testid="inline-portfolio-agent-review">
       <span>Portfolio score 82/100</span>
@@ -122,7 +122,7 @@ vi.mock("@/components/kai/advisor/portfolio-agent-review", () => ({
     </div>
   ),
 }));
-vi.mock("@/components/kai/advisor/advisor-request-flow", () => ({
+vi.mock("@/components/finance/advisor/advisor-request-flow", () => ({
   AdvisorRequestFlow: ({
     onClose,
     onSent,
@@ -140,7 +140,7 @@ vi.mock("@/components/kai/advisor/advisor-request-flow", () => ({
     </div>
   ),
 }));
-vi.mock("@/components/kai/advisor/advisor-workspace", () => ({
+vi.mock("@/components/finance/advisor/advisor-workspace", () => ({
   AdvisorWorkspace: ({ id, onClose }: { id: string; onClose: () => void }) => (
     <div data-testid="mock-advisor-workspace" data-review-id={id}>
       <span>Advisor workspace {id}</span>
@@ -150,12 +150,12 @@ vi.mock("@/components/kai/advisor/advisor-workspace", () => ({
     </div>
   ),
 }));
-vi.mock("@/components/kai/sharing/finance-sharing-history-action", () => ({
+vi.mock("@/components/finance/sharing/finance-sharing-history-action", () => ({
   FinanceSharingHistoryAction: ({ label }: { label: string }) => <button type="button">{label}</button>,
 }));
-vi.mock("@/components/kai/charts/portfolio-allocation-bar", () => ({ PortfolioAllocationBar: () => null }));
-vi.mock("@/components/kai/charts/portfolio-history-chart", () => ({ PortfolioHistoryChart: () => null }));
-vi.mock("@/components/kai/performance/performance-strip", () => ({ PerformanceStrip: () => <div>PerformanceStrip</div> }));
+vi.mock("@/components/finance/charts/portfolio-allocation-bar", () => ({ PortfolioAllocationBar: () => null }));
+vi.mock("@/components/finance/charts/portfolio-history-chart", () => ({ PortfolioHistoryChart: () => null }));
+vi.mock("@/components/finance/performance/performance-strip", () => ({ PerformanceStrip: () => <div>PerformanceStrip</div> }));
 
 const SAMPLE_PORTFOLIO_RESOURCE = {
   isCurrent: () => true,
@@ -518,7 +518,7 @@ describe("Full in-chat Finance parity", () => {
     ];
     mocks.importState = { userId: "owner", offerId: "other-offer", phase: "processing" };
     const onRemove = vi.fn();
-    const { tryStartAttachedPortfolioImport } = await import("@/lib/kai/import/chat-statement-import");
+    const { tryStartAttachedPortfolioImport } = await import("@/lib/finance/import/chat-statement-import");
     const onImport = (localId: string, file: File) => {
       tryStartAttachedPortfolioImport({
         offerId: "composer-portfolio-import",
@@ -544,8 +544,8 @@ describe("Full in-chat Finance parity", () => {
   });
 
   it("accepts XLSX brokerage statements in upload validation, label display, and 1-tap composer import", async () => {
-    const { statementFileError } = await import("@/lib/kai/import/statement-upload");
-    const { portfolioImportLabel } = await import("@/components/kai/views/portfolio-display-facts");
+    const { statementFileError } = await import("@/lib/finance/import/statement-upload");
+    const { portfolioImportLabel } = await import("@/components/finance/views/portfolio-display-facts");
 
     const xlsxFile = new File(["xlsx-bytes"], "brokerage_holdings.xlsx", {
       type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
