@@ -209,7 +209,9 @@ async def test_adk_booking_link_review_and_confirmation(engine, monkeypatch, max
         args=args, tool_context=ctx
     )
     assert response["status"] == "success"
-    assert response["event"]["max_uses"] == max_uses
+    assert response["link"]["Uses"] == (
+        "Works for one booking" if max_uses == 1 else "Can be booked more than once"
+    )
     review = await engine.owner(
         owner, OwnerRequest(action="preview", id=response["directive"]["payload"]["reviewId"])
     )

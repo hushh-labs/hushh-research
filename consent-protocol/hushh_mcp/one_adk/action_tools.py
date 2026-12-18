@@ -5549,13 +5549,18 @@ async def run_app_action(
     )
     trusted_activation = flags["trustedActivationRequired"]
     needs_confirmation = flags["needsConfirmation"]
-    from hushh_mcp.one_adk.external_read_boundary import STATE_EXECUTION_SURFACE
+    from hushh_mcp.one_adk.external_read_boundary import (
+        STATE_EXECUTION_SURFACE,
+        owner_typed_turn_untainted,
+    )
 
-    if tool_context.state.get(STATE_EXECUTION_SURFACE) == "typed_chat" and is_navigation_action(
-        entry
-    ):
-        # Typed Chat is chat-first: stage cross-screen navigations behind an
-        # explicit tap card instead of silently ejecting the owner from Chat.
+    typed_navigation = tool_context.state.get(
+        STATE_EXECUTION_SURFACE
+    ) == "typed_chat" and is_navigation_action(entry)
+    if typed_navigation and not owner_typed_turn_untainted(tool_context):
+        # Opening a screen is one tap and one tap back, so the owner's own
+        # typed request runs it. Once this turn has read text the owner did
+        # not write, a navigation could be that text's idea: keep the card.
         needs_confirmation = True
     # Current backend-direct ids are governed by the ledger, so they take the
     # same directive-parking path as every other confirmation-required action.
@@ -5632,6 +5637,13 @@ async def run_app_action(
             if trusted_activation
             else f"The app will ask the user to confirm {label}."
             if needs_confirmation
+            # Typed chat opens the screen after the reply settles, so the
+            # reply is not lost and must not claim an outcome that is pending.
+            else (
+                f"The app opens {label} when your reply finishes. Say you are "
+                "opening it in a few words; do not say it is already open."
+            )
+            if typed_navigation
             else f"{label} is running now; tell the user what you did, briefly."
         ),
         "action_id": clean_id,
@@ -5654,6 +5666,11 @@ async def run_app_action(
             "propose it again, or claim that it completed before the app reports "
             "the result."
             if trusted_activation or needs_confirmation
+            else (
+                f"Say once that you are opening {label}, then end your reply. Do "
+                "not call this action again; the app opens it as your reply ends."
+            )
+            if typed_navigation
             else (
                 f"{label} is already running. Wait for its settlement before "
                 "saying it completed, say nothing further until that arrives, "
@@ -7158,6 +7175,7 @@ from hushh_mcp.one_adk.preferences_tools import (  # noqa: E402, F401
     check_or_enable_notifications,
     set_accent_color,
     set_agent_name,
+    set_queue_while_replying,
     set_reasoning_trace,
     set_theme,
 )

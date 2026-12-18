@@ -23,6 +23,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from hushh_mcp.services.pod_object_version import ABSENT, ObjectVersion
 
 from . import analysis_policy, catalog, transfers
+from . import purge as purging
 from .contracts import CHUNK_BYTES as CHUNK_BYTES
 from .contracts import MAX_FILE_BYTES, decode_metadata, display_name
 from .contracts import FilesRefused as FilesRefused
@@ -176,6 +177,8 @@ class FilesLibrary:
 
     async def stat(self, file_id: str) -> dict[str, Any]:
         entry, _ = await self._read(self._path(file_id))
+        if entry["state"] == purging.PURGING:
+            raise FilesRefused("FILES_NOT_FOUND", 404)
         return self.public(entry)
 
     async def put_chunk(self, file_id: str, index: int, data: bytes) -> dict[str, Any]:
@@ -210,6 +213,8 @@ class FilesLibrary:
     ) -> dict[str, Any]:
         path = self._path(file_id)
         entry, generation = await self._read(path)
+        if entry["state"] == "purging":
+            raise FilesRefused("FILES_NOT_FOUND", 404)
         if entry["revision"] != revision:
             raise FilesRefused("FILES_REVISION_CONFLICT")
         undo_fields = {
@@ -253,6 +258,9 @@ class FilesLibrary:
         entry.update(revision=revision + 1, updatedAt=int(time.time() * 1000))
         await self._write(path, entry, generation)
         return self.public(entry)
+
+    async def purge(self, file_id: str, *, revision: int) -> dict[str, Any]:
+        return await purging.purge(self, file_id, revision=revision)
 
     async def settings(self) -> dict[str, Any]:
         return await analysis_policy.settings(self)

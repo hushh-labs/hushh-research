@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { PrivateMailSessionProvider, usePrivateMailSession } from "../private-mail-session";
+import { PrivateMailSessionProvider, useMailOnScreen, usePrivateMailSession } from "../private-mail-session";
 import { readEncryptedOwnerUiRecord, writeEncryptedOwnerUiRecord } from "@/lib/storage/encrypted-owner-ui-cache";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
 
@@ -265,7 +265,7 @@ it("looks again soon when a conversation is still being verified, and not before
     mocks.tasks.mockResolvedValue({tasks: []});
     const answer = (recovering: boolean) => ({account: "A", attention: [], updates: [], coverage: {messages: 1}, verification: {threads: 1, recovering}});
     mocks.brief.mockResolvedValueOnce(answer(true)).mockResolvedValueOnce(answer(false)).mockResolvedValue(answer(false));
-    function Watch() { return <p>{"read:" + String(usePrivateMailSession()!.brief?.coverage.messages ?? "none")}</p>; }
+    function Watch() { useMailOnScreen(true); return <p>{"read:" + String(usePrivateMailSession()!.brief?.coverage.messages ?? "none")}</p>; }
     render(<PrivateMailSessionProvider><Watch /></PrivateMailSessionProvider>);
     await act(async () => { await vi.advanceTimersByTimeAsync(10); });
     expect(mocks.brief).toHaveBeenCalledTimes(1);

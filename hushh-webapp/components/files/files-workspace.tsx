@@ -41,6 +41,18 @@ import {
   type FilesMediaPreviewTarget,
 } from "./files-media-preview-sheet";
 import { PersonalWikiPanel } from "./personal-wiki-panel";
+import { FilesLinkNotice } from "./files-link-notice";
+import { FilesEmptyTrash } from "./files-delete-forever";
+import { useFileTextSave } from "@/lib/files/use-file-text-save";
+import { useFilesContentSearch } from "@/lib/files/use-files-content-search";
+import { FilesSearchResults } from "./files-search-results";
+import { useFilesRecent } from "@/lib/files/use-files-recent";
+import { FilesRecent } from "./files-recent";
+import {
+  classifyFileLinkFailure,
+  isFileLinkId,
+  type FileLinkProblem,
+} from "@/lib/files/file-link";
 import { BookOpen, Check, CheckCircle2, Loader2, Trash2, X } from "@/components/icons";
 import {
   FilesEntryRow,
@@ -80,12 +92,21 @@ export function FilesWorkspace({
   initialPage,
   onInitialSelectionConsumed,
   wakeRetryDelaysMs = FILES_WAKE_RETRY_DELAYS_MS,
+  initialFile,
+  initialAction,
+  onLinkCleared,
 }: {
   initialFolder?: string | null;
   initialDoc?: string | null;
   initialPage?: string | null;
   onInitialSelectionConsumed?: () => void;
   wakeRetryDelaysMs?: readonly number[];
+  /** `?file=<id>` from chat cards and shared links. */
+  initialFile?: string | null;
+  /** `?action=upload` from chat when nothing matched. */
+  initialAction?: string | null;
+  /** Drop link parameters from the URL once the person moves on. */
+  onLinkCleared?: () => void;
 } = {}) {
   const routeFolder = initialFolder ?? null;
   const routeDoc = initialDoc ?? null;
@@ -159,6 +180,19 @@ export function FilesWorkspace({
       )
       .slice(0, 5);
   }, [inWikiFolder, trash, trimmedQuery, userId]);
+  const contentHits = useFilesContentSearch({
+    query,
+    hosting,
+    owner: userId,
+    entries,
+    enabled: available && !trash && !inWikiFolder,
+  });
+  const recentItems = useFilesRecent({
+    hosting,
+    owner: userId,
+    entries,
+    enabled: available && !trash && parent === "root",
+  });
   const switchFilesSection = useCallback((value: "files" | "wiki") => {
     setSelectMode(false);
     setSelectedIds(new Set());
@@ -391,6 +425,147 @@ export function FilesWorkspace({
     },
   );
 
+  // One open path for rows and for links (chat cards, notifications).
+  const openEntry = (entryItem: FileEntry) => {
+    if (entryItem.kind === "folder") {
+      setFolders([
+        ...folders,
+        { id: entryItem.id, name: entryItem.name },
+      ]);
+      return;
+    }
+    if (
+      entryItem.kind === "file" &&
+      entryItem.state === "ready" &&
+      isPreviewableTextFilename(entryItem.name) &&
+      FilesService.readText
+    ) {
+      const warmText = userId
+        ? peekFilesTextCache(
+            userId,
+            entryItem.id,
+            entryItem.revision,
+          )
+        : null;
+      if (warmText !== null) {
+        setPreviewTarget({
+          kind: "file",
+          entry: entryItem,
+          text: warmText,
+        });
+        return;
+      }
+      const activeSignal = work.current.signal;
+      // Silent read-only open: never spam "Updating Files…" on reads.
+      void (async () => {
+        try {
+          const text = await FilesService.readText(
+            entryItem,
+            activeSignal,
+          );
+          activeSignal.throwIfAborted();
+          setPreviewTarget({
+            kind: "file",
+            entry: entryItem,
+            text,
+          });
+        } catch (error) {
+          if (!activeSignal.aborted) {
+            morphyToast.error(
+              error instanceof FilesLocalError
+                ? error.message
+                : "Could not open document.",
+            );
+          }
+        }
+      })();
+      return;
+    }
+    const mediaKind =
+      entryItem.kind === "file" && entryItem.state === "ready"
+        ? classifyMediaPreviewKind(entryItem.name, undefined, {
+            includeTextAndBinary: true,
+          })
+        : null;
+    if (mediaKind && typeof FilesService.readBytes === "function") {
+      const activeSignal = work.current.signal;
+      void (async () => {
+        try {
+          const maxBytes =
+            mediaKind === "video" ? 32 * 1024 * 1024 : 16 * 1024 * 1024;
+          const bytes = await FilesService.readBytes(
+            entryItem,
+            activeSignal,
+            maxBytes,
+          );
+          activeSignal.throwIfAborted();
+          setMediaPreview({ entry: entryItem, kind: mediaKind, bytes });
+        } catch (error) {
+          if (!activeSignal.aborted) {
+            morphyToast.error(
+              error instanceof FilesLocalError
+                ? error.message
+                : "Could not preview file.",
+            );
+          }
+        }
+      })();
+    }
+  };
+
+  // Links into Files (chat cards, the chat Upload offer, pasted URLs) must
+  // land on the file or say plainly why not; never a silent ordinary screen.
+  const routeFile = initialFile ?? null;
+  const [linkNotice, setLinkNotice] = useState<FileLinkProblem | "upload" | null>(
+    () => (initialAction === "upload" ? "upload" : null),
+  );
+  const [linkAttempt, setLinkAttempt] = useState(0);
+  const dismissedLink = useRef<string | null>(null);
+  const searchBox = useRef<HTMLDivElement>(null);
+  const openEntryRef = useRef(openEntry);
+  openEntryRef.current = openEntry;
+  useEffect(() => {
+    if (dismissedLink.current === `${routeFile}|${initialAction}`) return;
+    dismissedLink.current = null;
+    if (!routeFile) {
+      setLinkNotice(initialAction === "upload" ? "upload" : null);
+      return;
+    }
+    if (!isFileLinkId(routeFile)) {
+      setLinkNotice("missing");
+      return;
+    }
+    if (!available) return;
+    const controller = new AbortController();
+    setLinkNotice(null);
+    void FilesService.entry(routeFile, controller.signal)
+      .then((entry) => {
+        if (controller.signal.aborted) return;
+        if (entry.state === "trashed") {
+          setTrash(true);
+          morphyToast.info(`${entry.name} is in Trash. Restore it to use it again.`);
+          return;
+        }
+        openEntryRef.current(entry);
+      })
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted) setLinkNotice(classifyFileLinkFailure(error));
+      });
+    return () => controller.abort();
+  }, [routeFile, initialAction, available, linkAttempt]);
+  const clearLink = useCallback(() => {
+    dismissedLink.current = `${routeFile}|${initialAction}`;
+    setLinkNotice(null);
+    onLinkCleared?.();
+  }, [initialAction, onLinkCleared, routeFile]);
+
+  const saveFileText = useFileTextSave(
+    useCallback((saved: FileEntry, text: string) => {
+      setPreviewTarget({ kind: "file", entry: saved, text });
+      setEntries((current) => current.map((item) => (item.id === saved.id ? saved : item)));
+    }, []),
+  );
+
   const activeToasts = useRef<Set<string | number>>(new Set());
   useEffect(() => {
     const toasts = activeToasts.current;
@@ -518,6 +693,23 @@ export function FilesWorkspace({
                   <span>Waking your private library…</span>
                 </div>
               ) : null}
+              {linkNotice && !message ? (
+                <FilesLinkNotice
+                  notice={linkNotice}
+                  busy={busy}
+                  onOpenFiles={clearLink}
+                  onSearch={() => {
+                    clearLink();
+                    searchBox.current?.querySelector("input")?.focus();
+                  }}
+                  onRetry={() => setLinkAttempt((count) => count + 1)}
+                  onUpload={() => {
+                    clearLink();
+                    setResume(undefined);
+                    input.current?.click();
+                  }}
+                />
+              ) : null}
               {message ? (
                 <div
                   data-testid="files-retry-card"
@@ -574,7 +766,7 @@ export function FilesWorkspace({
                   onValueChange={(next) => switchFilesSection(next as "files" | "wiki")}
                 />
                 {!inWikiFolder ? (
-                  <div className="relative min-w-0">
+                  <div ref={searchBox} className="relative min-w-0">
                     <Search
                       className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground/75"
                       aria-hidden="true"
@@ -867,6 +1059,21 @@ export function FilesWorkspace({
                     onCancel={() => setEdit(null)}
                   />
                 ) : null}
+                {parent === "root" && !trimmedQuery ? (
+                  <FilesRecent
+                    items={recentItems}
+                    onOpenFile={(entryItem) => openEntryRef.current(entryItem)}
+                    onOpenWiki={(page) => {
+                      setSelectedWikiPageFromSearch(page.pageId);
+                      setFolders(WIKI_FOLDERS);
+                    }}
+                  />
+                ) : null}
+                <FilesSearchResults
+                  hits={contentHits}
+                  shownIds={new Set(visibleEntries.map((item) => item.id))}
+                  onOpen={(hit) => openEntryRef.current(hit)}
+                />
                 {wikiSearchHits.length > 0 ? (
                   <div className="bg-foreground/[0.015]" data-testid="files-wiki-search-hits">
                     <div className="px-3.5 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground sm:px-4">
@@ -956,90 +1163,7 @@ export function FilesWorkspace({
                         });
                         return;
                       }
-                      if (entryItem.kind === "folder") {
-                        setFolders([
-                          ...folders,
-                          { id: entryItem.id, name: entryItem.name },
-                        ]);
-                        return;
-                      }
-                      if (
-                        entryItem.kind === "file" &&
-                        entryItem.state === "ready" &&
-                        isPreviewableTextFilename(entryItem.name) &&
-                        FilesService.readText
-                      ) {
-                        const warmText = userId
-                          ? peekFilesTextCache(
-                              userId,
-                              entryItem.id,
-                              entryItem.revision,
-                            )
-                          : null;
-                        if (warmText !== null) {
-                          setPreviewTarget({
-                            kind: "file",
-                            entry: entryItem,
-                            text: warmText,
-                          });
-                          return;
-                        }
-                        const activeSignal = work.current.signal;
-                        // Silent read-only open: never spam "Updating Files…" on reads.
-                        void (async () => {
-                          try {
-                            const text = await FilesService.readText(
-                              entryItem,
-                              activeSignal,
-                            );
-                            activeSignal.throwIfAborted();
-                            setPreviewTarget({
-                              kind: "file",
-                              entry: entryItem,
-                              text,
-                            });
-                          } catch (error) {
-                            if (!activeSignal.aborted) {
-                              morphyToast.error(
-                                error instanceof FilesLocalError
-                                  ? error.message
-                                  : "Could not open document.",
-                              );
-                            }
-                          }
-                        })();
-                        return;
-                      }
-                      const mediaKind =
-                        entryItem.kind === "file" && entryItem.state === "ready"
-                          ? classifyMediaPreviewKind(entryItem.name, undefined, {
-                              includeTextAndBinary: true,
-                            })
-                          : null;
-                      if (mediaKind && typeof FilesService.readBytes === "function") {
-                        const activeSignal = work.current.signal;
-                        void (async () => {
-                          try {
-                            const maxBytes =
-                              mediaKind === "video" ? 32 * 1024 * 1024 : 16 * 1024 * 1024;
-                            const bytes = await FilesService.readBytes(
-                              entryItem,
-                              activeSignal,
-                              maxBytes,
-                            );
-                            activeSignal.throwIfAborted();
-                            setMediaPreview({ entry: entryItem, kind: mediaKind, bytes });
-                          } catch (error) {
-                            if (!activeSignal.aborted) {
-                              morphyToast.error(
-                                error instanceof FilesLocalError
-                                  ? error.message
-                                  : "Could not preview file.",
-                              );
-                            }
-                          }
-                        })();
-                      }
+                      openEntry(entryItem);
                     }}
                     onResume={(file) => {
                       setResume(file);
@@ -1075,7 +1199,15 @@ export function FilesWorkspace({
                     </div>
                   );
                 })}
-                {!visibleEntries.length && !wikiSearchHits.length && !message && !loading ? (
+                {trash && !loading && !message ? (
+                  <FilesEmptyTrash
+                    entries={visibleEntries}
+                    busy={busy}
+                    act={act}
+                    signal={work.current.signal}
+                  />
+                ) : null}
+                {!visibleEntries.length && !wikiSearchHits.length && !contentHits.length && !message && !loading ? (
                   <p className="p-6 text-sm text-muted-foreground">
                     {query
                       ? "No matching files or wiki notes found."
@@ -1185,6 +1317,7 @@ export function FilesWorkspace({
           busy={busy}
           initialMode="preview"
           onClose={() => setPreviewTarget(null)}
+          onSaveFile={hosting === "pod" ? saveFileText : undefined}
         />
         <FilesMediaPreviewSheet
           target={available ? mediaPreview : null}

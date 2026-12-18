@@ -515,6 +515,10 @@ OWNER_REACHABLE_PATHS = frozenset(
         "/api/one/pod/files/chunk",
         "/api/one/pod/files/complete",
         "/api/one/pod/files/mutate",
+        "/api/one/pod/files/recent",
+        "/api/one/pod/files/search",
+        "/api/one/pod/files/replace",
+        "/api/one/pod/files/purge",
         "/api/one/pod/files/chat-staging/create",
         "/api/one/pod/files/chat-staging/chunk",
         "/api/one/pod/files/chat-staging/complete",
@@ -648,6 +652,28 @@ def test_the_owner_reachable_surface_is_exactly_these_paths():
         f"newly reachable: {sorted(reachable - expected)}; "
         f"newly walled: {sorted(expected - reachable)}"
     )
+
+
+def test_file_actions_reach_the_route_and_still_need_the_owner(walled):
+    """Recent, search, save and delete forever pass the machine wall, so the app can
+    use them. A caller without the owner's session is refused exactly like a listing."""
+    from fastapi.testclient import TestClient
+
+    client = TestClient(pod_server.app, raise_server_exceptions=False)
+    entry = {"file_id": "0" * 32, "revision": 1}
+    listing = client.get("/api/one/pod/files/list")
+    assert listing.status_code in {401, 403, 503}
+    assert listing.json() != {"detail": "not found"}
+    for response in (
+        client.get("/api/one/pod/files/recent"),
+        client.get("/api/one/pod/files/search", params={"q": "plan"}),
+        client.post("/api/one/pod/files/replace", json={**entry, "text": "x"}),
+        client.post("/api/one/pod/files/purge", json={**entry, "confirmed": True}),
+    ):
+        assert (response.status_code, response.json()) == (
+            listing.status_code,
+            listing.json(),
+        ), response.request.url.path
 
 
 def test_every_memory_door_is_owner_reachable_over_http(walled):

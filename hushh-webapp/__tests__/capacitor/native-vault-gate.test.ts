@@ -21,7 +21,7 @@ it("keeps the hard Vault gate private, closed, and revision fenced", () => {
     acknowledgedEditRevision: 0,
     step: "create",
     title: "Set a lock",
-    description: "Only you can open what you save.",
+    description: "This password keeps your private information locked. Only you can open it.",
     password: "synthetic-private-passphrase",
     confirmation: "synthetic-private-passphrase",
     recoveryKeyInput: "",

@@ -144,12 +144,12 @@ export function locationConfirmActionLabel(params: {
     case "ask":
       return "Send location request";
     case "share_live":
-      if (params.shareMode === "static_pin") return "Send static pin";
+      if (params.shareMode === "static_pin") return "Send current location";
       if (params.shareMode === "task_bound") return "Share pickup location";
       if (params.includeEta) return "Share live location & ETA";
       return "Share live location";
     case "share_pin":
-      return "Send static pin";
+      return "Send current location";
     case "stop":
       return "Stop sharing";
     case "extend":
@@ -288,13 +288,21 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
     const target = targets.find(candidate => candidate.personUserId && candidate.personUserId === plan.personUserId);
     return plan.personDisplayLabel || target?.label || "";
   });
-  const uniquenessPool = rawNames.filter(Boolean);
+  const planned = new Set(plans.map(plan => plan.personUserId));
+  const uniquenessPool = [
+    ...rawNames.filter(Boolean),
+    ...targets.filter(target => target.personUserId && !planned.has(target.personUserId)).map(target => target.label),
+  ];
   const names = plans.map((plan, index) => {
     const target = targets.find(candidate => candidate.personUserId && candidate.personUserId === plan.personUserId);
     const rawName = rawNames[index];
     if (!rawName) return undefined;
     const name = stripUniqueMaskedPhone(rawName, uniquenessPool);
-    return !completed && target?.detail?.startsWith("Connection") && target.detail !== "Connection"
+    // The masked phone detail only tells apart people who share a name.
+    const sharesName = uniquenessPool.filter(
+      label => canonicalName(stripMaskedPhoneTail(label)) === canonicalName(name),
+    ).length > 1;
+    return !completed && sharesName && target?.detail?.startsWith("Connection") && target.detail !== "Connection"
       ? `${name} (${target.detail})` : name;
   })
     .filter((label): label is string => Boolean(label));
@@ -324,9 +332,10 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
   const duration = formatLocationDurationLabel(first.durationHours);
   const term = first.durationMode === "until_stopped" ? " until you stop" : duration ? ` for ${duration}` : "";
   const confirmButton = locationConfirmActionLabel(first);
-  const decisionPrompt = confirmButton
-    ? `? Tap ${confirmButton} to confirm, or Cancel.`
-    : "? Confirm below, or Cancel.";
+  const decision = confirmButton
+    ? `Tap ${confirmButton} to confirm, or Cancel.`
+    : "Confirm below, or Cancel.";
+  const decisionPrompt = `? ${decision}`;
   if (first.action === "view") return `${audience} already ${names.length === 1 ? "shares" : "share"} their location with you.`;
   const action = managementVerbs[first.action];
   if (action) {
@@ -363,10 +372,10 @@ export function locationPlanSentence(plans: readonly MainLocationPlan[], targets
         : term;
   return completed
     ? pin
-      ? `Sent your current location once as a static pin to ${audience}.`
+      ? `Sent your current location once to ${audience}. It does not update.`
       : `Shared your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}.`
     : pin
-      ? `Send your current location once as a static pin to ${audience}${includeDecision ? decisionPrompt : "."}`
+      ? `Send your current location once to ${audience}${includeDecision ? `? It will not update. ${decision}` : ". It will not update."}`
       : `Share your live location${precisionNote} with ${audience}${effectiveTerm}${taskNote}${etaNote}${includeDecision ? decisionPrompt : "."}`;
 }
 

@@ -1992,9 +1992,9 @@ function OwnerVaultFlow({
       step: nativeStep as NativeVaultGateFields["step"],
       title: step === "create" ? "Set a lock" : step === "unlock" ? "Unlock One" :
         step === "recovery" && recoveryKey ? "Save your recovery key" : step === "recovery" ? "Enter recovery key" : "Enable quicker unlock?",
-      description: step === "create" ? "Only you can open what you save." : step === "unlock"
+      description: step === "create" ? "This password keeps your private information locked. Only you can open it." : step === "unlock"
         ? shouldShowPassphraseUnlock ? "Enter your password." : "Confirm with your device."
-        : step === "recovery" && recoveryKey ? "Keep it somewhere only you can reach."
+        : step === "recovery" && recoveryKey ? "If you lose your password, this key is the only way back in. Save it somewhere safe and private. We can’t show it again."
         : step === "recovery" ? "Use this if your password is unavailable." : "Your password and recovery key still work.",
       password: step === "create" || step === "unlock" ? passphrase : "",
       confirmation: step === "create" ? confirmPassphrase : "",
@@ -2159,7 +2159,7 @@ function OwnerVaultFlow({
                    is merely how. The fields below still say "Password",
                    which is where that word belongs. */
                 title="Set a lock"
-                description="Only you can open what you save."
+                description="This password keeps your private information locked. Only you can open it."
                 setupPresentation={setupPresentation}
               />
               <div className={VAULT_FIELD_STACK_CLASS}>
@@ -2206,7 +2206,7 @@ function OwnerVaultFlow({
                       aria-pressed={showPassphrase}
                       title={showPassphrase ? "Hide password" : "Show password"}
                     >
-                      {showPassphrase ? <ProfilePanePreviewIcon size={18} /> : <ProfilePanePreviewOffIcon size={18} />}
+                      {showPassphrase ? <ProfilePanePreviewOffIcon size={18} /> : <ProfilePanePreviewIcon size={18} />}
                     </button>
                   </div>
               </div>
@@ -2253,7 +2253,7 @@ function OwnerVaultFlow({
                       aria-pressed={showConfirmPassphrase}
                       title={showConfirmPassphrase ? "Hide password" : "Show password"}
                     >
-                      {showConfirmPassphrase ? <ProfilePanePreviewIcon size={18} /> : <ProfilePanePreviewOffIcon size={18} />}
+                      {showConfirmPassphrase ? <ProfilePanePreviewOffIcon size={18} /> : <ProfilePanePreviewIcon size={18} />}
                     </button>
                   </div>
                 {createPassphraseHelperText && (
@@ -2398,7 +2398,7 @@ function OwnerVaultFlow({
                       aria-pressed={showPassphrase}
                       title={showPassphrase ? "Hide password" : "Show password"}
                     >
-                      {showPassphrase ? <ProfilePanePreviewIcon size={18} /> : <ProfilePanePreviewOffIcon size={18} />}
+                      {showPassphrase ? <ProfilePanePreviewOffIcon size={18} /> : <ProfilePanePreviewIcon size={18} />}
                     </button>
                   </div>
                 </div>
@@ -2600,19 +2600,14 @@ function OwnerVaultFlow({
                 user={user}
                 icon={Key}
                 title="Save your recovery key"
-                description={setupPresentation
-                  ? "If you forget your password, this key can help you get back in."
-                  : "Keep it somewhere only you can reach."}
+                description="If you lose your password, this key is the only way back in."
               />
 
-              <Alert data-vault-recovery-warning className="rounded-[18px] border-orange-500/30 bg-orange-500/10">
-                <Icon icon={AlertCircle} size="sm" className="text-orange-500" />
-                <AlertDescription className="text-[13.5px] leading-[1.4] text-orange-700 dark:text-orange-300">
-                  {setupPresentation
-                    ? "Save this now. You won't see it again."
-                    : "Save this now. It cannot be shown again."}
-                </AlertDescription>
-              </Alert>
+              {/* One plain line, no alert chrome: the warning is the content, not decoration.
+                  It must still say the key cannot be shown again. */}
+              <p data-vault-recovery-warning className="text-[13.5px] leading-[1.4] text-muted-foreground">
+                Save it somewhere safe and private. We can’t show it again.
+              </p>
 
               {!passphrase ? (
                 <div className={VAULT_FIELD_STACK_CLASS}>
