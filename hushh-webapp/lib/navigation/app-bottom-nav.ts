@@ -3,7 +3,7 @@ import {
   buildConsentCenterHref,
   buildRiaConsentManagerHref,
 } from "@/lib/consent/consent-sheet-route";
-import { activeKaiRouteTabFromPath } from "@/lib/navigation/kai-route-tabs";
+import { activeKaiRouteTabFromPath } from "@/lib/navigation/finance-route-tabs";
 import { activeRiaRouteTabFromPath } from "@/lib/navigation/ria-route-tabs";
 
 export type SharedBottomNavKey =

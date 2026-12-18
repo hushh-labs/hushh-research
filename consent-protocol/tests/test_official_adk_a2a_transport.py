@@ -126,7 +126,7 @@ def test_official_transport_does_not_expose_stored_tasks(monkeypatch, token):
         official_a2a, "_require_official_a2a", lambda: (*official_parts[:-1], with_seeded_store)
     )
     monkeypatch.setattr(
-        "hushh_mcp.agents.kai.agent.get_kai_agent",
+        "hushh_mcp.agents.finance.agent.get_kai_agent",
         lambda: LlmAgent(name="kai", model="fixture"),
     )
     app = official_a2a.create_kai_official_a2a_app()

@@ -248,7 +248,7 @@ export function RuntimeSecretSettingsCard({
       const message =
         error instanceof Error
           ? error.message
-          : "Couldn't update Kai model access.";
+          : "Couldn't update Finance model access.";
       toast.error(message);
     } finally {
       setSavingMode(false);

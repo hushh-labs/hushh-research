@@ -26,7 +26,7 @@ def test_admission_defaults_to_allow_so_one_routes_by_intent() -> None:
     # wired, authenticated, consent-bearing specialist from any conversational
     # screen. Consent + TrustLink still gate the call inside the specialist.
     assert is_one_delegate_admitted("/", "agent_nav") is True
-    assert is_one_delegate_admitted("/one/kai", "agent_location") is True
+    assert is_one_delegate_admitted("/one/finance", "agent_location") is True
     assert is_one_delegate_admitted("/one/consent", "agent_nav") is True
     assert is_one_delegate_admitted("/one/setup/finance", "agent_kai") is True
     # Unknown routes admit (nothing to block); an empty route stays None-compat.
@@ -41,6 +41,7 @@ def test_transitional_redirect_surfaces_block_delegation() -> None:
     # /agent is now a legacy redirect stub (the Alpaca OAuth return page was
     # removed with the Plaid vault), so it is the redirect example here.
     assert is_one_delegate_admitted("/agent", "agent_nav") is False
+    assert is_one_delegate_admitted("/one/kai", "agent_location") is False
     entry = resolve_route_orchestration_entry("/logout")
     assert entry is not None
     assert entry["delegation_policy"]["mode"] == "block_delegation"

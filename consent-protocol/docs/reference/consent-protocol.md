@@ -658,8 +658,8 @@ What reaches the model:
 - `consent-protocol/api/middleware.py` - Token validation dependencies
 - `consent-protocol/hushh_mcp/consent/token.py` - Token crypto + validation
 - `consent-protocol/api/routes/consent.py` - Consent endpoints
-- `consent-protocol/api/routes/kai/chat.py` - Chat endpoints
-- `consent-protocol/api/routes/kai/portfolio.py` - Portfolio endpoints
+- `consent-protocol/api/routes/finance/chat.py` - Chat endpoints
+- `consent-protocol/api/routes/finance/portfolio.py` - Portfolio endpoints
 
 ### Frontend
 

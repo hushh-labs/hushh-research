@@ -59,6 +59,7 @@ const STOCK_UI_FILES = new Set([
 const restrictedUiImports = [
   "@/components/app-ui/",
   "@/components/consent/",
+  "@/components/finance/",
   "@/components/kai/",
   "@/components/labs/",
   "@/components/profile/",
@@ -72,6 +73,7 @@ const restrictedUiImports = [
 const restrictedMorphyImports = [
   "@/components/app-ui/",
   "@/components/consent/",
+  "@/components/finance/",
   "@/components/kai/",
   "@/components/labs/",
   "@/components/profile/",

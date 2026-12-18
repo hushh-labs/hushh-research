@@ -51,7 +51,7 @@ vi.mock("@/lib/consent/use-consent-pending-summary-count", () => ({
 vi.mock("@/lib/feed/use-feed-unread-count", () => ({
   useFeedUnreadCount: () => notificationMock.feedUnreadCount,
 }));
-vi.mock("@/lib/stores/kai-session-store", () => ({
+vi.mock("@/lib/stores/finance-session-store", () => ({
   useKaiSession: kaiSessionMock.useKaiSession,
 }));
 

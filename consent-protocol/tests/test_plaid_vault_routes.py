@@ -17,8 +17,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.middleware import require_vault_owner_token
-from api.routes.kai import plaid_vault
-from api.routes.kai import router as kai_router
+from api.routes.finance import plaid_vault
+from api.routes.finance import router as kai_router
 from hushh_mcp.integrations.plaid import PlaidApiError, PlaidRuntimeConfig
 from hushh_mcp.services import owner_placement_guard
 
