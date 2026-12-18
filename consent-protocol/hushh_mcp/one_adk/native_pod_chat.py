@@ -16,6 +16,7 @@ from google.genai import types
 
 from hushh_mcp.one_adk import queued_input
 from hushh_mcp.one_adk.agui_turn_timing import TurnTiming, native_turn_timing
+from hushh_mcp.one_adk.encrypted_session_service import CLIENT_RUN_ID_KEY
 from hushh_mcp.one_adk.location_chat_proposal import STATE_LOCATION_CHAT_REVIEW
 from hushh_mcp.one_adk.mcp_call_approval import STATE_MCP_APPROVAL, supersede_unanswered_reviews
 from hushh_mcp.one_adk.mcp_pending_call import current_pending_handle, pending_resume_scope
@@ -59,6 +60,17 @@ class AdmittedNativePodTurn:
     decision: NativeMcpDecision | None = None
     portfolio_read: NativePortfolioContext | None = None
     plaid_read: NativePlaidContext | None = None
+
+
+def native_turn_run_config(turn: AdmittedNativePodTurn) -> RunConfig:
+    """Stamp a message turn's events with the request ``runId``.
+
+    The app resends a turn with the same request after a pod restart, and the
+    session store keeps the user message the first pod saved (see
+    ``CLIENT_RUN_ID_KEY``). A connector decision is never matched this way.
+    """
+    metadata = {CLIENT_RUN_ID_KEY: turn.run_id} if turn.decision is None else None
+    return RunConfig(streaming_mode=StreamingMode.SSE, custom_metadata=metadata)
 
 
 async def run_native_pod_chat(
@@ -188,7 +200,7 @@ async def run_native_pod_chat(
                                     invocation_id=invocation_id,
                                     new_message=message,
                                     state_delta=turn.state,
-                                    run_config=RunConfig(streaming_mode=StreamingMode.SSE),
+                                    run_config=native_turn_run_config(turn),
                                 )
                             ) as events:
                                 async for event in events:
