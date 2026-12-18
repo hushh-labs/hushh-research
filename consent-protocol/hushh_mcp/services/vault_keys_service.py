@@ -1558,9 +1558,11 @@ class VaultKeysService:
         passkey_provider: Optional[str] = None,
         passkey_device_label: Optional[str] = None,
         passkey_last_used_at: Optional[int] = None,
+        revoke_other_sessions_token: Optional[str] = None,
+        revoke_other_sessions_agent_id: Optional[str] = None,
     ) -> bool:
         """Add or update a single wrapper for an existing vault state."""
-        return await run_in_threadpool(
+        other_tokens, receipt_records = await run_in_threadpool(
             self._upsert_wrapper_sync,
             user_id=user_id,
             vault_key_hash=vault_key_hash,
@@ -1575,7 +1577,16 @@ class VaultKeysService:
             passkey_provider=passkey_provider,
             passkey_device_label=passkey_device_label,
             passkey_last_used_at=passkey_last_used_at,
+            revoke_other_sessions_token=revoke_other_sessions_token,
+            revoke_other_sessions_agent_id=revoke_other_sessions_agent_id,
         )
+        if receipt_records or other_tokens:
+            from hushh_mcp.services.consent_db import finalize_revoked_owner_sessions
+
+            await finalize_revoked_owner_sessions(
+                other_tokens, receipt_records, reason="passphrase_changed"
+            )
+        return True
 
     def _upsert_wrapper_sync(
         self,
@@ -1593,7 +1604,9 @@ class VaultKeysService:
         passkey_provider: Optional[str] = None,
         passkey_device_label: Optional[str] = None,
         passkey_last_used_at: Optional[int] = None,
-    ) -> bool:
+        revoke_other_sessions_token: Optional[str] = None,
+        revoke_other_sessions_agent_id: Optional[str] = None,
+    ) -> tuple[list[str], list[dict[str, Any]]]:
         db = self._get_db()
 
         user_id_clean = (user_id or "").strip()
@@ -1653,13 +1666,75 @@ class VaultKeysService:
             "updated_at": now_ms,
         }
 
-        upsert_result = (
-            db.table("vault_key_wrappers")
-            .upsert(data, on_conflict="user_id,method,wrapper_id")
-            .execute()
-        )
-        if not upsert_result.data:
-            raise RuntimeError(f"Wrapper upsert returned no rows for method '{method_norm}'.")
+        other_tokens: list[str] = []
+        receipt_records: list[dict[str, Any]] = []
+        if method_norm == "passphrase" and revoke_other_sessions_token is not None:
+            from hushh_mcp.services.consent_db import revoke_other_owner_sessions_on_connection
+
+            # Atomically persist the rotated passphrase wrapper and revoke all
+            # other active owner sessions in one DB transaction so a revocation
+            # failure rolls back the wrapper change and retries stay recoverable.
+            with db.engine.begin() as connection:
+                prior_row = (
+                    connection.execute(
+                        text(
+                            "SELECT encrypted_vault_key, salt, iv FROM vault_key_wrappers "
+                            "WHERE user_id = :user_id AND method = :method "
+                            "  AND wrapper_id = :wrapper_id LIMIT 1"
+                        ),
+                        {
+                            "user_id": user_id_clean,
+                            "method": wrapper["method"],
+                            "wrapper_id": wrapper["wrapper_id"],
+                        },
+                    )
+                    .mappings()
+                    .first()
+                )
+                connection.execute(
+                    text(
+                        "INSERT INTO vault_key_wrappers "
+                        "(user_id, method, wrapper_id, encrypted_vault_key, salt, iv, "
+                        " passkey_credential_id, passkey_prf_salt, passkey_rp_id, "
+                        " passkey_provider, passkey_device_label, passkey_last_used_at, "
+                        " created_at, updated_at) "
+                        "VALUES (:user_id, :method, :wrapper_id, :encrypted_vault_key, :salt, :iv, "
+                        " :passkey_credential_id, :passkey_prf_salt, :passkey_rp_id, "
+                        " :passkey_provider, :passkey_device_label, :passkey_last_used_at, "
+                        " :created_at, :updated_at) "
+                        "ON CONFLICT (user_id, method, wrapper_id) DO UPDATE SET "
+                        " encrypted_vault_key = EXCLUDED.encrypted_vault_key, "
+                        " salt = EXCLUDED.salt, "
+                        " iv = EXCLUDED.iv, "
+                        " passkey_credential_id = EXCLUDED.passkey_credential_id, "
+                        " passkey_prf_salt = EXCLUDED.passkey_prf_salt, "
+                        " passkey_rp_id = EXCLUDED.passkey_rp_id, "
+                        " passkey_provider = EXCLUDED.passkey_provider, "
+                        " passkey_device_label = EXCLUDED.passkey_device_label, "
+                        " passkey_last_used_at = EXCLUDED.passkey_last_used_at, "
+                        " updated_at = EXCLUDED.updated_at"
+                    ),
+                    data,
+                )
+                passphrase_changed = prior_row is not None and any(
+                    prior_row.get(col) != data[col] for col in ("encrypted_vault_key", "salt", "iv")
+                )
+                if passphrase_changed:
+                    other_tokens, receipt_records = revoke_other_owner_sessions_on_connection(
+                        connection,
+                        user_id_clean,
+                        preserve_token_id=revoke_other_sessions_token,
+                        preserve_agent_id=revoke_other_sessions_agent_id,
+                        reason="passphrase_changed",
+                    )
+        else:
+            upsert_result = (
+                db.table("vault_key_wrappers")
+                .upsert(data, on_conflict="user_id,method,wrapper_id")
+                .execute()
+            )
+            if not upsert_result.data:
+                raise RuntimeError(f"Wrapper upsert returned no rows for method '{method_norm}'.")
 
         logger.info(
             "✅ Upserted wrapper '%s' for user %s",
@@ -1667,7 +1742,7 @@ class VaultKeysService:
             self._mask_user_id(user_id_clean),
         )
         self._invalidate_vault_state_cache(user_id_clean)
-        return True
+        return other_tokens, receipt_records
 
     async def set_primary_method(
         self,

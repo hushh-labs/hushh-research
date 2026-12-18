@@ -49,7 +49,7 @@ def parse_usd_inr_chart(chart: dict[str, Any]) -> dict[str, Any] | None:
 
 
 async def fetch_usd_inr_rate() -> dict[str, Any]:
-    from hushh_mcp.operons.kai.fetchers import record_provider_request
+    from hushh_mcp.operons.finance.fetchers import record_provider_request
 
     timeout = httpx.Timeout(connect=4.0, read=8.0, write=8.0, pool=4.0)
     headers = {"User-Agent": "Hushh-Research/1.0 (eng@hush1one.com)"}

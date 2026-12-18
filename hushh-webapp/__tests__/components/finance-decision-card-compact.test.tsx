@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { DecisionCard } from "@/components/kai/views/decision-card";
+import { DecisionCard } from "@/components/finance/views/decision-card";
 
 
 const streamMocks = vi.hoisted(() => ({ listener: null as null | ((event: unknown) => void) }));
@@ -9,12 +9,12 @@ vi.mock("@/lib/services/debate-run-manager", () => ({ DebateRunManagerService: {
   subscribe: () => () => {}, subscribeHistory: () => () => {},
   subscribeRunEvents: (_run: string, listener: (event: unknown) => void) => { streamMocks.listener = listener; return () => {}; },
 } }));
-vi.mock("@/lib/kai/market-snapshot", () => ({
+vi.mock("@/lib/finance/market-snapshot", () => ({
   fetchLatestMarketSnapshot: async () => ({ last_price: 999, change_pct: 2, source: "newer-display-quote", observed_at: "2026-10-21T15:00:00Z" }),
   getLatestMarketSnapshotFromCache: () => ({ last_price: 999, change_pct: 2, source: "newer-display-quote", observed_at: "2026-10-21T15:00:00Z" }),
 }));
-vi.mock("@/lib/services/kai-service", () => ({ setKaiVaultOwnerToken: () => {} }));
-import { DebateStreamView } from "@/components/kai/debate-stream-view";
+vi.mock("@/lib/services/finance-service", () => ({ setKaiVaultOwnerToken: () => {} }));
+import { DebateStreamView } from "@/components/finance/debate-stream-view";
 
 describe("Finance detailed analysis", () => {
   it("keeps the active run status visible after streaming has attached", async () => {

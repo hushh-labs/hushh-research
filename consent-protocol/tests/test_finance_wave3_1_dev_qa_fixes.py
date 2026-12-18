@@ -5,15 +5,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
-from hushh_mcp.agents.kai.stock_committee_adk import _scrub_user_prose
+from hushh_mcp.agents.finance.stock_committee_adk import _scrub_user_prose
 from hushh_mcp.one_adk.finance_domain_toolset import (
     _compute_portfolio_optimizer_payload,
     _infer_observed_risk_profile,
     _normalize_financial_mirror,
 )
-from hushh_mcp.one_adk.semantic_prerouter import FINANCE_ROUTE_SPECS
 
 
 def test_scrub_user_prose_never_truncates_mid_word_or_mid_sentence() -> None:
@@ -136,7 +134,7 @@ def test_infer_observed_risk_profile_distinguishes_growth_vs_conservative() -> N
     assert _infer_observed_risk_profile(conservative_mirror) == "conservative"
 
 
-def test_finance_skill_and_prerouter_ground_upload_and_stock_holding_checks() -> None:
+def test_finance_skill_grounds_upload_and_stock_holding_checks() -> None:
     skill_path = (
         Path(__file__).resolve().parents[1]
         / "hushh_mcp"
@@ -152,13 +150,6 @@ def test_finance_skill_and_prerouter_ground_upload_and_stock_holding_checks() ->
     assert "FinancePortfolioUpload" in content
     assert "read_portfolio_context" in content
 
-    specs_by_id: dict[str, Any] = {spec.route_id: spec for spec in FINANCE_ROUTE_SPECS}
-    statement_slice = specs_by_id["finance.statement_import"].layer3_slice
-    verdict_slice = specs_by_id["finance.stock_verdict_debate"].layer3_slice
-    assert "FinancePortfolioUpload" in statement_slice
-    assert "show_portfolio_upload" not in statement_slice
-    assert "read_portfolio_context" in verdict_slice
-    assert "detail='expanded'" in verdict_slice
     assert 'detail="expanded"' in content
 
     from hushh_mcp.one_adk.portfolio_context_contract import (

@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LocationBus } from "@/lib/one-location/location-bus";
 
 const mocks = vi.hoisted(() => ({
   authUser: { uid: "user-123" } as { uid: string } | null,
@@ -700,6 +701,9 @@ describe("SavedLocationsSection", () => {
     expect(mocks.toastError).toHaveBeenCalledWith(
       "This place is already saved as Home. Choose a different place or remove it first.", { className: connectTypography.toast },
     );
+    expect(screen.getByTestId("save-location-error")).toHaveTextContent(
+      "This place is already saved as Home. Choose a different place or remove it first.",
+    );
     expect(
       screen.getByRole("dialog", { name: "Address details" }),
     ).toBeInTheDocument();
@@ -733,9 +737,62 @@ describe("SavedLocationsSection", () => {
         "This place is already saved as Home. Choose a different place or remove it first.", { className: connectTypography.toast },
       ),
     );
+    expect(screen.getByTestId("save-location-error")).toHaveTextContent(
+      "This place is already saved as Home. Choose a different place or remove it first.",
+    );
     expect(
       screen.getByRole("dialog", { name: "Address details" }),
     ).toBeInTheDocument();
+
+    // Editing an input clears the inline save error banner.
+    fireEvent.change(screen.getByLabelText(/Name it/i), {
+      target: { value: "Office HQ" },
+    });
+    expect(screen.queryByTestId("save-location-error")).not.toBeInTheDocument();
+  });
+
+  it("renders the inline permission recovery card instead of a dead-end toast when Add place is blocked", async () => {
+    const denied = new Error("Location permission was not granted.");
+    denied.name = "LocationPermissionDeniedError";
+    mocks.captureCurrentPosition.mockRejectedValueOnce(denied);
+
+    render(<SavedLocationsSection />);
+    await screen.findByText("Kasturba Road, Bengaluru");
+
+    fireEvent.click(screen.getByRole("button", { name: /add place/i }));
+
+    expect(
+      await screen.findByTestId("location-permission-recovery"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByTestId("location-permission-recovery-steps").querySelectorAll("li"),
+    ).toHaveLength(3);
+    expect(mocks.toastError).not.toHaveBeenCalled();
+
+    // Retrying from the recovery card invokes capture again and clears recovery on success.
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    expect(await screen.findByTestId("save-location-modal")).toBeInTheDocument();
+    expect(screen.queryByTestId("location-permission-recovery")).not.toBeInTheDocument();
+  });
+
+  it("scrolls an expanded saved place row into view and leaves bottom clearance above the Talk bar", async () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scrollIntoView,
+    });
+
+    render(<SavedLocationsSection />);
+    await screen.findByText("Kasturba Road, Bengaluru");
+    expect(screen.getByTestId("settings-saved-locations").className).toContain("pb-24");
+
+    fireEvent.click(screen.getByRole("button", { name: /Home/ }));
+
+    expect(scrollIntoView).toHaveBeenCalledWith({
+      block: "nearest",
+      behavior: "smooth",
+    });
   });
 
   it("removes the encrypted place from Settings", async () => {
@@ -758,5 +815,34 @@ describe("SavedLocationsSection", () => {
         id: "home",
       }),
     );
+  });
+
+  it("reuses the already-captured LocationBus position on Add place without re-capturing", async () => {
+    updateOneLocationControlState("user-123", (current) => ({
+      ...current,
+      selfPreviewEnabled: true,
+    }));
+    const busSpy = vi.spyOn(LocationBus, "getState").mockReturnValue({
+      status: "ready",
+      permission: "granted",
+      snapshot: {
+        latitude: 25.1825,
+        longitude: 75.8648,
+        accuracyM: 12,
+        capturedAt: "2026-12-17T22:00:00.000Z",
+        sourcePlatform: "web",
+      },
+      error: null,
+      snapshotOrigin: "fresh",
+    });
+    try {
+      render(<SavedLocationsSection />);
+      await screen.findByText("Kasturba Road, Bengaluru");
+      fireEvent.click(screen.getByRole("button", { name: /add place/i }));
+      expect(await screen.findByTestId("save-location-modal")).toBeInTheDocument();
+      expect(mocks.captureCurrentPosition).not.toHaveBeenCalled();
+    } finally {
+      busSpy.mockRestore();
+    }
   });
 });

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { ProfilePaymentsLink } from "@/components/profile/profile-account-link";
 import { useCommerceSession } from "@/components/consent/use-commerce-session";
 import { dispatchConsentStateChanged } from "@/lib/consent/consent-events";

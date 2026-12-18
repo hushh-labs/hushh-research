@@ -110,6 +110,8 @@ export function VirtualContactList<T>({
     return () => observer.disconnect();
   }, [measurePageScroll, scrollMode, virtualize]);
   const scrollMargin = pageScroll?.margin ?? 0;
+  const asCards = presentation === "cards";
+  const estimatedRowHeight = CONTACT_ROW_HEIGHT_PX + (asCards ? 0 : 1);
 
   const virtualizer = useVirtualizer({
     count: virtualize ? items.length : 0,
@@ -117,7 +119,7 @@ export function VirtualContactList<T>({
     getScrollElement: () => scrollMode === "page" ? pageScroll?.root ?? null : scrollRef.current,
     initialOffset: () => scrollMode === "page" ? pageScroll?.root.scrollTop ?? 0 : 0,
     scrollMargin,
-    estimateSize: () => CONTACT_ROW_HEIGHT_PX,
+    estimateSize: () => estimatedRowHeight,
     // Five rows of runway on each side: enough that a fast flick never shows
     // blank space, small enough that a 100-person list still mounts ~15 rows.
     overscan: 5,
@@ -135,11 +137,10 @@ export function VirtualContactList<T>({
       return previous?.key === instance.options.getItemKey(index) &&
         previous.size > 0
         ? previous.size
-        : CONTACT_ROW_HEIGHT_PX;
+        : estimatedRowHeight;
     },
   });
 
-  const asCards = presentation === "cards";
   // Stable component identity keeps the scroller, focus and observers mounted
   // through selection changes and the virtualizer's own scroll updates.
   const Shell = asCards ? Fragment : ContactGroup;

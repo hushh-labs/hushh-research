@@ -199,7 +199,7 @@ describe("One setup hub terminal action contract", () => {
       expect(hub).not.toContain(phrase);
     }
 
-    expect(hub).toContain("Only you can open what you save.");
+    expect(hub).toContain("This password keeps your private information locked. Only you can open it.");
     expect(hub).toContain("Not even we can read it.");
     // "Add" was the wrong verb for a list of things you SET UP, and the line
     // is the last thing read before "Finish setup".
@@ -216,7 +216,8 @@ describe("One setup hub terminal action contract", () => {
       "utf8",
     );
 
-    expect(source).toContain('size="prominent"');
+    expect(source).toContain('size = "prominent"');
+    expect(source).toContain('size={size}');
     expect(source).toContain("disabled={disabled}");
     expect(source).toContain("aria-disabled={isBlockedTappableAction || undefined}");
   });
@@ -335,8 +336,14 @@ describe("One setup hub terminal action contract", () => {
       "utf8",
     );
     expect(vaultFlow).toContain(
-      'description="Only you can open what you save."',
+      'description="This password keeps your private information locked. Only you can open it."',
     );
+    // The recovery key says why it matters, keeps the cannot-show-again warning,
+    // and never suggests a photo (cloud photo libraries are not a safe place).
+    expect(vaultFlow).toContain("If you lose your password, this key is the only way back in.");
+    expect(vaultFlow).toContain("We can’t show it again.");
+    expect(vaultFlow.toLowerCase()).not.toContain("photo");
+    expect(vaultFlow).not.toContain("<Alert data-vault-recovery-warning");
   });
 
   it("keeps AI access one tap from the hub instead of behind a prologue", () => {

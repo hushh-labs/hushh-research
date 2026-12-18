@@ -1,5 +1,9 @@
 // Synthetic owner and inert network boundaries; renders the production hub.
 import React from "react";
+import { CACHE_KEYS as liveCacheKeys } from "../../lib/services/cache-service";
+export { CACHE_TTL } from "../../lib/services/cache-service";
+export { PkmDomainManifestError } from "../../lib/services/personal-knowledge-model-service";
+export { isMarketInsightsEmptyError, MarketNewsSnapshotChangedError } from "../../lib/services/market-errors";
 const noop = () => {};
 const unavailable = async () => { throw new Error("Network disabled in layout fixture"); };
 const router = { replace: noop, push: noop, prefetch: noop };
@@ -24,12 +28,13 @@ export const usePublishVoiceSurfaceMetadata = noop;
 export const useLocalOnboardingActionHandler = noop;
 export const useOneConversationSession = () => noop;
 export const notifyGeminiRuntimeConfigurationChanged = noop;
+export const warmGeminiRuntimeConnection = unavailable;
 export const acknowledgeOneSetupExit = unavailable;
 export const PreVaultSensitiveDraftService = {};
 export const FinanceSetupDraftService = {};
 export const PostUnlockSyncService = {};
 export const PreVaultUserStateService = { getCachedBootstrapState: () => ({saved}), hasOneCloudProject: () => true, hasOneRuntimeChoice: (value: {saved:boolean}) => value.saved, bootstrapState: unavailable };
-export const CACHE_KEYS = { PRE_VAULT_BOOTSTRAP: (id:string) => `bootstrap:${id}` };
+export const CACHE_KEYS = { ...liveCacheKeys, PRE_VAULT_BOOTSTRAP: (id:string) => `bootstrap:${id}` };
 export const CacheService = {getInstance: () => ({subscribe: (listener: (event:{type:string;key:string}) => void) => {listeners.add(listener);return () => listeners.delete(listener);}})};
 /* eslint-disable @next/next/no-img-element -- Browser fixture preserves image geometry. */
 export default function Image({alt="",unoptimized:_unoptimized,...props}:React.ImgHTMLAttributes<HTMLImageElement> & {unoptimized?:boolean}) {return <img alt={alt} {...props} />;}

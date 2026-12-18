@@ -24,7 +24,7 @@ import {
 } from "@/lib/navigation/top-shell-tab-swipe-progress";
 import { useInteractionIntents } from "@/lib/interaction/interaction-intent-coordinator";
 import { beginRouteTransition } from "@/lib/morphy-ux/hooks/use-route-transition";
-import { resetKaiBottomChromeVisibility } from "@/lib/navigation/kai-bottom-chrome-visibility";
+import { resetKaiBottomChromeVisibility } from "@/lib/navigation/finance-bottom-chrome-visibility";
 import { scrollAppToTop } from "@/lib/navigation/use-scroll-reset";
 import { cn } from "@/lib/utils";
 
@@ -291,6 +291,7 @@ function TopShellTabsBody({
             : "h-full w-full",
         )}
         role="tablist"
+        data-tab-presentation={usesModuleSegmentedTabs ? "pill" : undefined}
       >
         {tabSet.tabs.map((tab, index) => {
           const isActive = tab.value === selectedValue;
@@ -314,7 +315,8 @@ function TopShellTabsBody({
               aria-current={isActive ? "page" : undefined}
               tabIndex={isActive ? 0 : -1}
               className={cn(
-                "relative z-10 flex h-full min-w-0 flex-1 items-center justify-center px-3 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-inset",
+                "relative z-10 flex min-w-0 flex-1 items-center justify-center px-3 outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-[color:var(--app-accent-ring)] focus-visible:ring-inset",
+                usesModuleSegmentedTabs ? "h-11 self-center" : "h-full",
                 usesCompactLabels && "px-0.5 sm:px-3",
                 tabSet.id === "consent" && "px-0.5 sm:px-3",
                 tabSet.id === "calendar" && "px-1 sm:px-3",

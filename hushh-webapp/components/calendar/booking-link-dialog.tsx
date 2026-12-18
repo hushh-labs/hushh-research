@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Capacitor } from "@capacitor/core";
 import { Check, Copy, Linkedin, Mail, MoreHorizontal, Share2, WhatsappLogo, XLogo } from "@/components/icons";
 import { Button } from "@/components/ui/button";
@@ -31,12 +31,22 @@ type BookingLinkDialogProps = {
   onSubmit: (fields: LinkFields) => void;
   onClose: () => void;
   onRestoreFocus: () => void;
+  /** The owner's existing links and booking requests, kept one tap away from the form and from a ready link. */
+  manage?: ReactNode;
+  manageCount?: number;
 };
 
-function LinkReady({ link, startSharing, onClose }: {
+/** The dialog's own section for links already made: collapsed until asked for. */
+function Manage({ children, count }: { children: ReactNode; count: number }) {
+  return <details className={styles.manage}><summary>Manage links{count ? ` (${count})` : ""}</summary><div className={styles.manageBody}>{children}</div></details>;
+}
+
+function LinkReady({ link, startSharing, onClose, manage, manageCount }: {
   link: Link;
   startSharing: boolean;
   onClose: () => void;
+  manage?: ReactNode;
+  manageCount: number;
 }) {
   const trayId = useId();
   const url = linkAddress(link);
@@ -102,12 +112,13 @@ function LinkReady({ link, startSharing, onClose }: {
       </button>}
     </div>}
     {sharing && shareFailed && <p className={styles.error} role="alert">Choose a share app above or copy the link.</p>}
+    {manage ? <Manage count={manageCount}>{manage}</Manage> : null}
     <div className={styles.actions}><Button type="button" variant="ghost" onClick={onClose}>Done</Button></div>
   </div>;
 }
 
 export function BookingLinkDialog({
-  busy, error, canCreate, unavailableMessage, link, startSharing, onSubmit, onClose, onRestoreFocus,
+  busy, error, canCreate, unavailableMessage, link, startSharing, onSubmit, onClose, onRestoreFocus, manage, manageCount = 0,
 }: BookingLinkDialogProps) {
   const ids = useId();
   const [duration, setDuration] = useState<LinkDuration>(30);
@@ -115,6 +126,7 @@ export function BookingLinkDialog({
   const [typed, setTyped] = useState<string | null>(null);
   const [kind, setKind] = useState<LinkPlaceKind>("google_meet");
   const [detail, setDetail] = useState("");
+  const [single, setSingle] = useState(false);
   const title = typed ?? defaultLinkTitle(duration);
   const needsDetail = kind !== "google_meet";
   const ready = canCreate && Boolean(title.trim()) && (!needsDetail || Boolean(detail.trim()));
@@ -122,14 +134,14 @@ export function BookingLinkDialog({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!ready || busy) return;
-    onSubmit({ title: title.trim(), duration_minutes: duration, location_config: { kind, value: needsDetail ? detail.trim() : "" } });
+    onSubmit({ title: title.trim(), duration_minutes: duration, location_config: { kind, value: needsDetail ? detail.trim() : "" }, ...(single ? { max_uses: 1 as const } : {}) });
   };
 
   return <Dialog modal open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <DialogContent className={`${styles.dialog} ${presentationStyles.portal} ${connectTypography.surface}`} data-one-type-scale="16-14-12" data-connect-type-scale="page"
       onCloseAutoFocus={event => { event.preventDefault(); onRestoreFocus(); }}
       onEscapeKeyDown={event => { if (busy) event.preventDefault(); }} onInteractOutside={event => { if (busy) event.preventDefault(); }}>
-      {link ? <LinkReady key={link.id} link={link} startSharing={startSharing} onClose={onClose} /> : <>
+      {link ? <LinkReady key={link.id} link={link} startSharing={startSharing} onClose={onClose} manage={manage} manageCount={manageCount} /> : <>
       <DialogHeader className={styles.header}><DialogTitle>New booking link</DialogTitle><DialogDescription>Guests pick a time that is free on your calendar.</DialogDescription></DialogHeader>
       <form className={styles.form} onSubmit={submit} aria-busy={busy}>
         <label className={styles.field} htmlFor={`${ids}-title`}><span>Title</span>
@@ -149,6 +161,10 @@ export function BookingLinkDialog({
             </label>)}
           </div>
         </fieldset>
+        <label className={styles.single}>
+          <span className={styles.singleCopy}><strong>Single use</strong><small>The link stops working after one booking.</small></span>
+          <input type="checkbox" role="switch" checked={single} disabled={busy} onChange={event => setSingle(event.target.checked)} />
+        </label>
         {needsDetail ? <label className={styles.field} htmlFor={`${ids}-detail`}><span>{DETAIL[kind].label}</span>
           <Input id={`${ids}-detail`} maxLength={500} value={detail} disabled={busy} placeholder={DETAIL[kind].placeholder} onChange={event => setDetail(event.target.value)} />
         </label> : null}
@@ -156,9 +172,10 @@ export function BookingLinkDialog({
         {error ? <p className={styles.error} role="alert">{error}</p> : null}
         <div className={styles.actions}>
           <Button type="button" variant="outline" disabled={busy} onClick={onClose}>Cancel</Button>
-          <Button type="submit" disabled={busy || !ready}>{busy ? "Creating…" : "Create link"}</Button>
+          <Button type="submit" size="flow" disabled={busy || !ready}>{busy ? "Creating…" : "Create link"}</Button>
         </div>
       </form>
+      {manage ? <Manage count={manageCount}>{manage}</Manage> : null}
       </>}
     </DialogContent>
   </Dialog>;

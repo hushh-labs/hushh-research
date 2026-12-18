@@ -12,7 +12,7 @@ import logging
 import time
 from collections import OrderedDict
 from copy import copy
-from typing import Any
+from typing import Any, NamedTuple
 
 from google.adk.tools import FunctionTool
 from google.adk.tools.base_toolset import BaseToolset
@@ -91,27 +91,52 @@ _MAX_DESCRIPTION_CHARS = 2_000
 # reconnecting or changing a vault configuration gives it a different key.
 # No credential, live toolset or callable authority is retained here.
 _DISCOVERY_RETRY_SECONDS = 60.0
-_DISCOVERY_FAILURES: OrderedDict[McpConnectionBinding, float] = OrderedDict()
+# Discovery runs before the model is called, so a retry of a connector that just
+# failed is charged to that reply. Keep those retries short. A full-length retry
+# still runs at the longer interval, so a slow but healthy service can return.
+_DISCOVERY_SHORT_RETRY_SECONDS = 1.5
+_DISCOVERY_FULL_RETRY_SECONDS = 600.0
+
+
+class _DiscoveryFailure(NamedTuple):
+    retry_at: float
+    full_retry_at: float
+
+
+_DISCOVERY_FAILURES: OrderedDict[McpConnectionBinding, _DiscoveryFailure] = OrderedDict()
 _DISCOVERY_FAILURE_LIMIT = 256
 
 
 def _discovery_retry_deferred(binding: McpConnectionBinding | None) -> bool:
     if binding is None:
         return False
-    retry_at = _DISCOVERY_FAILURES.get(binding)
-    if retry_at is None:
-        return False
-    if retry_at <= time.monotonic():
-        _DISCOVERY_FAILURES.pop(binding, None)
+    failure = _DISCOVERY_FAILURES.get(binding)
+    if failure is None or failure.retry_at <= time.monotonic():
         return False
     _DISCOVERY_FAILURES.move_to_end(binding)
     return True
 
 
+def _discovery_budget(binding: McpConnectionBinding | None, full: float) -> float:
+    """How long this turn may wait for the connector's tool list."""
+    failure = _DISCOVERY_FAILURES.get(binding) if binding is not None else None
+    if failure is None or failure.full_retry_at <= time.monotonic():
+        return full
+    return min(full, _DISCOVERY_SHORT_RETRY_SECONDS)
+
+
 def _defer_discovery_retry(binding: McpConnectionBinding | None) -> None:
     if binding is None:
         return
-    _DISCOVERY_FAILURES[binding] = time.monotonic() + _DISCOVERY_RETRY_SECONDS
+    now = time.monotonic()
+    previous = _DISCOVERY_FAILURES.get(binding)
+    # A short retry that failed again must not push the full-length one further out.
+    full_retry_at = (
+        previous.full_retry_at
+        if previous is not None and previous.full_retry_at > now
+        else now + _DISCOVERY_FULL_RETRY_SECONDS
+    )
+    _DISCOVERY_FAILURES[binding] = _DiscoveryFailure(now + _DISCOVERY_RETRY_SECONDS, full_retry_at)
     _DISCOVERY_FAILURES.move_to_end(binding)
     while len(_DISCOVERY_FAILURES) > _DISCOVERY_FAILURE_LIMIT:
         _DISCOVERY_FAILURES.popitem(last=False)
@@ -406,7 +431,8 @@ class RegisteredMcpToolset(BaseToolset):
                                 return note_unavailable(
                                     connector_id, display_name, _REASON_UNAVAILABLE
                                 )
-                            tools = await toolset.get_tools(context)
+                            async with asyncio.timeout(_discovery_budget(binding, per_connector)):
+                                tools = await toolset.get_tools(context)
                             if binding is not None:
                                 _DISCOVERY_FAILURES.pop(binding, None)
                     except asyncio.CancelledError:

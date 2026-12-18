@@ -119,6 +119,8 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
   );
   const [mailAccountBusyId, setMailAccountBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  // The sign-in that Google refused, so the message can offer it again.
+  const [failedSignIn, setFailedSignIn] = useState<{ connector: GoogleConnector; adding: boolean } | null>(null);
   const [handoff, setHandoff] = useState<PhoneHandoff | null>(null);
   const [backgroundConfig, setBackgroundConfig] = useState<PodBackgroundConfig>(DEFAULT_POD_BACKGROUND_CONFIG);
   const [backgroundBusy, setBackgroundBusy] = useState<GoogleConnector | null>(null);
@@ -256,7 +258,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     }
     const operation = {}; pending.current = operation;
     const current = isCurrent;
-    setBusy(connector); setMessage(''); setHandoff(null);
+    setBusy(connector); setMessage(''); setHandoff(null); setFailedSignIn(null);
     try {
       const outcome = await connectGoogleConnector(connector, {
         ...(connector === 'calendar' ? { includeCalendarList: true } : {}),
@@ -266,7 +268,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (!current()) return;
       if (!outcome.ok) {
         if ('handoff' in outcome) setHandoff(outcome.handoff);
-        else setMessage(connectRefusalMessage(outcome.code, LABELS[connector]));
+        else { setMessage(connectRefusalMessage(outcome.code, LABELS[connector])); setFailedSignIn({ connector, adding: false }); }
         return;
       }
       if (outcome.legacyCleanup === 'unconfirmed') setMessage('Google connected. The previous connection still needs verification.');
@@ -278,7 +280,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     if (!enabled || !isCurrent() || pending.current) return;
     const operation = {}; pending.current = operation;
     const current = isCurrent;
-    setBusy(connector); setMessage(''); setHandoff(null);
+    setBusy(connector); setMessage(''); setHandoff(null); setFailedSignIn(null);
     try {
       const outcome = await connectGoogleConnector(connector, {
         ...(connector === 'calendar' ? { includeCalendarList: true } : {}),
@@ -289,7 +291,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       if (!current()) return;
       if (!outcome.ok) {
         if ('handoff' in outcome) setHandoff(outcome.handoff);
-        else setMessage(connectRefusalMessage(outcome.code, LABELS[connector]));
+        else { setMessage(connectRefusalMessage(outcome.code, LABELS[connector])); setFailedSignIn({ connector, adding: true }); }
         return;
       }
       if (current()) await refresh({ force: true, includeAccounts: true });
@@ -297,6 +299,11 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
     finally { if (pending.current === operation) { pending.current = null; if (current()) setBusy(null); } }
   };
   const addMailAccount = () => addConnectorAccount('gmail');
+  // Try again repeats the exact sign-in that failed: adding an account stays
+  // adding one, so the person never has to find the right button again.
+  const retrySignIn = failedSignIn
+    ? () => { void (failedSignIn.adding ? addConnectorAccount(failedSignIn.connector) : run(failedSignIn.connector, false)); }
+    : null;
   const reconnectConnectorAccount = async (connector: GoogleConnector, account: PrivateGoogleAccount) => {
     if (account.custody === 'hub' || account.connectorId !== connector) return;
     if (!enabled || !isCurrent() || pending.current) return;
@@ -414,7 +421,7 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
       const changesAllowed = connector === "calendar" ? calendarAccess?.manage
         : managed[connector] && (!primary || primary.capabilities.manage);
       return changesAllowed
-        ? `${lead} · changes allowed after your confirmation`
+        ? `${lead} · can make changes you approve`
         : `${lead} · reading only`;
     })();
     const lockedDown = backgroundConfig.sessionOnlyLockdown;
@@ -436,12 +443,12 @@ export function usePrivateGoogleConnectorsModel({ open, visitKey }: { open: bool
         description: lockedDown
           ? 'Paused while Session-only lockdown is on in Hosting.'
           : bgEnabled
-            ? 'On · Quietly prepares drafts and durable takeaways while you are away.'
-            : 'Off · Used only when you ask in chat.',
+            ? 'Prepares drafts and saves useful information while you’re away.'
+            : 'Used only when you ask in chat.',
         change: (next: boolean) => { void changeBackgroundPrep(connector, next); },
       } };
   });
-  return { open, enabled, entries, busy, accountsByConnector, mailAccounts, mailAccountBusyId, addConnectorAccount, addMailAccount, reconnectConnectorAccount, reconnectMailAccount, requestDisconnect, confirmation, message, handoff, refresh, run, transition, isCurrent };
+  return { open, enabled, entries, busy, accountsByConnector, mailAccounts, mailAccountBusyId, addConnectorAccount, addMailAccount, reconnectConnectorAccount, reconnectMailAccount, requestDisconnect, confirmation, message, retrySignIn, handoff, refresh, run, transition, isCurrent };
 }
 
 export type PrivateGoogleConnectorsModel = ReturnType<typeof usePrivateGoogleConnectorsModel>;

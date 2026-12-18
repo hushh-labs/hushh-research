@@ -52,6 +52,7 @@ import type { NativeProfilePage } from "@/lib/capacitor/native-drawers";
 import { PROFILE_LABELS, profileMenuGroups, type ProfileMenuActions } from "./profile-menu-model";
 import { VaultMethodsPanel } from "@/components/profile/vault-methods-panel";
 import { PaymentsAndEarnings } from "@/components/consent/payments-and-earnings";
+import { ConsentSharingRevokeDialog } from "@/components/consent/consent-sharing-revoke-dialog";
 import { useProfileVaultMethodsModel } from "./use-profile-vault-methods-model";
 import { useNativeVaultMethods } from "./use-native-vault-methods";
 import { NativeVaultPasswordEditor } from "./native-vault-password-editor";
@@ -94,7 +95,7 @@ import {
   ProfileStackNavigator,
   type ProfileStackEntry,
 } from "@/components/profile/profile-stack-navigator";
-import { ProfileKaiPreferencesPanel } from "@/components/profile/profile-kai-preferences-panel";
+import { ProfileKaiPreferencesPanel } from "@/components/profile/profile-finance-preferences-panel";
 import { CommunicationPreferencesSection } from "@/components/profile/communication-preferences-section";
 import { AccountCloudCleanup } from "@/components/profile/account-cloud-cleanup";
 import { accountCleanupProvider } from "@/lib/services/account-cloud-cleanup";
@@ -129,8 +130,8 @@ import { ProfileAvatarEditor } from "@/components/profile/profile-avatar-editor"
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
-  DialogContent,
   DialogDescription,
+  DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -149,8 +150,8 @@ import { PhoneVerificationFlow } from "@/components/auth/phone-verification-flow
 import { phoneRecoveryHandoff } from "@/components/auth/use-phone-recovery-handoff";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
-import { VOICE_CONFIRM_DATA_KEY } from "@/lib/kai/actions/voice-action-card";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+import { VOICE_CONFIRM_DATA_KEY } from "@/lib/finance/actions/voice-action-card";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { useStepProgress } from "@/lib/progress/step-progress-context";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { currentPkmInvalidationEpoch } from "@/lib/cache/pkm-invalidation-epoch";
@@ -207,6 +208,8 @@ import {
 import { usePersonaState } from "@/lib/persona/persona-context";
 import { Icon } from "@/lib/morphy-ux/ui";
 import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { Button as ActionButton } from "@/components/ui/button";
+import { TaskAlertDialogContent, TaskDialogContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
 import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
 import { getProvider, ProviderIcon } from "@/components/profile/provider-identity";
 import { EmailIdentityMark } from "@/components/app-ui/email-identity-mark";
@@ -274,7 +277,7 @@ import type { VaultMethod } from "@/lib/services/vault-method-service";
 import {
   usePublishVoiceSurfaceMetadata,
   useVoiceSurfaceControlTracking,
-} from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/voice-surface-metadata";
 import {
   PersonalKnowledgeModelService,
   type PersonalKnowledgeModelMetadata,
@@ -575,6 +578,15 @@ function ProfilePageContent({
   >("profile_data");
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [cloudCleanupProvider, setCloudCleanupProvider] = useState<"azure" | "gcp" | null>(null);
+  // Every stop confirms first, here as in the Consent list, detail and History.
+  const [pendingAccessStop, setPendingAccessStop] = useState<{
+    scope: string;
+    requestId: string | null;
+    counterpartId: string | null;
+    isPaid: boolean;
+    counterpartLabel: string;
+    informationLabel: string | null;
+  } | null>(null);
   const cloudCleanupRequired = cloudCleanupProvider !== null;
   useEffect(() => { setCloudCleanupProvider(null); }, [applicationOwnerId]);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -1311,7 +1323,7 @@ function ProfilePageContent({
       if (!handleEditFinancialContextEntry(entity)) return;
       setNativeContextError(null); setNativeContextOpen(true);
     },
-    revoke: scope => handleRevoke(scope, undefined, { quiet: true }),
+    revoke: grant => handleRevoke(grant.scope, grant.requestId, { quiet: true, counterpartId: grant.counterpartUserId ?? null }),
   });
   useBackLayer(pathname, nativeMemoryActive && !nativeMemoryWebBody && nativeMemory.nested ? 3 : 0, nativeMemory.back,
     isPanePresentation ? { profile_pane: "1" } : undefined);
@@ -3810,7 +3822,7 @@ function ProfilePageContent({
         <SettingsRow
           icon={PROFILE_ICONS.reset}
           iconTone="capability"
-          className="profile-account-reset-row"
+          tone="destructive"
           title="Reset account"
           description={resetRowDescription}
           chevron
@@ -4237,8 +4249,12 @@ function ProfilePageContent({
         />
       </SettingsGroup>
       {gmail.statusError ? (
-        <SurfaceInset className="px-3.5 py-3.5 text-sm text-destructive sm:px-4 sm:py-4">
-          {gmail.statusError}
+        <SurfaceInset className="space-y-2 px-3.5 py-3.5 text-sm text-muted-foreground sm:px-4 sm:py-4">
+          <p>{gmail.statusError}</p>
+          <ActionButton type="button" variant="secondary" size="action" disabled={gmail.loadingStatus}
+            onClick={() => void gmail.refreshStatus({ force: true })}>
+            Try again
+          </ActionButton>
         </SurfaceInset>
       ) : null}
     </div>
@@ -4614,7 +4630,36 @@ function ProfilePageContent({
             <PkmAccessConnectionDetailPanel
               connection={selectedConnection}
               onRevokeAccess={async (scope) => {
-                await handleRevoke(scope);
+                const grant = selectedConnection.grants.find(
+                  (candidate) => candidate.scope === scope,
+                );
+                setPendingAccessStop({
+                  scope,
+                  requestId: grant?.requestId ?? null,
+                  counterpartId: grant?.counterpartUserId ?? null,
+                  isPaid: grant?.isPaid === true,
+                  counterpartLabel: selectedConnection.requesterLabel,
+                  informationLabel:
+                    grant?.readableAccessLabel || grant?.domainTitle || null,
+                });
+              }}
+            />
+            <ConsentSharingRevokeDialog
+              open={pendingAccessStop !== null}
+              onOpenChange={(open) => {
+                if (!open) setPendingAccessStop(null);
+              }}
+              counterpartLabel={pendingAccessStop?.counterpartLabel ?? "this person"}
+              informationLabel={pendingAccessStop?.informationLabel ?? null}
+              isPaid={pendingAccessStop?.isPaid ?? false}
+              onConfirm={() => {
+                const stop = pendingAccessStop;
+                setPendingAccessStop(null);
+                if (stop) {
+                  void handleRevoke(stop.scope, stop.requestId, {
+                    counterpartId: stop.counterpartId,
+                  });
+                }
               }}
             />
           </div>
@@ -4732,6 +4777,7 @@ function ProfilePageContent({
               icon={PROFILE_ICONS.signOut}
               iconTone="capability"
               title="Sign out"
+              tone="destructive"
               description="Sign out on this device."
               onClick={() => void handleSignOut()}
               chevron
@@ -4797,6 +4843,7 @@ function ProfilePageContent({
     preferences: openPreferencesPanel,
     security: openSecurityPanel,
     devices: () => openVaultBackedPanel("security", "trusted-devices"),
+    consent: () => router.push(ROUTES.CONSENTS),
     connectors: () => openVaultBackedPanel("connectors"),
     invite: () => updateProfileView({ panel: "referrals", detail: null }, "push"),
     support: () => updateProfileView({ panel: "support", detail: null }, "push"),
@@ -4891,14 +4938,16 @@ function ProfilePageContent({
         open={passphraseDialogOpen && (!vaultNativeActive || nativeVaultPasswordFallback)}
         onOpenChange={(open) => { if (!open) vaultMethods.closePassword(); }}
       >
-        <DialogContent className="w-[calc(100%-1rem)] max-h-[calc(100svh-1rem)] overflow-y-auto sm:max-w-md">
-          <DialogTitle>Change password</DialogTitle>
-          <DialogDescription>
-            Set a new password for Vault unlock. Your passkey and biometric
-            methods stay active.
-          </DialogDescription>
-          <div className="space-y-3 pt-2">
+        <TaskDialogContent size="form">
+          <DialogHeader>
+            <DialogTitle>Change password</DialogTitle>
+            <DialogDescription>
+              Set a new password for Vault unlock. Your passkey and biometric methods stay active.
+            </DialogDescription>
+          </DialogHeader>
+          <TaskSurfaceBody className="space-y-3">
             <Input
+              className="h-11"
               type="password"
               placeholder="New password (min 8 characters)"
               autoComplete="new-password"
@@ -4906,6 +4955,7 @@ function ProfilePageContent({
               onChange={(event) => vaultMethods.editPassword("password", event.target.value)}
             />
             <Input
+              className="h-11"
               type="password"
               placeholder="Confirm password"
               autoComplete="new-password"
@@ -4913,18 +4963,17 @@ function ProfilePageContent({
               onChange={(event) => vaultMethods.editPassword("confirmation", event.target.value)}
             />
             <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:items-center sm:justify-end">
-              <Button
-                variant="none"
-                effect="fade"
-                size="default"
+              <ActionButton
+                variant="secondary"
+                size="action"
                 className="w-full sm:w-auto"
                 onClick={vaultMethods.closePassword}
                 disabled={switchingVaultMethod}
               >
                 Cancel
-              </Button>
-              <Button
-                size="default"
+              </ActionButton>
+              <ActionButton
+                size="flow"
                 className="w-full sm:w-auto"
                 disabled={
                   switchingVaultMethod ||
@@ -4934,10 +4983,10 @@ function ProfilePageContent({
                 onClick={() => void vaultMethods.savePassword()}
               >
                 {switchingVaultMethod ? "Saving..." : "Save new password"}
-              </Button>
+              </ActionButton>
             </div>
-          </div>
-        </DialogContent>
+          </TaskSurfaceBody>
+        </TaskDialogContent>
       </Dialog>
 
       <AlertDialog
@@ -5106,20 +5155,14 @@ function ProfilePageContent({
       {presentation !== "native-page" ? vaultOverlays : null}
 
       <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
-        <AlertDialogContent
-          className={cn(
-            "w-[calc(100%-1rem)] sm:max-w-lg",
-            cloudCleanupRequired && "max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain",
-            !cloudCleanupRequired && accountStyles.accountDialogCompact,
-            !cloudCleanupRequired && isPanePresentation && accountStyles.accountDialog,
-            !cloudCleanupRequired && isPanePresentation && accountStyles.dangerDialog,
-          )}
+        <TaskAlertDialogContent taskSize={cloudCleanupRequired ? "form" : "confirm"}
+          className={cloudCleanupRequired ? "overflow-y-auto overscroll-contain" : undefined}
           overlayClassName={
             !cloudCleanupRequired && isPanePresentation ? accountStyles.accountDialogOverlay : undefined
           }
         >
           <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2 text-[color:var(--app-destructive)]">
+            <AlertDialogTitle className="flex items-center gap-2">
               <Icon icon={AlertTriangle} size="md" />
               {deleteDialogTitle}
             </AlertDialogTitle>
@@ -5134,14 +5177,14 @@ function ProfilePageContent({
             onFinish={handleDeleteAccount} onLeave={handleSignOut} /> : null}
           <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
             <AlertDialogCancel
-              className="w-full sm:w-auto"
+              size="action"
               disabled={isDeleting}
             >
               {cloudCleanupRequired ? "Close" : "Cancel"}
             </AlertDialogCancel>
             <AlertDialogAction
               variant="destructive"
-              className="min-h-10 w-full px-4 py-2 text-center leading-tight sm:w-auto sm:min-w-[10rem]"
+              size="flow"
               onClick={(event) => {
                 event.preventDefault();
                 void handleDeleteAccount();
@@ -5152,16 +5195,11 @@ function ProfilePageContent({
               {isDeleting ? "Deleting..." : "Delete account"}
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
 
       <AlertDialog open={showResetConfirm} onOpenChange={setShowResetConfirm}>
-        <AlertDialogContent
-          className={cn(
-            "w-[calc(100%-1rem)] sm:max-w-lg",
-            accountStyles.accountDialogCompact,
-            isPanePresentation && accountStyles.accountDialog,
-          )}
+        <TaskAlertDialogContent taskSize="confirm"
           overlayClassName={
             isPanePresentation ? accountStyles.accountDialogOverlay : undefined
           }
@@ -5177,14 +5215,14 @@ function ProfilePageContent({
           </AlertDialogHeader>
           <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row">
             <AlertDialogCancel
-              className="w-full sm:w-auto"
+              size="action"
               disabled={isResetting}
             >
               Cancel
             </AlertDialogCancel>
             <AlertDialogAction
-              variant="default"
-              className="min-h-10 w-full px-4 py-2 text-center leading-tight sm:w-auto sm:min-w-[10rem]"
+              variant="destructive"
+              size="flow"
               onClick={(event) => {
                 event.preventDefault();
                 void handleResetAccount();
@@ -5194,7 +5232,7 @@ function ProfilePageContent({
               {isResetting ? "Resetting..." : "Reset account"}
             </AlertDialogAction>
           </AlertDialogFooter>
-        </AlertDialogContent>
+        </TaskAlertDialogContent>
       </AlertDialog>
     </AppPageShell>
   );
@@ -5505,16 +5543,14 @@ function NotificationsPreferenceGroup() {
 
 function ChatSendPreference() {
   const [settings, updateSettings] = useSettings();
-  const [saving, setSaving] = useState(false);
+  // The settings service flips the cached value at once and rolls back on a
+  // failed save, so the switch never waits or disables itself.
   const change = async (queueWhileReplying: boolean) => {
-    if (!settings || saving) return;
-    setSaving(true);
+    if (!settings) return;
     try {
       await updateSettings({ queueWhileReplying });
     } catch {
       morphyToast.error("Couldn’t save the chat preference.");
-    } finally {
-      setSaving(false);
     }
   };
   return (
@@ -5522,11 +5558,11 @@ function ChatSendPreference() {
       <SettingsRow
         icon={PROFILE_ICONS.message}
         iconTone="capability"
-        title="Queue follow-up messages"
-        description="Let One finish before sending. Turn off to interrupt and send immediately on this device."
+        title="Queue messages while One is replying"
+        description="Off: messages reach One right away."
         trailing={
-          <Switch size="ios" aria-label="Queue follow-up messages"
-            checked={settings?.queueWhileReplying === true} disabled={!settings || saving}
+          <Switch size="ios" aria-label="Queue messages while One is replying"
+            checked={settings?.queueWhileReplying === true} disabled={!settings}
             onCheckedChange={(next) => void change(next)} />
         }
       />

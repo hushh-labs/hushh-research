@@ -95,7 +95,7 @@ import {
 } from "@/lib/navigation/routes";
 import { OneSetupCompletionHintService } from "@/lib/services/one-setup-completion-hint-service";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { VaultContext } from "@/lib/vault/vault-context";
 import { useCloudSetupManagementReturn } from "./use-cloud-setup-management-return";
 
@@ -1304,7 +1304,7 @@ function OwnerCloudSetupPage({
                 data-testid="cloud-tier-detail-region"
                 className={
                   isFirstRunFunnel
-                    ? "min-h-[13.5rem] transition-[min-height] duration-150 ease-out"
+                    ? "min-h-[13.5rem]"
                     : undefined
                 }
               >
@@ -1323,10 +1323,7 @@ function OwnerCloudSetupPage({
                     ) : null
                   ) : (
                     <>
-                      <HusshPodsActiveCard
-                        deploymentTarget={agentTarget}
-                        compactBelowPicker
-                      />
+                      <HusshPodsActiveCard deploymentTarget={agentTarget} compactBelowPicker />
                       {agentTarget !== "ace" ? (
                         <PooledSandboxSwitchCard
                           hasAssignedCloudPod
@@ -1419,7 +1416,7 @@ function OwnerCloudSetupPage({
               data-testid="cloud-tier-detail-region"
               className={
                 isFirstRunFunnel
-                  ? "min-h-[4.5rem] transition-[min-height] duration-150 ease-out"
+                  ? "min-h-[4.5rem]"
                   : undefined
               }
             >
@@ -1703,7 +1700,7 @@ function OwnerCloudSetupPage({
   return (
     <AppPageShell
       as="main"
-      width="reading"
+      width="agent"
       nativeTest={{
         routeId: owningRoute,
         marker:

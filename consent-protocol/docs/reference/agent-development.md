@@ -423,7 +423,7 @@ inline as its first operation. Pure calculators skip this check; other lanes use
 their owning service and invocation contracts.
 
 ```python
-# hushh_mcp/operons/kai/analysis.py
+# hushh_mcp/operons/finance/analysis.py
 def analyze_fundamentals(ticker, user_id, sec_filings, consent_token):
     # Consent validation as first line
     valid, reason, _ = validate_token(consent_token, "agent.kai.analyze")
@@ -522,7 +522,7 @@ Each requires consent validation. No DB access.
 Example: Bollinger Band calculator (pure operon)
 
 ```python
-# hushh_mcp/operons/kai/calculators.py
+# hushh_mcp/operons/finance/calculators.py
 
 def calculate_bollinger_bands(
     prices: List[float],
@@ -589,8 +589,8 @@ def test_bollinger_bands():
 ### Step 5: Import in Agent Tool (If Needed)
 
 ```python
-# hushh_mcp/agents/kai/tools.py
-from hushh_mcp.operons.kai.calculators import calculate_bollinger_bands
+# hushh_mcp/agents/finance/tools.py
+from hushh_mcp.operons.finance.calculators import calculate_bollinger_bands
 ```
 
 ---

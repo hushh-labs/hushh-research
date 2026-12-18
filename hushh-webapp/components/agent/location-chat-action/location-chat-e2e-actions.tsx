@@ -8,6 +8,7 @@ import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { dispatchFeedStateChanged } from "@/lib/feed/feed-events";
 import {
   LocationAccountSettingsResource,
+  locationSettingsErrorCode,
   pauseLocationUpdates,
   resumeLocationUpdates,
   updateLocationAccountSettings,
@@ -20,12 +21,19 @@ import {
 import { indexRecipientsByUserId } from "@/lib/location/publisher";
 import { formatCircleSkipReason } from "@/lib/one-location/circle-invite-contract";
 import { encryptLocationForRecipient } from "@/lib/one-location/encryption";
-import { readOneLocationControlState, subscribeOneLocationControlState, updateOneLocationControlState } from "@/lib/one-location/location-control-state";
+import {
+  readOneLocationControlState,
+  subscribeOneLocationControlState,
+  updateOneLocationControlState,
+} from "@/lib/one-location/location-control-state";
+import { isSmsTriggeredGrant } from "@/lib/one-location/notifications";
 import { OneLocationStateResource } from "@/lib/one-location/one-location-state-resource";
 import { OneLocationService } from "@/lib/one-location/service";
 import { clearSosIncident } from "@/lib/one-location/sos-incident";
+import { isSosShareReadyRecipient } from "@/lib/one-location/sos-trigger";
 import type {
   EmergencyTestResponse,
+  OneLocationAccessRequest,
   OneLocationActivityEvent,
   OneLocationCircleSummary,
   OneLocationEncryptedEnvelope,
@@ -40,7 +48,9 @@ export function isE2eLocationAction(proposal: MainLocationProposal): boolean {
   if (proposal.action === "stop" && proposal.stopAll === true) return true;
   if (
     proposal.action === "manage_settings" &&
-    (proposal.precision != null || proposal.neverShareHistory === true)
+    (proposal.precision != null ||
+      proposal.neverShareHistory === true ||
+      proposal.sharingState === "off")
   ) {
     return true;
   }
@@ -60,6 +70,7 @@ export function isE2eLocationAction(proposal: MainLocationProposal): boolean {
     return true;
   }
   return (
+    proposal.action === "withdraw_request" ||
     proposal.action === "pause_updates" ||
     proposal.action === "emergency_share" ||
     proposal.action === "sos_stop" ||
@@ -178,8 +189,10 @@ function LocationControlReview({
   const hours = proposal.durationHours ?? 1;
   const title = pause ? "Pause location updates" : "Stop Save My Soul";
   const [busy, setBusy] = useState(false);
-  const [receipt, setReceipt] = useState<{ text: string; until?: string }>();
+  const [receipt, setReceipt] = useState<{ title?: string; text: string; until?: string }>();
   const [uncertain, setUncertain] = useState(false);
+  const onConversationTextRef = useRef(onConversationText);
+  onConversationTextRef.current = onConversationText;
   const invalidPause = pause && (!Number.isFinite(hours) || hours < 0.25 || hours > 24 || proposal.durationMode === "until_stopped");
   const pausedHere = useRef(false);
   useLayoutEffect(() => {
@@ -199,6 +212,42 @@ function LocationControlReview({
     authority.current = allowReview ? { token } : null;
     return () => { authority.current = null; };
   }, [allowReview, token]);
+
+  // Read-only active SOS check so users with no active Save My Soul alert are
+  // informed directly instead of prompted with a destructive stop confirmation.
+  // Fails safe (keeps review card) if state lookup fails or omits ownerGrants.
+  useEffect(() => {
+    if (pause || !allowReview || available.current !== "confirm") return;
+    const review = authority.current;
+    if (!review) return;
+    let active = true;
+    void (async () => {
+      try {
+        const state = await OneLocationService.getState(token);
+        if (!active || authority.current !== review || available.current !== "confirm") return;
+        if (!state || !Array.isArray(state.ownerGrants)) return;
+        const nowMs = Date.now();
+        const activeSos = state.ownerGrants.filter(
+          (grant) =>
+            grant.ownerUserId === ownerId &&
+            grant.status === "active" &&
+            (!grant.expiresAt || Date.parse(grant.expiresAt) > nowMs) &&
+            isSmsTriggeredGrant(grant),
+        );
+        if (activeSos.length === 0) {
+          available.current = null;
+          const msg = "You have no active Save My Soul alert right now.";
+          setReceipt({ title: "Save My Soul", text: msg });
+          onConversationTextRef.current?.(msg);
+        }
+      } catch {
+        // Fail-safe: keep Stop Save My Soul review card available on status read error.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [allowReview, ownerId, pause, token]);
 
   useEffect(() => {
     onFinished?.(!allowReview || invalidPause || uncertain || Boolean(receipt));
@@ -242,12 +291,21 @@ function LocationControlReview({
           updateOneLocationControlState(ownerId, current => ({ ...current, paused: !resume }));
         }
         announce();
+        const stillPausedOnDevice = readOneLocationControlState(ownerId).paused;
         const text = resume
-          ? readOneLocationControlState(ownerId).paused
+          ? stillPausedOnDevice
             ? "The timed pause ended. Updates are still paused on this device."
             : "Location updates resumed."
           : `Location updates paused for ${formatDurationMinutes(hours)}. Active shares remain intact.`;
-        setReceipt({ text, until: resume ? undefined : until });
+        setReceipt({
+          title: resume
+            ? stillPausedOnDevice
+              ? "Timed pause ended"
+              : "Updates resumed"
+            : undefined,
+          text,
+          until: resume ? undefined : until,
+        });
         onConversationText?.(text);
         if (!resume && authority.current === review) available.current = "resume";
       } else {
@@ -278,7 +336,7 @@ function LocationControlReview({
 
   if (receipt) return <LocationChatActionCard
     model={{
-      phase: "result", title: receipt.until ? "Location updates paused" : "Location",
+      phase: "result", title: receipt.until ? "Location updates paused" : (receipt.title ?? "Location"),
       status: receipt.text, endAt: receipt.until,
       actions: receipt.until ? [{ id: "resume", label: "Resume now", variant: "primary" }] : undefined,
     }}
@@ -320,6 +378,9 @@ export function LocationChatE2eActions({
   const [status, setStatus] = useState<string>();
   const [resultTitle, setResultTitle] = useState<string>();
   const [createdCircle, setCreatedCircle] = useState<{ id: string; name: string } | null>(null);
+  const [smsContactIds, setSmsContactIds] = useState<string[]>([]);
+  const [pendingOutgoingRequests, setPendingOutgoingRequests] = useState<OneLocationAccessRequest[]>([]);
+  const [turnOffNeedsSosConfirm, setTurnOffNeedsSosConfirm] = useState(false);
   const [historyEvents, setHistoryEvents] = useState<OneLocationActivityEvent[]>([]);
   const [rules, setRules] = useState<OneLocationGeofenceRule[]>([]);
   const [matchedPeers, setMatchedPeers] = useState<OneLocationRecipient[]>([]);
@@ -371,6 +432,49 @@ export function LocationChatE2eActions({
           onConversationText?.(proposal.action === "stop"
             ? "Review stopping all active location shares and public links below."
             : "Review starting SMS (Save My Soul) below.");
+        }
+        return;
+      }
+
+      if (proposal.action === "withdraw_request") {
+        if (!allowReview) return;
+        setBusy(true);
+        try {
+          const state = await OneLocationService.getState(token);
+          if (!active) return;
+          const nowMs = Date.now();
+          const outgoingPending = (state.requests ?? []).filter(
+            (req) =>
+              req.requesterUserId === ownerId &&
+              req.status === "pending" &&
+              (!req.expiresAt || Date.parse(req.expiresAt) > nowMs),
+          );
+          const wantedPeople = (proposal.people ?? []).map((name) => normalizeLabel(name)).filter(Boolean);
+          const matched = wantedPeople.length
+            ? outgoingPending.filter((req) => {
+                const ownerName = normalizeLabel(req.ownerDisplayName ?? "");
+                return wantedPeople.some(
+                  (q) => ownerName === q || ownerName.startsWith(`${q} `) || ownerName.split(" ").includes(q),
+                );
+              })
+            : outgoingPending;
+          setPendingOutgoingRequests(matched);
+          if (matched.length === 0) {
+            const targetHint = proposal.people?.[0];
+            const msg = targetHint
+              ? `You have no pending outgoing location request to ${targetHint}.`
+              : "You have no pending outgoing location requests to cancel.";
+            setResultTitle("Location requests");
+            setStatus(msg);
+            setSettled(true);
+            onConversationText?.(msg);
+          } else {
+            onConversationText?.("Review cancelling your outgoing location request below.");
+          }
+        } catch (err) {
+          if (active) setError(err instanceof Error ? err.message : "Could not load your pending location requests.");
+        } finally {
+          if (active) setBusy(false);
         }
         return;
       }
@@ -577,7 +681,15 @@ export function LocationChatE2eActions({
           }
 
           if (proposal.action === "sms_contacts") {
-            onConversationText?.("Review your SOS alert contact priority below.");
+            setSmsContactIds(state.smsContactUserIds ?? []);
+            const smsOp = proposal.smsContactOp ?? "priority";
+            onConversationText?.(
+              smsOp === "add"
+                ? "Review adding emergency contacts below."
+                : smsOp === "remove"
+                  ? "Review removing emergency contacts below."
+                  : "Review your SOS alert contact priority below.",
+            );
             return;
           }
 
@@ -756,7 +868,7 @@ export function LocationChatE2eActions({
         <LocationChatActionCard
           model={{
             phase: "result",
-            title: "Stop all location sharing",
+            title: "Sharing stopped",
             status: status ?? "Stopped all active location shares.",
             error,
           }}
@@ -973,8 +1085,276 @@ export function LocationChatE2eActions({
     );
   }
 
-  // LOC-058: Set SOS alert priority order
+  // Cancel / withdraw an outgoing pending location request
+  if (proposal.action === "withdraw_request") {
+    if (settled) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "result",
+            title: resultTitle ?? "Location request cancelled",
+            status: status ?? "Cancelled your outgoing location request.",
+            error,
+          }}
+          busy={busy}
+        />
+      );
+    }
+    const needsChoice = pendingOutgoingRequests.length > 1;
+    const targetReq = pendingOutgoingRequests[0];
+    const targetName = targetReq?.ownerDisplayName || proposal.people?.[0] || "this contact";
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "review",
+          title: "Cancel location request",
+          ...(needsChoice
+            ? {
+                choiceLabel: "Select pending request to cancel",
+                choices: pendingOutgoingRequests.map((req) => ({
+                  id: req.id,
+                  label: req.ownerDisplayName || "Connection",
+                  detail: req.isExtension ? "Extra time requested" : "Location requested",
+                })),
+              }
+            : {
+                subject: { label: targetName },
+              }),
+          description: `Withdraws your pending location request to ${needsChoice ? "the selected contact" : targetName}.`,
+          confirmLabel: "Cancel request",
+          confirmTone: "destructive",
+          error,
+        }}
+        busy={busy}
+        onDismiss={dismiss}
+        onConfirm={async ({ choiceId }, event) => {
+          if (!allowReview || !event.nativeEvent.isTrusted) return;
+          const chosen = needsChoice
+            ? pendingOutgoingRequests.find((req) => req.id === choiceId)
+            : targetReq;
+          if (!chosen) {
+            setError("Select which pending location request to cancel.");
+            return;
+          }
+          setBusy(true);
+          setError(undefined);
+          try {
+            await OneLocationService.withdrawRequest({
+              vaultOwnerToken: token,
+              requestId: chosen.id,
+            });
+            announce();
+            const who = chosen.ownerDisplayName || targetName;
+            const msg = `Cancelled your location request to ${who}.`;
+            setResultTitle("Location request cancelled");
+            setStatus(msg);
+            setSettled(true);
+            onConversationText?.(msg);
+          } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not cancel location request.");
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    );
+  }
+
+  // LOC-058 & Save My Soul emergency contacts: Add / Remove emergency contacts OR Set priority order
   if (proposal.action === "sms_contacts") {
+    const smsOp = proposal.smsContactOp ?? "priority";
+    const smsSet = new Set(smsContactIds);
+    const unmatchedLabels = unmatchedPeople.join(", ");
+
+    if (smsOp === "add") {
+      const readyToAdd = matchedPeers.filter(
+        (peer) => !smsSet.has(peer.userId) && isSosShareReadyRecipient(peer),
+      );
+      const alreadyAdded = matchedPeers.filter((peer) => smsSet.has(peer.userId));
+      const notReady = matchedPeers.filter(
+        (peer) => !smsSet.has(peer.userId) && !isSosShareReadyRecipient(peer),
+      );
+      const subjectLabel =
+        readyToAdd.map((p) => p.displayName).join(", ") ||
+        matchedPeers.map((p) => p.displayName).join(", ") ||
+        [...(proposal.people ?? []), ...(proposal.circles ?? [])].join(", ") ||
+        "Emergency contact";
+
+      if (settled) {
+        return (
+          <LocationChatActionCard
+            model={{
+              phase: "result",
+              title: resultTitle ?? "Emergency contact added",
+              status: status ?? `Added ${subjectLabel} to your Save My Soul emergency contacts.`,
+            }}
+          />
+        );
+      }
+
+      if (!busy && matchedPeers.length > 0 && readyToAdd.length === 0) {
+        const msg = alreadyAdded.length === matchedPeers.length
+          ? `${alreadyAdded.map((p) => p.displayName).join(", ")} ${alreadyAdded.length === 1 ? "is" : "are"} already in your Save My Soul emergency contacts.`
+          : `${notReady.map((p) => p.displayName).join(", ")} ${notReady.length === 1 ? "is" : "are"} not ready to receive encrypted Save My Soul alerts yet.`;
+        return (
+          <LocationChatActionCard
+            model={{
+              phase: "result",
+              title: "Emergency contacts",
+              status: msg,
+            }}
+          />
+        );
+      }
+
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "review",
+            title: "Add emergency contact",
+            subject: { label: subjectLabel },
+            facts: [
+              ...(alreadyAdded.length
+                ? [{ label: "Already added", value: alreadyAdded.map((p) => p.displayName).join(", ") }]
+                : []),
+              ...(notReady.length
+                ? [{ label: "Not ready", value: notReady.map((p) => p.displayName).join(", ") }]
+                : []),
+              ...(unmatchedLabels ? [{ label: "Not found", value: unmatchedLabels }] : []),
+            ],
+            description:
+              "Adds this contact to your Save My Soul emergency list so they receive your live location if you ever trigger an alert. No alert is sent now.",
+            confirmLabel: "Add emergency contact",
+            error,
+          }}
+          busy={busy}
+          onDismiss={dismiss}
+          onConfirm={async (_, event) => {
+            if (!event.nativeEvent.isTrusted) return;
+            if (!readyToAdd.length) {
+              setError("Couldn’t find an eligible connected contact to add as an emergency contact.");
+              return;
+            }
+            setBusy(true);
+            setError(undefined);
+            try {
+              const addedNames: string[] = [];
+              let latestIds = smsContactIds;
+              for (const peer of readyToAdd) {
+                latestIds = await OneLocationService.addSmsContact({
+                  vaultOwnerToken: token,
+                  recipientUserId: peer.userId,
+                });
+                if (latestIds.includes(peer.userId)) {
+                  addedNames.push(peer.displayName);
+                }
+              }
+              setSmsContactIds(latestIds);
+              announce();
+              const msg = addedNames.length
+                ? `Added ${addedNames.join(", ")} to your Save My Soul emergency contacts.`
+                : "Could not add the selected emergency contact.";
+              setResultTitle("Emergency contact added");
+              setStatus(msg);
+              setSettled(true);
+              onConversationText?.(msg);
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Could not add emergency contact.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      );
+    }
+
+    if (smsOp === "remove") {
+      const removable = matchedPeers.filter((peer) => smsSet.has(peer.userId));
+      const notInList = matchedPeers.filter((peer) => !smsSet.has(peer.userId));
+      const subjectLabel =
+        removable.map((p) => p.displayName).join(", ") ||
+        matchedPeers.map((p) => p.displayName).join(", ") ||
+        (proposal.people ?? []).join(", ") ||
+        "Emergency contact";
+
+      if (settled) {
+        return (
+          <LocationChatActionCard
+            model={{
+              phase: "result",
+              title: resultTitle ?? "Emergency contact removed",
+              status: status ?? `Removed ${subjectLabel} from your Save My Soul emergency contacts.`,
+            }}
+          />
+        );
+      }
+
+      if (!busy && matchedPeers.length > 0 && removable.length === 0) {
+        return (
+          <LocationChatActionCard
+            model={{
+              phase: "result",
+              title: "Emergency contacts",
+              status: `${notInList.map((p) => p.displayName).join(", ")} ${notInList.length === 1 ? "is" : "are"} not in your Save My Soul emergency contacts.`,
+            }}
+          />
+        );
+      }
+
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "review",
+            title: "Remove emergency contact",
+            subject: { label: subjectLabel },
+            ...(unmatchedLabels ? { facts: [{ label: "Not found", value: unmatchedLabels }] } : {}),
+            description:
+              "Removes this person from your Save My Soul emergency contact list. Your Hussh connection stays intact.",
+            confirmLabel: "Remove emergency contact",
+            confirmTone: "destructive",
+            error,
+          }}
+          busy={busy}
+          onDismiss={dismiss}
+          onConfirm={async (_, event) => {
+            if (!event.nativeEvent.isTrusted) return;
+            if (!removable.length) {
+              setError("That person is not currently in your Save My Soul emergency contacts.");
+              return;
+            }
+            setBusy(true);
+            setError(undefined);
+            try {
+              const removedNames: string[] = [];
+              let latestIds = smsContactIds;
+              for (const peer of removable) {
+                latestIds = await OneLocationService.removeSmsContact({
+                  vaultOwnerToken: token,
+                  recipientUserId: peer.userId,
+                });
+                if (!latestIds.includes(peer.userId)) {
+                  removedNames.push(peer.displayName);
+                }
+              }
+              setSmsContactIds(latestIds);
+              announce();
+              const msg = removedNames.length
+                ? `Removed ${removedNames.join(", ")} from your Save My Soul emergency contacts.`
+                : "Could not remove the selected emergency contact.";
+              setResultTitle("Emergency contact removed");
+              setStatus(msg);
+              setSettled(true);
+              onConversationText?.(msg);
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Could not remove emergency contact.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      );
+    }
+
     const orderedNames =
       matchedPeers.map((p) => p.displayName).join(" → ") ||
       [...(proposal.people ?? []), ...(proposal.circles ?? [])].join(" → ") ||
@@ -1633,8 +2013,9 @@ export function LocationChatE2eActions({
     );
   }
 
-  // LOC-040 & LOC-044: Focused 1-tap default precision / never-share-history settings review
+  // LOC-040, LOC-044 & Account Turn-Off: Focused 1-tap settings review
   if (proposal.action === "manage_settings") {
+    const turningOff = proposal.sharingState === "off";
     const targetPrecision =
       proposal.precision === "city" || proposal.precision === "approximate"
         ? "approximate"
@@ -1642,16 +2023,22 @@ export function LocationChatE2eActions({
           ? "precise"
           : undefined;
     const blockHistory = proposal.neverShareHistory === true;
-    const title = blockHistory
-      ? "Never share location history"
-      : targetPrecision === "approximate"
-        ? "Default to approximate location"
-        : "Default to exact location";
-    const description = blockHistory
-      ? "Locks your Location privacy posture so location sharing history is never exported or shared with anyone."
-      : targetPrecision === "approximate"
-        ? "Sets your default Location sharing precision to Approximate only. Exact GPS will require an explicit override."
-        : "Sets your default Location sharing precision to Exact.";
+    const title = turningOff
+      ? "Turn off Location sharing"
+      : blockHistory
+        ? "Never share location history"
+        : targetPrecision === "approximate"
+          ? "Default to approximate location"
+          : "Default to exact location";
+    const description = turningOff
+      ? turnOffNeedsSosConfirm
+        ? "Save My Soul is active. Turn off Location sharing and stop the emergency alert too?"
+        : "Turns off Location sharing for your account and ends any active shares and public links. Recipients are notified."
+      : blockHistory
+        ? "Locks your Location privacy posture so location sharing history is never exported or shared with anyone."
+        : targetPrecision === "approximate"
+          ? "Sets your default Location sharing precision to Approximate only. Exact GPS will require an explicit override."
+          : "Sets your default Location sharing precision to Exact.";
     if (settled) {
       return (
         <LocationChatActionCard
@@ -1669,7 +2056,12 @@ export function LocationChatE2eActions({
           phase: "review",
           title,
           description,
-          confirmLabel: "Save preference",
+          confirmLabel: turningOff
+            ? turnOffNeedsSosConfirm
+              ? "Turn off including Save My Soul"
+              : "Turn off location sharing"
+            : "Save preference",
+          confirmTone: turningOff ? "destructive" : "default",
           error,
         }}
         busy={busy}
@@ -1679,22 +2071,39 @@ export function LocationChatE2eActions({
           setBusy(true);
           setError(undefined);
           try {
-            const { settings } = await updateLocationAccountSettings(token, {
+            const { settings, transition } = await updateLocationAccountSettings(token, {
+              ...(turningOff ? { sharingState: "off" as const, includeSos: turnOffNeedsSosConfirm } : {}),
               ...(targetPrecision ? { precision: targetPrecision } : {}),
               ...(blockHistory ? { neverShareLocationHistory: true } : {}),
             });
             LocationAccountSettingsResource.write(ownerId, settings);
             announce();
-            const msg = blockHistory
-              ? "Location history sharing is locked off."
-              : targetPrecision === "approximate"
-                ? "Default location sharing is now set to approximate only."
-                : "Default location sharing is now set to exact.";
+            const ended =
+              (transition?.revoked_grant_ids.length ?? 0) +
+              (transition?.revoked_link_ids.length ?? 0);
+            const msg = turningOff
+              ? ended
+                ? `Location sharing is now off for your account (${ended} active ${ended === 1 ? "share or link" : "shares and links"} ended).`
+                : "Location sharing is now off for your account."
+              : blockHistory
+                ? "Location history sharing is locked off."
+                : targetPrecision === "approximate"
+                  ? "Default location sharing is now set to approximate only."
+                  : "Default location sharing is now set to exact.";
             setStatus(msg);
             setSettled(true);
             onConversationText?.(msg);
           } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not save Location setting.");
+            if (
+              turningOff &&
+              !turnOffNeedsSosConfirm &&
+              locationSettingsErrorCode(err) === "LOCATION_SOS_ACTIVE"
+            ) {
+              setTurnOffNeedsSosConfirm(true);
+              setError("Save My Soul is currently active. Confirm again to turn off Location sharing and stop the emergency alert.");
+            } else {
+              setError(err instanceof Error ? err.message : "Could not save Location setting.");
+            }
           } finally {
             setBusy(false);
           }
@@ -1703,11 +2112,12 @@ export function LocationChatE2eActions({
     );
   }
 
-  // LOC-037, LOC-038, LOC-084, LOC-086: Focused 1-tap Circle create / rename / invite / remove confirmation
+  // LOC-037, LOC-038, LOC-084, LOC-086: Focused 1-tap Circle create / rename / delete / invite / remove confirmation
   if (proposal.action === "manage_circles") {
     const op = proposal.circleMemberOp ?? "add";
     const isCreate = op === "create";
     const isRename = op === "rename";
+    const isDelete = op === "delete";
     const isRemove = op === "remove";
     const targetPeer = matchedPeers[0];
     const matchedPersonLabels = matchedPeers.map((p) => p.displayName).join(", ");
@@ -1732,18 +2142,22 @@ export function LocationChatE2eActions({
                 ? "Circle created"
                 : isRename
                   ? "Circle renamed"
-                  : isRemove
-                    ? "Removed from Circle"
-                    : "Added to Circle"),
+                  : isDelete
+                    ? "Circle deleted"
+                    : isRemove
+                      ? "Removed from Circle"
+                      : "Added to Circle"),
             status:
               status ??
               (isCreate
                 ? `Created ${circleLabel}.`
                 : isRename
                   ? `Renamed ${circleLabel} to ${newCircleName}.`
-                  : isRemove
-                    ? `${personLabels || "Member"} removed from ${circleLabel}.`
-                    : `Added ${personLabels || "contact"} to ${circleLabel}.`),
+                  : isDelete
+                    ? `Deleted ${circleLabel} Circle.`
+                    : isRemove
+                      ? `${personLabels || "Member"} removed from ${circleLabel}.`
+                      : `Added ${personLabels || "contact"} to ${circleLabel}.`),
           }}
         />
       );
@@ -1882,6 +2296,54 @@ export function LocationChatE2eActions({
               onConversationText?.(msg);
             } catch (err) {
               setError(err instanceof Error ? err.message : "Could not rename Circle.");
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      );
+    }
+
+    if (isDelete) {
+      return (
+        <LocationChatActionCard
+          model={{
+            phase: "review",
+            title: `Delete Circle “${circleLabel}”`,
+            facts: [{ label: "Circle", value: circleLabel }],
+            description:
+              "Permanently deletes this Circle and stops any active location shares created through it. Your Hussh connections remain intact.",
+            confirmLabel: "Delete Circle",
+            confirmTone: "destructive",
+            error,
+          }}
+          busy={busy}
+          onDismiss={dismiss}
+          onConfirm={async (_, event) => {
+            if (!event.nativeEvent.isTrusted) return;
+            if (!matchedCircle) {
+              setError(`Could not find Circle “${circleLabel}”.`);
+              return;
+            }
+            if (matchedCircle.systemKind === "trusted") {
+              setError("Your default Trusted Circle cannot be deleted.");
+              return;
+            }
+            setBusy(true);
+            setError(undefined);
+            try {
+              await OneLocationService.deleteNamedCircle({
+                vaultOwnerToken: token,
+                circleId: matchedCircle.id,
+              });
+              announce();
+              const msg = `Deleted ${matchedCircle.name} Circle.`;
+              setResultTitle("Circle deleted");
+              setStatus(msg);
+              setSettled(true);
+              onConversationText?.(msg);
+            } catch (err) {
+              setError(err instanceof Error ? err.message : "Could not delete Circle.");
             } finally {
               setBusy(false);
             }

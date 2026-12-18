@@ -32,6 +32,7 @@ vi.mock("@/lib/one-location/service", () => ({
 
 vi.mock("@/lib/location/account-settings", () => ({
   LocationAccountSettingsResource: { write: vi.fn() },
+  locationSettingsErrorCode: () => "",
   pauseLocationUpdates: (...args: unknown[]) => mockPause(...args),
   resumeLocationUpdates: (...args: unknown[]) => mockResume(...args),
   updateLocationAccountSettings: vi.fn(),
@@ -39,6 +40,7 @@ vi.mock("@/lib/location/account-settings", () => ({
 
 vi.mock("@/lib/one-location/location-control-state", () => ({
   readOneLocationControlState: vi.fn(() => ({ paused: false })),
+  subscribeOneLocationControlState: vi.fn(() => () => {}),
   updateOneLocationControlState: vi.fn(),
 }));
 
@@ -193,5 +195,53 @@ describe("Location Chat E2E Audit Regression Fixes (F1-F12)", () => {
       [plan],
     );
     expect(ok).toBe(true);
+  });
+
+  it("BUG-1: exactDirectSharePlans accepts canonical masked-phone suffix from _identity_display_label", () => {
+    const now = Date.now();
+    const plan = {
+      planId: "plan-phone",
+      action: "share_live" as const,
+      status: "pending" as const,
+      personUserId: "u-neelesh",
+      personDisplayLabel: "Neelesh Meena - ********8011",
+      durationMode: "timed" as const,
+      durationHours: 1,
+      expiresAt: new Date(now + 9 * 60_000).toISOString(),
+      nextExpiresAt: new Date(now + 60 * 60_000).toISOString(),
+      recipientKey: { keyId: "k-nm", publicKeyJwk: { kty: "EC", crv: "P-256", x: "a", y: "b" } },
+    };
+    const ok = exactDirectSharePlans(
+      { audience: [{ label: "neelesh meena", circle: false, proposedCircle: false }], durationHours: 1, current: () => true },
+      [{ label: "Neelesh Meena", personUserId: "u-neelesh" }],
+      [plan],
+    );
+    expect(ok).toBe(true);
+
+    // Still rejects an unrelated name even with a masked-phone suffix.
+    const mismatch = exactDirectSharePlans(
+      { audience: [{ label: "neelesh meena", circle: false, proposedCircle: false }], durationHours: 1, current: () => true },
+      [{ label: "Neelesh Meena", personUserId: "u-neelesh" }],
+      [{ ...plan, personDisplayLabel: "Other Person - ********8011" }],
+    );
+    expect(mismatch).toBe(false);
+  });
+
+  it("BUG-2C: sos_stop immediately reports no active alert when owner has zero active SOS grants", async () => {
+    mockGetState.mockResolvedValueOnce({ ownerGrants: [] });
+    const onConversationText = vi.fn();
+    render(
+      <LocationChatE2eActions
+        proposal={{ id: "77777777-7777-4777-8777-777777777773", action: "sos_stop" }}
+        ownerId="owner-1"
+        token="tok-1"
+        allowReview
+        onConversationText={onConversationText}
+      />,
+    );
+
+    expect(await screen.findByText(/You have no active Save My Soul alert right now\./i)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop Save My Soul" })).toBeNull();
+    expect(mockStopEmergency).not.toHaveBeenCalled();
   });
 });

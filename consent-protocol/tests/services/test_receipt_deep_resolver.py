@@ -18,7 +18,7 @@ from google.adk.models.llm_response import LlmResponse
 from google.genai import types
 
 from api.middleware import require_firebase_auth, require_vault_owner_token
-from api.routes.kai import gmail as hub_gmail
+from api.routes.finance import gmail as hub_gmail
 from hushh_mcp.agents.email.runtime import (
     EMAIL_RECEIPT_BATCH_RECONCILER_SCHEMA,
     EMAIL_RECEIPT_DEEP_RESOLVER_SCHEMA,

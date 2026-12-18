@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
-from typing import Literal, Self, TypedDict
+from typing import Literal, NotRequired, Self, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -25,6 +25,7 @@ class OpeningOptions(TypedDict):
     available_slot_count: int
     suggestion_limit: int
     suggestions_limited: bool
+    searched_from: NotRequired[str]
 
 
 def opening_options(
@@ -65,6 +66,33 @@ def opening_options(
         "suggestion_limit": limit,
         "suggestions_limited": count > limit,
     }
+
+
+def next_minute() -> datetime:
+    """The earliest whole minute a meeting can still start."""
+    return (datetime.now(UTC) + timedelta(minutes=1)).replace(second=0, microsecond=0)
+
+
+def upcoming_opening_options(
+    gaps: Iterable[tuple[datetime, datetime]],
+    duration_minutes: int,
+    limit: int,
+    *,
+    window_start: datetime,
+) -> OpeningOptions:
+    """``opening_options`` without time that has already passed.
+
+    Free gaps are cut at the next whole minute before slots are laid out, so a
+    call "right now" gets the earliest feasible start. ``searched_from`` is
+    present only when that cut moved the start of the requested window.
+    """
+    earliest = next_minute()
+    if window_start >= earliest:
+        return opening_options(gaps, duration_minutes, limit)
+    ahead = [(max(left, earliest), right) for left, right in gaps if right > earliest]
+    options = opening_options(ahead, duration_minutes, limit)
+    options["searched_from"] = earliest.isoformat().replace("+00:00", "Z")
+    return options
 
 
 class CalendarOpening(BaseModel):

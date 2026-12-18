@@ -10,12 +10,12 @@ from unittest.mock import AsyncMock
 import pypdfium2
 import pytest
 
-from hushh_mcp.kai_import.csv_layout import CsvLayoutUnsupported, parse_csv_number
-from hushh_mcp.kai_import.declared_layout import declared_pdf
-from hushh_mcp.kai_import.incremental_contracts import CSV_LAYOUT_SCHEMA
-from hushh_mcp.kai_import.incremental_extract import incremental_statement_extract
-from hushh_mcp.kai_import.strict_json import ImportStrictParseError
-from hushh_mcp.kai_import.structured_pdf import structured_pdf
+from hushh_mcp.finance_import.csv_layout import CsvLayoutUnsupported, parse_csv_number
+from hushh_mcp.finance_import.declared_layout import declared_pdf
+from hushh_mcp.finance_import.incremental_contracts import CSV_LAYOUT_SCHEMA
+from hushh_mcp.finance_import.incremental_extract import incremental_statement_extract
+from hushh_mcp.finance_import.strict_json import ImportStrictParseError
+from hushh_mcp.finance_import.structured_pdf import structured_pdf
 
 
 def test_csv_group_separator_schema_avoids_vertex_rejected_empty_enum():
@@ -264,7 +264,7 @@ async def test_supplementary_model_cannot_replace_verified_pdf_holdings(monkeypa
         "AAA\t2\t10.00\t20.00\n"
     )
     monkeypatch.setattr(
-        "hushh_mcp.kai_import.pdf_pages.PdfPages.page_text", AsyncMock(return_value=table)
+        "hushh_mcp.finance_import.pdf_pages.PdfPages.page_text", AsyncMock(return_value=table)
     )
     fallback = AsyncMock(return_value=({"detailed_holdings": []}, "full", 1))
     stream, calls, _ = extract(monkeypatch, [], content=pdf_bytes(1), full=fallback)
@@ -278,7 +278,7 @@ async def test_supplementary_model_cannot_replace_verified_pdf_holdings(monkeypa
 
 
 def test_statement_symbol_keeps_share_class_punctuation():
-    from api.routes.kai.portfolio import _normalize_import_holding_light
+    from api.routes.finance.portfolio import _normalize_import_holding_light
 
     assert _normalize_import_holding_light({"symbol": "BRK.B"}, 0)["symbol"] == "BRK.B"
     assert _normalize_import_holding_light({"symbol": "N.A."}, 0)["symbol"] == ""
@@ -302,7 +302,7 @@ async def test_unsupported_layout_stops_the_probe_at_the_first_bad_page(monkeypa
             "Ticker\tShares\tShare Price\tMarket Value\nAAA\t2",
         ]
     )
-    monkeypatch.setattr("hushh_mcp.kai_import.pdf_pages.PdfPages.page_text", read_page)
+    monkeypatch.setattr("hushh_mcp.finance_import.pdf_pages.PdfPages.page_text", read_page)
     stream, calls, fallback = extract(monkeypatch, [], content=pdf_bytes(9))
 
     events = [event async for event in stream]
@@ -431,7 +431,7 @@ async def test_revoked_authority_after_model_never_publishes_unit(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_cancel_awaits_owned_provider_task_and_never_completes(monkeypatch):
-    from hushh_mcp.kai_import.pdf_pages import PdfPages
+    from hushh_mcp.finance_import.pdf_pages import PdfPages
 
     opened = []
     original_open = PdfPages.open
@@ -469,7 +469,7 @@ async def test_cancel_awaits_owned_provider_task_and_never_completes(monkeypatch
 async def test_route_rechecks_authority_before_terminal_financial_output(monkeypatch, revoke):
     import json
 
-    from api.routes.kai import portfolio
+    from api.routes.finance import portfolio
 
     permitted = True
 
@@ -535,7 +535,7 @@ async def test_route_rechecks_authority_before_terminal_financial_output(monkeyp
 
 
 def test_explicit_statement_count_or_value_mismatch_requires_document_context():
-    from api.routes.kai.portfolio import _incremental_needs_document_context
+    from api.routes.finance.portfolio import _incremental_needs_document_context
 
     parsed = {
         "detailed_holdings": [{"symbol": "SYNTH", "market_value": 50}],
@@ -550,7 +550,7 @@ def test_explicit_statement_count_or_value_mismatch_requires_document_context():
 
 @pytest.mark.asyncio
 async def test_final_printed_reconciliation_failure_invokes_one_full_fallback(monkeypatch):
-    from api.routes.kai.portfolio import _incremental_needs_document_context
+    from api.routes.finance.portfolio import _incremental_needs_document_context
 
     result = page()
     result["portfolio_summary"]["securities_market_value"] = 101
@@ -579,7 +579,7 @@ async def test_final_printed_reconciliation_failure_invokes_one_full_fallback(mo
 
 
 def test_csv_quoted_multiline_records_and_footer_metadata_keep_source_indices():
-    from hushh_mcp.kai_import.csv_layout import csv_batches, decode_csv_batch, read_csv_records
+    from hushh_mcp.finance_import.csv_layout import csv_batches, decode_csv_batch, read_csv_records
 
     records = read_csv_records(b'Symbol,Qty,Value,Cost\n"SYNTH\nLOT",0,0,\nTotal,,0,\n')
     mapping = layout()
@@ -615,7 +615,7 @@ async def test_invalid_pdf_split_falls_back_without_retaining_a_child(monkeypatc
 
 @pytest.mark.asyncio
 async def test_pdf_worker_timeout_is_bounded_and_child_is_joined(monkeypatch):
-    from hushh_mcp.kai_import import pdf_pages
+    from hushh_mcp.finance_import import pdf_pages
 
     source = await pdf_pages.PdfPages.open(pdf_bytes(1))
     original_write = source._write
@@ -638,7 +638,7 @@ async def test_pdf_worker_timeout_is_bounded_and_child_is_joined(monkeypatch):
 async def test_pdf_split_preserves_scanned_page_pixels_and_order():
     from PIL import Image
 
-    from hushh_mcp.kai_import.pdf_pages import PdfPages
+    from hushh_mcp.finance_import.pdf_pages import PdfPages
 
     output = io.BytesIO()
     with Image.new("RGB", (80, 90), "red") as first, Image.new("RGB", (80, 90), "blue") as second:
@@ -669,7 +669,7 @@ async def test_worker_response_size_is_rejected_before_reading_payload():
     import struct
     from types import SimpleNamespace
 
-    from hushh_mcp.kai_import.pdf_pages import PdfPages, PdfPageSplitUnsupported
+    from hushh_mcp.finance_import.pdf_pages import PdfPages, PdfPageSplitUnsupported
 
     source = PdfPages()
     reader = asyncio.StreamReader()
@@ -681,7 +681,7 @@ async def test_worker_response_size_is_rejected_before_reading_payload():
 
 @pytest.mark.asyncio
 async def test_cancellation_while_opening_pdf_settles_spawn_and_joins_child(monkeypatch):
-    from hushh_mcp.kai_import.pdf_pages import PdfPages
+    from hushh_mcp.finance_import.pdf_pages import PdfPages
 
     started, release = asyncio.Event(), asyncio.Event()
     original_start = PdfPages._start
@@ -705,7 +705,7 @@ async def test_cancellation_while_opening_pdf_settles_spawn_and_joins_child(monk
 
 @pytest.mark.asyncio
 async def test_cancellation_during_page_io_closes_the_owned_worker(monkeypatch):
-    from hushh_mcp.kai_import.pdf_pages import PdfPages
+    from hushh_mcp.finance_import.pdf_pages import PdfPages
 
     source = await PdfPages.open(pdf_bytes(1))
     reading = asyncio.Event()
@@ -737,7 +737,7 @@ def test_encrypted_document_signal_never_returns_page_count_or_contents(monkeypa
     import struct
     from types import SimpleNamespace
 
-    from hushh_mcp.kai_import import pdf_pages
+    from hushh_mcp.finance_import import pdf_pages
 
     content = pdf_bytes(1)
     output = io.BytesIO()

@@ -1,8 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { EditHoldingModal } from "@/components/kai/modals/edit-holding-modal";
-import { findHoldingValidationIssue } from "@/lib/kai/holding-validation";
+import { EditHoldingModal } from "@/components/finance/modals/edit-holding-modal";
+import { findHoldingValidationIssue } from "@/lib/finance/holding-validation";
 
 afterEach(async () => {
   // Radix restores focus on the next timer turn. Finish that work before the
@@ -11,7 +11,7 @@ afterEach(async () => {
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
 });
 
-vi.mock("@/lib/kai/ticker-universe-cache", () => ({
+vi.mock("@/lib/finance/ticker-universe-cache", () => ({
   getTickerUniverseSnapshot: () => [],
   preloadTickerUniverse: vi.fn().mockResolvedValue([]),
   searchTickerUniverse: () => [],

@@ -207,7 +207,7 @@ class TestKaiChatAnalyzeLoserInfoDisclosure:
         """
         from fastapi import FastAPI
 
-        from api.routes.kai.chat import router
+        from api.routes.finance.chat import router
 
         app = FastAPI()
         app.include_router(router)
@@ -224,8 +224,8 @@ class TestKaiChatAnalyzeLoserInfoDisclosure:
         mock_service.analyze_portfolio_loser = AsyncMock(side_effect=RuntimeError(_POISON_SECRET))
 
         with (
-            patch("api.routes.kai.chat.require_vault_owner_token") as mock_dep,
-            patch("api.routes.kai.chat.get_kai_chat_service", return_value=mock_service),
+            patch("api.routes.finance.chat.require_vault_owner_token") as mock_dep,
+            patch("api.routes.finance.chat.get_kai_chat_service", return_value=mock_service),
         ):
             mock_dep.return_value = {"user_id": "u1", "token": "tok"}
 
@@ -248,8 +248,8 @@ class TestKaiChatAnalyzeLoserInfoDisclosure:
         )
 
         with (
-            patch("api.routes.kai.chat.require_vault_owner_token") as mock_dep,
-            patch("api.routes.kai.chat.get_kai_chat_service", return_value=mock_service),
+            patch("api.routes.finance.chat.require_vault_owner_token") as mock_dep,
+            patch("api.routes.finance.chat.get_kai_chat_service", return_value=mock_service),
         ):
             mock_dep.return_value = {"user_id": "u1", "token": "tok"}
 

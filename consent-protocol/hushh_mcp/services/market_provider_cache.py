@@ -220,26 +220,44 @@ async def _resolve_closed_shared_quote_fallback(
                     found_tier = "postgres"
                     break
 
-        # 3. Cached daily close history (stock_history:v1:{SYM}:1mo) in L1 or L2.
-        if found is None:
+        # 2b. Per-symbol L2 Postgres quote row (`quotes:sym:v1:{SYM}`) within 7-day last-close window.
+        if found is None and hasattr(store, "get_entry"):
             for variant in _symbol_variants(sym):
-                hist_key = f"stock_history:v1:{variant}:1mo"
-                hist_l1 = market_insights_cache.peek(hist_key)
-                if hist_l1 and last_close_snapshot_usable(hist_l1.fetched_at, now_ts):
-                    found = _quote_from_history_payload(sym, hist_l1.value)
-                    if found:
-                        found_at = hist_l1.fetched_at
-                        break
+                sym_l2_key = f"quotes:sym:v1:{variant}"
                 try:
-                    hist_l2 = await store.get_entry(hist_key)
-                    if hist_l2 and last_close_snapshot_usable(hist_l2.updated_at_ts, now_ts):
-                        found = _quote_from_history_payload(sym, hist_l2.payload)
+                    sym_l2 = await store.get_entry(sym_l2_key)
+                    if sym_l2 and last_close_snapshot_usable(sym_l2.updated_at_ts, now_ts):
+                        found = _extract_symbol_quote_from_payload(sym_l2.payload, sym)
                         if found:
-                            found_at = hist_l2.updated_at_ts
+                            found_at = sym_l2.updated_at_ts
                             found_tier = "postgres"
                             break
                 except Exception:
                     continue
+
+        # 3. Cached daily close history (stock_history:v1:{SYM}:{period}) in L1 or L2.
+        if found is None:
+            for variant in _symbol_variants(sym):
+                for period in ("1mo", "1w", "3mo", "1y", "max"):
+                    hist_key = f"stock_history:v1:{variant}:{period}"
+                    hist_l1 = market_insights_cache.peek(hist_key)
+                    if hist_l1 and last_close_snapshot_usable(hist_l1.fetched_at, now_ts):
+                        found = _quote_from_history_payload(sym, hist_l1.value)
+                        if found:
+                            found_at = hist_l1.fetched_at
+                            break
+                    try:
+                        hist_l2 = await store.get_entry(hist_key)
+                        if hist_l2 and last_close_snapshot_usable(hist_l2.updated_at_ts, now_ts):
+                            found = _quote_from_history_payload(sym, hist_l2.payload)
+                            if found:
+                                found_at = hist_l2.updated_at_ts
+                                found_tier = "postgres"
+                                break
+                    except Exception:
+                        continue
+                if found:
+                    break
 
         if found:
             resolved[sym] = _quote_stale_view(found, "market_closed", batch=False)
@@ -257,7 +275,7 @@ async def _resolve_closed_shared_quote_fallback(
         from hushh_mcp.runtime_settings import pod_mode
 
         if pod_mode():
-            from hushh_mcp.operons.kai.fetchers import _fetch_hub_public_quotes
+            from hushh_mcp.operons.finance.fetchers import _fetch_hub_public_quotes
 
             try:
                 hub_quotes = await _fetch_hub_public_quotes(still_missing)

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from api.routes.kai import portfolio as portfolio_route
-from hushh_mcp.kai_import.quality_v2 import evaluate_import_quality_gate_v2
+from api.routes.finance import portfolio as portfolio_route
+from hushh_mcp.finance_import.quality_v2 import evaluate_import_quality_gate_v2
 
 
 def _holding(symbol: str, market_value: float) -> dict[str, float | str]:

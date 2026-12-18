@@ -255,7 +255,7 @@ import {
 import {
   parseVoiceCard,
   parseVoiceConfirm,
-} from "@/lib/kai/actions/voice-action-card";
+} from "@/lib/finance/actions/voice-action-card";
 
 function person(userId: string, displayName: string) {
   return {
@@ -3530,7 +3530,7 @@ describe("Connect — Circles", () => {
       ).searchParams;
       rerender(<ConnectPageClient />);
     });
-    expect(screen.getByRole("button", { name: "Explore your network" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Explore the network" })).toBeVisible();
     expect(mocks.searchDirectory).toHaveBeenCalledTimes(reads);
   });
 
@@ -3882,6 +3882,8 @@ describe("My connections before the first page answers", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Connections", exact: true }), { button: 0, ctrlKey: false });
     expect(screen.queryByRole("tab", { name: /Connections 0/ })).toBeNull();
     expect(screen.queryByText("No connections yet")).toBeNull();
+    // Negative control: no empty-state actions while the list is still unknown.
+    expect(screen.queryByTestId("connect-connections-empty")).toBeNull();
 
     await act(async () =>
       firstPage.resolve({
@@ -3894,6 +3896,11 @@ describe("My connections before the first page answers", () => {
     );
     expect(await screen.findByText("No connections yet")).toBeVisible();
     expect(screen.getByRole("tab", { name: /^Connections$/ })).toBeTruthy();
+    // An empty list is a starting point, not a dead end: one way forward, no Refresh, no "0".
+    const empty = screen.getByTestId("connect-connections-empty");
+    expect(within(empty).getByRole("button", { name: "Find people" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Refresh contacts" })).toBeNull();
+    expect(screen.queryByText(/^0 connections$/)).toBeNull();
   });
 
   it("paints the last first page on the first render of a revisit", () => {

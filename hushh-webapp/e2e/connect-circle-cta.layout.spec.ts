@@ -224,7 +224,7 @@ test("Circle heading actions fit beside their labels on phone and tablet widths"
       expect(geometry.left).toBeGreaterThanOrEqual(0);
       expect(geometry.right).toBeLessThanOrEqual(width);
       expect(geometry.overflow).toBeLessThanOrEqual(1);
-      expect(geometry.font).toContain("Plus Jakarta Sans");
+      expect(geometry.font).toContain("Google Sans Flex");
     }
     await page.getByTestId("connect-circle-create").click();
     await expect(page.getByRole("status")).toHaveText("Custom circle");

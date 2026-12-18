@@ -1,3 +1,4 @@
+import { readBrowserFixtureModule } from "./browser-fixture-module";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -41,12 +42,12 @@ async function buildScript(root: string, outDir: string) {
       lib: {
         entry: path.join(root, "e2e/fixtures/chat-onboarding.tsx"),
         name: "Fixture",
-        formats: ["iife"],
+        formats: ["es"],
         fileName: () => "fixture.js",
       },
     },
   });
-  const script = fs.readFileSync(path.join(outDir, "fixture.js"), "utf8");
+  const script = readBrowserFixtureModule(outDir);
   return { script, candidates };
 }
 
