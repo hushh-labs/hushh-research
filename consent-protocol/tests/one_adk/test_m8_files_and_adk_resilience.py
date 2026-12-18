@@ -40,10 +40,10 @@ from hushh_mcp.one_adk import (
 from hushh_mcp.one_adk.agui_turn_timing import TimedADKAgent
 from hushh_mcp.one_adk.files_agent import build_files_agent
 from hushh_mcp.one_adk.tool_scoping import (
-    ALL_SCOPED_LEAF_TOOLS,
-    CAPABILITY_PACKS_BY_ID,
-    POD_FILES_ALWAYS_ON_TOOLS,
-    scope_leaf_tools_before_model,
+    CORE_TOOLS,
+    TOOL_FAMILIES,
+    load_tools,
+    scope_tools_on_use_before_model,
 )
 from hushh_mcp.runtime_providers.adk_model import ProviderAdkModel
 from hushh_mcp.services.pod_files.library import FilesLibrary
@@ -155,20 +155,17 @@ def test_one_routing_distinguishes_private_files_from_drive_and_workspace(
     assert "PRIVATE FILES LIBRARY (/one/files)" not in non_pod
 
 
-def test_tool_scoping_keeps_files_always_on_and_avoids_drive_pack_for_private_files(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("HUSHH_ONE_TOOL_SCOPING_ENABLED", "1")
-    assert POD_FILES_ALWAYS_ON_TOOLS.isdisjoint(ALL_SCOPED_LEAF_TOOLS)
+def test_private_files_stay_core_and_drive_joins_only_from_state() -> None:
+    assert "files" in CORE_TOOLS
+    drive_tools = TOOL_FAMILIES["drive"][1]
 
     class _StubTool(BaseTool):
         def __init__(self, tool_name: str) -> None:
             super().__init__(name=tool_name, description=tool_name)
 
-    padding = [f"core_{i}" for i in range(25)]
-    names = [*padding, "files", "propose_file_schedule", *sorted(ALL_SCOPED_LEAF_TOOLS)]
+    names = ["files", "propose_file_schedule", *sorted(drive_tools)]
 
-    def run_scope(prompt: str) -> set[str]:
+    def run_scope(prompt: str, ctx: SimpleNamespace) -> set[str]:
         req = LlmRequest(
             model="gemini-4-hydrogen",
             contents=[
@@ -185,17 +182,19 @@ def test_tool_scoping_keeps_files_always_on_and_avoids_drive_pack_for_private_fi
             ),
             tools_dict={n: _StubTool(n) for n in names},
         )
-        scope_leaf_tools_before_model(SimpleNamespace(state={}), req)
+        scope_tools_on_use_before_model(ctx, req)
         return {d.name for d in req.config.tools[0].function_declarations}
 
-    private_kept = run_scope("find my hushh recovery key in /one/files")
+    private_kept = run_scope("find my hushh recovery key in /one/files", SimpleNamespace(state={}))
     assert "files" in private_kept
-    assert "propose_file_schedule" in private_kept
-    assert CAPABILITY_PACKS_BY_ID["drive_files"].isdisjoint(private_kept)
+    assert drive_tools.isdisjoint(private_kept)
 
-    # Positive control: Drive queries still unlock drive_files.
-    drive_kept = run_scope("ask Kushal for his 2026 Schwab pdf statement")
-    assert CAPABILITY_PACKS_BY_ID["drive_files"].issubset(drive_kept)
+    # Wording alone never loads Drive; the model's load_tools call does.
+    worded = run_scope("ask Kushal for his 2026 Schwab pdf statement", SimpleNamespace(state={}))
+    assert drive_tools.isdisjoint(worded)
+    loaded_ctx = SimpleNamespace(state={})
+    load_tools(["drive"], tool_context=loaded_ctx)
+    assert drive_tools <= run_scope("ask Kushal for his 2026 Schwab pdf statement", loaded_ctx)
 
 
 @pytest.mark.parametrize("lookup_failed", [False, True], ids=["disconnected", "unreadable"])

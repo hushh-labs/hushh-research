@@ -221,6 +221,7 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
                 "run_portfolio_optimizer",
                 "read_portfolio_snapshot",
                 "read_portfolio_context",
+                "get_earnings_summary",
                 "import_portfolio_artifact",
                 "start_app_goal",
                 "continue_app_goal",

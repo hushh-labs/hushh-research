@@ -209,15 +209,10 @@ def _live_token_counter(model: str):  # type: ignore[no-untyped-def]
     client = genai.Client(vertexai=True, project=project, location="global")
 
     def prompt_tokens(declarations: list[dict[str, Any]] | None) -> int:
-        tools = (
-            [
-                types.Tool(
-                    function_declarations=[types.FunctionDeclaration(**d) for d in declarations]
-                )
-            ]
-            if declarations
-            else None
-        )
+        tools: list[Any] | None = None
+        if declarations:
+            function_declarations = [types.FunctionDeclaration(**d) for d in declarations]
+            tools = [types.Tool(function_declarations=function_declarations)]
         response = client.models.generate_content(
             model=model,
             contents="Reply with the single word ok. Do not call any tool.",
