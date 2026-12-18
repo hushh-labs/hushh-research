@@ -433,7 +433,7 @@ using USD/viewer time for events and UTC calendar availability dates.
 
 Support kind/subject pairs: `bug_report`/`Bug report`,
 `support_request`/`Support request`, `developer_reachout`/`Developer feedback`.
-Backend [support](../../../consent-protocol/api/routes/kai/support.py) checks
+Backend [support](../../../consent-protocol/api/routes/finance/support.py) checks
 Firebase UID, reads verified email/name itself, keeps only bounded page path,
 and rejects unavailable/failed/uncertain provider outcomes. Error503/504/502/500
 does not certify delivery. Source [SupportService](../../lib/services/support-service.ts).
