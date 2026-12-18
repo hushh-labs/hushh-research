@@ -1762,8 +1762,7 @@ async def _information_read_user_id(
     from hushh_mcp.services.product_activity import current_execution_surface
 
     execution_surface = (
-        tool_context.state.get("temp:one_execution_surface")
-        or current_execution_surface()
+        tool_context.state.get("temp:one_execution_surface") or current_execution_surface()
     )
     if execution_surface == "voice":
         voice_scope = _LIVE_VOICE_OWNER_SCOPE.get()
