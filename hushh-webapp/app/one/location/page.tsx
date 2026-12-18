@@ -2811,6 +2811,7 @@ export function OneLocationAgentPageContent({
   const [createdPublicInvite, setCreatedPublicInvite] = useState<{
     url: string;
     inviteId: string | null;
+    invite?: OneLocationPublicInvite | null;
     seenOnServer?: boolean;
   } | null>(null);
   /**
@@ -4084,12 +4085,16 @@ export function OneLocationAgentPageContent({
       Date.parse(
         invite.createdAt || invite.updatedAt || invite.expiresAt || "",
       ) || 0;
-    return (
+    const fromServer =
       [...activePublicInvites].sort(
         (left, right) => inviteTime(right) - inviteTime(left),
-      )[0] ?? null
-    );
-  }, [activePublicInvites]);
+      )[0] ?? null;
+    if (fromServer) return fromServer;
+    if (createdPublicInvite?.invite && createdPublicInvite.invite.status === "active") {
+      return createdPublicInvite.invite;
+    }
+    return null;
+  }, [activePublicInvites, createdPublicInvite]);
   /**
    * The live public link, whoever knows it.
    *
@@ -6241,25 +6246,20 @@ export function OneLocationAgentPageContent({
         setSosDispatch({
           owner,
           incidentStartedAt: incident.startedAt,
-          status: reached > 0 ? "sent" : "sending",
+          status: shared > 0 || reached > 0 ? "sent" : "sending",
         });
 
-        // Publication is complete; release Stop before awaiting email.
+        // Publication is complete; release Stop before awaiting backup delivery.
         if (sosOperations.current.finish(owner, operation)) {
           setBusy((current) => current === "sos" ? null : current);
         }
         if (shared > 0) {
-          if (shared < totalSelected || unreachable.length > 0) {
-            toast.warning("Some contacts may miss this alert.", { classNames: { title: "!line-clamp-1" } });
-          } else {
-            const message = lastKnown
-              ? reached > 0 ? "SMS alert sent with your last known location." : "Last known location shared."
-              : reached > 0 ? "SMS alert sent." : "SMS location shared.";
-            toast.success(message, { classNames: { title: "!line-clamp-1" } });
-          }
+          toast.success(
+            lastKnown ? "SMS alert sent with your last known location." : "SMS alert sent.",
+          );
         }
 
-        // Await the independent email outcome for telemetry; Stop stays available.
+        // Await the independent backup outcome for telemetry; Stop stays available.
         // Expiry prevents a late fallback; it cannot erase a primary delivery
         // that was already accepted before this callback resumed.
         const mail = sendIntent.isCurrent() ? await OneLocationService.sendSosEmails({
@@ -6268,7 +6268,7 @@ export function OneLocationAgentPageContent({
           latitude: point.latitude,
           longitude: point.longitude,
           accuracyM: point.accuracyM ?? null,
-          // Preserve capture time so fallback emails disclose stale positions.
+          // Preserve capture time so fallback notifications disclose stale positions.
           capturedAt: point.capturedAt,
           note,
           emergencyNumber: sosEmergency?.number ?? null,
@@ -6277,34 +6277,30 @@ export function OneLocationAgentPageContent({
         }) : { emailed: 0, attempted: 0, configured: false, withoutEmail: [] };
         if (isStale()) return;
 
-        // Telemetry includes publication and email outcomes.
+        // Telemetry includes publication and backup outcomes.
         trackSosTriggered({
           selectedCount: totalSelected,
           reachedCount: reached,
           unreachableCount: unreachable.length + skipped,
           emailedCount: mail.emailed,
-          dispatchMs: reached > 0 ? primaryDispatchMs : dispatchElapsed(),
+          dispatchMs: shared > 0 || reached > 0 ? primaryDispatchMs : dispatchElapsed(),
           note,
         });
 
-        // A late email completion must not announce success for an incident
+        // A late completion must not announce success for an incident
         // the sender has since stopped or replaced.
         if ((sosIncidentRef.current as SosIncident | null)?.startedAt !== incident.startedAt) return;
 
+        const anyDelivered = shared > 0 || reached > 0 || mail.emailed > 0;
         setSosDispatch({
           owner,
           incidentStartedAt: incident.startedAt,
-          status: reached > 0
-            ? "sent"
-            : mail.emailed > 0 ? "email-only" : "unconfirmed",
+          status: anyDelivered ? "sent" : "unconfirmed",
         });
-        if (shared === 0 && mail.emailed === 0) {
+        if (!anyDelivered) {
           toast.error("Delivery could not be confirmed. Call for help directly.");
-        } else if (reached === 0 && mail.emailed > 0) {
-          toast.warning(
-            "Alert sent by email. In-app delivery could not be confirmed.",
-            { classNames: { title: "!line-clamp-1" } },
-          );
+        } else if (shared === 0 && mail.emailed > 0) {
+          toast.success("SMS alert sent.");
         }
         void refresh().catch(() => null);
       } catch (error) {
@@ -6428,15 +6424,13 @@ export function OneLocationAgentPageContent({
         setSosDispatch({
           owner,
           incidentStartedAt: incident.startedAt,
-          status: reached > 0 ? "sent" : "sending",
+          status: shared > 0 || reached > 0 ? "sent" : "sending",
         });
         if (sosOperations.current.finish(owner, operation)) {
           setBusy((current) => (current === "sos" ? null : current));
         }
         if (shared > 0) {
-          toast.success("SOS alert sent without location.", {
-            classNames: { title: "!line-clamp-1" },
-          });
+          toast.success("SMS alert sent.");
         }
         const mail = sendIntent.isCurrent()
           ? await OneLocationService.sendSosEmails({
@@ -6466,16 +6460,15 @@ export function OneLocationAgentPageContent({
         ) {
           return;
         }
+        const anyDelivered = shared > 0 || reached > 0 || mail.emailed > 0;
         setSosDispatch({
           owner,
           incidentStartedAt: incident.startedAt,
-          status:
-            reached > 0
-              ? "sent"
-              : mail.emailed > 0
-                ? "email-only"
-                : "unconfirmed",
+          status: anyDelivered ? "sent" : "unconfirmed",
         });
+        if (shared === 0 && mail.emailed > 0) {
+          toast.success("SMS alert sent.");
+        }
         void refresh().catch(() => null);
       } catch (error) {
         if (isStale()) return;
@@ -6494,7 +6487,7 @@ export function OneLocationAgentPageContent({
             : { owner, status: "failed" },
         );
         toast.error(
-          error instanceof Error ? error.message : "Could not send SOS alert.",
+          error instanceof Error ? error.message : "Could not send SMS alert.",
         );
       } finally {
         if (
@@ -8830,43 +8823,58 @@ export function OneLocationAgentPageContent({
       });
       if (!readiness.ready || !readiness.point || !current()) return {status:"blocked",summary:"Location is not ready. Review the Location controls, then retry."};
       const point = readiness.point;
+      const requestedDurationHours =
+        binding?.durationHours ?? publicInviteDurationHours(publicLinkDurationHours);
       const response = await OneLocationService.createPublicInvite({
         vaultOwnerToken,
-        durationHours: binding?.durationHours ?? publicInviteDurationHours(publicLinkDurationHours),
+        durationHours: requestedDurationHours,
         commandOperationId:context?.operationId, commandBinding:binding,
         locationSnapshot: point,
       });
       if (context?.operationId) verifyPublicLinkReceipt(response.operationReceipt,context.operationId,response.invite,"create");
       if (!current()) return {status:"failed",summary:"Your account or command changed. Review the saved link after unlocking."};
       const url = publicInviteUrlLabel(response.publicUrl);
-      const createdInvite: OneLocationPublicInvite | null = response.invite
+      const fallbackExpiresAt = new Date(
+        Date.now() + Math.round(requestedDurationHours * 60) * 60_000,
+      ).toISOString();
+      const createdInvite: OneLocationPublicInvite = response.invite
         ? {
             ...response.invite,
+            status: response.invite.status || "active",
+            durationHours: response.invite.durationHours || requestedDurationHours,
+            expiresAt: response.invite.expiresAt || fallbackExpiresAt,
             publicUrl: response.invite.publicUrl ?? (url || null),
           }
-        : null;
+        : {
+            id: `pending-public-link-${Date.now()}`,
+            ownerUserId: owner,
+            status: "active",
+            durationHours: requestedDurationHours,
+            expiresAt: fallbackExpiresAt,
+            createdAt: new Date().toISOString(),
+            publicUrl: url || null,
+          };
       setCreatedPublicInvite({
         url,
-        inviteId: createdInvite?.id ?? null,
+        inviteId: response.invite?.id ?? null,
+        invite: createdInvite,
       });
-      if (createdInvite) {
-        setStateEntry((current) =>
-          current?.userId === owner
-            ? {
-                ...current,
-                state: {
-                  ...current.state,
-                  publicInvites: [
-                    createdInvite,
-                    ...(current.state.publicInvites ?? []).filter(
-                      (existing) => existing.id !== createdInvite.id,
-                    ),
-                  ],
-                },
-              }
-            : current,
-        );
-      }
+      setStateEntry((current) =>
+        current?.userId === owner
+          ? {
+              ...current,
+              state: {
+                ...current.state,
+                publicInvites: [
+                  createdInvite,
+                  ...(current.state.publicInvites ?? []).filter(
+                    (existing) => existing.id !== createdInvite.id,
+                  ),
+                ],
+              },
+            }
+          : current,
+      );
       markExplicitLocationActivationAndSync();
       const copiedToClipboard = !context && url ? await copyToClipboard(url) : false;
       trackEvent("one_location_public_link_created", {
@@ -8981,21 +8989,29 @@ export function OneLocationAgentPageContent({
         });
         if (!readiness.ready || !readiness.point) return;
         const point = readiness.point;
+        const requestedDurationHours = publicInviteDurationHours(publicLinkDurationHours);
         const response = await OneLocationService.createPublicInvite({
           vaultOwnerToken,
-          durationHours: publicInviteDurationHours(publicLinkDurationHours),
+          durationHours: requestedDurationHours,
           locationSnapshot: point,
         });
         url = publicInviteUrlLabel(response.publicUrl);
+        const fallbackExpiresAt = new Date(
+          Date.now() + Math.round(requestedDurationHours * 60) * 60_000,
+        ).toISOString();
         const createdInvite: OneLocationPublicInvite | null = response.invite
           ? {
               ...response.invite,
+              status: response.invite.status || "active",
+              durationHours: response.invite.durationHours || requestedDurationHours,
+              expiresAt: response.invite.expiresAt || fallbackExpiresAt,
               publicUrl: response.invite.publicUrl ?? (url || null),
             }
           : null;
         setCreatedPublicInvite({
           url,
           inviteId: createdInvite?.id ?? null,
+          invite: createdInvite,
         });
         if (createdInvite && auth.userId) {
           const ownerId = auth.userId;
@@ -11909,7 +11925,7 @@ export function OneLocationAgentPageContent({
     needsShareGesture: isWeb(),
     showReviewedLink: (link) => {
       if (link.ownerUserId === shareAudienceOwnerUserIdRef.current)
-        setCreatedPublicInvite({url: link.publicUrl || "", inviteId: link.id});
+        setCreatedPublicInvite({url: link.publicUrl || "", inviteId: link.id, invite: link});
     },
   });
   useLocalOnboardingActionHandler("location.create_public_link", (_slots,context)=>handleCreatePublicInvite(context), {
@@ -14066,7 +14082,7 @@ export function OneLocationAgentPageContent({
         }));
         setBackgroundShareEnabled(false);
         toast.success(
-          `Location updates paused for ${hours === 1 ? "1 hour" : `${hours} hours`}. Save My Soul stays ready.`,
+          `Location updates paused for ${hours === 1 ? "1 hour" : `${hours} hours`}. SMS stays ready.`,
         );
       } catch (error) {
         toast.error(
@@ -15297,7 +15313,7 @@ export function OneLocationAgentPageContent({
         className="relative isolate [--app-page-content-bottom-gap:0px]"
         nativeTest={nativeTestConfig}
       >
-        <AppPageContentRegion className="min-w-0 space-y-4 overflow-x-hidden">
+        <AppPageContentRegion className="min-w-0 space-y-4 overflow-x-clip">
           {/* Only surface the load-failure banner on a genuine cold load (no
               data yet). Once `state` is populated the hub is fully usable, so a
               transient failure from the 5s background poll must NOT flash a
@@ -15442,7 +15458,7 @@ export function OneLocationAgentPageContent({
         />
       </AppPageHeaderRegion>
 
-      <AppPageContentRegion className="mx-auto w-full max-w-[720px] min-w-0 space-y-6 overflow-x-hidden pb-10 sm:pb-8">
+      <AppPageContentRegion className="mx-auto w-full max-w-[720px] min-w-0 space-y-6 overflow-x-clip pb-10 sm:pb-8">
         {loadError ? (
           <div className="rounded-[20px] border border-[#ff3b30]/30 bg-[#ff3b30]/10 p-4 text-sm text-[#ff3b30] dark:text-[#ff9f9a]">
             {loadError}

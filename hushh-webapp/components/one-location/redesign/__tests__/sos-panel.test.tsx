@@ -249,11 +249,11 @@ describe("SosPanel", () => {
     expect(onTrigger).not.toHaveBeenCalled();
   });
 
-  it("renders the SOS workflow with clear subtitle, named recipient, and no emergency call control", () => {
+  it("renders the SMS workflow with clear subtitle, named recipient, and no emergency call control", () => {
     render(<SosPanel {...baseProps} />);
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "SOS" }),
+      screen.getByRole("heading", { level: 1, name: "SMS" }),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Send your location to emergency contacts."),
@@ -563,7 +563,7 @@ describe("SosPanel", () => {
     ).toBeNull();
     expect(screen.queryByText("No emergency contacts")).toBeNull();
     expect(screen.getByTestId("sms-empty-setup-guide")).toBeInTheDocument();
-    expect(screen.getByText("How SOS works")).toBeInTheDocument();
+    expect(screen.getByText("How SMS works")).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Add emergency contacts" }),
     ).toBeInTheDocument();
@@ -627,7 +627,7 @@ describe("SosPanel", () => {
       <SosPanel {...baseProps} active={false} onStopSos={onStopSos} />,
     );
     expect(screen.queryByTestId("sos-cancel-alert")).toBeNull();
-    expect(screen.getByText("SMS")).toBeInTheDocument();
+    expect(getHoldButton()).toHaveTextContent("SMS");
     expect(screen.queryByText("SMS alert sent", { exact: true })).toBeNull();
 
     rerender(<SosPanel {...baseProps} active onStopSos={onStopSos} />);
@@ -665,7 +665,7 @@ describe("SosPanel", () => {
     const { rerender } = render(<SosPanel {...baseProps} active />);
     expect(screen.getByText("Alert active", { exact: true })).toBeInTheDocument();
     rerender(<SosPanel {...baseProps} active={false} />);
-    expect(screen.getByText("SMS")).toBeInTheDocument();
+    expect(getHoldButton()).toHaveTextContent("SMS");
     expect(screen.getByTestId("sos-status-label")).toHaveTextContent(
       "Hold 2 seconds",
     );
@@ -697,11 +697,11 @@ describe("SosPanel — shell header contract", () => {
     expect(screenEl.className).not.toMatch(/\b(min-)?h-\[100dvh\]/);
   });
 
-  it("titles the screen SOS", () => {
+  it("titles the screen SMS", () => {
     render(<SosPanel {...baseProps} />);
 
     expect(
-      screen.getByRole("heading", { level: 1, name: "SOS" }),
+      screen.getByRole("heading", { level: 1, name: "SMS" }),
     ).toBeInTheDocument();
   });
 
