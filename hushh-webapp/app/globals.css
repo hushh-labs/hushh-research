@@ -1009,6 +1009,10 @@ html.native-keyboard-inset.kb-open
   --top-veil-matte: 50%;
   --top-veil-matte-dark: 40%;
   --top-veil-skirt: 12px;
+  /* The dim's eased tail starts at the measured bottom of the top chrome and
+   * spans 30% of that height, kept between these bounds. */
+  --top-veil-feather-min: 24px;
+  --top-veil-feather-max: 40px;
   --top-shell-row-gap: var(--top-systembar-row-gap);
   --top-shell-reserved-height: calc(
     var(--top-inset) + var(--top-systembar-row-gap) + var(--top-bar-h) +
@@ -7289,40 +7293,84 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   --ambient-chrome-tail-wash: 0%;
 }
 
-/* Edge-to-edge top dim, shared with Agent Chat (.agent-chat-header::before):
- * nothing at rest (scrollTop = 0); once content scrolls under the bar, a light
- * color-neutral dim (--top-veil-*) holds under the status bar and controls and
- * fades out 12px below the bar. Content stays fully visible to the screen
- * edge, like Muse. No blur. Controls carry their own contrast. */
-.ambient-chrome-mask--top::after {
+/* Edge-to-edge top dim: ONE definition for the app top bar
+ * (.ambient-chrome-mask--top::after) and Agent Chat
+ * (.agent-chat-header::before). Nothing at rest (scrollTop = 0); once content
+ * scrolls under the chrome, a light color-neutral matte dim (--top-veil-*)
+ * holds at full strength down to --top-veil-chrome-bottom (the measured bottom
+ * of the actual top chrome, set per surface below), then eases out over
+ * --top-veil-feather on a smoothstep curve. No flat-then-cliff fall-off, so no
+ * visible line at any scroll position. Content stays fully visible to the
+ * screen edge, like Muse. No blur; opacity is the only transition. */
+.ambient-chrome-mask--top::after,
+[data-one-chat-split-section="true"] > .agent-chat-header::before {
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
-  height: min(100%, calc(var(--top-shell-reserved-height, 100%) + var(--top-veil-skirt, 12px)));
+  z-index: 0;
+  height: calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather));
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
+  transform: translate3d(0, calc(var(--top-veil-lift, 0px) * -1), 0);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  --top-veil-feather: clamp(
+    var(--top-veil-feather-min, 24px),
+    calc(var(--top-veil-chrome-bottom) * 0.3),
+    var(--top-veil-feather-max, 40px)
+  );
   --top-chrome-dim: var(--top-veil-dim, 0.16);
   --top-chrome-matte: var(--top-veil-matte, 50%);
+  --top-veil-matte-color: color-mix(
+    in srgb,
+    var(--top-veil-surface) var(--top-chrome-matte),
+    transparent
+  );
+  /* Tail alphas 1 .94 .82 .64 .44 .26 .12 .04 0 at eighths of the feather. */
   background:
     linear-gradient(
       to bottom,
-      color-mix(in srgb, var(--app-layout-surface, var(--background)) var(--top-chrome-matte), transparent) 0%,
-      color-mix(in srgb, var(--app-layout-surface, var(--background)) var(--top-chrome-matte), transparent) 76%,
-      transparent 100%
+      var(--top-veil-matte-color) 0px,
+      var(--top-veil-matte-color) var(--top-veil-chrome-bottom),
+      color-mix(in srgb, var(--top-veil-matte-color) 94%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.125),
+      color-mix(in srgb, var(--top-veil-matte-color) 82%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.25),
+      color-mix(in srgb, var(--top-veil-matte-color) 64%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.375),
+      color-mix(in srgb, var(--top-veil-matte-color) 44%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.5),
+      color-mix(in srgb, var(--top-veil-matte-color) 26%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.625),
+      color-mix(in srgb, var(--top-veil-matte-color) 12%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.75),
+      color-mix(in srgb, var(--top-veil-matte-color) 4%, transparent) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.875),
+      transparent calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather))
     ),
     linear-gradient(
       to bottom,
-      rgb(0 0 0 / var(--top-chrome-dim)) 0%,
-      rgb(0 0 0 / var(--top-chrome-dim)) 76%,
-      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.4)) 90%,
-      rgb(0 0 0 / 0) 100%
+      rgb(0 0 0 / var(--top-chrome-dim)) 0px,
+      rgb(0 0 0 / var(--top-chrome-dim)) var(--top-veil-chrome-bottom),
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.94)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.125),
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.82)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.25),
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.64)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.375),
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.44)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.5),
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.26)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.625),
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.12)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.75),
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.04)) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather) * 0.875),
+      rgb(0 0 0 / 0) calc(var(--top-veil-chrome-bottom) + var(--top-veil-feather))
     );
 }
 
-.dark .ambient-chrome-mask--top::after {
+.dark .ambient-chrome-mask--top::after,
+.dark [data-one-chat-split-section="true"] > .agent-chat-header::before {
   --top-chrome-dim: var(--top-veil-dim-dark, 0.38);
   --top-chrome-matte: var(--top-veil-matte-dark, 40%);
+}
+
+/* App top bar input: the chrome ends at the mask's solid edge (status bar +
+ * bar + contextual tabs + any TopBarRouteExtension tabs/search, measured into
+ * --top-shell-extension-h). The scroll collapse lifts the veil with a
+ * transform instead of resizing it, so collapsing never repaints it. */
+.ambient-chrome-mask--top::after {
+  --top-veil-chrome-bottom: calc(
+    var(--top-shell-mask-solid-height) + var(--top-chrome-collapse-px, 0px)
+  );
+  --top-veil-lift: var(--top-chrome-collapse-px, 0px);
+  --top-veil-surface: var(--app-layout-surface, var(--background));
 }
 
 .ambient-chrome-mask--top-with-tabs {
@@ -12433,6 +12481,10 @@ html:has([data-profile-type-scale]),
 .agent-chat-header[data-one-centered-header="true"] {
   --one-header-artwork-size: 104px;
   --one-header-body-height: 174px;
+  /* Compaction travel of the identity pill (scroll lifts it into the bar
+   * row). Shared by the transform below and the top dim's chrome bottom. */
+  --one-header-pill-lift: 70px;
+  --one-header-pill-compact-scale: 0.95;
   height: calc(var(--one-header-body-height) + var(--agent-chat-header-safe-top));
   padding-bottom: 14px;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -12571,8 +12623,6 @@ html.native-android [data-agent-settled-row="true"] {
 
 [data-one-chat-split-section="true"] {
   --one-chat-top-bar-height: 56px;
-  --one-chat-top-fade-skirt: var(--top-veil-skirt, 12px);
-  --one-chat-top-fade-span: 44px;
 }
 
 @media (min-width: 640px) {
@@ -12585,8 +12635,6 @@ html.native-android [data-agent-settled-row="true"] {
   position: absolute;
   inset: 0 0 auto 0;
   z-index: 540;
-  --one-chat-top-fade-skirt: var(--top-veil-skirt, 12px);
-  --one-chat-top-fade-span: 44px;
   height: calc(var(--one-chat-top-bar-height, 56px) + var(--agent-chat-header-safe-top, 0px));
   grid-template-rows: 44px;
   padding-bottom: 0;
@@ -12594,42 +12642,32 @@ html.native-android [data-agent-settled-row="true"] {
   pointer-events: none;
 }
 
+/* Agent Chat input to the shared top dim (.ambient-chrome-mask--top::after):
+ * the chrome is the compact bar row under the safe area. */
 [data-one-chat-split-section="true"] > .agent-chat-header::before {
-  content: "";
-  position: absolute;
-  inset: 0 0 calc(var(--one-chat-top-fade-skirt, 22px) * -1) 0;
-  z-index: 0;
-  pointer-events: none;
-  opacity: var(--infinity-shell-top-edge, 0);
-  transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  /* App surface rule 30, Muse style: messages scroll to the screen edge under
-   * the same light dim as every other route (--top-veil-*), held under the
-   * status bar and controls and gone 12px below the bar. No blur. */
-  --chat-header-dim: var(--top-veil-dim, 0.16);
-  --chat-header-matte: var(--top-veil-matte, 50%);
-  background:
-    linear-gradient(
-      to bottom,
-      color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) var(--chat-header-matte), transparent) 0%,
-      color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) var(--chat-header-matte), transparent) 76%,
-      transparent 100%
-    ),
-    linear-gradient(
-      to bottom,
-      rgb(0 0 0 / var(--chat-header-dim)) 0%,
-      rgb(0 0 0 / var(--chat-header-dim)) 76%,
-      rgb(0 0 0 / calc(var(--chat-header-dim) * 0.4)) 90%,
-      rgb(0 0 0 / 0) 100%
-    );
+  --top-veil-chrome-bottom: calc(
+    var(--agent-chat-header-safe-top, 0px) + var(--one-chat-top-bar-height, 56px)
+  );
+  --top-veil-surface: var(--one-chat-canvas, var(--app-layout-surface));
+}
+
+/* Centered One portrait: once scrolled, the identity pill lifts into the bar
+ * row, so the chrome ends at the compacted pill's bottom. The pill's
+ * transform-free layout box (--one-header-pill-top/-height) is measured by
+ * publishOneHeaderPillGeometry; the lift and scale are the same tokens the
+ * compaction transform uses. Unmeasured, it falls back to the bar row. */
+[data-one-chat-split-section="true"] > .agent-chat-header[data-one-centered-header="true"]::before {
+  --top-veil-chrome-bottom: max(
+    calc(var(--agent-chat-header-safe-top, 0px) + var(--one-chat-top-bar-height, 56px)),
+    calc(
+      var(--one-header-pill-top, 0px) - var(--one-header-pill-lift, 0px) +
+        var(--one-header-pill-height, 0px) * var(--one-header-pill-compact-scale, 1)
+    )
+  );
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="puppy"] > .agent-chat-header::before {
   opacity: var(--infinity-puppy-top-edge, 0);
-}
-
-.dark [data-one-chat-split-section="true"] > .agent-chat-header::before {
-  --chat-header-dim: var(--top-veil-dim-dark, 0.38);
-  --chat-header-matte: var(--top-veil-matte-dark, 40%);
 }
 
 [data-one-chat-split-section="true"] > .agent-chat-header > :first-child,
@@ -12711,8 +12749,8 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
 
 [data-one-chat-split-section="true"]:is([data-agent-surface-mode="one"], [data-agent-surface-mode="puppy"]) > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
   transform-origin: top center;
-  transform: translate3d(0, calc(-70px * var(--one-header-compact, 0)), 0)
-    scale(calc(1 - 0.05 * var(--one-header-compact, 0)));
+  transform: translate3d(0, calc(var(--one-header-pill-lift) * -1 * var(--one-header-compact, 0)), 0)
+    scale(calc(1 - (1 - var(--one-header-pill-compact-scale)) * var(--one-header-compact, 0)));
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
   contain: layout style paint;
@@ -12740,9 +12778,8 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
     transform: translate3d(0, calc(-2px * var(--one-header-compact, 0)), 0)
       scale(calc(1 - 0.44 * var(--one-header-compact, 0)));
   }
-  [data-one-chat-split-section="true"]:is([data-agent-surface-mode="one"], [data-agent-surface-mode="puppy"]) > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
-    transform: translate3d(0, calc(-26px * var(--one-header-compact, 0)), 0)
-      scale(calc(1 - 0.05 * var(--one-header-compact, 0)));
+  [data-one-chat-split-section="true"] > .agent-chat-header[data-one-centered-header="true"] {
+    --one-header-pill-lift: 26px;
   }
   [data-one-chat-split-section="true"]:has(> .agent-chat-header[data-one-centered-header="true"]) :is([data-one-transcript-viewport="true"] > [role="region"], [data-puppy-chat-notice]:not([data-puppy-chat-notice] ~ *), [data-puppy-chat-viewport="true"]:not([data-puppy-chat-notice] ~ * *)) {
     padding-top: calc(148px + var(--agent-chat-header-safe-top, 0px));
@@ -12753,6 +12790,11 @@ html.native-android.dark [data-app-top-bar] .shell-action-surface:not([data-agen
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-brand-tile],
   [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] [data-agent-chat-header-region="identity"] > div:last-child {
     transform: none !important;
+  }
+  /* The pill stays put, so the top dim's chrome ends at its resting bottom. */
+  [data-one-chat-split-section="true"][data-agent-surface-mode="one"] > .agent-chat-header[data-one-centered-header="true"] {
+    --one-header-pill-lift: 0px;
+    --one-header-pill-compact-scale: 1;
   }
 }
 
