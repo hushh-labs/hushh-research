@@ -14,6 +14,7 @@ import {
   type ChatSosDelivery, type ChatSosReview,
 } from "@/lib/one-location/chat-sos";
 import { resolveCircleRecipientSelection } from "@/lib/one-location/circle-recipient-selection";
+import { LocationBus } from "@/lib/one-location/location-bus";
 import { readOneLocationControlState, updateOneLocationControlState } from "@/lib/one-location/location-control-state";
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
 import { OneLocationService } from "@/lib/one-location/service";
@@ -122,6 +123,28 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     }).catch((caught) => { if (current && isCurrent()) setError(message(caught)); });
     return () => { current = false; };
   }, [allowReview, closed, directory, editing, isCurrent, ownerId, refreshKey, token]);
+
+  useEffect(() => {
+    if (!allowReview || closed || editing || action !== "sos_review" || !review) return;
+    const isActive = Boolean(review.activeGrants.length || review.incident?.grantIds.length);
+    const hasReady = review.recipients.some(isSosShareReadyRecipient);
+    if (isActive || !hasReady || readOneLocationControlState(ownerId).paused) return;
+    let active = true;
+    // Silently warm up a fresh GPS fix ONLY when browser/OS permission is
+    // already granted — never prompts on mount, and eliminates cold GPS
+    // timeouts when the user taps Send SMS alert.
+    void (async () => {
+      if (typeof OneLocationService.getPermissionState !== "function") return;
+      const perm = await OneLocationService.getPermissionState().catch(() => null);
+      if (!active || perm?.state !== "granted") return;
+      if (typeof LocationBus.ensure === "function") {
+        void LocationBus.ensure({ maxAgeMs: 25_000, fastNetworkFallback: true }).catch(() => undefined);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [action, allowReview, closed, editing, ownerId, review]);
 
   function close() {
     if (busy.current) return;
@@ -345,8 +368,8 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
         : active ? "Your SMS alert is already active."
           : !ready.length ? "You have no emergency contacts ready to receive an SMS alert."
             : paused ? "Location updates are paused. Resume them on this device? Your existing shares can start updating again. Reply yes to resume."
-              : alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH ? `Your note is too long. Reply “note” with up to ${ONE_LOCATION_SHARE_NOTE_MAX_LENGTH} characters, or type “remove note”.`
-              : `Send an SMS alert and share your live location with ${recipients}?${skipped ? ` ${skipped} emergency contact(s) can’t receive this alert.` : ""}${alertNote ? ` Your note is “${alertNote}”.` : ""} Reply yes to send, or type “note” followed by a message.`);
+              : alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH ? `Your note is too long. Reply note: with up to ${ONE_LOCATION_SHARE_NOTE_MAX_LENGTH} characters, or reply remove note.`
+              : `Send an SMS alert and share your live location with ${recipients}?${skipped ? ` ${skipped} emergency contact(s) can’t receive this alert.` : ""}${alertNote ? ` Your note is “${alertNote}”.` : ""} Tap Send SMS alert (or reply yes) to send, or reply note: followed by a message.`);
   const showRoster = visibleRoster.length > 5 && !status && !error && !closed && !busyKey && !delivery && !contactEdit && (action === "sms_contacts" || (action === "sos_review" && !active && !paused));
   const displayedText = showRoster ? `${text}\n${rosterPage === null ? "Type “names” to see the contacts." : rosterDetails.text}` : text;
   useLocationConversationTurn({ onConversationReply, onConversationText }, allowReview ? displayedText : null, (reply) => {
@@ -364,9 +387,20 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     const decision = locationReviewDecision(reply);
     if (decision === "cancel") { close(); return true; }
     if (action === "sos_review" && !paused) {
-      if (reply.trim().toLowerCase() === "remove note") { setAlertNote(""); return true; }
-      const note = /^note(?:\s*:\s*|\s+)([\s\S]+)$/i.exec(reply.trim());
-      if (note) { setAlertNote(note[1]!.trim()); return true; }
+      if (/^["'“”]?remove\s+note["'“”]?[.!]*$/i.test(reply.trim())) {
+        setError(undefined);
+        setAlertNote("");
+        return true;
+      }
+      const note = /^(?:["'“”]?note["'“”]?|message|with\s+(?:a\s+)?(?:note|message)(?:\s+of)?)\s*(?::|-|—)?\s*([\s\S]+)$/i.exec(reply.trim());
+      if (note) {
+        const cleaned = note[1]!.trim().replace(/^(["'“])([\s\S]+)(["'”])$/, "$2").trim();
+        if (cleaned) {
+          setError(undefined);
+          setAlertNote(cleaned);
+          return true;
+        }
+      }
       if (alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH) return false;
     }
     if (decision !== "confirm") return false;
@@ -387,10 +421,27 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   if (onConversationText) return <>
     <LocationChatPermissionRecovery issue={permissionIssue} />
     {!hidden && allowReview && action === "sos_review" && review && !editing && !closed && !active && !paused && ready.length > 0 &&
-      !delivery && !status && alertNote.length <= ONE_LOCATION_SHARE_NOTE_MAX_LENGTH
-      ? <LocationChatSend host={sendHost} label={error ? "Try again" : "Send SMS alert"} busy={Boolean(busyKey)}
+      !delivery && !status
+      ? <LocationChatSend
+          host={sendHost}
+          label={error ? "Try again" : "Send SMS alert"}
+          busy={Boolean(busyKey)}
+          disabled={alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH}
+          noteValue={alertNote}
+          onNoteChange={(value) => { setError(undefined); setAlertNote(value); }}
+          notePlaceholder="Optional note (e.g. I am not safe)"
+          noteMaxLength={ONE_LOCATION_SHARE_NOTE_MAX_LENGTH}
           onSend={() => { setError(undefined); void send(alertNote || null, true); }}
-          onCancel={close} /> : null}
+          onCancel={close}
+        /> : null}
+    {!hidden && allowReview && action === "sos_stop" && review && !closed && active && !status
+      ? <LocationChatSend
+          host={sendHost}
+          label={error ? "Try again" : "Stop SMS alert"}
+          busy={Boolean(busyKey)}
+          onSend={() => { setError(undefined); void stop(); }}
+          onCancel={close}
+        /> : null}
   </>;
   if (!allowReview || closed) return status || delivery ? <LocationChatActionCard model={{
     phase: "result", title: "SMS", status, facts: delivery ? deliveryFacts(delivery) : undefined,
