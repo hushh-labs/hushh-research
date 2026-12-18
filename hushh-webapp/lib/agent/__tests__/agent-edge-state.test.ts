@@ -85,6 +85,15 @@ describe("header wiring", () => {
     expect(workspace).not.toContain("presenceDot=");
   });
 
+  it("keeps the ring inside the pill's padding box, which paint containment clips to", () => {
+    // The centered header gives the pill paint containment; a ring drawn over
+    // the border (negative inset) is clipped away and no state shows at all.
+    expect(css).toMatch(/\[data-agent-chat-header-region="identity"\] > div:last-child \{[^}]*contain: layout style paint/);
+    const edge = css.match(/\n\[data-agent-edge\] \{([^}]*)\}/)?.[1] ?? "";
+    expect(edge).toMatch(/\binset: 0;/);
+    expect(edge).not.toMatch(/inset: -/);
+  });
+
   it("paints error as a still destructive edge in Light and Dark", () => {
     const light = css.match(/\n\[data-agent-state="error"\] > \[data-agent-edge\] \{([^}]*)\}/);
     const dark = css.match(/\n\.dark \[data-agent-state="error"\] > \[data-agent-edge\] \{([^}]*)\}/);
