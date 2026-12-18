@@ -3498,3 +3498,98 @@ async def test_delta_page_does_not_advance_past_deferred_messages(monkeypatch):
     )
     assert {item["order_id"] for item in replay["items"]} == {f"BUDGET-{i:04d}" for i in range(4)}
     assert replay["deferred_events"] == [] and replay["checkpoint"] and not replay["has_more"]
+
+
+def _sequential_wave_runner(monkeypatch, clock: list[float], wave_ends: list[float]):
+    """Run the real wave loop with fake waves. Wave N ends at ``wave_ends[N]``."""
+    from hushh_mcp.one_adk import pod_chat_transport
+    from hushh_mcp.operons.mail import receipt_runner
+    from hushh_mcp.operons.mail.receipt_fencing import BatchBranchResult
+
+    monkeypatch.setenv("KAI_RECEIPT_BATCH_EXTRACTOR_ENABLED", "true")
+    monkeypatch.setenv("KAI_RECEIPT_BATCH_SIZE", "4")
+    # An active chat turn forces one batch per sequential wave.
+    monkeypatch.setattr(pod_chat_transport, "has_active_chat_turn", lambda _user: True)
+    wave_timeouts: list[float] = []
+
+    async def fake_wave(*, candidates, timeout_seconds, **_kwargs):
+        wave_timeouts.append(timeout_seconds)
+        clock[0] = wave_ends[len(wave_timeouts) - 1]
+        refs = tuple(ref for ref, _ev, _mi in candidates)
+        return [
+            BatchBranchResult(
+                refs, {ref: _model_for(mi) for ref, _ev, mi in candidates}, None, "ok"
+            )
+        ]
+
+    # The service holds the real runner; only its per-wave recursion is faked.
+    monkeypatch.setattr(receipt_runner, "run_receipt_batches", fake_wave)
+    return wave_timeouts
+
+
+async def test_each_sequential_wave_gets_only_the_budget_left(monkeypatch):
+    messages = _budget_messages(6)
+    service = _budget_service(messages)
+    service._extractor = service._run_extractor
+    clock = _fake_page_clock(monkeypatch)
+    # Wave 1 takes 28 s of the 55 s page; 55 - 28 - 2 s reserve = 25 s remain.
+    wave_timeouts = _sequential_wave_runner(monkeypatch, clock, wave_ends=[28.0, 40.0])
+
+    result = await _scan(service, incremental=True, per_page=6)
+
+    assert wave_timeouts == [40.0, 25.0]
+    assert result["returned_count"] == 6
+    _assert_coverage_sums(result)
+
+
+async def test_wave_that_cannot_fit_is_deferred_and_earlier_waves_are_kept(monkeypatch):
+    messages = _budget_messages(6)
+    service = _budget_service(messages)
+    service._extractor = service._run_extractor
+    clock = _fake_page_clock(monkeypatch)
+    # Wave 1 leaves 0.5 s: wave 2 is never started.
+    wave_timeouts = _sequential_wave_runner(monkeypatch, clock, wave_ends=[52.5])
+
+    result = await _scan(service, incremental=True, per_page=6)
+
+    assert wave_timeouts == [40.0]
+    assert {item["order_id"] for item in result["items"]} == {f"BUDGET-{i:04d}" for i in range(3)}
+    authority = await service._authority(user_id="owner", require_access=_allowed)
+    assert result["deferred_events"] == [
+        service._event_id(authority, f"budget-{i}") for i in range(3, 6)
+    ]
+    assert result["checkpoint"] is None and result["has_more"] and result["next_cursor"]
+    _assert_coverage_sums(result)
+
+
+async def test_late_timed_out_refs_defer_instead_of_overflowing_quarantine(monkeypatch):
+    from hushh_mcp.operons.mail.receipt_fencing import BatchBranchResult
+
+    messages = _budget_messages(12)
+    service = _budget_service(messages)
+    clock = _fake_page_clock(monkeypatch)
+
+    async def batch(batch_inputs, _user, _token):
+        clock[0] = 45.0
+        first, rest = batch_inputs[:2], batch_inputs[2:]
+        return [
+            BatchBranchResult(
+                tuple(ref for ref, _ev, _mi in first),
+                {ref: _model_for(mi) for ref, _ev, mi in first},
+                None,
+                "ok",
+            ),
+            BatchBranchResult(
+                tuple(ref for ref, _ev, _mi in rest), None, TimeoutError("late"), "timeout"
+            ),
+        ]
+
+    service._batch_extractor = batch
+    # Ten timed-out refs with 8 s left: none fits a quarantine call, so they
+    # defer instead of tripping the quarantine cap and failing the whole page.
+    result = await _scan(service, incremental=True, per_page=12)
+
+    assert result["returned_count"] == 2
+    assert result["coverage"]["deferred_count"] == 10
+    assert result["has_more"] and result["next_cursor"]
+    _assert_coverage_sums(result)
