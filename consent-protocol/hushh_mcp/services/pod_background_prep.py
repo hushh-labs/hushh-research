@@ -56,6 +56,21 @@ def _utc_day_key(now_s: float) -> str:
 
 _WakeState = tuple[dict[str, int], dict[str, frozenset[tuple[str, str]]]]
 _SCHEDULED_TASK_KIND = "pod_scheduled_task_v1"
+_DAY_KEY_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+# Days kept in the cached count; the budget only ever asks about today.
+_WAKE_DAYS_KEPT = 2
+
+
+def _prune_wake_days(state: _WakeState, oldest_kept: str) -> _WakeState:
+    """Drop well-formed days before ``oldest_kept``; anything else is kept."""
+
+    def _keep(day: str) -> bool:
+        return not _DAY_KEY_RE.fullmatch(day) or day >= oldest_kept
+
+    return (
+        {day: count for day, count in state[0].items() if _keep(day)},
+        {day: claims for day, claims in state[1].items() if _keep(day)},
+    )
 
 
 def _advance_wake_state(state: _WakeState, records: Any, *, hushh_id: str) -> _WakeState:
@@ -101,13 +116,21 @@ async def count_wakes_for_day(log: Any, *, hushh_id: str, day_key: str) -> int:
         return 0
     from hushh_mcp.services.pod_log_fold import fold_kinds  # noqa: PLC0415
 
-    (wakes, claims), _ = await fold_kinds(
+    def _reduce(state: tuple[_WakeState, str], batch: Any) -> tuple[_WakeState, str]:
+        oldest_kept = max(state[1], _utc_day_key(time.time() - 86400 * (_WAKE_DAYS_KEPT - 1)))
+        advanced = _advance_wake_state(state[0], batch, hushh_id=hushh_id)
+        return _prune_wake_days(advanced, oldest_kept), oldest_kept
+
+    ((wakes, claims), oldest_kept), _ = await fold_kinds(
         log,
         kinds=frozenset({WAKE_BUDGET_RECORD_KIND, _SCHEDULED_TASK_KIND}),
         key=("background_wakes", hushh_id),
-        initial=({}, {}),
-        reducer=lambda state, batch: _advance_wake_state(state, batch, hushh_id=hushh_id),
+        initial=(({}, {}), ""),
+        reducer=_reduce,
     )
+    if _DAY_KEY_RE.fullmatch(day_key) and day_key < oldest_kept:
+        # The cache no longer holds that day: count it from the full history.
+        wakes, claims = _advance_wake_state(({}, {}), await log.replay(), hushh_id=hushh_id)
     return wakes.get(day_key, 0) + len(claims.get(day_key, frozenset()))
 
 

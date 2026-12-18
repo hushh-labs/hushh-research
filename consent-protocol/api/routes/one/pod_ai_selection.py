@@ -112,9 +112,7 @@ async def run_ai_selection_put(
     keypair = pod_keypair()
     try:
         # Lenient: a damaged newest record must never stop the owner replacing it.
-        _current, floor = store.selection_from_records(
-            (await store.selection_records(log))[0], hushh_id=hushh_id
-        )
+        _saved, _active, floor, _retired = await store.read_selection_state(log, hushh_id=hushh_id)
         opened = open_ai_selection(
             envelope,
             pod_private_key=keypair.private_key,
@@ -201,9 +199,7 @@ async def run_ai_selection_deactivate(
     verified: dict[str, Any] = {}
     try:
         # Lenient: a damaged record must never block deactivating back to built-in AI.
-        _prior, floor = store.selection_from_records(
-            (await store.selection_records(log))[0], hushh_id=owner_id
-        )
+        _saved, _active, floor, _retired = await store.read_selection_state(log, hushh_id=owner_id)
         if verify_default:
             verified = await _verify_default_for_clear(
                 consent_token=consent_token, verifier=verifier, session=session
@@ -261,9 +257,7 @@ async def run_ai_selection_activate(
     if log is None:
         raise _no_store()
     now = now_ms if now_ms is not None else int(time.time() * 1000)
-    saved_map, _active, _floor, _retired = store.selection_state_from_records(
-        (await store.selection_records(log))[0], hushh_id=hushh_id
-    )
+    saved_map, _active, _floor, _retired = await store.read_selection_state(log, hushh_id=hushh_id)
     saved = saved_map.get(provider)
     if saved is None:
         raise HTTPException(status_code=404, detail={"code": "AI_SELECTION_NOT_CONFIGURED"})
@@ -358,9 +352,7 @@ async def run_ai_selection_delete(
     owner_id = (os.environ.get("HUSSH_ID") or "").strip()
     try:
         # Lenient: a damaged record must never block clearing back to built-in AI.
-        _prior, floor = store.selection_from_records(
-            (await store.selection_records(log))[0], hushh_id=owner_id
-        )
+        _saved, _active, floor, _retired = await store.read_selection_state(log, hushh_id=owner_id)
         if verify_default:
             verified = await _verify_default_for_clear(
                 consent_token=consent_token, verifier=verifier, session=session
