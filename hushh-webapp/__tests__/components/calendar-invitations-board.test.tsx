@@ -96,10 +96,11 @@ describe("Invitations for a private agent's own login", () => {
     expect(screen.queryByText(/me@example\.test|maya@example\.test/)).not.toBeInTheDocument();
     for (const gone of [/This time works for you/, /free for all 30 minutes/, /Compare times/, /Google Meet/]) expect(screen.queryByText(gone)).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "From One" })).not.toBeInTheDocument();
-    // Accept first, Decline second, with nothing else among the answers (Offer another time appears only where offers are on; Join is a link).
+    // Decline on the left, Accept on the right (so Accept is last in reading and Tab order), with nothing else among the answers (Offer another time appears only where offers are on; Join is a link).
     const [accept, decline] = [screen.getByRole("button", { name: "Accept" }), screen.getByRole("button", { name: "Decline Design review" })];
-    expect(accept.compareDocumentPosition(decline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(screen.getByRole("group", { name: "Invitation response" })).getAllByRole("button").map(button => button.textContent)).toEqual(["Accept", "Decline"]);
+    expect(decline.compareDocumentPosition(accept) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(accept.compareDocumentPosition(decline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeFalsy();
+    expect(within(screen.getByRole("group", { name: "Invitation response" })).getAllByRole("button").map(button => button.textContent)).toEqual(["Decline", "Accept"]);
     // The window and the invitation are asked for exactly as the pod requires; no calendar id exists to send.
     expect(mock.readInvitationCheck.mock.calls[0]![0]).toMatchObject({ custody: "private", event: { id: "a".repeat(64) }, timeZone: "UTC" });
   });
