@@ -1,0 +1,114 @@
+import { expect, test } from "@playwright/test";
+import path from "node:path";
+import { openFixture, registerCalendarConnectedFixture, screenshotDirectory } from "./fixtures/calendar-connected-workspace-harness";
+import { fontSizes, routeInsights } from "./fixtures/calendar-insights-routes";
+
+registerCalendarConnectedFixture();
+
+for (const scheme of ["light", "dark"] as const) {
+  for (const width of [390, 820, 1200]) {
+    test(`Calendar Insights page and sheets at ${width}px in ${scheme}`, async ({ page }) => {
+      test.setTimeout(90_000);
+      const fixture = await openFixture(page, width, false, "standard", false, true);
+      await routeInsights(page);
+      if (scheme === "dark") await page.evaluate(() => document.documentElement.classList.add("dark"));
+      await page.getByRole("tab", { name: "Insights", exact: true }).click();
+      const shot = (name: string) => page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `insights-page-${scheme}-${width}-${name}.png`), fullPage: name === "page" });
+
+      await expect(page.getByRole("heading", { name: "After meetings" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Past meetings" })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Weekly review, / })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Recordings, 2 meetings" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Notes, 3 meetings" })).toBeVisible();
+
+      // None of the old Insights is left.
+      for (const gone of ["This week at a glance", "Schedule health & recent changes", "Past & cancelled meetings"]) {
+        await expect(page.getByRole("heading", { name: gone })).toHaveCount(0);
+      }
+      await expect(page.getByRole("button", { name: /Protect 2h focus/ })).toHaveCount(0);
+      await expect(page.getByRole("alert")).toHaveCount(0);
+
+      // The shell stays 880px; nothing scrolls sideways.
+      const shell = (await page.getByRole("region", { name: "Calendar insights" }).boundingBox())!;
+      expect(shell.width).toBeLessThanOrEqual(880);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+
+      // One column on a phone; the bento (From One beside Notes and Recordings) from 768px.
+      const fromOne = (await page.getByRole("region", { name: "From One" }).boundingBox())!;
+      const notes = (await page.getByRole("button", { name: /^Notes, / }).boundingBox())!;
+      const recordings = (await page.getByRole("button", { name: /^Recordings, / }).boundingBox())!;
+      expect(Math.abs(notes.height - recordings.height)).toBeLessThanOrEqual(1);
+      if (width >= 768) {
+        expect(Math.abs(notes.y - fromOne.y)).toBeLessThanOrEqual(1);
+        expect(notes.x).toBeGreaterThan(fromOne.x + fromOne.width - 1);
+        expect(Math.abs(notes.y + notes.height - (fromOne.y + fromOne.height))).toBeLessThanOrEqual(1);
+        expect(recordings.x).toBeGreaterThan(notes.x);
+        expect(Math.abs(recordings.y - notes.y)).toBeLessThanOrEqual(1);
+      } else {
+        expect(notes.y).toBeGreaterThan(fromOne.y + fromOne.height);
+        expect(recordings.x).toBeGreaterThan(notes.x + notes.width - 1);
+      }
+      // Three sizes only.
+      expect(await fontSizes(page)).toEqual(["12px", "14px", "16px"]);
+      await shot("page");
+
+      // Search narrows the list.
+      await page.getByRole("searchbox", { name: "Search meetings" }).fill("Maya");
+      await expect(page.getByRole("button", { name: /^Release check, / })).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Weekly review, / })).toHaveCount(0);
+      await page.getByRole("searchbox", { name: "Search meetings" }).fill("");
+
+      // Notes library.
+      await page.getByRole("button", { name: /^Notes, / }).click();
+      const notesSheet = page.getByRole("dialog", { name: "Notes" });
+      await expect(notesSheet).toBeVisible();
+      await expect(notesSheet.getByRole("heading", { name: "Pinned series" })).toBeVisible();
+      await expect(notesSheet.getByRole("searchbox", { name: "Search notes" })).toBeVisible();
+      expect(await fontSizes(page)).toEqual(["12px", "14px", "16px"]);
+      const notesBox = (await notesSheet.boundingBox())!;
+      if (width >= 768) {
+        expect(notesBox.width).toBeLessThanOrEqual(480 + 1);
+        expect(Math.abs(notesBox.x + notesBox.width / 2 - width / 2)).toBeLessThanOrEqual(2);
+      } else {
+        expect(notesBox.width).toBeGreaterThanOrEqual(width - 1);
+        expect(notesBox.y + notesBox.height).toBeGreaterThanOrEqual(page.viewportSize()!.height - 1);
+      }
+      await shot("notes");
+      await notesSheet.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(notesSheet).toHaveCount(0);
+
+      // Recordings library.
+      await page.getByRole("button", { name: /^Recordings, / }).click();
+      const recordingsSheet = page.getByRole("dialog", { name: "Recordings" });
+      await expect(recordingsSheet).toBeVisible();
+      await expect(recordingsSheet.getByRole("heading", { name: "Pinned series" })).toBeVisible();
+      await shot("recordings");
+      await recordingsSheet.getByRole("button", { name: "Close", exact: true }).click();
+
+      // This week.
+      await page.getByRole("button", { name: /^This week, / }).click();
+      const week = page.getByRole("dialog", { name: "This week" });
+      await expect(week).toBeVisible();
+      await expect(week.getByText(/Recovery never removes a miss\./)).toBeVisible();
+      await expect(week.getByRole("button", { name: "Attendance" })).toBeVisible();
+      await shot("week");
+      await week.getByRole("button", { name: "Attendance" }).click();
+      await shot("week-attendance");
+      await week.getByRole("button", { name: "Close", exact: true }).click();
+
+      // A meeting.
+      await page.getByRole("button", { name: /^Weekly review, / }).click();
+      const detail = page.getByRole("dialog", { name: "Weekly review" });
+      await expect(detail).toBeVisible();
+      await expect(detail.getByRole("searchbox", { name: "Search notes" })).toBeVisible();
+      await expect(detail.getByText("Tuesday, October 13")).toBeVisible();
+      expect(await fontSizes(page)).toEqual(["12px", "14px", "16px"]);
+      await shot("meeting");
+      await detail.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(detail).toHaveCount(0);
+
+      expect(fixture.unexpectedRequests).toEqual([]);
+      expect(fixture.errors).toEqual([]);
+    });
+  }
+}
