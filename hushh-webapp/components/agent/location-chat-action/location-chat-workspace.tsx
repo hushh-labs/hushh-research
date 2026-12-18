@@ -23,9 +23,10 @@ export type LocationChatPlaceDraft = {
 };
 
 export function LocationChatWorkspace({
-  mode, token, ownerId, vaultKey, suggestedCircleName, suggestedPersonName, initialPlaceDraft, autoApprovalIntent, autoApprovalHours, suggestedAutoApprovalCircles, onBack, onChanged, onFinished,
+  sendHost, mode, token, ownerId, vaultKey, suggestedCircleName, suggestedPersonName, initialPlaceDraft, autoApprovalIntent, autoApprovalHours, suggestedAutoApprovalCircles, onBack, onChanged, onFinished,
   onConversationReply, onConversationText,
 }: {
+  sendHost?: HTMLElement | null;
   mode: Mode;
   token: string;
   ownerId: string;
@@ -49,7 +50,7 @@ export function LocationChatWorkspace({
   }, [mode, onChanged, ownerId, vaultKey]);
   if (mode === "contacts") return <LocationChatContacts ownerId={ownerId} onBack={onBack} onChanged={onChanged} />;
   if (mode === "settings" && autoApprovalIntent && onConversationText) {
-    return <LocationChatSettings token={token} ownerId={ownerId} onChanged={onChanged}
+    return <LocationChatSettings sendHost={sendHost} token={token} ownerId={ownerId} onChanged={onChanged}
       onClose={onBack} onFinished={onFinished}
       autoApprovalIntent={autoApprovalIntent} autoApprovalHours={autoApprovalHours} suggestedCircles={suggestedAutoApprovalCircles}
       onConversationReply={onConversationReply} onConversationText={onConversationText} />;

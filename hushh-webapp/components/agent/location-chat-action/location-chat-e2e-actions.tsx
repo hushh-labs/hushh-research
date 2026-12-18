@@ -93,6 +93,7 @@ type Props = {
   allowReview: boolean;
   onConversationText?: (text: string) => void;
   onFinished?: (finished: boolean) => void;
+  onStartSmsAlert?: (note?: string) => void;
 };
 
 function normalizeLabel(value: string): string {
@@ -399,6 +400,7 @@ export function LocationChatE2eActions({
   allowReview,
   onConversationText,
   onFinished,
+  onStartSmsAlert,
 }: Props) {
   const [busy, setBusy] = useState(
     () => allowReview && proposal.action === "sms_contacts",
@@ -635,10 +637,21 @@ export function LocationChatE2eActions({
           const seenCandidateIds = new Set<string>();
           for (const rawName of rawPeople) {
             const query = normalizeLabel(rawName);
-            const matches = allRecipients.filter((rec) => {
+            let matches = allRecipients.filter((rec) => {
               const norm = normalizeLabel(rec.displayName ?? "");
               return norm === query || norm.startsWith(`${query} `) || norm.split(" ").includes(query);
             });
+            // Safe unique-prefix fallback (e.g. "Roopman" -> "ROOPMANN V") when
+            // exact/whole-word matching found nothing; never guesses on ties.
+            if (matches.length === 0 && query.length >= 3) {
+              const prefixMatches = allRecipients.filter((rec) => {
+                const words = normalizeLabel(rec.displayName ?? "").split(" ");
+                return words.some((word) => word.startsWith(query));
+              });
+              if (prefixMatches.length === 1) {
+                matches = prefixMatches;
+              }
+            }
             for (const candidate of matches) {
               if (!seenCandidateIds.has(candidate.userId)) {
                 seenCandidateIds.add(candidate.userId);
@@ -1226,6 +1239,11 @@ export function LocationChatE2eActions({
         [...(proposal.people ?? []), ...(proposal.circles ?? [])].join(", ") ||
         "Emergency contact";
 
+      const smsAlertAction =
+        allowReview && onStartSmsAlert
+          ? [{ id: "send-sms-alert", label: "Send SMS alert", variant: "primary" as const }]
+          : undefined;
+
       if (settled) {
         return (
           <LocationChatActionCard
@@ -1233,13 +1251,18 @@ export function LocationChatE2eActions({
               phase: "result",
               title: resultTitle ?? "Emergency contact added",
               status: status ?? `Added ${subjectLabel} to your SMS emergency contacts.`,
+              actions: smsAlertAction,
+            }}
+            onRecover={(id) => {
+              if (id === "send-sms-alert") onStartSmsAlert?.(proposal.checkInMessage);
             }}
           />
         );
       }
 
       if (!busy && matchedPeers.length > 0 && readyToAdd.length === 0) {
-        const msg = alreadyAdded.length === matchedPeers.length
+        const allAlreadyAdded = alreadyAdded.length === matchedPeers.length;
+        const msg = allAlreadyAdded
           ? `${alreadyAdded.map((p) => p.displayName).join(", ")} ${alreadyAdded.length === 1 ? "is" : "are"} already in your SMS emergency contacts.`
           : `${notReady.map((p) => p.displayName).join(", ")} ${notReady.length === 1 ? "is" : "are"} not ready to receive encrypted SMS alerts yet.`;
         return (
@@ -1248,6 +1271,10 @@ export function LocationChatE2eActions({
               phase: "result",
               title: "Emergency contacts",
               status: msg,
+              actions: allAlreadyAdded ? smsAlertAction : undefined,
+            }}
+            onRecover={(id) => {
+              if (id === "send-sms-alert") onStartSmsAlert?.(proposal.checkInMessage);
             }}
           />
         );
