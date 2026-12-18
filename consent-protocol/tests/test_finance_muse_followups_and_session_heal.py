@@ -281,7 +281,6 @@ async def test_failed_or_blocked_a2ui_sidecar_negative_controls_never_skip_summa
 def test_encode_native_chat_output_preserves_three_follow_ups_normalizes_and_never_injects_on_surfaces(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
 
     # 1. Explicit suggest_follow_ups preserves up to 3 valid suggestions and strips control chars.
     follow_event = Event(
@@ -667,7 +666,6 @@ async def test_get_market_movers_is_public_zero_pii_grounded_bounded_and_rejects
     assert "google_search" in res["grounding_rule"]
 
     # Auto-projected A2UI card carries real rows immediately without injecting suggestedFollowUps.
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     surfaces = nco.project_post_tool_a2ui_surfaces("get_market_movers", res)
     assert len(surfaces) == 1
     dm = surfaces[0]["createSurface"]["dataModel"]
@@ -822,7 +820,6 @@ def test_portfolio_analytics_lookthrough_tech_overlap_breakeven_and_realistic_op
 def test_a2ui_surface_fixes_cost_basis_four_indices_and_no_card_tier_jargon(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
 
     # 1. Portfolio overview uses "Cost basis" instead of "Invested".
     port = a2ui.build_finance_portfolio_surface(section="holdings")
@@ -1367,7 +1364,6 @@ def test_advisor_review_brief_surface_uses_default_access_and_fee_terms_when_emp
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Empty access_terms / fee_confirmation_terms fall back to non-empty defaults."""
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     surfaces = nco.project_post_tool_a2ui_surfaces(
         "prepare_advisor_review_brief",
         {
