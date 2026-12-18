@@ -344,7 +344,7 @@ export function createChatMemoryRuntime(deps: {
    * save as chat consolidation. No chat reply is produced.
    */
   async function applyOwnerInstruction(input: { mode: "edit" | "import"; text: string; signal?: AbortSignal }):
-    Promise<{ ok: true; changedPages: string[] } | { ok: false; reason: string }> {
+    Promise<{ ok: true; changedPages: string[]; restoredPages: string[] } | { ok: false; reason: string }> {
     if ((await resolveFormat()) !== "v2") return { ok: false, reason: "unsupported_memory_format" };
     const text = omitCredentialsFromMemory(input.text).trim();
     if (!text) return { ok: false, reason: "empty_instruction" };
@@ -364,7 +364,8 @@ export function createChatMemoryRuntime(deps: {
         console.warn(`[ChatMemory] v2_${input.mode}_rejected reason=${verdict.reason.split(":")[0]}`);
         return { ok: false, reason: verdict.reason };
       }
-      if (!verdict.changedPages.length) return { ok: true, changedPages: [] };
+      const { changedPages, restoredPages } = verdict;
+      if (!changedPages.length) return { ok: true, changedPages, restoredPages };
       const session = activeSession();
       if (!session) throw new DOMException("Memory session changed.", "AbortError");
       const checkpoint = memory.chatMemoryCheckpoint ?? emptyCheckpoint();
@@ -377,8 +378,8 @@ export function createChatMemoryRuntime(deps: {
       if (result.conflict) continue;
       if (!result.success) return { ok: false, reason: result.message ?? "save_failed" };
       await deps.onV2Saved?.({ previousMarkdown: currentMarkdown, markdown: verdict.markdown,
-        changedPages: verdict.changedPages }).catch(() => undefined);
-      return { ok: true, changedPages: verdict.changedPages };
+        changedPages }).catch(() => undefined);
+      return { ok: true, changedPages, restoredPages };
     }
     return { ok: false, reason: "conflict" };
   }

@@ -407,7 +407,7 @@ describe("paged memory (Hussh Shared)", () => {
     await runtime.registerSnapshot({ conversationId: "chat", messages: [source("a", "fix this python code")] });
     await runtime.trigger("remember");
     expect(memory.markdown).toContain("Lives in Mumbai");
-    expect(await runtime.applyOwnerInstruction({ mode: "edit", text: `${quote}.` })).toEqual({ ok: true, changedPages: ["career"] });
+    expect(await runtime.applyOwnerInstruction({ mode: "edit", text: `${quote}.` })).toEqual({ ok: true, changedPages: ["career"], restoredPages: [] });
     expect(memory.markdown).toContain("Lives in Pune");
   });
 

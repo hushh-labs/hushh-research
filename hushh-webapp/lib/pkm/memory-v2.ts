@@ -298,6 +298,13 @@ export function spliceMemoryV2Page(
   return serializeMemoryV2(pages);
 }
 
+/** Drop one non-core page (the owner emptied it in the editor). Core pages always stay. */
+export function removeMemoryV2Page(markdown: string, slug: string): string {
+  const parsed = parseMemoryV2(repairMemoryV2(markdown));
+  if (!parsed.ok) throw new Error(parsed.error);
+  return serializeMemoryV2(parsed.pages.filter((page) => page.slug !== slug || isMemoryV2CorePage(slug)));
+}
+
 export function readMemoryV2Page(markdown: string, slug: string): MemoryV2Page | null {
   if (!isMemoryV2Markdown(markdown)) return null;
   const parsed = parseMemoryV2(markdown);

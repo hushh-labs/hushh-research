@@ -1059,8 +1059,10 @@ export async function replaceMarkdownMemoryDocument(params: {
   expectedMarkdown: string;
   expectedPersisted: boolean;
   beforeEffect: () => Promise<void>;
+  /** Version-history label for the document this write replaces. */
+  revisionReason?: "owner_edit" | "restore";
 }): Promise<{ success: boolean; conflict?: boolean; markdown?: string; message?: string }> {
-  return replaceMarkdownMemory({ ...params, revisionReason: "owner_edit",
+  return replaceMarkdownMemory({ ...params, revisionReason: params.revisionReason ?? "owner_edit",
     confirmation: { confirmedByUser: true, surface: "web", source: "pkm_memory_edited_button" } });
 }
 
