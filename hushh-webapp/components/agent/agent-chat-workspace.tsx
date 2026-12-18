@@ -15261,7 +15261,7 @@ export function AgentChatWorkspace({
     host: HTMLDivElement | null,
     node: ReactNode,
   ): ReactNode =>
-    node === null ? null : anchored ? (host ? createPortal(node, host) : null) : node;
+    node === null ? null : anchored && host ? createPortal(node, host) : node;
 
   function recordPlanningOutcome(review: { assistantId: string; ownerId: string; epoch: number }, outcome: ChatPlanningOutcome) {
     if (workspaceOwnerIdRef.current !== review.ownerId || !isVaultSessionEpochCurrent(review.epoch)) return;
@@ -16748,7 +16748,7 @@ export function AgentChatWorkspace({
                   {locationChatReviewEnabled && message.role === "assistant" && message.id === visibleMessages.at(-1)?.id &&
                     !message.receiptRedacted && !redactedAnswerIds.has(message.id) && !isChatLoading && !isStreaming &&
                     (message.locationChatProposal || message.locationReplyFor)
-                    ? <div ref={setLocationSendHost} className="scroll-mb-40 pb-3" /> : null}
+                    ? <div ref={setLocationSendHost} className="scroll-mb-56 pb-12" /> : null}
                   {locationChatReviewEnabled && message.locationChatProposal && returnedLocation?.outcome !== "cancelled" && !(locationConversation &&
                     usesLocationChildConversation(message.locationChatProposal.action) &&
                     (message.restoredFromHistory && !resumedLocation || message.id !== latestLocationProposalMessageId)) ? (

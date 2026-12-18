@@ -6,6 +6,7 @@ import { browserTaskProgress } from "@/lib/computer-use/chat-progress";
 import { parsePortfolioContextRequest, readPortfolioContext } from "@/lib/finance/portfolio-chat-context";
 import { executePlaidConnectorClientTool, normalizePlaidToolRequest } from "@/lib/finance/plaid-vault/plaid-chat-client-tools";
 import { parseSSEBlocks } from "@/lib/streaming/sse-parser";
+import { parseAgentToolResultExperience } from "@/lib/agent/agui-structured-experiences";
 import { ApiService } from "./api-service";
 import { boundedAgentEvents } from "./agent-event-boundary";
 import { createAgentStreamLiveness } from "./agent-chat-liveness";
@@ -103,6 +104,7 @@ export async function streamNativeCloudChat(input: {
   let lastMessageId: string | undefined;
   const browserReceipts = new Set<string>();
   const deliveredDirectives = new Set<string>();
+  const deliveredStructuredResponses = new Set<string>();
   let lastLocationProposalId: string | undefined;
   let lastFollowUpsKey = "";
   let fileScheduleDelivered = false;
@@ -244,6 +246,7 @@ export async function streamNativeCloudChat(input: {
         goalPlanProposal,
         fileScheduleProposal,
         podScheduleProposal,
+        structuredToolResponses,
         followUps,
         ...visible
       } = output;
@@ -323,6 +326,19 @@ export async function streamNativeCloudChat(input: {
       if (podScheduleProposal && !podScheduleDelivered) {
         podScheduleDelivered = true;
         handlers.onPodScheduleProposal?.(podScheduleProposal);
+      }
+      if (structuredToolResponses?.length) {
+        for (const item of structuredToolResponses) {
+          if (deliveredStructuredResponses.has(item.id)) continue;
+          deliveredStructuredResponses.add(item.id);
+          const experience = parseAgentToolResultExperience(
+            item.toolName,
+            item.response,
+          );
+          if (experience) {
+            handlers.onStructuredExperience?.(experience, item.id);
+          }
+        }
       }
       if (followUps?.length) {
         const nextKey = JSON.stringify(followUps);

@@ -1395,6 +1395,38 @@ def project_durable_post_tool_a2ui_surfaces(
     return []
 
 
+_STRUCTURED_REVIEW_TOOLS = frozenset(
+    {
+        "propose_document_request",
+        "propose_information_request",
+        "propose_drive_share",
+        "propose_drive_bulk_share",
+    }
+)
+_STRUCTURED_REVIEW_STATUSES = frozenset(
+    {
+        "proposal_ready",
+        "person_selection_required",
+        "needs_person_selection",
+        "disambiguation_required",
+    }
+)
+
+
+def _structured_review_response(tool_name: str, raw: Any) -> dict[str, Any] | None:
+    if tool_name not in _STRUCTURED_REVIEW_TOOLS or not isinstance(raw, dict):
+        return None
+    status = raw.get("status")
+    has_candidates = isinstance(raw.get("candidates"), list) and len(raw["candidates"]) > 0
+    if status not in _STRUCTURED_REVIEW_STATUSES and not has_candidates:
+        return None
+    try:
+        sanitized = _sanitize_directive_value(raw)
+    except ValueError:
+        return None
+    return sanitized if isinstance(sanitized, dict) else None
+
+
 def encode_native_chat_output(event: Event, *, location_chat_review: bool = False) -> bytes:
     """Project an admitted One event without exposing provider or session state."""
     if event.author != "one":
@@ -1483,6 +1515,18 @@ def encode_native_chat_output(event: Event, *, location_chat_review: bool = Fals
                     }
                 )
                 continue
+        if response.name in _STRUCTURED_REVIEW_TOOLS:
+            structured = _structured_review_response(response.name, response.response)
+            if structured is not None:
+                parts.append(
+                    {
+                        "functionResponse": {
+                            "name": response.name,
+                            "response": structured,
+                        }
+                    }
+                )
+            continue
         if response.name and response.name != A2UI_TOOL_NAME:
             enriched = _enriched_tool_a2ui_surfaces(response.name, response.response)
             if enriched:

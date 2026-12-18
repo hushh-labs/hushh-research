@@ -3,4 +3,4 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-eval "$(node "$ROOT/scripts/testing/export-reviewer-test-env.mjs")"
+eval "$(node "$ROOT/scripts/testing/export-reviewer-test-env.mjs" "$@")"
