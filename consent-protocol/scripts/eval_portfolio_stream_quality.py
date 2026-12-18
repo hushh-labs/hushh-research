@@ -22,8 +22,8 @@ CONSENT_PROTOCOL_ROOT = Path(__file__).resolve().parents[1]
 if str(CONSENT_PROTOCOL_ROOT) not in sys.path:
     sys.path.insert(0, str(CONSENT_PROTOCOL_ROOT))
 
-from api.routes.kai._streaming import parse_json_with_single_repair  # noqa: E402
-from api.routes.kai.portfolio import (  # noqa: E402
+from api.routes.finance._streaming import parse_json_with_single_repair  # noqa: E402
+from api.routes.finance.portfolio import (  # noqa: E402
     _aggregate_holdings_by_symbol,
     _coerce_optional_number,
     _extract_holdings_list,
@@ -36,7 +36,7 @@ from hushh_mcp.constants import (  # noqa: E402
     GEMINI_MODEL,
     KAI_PORTFOLIO_IMPORT_MAX_OUTPUT_TOKENS,
 )
-from hushh_mcp.kai_import import (  # noqa: E402
+from hushh_mcp.finance_import import (  # noqa: E402
     FINANCIAL_STATEMENT_EXTRACT_V2_REQUIRED_KEYS,
     build_statement_extract_prompt_v2,
 )

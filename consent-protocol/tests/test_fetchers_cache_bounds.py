@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from hushh_mcp.operons.kai import fetchers
+from hushh_mcp.operons.finance import fetchers
 
 
 def test_provider_cooldown_store_is_bounded(monkeypatch):

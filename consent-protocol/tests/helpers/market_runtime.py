@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import hushh_mcp.operons.kai.fetchers as fetchers
+import hushh_mcp.operons.finance.fetchers as fetchers
 
 
 @pytest.fixture(autouse=True)

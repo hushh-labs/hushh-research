@@ -2,9 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
-import { readFinancialNws } from "@/lib/kai/plaid-vault/nws-financial-report";
-import type { FinancialDomain } from "@/lib/kai/plaid-vault/types";
-import { connectVaultPlaid, relinkVaultPlaid, vaultConnections } from "@/lib/kai/plaid-vault/vault-sync";
+import { readFinancialNws } from "@/lib/finance/plaid-vault/nws-financial-report";
+import type { FinancialDomain } from "@/lib/finance/plaid-vault/types";
+import { connectVaultPlaid, relinkVaultPlaid, vaultConnections } from "@/lib/finance/plaid-vault/vault-sync";
 import { startJourneyTrace } from "@/lib/observability/journey-trace";
 import { usePkmDomainResource } from "@/lib/pkm/pkm-domain-resource";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";

@@ -1,6 +1,6 @@
-import { topPortfolioWeights } from "@/components/kai/views/portfolio-analysis-facts";
+import { topPortfolioWeights } from "@/components/finance/views/portfolio-analysis-facts";
 import { readSavedFinance } from "@/lib/finance-sharing/saved-source";
-import { getEffectiveInvestingPersona, portfolioPlanningSignals } from "@/lib/kai/investing-persona";
+import { getEffectiveInvestingPersona, portfolioPlanningSignals } from "@/lib/finance/investing-persona";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import { financeDigest, type FinanceSource } from "./contract";
 

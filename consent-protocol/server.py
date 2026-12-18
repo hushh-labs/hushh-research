@@ -444,11 +444,10 @@ if not _is_production():
 else:
     logger.info("debug.routes_disabled environment=production")
 
-# Kai investor analysis routes (/api/kai/...) - NEW MODULAR STRUCTURE
-# This imports the combined router from the kai package which includes:
-# - health, consent, analyze, stream, decisions, preferences
-from api.routes.kai import router as kai_router  # noqa: E402
-from api.routes.kai.market_insights import (  # noqa: E402
+# Finance investor analysis routes (/api/finance/...) with /api/kai/... compatibility alias
+from api.routes.finance import finance_router  # noqa: E402
+from api.routes.finance import router as kai_router  # noqa: E402
+from api.routes.finance.market_insights import (  # noqa: E402
     start_market_insights_background_refresh,
     warm_market_insights_startup_once,
 )
@@ -461,6 +460,7 @@ from hushh_mcp.services.gmail_receipts_service import (  # noqa: E402
     start_gmail_receipts_background_sync,
 )
 
+app.include_router(finance_router)
 app.include_router(kai_router)
 app.include_router(one_router)
 
@@ -1054,7 +1054,7 @@ async def shutdown_email_delivery_queue():
 @app.on_event("shutdown")
 async def shutdown_kai_retention():
     """Release the shared analyze manager's expiry worker and pooled market HTTP clients."""
-    from api.routes.kai.stream import shutdown_analyze_run_retention
+    from api.routes.finance.stream import shutdown_analyze_run_retention
     from hushh_mcp.market_data.http_pool import close_pooled_http_clients
 
     await shutdown_analyze_run_retention()

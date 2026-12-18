@@ -3,7 +3,7 @@ Regression tests: stream_agent_thinking must not echo Gemini error messages to c
 
 CWE-209 - Information Exposure Through Error Messages.
 
-The stream_agent_thinking generator in api/routes/kai/stream.py previously
+The stream_agent_thinking generator in api/routes/finance/stream.py previously
 embedded the raw Gemini error-event message into a fallback text token sent to
 all connected SSE clients:
 
@@ -46,13 +46,13 @@ def _error_event(message: str) -> dict:
 @pytest.mark.asyncio
 async def test_sentinel_not_in_fallback_token() -> None:
     """Gemini error message must not appear in any yielded agent_token event."""
-    from api.routes.kai.stream import stream_agent_thinking
+    from api.routes.finance.stream import stream_agent_thinking
 
     async def _mock_stream(*args: Any, **kwargs: Any) -> AsyncGenerator[dict, None]:
         yield _error_event(SENTINEL)
 
     with patch(
-        "api.routes.kai.stream.stream_gemini_response",
+        "api.routes.finance.stream.stream_gemini_response",
         side_effect=_mock_stream,
     ):
         events = await _collect(
@@ -73,13 +73,13 @@ async def test_sentinel_not_in_fallback_token() -> None:
 @pytest.mark.asyncio
 async def test_fallback_token_is_opaque_static_string() -> None:
     """When Gemini returns error and zero tokens, fallback text must be static."""
-    from api.routes.kai.stream import stream_agent_thinking
+    from api.routes.finance.stream import stream_agent_thinking
 
     async def _mock_stream(*args: Any, **kwargs: Any) -> AsyncGenerator[dict, None]:
         yield _error_event(SENTINEL)
 
     with patch(
-        "api.routes.kai.stream.stream_gemini_response",
+        "api.routes.finance.stream.stream_gemini_response",
         side_effect=_mock_stream,
     ):
         events = await _collect(
@@ -116,13 +116,13 @@ async def test_fallback_token_is_opaque_static_string() -> None:
 @pytest.mark.asyncio
 async def test_error_with_no_message_field_does_not_crash() -> None:
     """An error event with no message field must not raise or leak."""
-    from api.routes.kai.stream import stream_agent_thinking
+    from api.routes.finance.stream import stream_agent_thinking
 
     async def _mock_stream(*args: Any, **kwargs: Any) -> AsyncGenerator[dict, None]:
         yield {"type": "error"}  # missing "message" key
 
     with patch(
-        "api.routes.kai.stream.stream_gemini_response",
+        "api.routes.finance.stream.stream_gemini_response",
         side_effect=_mock_stream,
     ):
         events = await _collect(
@@ -142,14 +142,14 @@ async def test_error_with_no_message_field_does_not_crash() -> None:
 @pytest.mark.asyncio
 async def test_normal_token_events_pass_through_unmodified() -> None:
     """Real analysis tokens must still be yielded when Gemini succeeds."""
-    from api.routes.kai.stream import stream_agent_thinking
+    from api.routes.finance.stream import stream_agent_thinking
 
     async def _mock_stream(*args: Any, **kwargs: Any) -> AsyncGenerator[dict, None]:
         yield {"type": "token", "text": "Strong fundamentals", "token_source": "response"}
         yield {"type": "complete"}
 
     with patch(
-        "api.routes.kai.stream.stream_gemini_response",
+        "api.routes.finance.stream.stream_gemini_response",
         side_effect=_mock_stream,
     ):
         events = await _collect(
@@ -171,7 +171,7 @@ async def test_normal_token_events_pass_through_unmodified() -> None:
 @pytest.mark.asyncio
 async def test_multi_field_error_sentinel_not_in_any_field() -> None:
     """Complex Gemini error messages with multiple fields must not leak to clients."""
-    from api.routes.kai.stream import stream_agent_thinking
+    from api.routes.finance.stream import stream_agent_thinking
 
     complex_error = f"quota exceeded: {SENTINEL} endpoint=internal-model-v99 region=us-central"
 
@@ -179,7 +179,7 @@ async def test_multi_field_error_sentinel_not_in_any_field() -> None:
         yield _error_event(complex_error)
 
     with patch(
-        "api.routes.kai.stream.stream_gemini_response",
+        "api.routes.finance.stream.stream_gemini_response",
         side_effect=_mock_stream,
     ):
         events = await _collect(

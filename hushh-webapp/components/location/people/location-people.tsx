@@ -46,7 +46,7 @@ import type {
   OneLocationRecipient,
 } from "@/lib/one-location/types";
 import { deriveLocationVoiceActions } from "@/lib/voice/location-voice-actions";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 const PAGE_SIZE = 50;
 const PEOPLE_VOICE_ACTIONS = deriveLocationVoiceActions("one_location_people");

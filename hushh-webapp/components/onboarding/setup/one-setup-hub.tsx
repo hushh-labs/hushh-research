@@ -56,7 +56,7 @@ import {
   type OneCapabilityIcon,
   type OneCapabilityTone,
 } from "@/lib/onboarding/one-capabilities";
-import { usePublishVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { usePublishVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 import { useOneConversationSession } from "@/lib/agent/one-conversation-session";
 import { useCapabilitySetupStates } from "@/lib/onboarding/use-capability-setup-states";

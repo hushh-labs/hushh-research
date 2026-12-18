@@ -1,5 +1,5 @@
 """
-Regression tests for CWE-400 fixes in api/routes/kai/stream.py.
+Regression tests for CWE-400 fixes in api/routes/finance/stream.py.
 
 CWE-400 -- Uncontrolled Resource Consumption:
   All four streaming/run handlers accepted unbounded string parameters that
@@ -13,7 +13,7 @@ Endpoints under test:
   GET  /api/kai/analyze/run/{run_id}/stream   run_id (Path), user_id (Query)
   POST /api/kai/analyze/run/{run_id}/cancel   run_id (Path), user_id (Query)
 
-Attach point: api/routes/kai/stream.py
+Attach point: api/routes/finance/stream.py
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api.middleware import require_vault_owner_token
-from api.routes.kai import router as kai_router
+from api.routes.finance import router as kai_router
 from hushh_mcp.services import owner_placement_guard
 
 # ---------------------------------------------------------------------------
