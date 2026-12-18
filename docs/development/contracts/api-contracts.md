@@ -481,7 +481,7 @@ Run latest once delivers only the newest eligible missed slot within 24 hours.
 Both enforce the existing authorization end time and never replay a backlog.
 An explicitly paused series still skips elapsed slots on resume.
 
-Dev and UAT Confidential Sandbox environments advertise `recurrence_controls_available`
+Dev and UAT Private Sandbox environments advertise `recurrence_controls_available`
 when scheduled background delivery is enabled (`HUSSH_SANDBOX_SCHEDULED_DELIVERY_ENABLED`
 defaults on in Dev and UAT and off in Production until native cross-device sign-off).
 Unattended scheduled private-agent runs hydrate the owner's Core Files, Personal Wiki
@@ -546,7 +546,7 @@ been verified. Safe rollback begins by disabling the switch. The outbox
 constraint can be rolled back after its scheduled-run rows have expired and
 the normal retention worker has removed them.
 
-An activated Dev Confidential Sandbox can advertise `files_via_schedule`
+An activated Dev Private Sandbox can advertise `files_via_schedule`
 when its schedule worker is configured and the owner has a current action grant.
 This flag applies to reviewed Files schedules. The normal Files background queue
 still has its own availability and consent rules. The signed Sandbox publishes

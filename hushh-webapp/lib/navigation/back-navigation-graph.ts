@@ -88,7 +88,7 @@ const ONE_LOCATION_ACTION_LABELS: Record<string, string> = {
   "active-shares": "Active shares",
   "shared-with-me": "Shared with me",
   "needs-review": "Needs review",
-  sos: "Save My Soul",
+  sos: "SMS",
   "sms-contacts": "Emergency contacts",
   settings: "Settings",
   privacy: "Settings",
@@ -867,7 +867,7 @@ export const BACK_NAVIGATION_RULES: BackRule[] = [
               href: `${ROUTES.ONE_LOCATION}?view=${encodeURIComponent(hubView || "now")}`,
             },
               {
-                label: smsContactsSource === "sos" ? "Save My Soul" : "Settings",
+                label: smsContactsSource === "sos" ? "SMS" : "Settings",
                 href: `${ROUTES.ONE_LOCATION}?action=${resolveSmsContactsBackAction(smsContactsSource)}`,
               },
               { label: "Emergency contacts" },

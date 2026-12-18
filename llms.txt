@@ -1,6 +1,6 @@
 # hussh Private Agent One
 
-> Consent-first Personal Information Agent platform (`hussh.si`), combining a Zero-Knowledge Central Encrypted PKM Mirror (`<50ms` cross-device sync, Scope Paid Sharing, and MCP at `$0` wake cost), isolated single-container `One` compute across `hussh` Confidential Sandboxes (GKE Autopilot) and Owner Cloud BYOC (Google Cloud and Microsoft Azure), paired with Local Puppy on-device model relay and stateless multi-replica Sentinel out-of-sandbox credential mediation.
+> Consent-first Personal Information Agent platform (`hussh.si`), combining a Zero-Knowledge Central Encrypted PKM Mirror (`<50ms` cross-device sync, Scope Paid Sharing, and MCP at `$0` wake cost), isolated single-container `One` compute across `hussh` Private Sandboxes (GKE Autopilot) and Owner Cloud BYOC (Google Cloud and Microsoft Azure), paired with Local Puppy on-device model relay and stateless multi-replica Sentinel out-of-sandbox credential mediation.
 
 ## Coding-Agent Entrypoints
 
@@ -33,15 +33,15 @@
 - [docs/architecture/modules/files.md](docs/architecture/modules/files.md): Encrypted Files explorer and `4 MiB` CAS workflows
 - [docs/architecture/modules/connections.md](docs/architecture/modules/connections.md): Connected services, OAuth boundaries, and prompt-injection quarantine
 - [docs/architecture/modules/sharing.md](docs/architecture/modules/sharing.md): Unified Zero-Knowledge Information Exchange, Secrets sharing, and MCP surface
-- [docs/architecture/modules/hosting.md](docs/architecture/modules/hosting.md): Confidential Sandbox (GKE), BYOC, and Local Puppy placement lifecycle
+- [docs/architecture/modules/hosting.md](docs/architecture/modules/hosting.md): Private Sandbox (GKE), BYOC, and Local Puppy placement lifecycle
 - [docs/architecture/modules/browser.md](docs/architecture/modules/browser.md): Owner-supervised Chromium browser runtime and saved logins
-- [docs/architecture/modules/puppy.md](docs/architecture/modules/puppy.md): Trusted Mac setup, private Puppy threads, model readiness, Dev Confidential Sandbox relay, owner-cloud inference and qualification
+- [docs/architecture/modules/puppy.md](docs/architecture/modules/puppy.md): Trusted Mac setup, private Puppy threads, model readiness, Dev Private Sandbox relay, owner-cloud inference and qualification
 - [docs/architecture/modules/finance.md](docs/architecture/modules/finance.md): Kai finance specialist and accuracy contracts
 - [docs/architecture/modules/delivery.md](docs/architecture/modules/delivery.md): Exact-SHA validation, Merge Queue admission, and explicit release pipeline
 
-## Confidential Sandbox and Google ACE Alignment
+## Private Sandbox and Google ACE Alignment
 
-- [docs/roadmap/personal-agent/agent-sandbox-plan.md](docs/roadmap/personal-agent/agent-sandbox-plan.md): Confidential Sandbox pool on gVisor, Sentinel egress proxy, unit economics, known limits, and Google Agent Compute Engine evaluation
+- [docs/roadmap/personal-agent/agent-sandbox-plan.md](docs/roadmap/personal-agent/agent-sandbox-plan.md): Private Sandbox pool on gVisor, Sentinel egress proxy, unit economics, known limits, and Google Agent Compute Engine evaluation
 - [deploy/agent-sandbox/README.md](deploy/agent-sandbox/README.md): Portable `kubernetes-sigs/agent-sandbox` manifests and reconciliation scripts
 
 ## Development and Technical Contracts

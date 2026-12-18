@@ -642,7 +642,7 @@ function OwnerCloudSetupPage({
           label: hostedSaving
             ? "Setting that up…"
             : sandboxChoiceEnabled
-              ? "Start Hussh Confidential Sandbox"
+              ? "Start Hussh Private Sandbox"
               : "Set up Hussh Pods",
           onClick: () => void chooseHosted(),
           disabled: hostedSaving,

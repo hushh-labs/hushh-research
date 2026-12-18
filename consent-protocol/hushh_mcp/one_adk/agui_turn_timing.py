@@ -73,6 +73,7 @@ from hushh_mcp.services.chat_key import (
     current_chat_key_markers,
     retain_request_chat_key,
 )
+from hushh_mcp.services.pod_resource_snapshot import current_memory_mb
 
 logger = logging.getLogger(__name__)
 
@@ -648,7 +649,7 @@ class TurnTiming:
             "output_tokens=%s thoughts_tokens=%s total_tokens=%s "
             "preroute_ms=%s preroute_route=%s preroute_score=%.3f prefetch_wait_ms=%s "
             "prefetch_hit=%s skill_load_ms=%s portfolio_bounce_ms=%s quote_fetch_ms=%s "
-            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s",
+            "a2ui_emit_ms=%s cost_usd_est=%.6f request_id=%s container_mem_mb=%s",
             self.head,
             self.run,
             _ms_since(self.started_at, self.first_visible_at),
@@ -707,6 +708,7 @@ class TurnTiming:
             round(finance_snapshot["a2ui_emit_ms"]),
             float(finance_snapshot["cost_usd_est"]),
             get_request_id() or "-",
+            current_memory_mb(),
         )
 
 
