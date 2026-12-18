@@ -245,7 +245,9 @@ describe("native Cloud chat", () => {
       await settled;
       const sends = pod.mock.calls.slice(1);
       expect(sends).toHaveLength(2);
+      // The same request, so the same runId: the pod reuses the saved message.
       expect(new Set(sends.map(call => call[1]?.body)).size).toBe(1);
+      expect(JSON.parse(String(sends[0][1]?.body)).runId).toEqual(expect.any(String));
       expect(onStreamHealth).toHaveBeenCalledWith({ kind: "moving" });
       expect(onStart).toHaveBeenCalledTimes(1);
     } finally {
