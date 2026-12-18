@@ -362,6 +362,9 @@ class GmailLiveReceiptCoverage(BaseModel):
     query_scope: Literal["receipt_signals_all_mail_except_spam_trash"]
     rejection_counts: GmailLiveReceiptRejectionCounts
     evidence_counts: GmailLiveReceiptEvidenceCounts
+    # Candidates the model could not assess inside the page budget. They are
+    # outside candidate_count and are replayed by next_cursor.
+    deferred_count: int = Field(default=0, ge=0, le=_MAX_LIVE_RECEIPTS_PER_PAGE)
 
 
 class GmailLiveReceiptScanResponse(BaseModel):
@@ -372,6 +375,7 @@ class GmailLiveReceiptScanResponse(BaseModel):
     unavailable_events: list[str] = Field(
         default_factory=list, max_length=_MAX_LIVE_RECEIPTS_PER_PAGE
     )
+    deferred_events: list[str] = Field(default_factory=list, max_length=_MAX_LIVE_RECEIPTS_PER_PAGE)
     items: list[GmailLiveReceiptItem]
     page: int = Field(ge=1, le=50)
     per_page: int = Field(ge=1, le=_MAX_LIVE_RECEIPTS_PER_PAGE)

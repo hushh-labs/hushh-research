@@ -904,9 +904,6 @@ class Elsewhere:
         self._mode = "thread"
         self._reader_type = reader
         monkeypatch.setattr(mail, "GmailMetadataReader", reader)
-        monkeypatch.setattr(
-            "hushh_mcp.agents.email.chat_tools._loaded_embedding_client", lambda: None
-        )
         self.gene = AsyncMock(side_effect=lambda **kwargs: self._answer(kwargs["prompt"]))
         monkeypatch.setattr(mail, "run_email_gene", self.gene)
         self.answers = {}
@@ -968,6 +965,8 @@ async def test_a_promised_document_that_arrives_in_another_conversation_is_shown
     [query] = world.search.await_args.kwargs["queries"]
     assert query.startswith("from:lab@example.test has:attachment after:")
     assert world.search.await_args.kwargs["read_top_bodies"] == mail._ELSEWHERE_READ
+    # Cloud mail search never hands the ranker a local embedding model.
+    assert world.search.await_args.kwargs.get("embedding_client") is None
     # One question over the candidate, then the document itself read once.
     assert world.asked == ["other:1"] and world.gene.await_count == 2
 
