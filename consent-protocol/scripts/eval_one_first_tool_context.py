@@ -168,7 +168,6 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
     from hushh_mcp.agents.calendar.read_projection import turn_clock
     from hushh_mcp.one_adk import agent_tree as tree
     from hushh_mcp.one_adk.chat_adk_app import build_native_visual_chat_app
-    from hushh_mcp.one_adk.finance_accelerator_plugin import FinanceSemanticAcceleratorPlugin
     from hushh_mcp.one_adk.location_chat_proposal import legacy_location_chat_action
     from hushh_mcp.one_adk.mcp_turn_scope import mcp_turn_scope
     from hushh_mcp.one_adk.native_chat_output import STATE_NATIVE_VISUAL_CHAT
@@ -249,11 +248,7 @@ async def production_contexts(cases: Sequence[Case], *, model_name: str) -> dict
             include_thought_summaries=True,
         )
         # Keep the production semantic router but never prefetch private or external data.
-        app = build_native_visual_chat_app(
-            agent,
-            app_name=tree.ONE_APP_NAME,
-            plugins=[FinanceSemanticAcceleratorPlugin(prefetchers={})],
-        )
+        app = build_native_visual_chat_app(agent, app_name=tree.ONE_APP_NAME)
         sessions = InMemorySessionService()
         callbacks = agent.before_model_callback
         if not isinstance(callbacks, list) or not callbacks:

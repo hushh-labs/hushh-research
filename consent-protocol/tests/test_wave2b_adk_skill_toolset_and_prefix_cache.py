@@ -264,17 +264,15 @@ async def test_root_one_system_instruction_reduced_by_at_least_50_pct_and_zero_d
     # Filtered toolsets declare every potential tool. ADK resolves ownership per turn.
     monkeypatch.setenv("HUSSH_POD_MODE", "1")
     context = SimpleNamespace(state={STATE_EXECUTION_SURFACE: "typed_chat"})
-    for enabled in ("0", "1"):
-        monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", enabled)
-        names = concrete_names.copy()
-        for toolset in filtered:
-            names.extend(tool.name for tool in await toolset.get_tools(context))
-        assert len(names) == len(set(names)), f"Duplicate tool names in root roster: {names}"
-        assert {
-            "get_market_quotes",
-            "search_verified_advisors",
-            "prepare_advisor_review_brief",
-        } <= set(names)
+    names = concrete_names.copy()
+    for toolset in filtered:
+        names.extend(tool.name for tool in await toolset.get_tools(context))
+    assert len(names) == len(set(names)), f"Duplicate tool names in root roster: {names}"
+    assert {
+        "get_market_quotes",
+        "search_verified_advisors",
+        "prepare_advisor_review_brief",
+    } <= set(names)
 
     # Negative control: injected duplicate tools & duplicate FunctionDeclarations are collapsed.
     dup_fn = FunctionTool(agent_tree.get_current_time)
