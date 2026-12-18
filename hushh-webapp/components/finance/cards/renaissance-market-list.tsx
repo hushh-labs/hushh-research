@@ -34,6 +34,12 @@ import {
   type PublicStockQuote,
   type StockQuoteLoader,
 } from "@/lib/services/public-stock-quote";
+import {
+  getCachedPublicStockQuotesSnapshot,
+  isFresherPublicStockQuote,
+  isFresherThanRowQuote,
+  subscribePublicStockQuotes,
+} from "@/lib/finance/public-quote-cache";
 import { getTickerUniverseSnapshot, preloadTickerUniverse } from "@/lib/finance/ticker-universe-cache";
 import { resolveEquitySector } from "@/lib/finance/sector-classification";
 
@@ -147,7 +153,7 @@ export function RiaPicksList({
   const [selectedSeed, setSelectedRow] = useState<KaiHomeRenaissanceItem | null>(
     null,
   );
-  const selectedRow = selectedSeed ? rows.find(row =>
+  const baseSelectedRow = selectedSeed ? rows.find(row =>
     (row.quote_symbol || row.symbol) === (selectedSeed.quote_symbol || selectedSeed.symbol)) || selectedSeed : null;
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -166,11 +172,30 @@ export function RiaPicksList({
   const endOfList = useRef<HTMLDivElement>(null);
   const [factsBySymbol, setFactsBySymbol] = useState<Record<string, KaiMarketCompanyFacts>>({});
   const [searchedQuotesBySymbol, setSearchedQuotesBySymbol] = useState<Record<string, PublicStockQuote>>({});
+  const [detailQuotesBySymbol, setDetailQuotesBySymbol] = useState<Record<string, PublicStockQuote>>({});
+  const [sharedQuotesBySymbol, setSharedQuotesBySymbol] = useState<Record<string, PublicStockQuote>>(() =>
+    getCachedPublicStockQuotesSnapshot(),
+  );
 
   useEffect(() => {
-    onSelectedSymbolChange?.(selectedRow?.symbol ?? null);
+    return subscribePublicStockQuotes(() => {
+      setSharedQuotesBySymbol(getCachedPublicStockQuotesSnapshot());
+    });
+  }, []);
+
+  const handleDetailLiveQuote = useCallback((quote: PublicStockQuote) => {
+    const key = String(quote.symbol || "").trim().toUpperCase();
+    if (!key) return;
+    setDetailQuotesBySymbol((current) => {
+      if (!isFresherPublicStockQuote(current[key], quote)) return current;
+      return { ...current, [key]: { ...quote, symbol: key } };
+    });
+  }, []);
+
+  useEffect(() => {
+    onSelectedSymbolChange?.(baseSelectedRow?.symbol ?? null);
     return () => onSelectedSymbolChange?.(null);
-  }, [onSelectedSymbolChange, selectedRow?.symbol]);
+  }, [baseSelectedRow?.symbol, onSelectedSymbolChange]);
 
   const availableSources = useMemo<KaiHomePickSource[]>(
     () =>
@@ -371,22 +396,24 @@ export function RiaPicksList({
   const rowsRef = useRef(rows);
   rowsRef.current = rows;
   const missingSearchedSymbols = useMemo(() => {
-    if (!debouncedQuery || isTypingDebouncePending || selectedRow) return [];
+    if (!debouncedQuery || isTypingDebouncePending || baseSelectedRow) return [];
     const out: string[] = [];
     for (const row of currentPageRows) {
       const sym = String(row.quote_symbol || row.symbol || "").trim().toUpperCase();
       if (!sym) continue;
       if (typeof row.price === "number" && Number.isFinite(row.price) && row.price > 0) continue;
-      if (searchedQuotesBySymbol[sym]) continue;
+      if (searchedQuotesBySymbol[sym] || detailQuotesBySymbol[sym] || sharedQuotesBySymbol[sym]) continue;
       out.push(sym);
     }
     return out.slice(0, 20);
   }, [
+    baseSelectedRow,
     currentPageRows,
     debouncedQuery,
+    detailQuotesBySymbol,
     isTypingDebouncePending,
     searchedQuotesBySymbol,
-    selectedRow,
+    sharedQuotesBySymbol,
   ]);
   const missingSearchedSymbolsKey = missingSearchedSymbols.join(",");
   useEffect(() => {
@@ -396,37 +423,64 @@ export function RiaPicksList({
     void loadPublicStockQuotesBatch(batchSymbols, controller.signal, false)
       .then((batch) => {
         if (!controller.signal.aborted && Object.keys(batch).length > 0) {
-          setSearchedQuotesBySymbol((current) => ({ ...current, ...batch }));
+          setSearchedQuotesBySymbol((current) => {
+            const next = { ...current };
+            for (const [sym, quote] of Object.entries(batch)) {
+              if (isFresherPublicStockQuote(next[sym], quote)) {
+                next[sym] = quote;
+              }
+            }
+            return next;
+          });
         }
       })
       .catch(() => undefined);
     return () => controller.abort();
   }, [missingSearchedSymbolsKey]);
 
+  const sessionLive = Boolean(loadQuote?.live) && isMarketSessionOpen("US");
   const { quotes: liveQuotes, flashBySymbol } = useLiveMarketQuotes({
     symbols: networkSymbols,
-    enabled: Boolean(loadQuote?.live) && isMarketSessionOpen("US") && !selectedRow && networkSymbols.length > 0,
+    enabled: sessionLive && !baseSelectedRow && networkSymbols.length > 0,
     intervalMs: 15_000,
     trackClock: false,
   });
   const liveRowsBySymbol = useMemo(() => {
-    const hasLive = Object.keys(liveQuotes).length > 0;
-    const hasSearched = Object.keys(searchedQuotesBySymbol).length > 0;
-    if (!hasLive && !hasSearched) return null;
+    const hasOverlay =
+      Object.keys(liveQuotes).length > 0 ||
+      Object.keys(searchedQuotesBySymbol).length > 0 ||
+      Object.keys(detailQuotesBySymbol).length > 0 ||
+      Object.keys(sharedQuotesBySymbol).length > 0;
+    if (!hasOverlay) return null;
     const map: Record<string, KaiHomeRenaissanceItem> = {};
-    for (const row of [...rows, ...currentPageRows]) {
+    const candidatesRows = baseSelectedRow
+      ? [...rows, ...currentPageRows, baseSelectedRow]
+      : [...rows, ...currentPageRows];
+    for (const row of candidatesRows) {
       const key = String(row.quote_symbol || row.symbol || "").trim().toUpperCase();
       if (!key || key in map) continue;
-      const live = liveQuotes[key];
-      const searched = searchedQuotesBySymbol[key];
+      let chosen: PublicStockQuote | null = null;
+      for (const candidate of [
+        searchedQuotesBySymbol[key],
+        sharedQuotesBySymbol[key],
+        liveQuotes[key],
+        detailQuotesBySymbol[key],
+      ]) {
+        if (candidate && isFresherPublicStockQuote(chosen, candidate)) {
+          chosen = candidate;
+        }
+      }
       const rowHasPrice = typeof row.price === "number" && Number.isFinite(row.price) && row.price > 0;
-      const chosen =
-        live && (!live.stale || !rowHasPrice)
-          ? live
-          : !rowHasPrice && searched
-            ? searched
-            : null;
-      if (chosen && Number.isFinite(chosen.price) && chosen.price > 0) {
+      const shouldApply =
+        chosen &&
+        (!rowHasPrice ||
+          isFresherThanRowQuote({
+            rowPrice: row.price,
+            rowQuotedAt: "quoted_at" in row ? row.quoted_at : null,
+            candidate: chosen,
+            sessionLive,
+          }));
+      if (chosen && shouldApply && Number.isFinite(chosen.price) && chosen.price > 0) {
         map[key] = {
           ...row,
           price: chosen.price,
@@ -441,7 +495,23 @@ export function RiaPicksList({
       }
     }
     return map;
-  }, [currentPageRows, liveQuotes, rows, searchedQuotesBySymbol]);
+  }, [
+    baseSelectedRow,
+    currentPageRows,
+    detailQuotesBySymbol,
+    liveQuotes,
+    rows,
+    searchedQuotesBySymbol,
+    sessionLive,
+    sharedQuotesBySymbol,
+  ]);
+  const selectedRow = useMemo(() => {
+    if (!baseSelectedRow) return null;
+    const key = String(baseSelectedRow.quote_symbol || baseSelectedRow.symbol || "")
+      .trim()
+      .toUpperCase();
+    return (key && liveRowsBySymbol?.[key]) || baseSelectedRow;
+  }, [baseSelectedRow, liveRowsBySymbol]);
   useEffect(() => {
     if (!loadCompanyFacts || !visibleSymbolsKey) return;
     const controller = new AbortController();
@@ -633,7 +703,7 @@ export function RiaPicksList({
           onAnalyze(symbol);
         }}>Analyze {selectedRow.symbol}</Button></div> : undefined}
       >
-        {selectedRow ? <StockDetailContent key={selectedRow.symbol} row={selectedRow} facts={selectedFacts} loadHistory={loadHistory} loadQuote={loadQuote} news={news} loadCompanyNews={loadCompanyNews} /> : null}
+        {selectedRow ? <StockDetailContent key={selectedRow.symbol} row={selectedRow} facts={selectedFacts} loadHistory={loadHistory} loadQuote={loadQuote} news={news} loadCompanyNews={loadCompanyNews} onLiveQuote={handleDetailLiveQuote} /> : null}
       </KaiControlSurface>
     </div>
   );
