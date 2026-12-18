@@ -41,6 +41,7 @@ else
 fi
 validation_check "typecheck" npm run typecheck
 validation_check "lint" npm run lint
+validation_check "Dead code boundary" npm run verify:dead-code
 
 validation_check "Web build" bash -e -c 'source "$1"; web_ci_build' _ "$REPO_ROOT/scripts/ci/web-common.sh"
 validation_finish
