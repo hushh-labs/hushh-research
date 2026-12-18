@@ -51,6 +51,7 @@ import {
   readOneLocationControlState,
   updateOneLocationControlState,
 } from "@/lib/one-location/location-control-state";
+import { LocationBus } from "@/lib/one-location/location-bus";
 import { OneLocationService } from "@/lib/one-location/service";
 import type { PlainLocationPoint } from "@/lib/one-location/types";
 import { useOneLocationControlState } from "@/lib/one-location/use-location-control-state";
@@ -446,12 +447,29 @@ export function SavedLocationsSection({
     captureRequestIdRef.current = captureRequestId;
     const session = { userId, vaultKey, vaultOwnerToken };
     try {
-      // Saving a place records where the user is standing right now — a fix
-      // from the last few seconds says the same thing and costs nothing.
-      const point = await OneLocationService.captureCurrentPosition({
-        fresh: true,
-        requireMeasurement: true,
-      });
+      // Reuse the already-captured position when Location is already on so
+      // Settings -> Add place opens immediately instead of hanging on a fresh
+      // desktop GPS timeout (Report 3 Fix #10 / #12). When no fix is held yet,
+      // capture cleanly with fast network fallback and full denial detection.
+      const busState = LocationBus.getState();
+      const alreadyCaptured: PlainLocationPoint | null =
+        readOneLocationControlState(userId).selfPreviewEnabled &&
+        busState.permission !== "denied" &&
+        busState.snapshot
+          ? {
+              latitude: busState.snapshot.latitude,
+              longitude: busState.snapshot.longitude,
+              accuracyM: busState.snapshot.accuracyM ?? null,
+              capturedAt: busState.snapshot.capturedAt,
+              sourcePlatform: busState.snapshot.sourcePlatform ?? "web",
+            }
+          : null;
+      const point =
+        alreadyCaptured ??
+        (await OneLocationService.captureCurrentPosition({
+          fresh: false,
+          fastNetworkFallback: true,
+        }));
       if (
         captureRequestIdRef.current !== captureRequestId ||
         !isCurrentVaultSession(session) ||

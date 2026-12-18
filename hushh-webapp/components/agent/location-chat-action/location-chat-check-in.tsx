@@ -88,6 +88,8 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
   const [point, setPoint] = useState<PlainLocationPoint | null>(null);
   const [loading, setLoading] = useState(false);
   const [checkedInName, setCheckedInName] = useState<string | null>(null);
+  const [checkedOut, setCheckedOut] = useState(false);
+  const [ending, setEnding] = useState(false);
   const [error, setError] = useState<string>();
   const [permissionIssue, setPermissionIssue] = useState<ChatLocationPermissionIssue>(null);
 
@@ -138,18 +140,45 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
   }} />;
 
   if (checkedInName) {
-    return <LocationChatActionCard model={{
-      phase: "result",
-      title: "Checked in nearby",
-      status: `Checked in at ${checkedInName}.`,
-    }} />;
+    if (checkedOut) {
+      return <LocationChatActionCard model={{
+        phase: "result",
+        title: "Check-in ended",
+        status: "Check-in ended. Nobody can see it now.",
+      }} />;
+    }
+    return <LocationChatActionCard
+      model={{
+        phase: "active",
+        title: "Checked in nearby",
+        status: `Checked in at ${checkedInName}. People checked in nearby see your name and photo.`,
+        actions: [{ id: "end-check-in", label: "End check-in", variant: "secondary" }],
+        error,
+      }}
+      busy={ending}
+      onRecover={async (actionId, event) => {
+        if (actionId !== "end-check-in" || !event.nativeEvent.isTrusted || ending) return;
+        setEnding(true);
+        setError(undefined);
+        try {
+          await OneLocationService.checkoutNearby({ vaultOwnerToken: token });
+          setCheckedOut(true);
+          onChanged();
+          onConversationText?.("Check-in ended. Nobody can see it now.");
+        } catch (caught) {
+          setError(caught instanceof Error ? caught.message : "Couldn’t end your check-in right now.");
+        } finally {
+          setEnding(false);
+        }
+      }}
+    />;
   }
 
   return <>
     <LocationChatActionCard model={places.length ? {
       phase: "review",
       title: "Nearby check-in",
-      description: "Choose a real nearby venue to check in.",
+      description: "Choose a nearby place. People checked in nearby will see your name and photo for 1 hour.",
       choiceLabel: "Nearby venue",
       confirmLabel: "Check in here",
       dismissLabel: "Close",
@@ -184,7 +213,6 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
           durationMinutes: 60,
           consentAccepted: true,
           allowConnectionRequests: false,
-          commandOperationId: crypto.randomUUID(),
         });
         const label = venue.name || venue.text;
         setCheckedInName(label);
