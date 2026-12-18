@@ -12,6 +12,7 @@ import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-c
 import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import { calendarProposalReviewError, calendarProposalReviewExtras, legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import { useChatMemory } from "@/lib/agent/use-chat-memory";
+import { useOneHeaderPillGeometry } from "@/components/agent/one-header-pill-geometry";
 import { AgentPromptSuggestions, AgentWelcomePanel } from "./agent-welcome-panel";
 import { CalendarInsightsService, type MeetingContext, type MeetingSelection } from "@/lib/services/calendar-insights-service";
 
@@ -1358,8 +1359,11 @@ function AgentChatSplitSection({
   surface?: "one" | "puppy";
 }) {
   const splitOpen = useWorkspaceSplitPaneOpen();
+  const sectionRef = useRef<HTMLElement | null>(null);
+  useOneHeaderPillGeometry(sectionRef);
   return (
     <section
+      ref={sectionRef}
       data-one-chat-split-section="true"
       data-workspace-split-open={splitOpen ? "true" : undefined}
       data-agent-surface-mode={surface}

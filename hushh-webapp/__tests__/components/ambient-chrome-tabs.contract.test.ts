@@ -55,9 +55,10 @@ describe("tabbed ambient chrome contract", () => {
     expect(styles).not.toContain(
       '.agent-chat-header[data-one-centered-header="true"]::after',
     );
-    expect(styles).toContain("--one-chat-top-fade-skirt: var(--top-veil-skirt, 12px);");
+    // The dim's tail is sized from the measured chrome, not a fixed skirt.
+    expect(styles).not.toContain("--one-chat-top-fade-skirt");
     expect(styles).toContain("--top-veil-skirt: 12px;");
-    expect(styles).toContain("--one-chat-top-fade-span: 44px;");
+    expect(styles).toContain("--top-veil-feather-min: 32px;");
     expect(styles).toContain('[data-infinity-scroll-stage="route"][data-infinity-scroll-active="true"]');
     expect(styles).toContain('[data-one-transcript-viewport="true"][data-infinity-scroll-active="true"]');
     expect(styles).toContain('[data-infinity-scroll-self="true"][data-infinity-scroll-active="true"]');
