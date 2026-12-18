@@ -220,7 +220,7 @@ For transcript reviews, count visible rows, action promises, matching enabled co
 <details>
 <summary><strong>Runtime invariants and checks</strong></summary>
 
-- For the 4-tier progressive ADK prompt and A2UI contract, keep `One`'s Tier 0 root kernel immutable for Vertex prefix caching, author domain/connector playbooks in `consent-protocol/hushh_mcp/agents/one/skills/` (`OneSkillToolset`), emit structured surfaces through `morphy_a2ui_toolset.py` (`hussh.ai:morphy-one/v1`), and keep live Core Files in the uncached Tier 3 tail.
+- For the 4-tier progressive ADK prompt and A2UI contract, keep `One`'s Tier 0 root kernel immutable for Vertex prefix caching, author domain/connector playbooks in `consent-protocol/hushh_mcp/agents/one/skills/` (`OneSkillToolset`), emit structured surfaces through `morphy_a2ui_toolset.py` (`hussh.ai:morphy-one/v1`), keep live Core Files in the uncached Tier 3 tail, and declare root tools as a core set plus families that join from session state through `load_tools` or prior use (`one_adk/tool_scoping.py`).
 - Preserve invocation-local external-read barriers and 6-surface background tool quarantine when adding or modifying specialist tools.
 - For offline scheduled Goals, keep `consent-protocol/hushh_mcp/services/pod_wake_coalescer.py` (`scheduled_goal` surface) and `consent-protocol/hushh_mcp/services/pod_scheduled_runtime.py` aligned so scheduled Goals run under DEK-sealed `pod_mode()` custody without Hub or disk plaintext.
 - Run affected ADK/orchestration pytest suites and `mypy --config-file pyproject.toml --ignore-missing-imports`.
