@@ -69,6 +69,6 @@ describe("Holding valuation coverage", () => {
     const priced = toHoldingViewModel(holding, 1000);
     expect(priced.gainLossPct).toBe(0);
     expect(priced.portfolioWeightPct).toBe(10);
-    expect(buildHoldingPlainVerdict(priced).action).toBe("HOLD");
+    expect(buildHoldingPlainVerdict(priced).action).toBe("UNANALYZED");
   });
 });
