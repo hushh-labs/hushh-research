@@ -12,6 +12,7 @@ import { isOneLocationNearbyCheckInAvailable } from "@/lib/one-location/nearby-c
 import { useVoiceToolEffects } from "@/lib/one-voice/session-store";
 import { calendarProposalReviewError, calendarProposalReviewExtras, legacyCalendarProposalPayload } from "@/lib/agent/calendar-proposal-review";
 import { useChatMemory } from "@/lib/agent/use-chat-memory";
+import { useOneHeaderPillGeometry } from "@/components/agent/one-header-pill-geometry";
 import { AgentPromptSuggestions, AgentWelcomePanel } from "./agent-welcome-panel";
 import { CalendarInsightsService, type MeetingContext, type MeetingSelection } from "@/lib/services/calendar-insights-service";
 
@@ -25,6 +26,7 @@ import {
   FormEvent,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useReducer,
@@ -269,6 +271,11 @@ import {
 import { bucketEmailDeliveryTimelineItems } from "@/lib/agent/agent-chat-email-delivery-timeline";
 import { bucketOpenEndedTimelineItems, resolveEffectiveTimelineMs } from "@/lib/agent/open-ended-timeline";
 import { useRotatingWakeLine } from "@/lib/agent/use-rotating-wake-line";
+import {
+  AGENT_FAULT_TEXT,
+  resolveAgentEdgeState,
+  resolveAgentFault,
+} from "@/lib/agent/agent-edge-state";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import {
   SIDE_PANE_CLOSE_EVENT,
@@ -1352,8 +1359,11 @@ function AgentChatSplitSection({
   surface?: "one" | "puppy";
 }) {
   const splitOpen = useWorkspaceSplitPaneOpen();
+  const sectionRef = useRef<HTMLElement | null>(null);
+  useOneHeaderPillGeometry(sectionRef);
   return (
     <section
+      ref={sectionRef}
       data-one-chat-split-section="true"
       data-workspace-split-open={splitOpen ? "true" : undefined}
       data-agent-surface-mode={surface}
@@ -3279,6 +3289,10 @@ export function AgentChatWorkspace({
       chatWake.livePresence === "waking");
   const isConfirmedStart = isAgentWaking && !(chatWake.isChecking && !isTurnWaking && !chatWake.isWaking);
   const wakeLine = useRotatingWakeLine(isConfirmedStart);
+  const agentFault = resolveAgentFault({
+    livePresence: chatWake.livePresence,
+    deploymentState: chatWake.state,
+  });
   const wakeStatus = chatWake.isChecking && !isTurnWaking && !chatWake.isWaking
     ? "Checking connection…"
     : wakeLine;
@@ -3352,7 +3366,7 @@ export function AgentChatWorkspace({
     if (isAgentWaking || chatWake.isChecking || slowNoticeState === "waking")
       return wakeStatus;
     if (isChatLoading || isStreaming) return ONE_TURN_PHASE_LABELS.thinking;
-    if (chatWake.livePresence === "gone") return "Not responding";
+    if (agentFault) return AGENT_FAULT_TEXT[agentFault];
     if (milestoneMoment || replyJustFinished) return "Done";
     if (appOpening) return "Connecting";
     if (chatWake.livePresence === "unknown") return "Connection not verified";
@@ -3365,6 +3379,7 @@ export function AgentChatWorkspace({
     directiveConnectWaiting,
     replyJustFinished,
     milestoneMoment,
+    agentFault,
     chatWake.livePresence,
     isChatLoading,
     isQueueWarmingWait,
@@ -3403,43 +3418,21 @@ export function AgentChatWorkspace({
     statusText: null,
   }) : null;
 
-  const headerPresenceDot = useMemo(() => {
-    if (isPuppySurface || authLoading || !applicationOwnerId || !isVaultUnlocked || !vaultOwnerToken || !tokenIsFresh) {
-      return null;
-    }
-    if (chatWake.isChecking || isQueueWarmingWait || isTurnWaking || chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking") {
-      return null;
-    }
-    if (chatWake.livePresence === "gone") {
-      return "warning" as const;
-    }
-    if (isStreaming) {
-      return "active" as const;
-    }
-    if (chatWake.livePresence === "unknown") return null;
-    if (!isChatLoading && !isToolWorking && !isVisiblePkmMemoryWorking && activeToolCalls.length === 0) {
-      return "idle" as const;
-    }
-    return null;
-  }, [
-    activeToolCalls.length,
-    applicationOwnerId,
-    authLoading,
-    chatWake.isChecking,
-    chatWake.isWaking,
-    chatWake.isWarmingUp,
-    chatWake.livePresence,
-    isChatLoading,
+  // The pill's border is the only status mark beside the name; the subtitle
+  // says the same thing in words. See `resolveAgentEdgeState`.
+  const agentHeaderStatusId = useId();
+  const agentEdgeState = resolveAgentEdgeState({
     isPuppySurface,
-    isQueueWarmingWait,
+    hasAgentAccess: !authLoading && Boolean(applicationOwnerId) && isVaultUnlocked &&
+      Boolean(vaultOwnerToken) && tokenIsFresh,
+    isConfirmedStart,
+    isPendingWake: chatWake.isChecking || isQueueWarmingWait || isTurnWaking ||
+      chatWake.isWaking || chatWake.isWarmingUp || chatWake.livePresence === "waking",
+    fault: agentFault,
+    livePresence: chatWake.livePresence,
     isStreaming,
-    isToolWorking,
-    isTurnWaking,
-    isVaultUnlocked,
-    isVisiblePkmMemoryWorking,
-    tokenIsFresh,
-    vaultOwnerToken,
-  ]);
+    isBusy: isChatLoading || isToolWorking || isVisiblePkmMemoryWorking || activeToolCalls.length > 0,
+  });
 
   useEffect(() => {
     if (isCanonicalChatActive) {
@@ -15454,10 +15447,8 @@ export function AgentChatWorkspace({
                   screen rather than the workspace. */}
               <div
                 data-agent-chat-identity-pill="true"
-                data-agent-state={isPuppySurface ? undefined
-                  : isConfirmedStart ? "starting"
-                  : headerPresenceDot === "idle" || headerPresenceDot === "active" ? "online"
-                  : undefined}
+                data-agent-state={agentEdgeState ?? undefined}
+                aria-describedby={isPuppySurface ? undefined : agentHeaderStatusId}
                 role="button"
                 tabIndex={0}
                 aria-label={isPuppySurface ? "Open Puppy One status and switch agent" : `Open ${oneDisplayName} status and profile`}
@@ -15485,7 +15476,7 @@ export function AgentChatWorkspace({
                   statusText,
                 })} working={Boolean(headerTool) || isVisiblePkmMemoryWorking || (isChatLoading && !finishingResponse && !isTurnWaking && !chatWake.isWaking)} brand={headerTool?.brand}
                   icon={headerTool?.icon ?? (isVisiblePkmMemoryWorking ? "memory" : undefined)}
-                  presenceDot={headerPresenceDot} />
+                  id={agentHeaderStatusId} />
                 <span aria-hidden="true" data-agent-edge="true"><span data-agent-edge-trail="true" /></span>
               </div>
             </div>
