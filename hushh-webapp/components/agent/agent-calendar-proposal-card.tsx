@@ -41,6 +41,8 @@ export type AgentCalendarProposalCardProps = {
   /** The server's owner-local date and time window, the same words the chat reply uses. */
   dateLabel?: string;
   timeWindow?: string;
+  /** Why the meeting is on a later day than asked; a move is never silent. */
+  moveNote?: string;
   attendees: string[];
   location: string | null;
   description?: string | null;
@@ -145,6 +147,7 @@ export function AgentCalendarProposalCard({
   timeZone,
   dateLabel,
   timeWindow,
+  moveNote,
   attendees,
   location,
   description,
@@ -220,6 +223,9 @@ export function AgentCalendarProposalCard({
           </p>
           {range ? (
             <p className={`${calendarPresentation.chatSupporting} mt-1 text-foreground/75`}>{range}</p>
+          ) : null}
+          {moveNote ? (
+            <p data-testid="agent-calendar-move-note" className={`${calendarPresentation.chatSupporting} mt-1 text-muted-foreground`}>{moveNote}</p>
           ) : null}
         </div>
       </div>

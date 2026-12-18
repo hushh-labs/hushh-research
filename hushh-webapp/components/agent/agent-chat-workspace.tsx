@@ -17263,6 +17263,7 @@ export function AgentChatWorkspace({
                             (!calendarSlot || calendarSlot.selection.timeZone === payload.timeZone)
                             ? { dateLabel: payload.dateLabel, timeWindow: payload.timeWindow }
                             : {})}
+                          moveNote={typeof payload.moveNote === "string" ? payload.moveNote : undefined}
                           attendees={attendees}
                           location={typeof payload.location === "string" ? payload.location : null}
                           description={typeof payload.description === "string" ? payload.description : null}
