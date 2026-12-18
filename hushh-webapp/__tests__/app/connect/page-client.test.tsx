@@ -691,6 +691,38 @@ describe("P0 connection reconciliation", () => {
     expect(screen.queryByRole("button", { name: "Load more connections" })).toBeNull();
   });
 
+  // First frame vs settled frame: a placeholder is a ConnectPersonRow in
+  // waiting (52px row, 30px avatar well, 36px avatar, name over one line) so
+  // the people who arrive take its place without the list moving.
+  const PERSON_ROW_GEOMETRY = ["min-h-[52px]", "grid-cols-[30px_minmax(0,1fr)]", "gap-x-2", "py-1.5"];
+  it("finds people with placeholders in the person row's own geometry", async () => {
+    const pending = deferred<{ items: ReturnType<typeof person>[]; hasMore: boolean }>();
+    mocks.searchDirectory.mockImplementation(() => pending.promise);
+    render(<ConnectPageClient />);
+    const loading = await screen.findByRole("status", { name: "Finding people…" });
+    const rows = loading.querySelectorAll("[data-connect-person-row-skeleton] [data-slot='person-row-identity']");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).toHaveClass(...PERSON_ROW_GEOMETRY);
+    expect(loading.querySelector(".size-9")).not.toBeNull();
+    await act(async () => { pending.resolve({ items: [person("first", "Visible Person")], hasMore: false }); });
+    await screen.findByText("Visible Person");
+    const settled = screen.getByTestId("directory-person-row").querySelector(".grid-cols-\\[30px_minmax\\(0\\,1fr\\)\\]");
+    expect(settled).toHaveClass(...PERSON_ROW_GEOMETRY);
+    expect(screen.queryByRole("status", { name: "Finding people…" })).toBeNull();
+  });
+
+  it("loads My connections with placeholders in the person row's own geometry", async () => {
+    const pending = deferred<any>();
+    mocks.listConnectionsPage.mockImplementation(() => pending.promise);
+    render(<ConnectPageClient />);
+    fireEvent.click(screen.getByRole("tab", { name: /^Connections$/ }), { button: 0, ctrlKey: false });
+    const group = await screen.findByTestId("connect-my-connections-group");
+    const rows = group.querySelectorAll("[data-connect-person-row-skeleton] [data-slot='person-row-identity']");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row).toHaveClass(...PERSON_ROW_GEOMETRY);
+    expect(group.querySelector(".h-10.w-10")).toBeNull();
+  });
+
   it("keeps directory cards visible during a background graph refresh", async () => {
     const refreshed = deferred<{ items: ReturnType<typeof person>[]; hasMore: boolean }>();
     mocks.searchDirectory.mockResolvedValueOnce({

@@ -23,6 +23,8 @@ import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { ConnectionsService } from "@/lib/services/connections-service";
 import { OneLocationService } from "@/lib/one-location/service";
 import type { OneLocationCircleSummary } from "@/lib/one-location/types";
+import { snapshotVaultSessionEpoch, subscribeVaultSessionEpoch } from "@/lib/vault/session-epoch";
+import { MessagesCircleDescription } from "./messages-circle-description";
 
 export type MessagesCircleManagementScope = Readonly<{ ownerId: string; token: string; vaultKey: string }>;
 type Props = {
@@ -60,7 +62,8 @@ function isInsideNestedPortal(target: EventTarget | null): boolean {
 /** Only the admitted Messages owner may open or continue a management attempt. */
 export function MessagesCircleManagement(props: Props) {
   const generation = useSyncExternalStore(subscribeAuthSessionGeneration, getAuthSessionGeneration, () => null);
-  const session = useMemo(() => ({ scope: props.scope, generation }), [props.scope, generation]);
+  const vaultEpoch = useSyncExternalStore(subscribeVaultSessionEpoch, snapshotVaultSessionEpoch, () => 0);
+  const session = useMemo(() => ({ scope: props.scope, generation, vaultEpoch }), [props.scope, generation, vaultEpoch]);
   const activeSession = useRef<typeof session | null>(session);
   const [view, setView] = useState(() => ({ session, epoch: 0 }));
   useLayoutEffect(() => {
@@ -80,11 +83,14 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
   const router = useRouter();
   const query = useSearchParams();
   const alive = useRef(true);
+  const openingVaultEpoch = useRef(snapshotVaultSessionEpoch());
   const capturedPrincipal = useRef(principal);
   const capturedScopeCheck = useRef(isScopeCurrent);
   const callbackRef = useRef(callbacks); callbackRef.current = callbacks;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const current = useCallback(() => alive.current && capturedScopeCheck.current() && isValidatedAuthSessionOwnerCurrent(capturedPrincipal.current), []);
+  const current = useCallback(() => alive.current && capturedScopeCheck.current() &&
+    snapshotVaultSessionEpoch() === openingVaultEpoch.current &&
+    isValidatedAuthSessionOwnerCurrent(capturedPrincipal.current), []);
   const requireCurrent = useCallback(() => {
     if (!current()) throw new DOMException("Circle management session retired.", "AbortError");
   }, [current]);
@@ -134,6 +140,15 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
     rename: async (id: string, name: string) => {
       const result = await mutate(() => OneLocationService.updateNamedCircle({ vaultOwnerToken: scope.token, circleId: id, name }));
       announce("location_circle_renamed", id);
+      return result;
+    },
+    describe: async (id: string, description: string | null) => {
+      const result = await mutate(() => OneLocationService.updateNamedCircle({
+        vaultOwnerToken: scope.token, circleId: id, description,
+      }));
+      if (result.id !== id || (result.description ?? null) !== description)
+        throw new Error("The description was not saved. Refresh and try again.");
+      announce("location_circle_updated", id);
       return result;
     },
     invite: async (id: string, userIds: string[]) => {
@@ -242,10 +257,16 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
         <DialogTitle>{circle ? "Circle members" : "Create circle"}</DialogTitle>
         <DialogDescription className="sr-only">{circle ? "Manage members without leaving this conversation." : "Create a circle and choose its members."}</DialogDescription>
       </DialogHeader>
+      <div className={circle ? "flex flex-col gap-3 px-5 py-4 sm:px-6 sm:py-5" : "flex flex-col gap-3 px-5 pb-5 sm:px-6 sm:pb-6"}>
       {circle ? <Button type="button" variant="plain" className="min-h-11 w-fit gap-1.5" disabled={busy} onClick={close}>
         <ArrowLeft className="size-4" aria-hidden="true" /> Back to chat
       </Button> : null}
       {circle ? <CircleDetailFlow circleId={circle.id} initialCircleSummary={circle} sessionScope={scope}
+        renderDescription={(loaded, onSaved) => <MessagesCircleDescription key={loaded.id}
+          circle={loaded} busy={busy} onSave={async description => {
+            const updated = await ports.describe(loaded.id, description);
+            onSaved(updated);
+          }} />}
         memberProfileOrigin={ROUTES.ONE_MESSAGES}
         currentUserId={scope.ownerId} busy={busy} reloadSignal={reload} onBack={close}
         onLoad={ports.load} onLoadOverview={ports.overview} onLoadMembersPage={ports.members}
@@ -261,6 +282,7 @@ function ManagementSession({ scope, circle, principal, isScopeCurrent, ...callba
         <Button type="button" variant="plain" className="min-h-11" disabled={busy || finishing}
           onClick={() => { if (creation.savedCircle) void complete(creation.savedCircle.id); }}>Open circle</Button>
       </div> : null}
+      </div>
     </TaskDialogContent>
   </Dialog>;
 }

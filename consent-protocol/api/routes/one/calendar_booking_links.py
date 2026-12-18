@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 
 from api.middlewares.rate_limit import limiter
 from hushh_mcp.services.calendar_booking_links import BookingLinks, OwnerRequest, PublicAction
+from hushh_mcp.services.calendar_booking_store import SHORT_CODE
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
 from hushh_mcp.services.owner_placement_guard import hub_content_firebase
 
@@ -28,9 +29,16 @@ _OWNER_MESSAGES = {
 
 def token(request: Request):
     scheme, _, value = request.headers.get("authorization", "").partition(" ")
-    if scheme != "Booking" or not 20 <= len(value) <= 2048:
+    # A full capability, or the 10 character code of a short /b/<code> link.
+    if scheme != "Booking" or not (SHORT_CODE.fullmatch(value) or 20 <= len(value) <= 2048):
         raise HTTPException(404, "Invalid booking link.")
     return value
+
+
+async def guest(value: str, call):
+    """Run a guest call with the sealed capability, resolving a short code to its owner first."""
+    links = BookingLinks()
+    return await call(links, await links.capability_for(value))
 
 
 def bucket(request: Request):
@@ -103,7 +111,12 @@ async def booking_page(
     receipt_only: bool = False,
 ):
     return await safe(
-        BookingLinks().page(token(request), time_zone, month, receipt_only=receipt_only)
+        guest(
+            token(request),
+            lambda links, capability: links.page(
+                capability, time_zone, month, receipt_only=receipt_only
+            ),
+        )
     )
 
 
@@ -120,7 +133,7 @@ async def booking_action(request: Request, response: Response):
         body = PublicAction.model_validate_json(raw)
     except ValueError:
         raise HTTPException(422, "Check your booking details.") from None
-    return await safe(BookingLinks().act(token(request), body))
+    return await safe(guest(token(request), lambda links, capability: links.act(capability, body)))
 
 
 @router.delete("/public")
@@ -131,4 +144,4 @@ async def release_booking(request: Request, response: Response):
         body = PublicAction(action="release", hold_id=request.headers.get("x-calendar-hold"))
     except ValueError:
         raise HTTPException(422, "Check your hold.") from None
-    return await safe(BookingLinks().act(token(request), body))
+    return await safe(guest(token(request), lambda links, capability: links.act(capability, body)))
