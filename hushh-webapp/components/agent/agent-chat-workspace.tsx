@@ -3595,7 +3595,8 @@ export function AgentChatWorkspace({
         Number.parseFloat(computed.scrollPaddingTop) ||
         0;
       const topInsetPx = Math.max(0, rawTopInset - 8);
-      const top = computeSendRevealScrollTop(transcript, messagesEnd, transcriptOccluder, topInsetPx);
+      const overlay = transcriptOccluder;
+      const top = computeSendRevealScrollTop(transcript, messagesEnd, overlay, topInsetPx);
       if (Math.abs(top - transcript.scrollTop) < 1) return;
       beginTranscriptProgrammaticScroll(top);
       transcript.scrollTo({
@@ -14417,7 +14418,7 @@ export function AgentChatWorkspace({
       setIsAwayFromBottom((current) => (current ? false : current));
     }
     setMessagesBelow((current) => (current === count ? current : count));
-  }, [transcriptOccluder, conversationId, isCanonicalChatRoute, isPuppySurface, applicationOwnerId, vaultSessionEpoch]);
+  }, [transcriptOccluder, conversationId, isPuppySurface, applicationOwnerId, vaultSessionEpoch]);
   const countMessagesBelowRef = useRef(countMessagesBelow);
   const scheduleMessagesBelowCount = useCallback(() => {
     if (messagesBelowFrameRef.current !== null) return;
