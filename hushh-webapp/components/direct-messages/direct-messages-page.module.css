@@ -861,7 +861,9 @@ article[data-message-role] .messageActionButton:focus-visible {
   display: flex;
   flex-wrap: wrap;
   gap: var(--messages-small-gap);
-  margin-top: 0;
+  margin-top: -8px;
+  position: relative;
+  z-index: 1;
 }
 
 article[data-message-role="user"] .messageReactions {

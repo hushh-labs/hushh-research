@@ -82,6 +82,63 @@ export interface AnswerRequestCardProps {
 
 type RefreshLease = { pending: boolean; current: () => boolean; before: string | null };
 
+type CachedAnswerCardSnapshot = {
+  state: AnswerRequestState;
+  pending: PendingAnswerRequest | null;
+  payment: AnswerPaymentView | null;
+  escrowQuote: AnswerEscrowQuote | null;
+  payments: "unknown" | "on" | "off";
+  cancelledAt?: string | null;
+};
+
+const ANSWER_CARD_MEMORY_CACHE = new Map<string, CachedAnswerCardSnapshot>();
+const MAX_ANSWER_CARD_CACHE = 60;
+
+function readCachedAnswerCard(key: string): CachedAnswerCardSnapshot | null {
+  return ANSWER_CARD_MEMORY_CACHE.get(key) ?? null;
+}
+
+function writeCachedAnswerCard(key: string, snapshot: CachedAnswerCardSnapshot): void {
+  if (ANSWER_CARD_MEMORY_CACHE.size >= MAX_ANSWER_CARD_CACHE && !ANSWER_CARD_MEMORY_CACHE.has(key)) {
+    const oldest = ANSWER_CARD_MEMORY_CACHE.keys().next().value;
+    if (oldest !== undefined) ANSWER_CARD_MEMORY_CACHE.delete(oldest);
+  }
+  ANSWER_CARD_MEMORY_CACHE.set(key, snapshot);
+}
+
+function formatRequesterStatusBadge(status: string): { label: string; variant: "default" | "secondary" | "destructive" | "outline" } {
+  switch (status) {
+    case "answered":
+      return { label: "Answered", variant: "secondary" };
+    case "cancelled":
+      return { label: "Cancelled", variant: "outline" };
+    case "declined":
+      return { label: "Declined", variant: "outline" };
+    case "expired":
+      return { label: "Expired", variant: "outline" };
+    case "revoked":
+      return { label: "Ended", variant: "outline" };
+    case "approved":
+      return { label: "Approved", variant: "secondary" };
+    case "answering":
+      return { label: "Preparing", variant: "secondary" };
+    default:
+      return { label: "Pending", variant: "outline" };
+  }
+}
+
+function formatCardTimestamp(value?: string | null): string | null {
+  if (!value) return null;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return new Intl.DateTimeFormat(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  }).format(parsed);
+}
+
 function money(cents: number | null): string {
   return cents === null ? "" : `$${(cents / 100).toFixed(0)}`;
 }
@@ -104,25 +161,27 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
   const router = useRouter();
   const { user, userId } = useAuth();
   const { isVaultUnlocked, vaultKey, vaultOwnerToken } = useVault();
-  const [escrowQuote, setEscrowQuote] = useState<AnswerEscrowQuote | null>(null);
+  const identity = `${userId ?? ""}:${requestId}`;
+  const initialCached = userId ? readCachedAnswerCard(identity) : null;
+  const [escrowQuote, setEscrowQuote] = useState<AnswerEscrowQuote | null>(initialCached?.escrowQuote ?? null);
   const [reqCounterDollars, setReqCounterDollars] = useState<string>("");
   const [reqCounterNote, setReqCounterNote] = useState<string>("");
   const [showReqCounter, setShowReqCounter] = useState(false);
-  const [state, setState] = useState<AnswerRequestState | null>(null);
+  const [state, setState] = useState<AnswerRequestState | null>(initialCached?.state ?? null);
   const ownerRef = useRef(userId);
   ownerRef.current = userId;
   const requestRef = useRef(requestId);
   requestRef.current = requestId;
-  const [loadedIdentity, setLoadedIdentity] = useState<string | null>(null);
-  const identity = `${userId ?? ""}:${requestId}`;
+  const [loadedIdentity, setLoadedIdentity] = useState<string | null>(initialCached ? identity : null);
+  const [cancelledAt, setCancelledAt] = useState<string | null>(initialCached?.cancelledAt ?? null);
   const loadSequence = useRef(0);
-  const [pending, setPending] = useState<PendingAnswerRequest | null>(null);
-  const [payment, setPayment] = useState<AnswerPaymentView | null>(null);
+  const [pending, setPending] = useState<PendingAnswerRequest | null>(initialCached?.pending ?? null);
+  const [payment, setPayment] = useState<AnswerPaymentView | null>(initialCached?.payment ?? null);
   // Payments are a separate rollout gate from request intake, so an approved
   // and priced request can exist in a deployment that cannot charge for it.
   // Offering Pay there is a dead control: checkout 503s. Tri-state keeps
   // "paused" distinct from "we could not ask", which need different words.
-  const [payments, setPayments] = useState<"unknown" | "on" | "off">("unknown");
+  const [payments, setPayments] = useState<"unknown" | "on" | "off">(initialCached?.payments ?? "unknown");
   const [answer, setAnswer] = useState<
     | {
         kind: "agent";
@@ -144,7 +203,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
   >(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!initialCached);
   const refreshLease = useRef<RefreshLease | null>(null);
   const projection = useRef<string | null>(null);
   const [manualRefresh, setManualRefresh] = useState<{ lease: RefreshLease; pending: boolean; notice: string } | null>(null);
@@ -226,13 +285,36 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
       const awaitingOwner = requestState.role === "owner" && [
         "awaiting_owner_engagement", "pending_resolution", "awaiting_owner",
       ].includes(requestState.requestStatus);
+      const resolvedPending = !awaitingOwner
+        ? null
+        : (!messagesLane || !inboxFailed)
+          ? (inbox.find((entry) => entry.requestId === requestId) ?? null)
+          : null;
       if (!awaitingOwner) {
         setPending(null);
       } else if (!messagesLane || !inboxFailed) {
-        setPending(inbox.find((entry) => entry.requestId === requestId) ?? null);
+        setPending(resolvedPending);
       }
       setPayment(paid);
-      setPayments(gates === null ? "unknown" : gates.payments ? "on" : "off");
+      const nextPayments: "unknown" | "on" | "off" = gates === null ? "unknown" : gates.payments ? "on" : "off";
+      setPayments(nextPayments);
+      if (owner) {
+        const cacheKey = `${owner}:${requestId}`;
+        const prevCached = readCachedAnswerCard(cacheKey);
+        const nextCancelledAt =
+          requestState.requestStatus === "cancelled" || paid?.requestStatus === "cancelled"
+            ? (prevCached?.cancelledAt ?? requestState.revokedAt ?? new Date().toISOString())
+            : null;
+        if (nextCancelledAt) setCancelledAt(nextCancelledAt);
+        writeCachedAnswerCard(cacheKey, {
+          state: requestState,
+          pending: resolvedPending,
+          payment: paid,
+          escrowQuote: quote,
+          payments: nextPayments,
+          cancelledAt: nextCancelledAt,
+        });
+      }
       if (requestState.role === "requester" && !paid)
         setError("Payment status could not be checked. Refresh this question to retry.");
       if (messagesLane && requestState.role === "owner" && inboxFailed)
@@ -294,23 +376,39 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
   ) : null;
 
   useEffect(() => {
-    if (!messagesLane) return;
-    const retire = () => { refreshLease.current = null; setManualRefresh(null); };
-    const stopAuth = subscribeAuthSessionGeneration(retire);
-    const stopVault = subscribeVaultSessionEpoch(retire);
+    const clearCache = () => {
+      ANSWER_CARD_MEMORY_CACHE.clear();
+      refreshLease.current = null;
+      setManualRefresh(null);
+    };
+    const stopAuth = subscribeAuthSessionGeneration(clearCache);
+    const stopVault = subscribeVaultSessionEpoch(clearCache);
     return () => { stopAuth(); stopVault(); };
-  }, [messagesLane]);
+  }, []);
 
   useEffect(() => {
     refreshLease.current = null;
     projection.current = null;
     setManualRefresh(null);
-    setLoading(true);
-    setState(null);
-    setPending(null);
-    setPayment(null);
-    setPayments("unknown");
-    setLoadedIdentity(null);
+    const cached = userId ? readCachedAnswerCard(identity) : null;
+    if (cached) {
+      setLoading(false);
+      setState(cached.state);
+      setPending(cached.pending);
+      setPayment(cached.payment);
+      setEscrowQuote(cached.escrowQuote);
+      setPayments(cached.payments);
+      setCancelledAt(cached.cancelledAt ?? null);
+      setLoadedIdentity(identity);
+    } else {
+      setLoading(true);
+      setState(null);
+      setPending(null);
+      setPayment(null);
+      setPayments("unknown");
+      setCancelledAt(null);
+      setLoadedIdentity(null);
+    }
     setBusy(false);
     setError(null);
     setPendingOpen(null);
@@ -320,7 +418,7 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
     setPrepareOutcome(null);
     setShowReqCounter(false);
     setReqCounterNote("");
-  }, [identity]);
+  }, [identity, userId]);
 
   useEffect(() => {
     const activeStatus = payment?.requestStatus ?? state?.requestStatus;
@@ -812,12 +910,48 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
           ? "Preparing reply"
           : "Waiting for reply";
 
+    const statusBadge = formatRequesterStatusBadge(payment.requestStatus);
+    const requestTypeLabel =
+      state?.formatPreference === "pdf" ? "Document request" : "Question";
+    const resolvedPriceCents =
+      state?.agreedAmountCents ??
+      payment.amountCents ??
+      state?.offeredAmountCents ??
+      state?.amountCents ??
+      0;
+    const priceLabel =
+      resolvedPriceCents && resolvedPriceCents > 0
+        ? money(resolvedPriceCents)
+        : "Free";
+    const createdLabel = formatCardTimestamp(state?.createdAt);
+    const cancelledLabel =
+      payment.requestStatus === "cancelled"
+        ? formatCardTimestamp(cancelledAt ?? state?.revokedAt)
+        : null;
+
     return (
       <div
         data-embedded={embedded ? "true" : undefined}
         className={`consent-presentation-surface min-w-0 ${embedded ? "space-y-3" : "space-y-4"}`}
       >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
+            <span className="font-medium text-foreground">{requestTypeLabel}</span>
+            <span aria-hidden="true">·</span>
+            <span>{priceLabel}</span>
+          </div>
+          <Badge variant={statusBadge.variant} data-testid="answer-request-status-badge">
+            {statusBadge.label}
+          </Badge>
+        </div>
         {state?.question ? <BodyText>{state.question}</BodyText> : null}
+        {payment.requestStatus === "cancelled" ? (
+          <HelperText as="p" role="status">
+            {cancelledLabel ? `Cancelled · ${cancelledLabel}` : "Cancelled"}
+          </HelperText>
+        ) : createdLabel ? (
+          <HelperText as="p">Sent {createdLabel}</HelperText>
+        ) : null}
         {(state?.requesterKeyReady === false || state?.deliveryRecipientKeyId && state.deliveryRecipientKeyActive === false) && ["pending_resolution", "awaiting_owner", "approved", "answering"].includes(payment.requestStatus) ? (
           <div className="space-y-2" role="status">
             <HelperText as="p">Enable secure receiving on this device so they can prepare your answer. Your request and price are kept.</HelperText>
@@ -1314,7 +1448,25 @@ export function AnswerRequestCard({ requestId, embedded = false, messagesLane = 
               className="h-9 min-h-9 w-full rounded-full border border-border/80 [@media(pointer:coarse)]:min-h-10"
               disabled={busy}
               onClick={() =>
-                void run((token) => AnswerRequestService.cancel(token, requestId))
+                void run(async (token) => {
+                  await AnswerRequestService.cancel(token, requestId);
+                  const nowIso = new Date().toISOString();
+                  setCancelledAt(nowIso);
+                  if (userId) {
+                    const cacheKey = `${userId}:${requestId}`;
+                    const prev = readCachedAnswerCard(cacheKey);
+                    if (prev) {
+                      writeCachedAnswerCard(cacheKey, {
+                        ...prev,
+                        state: { ...prev.state, requestStatus: "cancelled" },
+                        payment: prev.payment
+                          ? { ...prev.payment, requestStatus: "cancelled" }
+                          : prev.payment,
+                        cancelledAt: nowIso,
+                      });
+                    }
+                  }
+                })
               }
             >
               Cancel request

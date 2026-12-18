@@ -1576,7 +1576,14 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
 
   const selectedInboxItem = !threadError ? inboxItems.find((item) => requestedConversationId
     ? item.id === requestedConversationId : requestedPersonRef && item.peerPersonRef === requestedPersonRef) : undefined;
-  const selectedLabel = displayThread.peerDisplayName || displayThread.conversation?.peerDisplayName || selectedInboxItem?.peerDisplayName || "Conversation";
+  const resolvedPeerName = (
+    displayThread.peerDisplayName ||
+    displayThread.conversation?.peerDisplayName ||
+    selectedInboxItem?.peerDisplayName ||
+    ""
+  ).trim();
+  const hasResolvedPeer = Boolean(resolvedPeerName);
+  const selectedLabel = resolvedPeerName || "Conversation";
   const peerPhotoUrl = displayThread.peerPhotoUrl || selectedInboxItem?.peerPhotoUrl || null;
   const peerProfileHref = thread.peerPersonRef
     ? buildPersonProfileRoute(thread.peerPersonRef, { from: ROUTES.ONE_MESSAGES })
@@ -1605,14 +1612,17 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
   const visibleMessages = displayMessages;
   const messageSearchMatches = normalizedMessageSearch
     ? admittedMessages.filter(message => !message.deletedForEveryoneAt &&
-      [directMessagePlainText(message.content), message.replyTo && !message.replyTo.deletedForEveryoneAt
-        ? directMessagePlainText(message.replyTo.content) : null]
-        .some(text => text !== null && messageSearchHasMatch(text, normalizedMessageSearch)))
+      [
+        directMessagePlainText(message.content) ?? walletMessagePreview(message.content),
+        message.replyTo && !message.replyTo.deletedForEveryoneAt
+          ? (directMessagePlainText(message.replyTo.content) ?? walletMessagePreview(message.replyTo.content))
+          : null,
+      ].some(text => text !== null && messageSearchHasMatch(text, normalizedMessageSearch)))
     : [];
   const messageSearchIndex = Math.max(0, messageSearchMatches.findIndex(message => message.id === messageSearchTarget));
   const activeSearchMessageId = messageSearchMatches[messageSearchIndex]?.id ?? null;
   const messageSearchSummary = normalizedMessageSearch
-    ? messageSearchMatches.length ? `${messageSearchIndex + 1} of ${messageSearchMatches.length} · loaded messages` : "No matches in loaded messages"
+    ? messageSearchMatches.length ? `${messageSearchIndex + 1} of ${messageSearchMatches.length}` : "No matches"
     : "";
   const moveMessageSearch = (direction: number) => {
     if (!messageSearchMatches.length) return;
@@ -1948,10 +1958,23 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
       );
       setInbox((current) => {
         const items = current?.ownerId === userId ? current.items : [];
+        const existingItem = items.find(
+          (conversation) => conversation.id === result.conversation.id,
+        );
         const withoutConversation = items.filter(
           (conversation) => conversation.id !== result.conversation.id,
         );
-        return { ownerId: userId, items: [result.conversation, ...withoutConversation],
+        const updatedConversation: InboxConversation = {
+          ...existingItem,
+          ...result.conversation,
+          latestMessage:
+            result.message ??
+            result.conversation.latestMessage ??
+            existingItem?.latestMessage ??
+            null,
+          latestMessageRemoval: undefined,
+        };
+        return { ownerId: userId, items: [updatedConversation, ...withoutConversation],
           nextCursor: current?.ownerId === userId ? current.nextCursor : null };
       });
       dispatchDirectMessagesUpdated({
@@ -2082,12 +2105,25 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
     );
     setInbox((current) => {
       const items = current?.ownerId === userId ? current.items : [];
+      const existingItem = items.find(
+        (conversation) => conversation.id === result.conversation.id,
+      );
       const withoutConversation = items.filter(
         (conversation) => conversation.id !== result.conversation.id,
       );
+      const updatedConversation: InboxConversation = {
+        ...existingItem,
+        ...result.conversation,
+        latestMessage:
+          result.message ??
+          result.conversation.latestMessage ??
+          existingItem?.latestMessage ??
+          null,
+        latestMessageRemoval: false,
+      };
       return {
         ownerId: userId,
-        items: [result.conversation, ...withoutConversation],
+        items: [updatedConversation, ...withoutConversation],
         nextCursor: current?.ownerId === userId ? current.nextCursor : null,
       };
     });
@@ -2806,20 +2842,36 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   >
                     <ArrowLeft className="h-6 w-6" aria-hidden="true" />
                   </ShellActionSurface>
-                  <PeerProfileLink href={pendingSelection ? null : peerProfileHref} label={selectedLabel} className={styles.threadIdentity}>
-                    <span className={styles.peerProfileLink}>
-                    <ConnectionPersonAvatar
-                      label={selectedLabel}
-                      photoUrl={peerPhotoUrl}
-                      size="list"
-                      className={styles.threadAvatar}
-                    />
-                    </span>
-                    <div className={styles.threadTitle}>
-                      <h2 title={selectedLabel}>{selectedLabel}</h2>
-                      <p className={styles.threadStatus}>{isCurrentRead ? thread.canSend ? "Connected" : "Messaging unavailable" : "\u00a0"}</p>
+                  {hasResolvedPeer ? (
+                    <PeerProfileLink href={pendingSelection ? null : peerProfileHref} label={selectedLabel} className={styles.threadIdentity}>
+                      <span className={styles.peerProfileLink}>
+                      <ConnectionPersonAvatar
+                        label={selectedLabel}
+                        photoUrl={peerPhotoUrl}
+                        size="list"
+                        className={styles.threadAvatar}
+                      />
+                      </span>
+                      <div className={styles.threadTitle}>
+                        <h2 title={selectedLabel}>{selectedLabel}</h2>
+                        <p className={styles.threadStatus}>{isCurrentRead ? thread.canSend ? "Connected" : "Messaging unavailable" : "\u00a0"}</p>
+                      </div>
+                    </PeerProfileLink>
+                  ) : (
+                    <div className={styles.threadIdentity} role="status" aria-label="Loading chat">
+                      <span
+                        aria-hidden="true"
+                        className="inline-block h-10 w-10 shrink-0 animate-pulse rounded-full bg-foreground/[0.08] motion-reduce:animate-none dark:bg-white/[0.1]"
+                      />
+                      <div className={styles.threadTitle}>
+                        <span
+                          aria-hidden="true"
+                          className="inline-block h-4 w-28 animate-pulse rounded-full bg-foreground/[0.08] motion-reduce:animate-none dark:bg-white/[0.1]"
+                        />
+                        <p className={styles.threadStatus}>{"\u00a0"}</p>
+                      </div>
                     </div>
-                  </PeerProfileLink>
+                  )}
                   <div className={styles.threadHeaderActions}>
                     {messageSearchOpen ? (
                       <label className={styles.threadSearchField}>
@@ -3303,8 +3355,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                                         Reply
                                       </DropdownMenuItem>
                                     ) : null}
-                                    {openMessageMenu === message.id && !message.deletedForEveryoneAt && directMessagePlainText(message.content)?.trim() ? (
-                                      <DropdownMenuItem className="min-h-11" data-voice-control-id="messages-people-copy-text" onSelect={() => { void copyMessageText(message); }}>
+                                    {openMessageMenu === message.id && !message.deletedForEveryoneAt && (directMessagePlainText(message.content)?.trim() || walletMessagePreview(message.content)?.trim()) ? (
+                                      <DropdownMenuItem className="min-h-11" data-voice-control-id="messages-people-copy-text" onSelect={() => {
+                                        const textToCopy = directMessagePlainText(message.content)?.trim() || walletMessagePreview(message.content)?.trim() || "";
+                                        if (directMessagePlainText(message.content)?.trim()) {
+                                          void copyMessageText(message);
+                                        } else if (textToCopy && typeof navigator !== "undefined" && navigator.clipboard) {
+                                          void navigator.clipboard.writeText(textToCopy).then(
+                                            () => toast.success("Copied"),
+                                            () => toast.error("Could not copy text"),
+                                          );
+                                        }
+                                      }}>
                                         <Copy className="h-3.5 w-3.5" aria-hidden="true" />
                                         Copy text
                                       </DropdownMenuItem>
@@ -3517,6 +3579,18 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                               <MapPin className="h-4 w-4" aria-hidden="true" /> Share location
                             </DropdownMenuItem>
                             <DropdownMenuItem
+                              data-testid="dm-composer-ask-location"
+                              onSelect={() => {
+                                const targetRef = thread.peerPersonRef ?? requestedPersonRef;
+                                if (!targetRef) return;
+                                router.push(
+                                  `${ROUTES.ONE_LOCATION}?person=${encodeURIComponent(targetRef)}&action=request&from=${encodeURIComponent(ROUTES.ONE_MESSAGES)}`,
+                                );
+                              }}
+                            >
+                              <MapPin className="h-4 w-4" aria-hidden="true" /> Ask for location
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
                               data-testid="dm-composer-share-wallet"
                               onSelect={() => setShareDialogMode("wallet")}
                             >
@@ -3527,7 +3601,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       </DropdownMenuContent>
                     </DropdownMenu>
                     <label className="sr-only" htmlFor="direct-message-draft">
-                      {hasRouteSelection ? `Message ${selectedLabel}` : "Message"}
+                      {hasResolvedPeer ? `Message ${resolvedPeerName}` : "Message"}
                     </label>
                     <textarea
                       id="direct-message-draft"
@@ -3544,7 +3618,7 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                       }}
                       onPaste={(event) => guardMessagePaste(event, setComposerError)}
                       onBeforeInput={(event) => guardMessageTyping(event, setComposerError)}
-                      placeholder={hasRouteSelection ? `Message ${selectedLabel}...` : "Message"}
+                      placeholder={hasResolvedPeer ? `Message ${resolvedPeerName}...` : "Message..."}
                       maxLength={DIRECT_MESSAGE_MAX_LENGTH}
                       disabled={!canCompose || recordingVoice}
                       readOnly={sending || hasUnconfirmedSend}

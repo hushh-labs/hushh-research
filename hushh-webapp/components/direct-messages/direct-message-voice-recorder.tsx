@@ -130,10 +130,17 @@ export function DirectMessageVoiceRecorder({ disabled, onRecorded, onRecordingCh
     } catch (error) {
       if (active.current && current === generation.current) {
         cancel();
-        const message = error instanceof Error ? error.message : "The microphone could not be opened.";
-        if (message.includes("Microphone permission updated")) reusableCapture.current = recorder;
-        morphyToast.error(message.includes("Microphone permission updated")
-          ? "Microphone enabled. Tap the mic again to record." : message);
+        const rawMessage = error instanceof Error ? error.message : "The microphone could not be opened.";
+        if (rawMessage.includes("Microphone permission updated")) reusableCapture.current = recorder;
+        const isPermissionDenied = /permission denied|notallowederror|not allowed|permission/i.test(rawMessage)
+          && !rawMessage.includes("Microphone permission updated");
+        morphyToast.error(
+          rawMessage.includes("Microphone permission updated")
+            ? "Microphone enabled. Tap the mic again to record."
+            : isPermissionDenied
+              ? "Microphone access is blocked. Allow microphone access in your browser settings and try again."
+              : rawMessage,
+        );
       }
     } finally {
       clearTimeout(pendingStartup.timer);
