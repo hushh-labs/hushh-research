@@ -104,6 +104,7 @@ import {
   Archive,
   ArrowBendUpLeft,
   ArrowLeft,
+  BellOff,
   Info,
   Copy,
   Loader2,
@@ -2632,7 +2633,20 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   disabled={pendingChatDeletes.current.has(`${userId}:${chatDeleteSession.current.epoch}:${conversation.id}`)}
                   onOpen={() => openConversation(conversation)}
                   actions={user && userId ? <MessageMuteMenuItem key={`${userId}:${conversation.id}`}
-                    ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()} /> : undefined}
+                    ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()}
+                    initialMuted={Boolean(conversation.muted)}
+                    onMutedChanged={(muted) => {
+                      setInbox((current) =>
+                        current && current.ownerId === userId
+                          ? {
+                              ...current,
+                              items: current.items.map((item) =>
+                                item.id === conversation.id ? { ...item, muted } : item,
+                              ),
+                            }
+                          : current,
+                      );
+                    }} /> : undefined}
                   onTogglePin={() => void updateChatPreference(conversation, { pinned: !conversation.pinnedAt })}
                   onToggleArchive={() => void updateChatPreference(conversation, { archived: !conversation.archivedAt })}
                   onDelete={() => {
@@ -2671,6 +2685,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         weight="fill"
                         className="h-3 w-3 text-muted-foreground"
                         aria-label="Pinned chat"
+                      />
+                    ) : null}
+                    {conversation.muted ? (
+                      <BellOff
+                        className="h-3 w-3 text-muted-foreground"
+                        aria-label="Muted chat"
                       />
                     ) : null}
                     {conversation.unreadCount > 0 ? (
