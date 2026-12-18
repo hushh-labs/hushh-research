@@ -522,6 +522,23 @@ def test_an_action_that_already_succeeded_is_not_run_again():
     assert read_completed_action(session, "location.share_selected") is None
 
 
+def test_per_session_task_state_is_bounded_and_drops_the_least_recent_session():
+    """Sessions that never close must not grow process memory without limit."""
+    from hushh_mcp.services import agent_task_context as ctx
+
+    for index in range(ctx.MAX_TRACKED_SESSIONS + 50):
+        ctx.record_completed_action(f"bounded-{index}", "a", "f")
+        if index == 0:
+            continue
+        # Touching the first session keeps it most recent.
+        ctx.record_completed_action("bounded-0", "a", "f")
+    assert len(ctx._COMPLETED_ACTIONS_BY_SESSION) == ctx.MAX_TRACKED_SESSIONS
+    assert ctx.read_completed_action("bounded-0", "a") == "f"
+    assert ctx.read_completed_action("bounded-1", "a") is None
+    for index in range(ctx.MAX_TRACKED_SESSIONS + 50):
+        ctx.clear_agent_task_context(f"bounded-{index}")
+
+
 def test_the_guard_distinguishes_different_inputs_to_the_same_action():
     """Repeating an action with DIFFERENT inputs is a new request, not a loop.
 
