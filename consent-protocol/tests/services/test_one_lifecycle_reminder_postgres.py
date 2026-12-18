@@ -435,6 +435,125 @@ async def _exercise_real_postgres_sweeps(
             owner_id,
         )
         assert remaining_pending == 0
+
+        # Regression test: toggling quiet_hours_enabled (non-renewal) must NOT advance chosen_at,
+        # and opting out of Tier 3 must NOT advance chosen_at so an earlier Tier 4 unsubscribe link
+        # still works cleanly (while re-enabling DOES advance chosen_at & rotate generation).
+        monkeypatch_env_backup = {
+            "ENVIRONMENT": os.environ.get("ENVIRONMENT"),
+            "ONE_PLG_WELCOME_EMAIL_SECRET": os.environ.get("ONE_PLG_WELCOME_EMAIL_SECRET"),
+        }
+        os.environ["ENVIRONMENT"] = "uat"
+        os.environ["ONE_PLG_WELCOME_EMAIL_SECRET"] = "s" * 48
+        try:
+            initial_chosen_at = now - timedelta(hours=2)
+            gen_1 = uuid4()
+            await conn.execute(
+                """
+                UPDATE public.one_lifecycle_email_preferences
+                   SET enabled = TRUE,
+                       action_reminders_enabled = TRUE,
+                       nudges_and_guides_enabled = TRUE,
+                       quiet_hours_enabled = TRUE,
+                       time_zone = 'Asia/Kolkata',
+                       generation = $2,
+                       chosen_at = $3
+                 WHERE user_id = $1
+                """,
+                owner_id,
+                gen_1,
+                initial_chosen_at,
+            )
+
+            class _SingleConnPool:
+                def acquire(self, **_kwargs):
+                    class _Ctx:
+                        async def __aenter__(self_inner):
+                            return conn
+
+                        async def __aexit__(self_inner, *_exc):
+                            return False
+
+                    return _Ctx()
+
+            from hushh_mcp.services import marketing_preferences
+
+            orig_get_pool = svc.get_pool
+            orig_verified_recipient = marketing_preferences.verified_recipient
+
+            async def _fake_get_pool():
+                return _SingleConnPool()
+
+            async def _fake_verified_recipient(_user_id: str):
+                return {"email_hash": "a" * 64}
+
+            svc.get_pool = _fake_get_pool  # type: ignore[assignment]
+            marketing_preferences.verified_recipient = _fake_verified_recipient  # type: ignore[assignment]
+            try:
+                # 1. Mint Tier 3 & Tier 4 unsubscribe tokens issued 1h after initial opt-in
+                issued_us = int((now - timedelta(hours=1)).timestamp() * 1_000_000)
+                t3_token = svc.build_lifecycle_unsubscribe_token(
+                    owner_id, generation=gen_1, scope="tier3", issued_at_us=issued_us
+                )
+                t4_token = svc.build_lifecycle_unsubscribe_token(
+                    owner_id, generation=gen_1, scope="tier4", issued_at_us=issued_us
+                )
+
+                # 2. User turns OFF quiet hours (non-renewal): chosen_at must NOT advance!
+                await svc.update_lifecycle_email_preference(owner_id, quiet_hours_enabled=False)
+                row_after_qh = await conn.fetchrow(
+                    "SELECT generation, chosen_at, quiet_hours_enabled FROM public.one_lifecycle_email_preferences WHERE user_id = $1",
+                    owner_id,
+                )
+                assert row_after_qh["quiet_hours_enabled"] is False
+                assert row_after_qh["generation"] == gen_1
+                assert row_after_qh["chosen_at"] == initial_chosen_at
+
+                # 3. Clicking the earlier Tier 3 unsubscribe token MUST revoke Tier 3 (not stale!)
+                res_t3 = await svc.unsubscribe_lifecycle_reminders(t3_token)
+                assert res_t3["revoked"] is True
+                assert res_t3.get("staleTokenIgnored") is not True
+                row_after_t3 = await conn.fetchrow(
+                    "SELECT action_reminders_enabled, nudges_and_guides_enabled, chosen_at FROM public.one_lifecycle_email_preferences WHERE user_id = $1",
+                    owner_id,
+                )
+                assert row_after_t3["action_reminders_enabled"] is False
+                assert row_after_t3["nudges_and_guides_enabled"] is True
+                assert row_after_t3["chosen_at"] == initial_chosen_at
+
+                # 4. Clicking the earlier Tier 4 unsubscribe token immediately after MUST also revoke Tier 4!
+                res_t4 = await svc.unsubscribe_lifecycle_reminders(t4_token)
+                assert res_t4["revoked"] is True
+                assert res_t4.get("staleTokenIgnored") is not True
+                row_after_t4 = await conn.fetchrow(
+                    "SELECT action_reminders_enabled, nudges_and_guides_enabled FROM public.one_lifecycle_email_preferences WHERE user_id = $1",
+                    owner_id,
+                )
+                assert row_after_t4["action_reminders_enabled"] is False
+                assert row_after_t4["nudges_and_guides_enabled"] is False
+
+                # 5. Explicitly re-enabling Tier 3 DOES rotate generation & advance chosen_at,
+                # so the old t3_token IS now ignored as stale!
+                await svc.update_lifecycle_email_preference(owner_id, action_reminders_enabled=True)
+                row_after_reenable = await conn.fetchrow(
+                    "SELECT generation, chosen_at, action_reminders_enabled FROM public.one_lifecycle_email_preferences WHERE user_id = $1",
+                    owner_id,
+                )
+                assert row_after_reenable["action_reminders_enabled"] is True
+                assert row_after_reenable["generation"] != gen_1
+                assert row_after_reenable["chosen_at"] > initial_chosen_at
+                res_stale = await svc.unsubscribe_lifecycle_reminders(t3_token)
+                assert res_stale["revoked"] is False
+                assert res_stale.get("staleTokenIgnored") is True
+            finally:
+                svc.get_pool = orig_get_pool  # type: ignore[assignment]
+                marketing_preferences.verified_recipient = orig_verified_recipient  # type: ignore[assignment]
+        finally:
+            for k, v in monkeypatch_env_backup.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
     finally:
         await conn.close()
         admin2 = await asyncpg.connect(admin_dsn)
