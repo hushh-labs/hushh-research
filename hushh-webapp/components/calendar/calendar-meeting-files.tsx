@@ -43,7 +43,7 @@ export function readLibrary(userId: string, accountId: string, date: string, zon
  * Choosing which occurrence of a recurring meeting to show belongs to the workspace around this.
  */
 export function CalendarMeetingFiles({ userId, account, event, date, zone, kind, onFiles, getIdToken, getVaultOwnerToken, onAllowMeetingFiles }: {
-  userId: string; account: GoogleCalendarAccount; event: CalendarEventSummary; date: string; zone: string; kind: "notes" | "recording";
+  userId: string; account: Pick<GoogleCalendarAccount, "account_id" | "google_email">; event: CalendarEventSummary; date: string; zone: string; kind: "notes" | "recording";
   /** The states this occurrence's files are in, once known, so the workspace can word them. */
   onFiles?: (files: { notes: string; recording: string; done: boolean }) => void;
   getIdToken: () => Promise<string>; getVaultOwnerToken?: () => string | null;
