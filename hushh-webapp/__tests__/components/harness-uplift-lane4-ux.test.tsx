@@ -33,27 +33,27 @@ vi.mock("@/lib/vault/vault-context", () => ({
   }),
 }));
 
-vi.mock("@/lib/kai/kai-financial-resource", () => ({
+vi.mock("@/lib/finance/finance-financial-resource", () => ({
   KaiFinancialResourceService: { readForAnswer: mocks.readForAnswer },
 }));
 
-vi.mock("@/lib/kai/portfolio-chat-context", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/lib/kai/portfolio-chat-context")>()),
+vi.mock("@/lib/finance/portfolio-chat-context", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/finance/portfolio-chat-context")>()),
   rememberPortfolioCard: mocks.rememberPortfolioCard,
 }));
 
-vi.mock("@/components/kai/charts/portfolio-allocation-bar", () => ({
+vi.mock("@/components/finance/charts/portfolio-allocation-bar", () => ({
   PortfolioAllocationBar: () => null,
 }));
-vi.mock("@/components/kai/charts/portfolio-history-chart", () => ({
+vi.mock("@/components/finance/charts/portfolio-history-chart", () => ({
   PortfolioHistoryChart: () => null,
 }));
-vi.mock("@/components/kai/performance/performance-strip", () => ({
+vi.mock("@/components/finance/performance/performance-strip", () => ({
   PerformanceStrip: () => null,
 }));
 
 import walletContract from "@/components/agent/wallet-widgets.voice-action-contract.json";
-import { getKaiActionById } from "@/lib/kai/actions/kai-action-gateway";
+import { getKaiActionById } from "@/lib/finance/actions/finance-action-gateway";
 import { A2uiConnectorSurfaceCard } from "@/components/a2ui/a2ui-connector-surface-card";
 import { A2uiSurfaceView } from "@/components/a2ui/a2ui-surface-view";
 import { ConnectorReadReceipt } from "@/components/agent/connector-read-receipt";
@@ -77,8 +77,8 @@ import {
   RECEIPT_PRIVATE_SESSION_TTL_MS,
 } from "@/lib/agent/receipt-answer-redaction";
 import { humanizeConsentDescription, resolveConsentSupportingCopy } from "@/lib/consent/consent-display";
-import { activePortfolioChatView } from "@/lib/kai/portfolio-chat-context";
-import { summarizePortfolioSnapshot } from "@/lib/kai/portfolio-snapshot-summary";
+import { activePortfolioChatView } from "@/lib/finance/portfolio-chat-context";
+import { summarizePortfolioSnapshot } from "@/lib/finance/portfolio-snapshot-summary";
 import { formatAdkTraceSummary, parseSafeAdkTrace } from "@/lib/services/agent-chat-client";
 import {
   formatLocalScheduleDateTime,

@@ -7,8 +7,8 @@ import {
   getKaiActionsForControlId,
   KAI_ACTION_GATEWAY,
   searchKaiActions,
-} from "@/lib/kai/actions/kai-action-gateway";
-import type { AppRuntimeState } from "@/lib/kai/actions/voice-types";
+} from "@/lib/finance/actions/finance-action-gateway";
+import type { AppRuntimeState } from "@/lib/finance/actions/voice-types";
 
 function makeRuntimeState(
   overrides: Partial<AppRuntimeState> = {},

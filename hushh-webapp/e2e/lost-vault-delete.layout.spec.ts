@@ -73,7 +73,7 @@ test.beforeAll(async () => {
           "@/lib/agent/one-conversation-session",
           "next/navigation",
           "@/lib/agent/local-onboarding-actions",
-          "@/lib/kai/actions/voice-surface-metadata",
+          "@/lib/finance/actions/voice-surface-metadata",
           "@/lib/capacitor",
           "@/lib/services/vault-service",
           "@/lib/observability/client",

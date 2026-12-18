@@ -11,9 +11,11 @@ import {
  * first board read and never waits for One.
  */
 
-/** Hours shown when the day is quiet, 8 AM to 5 PM. Busy days widen it. */
-export const DEFAULT_START_HOUR = 8;
-export const DEFAULT_END_HOUR = 17;
+/** The hours the timeline spans, 7 AM to 11 PM. A meeting outside them widens it. The card scrolls inside a fixed height. */
+export const DEFAULT_START_HOUR = 7;
+export const DEFAULT_END_HOUR = 23;
+/** Where a day with nothing to point at opens: 8 AM. */
+export const QUIET_FOCUS_HOUR = 8;
 /** One hour of the timeline, in CSS pixels. */
 export const HOUR_PX = 80;
 const MINUTE = 60_000;
@@ -113,6 +115,29 @@ export function layoutTimeline(events: CalendarEventSummary[], date: string, zon
   const nowOffset = nowMinute !== null && nowMinute >= startHour * 60 && nowMinute <= endHour * 60
     ? (nowMinute - startHour * 60) / (hours * 60) * 100 : null;
   return { startHour, endHour, height: hours * HOUR_PX, blocks, nowOffset };
+}
+
+/**
+ * The minute of the day the timeline opens on. Today it is the next meeting that has not ended (so a
+ * meeting in progress counts), else the clock. Another day opens on its first meeting. A day with
+ * nothing on it opens at 8 AM. Always inside the hours the layout draws.
+ */
+export function timelineFocusMinute(layout: TimelineLayout, options: { date: string; today: string; now: number; zone: string }): number {
+  const { date, today, now, zone } = options;
+  const isToday = date === today;
+  const ahead = layout.blocks.filter(block => {
+    if (!isToday) return true;
+    const interval = eventInterval(block.event);
+    return Boolean(interval && interval.end > now);
+  });
+  const first = ahead.length ? Math.min(...ahead.map(block => block.startMinute)) : null;
+  const minute = first ?? (isToday ? wallMinutes(now, zone) : QUIET_FOCUS_HOUR * 60);
+  return Math.max(layout.startHour * 60, Math.min(minute, layout.endHour * 60));
+}
+
+/** How far to scroll the plot so `minute` sits a little below the top edge, never past the start. */
+export function timelineScrollTop(layout: TimelineLayout, minute: number, lead = 28): number {
+  return Math.max(0, Math.round((minute - layout.startHour * 60) / 60 * HOUR_PX) - lead);
 }
 
 export function hourLabel(hour: number): string {

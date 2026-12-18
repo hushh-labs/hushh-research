@@ -17,7 +17,7 @@ import {
   fetchVaultSnapshot,
   redactTokens,
   removeVaultItem,
-} from "@/lib/kai/plaid-vault/vault-client";
+} from "@/lib/finance/plaid-vault/vault-client";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -32,7 +32,7 @@ describe("plaid vault client", () => {
     ownerPodRequest.mockReset();
   });
 
-  it("posts each endpoint under /api/kai/plaid/vault with the vault-owner token", async () => {
+  it("posts each endpoint under /api/finance/plaid/vault with the vault-owner token", async () => {
     apiFetch.mockImplementation(async () => jsonResponse(200, { ok: true }));
     await createVaultLinkToken({ vaultOwnerToken: "HCT:owner", request: { platform: "web", redirect_uri: "https://app/cb" } });
     await exchangeVaultPublicToken({ vaultOwnerToken: "HCT:owner", publicToken: "public-sandbox-abc" });
@@ -45,10 +45,10 @@ describe("plaid vault client", () => {
       body: JSON.parse(String((init as RequestInit).body)),
     }));
     expect(calls).toEqual([
-      { path: "/api/kai/plaid/vault/link-token", auth: "Bearer HCT:owner", body: { platform: "web", redirect_uri: "https://app/cb" } },
-      { path: "/api/kai/plaid/vault/exchange", auth: "Bearer HCT:owner", body: { public_token: "public-sandbox-abc" } },
-      { path: "/api/kai/plaid/vault/snapshot", auth: "Bearer HCT:owner", body: { access_token: "access-sandbox-abc", transactions_cursor: "c1" } },
-      { path: "/api/kai/plaid/vault/remove", auth: "Bearer HCT:owner", body: { access_token: "access-sandbox-abc" } },
+      { path: "/api/finance/plaid/vault/link-token", auth: "Bearer HCT:owner", body: { platform: "web", redirect_uri: "https://app/cb" } },
+      { path: "/api/finance/plaid/vault/exchange", auth: "Bearer HCT:owner", body: { public_token: "public-sandbox-abc" } },
+      { path: "/api/finance/plaid/vault/snapshot", auth: "Bearer HCT:owner", body: { access_token: "access-sandbox-abc", transactions_cursor: "c1" } },
+      { path: "/api/finance/plaid/vault/remove", auth: "Bearer HCT:owner", body: { access_token: "access-sandbox-abc" } },
     ]);
   });
 

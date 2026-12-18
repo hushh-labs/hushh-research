@@ -7,20 +7,20 @@ import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
 
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { NativeTestBeacon } from "@/components/app-ui/native-test-beacon";
-import { KaiPreferencesWizard } from "@/components/kai/onboarding/KaiPreferencesWizard";
-import { KaiInviteHandshake } from "@/components/kai/onboarding/kai-invite-handshake";
+import { KaiPreferencesWizard } from "@/components/finance/onboarding/FinancePreferencesWizard";
+import { KaiInviteHandshake } from "@/components/finance/onboarding/finance-invite-handshake";
 import {
   SetupCapabilityLoading,
   SetupCapabilityTerminalFooter,
   useSetupCapabilityCoordinator,
 } from "@/components/onboarding/setup/setup-capability-coordinator";
-import { useKaiPreferencesWizard } from "@/components/kai/onboarding/use-kai-preferences-wizard";
+import { useKaiPreferencesWizard } from "@/components/finance/onboarding/use-finance-preferences-wizard";
 import { snapshotValidatedAuthSessionOwner, isValidatedAuthSessionOwnerCurrent } from "@/lib/auth/session-owner";
 import { snapshotVaultSessionEpoch } from "@/lib/vault/session-epoch";
 import {
   usePublishVoiceSurfaceMetadata,
   type VoiceSurfacePublisherRole,
-} from "@/lib/kai/actions/voice-surface-metadata";
+} from "@/lib/finance/actions/voice-surface-metadata";
 import {
   KaiProfileService,
   computeRiskScore,
@@ -30,7 +30,7 @@ import {
   type DrawdownResponse,
   type InvestmentHorizon,
   type VolatilityPreference,
-} from "@/lib/services/kai-profile-service";
+} from "@/lib/services/finance-profile-service";
 import {
   PreVaultOnboardingService,
   type PreVaultOnboardingAnswers,

@@ -1,4 +1,4 @@
-"""Regression tests - CWE-209 in hushh_mcp/operons/kai/llm.py.
+"""Regression tests - CWE-209 in hushh_mcp/operons/finance/llm.py.
 
 Verifies that internal exception detail and consent-validation reason strings
 are NOT forwarded to SSE callers through stream_gemini_response and
@@ -36,8 +36,8 @@ class TestStreamGeminiResponseExceptionLeak:
 
     def test_exception_message_not_in_error_payload(self) -> None:
         """Sentinel exception message must not leak into error frame."""
-        from hushh_mcp.operons.kai import llm as llm_mod
-        from hushh_mcp.operons.kai.llm import stream_gemini_response
+        from hushh_mcp.operons.finance import llm as llm_mod
+        from hushh_mcp.operons.finance.llm import stream_gemini_response
 
         sentinel = "SENTINEL_INTERNAL_GEMINI_DETAIL_xk9z"
 
@@ -52,7 +52,7 @@ class TestStreamGeminiResponseExceptionLeak:
             patch.object(llm_mod, "_gemini_client", fake_client),
             patch.object(llm_mod, "GEMINI_AVAILABLE", True),
             patch.object(llm_mod, "_gemini_model_name", "gemini-flash"),
-            patch("hushh_mcp.operons.kai.llm.types", MagicMock()),
+            patch("hushh_mcp.operons.finance.llm.types", MagicMock()),
         ):
             frames = asyncio.run(
                 _collect(
@@ -74,8 +74,8 @@ class TestStreamGeminiResponseExceptionLeak:
 
     def test_error_frame_has_static_message(self) -> None:
         """Error frame message must be the approved static string."""
-        from hushh_mcp.operons.kai import llm as llm_mod
-        from hushh_mcp.operons.kai.llm import stream_gemini_response
+        from hushh_mcp.operons.finance import llm as llm_mod
+        from hushh_mcp.operons.finance.llm import stream_gemini_response
 
         fake_client = MagicMock()
         fake_client.aio.models.generate_content_stream = AsyncMock(
@@ -86,7 +86,7 @@ class TestStreamGeminiResponseExceptionLeak:
             patch.object(llm_mod, "_gemini_client", fake_client),
             patch.object(llm_mod, "GEMINI_AVAILABLE", True),
             patch.object(llm_mod, "_gemini_model_name", "gemini-flash"),
-            patch("hushh_mcp.operons.kai.llm.types", MagicMock()),
+            patch("hushh_mcp.operons.finance.llm.types", MagicMock()),
         ):
             frames = asyncio.run(
                 _collect(
@@ -103,14 +103,14 @@ class TestStreamGeminiResponseExceptionLeak:
 
     def test_gemini_unavailable_message_is_generic(self) -> None:
         """When Gemini client is not ready, the error message must be static, not the internal reason."""
-        from hushh_mcp.operons.kai import llm as llm_mod
-        from hushh_mcp.operons.kai.llm import stream_gemini_response
+        from hushh_mcp.operons.finance import llm as llm_mod
+        from hushh_mcp.operons.finance.llm import stream_gemini_response
 
         sentinel = "SENTINEL_UNAVAIL_REASON_init_failed_7x2"
 
         with (
             patch.object(llm_mod, "_gemini_unavailable_reason", sentinel),
-            patch("hushh_mcp.operons.kai.llm._require_gemini_ready", return_value=False),
+            patch("hushh_mcp.operons.finance.llm._require_gemini_ready", return_value=False),
         ):
             frames = asyncio.run(
                 _collect(
@@ -140,12 +140,12 @@ class TestAnalyzeFundamentalStreamingConsentLeak:
 
     def test_consent_reason_not_in_error_payload(self) -> None:
         """Sentinel consent-failure reason must not leak into error frame."""
-        from hushh_mcp.operons.kai.llm import analyze_fundamental_streaming
+        from hushh_mcp.operons.finance.llm import analyze_fundamental_streaming
 
         sentinel = "SENTINEL_CONSENT_REASON_abc123"
 
         with patch(
-            "hushh_mcp.operons.kai.llm.validate_token",
+            "hushh_mcp.operons.finance.llm.validate_token",
             return_value=(False, sentinel, None),
         ):
             frames = asyncio.run(
@@ -168,10 +168,10 @@ class TestAnalyzeFundamentalStreamingConsentLeak:
 
     def test_consent_error_static_message(self) -> None:
         """Consent error frame must use the approved static message."""
-        from hushh_mcp.operons.kai.llm import analyze_fundamental_streaming
+        from hushh_mcp.operons.finance.llm import analyze_fundamental_streaming
 
         with patch(
-            "hushh_mcp.operons.kai.llm.validate_token",
+            "hushh_mcp.operons.finance.llm.validate_token",
             return_value=(False, "token expired", None),
         ):
             frames = asyncio.run(
@@ -203,18 +203,18 @@ class TestAnalyzeFundamentalStreamingGeminiLeak:
 
     def test_gemini_unavailable_reason_not_leaked(self) -> None:
         """Sentinel Gemini reason must not appear in error frame."""
-        from hushh_mcp.operons.kai import llm as llm_mod
-        from hushh_mcp.operons.kai.llm import analyze_fundamental_streaming
+        from hushh_mcp.operons.finance import llm as llm_mod
+        from hushh_mcp.operons.finance.llm import analyze_fundamental_streaming
 
         sentinel = "SENTINEL_GEMINI_INIT_REASON_7x2q"
 
         with (
             patch(
-                "hushh_mcp.operons.kai.llm.validate_token",
+                "hushh_mcp.operons.finance.llm.validate_token",
                 return_value=(True, None, MagicMock()),
             ),
             patch(
-                "hushh_mcp.operons.kai.llm._require_gemini_ready",
+                "hushh_mcp.operons.finance.llm._require_gemini_ready",
                 return_value=False,
             ),
             patch.object(llm_mod, "_gemini_unavailable_reason", sentinel),
@@ -241,16 +241,16 @@ class TestAnalyzeFundamentalStreamingGeminiLeak:
 
     def test_gemini_unavailable_static_message(self) -> None:
         """Gemini-unavailable error frame must use the approved static message."""
-        from hushh_mcp.operons.kai import llm as llm_mod
-        from hushh_mcp.operons.kai.llm import analyze_fundamental_streaming
+        from hushh_mcp.operons.finance import llm as llm_mod
+        from hushh_mcp.operons.finance.llm import analyze_fundamental_streaming
 
         with (
             patch(
-                "hushh_mcp.operons.kai.llm.validate_token",
+                "hushh_mcp.operons.finance.llm.validate_token",
                 return_value=(True, None, MagicMock()),
             ),
             patch(
-                "hushh_mcp.operons.kai.llm._require_gemini_ready",
+                "hushh_mcp.operons.finance.llm._require_gemini_ready",
                 return_value=False,
             ),
             patch.object(llm_mod, "_gemini_unavailable_reason", "api key invalid"),

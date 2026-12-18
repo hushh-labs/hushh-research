@@ -1,6 +1,6 @@
 "use client";
 
-import { commitStatementPortfolio } from "@/lib/kai/import/commit-statement-portfolio";
+import { commitStatementPortfolio } from "@/lib/finance/import/commit-statement-portfolio";
 import { DeviceResourceCacheService } from "@/lib/services/device-resource-cache-service";
 import {
   LocalDeviceKeyService,

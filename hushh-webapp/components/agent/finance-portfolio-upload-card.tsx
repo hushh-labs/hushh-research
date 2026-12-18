@@ -14,10 +14,10 @@ import {
   readChatStatementImportMeta,
   startChatStatementImport,
   subscribeChatStatementImport,
-} from "@/lib/kai/import/chat-statement-import";
-import { STATEMENT_FILE_ACCEPT } from "@/lib/kai/import/statement-upload";
-import { connectVaultPlaid } from "@/lib/kai/plaid-vault/vault-sync";
-import { syncPlaidPostureToPersonalWikiBestEffort } from "@/lib/kai/plaid-vault/wiki-posture-sync";
+} from "@/lib/finance/import/chat-statement-import";
+import { STATEMENT_FILE_ACCEPT } from "@/lib/finance/import/statement-upload";
+import { connectVaultPlaid } from "@/lib/finance/plaid-vault/vault-sync";
+import { syncPlaidPostureToPersonalWikiBestEffort } from "@/lib/finance/plaid-vault/wiki-posture-sync";
 import { PkmDomainResourceService } from "@/lib/pkm/pkm-domain-resource";
 import { ROUTES } from "@/lib/navigation/routes";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
@@ -27,7 +27,7 @@ import { isVaultSessionEpochCurrent, snapshotVaultSessionEpoch, subscribeVaultSe
 import { useVault } from "@/lib/vault/vault-context";
 
 const PortfolioReviewView = dynamic(
-  () => import("@/components/kai/views/portfolio-review-view").then(module => module.PortfolioReviewView),
+  () => import("@/components/finance/views/portfolio-review-view").then(module => module.PortfolioReviewView),
 );
 
 const POST_IMPORT_CHIPS = [

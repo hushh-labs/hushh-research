@@ -28,7 +28,7 @@ import {
   resolveAgentSectionForPath,
   type AgentSection,
 } from "@/lib/navigation/agent-sections";
-import { useKaiSession } from "@/lib/stores/kai-session-store";
+import { useKaiSession } from "@/lib/stores/finance-session-store";
 import { cn } from "@/lib/utils";
 
 interface AgentSectionDropdownProps {

@@ -183,5 +183,6 @@
 .detailFiles { display: grid; gap: .6rem; }
 
 /* Invitations: the page heading and the Booking control share one line, 16px / 14px like the other tabs. */
+.invitationDate { display: flex; align-items: center; min-width: 0; margin: -.25rem 0 0; }
 .invitationsHead { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-width: 0; margin: 0 0 .5rem; }
 .invitationsHead h2 { --foundation-title2-size: var(--one-type-title-size, 16px); --foundation-title2-line: 1.35; --foundation-title2-weight: 700; --foundation-title2-tracking: -.01em; --foundation-title3-size: var(--one-type-title-size, 16px); --foundation-title3-line: 1.35; --foundation-title3-weight: 700; --foundation-title3-tracking: -.01em; --foundation-headline-size: var(--one-type-title-size, 16px); --foundation-headline-line: 1.35; --foundation-headline-weight: 700; margin: 0; font-size: var(--one-type-title-size, 16px); line-height: 1.35; font-weight: 700; }

@@ -1,4 +1,4 @@
-import { NativeFinanceRoute, NativeFinanceLayer } from "@/components/kai/native-finance-workspace";
+import { NativeFinanceRoute, NativeFinanceLayer } from "@/components/finance/native-finance-workspace";
 import { NativeWorkspaceSurface } from "@/lib/capacitor/native-workspace-surface";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
@@ -196,7 +196,7 @@ describe("private route-body presentation boundary", () => {
       const presentation = useNativeWorkspacePresentation();
       const frame = useRef<HTMLDivElement>(null);
       return <NativeWorkspaceSurface owner="synthetic-rich-owner" workspace="finance" active current={() => true}
-        contentPresentation="rich" backPath="/one/kai" presentation={presentation} frame={frame} title="Portfolio"
+        contentPresentation="rich" backPath="/one/finance" presentation={presentation} frame={frame} title="Portfolio"
         sections={[{ key: "summary", rows: [{ key: "summary", label: "A text summary is not a chart" }] }]}
         fallback={<button onClick={open}>Explore portfolio chart</button>} />;
     }
@@ -211,7 +211,7 @@ describe("private route-body presentation boundary", () => {
   it("retains the Finance presenter across root tabs and fences callbacks from a prior pane visit", async () => {
     vi.mocked(customNativePresentationEnabled).mockReturnValue(true);
     publishValidatedAuthSessionOwner("synthetic-finance-owner");
-    bridge.documentId = crypto.randomUUID(); profile.pathname = "/one/kai";
+    bridge.documentId = crypto.randomUUID(); profile.pathname = "/one/finance";
     privacy.state = { generation: 0, shielded: false, appIsActive: true, cause: "inactive" };
     document.documentElement.style.setProperty("--muted-foreground", "#8e8e93");
     document.documentElement.style.setProperty("--background", "#ffffff");
@@ -1566,7 +1566,7 @@ vi.mock("@/lib/capacitor/session-privacy", () => ({ nativeDocumentId: () => brid
     return { remove: async () => { privacy.callbacks.delete(callback); } };
   } }));
 const voiceSurface = vi.hoisted(() => ({ current: null as null | { interactionLayer: { blocksUnderlyingActions: boolean } } }));
-vi.mock("@/lib/kai/actions/voice-surface-metadata", () => ({ useVoiceSurfaceMetadata: () => voiceSurface.current,
+vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({ useVoiceSurfaceMetadata: () => voiceSurface.current,
   getVoiceSurfaceMetadata: () => voiceSurface.current, usePublishVoiceSurfaceMetadata: () => undefined }));
 describe("native drawer resume admission", () => {
   it("readmits after an accepted privacy release without a native event and rejects old choices", async () => {

@@ -174,7 +174,7 @@ consent-protocol/
 │   ├── agents/                    # Agent implementations
 │   │   ├── orchestrator/          # Intent routing
 │   │   └── kai/                   # Financial analysis agents
-│   ├── operons/kai/               # Business logic (calculators, fetchers, LLM)
+│   ├── operons/finance/               # Business logic (calculators, fetchers, LLM)
 │   ├── services/                  # Database access layer
 │   ├── consent/                   # Token crypto, scope helpers
 │   └── config.py                  # Environment config

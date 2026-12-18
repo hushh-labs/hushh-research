@@ -46,8 +46,8 @@ import { useCalendarConnectionStatus } from "@/lib/calendar/use-calendar-connect
 import { googleCalendarPermissions, type CalendarPermission } from "@/lib/calendar/calendar-permissions";
 import { CalendarPermissionList } from "@/components/calendar/calendar-permission-list";
 import { usePkmDomainResource } from "@/lib/pkm/pkm-domain-resource";
-import { summarizePlaidVaultProjection } from "@/lib/kai/plaid-vault/projection-summary";
-import { connectVaultPlaid, disconnectVaultPlaid, refreshVaultConnections, vaultConnections } from "@/lib/kai/plaid-vault/vault-sync";
+import { summarizePlaidVaultProjection } from "@/lib/finance/plaid-vault/projection-summary";
+import { connectVaultPlaid, disconnectVaultPlaid, refreshVaultConnections, vaultConnections } from "@/lib/finance/plaid-vault/vault-sync";
 import {
   createGmailOAuthPopupAttempt,
   openGmailOAuthPopup,
@@ -2724,7 +2724,7 @@ function OwnerConnectorsPanel({
       if (result.status === "connected") {
         await financial.refresh({ force: true });
         const { syncPlaidPostureToPersonalWikiBestEffort } = await import(
-          "@/lib/kai/plaid-vault/wiki-posture-sync"
+          "@/lib/finance/plaid-vault/wiki-posture-sync"
         );
         await syncPlaidPostureToPersonalWikiBestEffort({
           userId: applicationOwnerId,
@@ -2761,7 +2761,7 @@ function OwnerConnectorsPanel({
       await financial.refresh?.({ force: true });
       if (outcome.refreshed > 0) {
         const { syncPlaidPostureToPersonalWikiBestEffort } = await import(
-          "@/lib/kai/plaid-vault/wiki-posture-sync"
+          "@/lib/finance/plaid-vault/wiki-posture-sync"
         );
         await syncPlaidPostureToPersonalWikiBestEffort({
           userId: applicationOwnerId,
