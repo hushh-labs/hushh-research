@@ -32,6 +32,7 @@ fi
 case "${PROJECT_ID}" in
   hushh-pda-dev)
     DEPLOY_ENV="dev"
+    DEFAULT_SANDBOX_MEMORY="6Gi"
     DEFAULT_CLUSTER="hussh-one-sandbox-dev"
     DEFAULT_EDGE_SA="hussh-sandbox-edge-dev@${PROJECT_ID}.iam.gserviceaccount.com"
     DEFAULT_WARM_REPLICAS="1"
@@ -40,6 +41,7 @@ case "${PROJECT_ID}" in
     ;;
   hushh-pda-uat)
     DEPLOY_ENV="uat"
+    DEFAULT_SANDBOX_MEMORY="6Gi"
     DEFAULT_CLUSTER="hussh-one-sandbox-uat"
     DEFAULT_EDGE_SA="hussh-sandbox-edge-uat@${PROJECT_ID}.iam.gserviceaccount.com"
     DEFAULT_WARM_REPLICAS="2"
@@ -48,6 +50,7 @@ case "${PROJECT_ID}" in
     ;;
   hushh-pda)
     DEPLOY_ENV="production"
+    DEFAULT_SANDBOX_MEMORY="4Gi"
     DEFAULT_CLUSTER="hussh-one-sandbox-prod"
     DEFAULT_EDGE_SA="hussh-sandbox-edge-prod@${PROJECT_ID}.iam.gserviceaccount.com"
     DEFAULT_WARM_REPLICAS="2"
@@ -59,6 +62,14 @@ case "${PROJECT_ID}" in
     exit 0
     ;;
 esac
+# Agent sandbox memory is scoped per environment. Dev and UAT run 6Gi (UAT
+# agents peaked at 4.48 GB over 72 h on 2026-12-18, above the old 4Gi limit).
+# Production stays 4Gi until its capacity check at the 23 Dec go or no-go.
+SANDBOX_MEMORY_LIMIT="${SANDBOX_MEMORY_LIMIT:-${DEFAULT_SANDBOX_MEMORY}}"
+if [[ ! "${SANDBOX_MEMORY_LIMIT}" =~ ^[0-9]+(Mi|Gi)$ ]]; then
+  echo "Sandbox cluster reconcile (${DEPLOY_ENV}): invalid SANDBOX_MEMORY_LIMIT (${SANDBOX_MEMORY_LIMIT})." >&2
+  exit 1
+fi
 
 
 CLUSTER_NAME="${HUSSH_GKE_CLUSTER:-${DEFAULT_CLUSTER}}"
@@ -798,10 +809,10 @@ spec:
           resources:
             requests:
               cpu: 2000m
-              memory: 6Gi
+              memory: ${SANDBOX_MEMORY_LIMIT}
             limits:
               cpu: 2000m
-              memory: 6Gi
+              memory: ${SANDBOX_MEMORY_LIMIT}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
