@@ -630,7 +630,7 @@ def test_tool_scoping_suppresses_legacy_finance_cards_and_preserves_declaration_
 
     from hushh_mcp.one_adk.tool_scoping import (
         LEGACY_FINANCE_CARD_TOOLS,
-        scope_leaf_tools_before_model,
+        scope_live_tools_before_model,
     )
 
     def _make_request():
@@ -654,14 +654,14 @@ def test_tool_scoping_suppresses_legacy_finance_cards_and_preserves_declaration_
 
     # Negative control: non-visual chat leaves declarations untouched.
     req_non_visual = _make_request()
-    scope_leaf_tools_before_model(
+    scope_live_tools_before_model(
         SimpleNamespace(state={"temp:one_native_visual_chat": False}), req_non_visual
     )
     assert len(req_non_visual.config.tools[0].function_declarations) == 8
 
     # STATE_NATIVE_VISUAL_CHAT removes all 4 legacy show_* tools in exact order.
     req_on = _make_request()
-    scope_leaf_tools_before_model(
+    scope_live_tools_before_model(
         SimpleNamespace(state={"temp:one_native_visual_chat": True}), req_on
     )
     remaining = [d.name for d in req_on.config.tools[0].function_declarations]

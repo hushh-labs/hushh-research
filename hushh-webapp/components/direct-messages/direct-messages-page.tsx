@@ -105,6 +105,7 @@ import {
   Archive,
   ArrowBendUpLeft,
   ArrowLeft,
+  BellOff,
   Info,
   Copy,
   Loader2,
@@ -2678,6 +2679,19 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                   onOpen={() => openConversation(conversation)}
                   actions={user && userId ? <MessageMuteMenuItem key={`${userId}:${conversation.id}`}
                     ownerId={userId} conversationId={conversation.id} getIdToken={() => user.getIdToken()}
+                    initialMuted={Boolean(conversation.muted)}
+                    onMutedChanged={(muted) => {
+                      setInbox((current) =>
+                        current && current.ownerId === userId
+                          ? {
+                              ...current,
+                              items: current.items.map((item) =>
+                                item.id === conversation.id ? { ...item, muted } : item,
+                              ),
+                            }
+                          : current,
+                      );
+                    }}
                     onFavoriteChanged={favorite => {
                       if (!isFilteredInbox) return;
                       if (!favorite && inboxFilter === "favorites") {
@@ -2724,6 +2738,12 @@ export function DirectMessagesPage({ selection, resolvingSelection = false, rest
                         weight="fill"
                         className="h-3 w-3 text-muted-foreground"
                         aria-label="Pinned chat"
+                      />
+                    ) : null}
+                    {conversation.muted ? (
+                      <BellOff
+                        className="h-3 w-3 text-muted-foreground"
+                        aria-label="Muted chat"
                       />
                     ) : null}
                     {conversation.unreadCount > 0 ? (
