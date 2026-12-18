@@ -746,6 +746,26 @@ describe("three-account Calendar board", () => {
     expect(mocks.boardDay).toHaveBeenCalledWith(expect.objectContaining({ durationMinutes: 15 }));
   });
 
+  // First frame vs settled frame: while the day loads, the placeholder is the
+  // timeline card itself (same frame, same height), and the "N meetings" line
+  // under the heading already holds its line, so nothing moves on arrival.
+  it("loads the day inside the timeline card and keeps the meetings line in place", async () => {
+    let finish: (value: CalendarBoardDay) => void = () => {};
+    mocks.boardDay.mockImplementation(() => new Promise<CalendarBoardDay>(resolve => { finish = resolve; }));
+    render(page());
+    const loading = await screen.findByRole("status", { name: "Checking all connected calendars" });
+    expect(loading.querySelector("[data-calendar-timeline-skeleton]")).not.toBeNull();
+    expect(loading.querySelector("ul li")).toBeNull();
+    const head = document.querySelector("[data-calendar-agenda-summary]");
+    expect(head).not.toBeNull();
+    expect(head?.textContent?.length).toBeGreaterThan(0);
+    await act(async () => { finish({ ...board, time_zone: calendarTimeZone() }); });
+    await screen.findByText("Planning review");
+    expect(document.querySelector("[data-calendar-agenda-summary]")?.textContent).toMatch(/meeting/);
+    expect(document.querySelector("[data-calendar-timeline-skeleton]")).toBeNull();
+    expect(document.querySelector("[data-calendar-timeline]")).not.toBeNull();
+  });
+
   it("binds a standalone Meet Join link to the event's calendar account", async () => {
     mocks.boardDay.mockResolvedValue({ ...board, accounts: [{ ...board.accounts[0], checked_at: board.checked_at, events: [{ ...meetingA, conference_url: "https://meet.google.com/abc-defg-hij" }] }] });
     render(page());
