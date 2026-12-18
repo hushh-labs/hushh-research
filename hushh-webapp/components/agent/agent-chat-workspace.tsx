@@ -520,7 +520,7 @@ import {
 import { isLocalCrmBuildEnabled } from "@/lib/connected-systems/crm-product-availability";
 import { CalendarInvitationChat } from "@/components/calendar/calendar-invitation-chat";
 import { attendanceResultMessage } from "@/components/calendar/calendar-invitation-actions";
-import { runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
+import { calendarFailureText, runCalendarDirective } from "@/lib/agent/calendar-directive-runtime";
 import { runGmailTodoDirective } from "@/lib/agent/gmail-todo-directive-runtime";
 import {
   createSourceBoundEmailReply,
@@ -12038,6 +12038,7 @@ export function AgentChatWorkspace({
       failedText: string;
       run: () => Promise<DelegateResult>;
       onFailure?: (error: unknown) => void;
+      failureText?: (error: unknown) => string;
     },
   ) => {
     const chatEpoch = chatSessionRef.current.value;
@@ -12085,7 +12086,8 @@ export function AgentChatWorkspace({
           options.onFailure?.(error);
           updateMessage(resultMessageId, (message) => ({
             ...message,
-            text: error instanceof Error ? error.message : options.failedText,
+            text: options.failureText?.(error)
+              ?? (error instanceof Error ? error.message : options.failedText),
             status: "error",
           }));
         } finally {
@@ -12109,6 +12111,7 @@ export function AgentChatWorkspace({
       pendingText: "Scheduling…",
       doneText: "Calendar updated.",
       failedText: "The Calendar change could not be completed.",
+      failureText: calendarFailureText,
       onFailure: error => {
         if (!calendarSlot || !(error instanceof GoogleCalendarError) || error.status !== 409 || error.message !== "Calendar availability changed; review the proposed time again before confirming") return;
         setCalendarSlot(current => current === calendarSlot ? null : current);
@@ -17256,6 +17259,10 @@ export function AgentChatWorkspace({
                           startAt={typeof payload.startAt === "string" ? payload.startAt : null}
                           endAt={typeof payload.endAt === "string" ? payload.endAt : null}
                           timeZone={calendarSlot?.selection.timeZone ?? (typeof payload.timeZone === "string" ? payload.timeZone : undefined)}
+                          {...(typeof payload.dateLabel === "string" && typeof payload.timeWindow === "string" &&
+                            (!calendarSlot || calendarSlot.selection.timeZone === payload.timeZone)
+                            ? { dateLabel: payload.dateLabel, timeWindow: payload.timeWindow }
+                            : {})}
                           attendees={attendees}
                           location={typeof payload.location === "string" ? payload.location : null}
                           description={typeof payload.description === "string" ? payload.description : null}

@@ -32,6 +32,23 @@ describe("AgentCalendarProposalCard", () => {
     expect(confirm).not.toHaveBeenCalled();
   });
 
+  it("shows the same date, time and zone label the chat reply uses (R207-10)", () => {
+    render(<AgentCalendarProposalCard accountId="default" action="create" title="Planning"
+      startAt="2026-12-18T09:30:00Z" endAt="2026-12-18T10:00:00Z" timeZone="Asia/Kolkata"
+      dateLabel="Fri, Dec 18" timeWindow="3:00 PM - 3:30 PM IST"
+      attendees={[]} location={null} sendUpdates={false} conflicts={[]}
+      confirmLabel="Add to Calendar" onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByText(/Fri, Dec 18, 3:00 PM - 3:30 PM IST/)).toBeTruthy();
+  });
+
+  it("never shows a time without its zone when the review has no zone", () => {
+    render(<AgentCalendarProposalCard accountId="default" action="create" title="Planning"
+      startAt="2026-12-18T09:30:00Z" endAt="2026-12-18T10:00:00Z"
+      attendees={[]} location={null} sendUpdates={false} conflicts={[]}
+      confirmLabel="Add to Calendar" onConfirm={vi.fn()} onCancel={vi.fn()} />);
+    expect(screen.getByText(/UTC[+-]\d{2}:\d{2}/)).toBeTruthy();
+  });
+
   it("cannot confirm an incomplete review", () => {
     const onConfirm = vi.fn();
     render(<AgentCalendarProposalCard action="create" title={null} startAt={null} endAt={null}
