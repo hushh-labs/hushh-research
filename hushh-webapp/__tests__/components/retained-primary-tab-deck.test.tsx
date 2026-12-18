@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   RetainedPrimaryTabDeck,
+  resolveRetainedDeckAdmission,
   resolveRetainedPrimaryTabSlot,
 } from "@/components/app-ui/retained-primary-tab-deck";
 import { runCompositorTransformSpring } from "@/lib/motion/closed-form-spring";
@@ -313,5 +314,44 @@ describe("RetainedPrimaryTabDeck & compositor shell contracts", () => {
       mountCounts.throwFeed = false;
       errorSpy.mockRestore();
     }
+  });
+});
+
+describe("retained deck admission across a session recheck", () => {
+  const settled = {
+    featureEnabled: true,
+    nativePresentation: false,
+    isVaultUnlocked: true,
+    userId: "owner-a",
+    isAuthenticated: true,
+    authLoading: false,
+    sessionVerificationRequired: false,
+    admittedOwner: null,
+  };
+
+  it("admits a settled, unlocked owner", () => {
+    expect(resolveRetainedDeckAdmission(settled)).toEqual({ enabled: true, admittedOwner: "owner-a" });
+  });
+
+  it("keeps the deck mounted while the same owner's session is rechecked", () => {
+    const admitted = resolveRetainedDeckAdmission(settled).admittedOwner;
+    expect(resolveRetainedDeckAdmission({ ...settled, authLoading: true, admittedOwner: admitted }).enabled).toBe(true);
+    expect(
+      resolveRetainedDeckAdmission({ ...settled, sessionVerificationRequired: true, admittedOwner: admitted }).enabled,
+    ).toBe(true);
+  });
+
+  it("never admits during a recheck that no settled session preceded", () => {
+    expect(resolveRetainedDeckAdmission({ ...settled, authLoading: true })).toEqual({ enabled: false, admittedOwner: null });
+  });
+
+  it("tears down on vault lock, sign-out, another owner, or native presentation", () => {
+    const base = { ...settled, admittedOwner: "owner-a" };
+    expect(resolveRetainedDeckAdmission({ ...base, isVaultUnlocked: false, authLoading: true }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, isAuthenticated: false }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, userId: "owner-b", authLoading: true }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, userId: null, authLoading: true }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, nativePresentation: true }).enabled).toBe(false);
+    expect(resolveRetainedDeckAdmission({ ...base, featureEnabled: false }).enabled).toBe(false);
   });
 });
