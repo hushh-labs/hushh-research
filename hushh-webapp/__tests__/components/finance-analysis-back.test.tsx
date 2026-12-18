@@ -268,4 +268,14 @@ describe("Finance shared Back with the mounted analysis page", () => {
     expect(screen.queryByText("Stock history")).toBeNull();
     expect(state.cancel).not.toHaveBeenCalled();
   });
+
+  it("shows Loading live price instead of Price unavailable during early Round 1 live streaming", async () => {
+    state.tasks = [{ runId: "run-tsla", ticker: "TSLA", userId: "synthetic-owner", status: "running", startedAt: "2026-12-18T07:39:00Z" }];
+    state.navigate("/one/finance?tab=analysis&focus=active&run_id=run-tsla&view=summary");
+    render(<KaiAnalysisPageContent />);
+    await screen.findByTestId("kai-analysis-active-run");
+    expect(screen.getByText("Loading live price...")).toBeVisible();
+    expect(screen.queryByText(/Price unavailable/i)).toBeNull();
+    expect(screen.queryByText(/Session change unavailable/i)).toBeNull();
+  });
 });

@@ -1,4 +1,6 @@
 import { ApiService, getApiBaseUrl } from "@/lib/services/api-service";
+import { snapshotValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
+import { knownConnectorCustody } from "@/lib/one/connector-custody";
 
 export type Slot = { start_at: string; end_at: string; date: string };
 export type Receipt = Omit<Slot, "date"> & {
@@ -26,6 +28,8 @@ export type Page = {
   cancel_only?: boolean;
 };
 export class BookingConfirmationPending extends Error {}
+/** The host's calendar no longer has the chosen time (another booking or a new meeting took it). */
+export class BookingSlotTaken extends Error {}
 export type Hold = { hold_id: string; expires_at: string };
 export type Shift = { start: string; end: string };
 export type Schedule = {
@@ -119,6 +123,7 @@ async function request<T>(
     if (!owner && detail?.code === "calendar_booking_confirmation_pending") {
       throw new BookingConfirmationPending("Google Calendar is still confirming the meeting. Check this booking again.");
     }
+    if (!owner && response.status === 409) throw new BookingSlotTaken("That time was just taken.");
     let message = typeof detail === "string" ? detail : "Check the details and try again.";
     if (response.status === 429) message = "Please wait a minute and retry.";
     else if (owner) {
@@ -154,7 +159,7 @@ type PrivateApproval = {
 
 async function privateOwnerRequest<T>(
   route: "owner-review" | "owner-grant",
-  podId: string,
+  podId: string | undefined,
   body: object,
 ): Promise<T> {
   const response = await ApiService.ownerPodRequest("calendar/booking/" + route, {
@@ -176,6 +181,16 @@ async function privateOwnerRequest<T>(
 export async function ownerRequest<T>(token: string, options: { action: string; [key: string]: unknown }) {
   const authorization = "Bearer " + token;
   const body = { time_zone: localZone(), ...options };
+  // An owner already known to run on a private pod goes straight to it for a read or a review: the hub's only
+  // answer to those is "ask the pod", so that hop is skipped. Any refusal falls back to the hub's own routing.
+  const ownerId = snapshotValidatedAuthSessionOwner()?.userId;
+  if ((options.action === "workspace" || options.action === "review") && ownerId && knownConnectorCustody(ownerId) === true) {
+    try {
+      return await privateOwnerRequest<T>("owner-review", undefined, body);
+    } catch {
+      // Fall through to the hub, which names the serving pod itself.
+    }
+  }
   const result = await request<T | PrivateReview | PrivateApproval>("owner", authorization, body);
   if (!result || typeof result !== "object") return result as T;
   if ("private_review_required" in result) {

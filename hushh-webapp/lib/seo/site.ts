@@ -125,6 +125,8 @@ export const PUBLIC_ROUTE_SEMANTICS: Record<PublicRoute, PublicRouteSemantic> = 
  */
 export const DISALLOWED_PREFIXES = [
   "/calendar/book",
+  // Short booking links. The trailing slash keeps /blog crawlable.
+  "/b/",
   "/calendar/reschedule",
   "/api/",
   "/login",

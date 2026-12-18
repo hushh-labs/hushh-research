@@ -1308,12 +1308,7 @@ function FeedLaneStatus({ label, loading, error, retry }: { label: string; loadi
   if (!loading && !error) return null;
   return <section aria-label={`${label} status`} aria-busy={loading} className="space-y-1.5">
     <SectionLabel>{label}</SectionLabel>
-    {loading ? (
-      <div className="flex h-12 w-full items-center gap-3 rounded-2xl bg-foreground/[0.03] px-4">
-        <span className="size-6 shrink-0 rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
-        <span className="h-3 w-44 rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
-      </div>
-    ) : null}
+    {loading ? <FeedSkeletonGroup rows={2} /> : null}
     {error ? <div role="status" className="flex items-center justify-between gap-3 text-sm text-muted-foreground">
       <span>{label} could not refresh.</span>
       <Button type="button" variant="none" size="compact" onClick={() => void retry()}>Retry</Button>
@@ -1335,26 +1330,44 @@ function SectionLabel({ children }: { children: ReactNode }) {
   );
 }
 
-function FeedRowsSkeleton() {
+/**
+ * A FeedRow in waiting: the same 64px row, 30px icon well with a 26px circle,
+ * text column, time and 14px chevron well, in the same inset group. The rows
+ * that arrive take its place without moving anything around them.
+ */
+function FeedSkeletonGroup({ rows }: { rows: number }) {
   return (
-    <div
-      role="status"
-      aria-label="Loading feed"
-      className="overflow-hidden rounded-[16px] border border-[color:var(--app-card-border-standard)] bg-[color:var(--app-card-surface-default-solid)] shadow-none"
-    >
-      {Array.from({ length: 4 }).map((_, index) => (
+    <SettingsGroup separatorInset>
+      {Array.from({ length: rows }).map((_, index) => (
         <div
           key={index}
-          className="grid min-h-[60px] grid-cols-[36px_minmax(0,1fr)_48px] items-center gap-x-3 border-b border-[color:var(--app-separator)] px-4 py-2.5 last:border-b-0"
+          data-feed-row-skeleton=""
+          aria-hidden="true"
+          className="grid min-h-[64px] w-full grid-cols-[30px_minmax(0,1fr)_auto_14px] items-center gap-x-2 px-3 py-2.5 max-[360px]:gap-x-[7px] max-[360px]:px-[9px]"
         >
-          <span className="h-9 w-9 rounded-full bg-foreground/[0.07]" />
-          <span className="space-y-2">
-            <span className="block h-3.5 w-2/3 rounded-full bg-foreground/[0.07]" />
-            <span className="block h-3 w-5/6 rounded-full bg-foreground/[0.055]" />
+          <span className="grid w-[30px] place-items-center">
+            <span className="size-[26px] rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
           </span>
-          <span className="h-3 w-12 rounded-full bg-foreground/[0.055]" />
+          <span className="min-w-0 space-y-1.5">
+            <span className="block h-3 w-1/4 rounded-full bg-foreground/[0.055] motion-safe:animate-pulse" />
+            <span className="block h-3.5 w-2/3 rounded-full bg-foreground/[0.07] motion-safe:animate-pulse" />
+          </span>
+          <span className="h-3 w-9 rounded-full bg-foreground/[0.055] motion-safe:animate-pulse" />
+          <span className="size-[14px]" />
         </div>
       ))}
+    </SettingsGroup>
+  );
+}
+
+function FeedRowsSkeleton() {
+  // The settled list opens with a day label over its group; the placeholder holds the same label height.
+  return (
+    <div role="status" aria-label="Loading feed">
+      <div aria-hidden="true">
+        <SectionLabel><span className="rounded-full bg-foreground/[0.055] text-transparent">Today</span></SectionLabel>
+      </div>
+      <FeedSkeletonGroup rows={4} />
     </div>
   );
 }

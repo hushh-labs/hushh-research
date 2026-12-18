@@ -499,17 +499,10 @@ def test_p2_proposals_support_sms_contact_op_withdraw_turn_off_place_and_delete_
     assert del_circle["circles"] == ["Weekend QA"]
 
 
-def test_p2_tool_scoping_triggers_location_pack_on_sos_checkin_and_places():
-    """BUG-9 latency: SOS, emergency contact, check-in, and saved-place prompts activate location tools on turn 1."""
-    from hushh_mcp.one_adk.tool_scoping import _PACK_KEYWORDS
+def test_p2_location_family_holds_sos_checkin_and_place_reads():
+    """BUG-9: SOS, check-in and place reads join together via one load_tools step."""
+    from hushh_mcp.one_adk.tool_scoping import TOOL_FAMILIES, load_tools
 
-    location_keywords = next(kws for name, _tools, kws in _PACK_KEYWORDS if name == "location")
-    for expected in (
-        "sos",
-        "save my soul",
-        "emergency contact",
-        "check in",
-        "geofence",
-        "saved place",
-    ):
-        assert expected in location_keywords
+    summary, names = TOOL_FAMILIES["location"]
+    assert {"get_last_sos_summary", "get_location_checkin_history", "get_my_location"} <= names
+    assert f"- location: {summary}" in (load_tools.__doc__ or "")
