@@ -8,15 +8,19 @@ the erasure case proves a cached fold never returns data after the fence.
 
 from __future__ import annotations
 
+import time
 from typing import Any, Optional
 
 import pytest
 
-from hushh_mcp.services import pod_log_fold
+from hushh_mcp.services import pod_circle_rules, pod_log_fold
 from hushh_mcp.services.pod_ai_selection import (
     POD_AI_SELECTION_RECORD_KIND,
     read_ai_selection,
+    read_selection_state,
+    selection_fold,
     selection_from_records,
+    selection_state_from_records,
 )
 from hushh_mcp.services.pod_background_prep import (
     WAKE_BUDGET_RECORD_KIND,
@@ -25,6 +29,7 @@ from hushh_mcp.services.pod_background_prep import (
 from hushh_mcp.services.pod_circle_rules import (
     CIRCLE_RECEIPT_RECORD_KIND,
     CIRCLE_RULES_RECORD_KIND,
+    count_fulfillments_last_24h,
     list_circle_rules,
     receipts_from_records,
     rules_from_records,
@@ -40,7 +45,8 @@ from hushh_mcp.services.pod_mail_private_state import latest_mail_state
 
 KEY = b"f" * 32
 OWNER = "synthetic-owner"
-DAY = "2026-12-16"
+# Today (UTC), the only day the wake budget asks about in production.
+DAY = time.strftime("%Y-%m-%d", time.gmtime())
 
 
 class _CountingStore(LocalObjectStore):
@@ -90,6 +96,17 @@ async def _seed(log: PodCommitLog, *, round_: int) -> None:
         POD_AI_SELECTION_RECORD_KIND,
         {"hushh_id": OWNER, "provider": "openai", "apiKey": "synthetic", "issuedAtMs": base},
     )
+    if round_ == 1:
+        await log.append(
+            POD_AI_SELECTION_RECORD_KIND,
+            {
+                "hushh_id": OWNER,
+                "cleared": True,
+                "preserveSaved": True,
+                "issuedAtMs": base + 5,
+                "verifiedDefault": {"model": "synthetic"},
+            },
+        )
     await log.append(
         CIRCLE_RULES_RECORD_KIND,
         {"hushh_id": OWNER, "version": 1, "rules": [], "recorded_at_ms": base},
@@ -116,6 +133,20 @@ async def _assert_matches_full_replay(log: PodCommitLog) -> None:
     )
     assert await read_ai_selection(log, hushh_id=OWNER) == selection_from_records(
         full, hushh_id=OWNER, strict=True
+    )
+    assert await read_selection_state(log, hushh_id=OWNER) == selection_state_from_records(
+        full, hushh_id=OWNER
+    )
+    owner_selection = [
+        r["payload"]
+        for r in full
+        if r["kind"] == POD_AI_SELECTION_RECORD_KIND and r["payload"].get("hushh_id") == OWNER
+    ]
+    fold, _ = await selection_fold(log, hushh_id=OWNER)
+    newest = owner_selection[-1]
+    assert fold.receipt_seen
+    assert fold.default_receipt == (
+        newest.get("verifiedDefault") if newest.get("cleared") is True else None
     )
     assert await list_circle_rules(log, hushh_id=OWNER) == (
         rules_from_records(full, hushh_id=OWNER),
@@ -168,6 +199,8 @@ async def test_cached_fold_never_returns_after_erasure_fence(tmp_path):
     assert current  # warm cache holds a credential
 
     await log.fence_for_erasure(owner_id=OWNER, attempt_id="synthetic-attempt")
+    # No decrypted fold (credentials included) outlives the fence in memory.
+    assert not pod_log_fold._CACHE.get(log)
     with pytest.raises(PodLogFenced):
         await read_connector_credentials(log, hushh_id=OWNER)
     with pytest.raises(PodLogFenced):
@@ -228,3 +261,46 @@ async def test_reducer_must_not_see_records_from_a_refused_fold(tmp_path, monkey
     with pytest.raises(PodLogFenced):
         await fold()
     assert seen == [1]  # record 2 never reached the reducer
+
+
+@pytest.mark.asyncio
+async def test_cached_folds_stay_bounded_and_still_equal_full_replay(tmp_path):
+    log = PodCommitLog(LocalObjectStore(str(tmp_path / "log")), KEY, owner_id=OWNER)
+    now_ms = pod_circle_rules._now_ms()
+    old_ms = now_ms - 10 * 24 * 60 * 60 * 1000
+    for index in range(130):
+        recorded = old_ms + index if index < 120 else now_ms - index
+        await log.append(
+            CIRCLE_RECEIPT_RECORD_KIND,
+            {
+                "hushh_id": OWNER,
+                "receipt": {"decision": "auto_approve", "matched_rule_id": f"r{index % 3}"},
+                "recorded_at_ms": recorded,
+            },
+        )
+    for day in ("2020-01-01", "2020-01-02", DAY):
+        await log.append(WAKE_BUDGET_RECORD_KIND, {"hushh_id": OWNER, "day": day})
+    full = await log.replay()
+
+    assert await list_circle_rules(log, hushh_id=OWNER) == (
+        rules_from_records(full, hushh_id=OWNER),
+        receipts_from_records(full, hushh_id=OWNER),
+    )
+    (kept, _cutoff), _ = await pod_circle_rules._circle_records_state(log)
+    assert len(kept) == 100  # newest 100 receipts, not all 130
+    # A window older than what the cache kept is answered from the full history.
+    for window_now in (now_ms, old_ms + 60_000):
+        records = await pod_circle_rules._circle_records(
+            log, window_start_ms=window_now - 24 * 60 * 60 * 1000
+        )
+        assert count_fulfillments_last_24h(
+            records, hushh_id=OWNER, now_ms=window_now
+        ) == count_fulfillments_last_24h(full, hushh_id=OWNER, now_ms=window_now)
+
+    # Old days are pruned from the cached count, but asking for one stays exact.
+    assert await count_wakes_for_day(log, hushh_id=OWNER, day_key="2020-01-01") == 1
+    entries = pod_log_fold._CACHE.get(log) or {}
+    wake_state = next(
+        entry.value for slot, entry in entries.items() if slot[1][0] == "background_wakes"
+    )
+    assert "2020-01-01" not in wake_state[0][0]

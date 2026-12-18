@@ -111,38 +111,79 @@ def count_fulfillments_last_24h(
     return counts
 
 
-def _compact_circle_records(records: tuple[dict[str, Any], ...]) -> tuple[dict[str, Any], ...]:
-    """Keep every receipt but only each owner's newest readable rules snapshot.
+_RECEIPTS_KEPT_PER_OWNER = 100  # receipts_from_records never returns more than this
 
-    ``rules_from_records`` reads only that snapshot, so dropping older ones keeps
-    every reader's result identical while the kept set stays small.
+
+def _receipt_time(payload: Mapping[str, Any]) -> int | None:
+    try:
+        return int(payload.get("recorded_at_ms") or 0)
+    except (TypeError, ValueError):
+        return None
+
+
+def _compact_circle_records(
+    records: tuple[dict[str, Any], ...], *, cutoff_ms: int
+) -> tuple[dict[str, Any], ...]:
+    """Drop records that can no longer change any reader's result.
+
+    Kept: each owner's newest readable rules snapshot (``rules_from_records``),
+    each owner's newest 100 receipts (``receipts_from_records`` caps at 100), and
+    every receipt recorded at or after ``cutoff_ms`` (the 24-hour count). Any
+    receipt this cannot classify is kept, which is always safe.
     """
     newest_rules: dict[str, int] = {}
+    receipts_by_owner: dict[str, list[int]] = {}
+    keep: set[int] = set()
     for index, record in enumerate(records):
-        if str((record or {}).get("kind") or "") != CIRCLE_RULES_RECORD_KIND:
-            continue
+        kind = str((record or {}).get("kind") or "")
         payload = (record or {}).get("payload") or {}
-        if isinstance(payload.get("rules"), list):
-            newest_rules[str(payload.get("hushh_id") or "")] = index
-    keep = set(newest_rules.values())
-    return tuple(
-        record
-        for index, record in enumerate(records)
-        if str((record or {}).get("kind") or "") != CIRCLE_RULES_RECORD_KIND or index in keep
-    )
+        owner = str(payload.get("hushh_id") or "")
+        if kind == CIRCLE_RULES_RECORD_KIND:
+            if isinstance(payload.get("rules"), list):
+                newest_rules[owner] = index
+            continue
+        receipt = payload.get("receipt")
+        recorded = _receipt_time(payload)
+        if not isinstance(receipt, Mapping) or recorded is None or recorded >= cutoff_ms:
+            keep.add(index)
+        if isinstance(receipt, Mapping):
+            receipts_by_owner.setdefault(owner, []).append(index)
+    keep.update(newest_rules.values())
+    for indexes in receipts_by_owner.values():
+        keep.update(indexes[-_RECEIPTS_KEPT_PER_OWNER:])
+    return tuple(record for index, record in enumerate(records) if index in keep)
 
 
-async def _circle_records(log: Any) -> tuple[dict[str, Any], ...]:
-    """Circle rules and receipts, folded incrementally and cached per log (read-only)."""
-    from hushh_mcp.services.pod_log_fold import fold_kinds, keep_records
+_CircleState = tuple[tuple[dict[str, Any], ...], int]
 
-    records, _ = await fold_kinds(
+
+def _advance_circle_state(state: _CircleState, batch: Any) -> _CircleState:
+    cutoff_ms = max(state[1], _now_ms() - _ONE_DAY_MS)
+    return _compact_circle_records((*state[0], *batch), cutoff_ms=cutoff_ms), cutoff_ms
+
+
+async def _circle_records_state(log: Any) -> tuple[_CircleState, int]:
+    from hushh_mcp.services.pod_log_fold import fold_kinds
+
+    return await fold_kinds(
         log,
         kinds=frozenset({CIRCLE_RULES_RECORD_KIND, CIRCLE_RECEIPT_RECORD_KIND}),
         key="circle_records",
-        initial=(),
-        reducer=keep_records(_compact_circle_records),
+        initial=((), 0),
+        reducer=_advance_circle_state,
     )
+
+
+async def _circle_records(log: Any, *, window_start_ms: int | None = None) -> Any:
+    """Circle rules and receipts, folded incrementally and cached per log (read-only).
+
+    ``window_start_ms`` is the oldest receipt time the caller will count. If the
+    cache already dropped receipts that old, the full history is read instead, so
+    the answer always equals a full replay.
+    """
+    (records, cutoff_ms), _ = await _circle_records_state(log)
+    if window_start_ms is not None and window_start_ms < cutoff_ms:
+        return await log.replay()
     return records
 
 
@@ -325,7 +366,9 @@ async def evaluate_incoming_circle_request(
     """Evaluate an inbound Circle request against persisted rules & pod lockdown."""
     ts = now_ms if now_ms is not None else _now_ms()
     pod_cfg = await resolve_pod_config(log, hushh_id=hushh_id)
-    records = await _circle_records(log) if log is not None else ()
+    records = (
+        await _circle_records(log, window_start_ms=ts - _ONE_DAY_MS) if log is not None else ()
+    )
     rules = rules_from_records(records, hushh_id=hushh_id)
     counts = count_fulfillments_last_24h(records, hushh_id=hushh_id, now_ms=ts)
 
