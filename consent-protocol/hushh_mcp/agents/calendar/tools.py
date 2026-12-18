@@ -1972,6 +1972,10 @@ async def propose_calendar_event(
     briefly identify the inviter, date, time range, and timezone in the
     description. If the inviter's name is unavailable, do not guess one.
 
+    To invite someone by name, pass the name as said in attendee_names; the
+    server finds them in the owner's connections. Never ask for an email
+    address first: ask only for the people the result says it could not
+    match, or which person when several match.
     Use contact_ordinals only for exact, numbered attendee choices from
     search_my_contacts(for_calendar=true) in this conversation. Pass literal
     addresses the owner supplied separately in attendees. Ask which person
@@ -2129,7 +2133,9 @@ async def propose_calendar_reschedule(
     shows every attendee it adds or removes. An all-day event stays all-day.
     For metadata-only changes, omit BOTH times: the server retains the exact
     current event interval. Use add_attendees for additions without removing any
-    existing guest, or contact_ordinals for verified Contacts choices. Do not mix
+    existing guest, attendee_names to add people by name from the owner's
+    connections (never ask for their email first), or contact_ordinals for
+    verified Contacts choices. Do not mix
     additions and a replacement attendees list. add_reminder_minutes preserves
     effective existing reminders; reminder_minutes explicitly replaces them.
     Set add_meet_link=True to attach a Google Meet video link to an existing event.
