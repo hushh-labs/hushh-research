@@ -429,11 +429,18 @@ export function PersonalWikiPanel({
     const filtered = enriched.filter((file) => {
       if (focusedFolder && file.resolvedFolder !== focusedFolder) return false;
       if (!normalizedQuery) return true;
+      const cachedDetail = ownerId
+        ? peekFilesWikiPageCache(ownerId, file.pageId)
+        : null;
+      const cachedBody = cachedDetail
+        ? `${cachedDetail.body} ${cachedDetail.claims.map((c) => c.statement).join(" ")}`
+        : "";
       return (
         file.filename.toLowerCase().includes(normalizedQuery) ||
         file.title.toLowerCase().includes(normalizedQuery) ||
         file.resolvedFolder.toLowerCase().includes(normalizedQuery) ||
-        file.tldr.toLowerCase().includes(normalizedQuery)
+        file.tldr.toLowerCase().includes(normalizedQuery) ||
+        cachedBody.toLowerCase().includes(normalizedQuery)
       );
     });
 
@@ -458,7 +465,7 @@ export function PersonalWikiPanel({
             .at(-1) ?? "—";
         return { folder, files: sortedFiles, latestModified };
       });
-  }, [overview?.pages, filterQuery, focusedFolder]);
+  }, [overview?.pages, filterQuery, focusedFolder, ownerId]);
 
   const visibleCoreDocs = useMemo(() => {
     if (focusedFolder) return [];
@@ -684,10 +691,7 @@ export function PersonalWikiPanel({
                     )
                   }
                 >
-                  <span className="font-mono">{folder}/</span>
-                  <span className="ml-2 text-xs font-normal text-muted-foreground">
-                    {formatFolderLabel(folder)}
-                  </span>
+                  <span>{formatFolderLabel(folder)}</span>
                 </button>
                 <span className="hidden sm:inline-block w-24 shrink-0 text-xs text-muted-foreground">
                   Folder
@@ -716,11 +720,8 @@ export function PersonalWikiPanel({
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                          <span className="truncate font-mono text-xs font-medium text-foreground">
-                            {page.filename}
-                          </span>
-                          <span className="truncate text-xs text-muted-foreground">
-                            {page.title}
+                          <span className="truncate text-xs font-medium text-foreground">
+                            {page.title || page.filename}
                           </span>
                         </div>
                         {page.tldr ? (
@@ -735,8 +736,8 @@ export function PersonalWikiPanel({
                       <span className="hidden sm:inline-block w-28 shrink-0 font-mono text-xs text-muted-foreground">
                         {page.modifiedDate}
                       </span>
-                      <span className="w-16 shrink-0 text-right font-mono text-xs text-muted-foreground">
-                        r{page.revision}
+                      <span className="w-20 shrink-0 text-right text-xs text-muted-foreground">
+                        Version {page.revision}
                       </span>
                     </button>
                   ))

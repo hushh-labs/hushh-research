@@ -181,39 +181,23 @@ def build_native_visual_chat_app(
     effective_plugins: list[BasePlugin] = list(plugins or [])
     resolved_summarizer: Any | None = None
     if not finance_only:
-        from hushh_mcp.runtime_settings import one_finance_chat_semantic_brain_enabled
+        from hushh_mcp.one_adk.consent_safe_summarizer import ConsentSafeEventSummarizer
 
-        semantic_brain = one_finance_chat_semantic_brain_enabled()
-        if semantic_brain:
-            from hushh_mcp.one_adk.consent_safe_summarizer import ConsentSafeEventSummarizer
-            from hushh_mcp.one_adk.finance_accelerator_plugin import (
-                FinanceLatencyBudgetPlugin,
-                FinanceSemanticAcceleratorPlugin,
-            )
+        def _live_revoked_bundles() -> tuple[str, ...]:
+            try:
+                from hushh_mcp.services.pod_consent_revocation import installed_revocation_list
 
-            # The app installs retry and attachment handling before these hooks.
-            # A visual plugin returning a result would suppress later callbacks.
-            # Project tool results only when the native stream is encoded.
-            if not any(isinstance(p, FinanceSemanticAcceleratorPlugin) for p in effective_plugins):
-                effective_plugins.append(FinanceSemanticAcceleratorPlugin())
-            if not any(isinstance(p, FinanceLatencyBudgetPlugin) for p in effective_plugins):
-                effective_plugins.append(FinanceLatencyBudgetPlugin())
+                held = installed_revocation_list()
+                if held is not None and held.revoked:
+                    return tuple(held.revoked)
+            except Exception:  # noqa: BLE001
+                pass
+            return ()
 
-            def _live_revoked_bundles() -> tuple[str, ...]:
-                try:
-                    from hushh_mcp.services.pod_consent_revocation import installed_revocation_list
-
-                    held = installed_revocation_list()
-                    if held is not None and held.revoked:
-                        return tuple(held.revoked)
-                except Exception:  # noqa: BLE001
-                    pass
-                return ()
-
-            resolved_summarizer = ConsentSafeEventSummarizer(
-                max_output_tokens=768,
-                revoked_bundles_provider=_live_revoked_bundles,
-            )
+        resolved_summarizer = ConsentSafeEventSummarizer(
+            max_output_tokens=768,
+            revoked_bundles_provider=_live_revoked_bundles,
+        )
     return build_chat_adk_app(
         root_agent,
         app_name=app_name,
