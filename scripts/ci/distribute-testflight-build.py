@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -42,6 +43,19 @@ EXTERNAL_PENDING_STATES = {
     "SUBMITTED",
 }
 EXTERNAL_REJECTED_STATES = {"REJECTED", "EXPIRED", "INVALID"}
+INTERNAL_ACTIVE_STATES = frozenset({"IN_BETA_TESTING"})
+INTERNAL_TERMINAL_BAD_STATES = frozenset(
+    {
+        "BETA_REMOVED",
+        "EXPIRED",
+        "INVALID",
+        "MISSING_EXPORT_COMPLIANCE",
+        "PROCESSING_EXCEPTION",
+    }
+)
+ATTACH_PROPAGATION_TIMEOUT_SECONDS = 900
+ATTACH_PROPAGATION_POLL_SECONDS = 20
+RETRYABLE_ATTACH_STATUS_CODES = frozenset({404, 429, 500, 502, 503, 504})
 
 
 class DistributionError(RuntimeError):
@@ -337,17 +351,27 @@ def resolve_valid_build_id(
 
 def require_group_type(
     client: AppStoreConnectClient, group_id: str, *, is_internal: bool
-) -> None:
+) -> bool:
     payload = client.get(
-        f"/v1/betaGroups/{group_id}?fields[betaGroups]=name,isInternalGroup"
+        f"/v1/betaGroups/{group_id}?fields[betaGroups]=name,isInternalGroup,hasAccessToAllBuilds"
     )
     group = require_resource(payload, "betaGroups", "TestFlight group")
-    actual = (group.get("attributes") or {}).get("isInternalGroup")
+    attrs = group.get("attributes") or {}
+    actual = attrs.get("isInternalGroup")
     if actual is not is_internal:
         expected = "internal" if is_internal else "external"
         raise DistributionError(
             f"configured {expected} TestFlight group has the wrong group type"
         )
+    has_all_builds = attrs.get("hasAccessToAllBuilds") is True
+    kind = "internal" if is_internal else "external"
+    print(
+        f"distribute-testflight-build: verified {kind} betaGroup "
+        f"(hasAccessToAllBuilds={str(has_all_builds).lower()})",
+        file=sys.stderr,
+        flush=True,
+    )
+    return has_all_builds
 
 
 def relationship_contains_build(
@@ -381,14 +405,49 @@ def relationship_contains_build(
 
 
 def attach_build_once(
-    client: AppStoreConnectClient, group_id: str, build_id: str
+    client: AppStoreConnectClient,
+    group_id: str,
+    build_id: str,
+    *,
+    timeout_seconds: int = ATTACH_PROPAGATION_TIMEOUT_SECONDS,
+    poll_interval_seconds: int = ATTACH_PROPAGATION_POLL_SECONDS,
+    now: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> str:
     if relationship_contains_build(client, group_id, build_id):
         return "already_assigned"
-    client.post(
-        f"/v1/betaGroups/{group_id}/relationships/builds",
-        {"data": [{"type": "builds", "id": build_id}]},
-    )
+
+    # App Store Connect can mark a build VALID in buildUploads / builds several
+    # minutes before the betaGroups relationship service indexes that build,
+    # returning transient HTTP 404 NOT_FOUND during the propagation window.
+    deadline = now() + max(0, timeout_seconds)
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            client.post(
+                f"/v1/betaGroups/{group_id}/relationships/builds",
+                {"data": [{"type": "builds", "id": build_id}]},
+            )
+            break
+        except AppStoreConnectHTTPError as exc:
+            if exc.status_code not in RETRYABLE_ATTACH_STATUS_CODES:
+                raise
+            remaining = deadline - now()
+            if remaining <= 0:
+                raise
+            wait_seconds = min(float(max(1, poll_interval_seconds)), remaining)
+            print(
+                f"distribute-testflight-build: transient HTTP {exc.status_code} on "
+                f"betaGroup build attach (attempt {attempt}); retrying in "
+                f"{int(round(wait_seconds))}s...",
+                file=sys.stderr,
+                flush=True,
+            )
+            sleep(wait_seconds)
+            if relationship_contains_build(client, group_id, build_id):
+                return "assigned"
+
     # A successful relationship POST can have an empty body. The follow-up is
     # the idempotency proof and catches an API success that did not assign it.
     if not relationship_contains_build(client, group_id, build_id):
@@ -396,6 +455,98 @@ def attach_build_once(
             "TestFlight group assignment was not observable after success"
         )
     return "assigned"
+
+
+def _internal_build_beta_state(client: AppStoreConnectClient, build_id: str) -> str:
+    detail = require_resource(
+        client.get(f"/v1/builds/{build_id}/buildBetaDetail"),
+        "buildBetaDetails",
+        "TestFlight beta status",
+    )
+    raw = str((detail.get("attributes") or {}).get("internalBuildState") or "").upper()
+    return raw if ASC_ERROR_CODE.fullmatch(raw) else ""
+
+
+def confirm_internal_all_builds_distribution(
+    client: AppStoreConnectClient,
+    group_id: str,
+    build_id: str,
+    *,
+    timeout_seconds: int = ATTACH_PROPAGATION_TIMEOUT_SECONDS,
+    poll_interval_seconds: int = ATTACH_PROPAGATION_POLL_SECONDS,
+    now: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> str:
+    # Apple automatically delivers every VALID build to internal groups with
+    # hasAccessToAllBuilds=true and rejects manual POST relationship writes
+    # with HTTP 404 NOT_FOUND while the read-side relationship index lags.
+    if relationship_contains_build(client, group_id, build_id):
+        return "already_assigned"
+    deadline = now() + max(0, timeout_seconds)
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            state = _internal_build_beta_state(client, build_id)
+        except AppStoreConnectHTTPError as exc:
+            if exc.status_code not in RETRYABLE_ATTACH_STATUS_CODES:
+                raise
+            state = f"HTTP_{exc.status_code}"
+        if state in INTERNAL_ACTIVE_STATES:
+            return "automatic_all_builds"
+        if state in INTERNAL_TERMINAL_BAD_STATES:
+            raise DistributionError(
+                f"TestFlight internal build state is {state}"
+            )
+        remaining = deadline - now()
+        if remaining <= 0:
+            raise DistributionError(
+                "TestFlight automatic internal group distribution did not "
+                f"become active (state: {state or 'UNKNOWN'})"
+            )
+        wait_seconds = min(float(max(1, poll_interval_seconds)), remaining)
+        print(
+            f"distribute-testflight-build: automatic internal group awaiting "
+            f"IN_BETA_TESTING (state={state or 'UNKNOWN'}, attempt {attempt}); "
+            f"retrying in {int(round(wait_seconds))}s...",
+            file=sys.stderr,
+            flush=True,
+        )
+        sleep(wait_seconds)
+        if relationship_contains_build(client, group_id, build_id):
+            return "already_assigned"
+
+
+def assign_internal_group(
+    client: AppStoreConnectClient,
+    group_id: str,
+    build_id: str,
+    *,
+    has_all_builds: bool,
+    timeout_seconds: int = ATTACH_PROPAGATION_TIMEOUT_SECONDS,
+    poll_interval_seconds: int = ATTACH_PROPAGATION_POLL_SECONDS,
+    now: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> str:
+    if has_all_builds:
+        return confirm_internal_all_builds_distribution(
+            client,
+            group_id,
+            build_id,
+            timeout_seconds=timeout_seconds,
+            poll_interval_seconds=poll_interval_seconds,
+            now=now,
+            sleep=sleep,
+        )
+    return attach_build_once(
+        client,
+        group_id,
+        build_id,
+        timeout_seconds=timeout_seconds,
+        poll_interval_seconds=poll_interval_seconds,
+        now=now,
+        sleep=sleep,
+    )
 
 
 def beta_review_attributes(contact: BetaReviewContact, notes: str) -> dict[str, Any]:
@@ -557,14 +708,27 @@ def distribute_valid_build(
     build_number: str,
     configuration: DistributionConfiguration,
     build_id: str | None = None,
+    attach_timeout_seconds: int = ATTACH_PROPAGATION_TIMEOUT_SECONDS,
+    attach_poll_interval_seconds: int = ATTACH_PROPAGATION_POLL_SECONDS,
+    now: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, str]:
     build_id = resolve_valid_build_id(
         client, app_id, marketing_version, build_number, build_id=build_id
     )
-    require_group_type(client, configuration.internal_group_id, is_internal=True)
+    internal_has_all_builds = require_group_type(
+        client, configuration.internal_group_id, is_internal=True
+    )
     if configuration.internal_only:
-        assignment = attach_build_once(
-            client, configuration.internal_group_id, build_id
+        assignment = assign_internal_group(
+            client,
+            configuration.internal_group_id,
+            build_id,
+            has_all_builds=internal_has_all_builds,
+            timeout_seconds=attach_timeout_seconds,
+            poll_interval_seconds=attach_poll_interval_seconds,
+            now=now,
+            sleep=sleep,
         )
         return {
             "build_id": build_id,
@@ -584,11 +748,24 @@ def distribute_valid_build(
         client, app_id, configuration.review_contact, configuration.review_notes
     )
     upsert_beta_build_localization(client, build_id, configuration.review_notes)
-    internal_assignment = attach_build_once(
-        client, configuration.internal_group_id, build_id
+    internal_assignment = assign_internal_group(
+        client,
+        configuration.internal_group_id,
+        build_id,
+        has_all_builds=internal_has_all_builds,
+        timeout_seconds=attach_timeout_seconds,
+        poll_interval_seconds=attach_poll_interval_seconds,
+        now=now,
+        sleep=sleep,
     )
     external_assignment = attach_build_once(
-        client, configuration.external_group_id, build_id
+        client,
+        configuration.external_group_id,
+        build_id,
+        timeout_seconds=attach_timeout_seconds,
+        poll_interval_seconds=attach_poll_interval_seconds,
+        now=now,
+        sleep=sleep,
     )
     external, review_state = external_beta_status(client, build_id)
     return {
@@ -607,6 +784,8 @@ def configured_tester_access(
     build_id: str,
     configuration: DistributionConfiguration,
     email: str,
+    *,
+    internal_has_all_builds: bool = False,
 ) -> str:
     """Check the named tester's eligibility through the configured groups."""
     email = email.strip().casefold()
@@ -667,7 +846,10 @@ def configured_tester_access(
         if (
             group in group_ids
             and detail.get(f"{lane}BuildState") == "IN_BETA_TESTING"
-            and relationship_contains_build(client, group, build_id)
+            and (
+                (lane == "internal" and internal_has_all_builds)
+                or relationship_contains_build(client, group, build_id)
+            )
         ):
             return f"eligible_{lane}"
     return "configured_group_access_unconfirmed"
@@ -841,6 +1023,9 @@ def main(argv: list[str]) -> int:
                     result["build_id"],
                     configuration,
                     tester_email,
+                    internal_has_all_builds=(
+                        result.get("internal_assignment") == "automatic_all_builds"
+                    ),
                 )
             except (
                 DistributionError,
