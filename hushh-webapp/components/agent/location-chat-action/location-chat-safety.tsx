@@ -42,23 +42,22 @@ function deliveryFacts(result: ChatSosDelivery) {
   const failed = result.delivery.filter((row) => row.failed || row.alerted === false).map((row) => row.displayName);
   const unknown = result.delivery.filter((row) => !row.failed && row.alerted === null).map((row) => row.displayName);
   return [
-    ...(confirmed.length ? [{ label: "In-app alerts confirmed", value: confirmed.join(", ") }] : []),
-    ...(failed.length ? [{ label: "In-app alerts not confirmed", value: failed.join(", ") }] : []),
-    ...(unknown.length ? [{ label: "In-app delivery unknown", value: unknown.join(", ") }] : []),
-    ...(result.emailed ? [{ label: "Email alerts sent", value: String(result.emailed) }] : []),
-    ...(result.withoutEmail.length ? [{ label: "Email unavailable", value: result.withoutEmail.join(", ") }] : []),
+    ...(confirmed.length ? [{ label: "SMS alerts sent", value: confirmed.join(", ") }] : []),
+    ...(failed.length ? [{ label: "SMS alerts not confirmed", value: failed.join(", ") }] : []),
+    ...(unknown.length ? [{ label: "SMS delivery unknown", value: unknown.join(", ") }] : []),
     ...(result.skippedNotReady.length ? [{ label: "Contacts not ready", value: result.skippedNotReady.map(personName).join(", ") }] : []),
     ...(result.unavailableContactCount ? [{ label: "Unavailable contacts", value: String(result.unavailableContactCount) }] : []),
   ];
 }
 
-export function LocationChatSafety({ sendHost, action, ownerId, token, allowReview, hidden, onFinished, onConversationReply, onConversationText }: {
+export function LocationChatSafety({ sendHost, action, ownerId, token, allowReview, hidden, initialNote, onFinished, onConversationReply, onConversationText }: {
   sendHost?: HTMLElement | null;
   action: LocationSafetyAction;
   ownerId: string;
   token: string;
   allowReview: boolean;
   hidden?: boolean;
+  initialNote?: string;
   onFinished?: (finished: boolean) => void;
 } & LocationConversationProps) {
   const [editing, setEditing] = useState(action === "sms_contacts");
@@ -72,9 +71,10 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   const [contactEdit, setContactEdit] = useState<{ id: string; name: string; remove: boolean; members?: string[] }>();
   const [contactPrompt, setContactPrompt] = useState<string>();
   const [rosterPage, setRosterPage] = useState<number | null>(null);
-  const [alertNote, setAlertNote] = useState("");
+  const [alertNote, setAlertNote] = useState(() => initialNote?.trim() ?? "");
   const [permissionIssue, setPermissionIssue] = useState<ChatLocationPermissionIssue>(null);
   const [deviceReady, setDeviceReady] = useState(false);
+  const [permissionGranted, setPermissionGranted] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const busy = useRef<symbol | null>(null);
@@ -124,6 +124,32 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     return () => { current = false; };
   }, [allowReview, closed, directory, editing, isCurrent, ownerId, refreshKey, token]);
 
+  useEffect(() => {
+    if (!allowReview || closed || editing || action !== "sos_review" || !review) return;
+    const isActive = Boolean(review.activeGrants.length || review.incident?.grantIds.length);
+    const hasReady = review.recipients.some(isSosShareReadyRecipient);
+    if (isActive || !hasReady || readOneLocationControlState(ownerId).paused) return;
+    let active = true;
+    // Silently warm up a fresh GPS fix ONLY when browser/OS permission is
+    // already granted — never prompts on mount, and eliminates cold GPS
+    // timeouts when the user taps Send SMS alert.
+    void (async () => {
+      if (typeof OneLocationService.getPermissionState !== "function") return;
+      const perm = await OneLocationService.getPermissionState().catch(() => null);
+      if (!active || perm?.state !== "granted") return;
+      setPermissionGranted(true);
+      if (typeof OneLocationService.captureCurrentPosition === "function") {
+        void OneLocationService.captureCurrentPosition({
+          maxAgeMs: 25_000,
+          fastNetworkFallback: true,
+        }).catch(() => undefined);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [action, allowReview, closed, editing, ownerId, review]);
+
   function close() {
     if (busy.current) return;
     if (editing && action !== "sms_contacts") {
@@ -158,10 +184,13 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       return await perform(release);
     } catch (caught) {
       if (isCurrent() && busy.current === operation) {
-        setError(message(caught));
         const issue = chatLocationPermissionIssue(caught);
+        setError(message(caught, permissionGranted && !issue));
         setPermissionIssue(issue);
-        if (issue) setDeviceReady(false);
+        if (issue) {
+          setDeviceReady(false);
+          setPermissionGranted(false);
+        }
       }
       return undefined;
     } finally {
@@ -261,7 +290,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       });
       if (result.unresolved.length) setError(`Couldn’t stop sharing with ${result.unresolved.length} emergency contact(s). Try stopping the alert again.`);
       else {
-        setStatus("Save My Soul alert stopped.");
+        setStatus("SMS alert stopped.");
         setDelivery(null);
         setClosed(true);
       }
@@ -339,15 +368,15 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   }
   const text = status || (error ? `${error}${action === "sos_review" && ready.length && !paused && !active ? " Reply yes or tap Try again to retry." : ""}` : "") || (action === "sms_contacts" ? closed ? "Cancelled." : busyKey ? "Updating emergency contacts…" : contactText : delivery ? [
     ...deliveryFacts(delivery).map(({ label, value }) => `${label}: ${value}.`),
-    checkingEmail ? "Checking email delivery…" : delivery.emailError, delivery.error,
-  ].filter(Boolean).join(" ") : closed ? "Cancelled." : !review ? "Checking your Save My Soul alert…"
-    : busyKey ? "Working on your Save My Soul request…"
-      : action === "sos_stop" ? active ? "Stop your active Save My Soul alert and its location shares? Reply yes to stop it." : "You have no active Save My Soul alert."
-        : active ? "Your Save My Soul alert is already active."
-          : !ready.length ? "You have no emergency contacts ready to receive a Save My Soul alert."
+    delivery.error,
+  ].filter(Boolean).join(" ") : closed ? "Cancelled." : !review ? "Checking your SMS alert…"
+    : busyKey ? "Working on your SMS request…"
+      : action === "sos_stop" ? active ? "Stop your active SMS alert and its location shares? Reply yes to stop it." : "You have no active SMS alert."
+        : active ? "Your SMS alert is already active."
+          : !ready.length ? "You have no emergency contacts ready to receive an SMS alert."
             : paused ? "Location updates are paused. Resume them on this device? Your existing shares can start updating again. Reply yes to resume."
-              : alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH ? `Your note is too long. Reply “note” with up to ${ONE_LOCATION_SHARE_NOTE_MAX_LENGTH} characters, or type “remove note”.`
-              : `Send a Save My Soul alert and share your live location with ${recipients}?${skipped ? ` ${skipped} emergency contact(s) can’t receive this alert.` : ""}${alertNote ? ` Your note is “${alertNote}”.` : ""} Reply yes to send, or type “note” followed by a message.`);
+              : alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH ? `Your note is too long. Reply note: with up to ${ONE_LOCATION_SHARE_NOTE_MAX_LENGTH} characters, or reply remove note.`
+              : `Send an SMS alert and share your live location with ${recipients}?${skipped ? ` ${skipped} emergency contact(s) can’t receive this alert.` : ""}${alertNote ? ` Your note is “${alertNote}”.` : ""} Tap Send SMS alert (or reply yes) to send, or reply note: followed by a message.`);
   const showRoster = visibleRoster.length > 5 && !status && !error && !closed && !busyKey && !delivery && !contactEdit && (action === "sms_contacts" || (action === "sos_review" && !active && !paused));
   const displayedText = showRoster ? `${text}\n${rosterPage === null ? "Type “names” to see the contacts." : rosterDetails.text}` : text;
   useLocationConversationTurn({ onConversationReply, onConversationText }, allowReview ? displayedText : null, (reply) => {
@@ -365,9 +394,20 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
     const decision = locationReviewDecision(reply);
     if (decision === "cancel") { close(); return true; }
     if (action === "sos_review" && !paused) {
-      if (reply.trim().toLowerCase() === "remove note") { setAlertNote(""); return true; }
-      const note = /^note(?:\s*:\s*|\s+)([\s\S]+)$/i.exec(reply.trim());
-      if (note) { setAlertNote(note[1]!.trim()); return true; }
+      if (/^["'“”]?remove\s+note["'“”]?[.!]*$/i.test(reply.trim())) {
+        setError(undefined);
+        setAlertNote("");
+        return true;
+      }
+      const note = /^(?:["'“”]?note["'“”]?|message|with\s+(?:a\s+)?(?:note|message)(?:\s+of)?)\s*(?::|-|—)?\s*([\s\S]+)$/i.exec(reply.trim());
+      if (note) {
+        const cleaned = note[1]!.trim().replace(/^(["'“])([\s\S]+)(["'”])$/, "$2").trim();
+        if (cleaned) {
+          setError(undefined);
+          setAlertNote(cleaned);
+          return true;
+        }
+      }
       if (alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH) return false;
     }
     if (decision !== "confirm") return false;
@@ -388,20 +428,37 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   if (onConversationText) return <>
     <LocationChatPermissionRecovery issue={permissionIssue} />
     {!hidden && allowReview && action === "sos_review" && review && !editing && !closed && !active && !paused && ready.length > 0 &&
-      !delivery && !status && alertNote.length <= ONE_LOCATION_SHARE_NOTE_MAX_LENGTH
-      ? <LocationChatSend host={sendHost} label={error ? "Try again" : "Send Save My Soul alert"} busy={Boolean(busyKey)}
+      !delivery && !status
+      ? <LocationChatSend
+          host={sendHost}
+          label={error ? "Try again" : "Send SMS alert"}
+          busy={Boolean(busyKey)}
+          disabled={alertNote.length > ONE_LOCATION_SHARE_NOTE_MAX_LENGTH}
+          noteValue={alertNote}
+          onNoteChange={(value) => { setError(undefined); setAlertNote(value); }}
+          notePlaceholder="Optional note (e.g. I am not safe)"
+          noteMaxLength={ONE_LOCATION_SHARE_NOTE_MAX_LENGTH}
           onSend={() => { setError(undefined); void send(alertNote || null, true); }}
-          onCancel={close} /> : null}
+          onCancel={close}
+        /> : null}
+    {!hidden && allowReview && action === "sos_stop" && review && !closed && active && !status
+      ? <LocationChatSend
+          host={sendHost}
+          label={error ? "Try again" : "Stop SMS alert"}
+          busy={Boolean(busyKey)}
+          onSend={() => { setError(undefined); void stop(); }}
+          onCancel={close}
+        /> : null}
   </>;
   if (!allowReview || closed) return status || delivery ? <LocationChatActionCard model={{
-    phase: "result", title: "Save My Soul", status, facts: delivery ? deliveryFacts(delivery) : undefined,
+    phase: "result", title: "SMS", status, facts: delivery ? deliveryFacts(delivery) : undefined,
   }} /> : null;
   if (!review && !editing) return <LocationChatActionCard model={{
-    phase: "recovery", title: "Save My Soul", description: error ?? "Checking for a Save My Soul alert…",
+    phase: "recovery", title: "SMS", description: error ?? "Checking for an SMS alert…",
     actions: error ? [{ id: "retry", label: "Try again", variant: "primary" }, { id: "cancel", label: "Cancel" }] : [],
   }} onRecover={(id) => { if (id === "retry") retry(); else close(); }} />;
   if (action === "sos_stop" && !active) return <LocationChatActionCard model={{
-    phase: "result", title: "Save My Soul", status: "No active alert.",
+    phase: "result", title: "SMS", status: "No active alert.",
   }} />;
   return <div className="space-y-3 rounded-2xl border border-border bg-card p-3 sm:p-4">
     {action !== "sms_contacts" && review ? <div hidden={editing} className="space-y-3">
@@ -444,8 +501,8 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       />
       {delivery ? <LocationChatActionCard model={{
         phase: "result", title: "Alert delivery", facts: deliveryFacts(delivery),
-        status: checkingEmail ? "Checking email delivery…" : undefined,
-        error: [delivery.error, delivery.emailError].filter(Boolean).join(" ") || undefined,
+        status: checkingEmail ? "Confirming delivery…" : undefined,
+        error: delivery.error || undefined,
       }} /> : null}
     </div> : null}
     {editing && directory && review ? <SmsContactsFlow
@@ -455,7 +512,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       onAddCircleMembers={addCircleMembers} onLoadCircleMembers={loadMembers}
       onRemove={(userId) => changeContact(userId, true)}
       recipientLabel={personName}
-      recipientSubtitle={(person) => person.maskedPhone || (isSosShareReadyRecipient(person) ? "Ready for Save My Soul" : "Location receiving unavailable")}
+      recipientSubtitle={(person) => person.maskedPhone || (isSosShareReadyRecipient(person) ? "Ready for SMS" : "Location receiving unavailable")}
       isRecipientShareReady={isSosShareReadyRecipient}
     /> : null}
     {editing && (!directory || !review) && !error ? <p role="status">Loading emergency contacts…</p> : null}
@@ -468,8 +525,17 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   </div>;
 }
 
-function message(error: unknown) {
+function message(error: unknown, knownPermissionGranted = false) {
   if (!navigator.onLine) return "You’re offline. Reconnect and try again.";
   if (chatLocationPermissionIssue(error) === "denied") return "Location permission was denied.";
-  return error instanceof Error ? error.message : "Couldn’t complete this Location action. Try again.";
+  if (error instanceof Error) {
+    if (
+      knownPermissionGranted &&
+      /turn on location for your device\/browser/i.test(error.message)
+    ) {
+      return "Location is on, but your browser couldn’t get a fresh fix right now. Try again in a moment.";
+    }
+    return error.message;
+  }
+  return "Couldn’t complete this Location action. Try again.";
 }
