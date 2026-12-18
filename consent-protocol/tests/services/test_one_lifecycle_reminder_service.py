@@ -1313,3 +1313,98 @@ async def test_verify_still_actionable_handles_reused_repeat_visit_ended_at_and_
         False,
         "checkin_extended",
     )
+
+
+@pytest.mark.asyncio
+async def test_update_lifecycle_preferences_preserves_chosen_at_on_quiet_hours_edit(monkeypatch):
+    gen = uuid4()
+    earlier = datetime(2026, 12, 18, 10, 0, tzinfo=timezone.utc)
+    captured_args: list[tuple[Any, ...]] = []
+
+    class _FakeTx:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_exc):
+            return False
+
+    class _FakeConn:
+        def transaction(self):
+            return _FakeTx()
+
+        async def execute(self, *_args, **_kwargs):
+            return None
+
+        async def fetchval(self, sql: str, *_args, **_kwargs):
+            if "to_regclass" in sql:
+                return False
+            return None
+
+        async def fetchrow(self, sql: str, *args, **_kwargs):
+            if "SELECT * FROM public.one_lifecycle_email_preferences" in sql:
+                return {
+                    "user_id": "u-qh",
+                    "enabled": True,
+                    "action_reminders_enabled": True,
+                    "nudges_and_guides_enabled": True,
+                    "quiet_hours_enabled": True,
+                    "time_zone": "Asia/Kolkata",
+                    "muted_subagents": [],
+                    "revision": 4,
+                    "generation": gen,
+                    "delivery_blocked": False,
+                    "email_hash": "a" * 64,
+                    "chosen_at": earlier,
+                }
+            if "INSERT INTO public.one_lifecycle_email_preferences" in sql:
+                captured_args.append((sql, args))
+                return {
+                    "user_id": "u-qh",
+                    "enabled": args[1],
+                    "action_reminders_enabled": args[2],
+                    "nudges_and_guides_enabled": args[3],
+                    "quiet_hours_enabled": args[4],
+                    "time_zone": args[5],
+                    "muted_subagents": args[6],
+                    "revision": args[7],
+                    "generation": args[8],
+                    "delivery_blocked": False,
+                    "chosen_at": earlier,
+                }
+            return None
+
+    class _FakePool:
+        def acquire(self, **_kwargs):
+            class _Acq:
+                async def __aenter__(self_inner):
+                    return _FakeConn()
+
+                async def __aexit__(self_inner, *_exc):
+                    return False
+
+            return _Acq()
+
+    monkeypatch.setattr(svc, "get_pool", AsyncMock(return_value=_FakePool()))
+    monkeypatch.setattr(
+        svc.AccountDeletionLifecycleService,
+        "active_projection_user_ids",
+        AsyncMock(return_value={"u-qh"}),
+    )
+
+    # Toggling quiet_hours_enabled while tiers remain unchanged must pass renewed=False ($11)
+    # so existing chosen_at is preserved and earlier email unsubscribe links remain valid.
+    res = await svc.update_lifecycle_email_preference("u-qh", quiet_hours_enabled=False)
+    assert res["quietHoursEnabled"] is False
+    assert len(captured_args) == 1
+    sql, args = captured_args[0]
+    assert "WHEN $11 THEN NOW()" in sql
+    assert args[10] is False
+    assert args[8] == gen
+
+    # Unsubscribe opt-out SQL must not overwrite chosen_at (so Tier 3 opt-out never blocks Tier 4 opt-out).
+    import inspect
+
+    unsub_src = inspect.getsource(svc.unsubscribe_lifecycle_reminders)
+    # Only the attempt-preferences sync may touch attempt chosen_at; lifecycle opt-outs must not.
+    before_attempt_sync = unsub_src.split("if has_attempt_prefs:", 1)[0]
+    assert "chosen_at = NOW()" not in before_attempt_sync
