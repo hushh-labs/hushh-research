@@ -231,12 +231,12 @@ not enter buyer packet response. [Packet service](../../lib/services/drive-packe
 
 Owners: [Gmail](../../lib/services/gmail-receipts-service.ts) →
 [Kai proxy](../../app/api/kai/[...path]/route.ts) →
-[Gmail backend](../../../consent-protocol/api/routes/kai/gmail.py);
+[Gmail backend](../../../consent-protocol/api/routes/finance/gmail.py);
 [Calendar](../../lib/services/google-calendar-service.ts) → One proxy →
 [Calendar backend](../../../consent-protocol/api/routes/one/calendar.py);
 [Plaid disconnect](../../lib/finance/plaid-vault/vault-sync.ts) /
 [passthrough](../../lib/finance/plaid-vault/vault-client.ts) →
-[Plaid backend](../../../consent-protocol/api/routes/kai/plaid_vault.py).
+[Plaid backend](../../../consent-protocol/api/routes/finance/plaid_vault.py).
 
 ### Custom connector: configuration and tools
 
