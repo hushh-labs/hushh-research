@@ -109,7 +109,13 @@ import { PENDING_CHAT_TURNS_HEADER } from "@/lib/pkm/live-activity/live-activity
 import { managedChatRunErrorMessage, MODEL_CAPACITY_MESSAGE } from "@/lib/agent/managed-chat-run-errors";
 import { AgentWakeTimeoutError, PodNotReachedError, PodSendUnconfirmedError } from "@/lib/agent/owner-pod-wake";
 import { OwnerPodEnrollmentError } from "./owner-pod-crypto";
-import { ChatEnrollmentRefusal, ownerPodTurnErrorMessage, refusalCode } from "@/lib/agent/owner-pod-turn-errors";
+import {
+  ChatEnrollmentRefusal,
+  NOT_READY_TO_CHAT,
+  ONE_UNREACHABLE,
+  ownerPodTurnErrorMessage,
+  refusalCode,
+} from "@/lib/agent/owner-pod-turn-errors";
 import { wakingChatTransport } from "@/lib/agent/one-chat-transport";
 import {
   stripAttachmentPreviewUrls,
@@ -463,7 +469,8 @@ function isVisibleWorkEvent(type: string): boolean {
   return type === "CUSTOM" || VISIBLE_WORK_EVENT_PREFIXES.some((prefix) => type.startsWith(prefix));
 }
 
-const GENERIC_AGENT_CHAT_ERROR =
+/** Shown when a turn failed and no safer, more specific cause is known. */
+export const GENERIC_AGENT_CHAT_ERROR =
   "One couldn't complete that response. Please try again.";
 
 /** Shown when a turn's stream stops before the server said it finished or failed. */
@@ -2164,6 +2171,23 @@ export function formatAgentChatErrorMessage(message: string, code?: string): str
   return GENERIC_AGENT_CHAT_ERROR;
 }
 
+/** An ingress or gateway answered for the agent: it is starting, or not serving yet. */
+const GATEWAY_STATUSES: ReadonlySet<number> = new Set([502, 503, 504]);
+
+/**
+ * One plain cause for a chat request the server refused without a structured
+ * body (status 0: no answer reached this device). Never a status code, request
+ * id or server text: those go to `console.warn` for diagnosis only.
+ */
+export function agentChatHttpFailureCause(status: number): string {
+  if (status === 0) return ONE_UNREACHABLE;
+  if (GATEWAY_STATUSES.has(status)) return NOT_READY_TO_CHAT;
+  if (status === 401 || status === 403) return "Your session expired. Unlock again, then try again.";
+  if (status === 429) return MODEL_CAPACITY_MESSAGE;
+  if (status >= 500) return "Your private agent did not answer. Try again in a moment.";
+  return "Something went wrong. Try again.";
+}
+
 async function readError(response: Response): Promise<string> {
   const payload = (await response.json().catch(() => null)) as unknown;
   const record = asRecord(payload);
@@ -2174,9 +2198,27 @@ async function readError(response: Response): Promise<string> {
     : record
       ? readString(record, "detail") || readString(record, "message")
       : "";
-  return detail || code
-    ? formatAgentChatErrorMessage(detail, code || undefined)
-    : `Agent chat request failed (${response.status})`;
+  if (detail || code) return formatAgentChatErrorMessage(detail, code || undefined);
+  console.warn("[one-chat] agent chat request failed", {
+    status: response.status,
+    requestId: response.headers.get("x-request-id"),
+  });
+  return agentChatHttpFailureCause(response.status);
+}
+
+/**
+ * The sentence for a failed AG-UI run. @ag-ui/client puts a refused request's
+ * HTTP status on the error; a gateway status with no recognized code means the
+ * agent is not serving yet, which is more useful than the generic sentence.
+ */
+function agentRunFailureMessage(error: Error): string {
+  const message = formatAgentChatErrorMessage(error.message || "", (error as Error & { code?: string }).code);
+  const status = (error as Error & { status?: unknown }).status;
+  if (message !== GENERIC_AGENT_CHAT_ERROR || typeof status !== "number" || !GATEWAY_STATUSES.has(status)) {
+    return message;
+  }
+  console.warn("[one-chat] agent chat run refused", { status });
+  return NOT_READY_TO_CHAT;
 }
 
 /**
@@ -4168,12 +4210,7 @@ async function streamAgentChatAttempt(input: {
       } else if (error instanceof OwnerPodEnrollmentError) {
         failure = new ChatEnrollmentRefusal(error);
       } else {
-        const nextFailure = new Error(
-          formatAgentChatErrorMessage(
-            error.message || "",
-            (error as Error & { code?: string }).code,
-          ),
-        );
+        const nextFailure = new Error(agentRunFailureMessage(error));
         if (typeof httpStatus === "number") {
           Object.assign(nextFailure, { status: httpStatus });
         }
@@ -4543,7 +4580,7 @@ export async function streamAgentIntro(input: {
     },
     onRunFailed: ({ error }) => {
       if (runTerminal || streamLost || failure || input.signal?.aborted) return;
-      failure = new Error(formatAgentChatErrorMessage(error.message || "", (error as Error & { code?: string }).code));
+      failure = new Error(agentRunFailureMessage(error));
       handlers.onError?.(failure.message);
     },
   };
