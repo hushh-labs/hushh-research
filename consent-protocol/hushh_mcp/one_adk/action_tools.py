@@ -2149,13 +2149,53 @@ async def get_location_sharing_history(
     return {"status": "ok", **summary}
 
 
+def _fresh_active_checkin(raw_active: Any) -> dict[str, Any] | None:
+    if not isinstance(raw_active, dict) or raw_active.get("active") is False:
+        return None
+    now = datetime.now(timezone.utc)
+    expires_raw = raw_active.get("expiresAt")
+    remaining_minutes = raw_active.get("remainingMinutes")
+    remaining_label: str | None = None
+    exp_dt = _parse_iso_utc(expires_raw)
+    if exp_dt is not None:
+        secs = int((exp_dt - now).total_seconds())
+        if secs <= 0:
+            return None
+        remaining_minutes = max(1, (secs + 59) // 60)
+    if isinstance(remaining_minutes, int) and remaining_minutes > 0:
+        if remaining_minutes < 60:
+            remaining_label = (
+                f"{remaining_minutes} minute{'s' if remaining_minutes != 1 else ''} left"
+            )
+        else:
+            hrs = remaining_minutes // 60
+            mins = remaining_minutes % 60
+            remaining_label = (
+                f"{hrs}h {mins}m left" if mins else f"{hrs} hour{'s' if hrs != 1 else ''} left"
+            )
+    place = str(raw_active.get("place") or "Nearby venue").strip() or "Nearby venue"
+    return {
+        "active": True,
+        "place": place,
+        "checkedInAt": str(raw_active.get("checkedInAt"))
+        if raw_active.get("checkedInAt")
+        else None,
+        "expiresAt": str(expires_raw) if expires_raw else None,
+        "remainingMinutes": remaining_minutes,
+        "remainingLabel": remaining_label,
+        "kind": str(raw_active.get("kind") or "nearby"),
+    }
+
+
 async def get_location_checkin_history(
     tool_context: ToolContext,
     days: int = 30,
 ) -> dict[str, Any]:
-    """Read the owner's metadata-only check-in history over the past 1-90 days (LOC-053).
+    """Read the owner's live active check-in status AND metadata-only check-in history over the past 1-90 days (LOC-053).
 
-    Returns total count, counts grouped by place label, and recent timestamps
+    Use this for BOTH 'am I checked in anywhere right now?' AND 'show my check-in history'.
+    Returns ``isCheckedIn``, ``activeCheckIn`` (live nearby venue check-in with place and remaining
+    time when active, or None), total count, counts grouped by place label, and recent timestamps
     with zero coordinates.
     """
     user_id, blocked = await _information_read_user_id(tool_context)
@@ -2175,6 +2215,7 @@ async def get_location_checkin_history(
         }
     if pod_summary is not None:
         raw_checkins = pod_summary.get("checkinHistory") or {}
+        active_check_in = _fresh_active_checkin(raw_checkins.get("activeCheckIn"))
         entries = _filter_by_days(list(raw_checkins.get("entries") or []), days=bounded_days)
         by_place: dict[str, int] = {}
         for row in entries:
@@ -2183,6 +2224,8 @@ async def get_location_checkin_history(
         return {
             "status": "ok",
             "days": bounded_days,
+            "isCheckedIn": active_check_in is not None,
+            "activeCheckIn": active_check_in,
             "totalCount": len(entries),
             "byPlace": by_place,
             "entries": entries[:25],
@@ -2199,7 +2242,13 @@ async def get_location_checkin_history(
             "status": "failed",
             "message": "Could not load your check-in history right now.",
         }
-    return {"status": "ok", **summary}
+    active_check_in = _fresh_active_checkin(summary.get("activeCheckIn"))
+    return {
+        "status": "ok",
+        **summary,
+        "isCheckedIn": active_check_in is not None,
+        "activeCheckIn": active_check_in,
+    }
 
 
 async def get_last_sos_summary(tool_context: ToolContext) -> dict[str, Any]:
