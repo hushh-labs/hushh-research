@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -20,8 +21,10 @@ import type {
   PlainLocationPoint,
 } from "@/lib/one-location/types";
 import { LocationChatActionCard } from "./location-chat-action-card";
+import { LocationChatSend } from "./location-chat-send";
 import { LocationChatSharePicker } from "./location-chat-share-picker";
 import { captureChatLocation, chatLocationPermissionIssue, LocationChatPermissionRecovery, type ChatLocationPermissionIssue } from "./location-chat-permission";
+import { locationReviewDecision, type LocationConversationReply } from "@/lib/agent/main-chat-location-conversation";
 
 function normalizeName(value: string): string {
   return value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
@@ -57,24 +60,332 @@ async function loadAudience(token: string, ownerId: string, choices: MainLocatio
   return [...audience.values()];
 }
 
-export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChanged, onFinished, renderPoint, onConversationText }: {
+function formatRemainingTime(expiresAt?: string | null): string | null {
+  if (!expiresAt) return null;
+  const expMs = Date.parse(expiresAt);
+  if (!Number.isFinite(expMs)) return null;
+  const mins = Math.max(1, Math.ceil((expMs - Date.now()) / 60_000));
+  if (mins < 60) return `${mins} min left`;
+  const hrs = Math.floor(mins / 60);
+  const rem = mins % 60;
+  return rem ? `${hrs}h ${rem}m left` : `${hrs} ${hrs === 1 ? "hour" : "hours"} left`;
+}
+
+export function LocationChatCheckIn({ proposal, ownerId, token, capturePoint, sendHost, onBack, onChanged, onFinished, renderPoint, onConversationText, onConversationReply }: {
   proposal: MainLocationProposal;
   ownerId: string;
   token: string;
   vaultKey?: string | null;
   capturePoint: () => Promise<PlainLocationPoint>;
+  sendHost?: HTMLElement | null;
   onBack: () => void;
   onChanged: () => void;
   onFinished?: (finished: boolean) => void;
   renderPoint: (point: PlainLocationPoint) => ReactNode;
   onConversationText?: (text: string) => void;
+  onConversationReply?: (handler: LocationConversationReply | null) => void;
 }) {
+  if (proposal.action === "checkout_nearby") {
+    return (
+      <NearbyCheckout
+        token={token}
+        sendHost={sendHost}
+        onBack={onBack}
+        onChanged={onChanged}
+        onFinished={onFinished}
+        onConversationText={onConversationText}
+        onConversationReply={onConversationReply}
+      />
+    );
+  }
   if (proposal.action === "nearby_check_in") {
     return <NearbyReview token={token} onBack={onBack} onChanged={onChanged} onFinished={onFinished} onConversationText={onConversationText} />;
   }
   return <PrivateCheckIn proposal={proposal} ownerId={ownerId} token={token}
     capturePoint={capturePoint} onBack={onBack} onChanged={onChanged} onFinished={onFinished}
     renderPoint={renderPoint} onConversationText={onConversationText} />;
+}
+
+function NearbyCheckout({ token, sendHost, onBack, onChanged, onFinished, onConversationText, onConversationReply }: {
+  token: string;
+  sendHost?: HTMLElement | null;
+  onBack: () => void;
+  onChanged: () => void;
+  onFinished?: (finished: boolean) => void;
+  onConversationText?: (text: string) => void;
+  onConversationReply?: (handler: LocationConversationReply | null) => void;
+}) {
+  const [phase, setPhase] = useState<"loading" | "active" | "none" | "error" | "checked-out" | "kept" | "switch-to-checkin">("loading");
+  const [placeLabel, setPlaceLabel] = useState<string>("Nearby venue");
+  const [expiresAt, setExpiresAt] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [reloadSeq, setReloadSeq] = useState(0);
+  const mountedRef = useRef(true);
+  const onConversationTextRef = useRef(onConversationText);
+  onConversationTextRef.current = onConversationText;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setPhase("loading");
+    setError(undefined);
+    void (async () => {
+      try {
+        const res = await OneLocationService.getNearbyPresence({ vaultOwnerToken: token });
+        if (!active) return;
+        const presence = res?.presence;
+        const isLive = Boolean(
+          presence &&
+          presence.status === "active" &&
+          (!presence.expiresAt || Date.parse(presence.expiresAt) > Date.now()),
+        );
+        if (isLive && presence) {
+          const label = presence.placeLabel?.trim() || "your current venue";
+          setPlaceLabel(label);
+          setExpiresAt(presence.expiresAt ?? null);
+          setPhase("active");
+          const rem = formatRemainingTime(presence.expiresAt);
+          onConversationTextRef.current?.(
+            `You’re currently checked in at ${label}${rem ? ` (${rem})` : ""}. Ending it removes you from Nearby check-ins right away.`,
+          );
+        } else {
+          setPhase("none");
+          onConversationTextRef.current?.("You’re not checked in anywhere right now.");
+        }
+      } catch (caught) {
+        if (!active) return;
+        const msg = caught instanceof Error ? caught.message : "Couldn’t check your active check-in status right now.";
+        setError(msg);
+        setPhase("error");
+        onConversationTextRef.current?.(msg);
+      }
+    })();
+    return () => { active = false; };
+  }, [reloadSeq, token]);
+
+  useEffect(() => {
+    onFinished?.(phase === "none" || phase === "checked-out" || phase === "kept");
+  }, [onFinished, phase]);
+
+  async function executeCheckout() {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      await OneLocationService.checkoutNearby({ vaultOwnerToken: token });
+      if (!mountedRef.current) return;
+      setPhase("checked-out");
+      onChanged();
+      onConversationTextRef.current?.(`Checked out of ${placeLabel}. Nobody can see your check-in now.`);
+    } catch (caught) {
+      if (!mountedRef.current) return;
+      const msg = caught instanceof Error ? caught.message : "Couldn’t check out right now. Try again.";
+      setError(msg);
+      onConversationTextRef.current?.(msg);
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  }
+
+  function keepCheckIn() {
+    setPhase("kept");
+    onConversationTextRef.current?.(`Kept your check-in at ${placeLabel}.`);
+  }
+
+  useLayoutEffect(() => {
+    if (!onConversationReply || (phase !== "active" && phase !== "error") || busy) return;
+    const handle: LocationConversationReply = (text) => {
+      const cleaned = text.trim().toLowerCase().replace(/[.!]+$/, "");
+      const decision = locationReviewDecision(text);
+      if (phase === "error") {
+        if (decision === "confirm" || /^(?:retry|try again)$/.test(cleaned)) {
+          setReloadSeq((seq) => seq + 1);
+          return true;
+        }
+        if (decision === "cancel") {
+          onBack();
+          return true;
+        }
+        return false;
+      }
+      if (decision === "confirm" || /^(?:check ?out|checkout|end(?: it| check-?in)?|leave)$/.test(cleaned)) {
+        void executeCheckout();
+        return true;
+      }
+      if (decision === "cancel" || /^(?:keep|stay|keep check-?in)$/.test(cleaned)) {
+        keepCheckIn();
+        return true;
+      }
+      return false;
+    };
+    onConversationReply(handle);
+    return () => onConversationReply(null);
+  });
+
+  if (phase === "switch-to-checkin") {
+    return (
+      <NearbyReview
+        token={token}
+        onBack={onBack}
+        onChanged={onChanged}
+        onFinished={onFinished}
+        onConversationText={onConversationText}
+      />
+    );
+  }
+
+  if (onConversationText) {
+    if (phase === "loading") {
+      return (
+        <p role="status" className="text-sm text-muted-foreground">
+          Checking whether you’re checked in anywhere…
+        </p>
+      );
+    }
+    if (phase === "checked-out" || phase === "kept") {
+      return null;
+    }
+    if (phase === "error") {
+      return (
+        <LocationChatSend
+          host={sendHost}
+          label="Try again"
+          busy={busy}
+          onSend={() => setReloadSeq((seq) => seq + 1)}
+          onCancel={onBack}
+        />
+      );
+    }
+    if (phase === "none") {
+      if (!isOneLocationNearbyCheckInAvailable()) return null;
+      const cta = (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="min-h-11 rounded-full px-4"
+            onClick={() => setPhase("switch-to-checkin")}
+          >
+            Check in nearby
+          </Button>
+        </div>
+      );
+      return sendHost ? createPortal(cta, sendHost) : cta;
+    }
+    return (
+      <LocationChatSend
+        host={sendHost}
+        label={error ? "Try again" : "Check out now"}
+        busy={busy}
+        onSend={() => {
+          void executeCheckout();
+        }}
+        onCancel={keepCheckIn}
+      />
+    );
+  }
+
+  if (phase === "loading") {
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "result",
+          title: "Check out",
+          status: "Checking whether you’re checked in anywhere…",
+        }}
+        busy
+      />
+    );
+  }
+
+  if (phase === "checked-out") {
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "result",
+          title: "Checked out",
+          status: `Checked out of ${placeLabel}. Nobody can see your check-in now.`,
+        }}
+      />
+    );
+  }
+
+  if (phase === "kept") {
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "result",
+          title: "Check-in kept",
+          status: `You’re still checked in at ${placeLabel}.`,
+        }}
+      />
+    );
+  }
+
+  if (phase === "error") {
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "recovery",
+          title: "Couldn’t check your check-in",
+          error: error ?? "Couldn’t check your active check-in status right now.",
+          actions: [
+            { id: "retry", label: "Try again", variant: "primary" },
+            { id: "cancel", label: "Close" },
+          ],
+        }}
+        onRecover={(actionId) => {
+          if (actionId === "retry") setReloadSeq((seq) => seq + 1);
+          if (actionId === "cancel") onBack();
+        }}
+      />
+    );
+  }
+
+  if (phase === "none") {
+    return (
+      <LocationChatActionCard
+        model={{
+          phase: "result",
+          title: "Not checked in",
+          status: "You’re not checked in anywhere right now.",
+          actions: isOneLocationNearbyCheckInAvailable()
+            ? [{ id: "check-in-now", label: "Check in nearby", variant: "secondary" }]
+            : undefined,
+        }}
+        onRecover={(actionId) => {
+          if (actionId === "check-in-now") setPhase("switch-to-checkin");
+        }}
+      />
+    );
+  }
+
+  const remaining = formatRemainingTime(expiresAt);
+  return (
+    <LocationChatActionCard
+      model={{
+        phase: "review",
+        title: `Check out of ${placeLabel}`,
+        description: `You’re currently checked in at ${placeLabel}${remaining ? ` (${remaining})` : ""}. Ending it removes you from Nearby check-ins right away.`,
+        confirmLabel: "Check out now",
+        dismissLabel: "Keep check-in",
+        endAt: expiresAt,
+        error,
+      }}
+      busy={busy}
+      onDismiss={keepCheckIn}
+      onConfirm={(_, event) => {
+        if (!event.nativeEvent.isTrusted) return;
+        void executeCheckout();
+      }}
+    />
+  );
 }
 
 function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText }: {
@@ -88,10 +399,13 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
   const [point, setPoint] = useState<PlainLocationPoint | null>(null);
   const [loading, setLoading] = useState(false);
   const [checkedInName, setCheckedInName] = useState<string | null>(null);
+  const [existingExpiresAt, setExistingExpiresAt] = useState<string | null>(null);
+  const [switchingVenue, setSwitchingVenue] = useState(false);
   const [checkedOut, setCheckedOut] = useState(false);
   const [ending, setEnding] = useState(false);
   const [error, setError] = useState<string>();
   const [permissionIssue, setPermissionIssue] = useState<ChatLocationPermissionIssue>(null);
+  const cardHostRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isOneLocationNearbyCheckInAvailable()) return;
@@ -101,6 +415,24 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
     setPermissionIssue(null);
     void (async () => {
       try {
+        const presencePromise =
+          typeof OneLocationService.getNearbyPresence === "function"
+            ? Promise.resolve(OneLocationService.getNearbyPresence({ vaultOwnerToken: token })).catch(() => null)
+            : Promise.resolve(null);
+        const existing = await presencePromise;
+        if (!active) return;
+        const livePresence = existing?.presence;
+        if (
+          !switchingVenue &&
+          livePresence &&
+          livePresence.status === "active" &&
+          (!livePresence.expiresAt || Date.parse(livePresence.expiresAt) > Date.now())
+        ) {
+          setCheckedInName(livePresence.placeLabel?.trim() || "Nearby venue");
+          setExistingExpiresAt(livePresence.expiresAt ?? null);
+          setLoading(false);
+          return;
+        }
         const { point: measured } = await captureChatLocation();
         if (!active) return;
         setPoint(measured);
@@ -128,18 +460,32 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
       }
     })();
     return () => { active = false; };
-  }, [token]);
+  }, [switchingVenue, token]);
+
+  useEffect(() => {
+    if (!places.length) return;
+    const host = cardHostRef.current;
+    if (!host || typeof host.scrollIntoView !== "function") return;
+    const frame = window.requestAnimationFrame(() => {
+      try {
+        host.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      } catch {
+        // Ignore non-browser environments.
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [places.length]);
 
   const nearbyAvailable = isOneLocationNearbyCheckInAvailable();
   useEffect(() => {
-    onFinished?.(Boolean(checkedInName) || !nearbyAvailable);
-  }, [checkedInName, nearbyAvailable, onFinished]);
+    onFinished?.(Boolean(checkedInName && !switchingVenue) || !nearbyAvailable);
+  }, [checkedInName, nearbyAvailable, onFinished, switchingVenue]);
 
   if (!nearbyAvailable) return <LocationChatActionCard model={{
     phase: "result", title: "Nearby check-in", status: "Nearby check-in is unavailable in this app.",
   }} />;
 
-  if (checkedInName) {
+  if (checkedInName && !switchingVenue) {
     if (checkedOut) {
       return <LocationChatActionCard model={{
         phase: "result",
@@ -147,16 +493,25 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
         status: "Check-in ended. Nobody can see it now.",
       }} />;
     }
+    const remaining = formatRemainingTime(existingExpiresAt);
     return <LocationChatActionCard
       model={{
         phase: "active",
         title: "Checked in nearby",
-        status: `Checked in at ${checkedInName}. People checked in nearby see your name and photo.`,
-        actions: [{ id: "end-check-in", label: "End check-in", variant: "secondary" }],
+        status: `Checked in at ${checkedInName}.${remaining ? ` ${remaining} ·` : ""} People checked in nearby see your name and photo.`,
+        endAt: existingExpiresAt,
+        actions: [
+          { id: "end-check-in", label: "End check-in", variant: "secondary" },
+          { id: "switch-venue", label: "Switch venue" },
+        ],
         error,
       }}
       busy={ending}
       onRecover={async (actionId, event) => {
+        if (actionId === "switch-venue") {
+          setSwitchingVenue(true);
+          return;
+        }
         if (actionId !== "end-check-in" || !event.nativeEvent.isTrusted || ending) return;
         setEnding(true);
         setError(undefined);
@@ -174,7 +529,7 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
     />;
   }
 
-  return <>
+  return <div ref={cardHostRef} className="scroll-mb-56 pb-2">
     <LocationChatActionCard model={places.length ? {
       phase: "review",
       title: "Nearby check-in",
@@ -216,6 +571,8 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
         });
         const label = venue.name || venue.text;
         setCheckedInName(label);
+        setExistingExpiresAt(new Date(Date.now() + 60 * 60_000).toISOString());
+        setSwitchingVenue(false);
         onChanged();
         onConversationText?.(`Checked in at ${label}.`);
       } catch (caught) {
@@ -225,7 +582,7 @@ function NearbyReview({ token, onBack, onChanged, onFinished, onConversationText
       }
     }} map={<Button asChild size="sm" variant="outline"><Link href={ROUTES.ONE_LOCATION_CHECK_IN} prefetch={false}>Open check-in</Link></Button>} />
     <LocationChatPermissionRecovery issue={permissionIssue} />
-  </>;
+  </div>;
 }
 
 function PrivateCheckIn({ proposal, ownerId, token, capturePoint, onBack, onChanged, onFinished, renderPoint, onConversationText }: Omit<Parameters<typeof LocationChatCheckIn>[0], "vaultKey">) {
