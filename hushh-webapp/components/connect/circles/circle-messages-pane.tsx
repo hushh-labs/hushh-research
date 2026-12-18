@@ -387,7 +387,7 @@ export function CircleMessagesPane({ active = true, initialCircleId = null, onTh
       (session.circleId === candidateSession?.circleId || !scope.retired.has(session))) : [];
     if (!candidateSession) return current;
     const selected = current.find(session => session.circleId === candidateSession.circleId) ?? candidateSession;
-    return [...current.filter(session => session.circleId !== selected.circleId), selected].slice(-8);
+    return [...current.filter(session => session.circleId !== selected.circleId), selected].slice(-4);
   }, [retained, scope, circles, candidateSession]);
   useEffect(() => {
     setRetained(current => current.scope === scope && current.sessions.length === sessions.length &&

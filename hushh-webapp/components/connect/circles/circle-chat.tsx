@@ -265,6 +265,7 @@ export function CircleChat({ session, circleName, initialOpen = false, onOpenInt
               value=""
               onChange={() => false}
               onSend={() => undefined}
+              maxLength={MAX_CHAT_TEXT}
               visible={open && paneActive}
               sendDisabled
               showSend={false}
