@@ -215,7 +215,6 @@ async def test_stock_debate_reports_only_observed_evidence(monkeypatch, evidence
     from hushh_mcp.one_adk import finance_domain_toolset as domain
     from hushh_mcp.one_adk.native_chat_output import project_post_tool_a2ui_surfaces
 
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     lookup = AsyncMock(return_value={"ticker": "AMD", "status": "ok", **evidence})
     monkeypatch.setattr(domain, "get_cached_stock_verdict", lookup)
     monkeypatch.setattr(domain, "fetch_shared_sec_facts", AsyncMock(return_value=None))
@@ -258,7 +257,6 @@ async def test_stock_review_requires_owner_and_never_promotes_legacy_defaults(mo
     from hushh_mcp.one_adk import finance_domain_toolset as domain
     from hushh_mcp.one_adk.native_chat_output import project_post_tool_a2ui_surfaces
 
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     lookup = AsyncMock()
     monkeypatch.setattr(domain, "get_cached_stock_verdict", lookup)
     context = SimpleNamespace(

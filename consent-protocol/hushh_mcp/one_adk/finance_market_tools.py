@@ -220,16 +220,7 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
             "message": "Pass one or more ticker symbols, for example NVDA.",
         }
 
-    from hushh_mcp.one_adk.finance_accelerator_plugin import consume_active_finance_prefetch
-
-    prefetched = await consume_active_finance_prefetch("yahoo_quote_fast")
-    prefetched_by_sym: dict[str, dict[str, Any]] = {}
-    if isinstance(prefetched, dict) and isinstance(prefetched.get("quotes"), list):
-        for row in prefetched["quotes"]:
-            if isinstance(row, dict) and isinstance(row.get("ticker"), str):
-                prefetched_by_sym[row["ticker"].upper()] = row
-
-    remaining = [sym for sym in symbols if sym not in prefetched_by_sym]
+    remaining = list(symbols)
     fetched_by_sym: dict[str, dict[str, Any]] = {}
     live_fetcher_active = fetch_market_data.__module__ == "hushh_mcp.operons.finance.fetchers"
     if remaining:
@@ -267,11 +258,7 @@ async def get_market_quotes(tickers: list[str]) -> dict[str, Any]:
                 if row is not None:
                     fetched_by_sym[row["ticker"]] = row
 
-    quotes = [
-        prefetched_by_sym[sym] if sym in prefetched_by_sym else fetched_by_sym[sym]
-        for sym in symbols
-        if sym in prefetched_by_sym or sym in fetched_by_sym
-    ]
+    quotes = [fetched_by_sym[sym] for sym in symbols if sym in fetched_by_sym]
     if live_fetcher_active and quotes and len(quotes) <= 4:
         quotes = list(await asyncio.gather(*(_enrich_quote_with_company_facts(q) for q in quotes)))
     resolved = {row["ticker"] for row in quotes}
@@ -696,22 +683,6 @@ async def get_cached_stock_verdict(ticker: str) -> dict[str, Any]:
             "message": "Pass one ticker symbol, for example NVDA.",
         }
     symbol = symbols[0]
-    from hushh_mcp.one_adk.finance_accelerator_plugin import consume_active_finance_prefetch
-
-    prefetched_verdict = await consume_active_finance_prefetch("renaissance_verdict")
-    if (
-        isinstance(prefetched_verdict, dict)
-        and prefetched_verdict.get("status") == "ok"
-        and str(prefetched_verdict.get("ticker") or "").upper() == symbol
-    ):
-        result = dict(prefetched_verdict)
-        if not isinstance(result.get("preliminary_decision"), dict):
-            result["preliminary_decision"] = _build_preliminary_decision(
-                symbol,
-                result.get("quote") if isinstance(result.get("quote"), dict) else None,
-                result.get("screening") if isinstance(result.get("screening"), dict) else None,
-            )
-        return result
     quote, screening = await asyncio.gather(
         _fetch_quote(symbol),
         _fetch_screening_verdict(symbol),

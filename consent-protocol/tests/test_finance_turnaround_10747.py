@@ -588,7 +588,7 @@ async def test_yahoo_chart_403_falls_back_to_query2_and_quote_row_preserves_none
     assert normalized["as_of"] == rows[0]["quoted_at"]
 
 
-def test_native_chat_projects_one_finance_card_without_changing_the_tool_result(monkeypatch):
+def test_native_chat_projects_one_finance_card_without_changing_the_tool_result():
     import json
 
     from google.adk.events import Event
@@ -611,10 +611,6 @@ def test_native_chat_projects_one_finance_card_without_changing_the_tool_result(
         ),
     )
     original = event.model_dump()
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
-    assert encode_native_chat_output(event) == b""
-
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     frame = json.loads(encode_native_chat_output(event).removeprefix(b"data: "))
     [part] = frame["content"]["parts"]
     response = part["functionResponse"]
@@ -627,7 +623,7 @@ def test_native_chat_projects_one_finance_card_without_changing_the_tool_result(
     assert event.model_dump() == original
 
 
-def test_tool_scoping_suppresses_legacy_finance_cards_and_preserves_declaration_order(monkeypatch):
+def test_tool_scoping_suppresses_legacy_finance_cards_and_preserves_declaration_order():
     from types import SimpleNamespace
 
     from google.genai import types as genai_types
@@ -656,23 +652,14 @@ def test_tool_scoping_suppresses_legacy_finance_cards_and_preserves_declaration_
             config=SimpleNamespace(tools=[genai_types.Tool(function_declarations=decls)]),
         )
 
-    # Negative control: flag OFF leaves declarations untouched.
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
-    req_off = _make_request()
-    scope_leaf_tools_before_model(
-        SimpleNamespace(state={"temp:one_native_visual_chat": True}), req_off
-    )
-    assert len(req_off.config.tools[0].function_declarations) == 8
-
     # Negative control: non-visual chat leaves declarations untouched.
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     req_non_visual = _make_request()
     scope_leaf_tools_before_model(
         SimpleNamespace(state={"temp:one_native_visual_chat": False}), req_non_visual
     )
     assert len(req_non_visual.config.tools[0].function_declarations) == 8
 
-    # Flag ON + STATE_NATIVE_VISUAL_CHAT removes all 4 legacy show_* tools in exact order.
+    # STATE_NATIVE_VISUAL_CHAT removes all 4 legacy show_* tools in exact order.
     req_on = _make_request()
     scope_leaf_tools_before_model(
         SimpleNamespace(state={"temp:one_native_visual_chat": True}), req_on
@@ -689,220 +676,10 @@ def test_tool_scoping_suppresses_legacy_finance_cards_and_preserves_declaration_
 
 
 @pytest.mark.asyncio
-async def test_finance_semantic_prerouter_baking_principle9_and_prefetch_cancellation(
-    monkeypatch, tmp_path
-):
-    import asyncio
-    import json
-    import math
-    import time
-    from types import SimpleNamespace
-
-    from google.genai import types as genai_types
-
-    from hushh_mcp.one_adk import agui_turn_timing
-    from hushh_mcp.one_adk.finance_accelerator_plugin import (
-        FinanceLatencyBudgetPlugin,
-        FinanceSemanticAcceleratorPlugin,
-    )
-    from hushh_mcp.one_adk.prompt_kernel import (
-        STATE_FINANCE_LAYER3_PREWARM,
-        build_one_instruction_blocks,
-    )
-    from hushh_mcp.one_adk.semantic_prerouter import (
-        FINANCE_ROUTE_SPECS,
-        FinanceSemanticPreRouter,
-        load_baked_finance_vectors,
-        write_baked_finance_vectors,
-    )
-
-    dim = len(FINANCE_ROUTE_SPECS) + 1
-    route_index = {spec.route_id: idx for idx, spec in enumerate(FINANCE_ROUTE_SPECS)}
-
-    class _CoordinateFinanceEncoder:
-        def __call__(self, docs: list[str]) -> list[list[float]]:
-            out: list[list[float]] = []
-            for doc in docs:
-                vec = [0.0] * dim
-                matched = False
-                for spec in FINANCE_ROUTE_SPECS:
-                    if doc in spec.exemplars:
-                        vec[route_index[spec.route_id]] = 1.0
-                        matched = True
-                        break
-                if not matched:
-                    lower = doc.lower()
-                    if "nvda" in lower and "email" in lower:
-                        vec[route_index["finance.market_quote"]] = 0.96
-                        vec[dim - 1] = 0.28
-                    elif "full debate" in lower:
-                        vec[route_index["finance.stock_verdict_debate"]] = 1.0
-                    elif "apple pay" in lower:
-                        vec[route_index["finance.wallet_cards"]] = 1.0
-                    elif "weekly money" in lower:
-                        vec[route_index["finance.cross_domain_money"]] = 1.0
-                    else:
-                        vec[dim - 1] = 1.0
-                norm = math.sqrt(sum(v * v for v in vec)) or 1.0
-                out.append([v / norm for v in vec])
-            return out
-
-    encoder = _CoordinateFinanceEncoder()
-    # 1. Build-time SHA-256 vector baking + tamper-detection negative control.
-    vectors_path = tmp_path / "finance-router-vectors.v1.json"
-    vectors_by_route = {
-        spec.route_id: encoder(list(spec.exemplars)) for spec in FINANCE_ROUTE_SPECS
-    }
-    checksum = write_baked_finance_vectors(vectors_path, vectors_by_route=vectors_by_route)
-    loaded = load_baked_finance_vectors(vectors_path)
-    assert loaded is not None and loaded.artifact_sha256 == checksum
-
-    tampered_path = tmp_path / "tampered.json"
-    raw = json.loads(vectors_path.read_text(encoding="utf-8"))
-    raw["vectors"][0][0] = 0.123456
-    tampered_path.write_text(json.dumps(raw), encoding="utf-8")
-    assert load_baked_finance_vectors(tampered_path) is None
-
-    # 2. Sub-15ms classification, adaptive ThinkingConfig, wallet no-prefetch, Phase 4 gating.
-    router = FinanceSemanticPreRouter(encoder=encoder, vectors_path=vectors_path)
-    quote_decision = await router.classify("check NVDA and email Neelesh")
-    assert quote_decision.matched
-    assert quote_decision.route_id == "finance.market_quote"
-    assert quote_decision.thinking_level == "MINIMAL"
-    assert "NVDA" in quote_decision.extracted_tickers
-    assert quote_decision.elapsed_ms < 15.0
-
-    debate_decision = await router.classify("run a full debate on AAPL")
-    assert debate_decision.route_id == "finance.stock_verdict_debate"
-    assert debate_decision.thinking_level == "MEDIUM"
-    assert "FinanceStockPreview for confirmation" in debate_decision.layer3_slice
-
-    wallet_decision = await router.classify("can I sync Apple Pay?")
-    assert wallet_decision.route_id == "finance.wallet_cards"
-    assert wallet_decision.thinking_level == "MINIMAL"
-    assert wallet_decision.prefetch_targets == ()
-
-    # Phase 4 cross-domain route stays closed when flywheel is disabled.
-    assert not (
-        await router.classify("give me my weekly money summary", allow_phase4_flywheel=False)
-    ).matched
-    assert (
-        await router.classify("give me my weekly money summary", allow_phase4_flywheel=True)
-    ).route_id == "finance.cross_domain_money"
-
-    # Non-finance query falls back cleanly without false positive.
-    unmatched = await router.classify("write a poem about mountains")
-    assert not unmatched.matched and unmatched.fallback_reason == "low_confidence"
-
-    # 3. Principle 9 non-hiding + Layer 1 byte-stability + shield-free prefetch cancellation.
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
-    cancelled_event = asyncio.Event()
-    started_event = asyncio.Event()
-
-    async def _slow_quote_prefetch(_owner: str, _decision):
-        started_event.set()
-        try:
-            await asyncio.sleep(30)
-        except asyncio.CancelledError:
-            cancelled_event.set()
-            raise
-
-    plugin = FinanceSemanticAcceleratorPlugin(
-        router=router,
-        prefetchers={"yahoo_quote_fast": _slow_quote_prefetch},
-    )
-    budget_plugin = FinanceLatencyBudgetPlugin()
-
-    timing = agui_turn_timing.TurnTiming(head="one", run="prer0001", started_at=time.perf_counter())
-    token = agui_turn_timing._CURRENT_TURN.set(timing)
-    try:
-        session_state: dict[str, object] = {"hussh:user_id": "owner-1"}
-        inv_ctx = SimpleNamespace(
-            invocation_id="inv-finance-1",
-            user_content=SimpleNamespace(
-                parts=[SimpleNamespace(text="check NVDA and email Neelesh")]
-            ),
-            session=SimpleNamespace(user_id="owner-1", state=session_state),
-        )
-        await plugin.before_run_callback(invocation_context=inv_ctx)
-        await asyncio.wait_for(started_event.wait(), timeout=2.0)
-
-        assert STATE_FINANCE_LAYER3_PREWARM in session_state
-        assert timing.preroute_route == "finance.market_quote"
-        assert timing.preroute_score >= 0.78
-
-        # Layer 1 stable prompt stays 100% byte-identical with or without Layer 3 prewarm.
-        blocks_without = build_one_instruction_blocks(
-            SimpleNamespace(
-                state={"hussh:user_id": "owner-1", "temp:one_execution_surface": "typed_chat"}
-            ),
-            base_text_identity="One text identity",
-            base_voice_identity="One voice identity",
-        )
-        blocks_with = build_one_instruction_blocks(
-            SimpleNamespace(
-                state={
-                    "hussh:user_id": "owner-1",
-                    "temp:one_execution_surface": "typed_chat",
-                    STATE_FINANCE_LAYER3_PREWARM: session_state[STATE_FINANCE_LAYER3_PREWARM],
-                }
-            ),
-            base_text_identity="One text identity",
-            base_voice_identity="One voice identity",
-        )
-        assert blocks_with.stable == blocks_without.stable
-        assert "[PRE-WARMED L2 FINANCE SLICE: market_quote]" in blocks_with.volatile
-
-        # Principle 9: non-Finance tools (Mail, Calendar, Drive) stay 100% visible!
-        all_tools = [
-            "get_market_quotes",
-            "gmail_search_mail",
-            "calendar_events",
-            "read_google_drive",
-        ]
-        decls = [genai_types.FunctionDeclaration(name=n, description=n) for n in all_tools]
-        llm_req = SimpleNamespace(
-            config=SimpleNamespace(
-                system_instruction="BYTE_STABLE_LAYER_1",
-                thinking_config=None,
-                tools=[genai_types.Tool(function_declarations=decls)],
-            )
-        )
-        await plugin.before_model_callback(
-            callback_context=SimpleNamespace(invocation_id="inv-finance-1"),
-            llm_request=llm_req,
-        )
-        assert llm_req.config.system_instruction == "BYTE_STABLE_LAYER_1"
-        assert [d.name for d in llm_req.config.tools[0].function_declarations] == all_tools
-        assert timing.thinking_level == "MINIMAL"
-
-        # LatencyBudgetPlugin records stage timings cleanly.
-        tctx = SimpleNamespace(function_call_id="call-q-1")
-        await budget_plugin.before_tool_callback(
-            tool=SimpleNamespace(name="get_market_quotes"), tool_args={}, tool_context=tctx
-        )
-        await asyncio.sleep(0.01)
-        await budget_plugin.after_tool_callback(
-            tool=SimpleNamespace(name="get_market_quotes"),
-            tool_args={},
-            tool_context=tctx,
-            result={"status": "ok"},
-        )
-        assert timing.quote_fetch_ms >= 5.0
-
-        # Unused prefetch task is cancelled cleanly on after_run_callback.
-        await plugin.after_run_callback(invocation_context=inv_ctx)
-        await asyncio.wait_for(cancelled_event.wait(), timeout=2.0)
-        assert STATE_FINANCE_LAYER3_PREWARM not in session_state
-    finally:
-        agui_turn_timing._CURRENT_TURN.reset(token)
-
-
-@pytest.mark.asyncio
 async def test_pr2b_sentinel_context_cache_consent_safe_compaction_and_stub_retirement(
     monkeypatch,
 ):
-    """PR-2B: Sentinel cache opt-in, consent-safe compaction negative controls, 4-plugin order, retired stubs."""
+    """PR-2B: Sentinel cache opt-in, consent-safe compaction negative controls, plugin order, retired stubs."""
     from types import SimpleNamespace
 
     from google.adk.agents import LlmAgent
@@ -912,10 +689,6 @@ async def test_pr2b_sentinel_context_cache_consent_safe_compaction_and_stub_reti
 
     from hushh_mcp.one_adk import agent_tree, chat_adk_app
     from hushh_mcp.one_adk.consent_safe_summarizer import ConsentSafeEventSummarizer
-    from hushh_mcp.one_adk.finance_accelerator_plugin import (
-        FinanceLatencyBudgetPlugin,
-        FinanceSemanticAcceleratorPlugin,
-    )
     from hushh_mcp.one_adk.multimodal_attachments import PodMultimodalAttachmentPlugin
     from hushh_mcp.one_adk.tool_retry_plugin import SafeSchemaRetryToolPlugin
 
@@ -949,8 +722,7 @@ async def test_pr2b_sentinel_context_cache_consent_safe_compaction_and_stub_reti
     assert chat_adk_app._adk_context_cache_config(dummy_root) is None
     monkeypatch.delenv("HUSHH_ADK_CONTEXT_CACHE_DISABLED", raising=False)
 
-    # 3. build_native_visual_chat_app wires the finance plugins & ConsentSafeEventSummarizer.
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    # 3. build_native_visual_chat_app wires the base plugins & ConsentSafeEventSummarizer.
     monkeypatch.setenv("HUSHH_ADK_EVENTS_COMPACTION_FORCE_TEST", "1")
     monkeypatch.delenv("HUSHH_ADK_EVENTS_COMPACTION_DISABLED", raising=False)
     root = LlmAgent(name="one", model="gemini-2.5-flash", instruction="Test root")
@@ -960,8 +732,6 @@ async def test_pr2b_sentinel_context_cache_consent_safe_compaction_and_stub_reti
     assert plugin_types == [
         SafeSchemaRetryToolPlugin,
         PodMultimodalAttachmentPlugin,
-        FinanceSemanticAcceleratorPlugin,
-        FinanceLatencyBudgetPlugin,
     ]
     assert app.events_compaction_config is not None
     assert app.events_compaction_config.compaction_interval == 12
@@ -1079,17 +849,8 @@ async def test_pr3a_finance_domain_toolset_optimizer_brochure_wallet_and_a2ui(mo
     toolset = fdt.FinanceDomainToolset()
     # Exercise the ENVIRONMENT fallback even on an activated local Dev profile.
     monkeypatch.delenv("HUSHH_DEPLOY_ENV", raising=False)
-    # Flag OFF in Production (and via instant kill-switch in UAT) -> returns empty tool list.
+    # Finance tools are present in every environment, Production included.
     monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)
-    assert await toolset.get_tools() == []
-
-    monkeypatch.setenv("ENVIRONMENT", "uat")
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "false")
-    assert await toolset.get_tools() == []
-
-    # Default ON in UAT (or explicit true) -> returns full 1-hop Finance toolset.
-    monkeypatch.delenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", raising=False)
     tools = await toolset.get_tools()
     tool_names = {t.name for t in tools}
     assert {
@@ -1390,7 +1151,6 @@ async def test_ephemeral_browser_portfolio_mirror_bridges_to_optimizer_with_owne
     )
     from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
 
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
 
     # Before any portfolio read, device-bridge-enabled turn requests read_portfolio_context instead of failing.
@@ -1482,43 +1242,14 @@ async def test_live_uat_fixes_thinking_coercion_ha1_owner_and_real_sparkline(mon
     from google.genai import types as genai_types
 
     from hushh_mcp.one_adk import finance_domain_toolset as fdt
-    from hushh_mcp.one_adk.finance_accelerator_plugin import (
-        FinanceSemanticAcceleratorPlugin,
-        _TurnPrefetchState,
-    )
     from hushh_mcp.one_adk.morphy_a2ui import build_stock_preview_surface
     from hushh_mcp.one_adk.native_chat_output import _finance_tool_a2ui_surfaces
-    from hushh_mcp.one_adk.semantic_prerouter import FinancePreRouteDecision
-
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
+    from hushh_mcp.runtime_providers.gemini_config import thinking_config_for
 
     # 1. MINIMAL thinking level is coerced to LOW for gemini-4-hydrogen (never rejected by Vertex).
-    plugin = FinanceSemanticAcceleratorPlugin()
-    plugin._turns["inv-h4"] = _TurnPrefetchState(
-        owner_id="uid-1",
-        decision=FinancePreRouteDecision(
-            route_id="finance.market_quote",
-            matched_routes=("finance.market_quote",),
-            score=0.95,
-            threshold=0.78,
-            thinking_level="MINIMAL",
-            layer3_slice="",
-            prefetch_targets=(),
-            extracted_tickers=("NVDA", "AAPL"),
-            elapsed_ms=0.2,
-            fallback_reason=None,
-        ),
-    )
-    llm_req = SimpleNamespace(
-        model="gemini-4-hydrogen",
-        config=SimpleNamespace(thinking_config=None),
-    )
-    await plugin.before_model_callback(
-        callback_context=SimpleNamespace(invocation_id="inv-h4"),
-        llm_request=llm_req,
-    )
-    assert llm_req.config.thinking_config is not None
-    assert llm_req.config.thinking_config.thinking_level == genai_types.ThinkingLevel.LOW
+    coerced = thinking_config_for("gemini-4-hydrogen", "MINIMAL", genai_types)
+    assert coerced is not None
+    assert coerced.thinking_level == genai_types.ThinkingLevel.LOW
 
     # 2. Live warm-pool pod HUSSH_ID=ha1_... does not falsely trigger owner_mismatch for Firebase UID.
     monkeypatch.setenv("HUSSH_POD_MODE", "1")
@@ -1581,13 +1312,13 @@ async def test_uat_live_fixes_portfolio_routing_advisor_table_and_wallet_directi
     from types import SimpleNamespace
 
     from hushh_mcp.one_adk import finance_domain_toolset as fdt
-    from hushh_mcp.one_adk.finance_accelerator_plugin import STATE_FINANCE_ROUTE_ID
     from hushh_mcp.one_adk.native_chat_output import (
         _client_directive_frames,
         _finance_tool_a2ui_surfaces,
         project_durable_post_tool_a2ui_surfaces,
     )
     from hushh_mcp.one_adk.native_portfolio_context import (
+        STATE_PORTFOLIO_OPTIMIZER_REQUESTED,
         STATE_PORTFOLIO_THREAD_ID,
         _maybe_stage_optimizer_surface,
         cache_ephemeral_portfolio_mirror,
@@ -1595,7 +1326,6 @@ async def test_uat_live_fixes_portfolio_routing_advisor_table_and_wallet_directi
     )
     from hushh_mcp.one_adk.portfolio_context_contract import STATE_PORTFOLIO_CONTEXT_ENABLED
 
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
     monkeypatch.setenv("HUSSH_POD_MODE", "0")
 
     # 1. Cold and warm device-bridge turns expose identical byte-stable Finance tool declarations
@@ -1690,8 +1420,9 @@ async def test_uat_live_fixes_portfolio_routing_advisor_table_and_wallet_directi
     warm_names = [t.name for t in await toolset.get_tools(cold_ro)]
     assert warm_names == cold_names
 
-    # Cold portfolio_optimize route stages one-shot PortfolioOptimizerSurface for live SSE only.
-    opt_ctx = SimpleNamespace(state={STATE_FINANCE_ROUTE_ID: "finance.portfolio_optimize"})
+    # A read the optimizer asked for stages one-shot PortfolioOptimizerSurface for live SSE only.
+    assert _maybe_stage_optimizer_surface(SimpleNamespace(state={}), merged, "call-x") is None
+    opt_ctx = SimpleNamespace(state={STATE_PORTFOLIO_OPTIMIZER_REQUESTED: True})
     call_id = _maybe_stage_optimizer_surface(opt_ctx, merged, "call-opt-q4")
     assert call_id == "call-opt-q4"
     # Durable history remains strictly PII-free (SavedPortfolio only, never raw optimizer payload).
@@ -1971,95 +1702,19 @@ def test_wave1_symbol_scoped_404_cooldown_and_retry_after_parsing():
 async def test_wave1_accelerator_prefetch_openai_safety_brochure_fees_and_compaction_scrub(
     monkeypatch,
 ):
-    """Wave 1 (#10829/#10926): Prefetch consumption, non-Gemini ThinkingConfig safety, fee coercion, and compaction scrub."""
-    from types import SimpleNamespace
-
+    """Wave 1 (#10829/#10926): fee coercion and compaction scrub."""
     from google.adk.events.event import Event
     from google.adk.events.event_actions import EventActions
     from google.genai import types as genai_types
 
     from hushh_mcp.one_adk.consent_safe_summarizer import scrub_events_for_compaction
-    from hushh_mcp.one_adk.finance_accelerator_plugin import (
-        FinanceSemanticAcceleratorPlugin,
-        consume_active_finance_prefetch,
-    )
     from hushh_mcp.one_adk.finance_domain_toolset import _coerce_string_list
-    from hushh_mcp.one_adk.semantic_prerouter import FinancePreRouteDecision
-
-    monkeypatch.setenv("ONE_FINANCE_CHAT_SEMANTIC_BRAIN", "true")
 
     # 1. _coerce_string_list splits comma/semicolon strings into phrases instead of single characters.
     assert _coerce_string_list("1.00% AUM up to $2M, $250/hr planning", limit=8) == [
         "1.00% AUM up to $2M",
         "$250/hr planning",
     ]
-
-    # 2. FinanceSemanticAcceleratorPlugin deduplicates shared Pod PKM prefetch, delivers quotes to tools,
-    # and skips Gemini ThinkingConfig cleanly on non-Gemini / BYOK OpenAI models (negative control).
-    pkm_calls = 0
-
-    async def _fake_quote_prefetch(_owner_id: str, _dec: FinancePreRouteDecision):
-        # Verify deadlock guard: calling consume_active_finance_prefetch inside prefetch returns None immediately.
-        assert await consume_active_finance_prefetch("public_quotes") is None
-        return {"NVDA": {"symbol": "NVDA", "price": 141.75}}
-
-    async def _fake_pkm_prefetch(_owner_id: str, _dec: FinancePreRouteDecision):
-        nonlocal pkm_calls
-        pkm_calls += 1
-        return {"portfolio_snapshot": {"total_value": 100_000}}
-
-    class _StaticRouter:
-        async def classify(self, _query: str, *, allow_phase4_flywheel: bool = False):
-            return FinancePreRouteDecision(
-                route_id="finance.market_quote",
-                matched_routes=("finance.market_quote",),
-                score=0.94,
-                threshold=0.78,
-                thinking_level="LOW",
-                layer3_slice="market_quote",
-                prefetch_targets=("public_quotes", "pod_pkm_portfolio"),
-                extracted_tickers=("NVDA",),
-                elapsed_ms=1.2,
-            )
-
-    plugin = FinanceSemanticAcceleratorPlugin(
-        router=_StaticRouter(),  # type: ignore[arg-type]
-        prefetchers={
-            "public_quotes": _fake_quote_prefetch,
-            "pod_pkm_portfolio": _fake_pkm_prefetch,
-        },
-    )
-    inv_ctx = SimpleNamespace(
-        invocation_id="inv-wave1-test",
-        user_id="owner-wave1",
-        user_content=genai_types.Content(
-            role="user", parts=[genai_types.Part.from_text(text="NVDA live quote")]
-        ),
-        session=SimpleNamespace(user_id="owner-wave1", state={"hussh:user_id": "owner-wave1"}),
-    )
-    await plugin.before_run_callback(invocation_context=inv_ctx)
-
-    # Negative control: BYOK/Managed OpenAI model must NOT receive Gemini ThinkingConfig.
-    openai_req = SimpleNamespace(model="gpt-4o", config=genai_types.GenerateContentConfig())
-    await plugin.before_model_callback(
-        callback_context=SimpleNamespace(invocation_id="inv-wave1-test"),
-        llm_request=openai_req,
-    )
-    assert openai_req.config.thinking_config is None
-
-    # Positive control: supported Gemini 4 model DOES receive ThinkingConfig, and tool consumes prefetched quote.
-    gemini_req = SimpleNamespace(
-        model="gemini-4-hydrogen", config=genai_types.GenerateContentConfig()
-    )
-    await plugin.before_model_callback(
-        callback_context=SimpleNamespace(invocation_id="inv-wave1-test"),
-        llm_request=gemini_req,
-    )
-    assert gemini_req.config.thinking_config is not None
-    prefetched = await consume_active_finance_prefetch("public_quotes")
-    assert prefetched == {"NVDA": {"symbol": "NVDA", "price": 141.75}}
-    assert pkm_calls == 1
-    await plugin.after_run_callback(invocation_context=inv_ctx)
 
     # 3. ConsentSafeEventSummarizer drops private Pod finance tool invocations while keeping public market turns.
     private_inv_event = Event(
