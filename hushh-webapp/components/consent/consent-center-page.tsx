@@ -2229,7 +2229,14 @@ function ConsentSurfaceListSection({
             })}
       </div>
       {pagination ? (
-        <div className="shrink-0">
+        // Pagination rides above the Talk to One bar and the navigation while
+        // the list is on screen (QA C12: "Page 1 of 2" was hidden below the
+        // fold). The shared sticky inset is the bottom chrome the scroll root
+        // does not already reserve, so this needs no bar geometry of its own.
+        <div
+          data-consent-pagination="sticky"
+          className="sticky bottom-[var(--app-sticky-bottom-offset,0px)] z-10 shrink-0 bg-[color:var(--app-card-surface-default-solid)]"
+        >
           <PaginatedListFooter
             buttonSize="action"
             page={pagination.page}
@@ -4137,7 +4144,9 @@ export function ConsentCenterPage() {
               <SettingsGroup
                 embedded
                 separatorInset
-                shellClassName="flex min-h-0 flex-col"
+                // Clip, not hidden: a hidden overflow makes the card the
+                // sticky pagination's scroll container, pinning it nowhere.
+                shellClassName="flex min-h-0 flex-col supports-[overflow:clip]:overflow-clip"
                 contentClassName="flex min-h-0 flex-col"
               >
                 <div className="flex min-h-14 items-center gap-2 border-b border-[color:var(--app-card-border-standard)]/45 px-3 py-2">
