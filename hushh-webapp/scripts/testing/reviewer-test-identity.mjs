@@ -171,3 +171,114 @@ export function resolveReviewerCounterpartIdentity({
     passphraseSourceKey: passphraseMatch?.key || "",
   };
 }
+
+// Test surface map: which account each test surface is signed into, so
+// automation never stops to ask the developer for a user or passphrase.
+// Keys: HUSHH_TEST_SURFACE_<NAME>_{UID,VAULT_PASSPHRASE,ENV,DEVICE,ORIGIN}.
+// A surface without its own UID uses the canonical reviewer pair. Values are
+// never logged; error messages name keys only.
+export const TEST_SURFACES = Object.freeze(["IPHONE", "SIMULATOR", "ANDROID", "BROWSER"]);
+const TEST_SURFACE_ENVIRONMENTS = Object.freeze(["dev", "uat", "prod"]);
+const UID_PATTERN = /^[^\s'"`\\$]{1,128}$/;
+const DEVICE_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
+
+export function testSurfaceKey(surface, field) {
+  return `HUSHH_TEST_SURFACE_${surface}_${field}`;
+}
+
+export function normalizeTestSurfaceName(surface) {
+  const name = String(surface || "").trim().toUpperCase();
+  if (!TEST_SURFACES.includes(name)) {
+    throw new Error(
+      `unknown test surface "${String(surface || "")}"; expected one of ${TEST_SURFACES.join(", ")}.`
+    );
+  }
+  return name;
+}
+
+function validateOrigin(key, value) {
+  let parsed;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new Error(`${key} must be an exact http(s) origin such as http://localhost:3000.`);
+  }
+  if (!/^https?:$/.test(parsed.protocol) || parsed.origin !== value) {
+    throw new Error(`${key} must be an exact http(s) origin such as http://localhost:3000.`);
+  }
+  return value;
+}
+
+/**
+ * Resolve the account a test surface is signed into.
+ *
+ * Order: the surface's own HUSHH_TEST_SURFACE_<NAME>_UID and
+ * _VAULT_PASSPHRASE (process.env, then envFiles); when the surface has no UID,
+ * the canonical reviewer pair via resolveReviewerTestIdentity. A surface pair
+ * is never mixed with the reviewer pair: a surface passphrase without its UID,
+ * or a surface UID without its passphrase (when required), is rejected.
+ * Optional _ENV (dev|uat|prod), _DEVICE (UDID or adb serial) and _ORIGIN
+ * (exact http(s) origin) apply in both cases.
+ */
+export function resolveTestSurfaceIdentity({
+  surface,
+  envFiles = [],
+  requireVaultPassphrase = true,
+} = {}) {
+  const name = normalizeTestSurfaceName(surface);
+  const sources = buildSources(envFiles);
+  const read = (field) => lookupValue({ sources, keys: [testSurfaceKey(name, field)] });
+
+  const uidMatch = read("UID");
+  const passphraseMatch = read("VAULT_PASSPHRASE");
+  const environment = read("ENV")?.value || "";
+  const device = read("DEVICE")?.value || "";
+  const origin = read("ORIGIN")?.value || "";
+
+  if (environment && !TEST_SURFACE_ENVIRONMENTS.includes(environment)) {
+    throw new Error(
+      `${testSurfaceKey(name, "ENV")} must be one of ${TEST_SURFACE_ENVIRONMENTS.join(", ")}.`
+    );
+  }
+  if (device && !DEVICE_PATTERN.test(device)) {
+    throw new Error(`${testSurfaceKey(name, "DEVICE")} must be a device UDID or adb serial.`);
+  }
+  if (origin) validateOrigin(testSurfaceKey(name, "ORIGIN"), origin);
+
+  const placement = { surface: name, environment, device, origin };
+
+  if (!uidMatch) {
+    if (passphraseMatch) {
+      throw new Error(
+        `${testSurfaceKey(name, "VAULT_PASSPHRASE")} is set without ${testSurfaceKey(
+          name,
+          "UID"
+        )}; a surface passphrase is never paired with another account.`
+      );
+    }
+    const reviewer = resolveReviewerTestIdentity({ envFiles, requireVaultPassphrase });
+    return { ...placement, ...reviewer, fallbackToReviewer: true };
+  }
+
+  if (!UID_PATTERN.test(uidMatch.value)) {
+    throw new Error(`${testSurfaceKey(name, "UID")} must be a single account id without spaces or quotes.`);
+  }
+  if (requireVaultPassphrase && !passphraseMatch) {
+    throw new Error(
+      `${testSurfaceKey(name, "UID")} is set without ${testSurfaceKey(
+        name,
+        "VAULT_PASSPHRASE"
+      )}; set both or neither.`
+    );
+  }
+
+  return {
+    ...placement,
+    reviewerUid: uidMatch.value,
+    reviewerVaultPassphrase: passphraseMatch?.value || "",
+    uidSourceKey: uidMatch.key,
+    passphraseSourceKey: passphraseMatch?.key || "",
+    deprecatedAliasesUsed: [],
+    fallbackToReviewer: false,
+  };
+}
