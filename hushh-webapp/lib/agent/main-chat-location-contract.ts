@@ -5,7 +5,7 @@ export const MAIN_CHAT_LOCATION_ENABLED = process.env.NEXT_PUBLIC_ONE_MAIN_CHAT_
 
 export const locationRecoveryActions = ["setup_location", "enable_location", "enable_device_location", "resume_updates", "pause_updates"] as const;
 export const locationSafetyActions = ["sos_review", "sos_stop", "sos_test", "sms_contacts", "emergency_share"] as const;
-export const locationWorkspaceActions = ["withdraw_request", "manage_circles", "manage_places", "manage_ratings", "manage_contacts", "manage_settings", "enable_auto_approve", "disable_auto_approve", "manage_links", "check_in", "nearby_check_in", "view_self", "sharing_history", "forget_location_history", "set_geofence", "manage_geofences", "block_location_peer", "refer_location_share", "stop_viewing"] as const;
+export const locationWorkspaceActions = ["withdraw_request", "manage_circles", "manage_places", "manage_ratings", "manage_contacts", "manage_settings", "enable_auto_approve", "disable_auto_approve", "manage_links", "check_in", "nearby_check_in", "checkout_nearby", "view_self", "sharing_history", "forget_location_history", "set_geofence", "manage_geofences", "block_location_peer", "refer_location_share", "stop_viewing"] as const;
 export type LocationRecoveryAction = typeof locationRecoveryActions[number];
 export type LocationSafetyAction = typeof locationSafetyActions[number];
 export type LocationWorkspaceAction = typeof locationWorkspaceActions[number];
@@ -123,7 +123,7 @@ const legacyLocationLocalReview = new Map<string, MainLocationAction>([
   ["location.send_check_in", "check_in"],
   ["location.nearby_check_in", "nearby_check_in"],
   ["location.confirm_nearby_check_in", "nearby_check_in"],
-  ["location.checkout_nearby", "nearby_check_in"],
+  ["location.checkout_nearby", "checkout_nearby"],
   ["location.share_public_link", "manage_links"],
   ["location.revoke_public_link", "manage_links"],
   ["location.trigger_sos", "sos_review"],
@@ -220,7 +220,7 @@ export function parseMainLocationProposal(value: unknown): MainLocationProposal 
     "setup_location", "enable_location", "enable_device_location", "resume_updates",
     "sos_review", "sos_stop", "sos_test",
     "manage_places", "manage_ratings", "manage_contacts", "manage_settings",
-    "disable_auto_approve", "manage_links", "nearby_check_in", "view_self", "manage_geofences",
+    "disable_auto_approve", "manage_links", "nearby_check_in", "checkout_nearby", "view_self", "manage_geofences",
   ].some((entry) => entry === action);
   if (dedicatedReview && (people?.length || circles?.length || input.durationHours != null ||
       input.durationMode != null || input.direction != null)) return null;
