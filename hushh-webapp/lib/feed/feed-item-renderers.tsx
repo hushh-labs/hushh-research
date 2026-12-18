@@ -893,6 +893,8 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
                   requestView: "sent",
                   from: ROUTES.ONE_FEED,
                 }),
+            exactDestination:
+              personRef || bundleId || requestId ? "share" : undefined,
           };
         }
         return {
@@ -906,6 +908,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
             requestId,
             from: ROUTES.ONE_FEED,
           }),
+          exactDestination: bundleId || requestId ? "share" : undefined,
         };
       }
       return {
@@ -920,6 +923,7 @@ export function presentFeedItem(item: FeedItem): FeedItemPresentation {
           requestView: iAskedForThis ? "sent" : undefined,
           from: ROUTES.ONE_FEED,
         }),
+        exactDestination: bundleId || requestId ? "share" : undefined,
       };
     }
     /**
