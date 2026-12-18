@@ -9,6 +9,7 @@ export const PROFILE_LABELS = {
   security: "Security & privacy", referrals: "Invite friends",
   support: "Help & feedback", developerTools: "Developer tools",
   accountAccess: "Account access", setup: "Set up One",
+  consent: "Consent",
 } as const;
 
 /** One authored roster for React and the native presentation. Callbacks and
@@ -20,6 +21,9 @@ export const PROFILE_MENU_GROUPS = [
     { id: "preferences", label: PROFILE_LABELS.preferences, icon: PROFILE_ICONS.preferences, symbol: "slider.horizontal.3" },
     { id: "hosting", label: "Hosting", icon: PROFILE_ICONS.hosting, symbol: "cloud" },
     { id: "security", label: PROFILE_LABELS.security, icon: PROFILE_ICONS.security, symbol: "checkmark.shield" },
+    // Who can see my information, what needs my decision, how to stop it: one
+    // tap from Profile, with the same name as the Dashboard tile.
+    { id: "consent", label: PROFILE_LABELS.consent, icon: PROFILE_ICONS.review, symbol: "hand.raised" },
     { id: "devices", label: "Trusted devices", icon: PROFILE_ICONS.devices, symbol: "laptopcomputer" },
     { id: "world-model", label: "Personal World Model", icon: PROFILE_ICONS.worldModel, symbol: "globe", voiceControlId: "profile_world_model", voiceActionId: "route.profile_world_model", voicePurpose: "Opens your Personal World Model." },
     { id: "payouts", label: "Payouts", icon: PROFILE_ICONS.payouts, nativeIcon: NativeStaticProfileAccountBankIcon, symbol: "building.columns", voiceControlId: "profile_payouts", voiceActionId: "route.profile_payouts", voicePurpose: "Opens bank setup and transaction history." },

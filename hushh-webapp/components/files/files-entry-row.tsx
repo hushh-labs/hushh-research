@@ -35,23 +35,16 @@ import {
 } from "@/lib/files/service";
 import { isPreviewableTextFilename } from "@/lib/files/files-cache";
 import type { FilesAction } from "./files-settings-panel";
+import { DeleteForeverDialog } from "./files-delete-forever";
 import { areScheduledTasksAvailable } from "@/lib/services/pod-scheduled-tasks";
 import { ScheduleFileDialog } from "@/components/scheduled-tasks/schedule-file-dialog";
+import { formatFileSize } from "@/lib/files/file-details";
 export type FileEdit = {
   entry?: FileEntry;
   operation: "rename" | "move" | "create";
   value: string;
 };
 
-function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${Math.max(1, Math.round(kb))} KB`;
-  const mb = kb / 1024;
-  if (mb < 1024) return `${mb.toFixed(1)} MB`;
-  return `${(mb / 1024).toFixed(2)} GB`;
-}
 export function FilesEntryRow({
   entry,
   busy,
@@ -95,6 +88,7 @@ export function FilesEntryRow({
     );
   }, [renaming, entry.id, entry.kind, entry.name]);
   const [confirmTrash, setConfirmTrash] = useState(false);
+  const [confirmPurge, setConfirmPurge] = useState(false);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [downloads, setDownloads] = useState<
     Record<string, DownloadCheckpoint>
@@ -197,6 +191,13 @@ export function FilesEntryRow({
       );
     },
   });
+  if (trash) {
+    actions.push({
+      id: "delete-forever",
+      label: "Delete forever",
+      onSelect: () => setConfirmPurge(true),
+    });
+  }
   const sizeOrTypeLabel =
     entry.kind === "folder" ? "Folder" : formatFileSize(entry.size);
   const statusSuffix = [
@@ -403,6 +404,16 @@ export function FilesEntryRow({
           onOpenChange={setScheduleOpen}
         />
       )}
+      <DeleteForeverDialog
+        open={confirmPurge}
+        onOpenChange={setConfirmPurge}
+        subject={`“${entry.name}”`}
+        includesFolder={entry.kind === "folder"}
+        busy={busy}
+        onConfirm={() =>
+          void act(() => FilesService.purge(entry, signal), "Deleted forever")
+        }
+      />
       <AlertDialog open={confirmTrash} onOpenChange={setConfirmTrash}>
         <AlertDialogContent data-one-type-scale="16-14-12">
           <AlertDialogHeader>

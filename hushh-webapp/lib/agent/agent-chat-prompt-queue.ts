@@ -110,6 +110,47 @@ export function combineQueuedPromptText(prompts: readonly QueuedAgentPrompt[]): 
   return prompts.map((prompt) => prompt.text.trim()).filter(Boolean).join("\n\n");
 }
 
+/**
+ * How a message sent while One is replying goes out. By default it reaches One
+ * right away; the owner can choose to queue it until the reply ends instead.
+ */
+export function composerSendRoute({
+  replyRunning,
+  queueWhileReplying,
+}: {
+  replyRunning: boolean;
+  queueWhileReplying: boolean;
+}): "send-now" | "queue" {
+  return replyRunning && !queueWhileReplying ? "send-now" : "queue";
+}
+
+/**
+ * Send now's first choice: hand waiting messages to the running reply, oldest
+ * first and one request at a time, so the server receives them in order. The
+ * pass ends at the first item that cannot join (work that is not a message, a
+ * message with its own per-turn authority, or one the reply refused), so
+ * nothing overtakes it. `allJoined` is true only when every message is now with
+ * the running reply; otherwise the caller stops the reply and the rest go out
+ * as the next turns, in order.
+ */
+export async function offerQueuedPromptsInOrder(
+  prompts: readonly (QueuedAgentPrompt | undefined)[],
+  offer: (prompt: QueuedAgentPrompt) => Promise<"joining" | "waiting">,
+  isCurrent: () => boolean = () => true,
+): Promise<{ joining: string[]; allJoined: boolean }> {
+  const joining: string[] = [];
+  if (prompts.length === 0) return { joining, allJoined: false };
+  for (const prompt of prompts) {
+    if (!isCurrent() || !prompt) return { joining, allJoined: false };
+    if (prompt.placement === "joining") continue;
+    if (!canJoinAgentTurn(prompt)) return { joining, allJoined: false };
+    const placement = await offer(prompt);
+    if (!isCurrent() || placement !== "joining") return { joining, allJoined: false };
+    joining.push(prompt.id);
+  }
+  return { joining, allJoined: true };
+}
+
 export function setQueuedPromptPlacement(
   queue: readonly QueuedAgentPrompt[],
   ids: ReadonlySet<string>,

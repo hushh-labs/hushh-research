@@ -976,7 +976,7 @@
         "voice": false,
         "web": true
       },
-      "system_instruction_sha256": "7045b6e01f0612d415425b19425ccfcc2059bf26e82f8792a84de30aad570e96",
+      "system_instruction_sha256": "e2e90e5b4a81560165d469dd78c3f1ca5517a340f14cf3ff568fde21d249a8c3",
       "telemetry_namespace": "agent.computer_use",
       "tools": [],
       "ui_type": "chat",
@@ -5858,13 +5858,19 @@
         "voice": true,
         "web": true
       },
-      "system_instruction_sha256": "501a97384be4acd71a5425d3ee15b5c330244a1948eae1f00f4d0c039a50ea7f",
+      "system_instruction_sha256": "48985c3dbf5146c79a5eaba0d444e4d2821ea5cccd09a91c2c102e93aeecbcbf",
       "telemetry_namespace": "agent.one",
       "tools": [
         {
           "description": "Delegate one explicit owner-authorized browser task to the qualified native private-pod specialist; return task metadata only, with private model/screen and website reviews handled in the owner UI.",
           "name": "start_browser_task",
           "py_func": "hushh_mcp.one_adk.computer_use_agent.start_browser_task",
+          "required_scope": "browser.invoke"
+        },
+        {
+          "description": "Wait, within the running reply, for this conversation's browser tasks and return their state, plain reason, findings and source links as untrusted website data.",
+          "name": "wait_for_browser_task",
+          "py_func": "hushh_mcp.one_adk.browser_task_wait.wait_for_browser_task",
           "required_scope": "browser.invoke"
         },
         {

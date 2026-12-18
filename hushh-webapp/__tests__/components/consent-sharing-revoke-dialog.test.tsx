@@ -59,4 +59,26 @@ describe("ConsentSharingRevokeDialog", () => {
       screen.getByText(/Processing costs are not returned\./),
     ).toBeInTheDocument();
   });
+
+  it("names what they lose, that it stops at once, and that past use stays in History", () => {
+    render(
+      <ConsentSharingRevokeDialog
+        open
+        onOpenChange={vi.fn()}
+        counterpartLabel="Alex"
+        informationLabel="Everything in your memory"
+        onConfirm={vi.fn()}
+      />,
+    );
+
+    expect(
+      screen.getByText(
+        /Everything in your memory stops being shared with them right away\. Past use stays in History\./,
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Keep sharing" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop sharing" })).toBeInTheDocument();
+    // A free memory grant never carries payment wording.
+    expect(screen.queryByText(/refund|processing cost|settlement/i)).not.toBeInTheDocument();
+  });
 });
