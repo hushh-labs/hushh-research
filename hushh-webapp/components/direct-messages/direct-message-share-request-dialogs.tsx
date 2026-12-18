@@ -581,7 +581,7 @@ export function DirectMessageInfoRequestLauncher({
           {peerDisplayName} has not listed any requestable profile scopes yet. Use &ldquo;Ask or request doc&rdquo; instead.
         </p>
       ) : (
-        <div className="space-y-1.5">
+        <div className="mt-3 space-y-2.5">
           <p className="text-xs font-medium text-muted-foreground">
             Choose fields to request
           </p>
@@ -886,6 +886,7 @@ export function DirectMessageLocationShareDialog({
                 <SegmentedControl
                   ariaLabel="Location share duration"
                   mobileColumns={2}
+                  className="w-full !grid !grid-cols-2"
                   value={duration}
                   options={LOCATION_DURATION_OPTIONS}
                   onValueChange={(value) => {
