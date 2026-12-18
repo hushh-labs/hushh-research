@@ -3421,7 +3421,7 @@ export function NearbyCheckInSheet({
                           </Button>
                         </div>
                       ) : null}
-                      {!typedSearchActive && discoveryIncomplete ? (
+                      {!typedSearchActive && discoveryIncomplete && places.length < 4 ? (
                         <div className="mt-2 space-y-2" role="status">
                           <p data-location-type-role="row-description" className="text-sm text-muted-foreground">
                             Some nearby places may be missing. Retry or search by name.
