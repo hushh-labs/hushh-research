@@ -320,6 +320,11 @@ const OPAQUE_ARCHIVE_BRANCH_KEYS: ReadonlySet<string> = new Set([
   "raw_extract_v2",
   "quality_report_v2",
   "analytics_v2",
+  // Internal per-entity bookkeeping maps (`saved_places.source_receipts`,
+  // `visit_notes.source_receipts`) are already non-externalizable and keyed by
+  // unbounded place/record IDs. Keeping them opaque prevents manifest
+  // `json_paths` from growing linearly with user history past the 1000-path cap.
+  "source_receipts",
 ]);
 
 /** Segments the walk invents; they were never keys the owner wrote. */

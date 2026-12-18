@@ -304,7 +304,7 @@ function CircleSummaryRow({
       title={circle.name}
       description={
         isSmsCircle
-          ? `Save My Soul · ${smsCircleContactsLabel(circle.memberCount)}`
+          ? `SMS · ${smsCircleContactsLabel(circle.memberCount)}`
           : circleListPeopleLabel(circle.memberCount)
       }
       chevron
