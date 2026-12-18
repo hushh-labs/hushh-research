@@ -2,6 +2,10 @@
 
 import { Capacitor } from "@capacitor/core";
 import { Button } from "@/components/ui/button";
+import {
+  LocationAccountSettingsResource,
+  updateLocationAccountSettings,
+} from "@/lib/location/account-settings";
 import { resolveLocationRecoveryGuide } from "@/lib/one-location/location-permission-recovery";
 import {
   isLocationPermissionDeniedError,
@@ -33,6 +37,28 @@ export async function enableChatDeviceLocation(current: () => boolean) {
   if (issue) throw new ChatLocationBlocked(issue);
   if (observed.state === "denied") throw new Error("Location permission was not granted.");
   if (observed.state !== "granted") throw new Error("Device location permission is still pending. Try again.");
+}
+
+export function syncChatLocationPermission(
+  ownerId: string | null | undefined,
+  token: string | null | undefined,
+  reported: "granted" | "denied",
+) {
+  if (
+    !ownerId ||
+    !token ||
+    typeof LocationAccountSettingsResource?.peek !== "function" ||
+    typeof updateLocationAccountSettings !== "function"
+  ) {
+    return;
+  }
+  const cached = LocationAccountSettingsResource.peek(ownerId)?.settings;
+  if (!cached || !cached.sharing_consent_accepted_at || cached.os_permission_reported === reported) {
+    return;
+  }
+  void updateLocationAccountSettings(token, { osPermissionReported: reported })
+    .then(({ settings }) => LocationAccountSettingsResource.write(ownerId, settings))
+    .catch(() => undefined);
 }
 
 export async function captureChatLocation() {
