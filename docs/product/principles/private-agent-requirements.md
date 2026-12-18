@@ -815,7 +815,7 @@ hosting must remain explicit; it is distinct from an owner-controlled cloud.
 ## Sources
 
 - Founder directive, 2026-08-06, realigning execution with the intended architecture.
-- Companion records: [hosting module](../../architecture/modules/hosting.md), [Agent Sandbox microVM pool plan](../../roadmap/personal-agent/agent-sandbox-microvm-plan.md), the plan of record and the interface-to-agent routing map in `docs/architecture/`, and the dev fast-lane runbook in `docs/operations/`.
+- Companion records: [hosting module](../../architecture/modules/hosting.md), [Agent Sandbox plan](../../roadmap/personal-agent/agent-sandbox-plan.md), the plan of record and the interface-to-agent routing map in `docs/architecture/`, and the dev fast-lane runbook in `docs/operations/`.
 - Tracking issues: [#9744](https://github.com/hushh-labs/hushh-research/issues/9744) · [#9511](https://github.com/hushh-labs/hushh-research/issues/9511) · [#9736](https://github.com/hushh-labs/hushh-research/issues/9736) · [#9517](https://github.com/hushh-labs/hushh-research/issues/9517) · [#9370](https://github.com/hushh-labs/hushh-research/issues/9370) · [#5507](https://github.com/hushh-labs/hushh-research/issues/5507).
 
 ## Consent freshness and lifecycle boundaries
