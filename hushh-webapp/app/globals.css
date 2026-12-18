@@ -14286,13 +14286,18 @@ input[type="password"]::-ms-clear,
 /* Agent start edge on the One identity pill. A warm trail circles the border
  * only while a real start is in progress; once the agent is up the edge settles
  * to a faint, still green. The trail turns with `transform` inside a static
- * border mask, so it stays on the compositor. */
+ * border mask, so it stays on the compositor.
+ *
+ * The ring sits inside the padding box (`inset: 0`), never over the border:
+ * the centered header gives the pill `contain: layout style paint`, and paint
+ * containment clips descendants to the padding box, so a ring drawn in the
+ * border area was clipped away entirely and no state ever showed. */
 [data-agent-chat-identity-pill] {
   position: relative;
 }
 [data-agent-edge] {
   position: absolute;
-  inset: -1px;
+  inset: 0;
   border-radius: inherit;
   padding: 1px;
   overflow: hidden;
