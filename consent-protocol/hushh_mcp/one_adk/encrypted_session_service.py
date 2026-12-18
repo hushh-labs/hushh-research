@@ -592,7 +592,7 @@ class EncryptedAdkSessionService(BaseSessionService):
         covered = summary_coverage(projected)
 
         def keep(trimmed: Session) -> Session:
-            rebound = rebind_summary(trimmed, covered)
+            rebound: Session = rebind_summary(trimmed, covered)
             if rebound is not trimmed:
                 session.state[CHECKPOINT_KEY] = rebound.state[CHECKPOINT_KEY]
             return rebound
