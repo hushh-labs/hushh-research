@@ -142,7 +142,7 @@ On solid accent buttons, the full glyph uses the button's contrasting ink so
 the source node remains visible.
 
 1. Keep color, typography, radius, and motion centralized through existing tokens and CSS variables.
-   Motion timing comes from `@hushh/morphy`: springs in `@hushh/morphy/physics` (critically damped by default; the `press` preset is the only one with bounce), the generated `--morphy-spring-*` easing tokens, and Tailwind's default transition timing, which resolves to the default spring. `npm run verify:motion-tokens` (part of `verify:design-system`) refuses new raw `cubic-bezier(`, Tailwind `ease-*` and literal transition durations outside the package; today's debt is the shrink-only `scripts/design/motion-token-allowlist.json`.
+   Motion timing comes from `@hushh/morphy`: springs in `@hushh/morphy/physics` (critically damped by default; the `press` preset is the only one with bounce), the generated `--morphy-spring-*` easing tokens, and Tailwind's default transition timing, which resolves to the default spring. `npm run verify:motion-tokens` (part of `verify:design-system`) refuses new raw `cubic-bezier(`, Tailwind `ease-*` and literal transition durations outside the package; today's debt is the shrink-only `hushh-webapp/scripts/design/motion-token-allowlist.json`.
 2. Avoid legacy references and hardcoded old theme narratives in feature code.
 3. Keep backgrounds and surfaces aligned with the current neutral app direction.
 4. Shared shell and surface layout tokens live in `hushh-webapp/app/globals.css`.
