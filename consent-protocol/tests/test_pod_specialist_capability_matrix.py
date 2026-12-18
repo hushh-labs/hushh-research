@@ -119,6 +119,14 @@ def test_pod_execution_is_derived_from_service_for_not_from_the_manifest(matrix:
             assert row["declared"]["confirmation_owner"] == "owner_browser"
             assert agent_id not in dispatchable
             continue
+        if row["derived"]["pod_chat_helper"]:
+            assert agent_id in generator.local_chat_helpers()
+            assert row["declared"]["executes_in_pod"] is True
+            assert row["declared"]["information_source"] == "none"
+            assert row["declared"]["write_scope"] == "none"
+            assert row["declared"]["confirmation_owner"] == "none"
+            assert agent_id not in dispatchable
+            continue
         assert row["declared"]["executes_in_pod"] is (agent_id in dispatchable), agent_id
         assert row["derived"]["pod_dispatchable"] is (agent_id in dispatchable)
     # Every pod-dispatchable id is a registered specialist; otherwise dispatch KeyErrors.

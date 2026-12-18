@@ -2490,7 +2490,10 @@ def _one_roster_tools(
 
     from hushh_mcp.one_adk.memory_tool_schema import memory_recall_tools
 
-    memory_tools = memory_recall_tools(False if single_memory else memory_available)
+    if single_memory:
+        # The whole memory.md arrives with the message; there is nothing to recall.
+        memory_available = False
+    memory_tools = memory_recall_tools(memory_available)
 
     from hushh_mcp.one_adk.workspace_toolsets import (
         CalendarToolset,
