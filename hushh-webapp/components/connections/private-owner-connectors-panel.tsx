@@ -190,7 +190,16 @@ export function PrivateOwnerConnectorsPanel(props: {
           {showGoogleAccounts ? null : googleRefresh}
         </div>
         {google.handoff ? <GoogleConnectorPhoneHandoff handoff={google.handoff} /> : null}
-        {google.message ? <p role="status" className="text-xs text-muted-foreground">{google.message}</p> : null}
+        {google.message ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p role="status" className="text-xs text-muted-foreground">{google.message}</p>
+            {google.retrySignIn ? (
+              <Button variant="outline" size="compact" data-connector-action="retry" disabled={disabled} onClick={google.retrySignIn}>
+                Try again
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </section>
     ) : selected === "plaid" ? (
       <section className="space-y-4" data-connector-detail="plaid" data-testid="private-connector-detail-plaid">
@@ -316,6 +325,7 @@ export function PrivateOwnerConnectorsPanel(props: {
       busy: google.busy !== null || google.mailAccountBusyId !== null,
       background: entry.connected ? entry.backgroundPrep : null,
       actions: [
+        ...(google.retrySignIn ? [{ label: "Try again", disabled, run: google.retrySignIn }] : []),
         ...(entry.canAddAccount ? [{ label: "Add another account", disabled, run: () => { void (google.addConnectorAccount ? google.addConnectorAccount(entry.connector) : google.addMailAccount()); } }] : []),
         ...(entry.allowChanges ? [{ label: "Allow changes", disabled, run: () => { void google.run(entry.connector, false); } }] : []),
         ...(!entry.connected && entry.canConnect ? [{ label: google.busy === entry.connector ? "Working…" : "Connect", disabled,

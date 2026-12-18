@@ -7,14 +7,9 @@ import { type GmailWorkspace, GmailWorkspaceNavigation, GmailWorkspacePanels } f
 import { MailConnectionStatus } from "../../components/gmail/mail-kyc-connect-entry";
 import { resolveGmailStatusSummary } from "../../lib/profile/mail-flow";
 
-/**
- * Mail opened by `/one/gmail?workspace=kyc` before Gmail is connected: the page
- * header, the Views tab and selected Info Requests view, and the shared Mail connection card, laid out exactly as
- * GmailReceiptsPage lays them out.
- * Synthetic and offline: the connect press is recorded, nothing is called.
- */
+/** Render the shared disconnected Mail card in each retained workspace tab. */
 function Fixture() {
-  const [workspace, setWorkspace] = useState<GmailWorkspace>("kyc");
+  const [workspace, setWorkspace] = useState<GmailWorkspace>("overview");
   const [connects, setConnects] = useState(0);
   const revoked = new URLSearchParams(window.location.search).has("revoked");
   const statusSummary = resolveGmailStatusSummary({
@@ -54,20 +49,13 @@ function Fixture() {
             onValueChange={setWorkspace}
             panels={{
               overview: statusPanel,
-              views: workspace === "views" ? (
-                <div>
-                  <button onClick={() => setWorkspace("kyc")}>Info Requests</button>
-                  <button onClick={() => setWorkspace("receipts")}>Receipts</button>
-                </div>
-              ) : (
+              followups: statusPanel,
+              receipts: (
                 <div className="space-y-4">
-                  <button onClick={() => setWorkspace("views")}>Back to Views</button>
                   {statusPanel}
-                  {workspace === "receipts" ? (
-                    <div data-swipe-views-horizontal-scroll data-testid="receipt-rail" className="overflow-x-auto">
-                      <div className="w-[1000px] py-6">Synthetic wide receipt table</div>
-                    </div>
-                  ) : null}
+                  <div data-testid="receipt-rail" className="overflow-x-auto">
+                    <div className="w-[1000px] py-6">Synthetic wide receipt table</div>
+                  </div>
                 </div>
               ),
             }}

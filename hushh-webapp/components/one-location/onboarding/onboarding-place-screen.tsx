@@ -121,9 +121,9 @@ export function OnboardingPlaceScreen({
           >
             <MapPin className="h-5 w-5 shrink-0 text-[color:var(--app-accent)]" aria-hidden />
             <span className="min-w-0 flex-1">
-              <span data-location-type-role="row-description" className="block text-muted-foreground">Your place</span>
+              <span data-location-type-role="row-description" className="block text-muted-foreground">Address</span>
               <span id={addressSummaryId} data-location-type-role="row-title" className="line-clamp-2 min-h-[42px]" title={address}>
-                {address || (loadingAddress ? "Finding this address…" : hasPoint ? "Add an address" : "Use your current location")}
+                {address || (loadingAddress ? "Finding this address…" : hasPoint ? "Add an address" : "Not found yet")}
               </span>
             </span>
             <Pencil className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />

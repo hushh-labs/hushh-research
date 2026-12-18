@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import path from "node:path";
 import {
   registerCalendarConnectedFixture,
@@ -12,6 +12,12 @@ import {
 } from "./fixtures/calendar-connected-workspace-harness";
 
 registerCalendarConnectedFixture();
+
+/** Move the Schedule to a day the way a person does: the month opens the Choose date dialog, and a day in its grid is the choice. */
+async function chooseDay(page: Page, day: string) {
+  await page.getByRole("heading", { level: 2, name: /^[A-Z][a-z]+ \d{4}$/ }).getByRole("button").click();
+  await page.getByRole("dialog", { name: "Choose date" }).locator(`[data-date="${day}"]`).click();
+}
 
 test("Calendar product font and real action targets survive responsive boundaries", async ({ page }) => {
   test.setTimeout(60_000);
@@ -30,12 +36,12 @@ test("Calendar product font and real action targets survive responsive boundarie
   await page.setViewportSize({ width: 393, height: 950 });
   await page.getByRole("tab", { name: "Invitations", exact: true }).click();
   const card = page.getByRole("article", { name: "QA Product Sync" });
-  await expect(card.getByText("You’re booked for all 30 minutes")).toBeVisible();
+  await expect(card.getByRole("button", { name: /^Overlaps QA Existing meeting/ })).toBeVisible();
   await expect(card.getByRole("heading", { name: "QA Product Sync" })).toHaveCSS("font-family", /Google Sans Flex|Plus Jakarta Sans/);
   for (const target of [card.getByRole("link", { name: "Join" }), card.getByRole("button", { name: "Original invitation from Priya Mehta" }), card.getByRole("button", { name: /^View .* in Schedule$/ })]) {
     expect((await target.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
-  for (const name of ["Offer 11:30 am", "Decline QA Product Sync", "Accept 10:00 am"]) {
+  for (const name of ["Offer another time", "Decline QA Product Sync", "Accept"]) {
     const button = card.getByRole("button", { name, exact: true });
     await page.mouse.move(0, 0);
     const normal = (await button.boundingBox())!;
@@ -46,7 +52,7 @@ test("Calendar product font and real action targets survive responsive boundarie
     expect(hovered.height, `${name} hover height`).toBe(normal.height);
     expect(hovered.x, `${name} hover alignment`).toBe(normal.x);
   }
-  const accept = card.getByRole("button", { name: "Accept 10:00 am", exact: true });
+  const accept = card.getByRole("button", { name: "Accept", exact: true });
   await accept.focus();
   await page.keyboard.press("Shift+Tab");
   // Focus set after a key press is a keyboard focus in every engine; Tab itself skips buttons in macOS WebKit.
@@ -389,24 +395,29 @@ for (const width of [320, 375, 390, 1440]) {
     await page.getByRole("tab", { name: "Invitations", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Needs your reply" })).toBeVisible();
     await expect(page.getByRole("tablist", { name: "Invitation filters" })).toHaveCount(0);
-    // The Schedule's own day control, on Today; the account is the top bar's, with no picker of its own here.
-    await expect(page.getByLabel("Invitation date")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Today" })).toHaveAttribute("aria-current", "date");
+    // One date button, written without a weekday, opens the Choose date dialog; the stepper and the Today pill are gone.
+    await expect(page.getByRole("button", { name: /^\d{1,2} [A-Z][a-z]+ \d{4}$/ })).toBeVisible();
+    for (const gone of ["Next day", "Previous day", "Go to today", "Back to today"]) await expect(page.getByRole("button", { name: gone, exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Calendar account:/ })).toHaveCount(0);
     const invitationBounds = (await cta.boundingBox())!;
     expect(invitationBounds.width).toBe(scheduleBounds.width);
     expect(invitationBounds.height).toBe(scheduleBounds.height);
     const card = page.getByRole("article", { name: "QA Product Sync" });
-    await expect(card.getByRole("heading", { name: "From One" })).toBeVisible();
-    await expect(card.getByText("You’re booked for all 30 minutes")).toBeVisible();
-    await expect(card.getByText("QA Existing meeting overlaps this request.")).toBeVisible();
+    // The reference card: one amber line for the clash, the time with the organizer's name, a short account label, and nothing else of the old copy.
+    await expect(card.getByRole("button", { name: /^Overlaps QA Existing meeting/ })).toBeVisible();
+    await expect(card).toContainText(/10:00.{1,3}10:30 AM\s+with\s+Priya Mehta/i);
+    await expect(card).not.toContainText(/@|From One|Compare times|free for all|works for you|\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/);
     await expect(card.getByText(/UTC|IST|GMT/)).toHaveCount(0);
+    // A clash is the cream card with its amber border; Accept sits left of Decline at one width, both at least 44px tall.
+    expect(await card.evaluate(element => [getComputedStyle(element).backgroundColor, getComputedStyle(element).borderTopColor, getComputedStyle(element).borderTopLeftRadius])).toEqual(["rgb(255, 249, 235)", "rgb(245, 230, 196)", "18px"]);
+    const [acceptBox, declineBox] = [(await card.getByRole("button", { name: "Accept", exact: true }).boundingBox())!, (await card.getByRole("button", { name: "Decline QA Product Sync", exact: true }).boundingBox())!];
+    expect(acceptBox.x + acceptBox.width, "Accept first, Decline second").toBeLessThanOrEqual(declineBox.x);
+    expect(Math.abs(acceptBox.width - declineBox.width)).toBeLessThanOrEqual(1);
+    expect(Math.min(acceptBox.height, declineBox.height)).toBeGreaterThanOrEqual(44);
     await expect(card.getByRole("link", { name: "Join" })).toHaveAttribute("href", "https://accounts.google.com/AccountChooser?Email=qa-owner%40example.com&continue=https%3A%2F%2Fmeet.google.com%2Fabc-defg-hij%3Fauthuser%3Dqa-owner%2540example.com");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-list-${testInfo.project.name}-${width}.png`) });
-    await card.getByText("Compare times").click();
-    await expect(card.getByText(/calendars? checked/)).toHaveCount(0);
-    await card.getByRole("button", { name: "1 overlap" }).click();
+    await card.getByRole("button", { name: /^Overlaps QA Existing meeting/ }).click();
     const overlaps = page.getByRole("dialog", { name: "Overlapping meetings" });
     await expect(overlaps.getByText("QA Existing meeting")).toBeVisible();
     await overlaps.getByRole("button", { name: "Done", exact: true }).click();
@@ -415,7 +426,7 @@ for (const width of [320, 375, 390, 1440]) {
     const original = page.getByRole("dialog", { name: "Original invitation" });
     await expect(original.getByText("Synthetic event details for rendered QA.")).toBeVisible();
     await original.getByRole("button", { name: "Done", exact: true }).click();
-    await card.getByRole("button", { name: "Offer 11:30 am" }).click();
+    await card.getByRole("button", { name: "Offer another time" }).click();
     const suggest = page.getByRole("dialog", { name: "Propose a new time" });
     await expect(suggest.getByRole("button", { name: "Send proposal" })).toBeEnabled();
     // One compact row: a start date with a start and an end time, the end following the start at the invitation's length.
@@ -472,7 +483,7 @@ for (const width of [320, 375, 390, 1440]) {
     await page.screenshot({ animations: "disabled", path: path.join(screenshotDirectory, `invitations-detail-${testInfo.project.name}-${width}.png`) });
     await page.keyboard.press("Escape");
     await expect(suggest).toBeHidden();
-    await card.getByRole("button", { name: "Accept 10:00 am" }).click();
+    await card.getByRole("button", { name: "Accept", exact: true }).click();
     const sheet = page.getByRole("dialog", { name: "Accept this invitation?" });
     await expect(sheet.getByText("QA Existing meeting")).toBeVisible();
     expect(calls.filter(call => call.path.endsWith("/attendance/rsvp/confirm"))).toHaveLength(0);
@@ -778,8 +789,8 @@ for (const width of [320, 390, 480, 481, 768, 1440]) {
       await route.fulfill({ json: board });
     });
     // The account menu no longer carries Refresh; moving off the day and back reads the overridden day again.
-    await page.getByRole("button", { name: "Next day", exact: true }).click();
-    await page.getByRole("button", { name: "Previous day", exact: true }).click();
+    await chooseDay(page, "2026-10-15");
+    await chooseDay(page, "2026-10-14");
     await page.getByRole("button", { name: new RegExp(`^${title}`) }).click();
     // Under 768px the meeting opens in a bottom sheet; from 768px it opens beside the timeline in the same 880px shell.
     const panel = width < 768 ? page.getByRole("dialog").filter({ has: page.getByRole("heading", { name: title }) }) : page.getByRole("region", { name: "Meeting inspector" });
@@ -900,6 +911,7 @@ test("Calendar Follow-ups carries Connect roles through pagination, Review, Sche
   await expect(booking).toHaveAttribute("data-connect-type-scale", "page");
   await expect(booking.getByRole("combobox", { name: "Duration" })).toHaveText("60 min");
   await expect(booking.getByRole("heading", { name: "Schedule meeting" })).toBeVisible();
+  await expect(booking.getByRole("heading", { name: "Schedule meeting" })).toHaveCSS("line-height", "28px");
   await booking.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(booking).toBeHidden();
 

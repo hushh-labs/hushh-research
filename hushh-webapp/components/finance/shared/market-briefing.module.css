@@ -97,6 +97,6 @@
 .sectorContent { display: grid; gap: 8px; }
 .sectorContent .sectionHeader { margin-bottom: 0; }
 .sectorRows { display: grid; }
-.sectorRow { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) 3.5rem; align-items: center; gap: 8px; min-height: 28px; padding: 3px 0; font-size: 14px; line-height: 20px; }
+.sectorRow { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) 3.5rem; align-items: center; gap: 8px; min-height: 54px; padding: 3px 0; font-size: 14px; font-weight: 550; line-height: 20px; }
 .sectorRow > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 

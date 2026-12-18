@@ -457,7 +457,7 @@ Backend: [feed](../../../consent-protocol/api/routes/one/feed.py),
 [consent](../../../consent-protocol/api/routes/consent.py),
 [Location](../../../consent-protocol/api/routes/one/location.py),
 [Calendar](../../../consent-protocol/api/routes/one/calendar.py),
-[Gmail](../../../consent-protocol/api/routes/kai/gmail.py).
+[Gmail](../../../consent-protocol/api/routes/finance/gmail.py).
 
 ## Every mutation, negative branch, and Undo wire
 

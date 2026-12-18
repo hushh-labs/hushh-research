@@ -107,6 +107,8 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
         aria-busy={isLoading || undefined}
+        data-ui-action-size={size === "flow" || size === "action" ? size : undefined}
+        data-ui-primary={size === "flow" && (variant == null || variant === "default" || variant === "destructive") ? "" : undefined}
         disabled={isDisabled}
         {...props}
       >

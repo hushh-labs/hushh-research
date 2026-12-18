@@ -50,6 +50,7 @@ export function MarketMoverDetailSurface({ selection, userId, onClose, footer, h
       title={selection?.row.companyName || "Stock detail"}
       description={selection ? selection.row.symbol + (market === "IN" ? " · NSE" : " · US market") : undefined}
       surfaceClassName={financeStyles.detail}
+      desktopMaxWidthClassName="sm:!max-w-[720px]"
       headerTextOverflow="wrap"
       footer={footer}
     >

@@ -3,6 +3,7 @@
 "use client";
 
 import { Capacitor } from "@capacitor/core";
+import { isAgentKnownAwake } from "@/lib/agent/agent-known-awake";
 import { sendWhileAgentWakes } from "@/lib/agent/owner-pod-wake";
 import { openBytesInSystemViewer } from "@/lib/files/open-native-file-viewer";
 import { ApiService } from "@/lib/services/api-service";
@@ -508,6 +509,7 @@ function podStagingRequest(
     {
       signal: init.signal,
       isOwnerAgent: async () => !(init.signal?.aborted ?? false),
+      isAlreadyAwake: () => isAgentKnownAwake(),
       onWaking: () => onWaking?.(),
     },
   );

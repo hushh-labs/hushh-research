@@ -3824,7 +3824,8 @@
       },
       "control_ids": [
         "one-connect-discovery",
-        "network-find-people"
+        "network-find-people",
+        "connect-empty-find-people"
       ],
       "state_exposure": [
         "active connect tab",

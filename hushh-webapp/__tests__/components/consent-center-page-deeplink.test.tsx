@@ -1349,6 +1349,25 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(screen.queryByText("Access duration")).toBeNull();
   });
 
+  it("retains newer search text when its previous URL update arrives", async () => {
+    mocks.search = "tab=pending";
+    mocks.listEntries.mockResolvedValue(emptyListResponse());
+    const { rerender } = render(<ConsentCenterPage />);
+    const search = screen.getByRole("textbox", { name: "Search requests" });
+    fireEvent.change(search, { target: { value: "rent" } });
+    await waitFor(() => {
+      expect(mocks.replace).toHaveBeenCalledWith(expect.stringContaining("q=rent"), { scroll: false });
+      expect(mocks.listEntries).toHaveBeenCalledWith(expect.objectContaining({ q: "rent" }));
+    });
+    fireEvent.change(search, { target: { value: "rent receipt" } });
+    mocks.search = "tab=pending&q=rent";
+    rerender(<ConsentCenterPage />);
+    expect(search).toHaveValue("rent receipt");
+    await waitFor(() => expect(mocks.replace).toHaveBeenCalledWith(
+      expect.stringContaining("q=rent+receipt"), { scroll: false },
+    ));
+  });
+
   it("closing the detail panel preserves the active tab instead of reverting to pending", async () => {
     // Regression test: closeDetailPanel used to be memoized with an empty
     // dependency array, permanently capturing the setParam/searchParams
@@ -1666,8 +1685,37 @@ describe("ConsentCenterPage requestId deep links", () => {
 
     render(<ConsentCenterPage />);
 
-    const row = await screen.findByRole("button", { name: /Gautam Ahuja/ });
+    const row = await screen.findByRole("button", { name: /^Gautam Ahuja/ });
     expect(row.className).not.toContain("border-accent-border");
+  });
+
+  it("leads with who can see the information and what needs a decision", async () => {
+    mocks.search = "tab=requests";
+    mocks.getSummary.mockResolvedValue({
+      user_id: "user_123",
+      actor: "investor",
+      counts: { pending: 2, active: 0, previous: 0 },
+    });
+    mocks.listEntries.mockResolvedValue({
+      user_id: "user_123",
+      actor: "investor",
+      surface: "pending",
+      query: "",
+      page: 1,
+      limit: 20,
+      total: 0,
+      has_more: false,
+      items: [],
+    });
+
+    render(<ConsentCenterPage />);
+
+    expect(await screen.findByTestId("consent-overview-active")).toHaveTextContent(
+      "No one can see your information right now.",
+    );
+    expect(screen.getByTestId("consent-overview-requests")).toHaveTextContent(
+      "2 requests need your decision.",
+    );
   });
 
   it("does not render a duplicate Consent timeline / history trail for an active_grant entry", async () => {
@@ -1992,7 +2040,7 @@ describe("ConsentCenterPage requestId deep links", () => {
     expect(screen.getAllByText("Shopping profile").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Receipts").length).toBeGreaterThan(0);
     expect(
-      screen.getByRole("button", { name: "Stop active access" }),
+      screen.getByRole("button", { name: "Stop sharing" }),
     ).toBeTruthy();
   });
 
@@ -2139,7 +2187,7 @@ describe("ConsentCenterPage requestId deep links", () => {
       expect(mocks.handleRevoke).toHaveBeenCalledWith(
         "attr.financial.*",
         "req_active_1",
-        { quiet: true },
+        { quiet: true, counterpartId: "developer:app_kushaltrivedi" },
       ),
     );
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
