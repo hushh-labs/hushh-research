@@ -33,6 +33,7 @@ import {
 import { showDebateAlreadyRunningToast } from "@/lib/finance/debate-run-notifications";
 import {
   fetchLatestMarketSnapshot,
+  getLatestMarketSnapshotFromCache,
 } from "@/lib/finance/market-snapshot";
 import { requestInternalAppNavigation } from "@/lib/utils/browser-navigation";
 import { trackEvent } from "@/lib/observability/client";
@@ -374,9 +375,18 @@ function extractHeaderQuoteFromKaiHome(
 }
 
 function getCachedHeaderQuote(userId: string, ticker: string): HeaderMarketQuote | null {
+  const sharedCached = getLatestMarketSnapshotFromCache(userId, ticker);
+  let best: HeaderMarketQuote | null =
+    sharedCached && sharedCached.last_price !== null && sharedCached.last_price > 0
+      ? {
+          last_price: sharedCached.last_price,
+          change_pct: sharedCached.change_pct,
+          observed_at: sharedCached.observed_at,
+          source: sharedCached.source,
+        }
+      : null;
   const cache = CacheService.getInstance();
   const prefix = `kai_market_home_${userId}_`;
-  let best: HeaderMarketQuote | null = null;
   for (const key of cache.getStats().keys) {
     if (!key.startsWith(prefix)) continue;
     const payload = cache.get<KaiHomeInsightsV2>(key);
@@ -443,10 +453,17 @@ export function DebateStreamView({
   );
 
   const [decision, setDecision] = useState<DecisionResult | null>(null);
-  const [headerMarketQuote, setHeaderMarketQuote] = useState<HeaderMarketQuote | null>(null);
-  const [headerQuoteLoading, setHeaderQuoteLoading] = useState(false);
-  const headerPrice = headerMarketQuote?.last_price ?? null;
-  const headerChangePct = headerMarketQuote?.change_pct ?? null;
+  const [headerMarketQuote, setHeaderMarketQuote] = useState<HeaderMarketQuote | null>(() =>
+    userId && normalizedTicker ? getCachedHeaderQuote(userId, normalizedTicker) : null,
+  );
+  const [headerQuoteLoading, setHeaderQuoteLoading] = useState(
+    () => Boolean(showHeader && userId && normalizedTicker) && !(userId && normalizedTicker ? getCachedHeaderQuote(userId, normalizedTicker) : null),
+  );
+  const cachedSyncHeaderQuote =
+    showHeader && userId && normalizedTicker ? getCachedHeaderQuote(userId, normalizedTicker) : null;
+  const effectiveHeaderMarketQuote = pickPreferredHeaderQuote(cachedSyncHeaderQuote, headerMarketQuote);
+  const headerPrice = effectiveHeaderMarketQuote?.last_price ?? null;
+  const headerChangePct = effectiveHeaderMarketQuote?.change_pct ?? null;
 
   // ---- Overall progress computation ----
   const overallProgress = useMemo(() => {
@@ -658,30 +675,23 @@ export function DebateStreamView({
   }, [retryCountdown]);
 
   useEffect(() => {
-    if (!userId || !normalizedTicker) {
+    if (!showHeader || !userId || !normalizedTicker) {
       setHeaderMarketQuote(null);
       setHeaderQuoteLoading(false);
       return;
     }
     let cancelled = false;
     const cached = getCachedHeaderQuote(userId, normalizedTicker);
-    setHeaderQuoteLoading(Boolean(showHeader && vaultOwnerToken) && !cached);
+    setHeaderQuoteLoading(!cached);
     if (!cancelled) {
       setHeaderMarketQuote(cached);
-    }
-
-    if (!vaultOwnerToken) {
-      setHeaderQuoteLoading(false);
-      return () => {
-        cancelled = true;
-      };
     }
 
     void (async () => {
       try {
         const liveQuote = await fetchLatestMarketSnapshot({
           userId,
-          vaultOwnerToken,
+          vaultOwnerToken: vaultOwnerToken || "",
           ticker: normalizedTicker,
           daysBack: 7,
         });
@@ -1337,8 +1347,8 @@ export function DebateStreamView({
             </h1>
             <div className="justify-self-end flex items-center gap-2">
               <span className="text-sm font-medium tabular-nums text-muted-foreground">
-                {headerQuoteLoading && headerPrice === null
-                  ? "Loading price..."
+                {headerPrice === null && (headerQuoteLoading || analysisInProgress)
+                  ? "Loading live price..."
                   : formatNativeCurrency(headerPrice, inferListingCurrency(normalizedTicker))}
               </span>
               {headerChangePct !== null ? (
@@ -1353,9 +1363,9 @@ export function DebateStreamView({
                   {headerChangePct >= 0 ? "+" : ""}
                   {headerChangePct.toFixed(2)}%
                 </span>
-              ) : (
+              ) : !(headerPrice === null && (headerQuoteLoading || analysisInProgress)) ? (
                 <span className="text-xs text-muted-foreground">Today N/A</span>
-              )}
+              ) : null}
             </div>
           </div>
           <div className="mt-3 flex items-center justify-between gap-3">

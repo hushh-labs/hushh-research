@@ -77,8 +77,9 @@ import {
 } from "@/lib/finance/actions/voice-surface-metadata";
 import { useLocalOnboardingActionHandler } from "@/lib/agent/local-onboarding-actions";
 
-import { formatNativeCurrency } from "@/lib/finance/market-value-format";
+import { formatNativeCurrency, inferListingCurrency } from "@/lib/finance/market-value-format";
 import { formatOverviewAsOf } from "@/lib/finance/market-quote-time";
+import { subscribePublicStockQuotes } from "@/lib/finance/public-quote-cache";
 const ANALYSIS_INTENT_FRESH_MS = 15_000;
 type WorkspaceTab = "debate" | "summary" | "detailed";
 
@@ -154,6 +155,7 @@ export function KaiAnalysisPageContent() {
   const lastFocusedRouteKeyRef = useRef<string | null>(null);
   const [headerSnapshotState, setHeaderSnapshot] = useState<TickerMarketSnapshot | null>(null);
   const [headerSnapshotLoading, setHeaderSnapshotLoading] = useState(false);
+  const [headerQuoteSettledTicker, setHeaderQuoteSettledTicker] = useState<string | null>(null);
   const [previewPickSource, setPreviewPickSource] = useState("default");
   const [startingPreviewDebate, setStartingPreviewDebate] = useState(false);
   // The URL (as a string) at the moment a live debate was cancelled. While the
@@ -972,16 +974,43 @@ export function KaiAnalysisPageContent() {
       ? (activeRawCard.market_snapshot as Record<string, unknown>)
       : null;
   const savedHeaderSnapshot = readAnalysisMarketSnapshot(activeSnapshotRaw, activeTicker);
-  const headerSnapshot = pickPreferredMarketSnapshot(savedHeaderSnapshot, headerSnapshotState, activeTicker);
+  const cachedHeaderSnapshot =
+    showWorkspace && activeTicker && userId
+      ? getLatestMarketSnapshotFromCache(userId, activeTicker)
+      : null;
+  const headerSnapshot = pickPreferredMarketSnapshot(
+    pickPreferredMarketSnapshot(savedHeaderSnapshot, cachedHeaderSnapshot, activeTicker),
+    headerSnapshotState,
+    activeTicker,
+  );
   const activeCompanyName = [
     typeof activeRawCard.company_name === "string" ? activeRawCard.company_name.trim() : "",
     typeof activeSnapshotRaw?.company_name === "string" ? activeSnapshotRaw.company_name.trim() : "",
     typeof headerSnapshot?.company_name === "string" ? headerSnapshot.company_name.trim() : "",
   ].find((name) => Boolean(name) && name.toUpperCase() !== activeTicker) || null;
-  const headerPriceLabel =
-    headerSnapshotLoading && (headerSnapshot?.last_price ?? null) === null
-      ? "Loading price..."
-      : formatNativeCurrency(headerSnapshot?.last_price ?? null, headerSnapshot?.currency ?? savedHeaderSnapshot?.currency ?? "USD");
+  const hasHeaderPrice =
+    typeof headerSnapshot?.last_price === "number" &&
+    Number.isFinite(headerSnapshot.last_price) &&
+    headerSnapshot.last_price > 0;
+  const isLiveAnalysisStreaming =
+    liveIntentReady &&
+    !activeEntry &&
+    liveStreamState === "running" &&
+    (activeRunTask ?? focusedRunTask)?.status !== "failed" &&
+    (activeRunTask ?? focusedRunTask)?.status !== "canceled";
+  const isResolvingHeaderQuote =
+    showWorkspace && Boolean(activeTicker) && headerQuoteSettledTicker !== activeTicker;
+  const waitingForHeaderPrice =
+    !hasHeaderPrice &&
+    (headerSnapshotLoading || isResolvingHeaderQuote || isLiveAnalysisStreaming);
+  const headerPriceLabel = hasHeaderPrice
+    ? formatNativeCurrency(
+        headerSnapshot?.last_price ?? null,
+        headerSnapshot?.currency ?? savedHeaderSnapshot?.currency ?? inferListingCurrency(activeTicker),
+      )
+    : waitingForHeaderPrice
+      ? "Loading live price..."
+      : "Price unavailable";
   const headerChangePct = headerSnapshot?.change_pct ?? null;
   const observedQuoteTime = headerSnapshot?.observed_at ?? null;
   const showsSavedQuote = savedHeaderSnapshot !== null && headerSnapshot === savedHeaderSnapshot;
@@ -990,39 +1019,39 @@ export function KaiAnalysisPageContent() {
     if (!showWorkspace || !activeTicker || !userId) {
       setHeaderSnapshot(null);
       setHeaderSnapshotLoading(false);
+      setHeaderQuoteSettledTicker(null);
       return;
     }
 
     let cancelled = false;
     const cache = CacheService.getInstance();
     const cached = getLatestMarketSnapshotFromCache(userId, activeTicker);
-    setHeaderSnapshotLoading(Boolean(vaultOwnerToken) && !cached);
+    setHeaderSnapshotLoading(!cached);
     if (!cancelled) {
       setHeaderSnapshot((prev) => pickPreferredMarketSnapshot(prev, cached, activeTicker));
     }
 
+    const syncFromCachedQuotes = () => {
+      if (cancelled) return;
+      const next = getLatestMarketSnapshotFromCache(userId, activeTicker);
+      if (!next) return;
+      setHeaderSnapshot((prev) => pickPreferredMarketSnapshot(prev, next, activeTicker));
+      setHeaderSnapshotLoading(false);
+    };
+
     const unsubscribeCache = cache.subscribe((event) => {
       if (cancelled || event.type !== "set") return;
       if (!event.key.startsWith(`kai_market_home_${userId}_`)) return;
-      const next = getLatestMarketSnapshotFromCache(userId, activeTicker);
-      setHeaderSnapshot((prev) => pickPreferredMarketSnapshot(prev, next, activeTicker));
-      setHeaderSnapshotLoading(false);
+      syncFromCachedQuotes();
     });
-
-    if (!vaultOwnerToken) {
-      setHeaderSnapshotLoading(false);
-      return () => {
-        cancelled = true;
-        unsubscribeCache();
-      };
-    }
+    const unsubscribePublicQuotes = subscribePublicStockQuotes(syncFromCachedQuotes);
 
     void (async () => {
       try {
         const live = await fetchLatestMarketSnapshot({
           userId,
           ticker: activeTicker,
-          vaultOwnerToken,
+          vaultOwnerToken: vaultOwnerToken || "",
           daysBack: 7,
         });
         if (!cancelled) {
@@ -1033,6 +1062,7 @@ export function KaiAnalysisPageContent() {
       } finally {
         if (!cancelled) {
           setHeaderSnapshotLoading(false);
+          setHeaderQuoteSettledTicker(activeTicker);
         }
       }
     })();
@@ -1040,6 +1070,7 @@ export function KaiAnalysisPageContent() {
     return () => {
       cancelled = true;
       unsubscribeCache();
+      unsubscribePublicQuotes();
     };
   }, [activeTicker, showWorkspace, userId, vaultOwnerToken]);
 
@@ -1229,9 +1260,9 @@ export function KaiAnalysisPageContent() {
                       {headerChangePct >= 0 ? "+" : ""}
                       {headerChangePct.toFixed(2)}%
                     </span>
-                  ) : (
+                  ) : !waitingForHeaderPrice ? (
                     <span className="text-xs text-muted-foreground">Session change unavailable</span>
-                  )}
+                  ) : null}
                   {observedQuoteTime ? (
                     <time dateTime={observedQuoteTime} className="text-xs text-muted-foreground">
                       {showsSavedQuote ? "Saved quote" : "Quoted"} {formatOverviewAsOf(observedQuoteTime)}
@@ -1291,9 +1322,11 @@ export function KaiAnalysisPageContent() {
                               : "Hold";
                         const initialThesis =
                           stockPreview?.list_match?.investment_thesis?.trim() ||
-                          (headerChangePct !== null
+                          (hasHeaderPrice && headerChangePct !== null
                             ? `${activeCompanyName || activeTicker} is trading at ${headerPriceLabel} (${headerChangePct >= 0 ? "+" : ""}${headerChangePct.toFixed(2)}% today). Wait for the 3 specialist desks below to confirm fair value and risk sizing.`
-                            : `${activeCompanyName || activeTicker} is currently at ${headerPriceLabel}. The 3 specialist desks are verifying fundamentals, sentiment, and valuation below.`);
+                            : hasHeaderPrice
+                              ? `${activeCompanyName || activeTicker} is currently trading at ${headerPriceLabel}. The 3 specialist desks are verifying fundamentals, sentiment, and valuation below.`
+                              : `The 3 specialist desks are checking live market pricing, fundamentals, sentiment, and valuation for ${activeCompanyName || activeTicker} below.`);
                         return (
                           <div className="space-y-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">

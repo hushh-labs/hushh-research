@@ -77,12 +77,9 @@ RUN test -s hushh_mcp/data/emoji-reactions.v1.json
 # cannot detect a missing YAML prompt_reference. No model or network calls.
 RUN python -c 'from pathlib import Path; from hushh_mcp.hushh_adk.manifest import ManifestLoader; paths=sorted(Path("hushh_mcp/agents").rglob("agent.yaml")); assert paths, "No runtime manifests packaged"; [ManifestLoader.load(str(path)) for path in paths]'
 
-# The generated action catalog is static per image, so its passage vectors are
-# computed here, once, instead of by every instance and worker at startup (about
-# 70s per instance on Cloud Run, 2026-09-27). Runs the runtime's own code against
-# the exact tree this image serves, offline, with the baked model. A missing or
-# mismatched file at runtime only means the catalog is embedded live.
-RUN HF_HUB_OFFLINE=1 python -m scripts.ops.bake_action_catalog_vectors
+# The action catalog's passage vectors are a checked-in hosted-embedding
+# artifact (hushh_mcp/data/action-catalog-vectors.npz), copied with the source.
+# No local model embeds them here or on any chat path (2026-12-18).
 
 RUN python -m compileall -q .
 

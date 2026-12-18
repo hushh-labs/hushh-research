@@ -16,6 +16,26 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from hushh_mcp.services.gmail_receipts_service import GmailApiError
 
+# A message the model could not assess inside the page budget. It is a
+# retryable per-message outcome: the page keeps every verified receipt, and its
+# cursor replays this same position instead of passing the deferred message.
+EXTRACTION_DEFERRED = "extraction_deferred"
+# Consecutive replays of one position before the page fails typed again, so a
+# model that stays overloaded cannot spin a client through endless replays.
+MAX_DEFERRED_REPLAYS = 2
+
+
+def next_deferral_count(previous: Any) -> int:
+    """Count one more replay of the same position, or fail typed past the bound."""
+    count = previous if isinstance(previous, int) and not isinstance(previous, bool) else 0
+    if count >= MAX_DEFERRED_REPLAYS:
+        raise GmailApiError(
+            "Receipt extraction is temporarily unavailable.",
+            status_code=503,
+            code="GMAIL_RECEIPT_EXTRACTION_UNAVAILABLE",
+        )
+    return max(count, 0) + 1
+
 
 def seal_state(secret: bytes, binding: list[str], value: dict[str, Any]) -> str:
     nonce = os.urandom(12)
