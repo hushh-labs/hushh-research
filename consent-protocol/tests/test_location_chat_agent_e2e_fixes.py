@@ -432,9 +432,22 @@ def test_sms_chat_instructions_prioritize_add_before_alert_and_ban_save_my_soul(
     assert sms_with_note["action"] == "sos_review"
     assert sms_with_note["checkInMessage"] == "I am not safe"
 
+    compound = propose_location_action(
+        action="sms_contacts",
+        sms_contact_op="add",
+        people=["Roopmann"],
+        check_in_message="I am not safe",
+        tool_context=ctx,
+    )
+    assert compound["status"] == "proposal_ready"
+    assert compound["action"] == "sms_contacts"
+    assert compound["smsContactOp"] == "add"
+    assert compound["checkInMessage"] == "I am not safe"
+
     assert "never SOS and never Save My Soul" in LOCATION_CHAT_TYPED_INSTRUCTION
     assert "FIRST propose sms_contacts(sms_contact_op='add'" in LOCATION_CHAT_TYPED_INSTRUCTION
     assert "FIRST propose sms_contacts(sms_contact_op='add'" in LOCATION_CHAT_INSTRUCTION
+    assert "cannot see the review card" in LOCATION_CHAT_TYPED_INSTRUCTION
 
 
 def test_p2_proposals_support_sms_contact_op_withdraw_turn_off_place_and_delete_circle():

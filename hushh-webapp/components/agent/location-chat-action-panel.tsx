@@ -98,6 +98,17 @@ async function capturePoint(
     captureChatLocation(),
     getLocationAccountSettings(token),
   ]);
+  const settingsOwnerId = settings.user_id;
+  if (
+    settingsOwnerId &&
+    settings.sharing_consent_accepted_at &&
+    settings.os_permission_reported !== "granted" &&
+    typeof updateLocationAccountSettings === "function"
+  ) {
+    void updateLocationAccountSettings(token, { osPermissionReported: "granted" })
+      .then(({ settings: updated }) => LocationAccountSettingsResource.write(settingsOwnerId, updated))
+      .catch(() => undefined);
+  }
   if (forSharing && settings.sharing_state !== "on") throw new Error("Location sharing is off in your account.");
   if (!Number.isFinite(position.latitude) || Math.abs(position.latitude) > 90 ||
       !Number.isFinite(position.longitude) || Math.abs(position.longitude) > 180) {
@@ -227,6 +238,7 @@ export function LocationChatActionPanel(props: PanelProps) {
   });
   const [setupRequiredProposal, setSetupRequiredProposal] = useState<MainLocationProposal | null>(null);
   const [dismissedSetupProposal, setDismissedSetupProposal] = useState<MainLocationProposal | null>(null);
+  const [followUpSmsAlert, setFollowUpSmsAlert] = useState<{ proposalId: string; note?: string } | null>(null);
   const [setupOpening, setSetupOpening] = useState(false);
   const [setupError, setSetupError] = useState("");
   useEffect(() => {
@@ -406,11 +418,16 @@ export function LocationChatActionPanel(props: PanelProps) {
         )}
       </div>
     );
+  const activeFollowUpSms = followUpSmsAlert?.proposalId === proposal.id ? followUpSmsAlert : null;
   const safety = action === "sos_review" || action === "sos_stop" || action === "sms_contacts";
   const e2e = isE2eLocationAction(proposal);
-  return <div ref={node} hidden={props.paused} className="scroll-mb-48 pb-2">{activated ? e2e
+  return <div ref={node} hidden={props.paused} className="scroll-mb-48 pb-2">{activated ? activeFollowUpSms
     ? props.ownerId && props.token
-      ? <LocationChatE2eActions proposal={proposal} ownerId={props.ownerId} token={props.token} vaultKey={props.vaultKey} allowReview={props.allowReview} onConversationText={onConversationText ? publish : undefined} onFinished={reportSafetyFinished} />
+      ? <LocationChatSafety key={`${props.ownerId}:followup:${proposal.id}`} action="sos_review" ownerId={props.ownerId} token={props.token} allowReview={props.allowReview} sendHost={props.sendHost} hidden={props.paused} initialNote={activeFollowUpSms.note} onFinished={reportSafetyFinished} {...childConversation} />
+      : props.allowReview ? <UnlockLocationCard onUnlock={props.onUnlock} /> : null
+    : e2e
+    ? props.ownerId && props.token
+      ? <LocationChatE2eActions proposal={proposal} ownerId={props.ownerId} token={props.token} vaultKey={props.vaultKey} allowReview={props.allowReview} onConversationText={onConversationText ? publish : undefined} onFinished={reportSafetyFinished} onStartSmsAlert={props.allowReview ? (note) => setFollowUpSmsAlert({ proposalId: proposal.id, note }) : undefined} />
       : props.allowReview ? <UnlockLocationCard onUnlock={props.onUnlock} /> : null
     : safety
       ? props.ownerId && props.token
@@ -1606,6 +1623,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
         : undefined;
     return !needsVaultKey || vaultKey ? <LocationChatWorkspace
       {...childConversation}
+      sendHost={sendHost}
       mode={workspaceMode}
       ownerId={ownerId} token={token} vaultKey={vaultKey ?? ""} onBack={completeWorkspace} onChanged={announce}
       onFinished={reportChildFinished}
@@ -1617,6 +1635,7 @@ function LocationChatActionContent({ sendHost, paused, onReviewFinished, proposa
       <UnlockLocationCard onUnlock={onUnlock} />;
   }
   if (stage === "links" && allowReview) return <LocationChatPublicLinks {...childConversation}
+    sendHost={sendHost}
     ownerId={ownerId} token={token} loadState={loadState} onChanged={announce} onBack={dismiss}
     onFinished={reportChildFinished}
     onCreate={() => { setIntent({ ...proposal, action: "share_public" }); setStage("public-share"); }} />;
