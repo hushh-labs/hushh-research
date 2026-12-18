@@ -5,9 +5,10 @@
 # Authorize hushh to build a private agent pod INSIDE YOUR OWN GCP PROJECT.
 #
 # You run this. hushh does not, and cannot -- every command below acts on a project
-# only you administer. When it finishes, hushh can create your pod's infrastructure
-# and nothing else, using a token that expires in 900 seconds and is minted fresh
-# every time.
+# only you administer. When it finishes, hushh holds a STANDING grant that lets it mint
+# a 900-second token, any time and as often as it likes, for an admin-class bootstrap
+# account in your project. It uses that to set up and update your pod. Each token
+# expires; the grant does not, until you revoke it (see HOW TO TAKE IT BACK).
 #
 # WHAT THIS DELIBERATELY DOES NOT DO
 #
@@ -22,8 +23,9 @@
 #
 # One permission: `roles/iam.serviceAccountTokenCreator`, held by ONE named hushh
 # identity, on ONE service account in your project. That lets hushh ask Google for a
-# short-lived token that acts as that account -- which itself holds only the nine roles
-# listed below, and only inside your project.
+# short-lived token that acts as that account -- which holds the admin-class roles
+# listed below, inside your project. The token expires; the permission to mint a new
+# one stands until you remove it.
 #
 # HOW TO TAKE IT BACK
 #
@@ -76,13 +78,20 @@ readonly BOOTSTRAP_SA_EMAIL="${BOOTSTRAP_SA_ID}@${PROJECT_ID}.iam.gserviceaccoun
 # them reads your data", which was false and is corrected here rather than quietly
 # deleted -- a consent artifact that overstates its own safety is worse than no artifact.
 #
-# What actually protects you is not the role list. It is two things:
-#   1. hushh holds no standing credential. Between windows there is nothing to use.
-#   2. Your pod mints and wraps its OWN data-encryption key, and this bootstrap account
-#      deliberately does NOT hold cloudkms.encrypter/decrypter on the key that seals it
-#      (byoc_key_custody.py). So the bucket's contents are ciphertext hushh cannot read
-#      even while holding storage.admin.
-# That is a narrower claim than the one it replaces, and unlike it, it is true.
+# An even earlier version also claimed "hushh holds no standing credential". That was
+# false too, and is corrected here. The tokenCreator grant in step 4 is standing: hushh
+# can mint a fresh token for this account whenever it chooses, until you revoke it.
+# Because this account holds cloudkms.admin, projectIamAdmin and run.admin, a token
+# for it is enough to grant any identity (hushh included) decrypt on your pod's key,
+# or to deploy an image that runs as your pod's identity and reads what the pod reads.
+#
+# What the design does, and does not, give you:
+#   - Your pod mints and wraps its OWN data-encryption key, and this bootstrap account
+#     is not granted cloudkms.encrypter/decrypter on the key that seals it
+#     (byoc_key_custody.py). Your data and keys stay in your project.
+#   - That is a default, not a barrier: the admin roles above can change it. hushh keeps
+#     setup and update access so it can run your agent. Removing the step 4 binding
+#     (HOW TO TAKE IT BACK) ends that access.
 readonly -a BOOTSTRAP_ROLES=(
   "roles/serviceusage.serviceUsageAdmin"    # turn on the APIs the pod needs
   "roles/cloudkms.admin"                    # the per-user key that seals your history

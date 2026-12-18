@@ -2138,7 +2138,7 @@ export class ApiService {
       throw new Error(
         extractHostedMigrationErrorMessage(
           payload,
-          "Could not switch to Hussh Confidential Sandbox right now. Your existing setup is unchanged.",
+          "Could not switch to Hussh Private Sandbox right now. Your existing setup is unchanged.",
         ),
       );
     }

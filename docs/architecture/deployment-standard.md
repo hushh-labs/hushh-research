@@ -1,7 +1,7 @@
 # The deployment standard
 
 **Status:** Multi-cloud ComputeBackend standard updated 2026-12-11; original decision 2026-08-13 ·
-**Scope:** Confidential Sandbox (`ace`), managed GCP/Azure adapters, and user-owned BYOC (`user_gcp`, `user_azure`, `user_aws` source-wired) · **Supersedes:**
+**Scope:** Private Sandbox (`ace`), managed GCP/Azure adapters, and user-owned BYOC (`user_gcp`, `user_azure`, `user_aws` source-wired) · **Supersedes:**
 `deployment-abstraction-boundary.md` (2026-08-12), retired: its central argument does
 not survive, and the section *Why the earlier answer was wrong* below says exactly how.
 
@@ -20,7 +20,7 @@ flowchart TB
     orch["provisioning orchestrator<br/>lifecycle · consent grants · journey trace"]
   end
   subgraph L2["LAYER 2: ComputeBackend · per-person instance"]
-    ace["Confidential Sandbox (ace)<br/>GKE Autopilot"]
+    ace["Private Sandbox (ace)<br/>GKE Autopilot"]
     gcp["GcpBackend / AzureBackend<br/>Managed Cloud Run / ACA"]
     byoc["UserGcpBackend / UserAzureBackend<br/>BYOC"]
   end
@@ -37,9 +37,11 @@ flowchart TB
 
 ## One private image, explicit GCP hosting authority
 
-`One` chat executes exclusively inside Private Pods (`Confidential Sandbox` on GKE
+`One` chat executes exclusively inside Private Pods (`Private Sandbox` on GKE
 Autopilot and owner-cloud BYOC across Google Cloud and Microsoft Azure), while the
-zero-knowledge Hub coordinates identity, consent, and pod routing. Private GCP
+Hub coordinates identity, consent, and pod routing. The Hub never holds the owner's
+vault key, but it does wrap the managed Private Sandbox's pod data key, so it is not
+zero-knowledge for that placement. Private GCP
 placements use the same immutable pod image and common renderer. A destination
 registry may differ; the executable digest must remain identical. Build once per
 source candidate, then copy or promote verified bytes through the existing release contract.
