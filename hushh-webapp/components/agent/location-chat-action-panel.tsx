@@ -98,14 +98,15 @@ async function capturePoint(
     captureChatLocation(),
     getLocationAccountSettings(token),
   ]);
+  const settingsOwnerId = settings.user_id;
   if (
-    settings.user_id &&
+    settingsOwnerId &&
     settings.sharing_consent_accepted_at &&
     settings.os_permission_reported !== "granted" &&
     typeof updateLocationAccountSettings === "function"
   ) {
     void updateLocationAccountSettings(token, { osPermissionReported: "granted" })
-      .then(({ settings: updated }) => LocationAccountSettingsResource.write(settings.user_id, updated))
+      .then(({ settings: updated }) => LocationAccountSettingsResource.write(settingsOwnerId, updated))
       .catch(() => undefined);
   }
   if (forSharing && settings.sharing_state !== "on") throw new Error("Location sharing is off in your account.");
