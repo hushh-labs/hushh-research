@@ -124,7 +124,7 @@ describe("Top app bar responsive contract", () => {
     expect(providers).toContain("const topShellScrollResetKey =");
     expect(providers).toContain("topShellModel.tabs.activeValue");
     expect(providers).toContain("useScrollReset(topShellScrollResetKey");
-    expect(providers).toContain("}, [topShellScrollResetKey]);");
+    expect(providers).toContain("useRevealBottomChromeOnNavigation(topShellScrollResetKey, profilePaneOpen);");
     expect(providers).not.toContain("<TopAppBar />");
   });
 
