@@ -462,9 +462,21 @@ async def stream_pod_chat_frames[Event](
             yield frame
 
 
+def _current_drain() -> asyncio.Task[int] | None:
+    """The drain of the serving event loop; one from a finished loop is history."""
+    task = _DRAIN_TASK
+    if task is None:
+        return None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return task
+    return task if task.get_loop() is loop else None
+
+
 def pod_chat_draining() -> bool:
     """True once shutdown began; no new turn is admitted after this."""
-    return _DRAIN_TASK is not None
+    return _current_drain() is not None
 
 
 async def _drain(timeout: float) -> int:
@@ -495,9 +507,10 @@ async def drain_pod_chat_turns(*, timeout: float = DRAIN_SECONDS) -> int:
     Returns the number of producers that were cancelled.
     """
     global _DRAIN_TASK
-    if _DRAIN_TASK is None:
-        _DRAIN_TASK = asyncio.get_running_loop().create_task(_drain(timeout))
-    return await asyncio.shield(_DRAIN_TASK)
+    task = _current_drain()
+    if task is None:
+        task = _DRAIN_TASK = asyncio.get_running_loop().create_task(_drain(timeout))
+    return await asyncio.shield(task)
 
 
 def reset_pod_chat_drain() -> None:
