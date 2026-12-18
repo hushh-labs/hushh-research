@@ -7,7 +7,7 @@ import { EmailMeetingRow, InvitationCard } from "./calendar-invitation-card";
 import { AcceptSheet, DeclineReasonSheet, DraftReplySheet, EmailMeetingSheet, OriginalSheet, OverlapSheet, WithdrawSheet } from "./calendar-invitation-sheets";
 import { ProposeTimeSheet, type Proposed } from "./calendar-proposal-sheet";
 import { invitationDateParts } from "./calendar-invitation-detail";
-import { CalendarDateNavigation } from "./calendar-date-navigation";
+import { CalendarDateField } from "./calendar-date-dialog";
 import { calendarNativeDayControls, NativeCalendarLayer, useNativeCalendarEnabled, type CalendarNativeRow, type CalendarNativeSection } from "./native-calendar-workspace";
 import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./calendar-invitations-board.module.css";
@@ -365,8 +365,8 @@ export function CalendarInvitationsBoard(props: Props) {
   const content = <section className={styles.board} aria-label={props.sharedDate ? accountEmail || "Calendar invitations" : "Invitations"} aria-busy={loading}>
     <h1 className="sr-only">Invitations</h1>
     {failure ?? <>
-      {/* The same compact day control as Schedule: Today by default, a day at a time, or a date picked. */}
-      {!props.sharedDate ? <div className={styles.dateNav}><CalendarDateNavigation date={date} today={today} disabled={working || Boolean(busy)} onChange={setDate} label="Invitation date" /></div> : null}
+      {/* The date on screen opens the same Choose date dialog as the Schedule's month. A shared date is drawn once by the page. */}
+      {!props.sharedDate ? <div className={styles.dateNav}><CalendarDateField date={date} today={today} disabled={working || Boolean(busy)} onChange={setDate} /></div> : null}
       {!data || reading ? <CalendarLoading label="Invitations loading" /> : <>
         {data.unreadable_calendars.length ? <p className={styles.notice}>Some calendars allow only free/busy access. Their invitation details and conflicts could not be checked.</p> : null}
         {!dayRows.length && !waiting.length && !dayEmail.length ? <p className={styles.empty}>No invitations {date === today ? "today" : "on this day"}.</p> : null}

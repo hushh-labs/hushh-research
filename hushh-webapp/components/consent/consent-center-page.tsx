@@ -1074,7 +1074,7 @@ function ConsentHistoryLifecycleDetails({
             >
               {revokeBusy && activeAction?.kind === "revoke"
                 ? "Stopping..."
-                : "Stop active access"}
+                : "Stop sharing"}
             </ActionButton>
           ) : null,
           events: buildConsentTrailEventItems(events, String(trailIndex)),
@@ -1185,6 +1185,7 @@ function ConsentEntryDetail({
   onDecideBundle,
   onRevoke,
   onRevokeScope,
+  onSystemLogsCleared,
   activeAction,
   isRequestBusy,
   isScopeBusy,
@@ -1228,6 +1229,7 @@ function ConsentEntryDetail({
   onDeny: (entry: ConsentCenterEntry) => void;
   onRevoke: (entry: ConsentCenterEntry) => void;
   onRevokeScope: (scope: string) => void;
+  onSystemLogsCleared?: () => void;
   activeAction: ConsentActionState | null;
   isRequestBusy: (requestId?: string | null) => boolean;
   isScopeBusy: (scope?: string | null) => boolean;
@@ -1609,6 +1611,20 @@ function ConsentEntryDetail({
     isPendingDecision && formatDecideBy(requestDeadline)
       ? ["Decide by", formatDecideBy(requestDeadline)!]
       : null,
+    entry.kind === "active_grant" &&
+    formatDate(
+      typeof entry.metadata?.last_used_at === "string" ||
+        typeof entry.metadata?.last_used_at === "number"
+        ? entry.metadata.last_used_at
+        : null,
+    )
+      ? [
+          "Last used",
+          formatDate(
+            entry.metadata?.last_used_at as string | number,
+          )!,
+        ]
+      : null,
     entry.kind === "active_grant" && formatDate(entry.expires_at)
       ? ["Ends", formatDate(entry.expires_at)!]
       : null,
@@ -1970,7 +1986,7 @@ function ConsentEntryDetail({
           entry.status === "pod_access_allowed" ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-black/[0.08] bg-[color:var(--app-secondary-surface)] px-4 py-3 dark:border-white/[0.10]">
               <p className="text-xs leading-5 text-muted-foreground">
-                Automatic agent check-ins are non-binding diagnostics and can be cleared without affecting your consent records.
+                Routine agent check-ins can be hidden without affecting your consent records.
               </p>
               <ActionButton
                 type="button"
@@ -1984,13 +2000,13 @@ function ConsentEntryDetail({
                       idToken,
                       userId: previewUserId,
                     });
-                    window.location.reload();
+                    onSystemLogsCleared?.();
                   } catch {
                     // Non-blocking cleanup action
                   }
                 }}
               >
-                Clear system logs
+                Hide routine check-ins
               </ActionButton>
             </div>
           ) : null}
@@ -2390,6 +2406,16 @@ export function ConsentCenterPage() {
         : locallyRevokedScopes,
     [locallyRevokedScopes, stoppingScopes],
   );
+  const prevTabRef = useRef(tab);
+  useEffect(() => {
+    if (prevTabRef.current !== tab) {
+      prevTabRef.current = tab;
+      searchInputFocusedRef.current = false;
+      pendingRouteQueriesRef.current.clear();
+      setSearchValue(routeQuery);
+    }
+  }, [tab, routeQuery]);
+
   useEffect(() => {
     const normalizedRouteQuery = routeQuery.trim();
     if (pendingRouteQueriesRef.current.has(normalizedRouteQuery)) {
@@ -3634,6 +3660,7 @@ export function ConsentCenterPage() {
   const selectedRequestResolving = Boolean(
     selectedId &&
     !selectedEntry &&
+    !selectedRequestMissing &&
     (Boolean(listResource?.loading) ||
       selectedPendingLookupResource.loading ||
       selectedPendingLookupResource.refreshing),
@@ -4418,9 +4445,11 @@ export function ConsentCenterPage() {
                               : selectedEntry.status === "pending"
                                 ? "Request awaiting your decision"
                                 : `${formatStatus(selectedEntry.status)} request`
-                        : selectedRequestResolving
-                          ? "Resolving the selected consent request."
-                          : "Choose a consent entry from the list to review details and next actions."}
+                        : selectedRequestMissing
+                          ? "This access record is no longer available."
+                          : selectedRequestResolving
+                            ? "Resolving the selected consent request."
+                            : "Choose a consent entry from the list to review details and next actions."}
               </span>
             </span>
           }
@@ -4622,6 +4651,10 @@ export function ConsentCenterPage() {
                     );
                   },
                 });
+              }}
+              onSystemLogsCleared={() => {
+                closeDetailPanel();
+                reconcileDocumentRequest();
               }}
               activeAction={activeAction}
               isRequestBusy={isRequestBusy}

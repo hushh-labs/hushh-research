@@ -626,6 +626,11 @@ export class ConsentCenterService {
     Promise<ConsentCenterPageSummary>
   >();
 
+  private static readonly listFetchInflight = new Map<
+    string,
+    Promise<ConsentCenterPageListResponse>
+  >();
+
   private static readonly summaryRefreshInflight = new Map<
     string,
     Promise<void>
@@ -715,49 +720,71 @@ export class ConsentCenterService {
     }
     const generation = getAuthSessionGeneration();
     const version = currentConsentInvalidationEpoch(options.userId);
-    const query = new URLSearchParams({
-      mode,
-      surface: options.surface,
-    });
-    if (options.sourceRead) query.set("source_read", "true");
-    if (actor) query.set("actor", actor);
-    if (requestView === "sent") query.set("request_view", "sent");
-    if (previewTop) {
-      query.set("top", String(previewTop));
-    } else {
-      query.set("page", String(page));
-      query.set("limit", String(limit));
+    const inflightKey =
+      !options.signal && !options.sourceRead
+        ? JSON.stringify([cacheKey, generation, version, Boolean(options.force)])
+        : null;
+    if (inflightKey) {
+      const existingInflight = this.listFetchInflight.get(inflightKey);
+      if (existingInflight) return existingInflight;
     }
-    if (q.trim()) query.set("q", q.trim());
-    const response = await ApiService.apiFetch(
-      `/api/consent/center/list?${query.toString()}`,
-      {
-        method: "GET",
-        signal: options.signal,
-        isEffectCurrent: () => generation === getAuthSessionGeneration(),
-        headers: {
-          Authorization: `Bearer ${options.idToken}`,
-          ...(consentReadNeedsRevalidation(options.userId)
-            ? { "Cache-Control": "no-cache" }
-            : {}),
+
+    const fetchList = async (): Promise<ConsentCenterPageListResponse> => {
+      const query = new URLSearchParams({
+        mode,
+        surface: options.surface,
+      });
+      if (options.sourceRead) query.set("source_read", "true");
+      if (actor) query.set("actor", actor);
+      if (requestView === "sent") query.set("request_view", "sent");
+      if (previewTop) {
+        query.set("top", String(previewTop));
+      } else {
+        query.set("page", String(page));
+        query.set("limit", String(limit));
+      }
+      if (q.trim()) query.set("q", q.trim());
+      const response = await ApiService.apiFetch(
+        `/api/consent/center/list?${query.toString()}`,
+        {
+          method: "GET",
+          signal: options.signal,
+          isEffectCurrent: () => generation === getAuthSessionGeneration(),
+          headers: {
+            Authorization: `Bearer ${options.idToken}`,
+            ...(consentReadNeedsRevalidation(options.userId)
+              ? { "Cache-Control": "no-cache" }
+              : {}),
+          },
         },
-      },
-    );
-    const payload = (await response
-      .json()
-      .catch(() => ({}))) as ConsentCenterPageListResponse & ErrorPayload;
-    options.signal?.throwIfAborted();
-    if (!response.ok) {
-      throw new Error(
-        payload.detail || payload.error || `Request failed: ${response.status}`,
       );
+      const payload = (await response
+        .json()
+        .catch(() => ({}))) as ConsentCenterPageListResponse & ErrorPayload;
+      options.signal?.throwIfAborted();
+      if (!response.ok) {
+        throw new Error(
+          payload.detail || payload.error || `Request failed: ${response.status}`,
+        );
+      }
+      payload.items = normalizeConsentEntries(payload.items);
+      if (!options.sourceRead && generation === getAuthSessionGeneration()
+        && version === currentConsentInvalidationEpoch(options.userId)) {
+        cache.set(cacheKey, payload, CACHE_TTL.MEDIUM);
+      }
+      return payload;
+    };
+
+    if (!inflightKey) {
+      return fetchList();
     }
-    payload.items = normalizeConsentEntries(payload.items);
-    if (!options.sourceRead && generation === getAuthSessionGeneration()
-      && version === currentConsentInvalidationEpoch(options.userId)) {
-      cache.set(cacheKey, payload, CACHE_TTL.MEDIUM);
-    }
-    return payload;
+    const requestPromise = fetchList().finally(() => {
+      if (this.listFetchInflight.get(inflightKey) === requestPromise) {
+        this.listFetchInflight.delete(inflightKey);
+      }
+    });
+    this.listFetchInflight.set(inflightKey, requestPromise);
+    return requestPromise;
   }
 
   static async createRequest(options: CreateRequestOptions) {
