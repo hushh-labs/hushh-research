@@ -215,6 +215,15 @@ function peekCachedFinancialDomain(userId: string): {
       dataVersion: PersonalKnowledgeModelService.peekCachedEncryptedBlob(userId)?.dataVersion,
     };
   }
+  const cachedFinancialResource = CacheService.getInstance().peek<{
+    financialDomain?: Record<string, unknown> | null;
+  }>(CACHE_KEYS.KAI_FINANCIAL_RESOURCE(userId))?.data;
+  if (isFinancialDomainEnvelope(cachedFinancialResource?.financialDomain)) {
+    return {
+      financial: cachedFinancialResource.financialDomain,
+      dataVersion: PersonalKnowledgeModelService.peekCachedEncryptedBlob(userId)?.dataVersion,
+    };
+  }
   return {
     financial: null,
     dataVersion:
