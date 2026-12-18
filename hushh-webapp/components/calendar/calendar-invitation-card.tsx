@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState, type CSSProperties } from "react";
+import { PersonAvatar } from "@/components/ui/person-avatar";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import {
   compactRange, dayLabel, friendlyName, intervalOf, invitationGuidance, organizerFirstName,
@@ -20,6 +21,8 @@ export type InvitationCardProps = {
   status: InvitationStatus | null; check: InvitationCheck | null; checkFailed: boolean; hold: InvitationHold | null;
   /** An offer needs the hub's Mail and a private hold; a private agent has neither, so it never sees the button. */
   canOffer: boolean; busy: boolean;
+  /** The organizer's profile photo when this screen already has one; otherwise their generated cartoon shows. */
+  organizerPhoto?: string | null;
   /** The colour of the account this invitation arrived on, so a merged list still says whose it is. */
   dot?: string;
   /** Who is free for the first suggested time. `loading` while the day is being read; `null` when there is no suggestion to read. */
@@ -104,13 +107,12 @@ export function InvitationCard(props: InvitationCardProps) {
         {respond}
       </>;
 
-  const initial = (name.trim().charAt(0) || "?").toUpperCase();
   const timeText = interval ? compactRange(interval, zone) : "";
 
   return <article className={styles.card} aria-labelledby={titleId} data-status={status ?? "checking"}>
     <div className={styles.decision}>
       <header className={styles.heading}>
-        <span className={styles.avatar} aria-hidden="true">{initial}</span>
+        <PersonAvatar className={styles.avatar} name={name} email={event.organizer?.email} photoUrl={props.organizerPhoto} />
         <h3 id={titleId}>{event.title}</h3>
         {accountEmail ? <span className={styles.accountPill} data-kind={kind.toLowerCase()} style={props.dot ? { "--dot": props.dot } as CSSProperties : undefined}><i aria-hidden="true" /><span className={styles.accountBadge}>{kind}</span></span> : null}
         <div className={styles.meta}>
