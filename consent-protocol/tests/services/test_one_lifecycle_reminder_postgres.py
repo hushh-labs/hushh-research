@@ -441,10 +441,16 @@ async def _exercise_real_postgres_sweeps(
         # still works cleanly (while re-enabling DOES advance chosen_at & rotate generation).
         monkeypatch_env_backup = {
             "ENVIRONMENT": os.environ.get("ENVIRONMENT"),
+            "APP_RUNTIME_PROFILE": os.environ.get("APP_RUNTIME_PROFILE"),
+            "GOOGLE_CLOUD_PROJECT": os.environ.get("GOOGLE_CLOUD_PROJECT"),
             "ONE_PLG_WELCOME_EMAIL_SECRET": os.environ.get("ONE_PLG_WELCOME_EMAIL_SECRET"),
         }
         os.environ["ENVIRONMENT"] = "uat"
-        os.environ["ONE_PLG_WELCOME_EMAIL_SECRET"] = "s" * 48
+        os.environ.pop("APP_RUNTIME_PROFILE", None)
+        os.environ["GOOGLE_CLOUD_PROJECT"] = "hushh-pda-uat"
+        os.environ["ONE_PLG_WELCOME_EMAIL_SECRET"] = (
+            "lifecycle-pg-test-secret-0123456789abcdef0123456789"
+        )
         try:
             initial_chosen_at = now - timedelta(hours=2)
             gen_1 = uuid4()
