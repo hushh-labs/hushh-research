@@ -1093,5 +1093,5 @@ jobs:
       issues: write
     uses: ./.github/workflows/release-control-center-sync.yml
     with:
-      testflight_version: ${{ needs.ship.result == 'success' && needs.ship.outputs.marketing_version || '' }}
-      testflight_build: ${{ needs.ship.result == 'success' && needs.ship.outputs.build_number || '' }}
+      testflight_version: ${{ needs.ship.result == 'success' && inputs.dry_run != true && needs.ship.outputs.marketing_version || '' }}
+      testflight_build: ${{ needs.ship.result == 'success' && inputs.dry_run != true && needs.ship.outputs.build_number || '' }}
