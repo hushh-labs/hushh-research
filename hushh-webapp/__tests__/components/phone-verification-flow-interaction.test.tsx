@@ -14,7 +14,7 @@ beforeEach(() => { vi.spyOn(Capacitor, "isNativePlatform").mockReturnValue(false
 import { usePhoneVerificationFlow } from "@/components/auth/phone-verification-flow";
 import { ApiError } from "@/lib/services/api-client";
 import { resolveLocalOnboardingHandler } from "@/lib/agent/local-onboarding-actions";
-import { getVoiceSurfaceMetadata } from "@/lib/kai/actions/voice-surface-metadata";
+import { getVoiceSurfaceMetadata } from "@/lib/finance/actions/voice-surface-metadata";
 
 vi.mock("next/navigation", () => ({
   usePathname: () => "/register-phone",

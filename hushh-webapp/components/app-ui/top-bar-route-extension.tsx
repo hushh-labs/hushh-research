@@ -9,7 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import { useVoiceSurfaceActive } from "@/lib/kai/actions/voice-surface-activity";
+import { useVoiceSurfaceActive } from "@/lib/finance/actions/voice-surface-activity";
 import { cn } from "@/lib/utils";
 
 export type TopBarRouteExtensionWidth =

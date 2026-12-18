@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { mapPortfolioToDashboardViewModel } from "@/components/kai/views/dashboard-data-mapper";
+import { mapPortfolioToDashboardViewModel } from "@/components/finance/views/dashboard-data-mapper";
 import { buildPortfolioSharePayloadFromDashboardModel, generatePortfolioReportPdf } from "@/lib/portfolio-share/client";
-import { overviewFacts } from "@/components/kai/views/portfolio-display-facts";
-import { toHoldingViewModel } from "@/components/kai/holdings/holding-view-model";
-import type { PortfolioData } from "@/components/kai/types/portfolio";
+import { overviewFacts } from "@/components/finance/views/portfolio-display-facts";
+import { toHoldingViewModel } from "@/components/finance/holdings/holding-view-model";
+import type { PortfolioData } from "@/components/finance/types/portfolio";
 
 const portfolioFixture: PortfolioData = {
   account_info: {

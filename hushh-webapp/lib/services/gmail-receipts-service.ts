@@ -34,7 +34,7 @@ import {
   buildGmailStatusPath,
   buildGmailSyncRunPath,
   GMAIL_RECEIPTS_API_TEMPLATES,
-} from "@/lib/services/kai-profile-api-paths";
+} from "@/lib/services/finance-profile-api-paths";
 
 const MAX_LIVE_RECEIPTS_PER_PAGE = 24;
 const DEFAULT_LIVE_RECEIPTS_PER_PAGE = 18;

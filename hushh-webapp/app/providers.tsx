@@ -103,7 +103,7 @@ import {
 } from "@/lib/morphy-ux/hooks/use-route-transition";
 import { WorldModelProvider } from "@/components/profile/world-model-provider";
 import { PostAuthOnboardingSyncBridge } from "@/components/onboarding/PostAuthOnboardingSyncBridge";
-import { FinanceSharePublisher } from "@/components/kai/sharing/finance-share-publisher";
+import { FinanceSharePublisher } from "@/components/finance/sharing/finance-share-publisher";
 import { WalletProfileBootstrap } from "@/components/wallet-card/wallet-profile-bootstrap";
 import { OnboardingJourneyGuard } from "@/components/onboarding/onboarding-journey-guard";
 import { useScrollReset } from "@/lib/navigation/use-scroll-reset";
@@ -114,8 +114,8 @@ import { touchSubagentFromPathname } from "@/lib/observability/subagent-email-to
 import {
   resetKaiBottomChromeVisibility,
   useKaiBottomChromeProgressCssVar,
-} from "@/lib/navigation/kai-bottom-chrome-visibility";
-import { getKaiChromeState } from "@/lib/navigation/kai-chrome-state";
+} from "@/lib/navigation/finance-bottom-chrome-visibility";
+import { getKaiChromeState } from "@/lib/navigation/finance-chrome-state";
 import { recordDestinationEntry } from "@/lib/navigation/section-back-origin";
 import { useWebHistoryBack } from "@/lib/navigation/web-history-back";
 import { isFocusedConnectCircleTask } from "@/lib/navigation/connect-routes";

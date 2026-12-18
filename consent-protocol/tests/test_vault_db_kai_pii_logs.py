@@ -54,7 +54,7 @@ def _assert_no_user_id(messages: list[str]) -> None:
 
 def test_storage_store_trust_link_failure_no_user_id(captured):
     """store_decision_card: invalid token path must not emit user_id."""
-    import hushh_mcp.operons.kai.storage as storage_mod
+    import hushh_mcp.operons.finance.storage as storage_mod
 
     fake_token = SimpleNamespace(user_id=_USER_ID)
     with patch.object(
@@ -74,7 +74,7 @@ def test_storage_store_trust_link_failure_no_user_id(captured):
 
 def test_storage_retrieve_trust_link_failure_no_user_id(captured):
     """retrieve_decision_card: invalid token path must not emit user_id."""
-    import hushh_mcp.operons.kai.storage as storage_mod
+    import hushh_mcp.operons.finance.storage as storage_mod
 
     fake_token = SimpleNamespace(user_id=_USER_ID)
     with patch.object(
@@ -93,7 +93,7 @@ def test_storage_retrieve_trust_link_failure_no_user_id(captured):
 
 def test_storage_retrieve_success_no_user_id(captured):
     """retrieve_decision_card: success path must not emit user_id."""
-    import hushh_mcp.operons.kai.storage as storage_mod
+    import hushh_mcp.operons.finance.storage as storage_mod
 
     fake_token = SimpleNamespace(user_id=_USER_ID)
     with (
@@ -118,7 +118,7 @@ def test_storage_retrieve_success_no_user_id(captured):
 
 def test_analysis_fundamentals_no_user_id(captured):
     """analyze_fundamentals: success path must not emit user_id in logs."""
-    import hushh_mcp.operons.kai.analysis as analysis_mod
+    import hushh_mcp.operons.finance.analysis as analysis_mod
 
     fake_token = SimpleNamespace(user_id=_USER_ID)
     mock_metrics = {"pe_ratio": 28.5, "ev_ebitda": 20.1, "debt_to_equity": 0.5}
@@ -166,7 +166,7 @@ async def test_scope_generator_error_no_user_id(captured):
 
 def test_a2a_rejection_log_no_user_id(captured):
     """KaiA2AServer: rejection warning must not include user_id or reason detail."""
-    adk_logger = logging.getLogger("hushh_mcp.adk_bridge.kai_agent")
+    adk_logger = logging.getLogger("hushh_mcp.adk_bridge.finance_agent")
 
     # Simulate the exact replacement logger call added by this PR
     adk_logger.warning("a2a.request_rejected_invalid_token")

@@ -4819,6 +4819,772 @@
     },
     {
       "aliases": [
+        "Open Analysis Surface",
+        "open analysis",
+        "go to analysis",
+        "open stocks",
+        "go to stocks",
+        "company facts"
+      ],
+      "authorization": {
+        "guard_ids": [],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "route.kai_analysis",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Navigates directly to the Finance analysis workspace and history route.",
+      "execution": {
+        "binding_ref": "route:/one/finance?tab=analysis",
+        "executor": {
+          "kind": "existing_route",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "NAVIGATE",
+        "target": {
+          "path": "route",
+          "status": "wired",
+          "target": "/one/finance?tab=analysis"
+        }
+      },
+      "goal_id": "goal.route.kai_analysis",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Open Analysis Surface",
+      "navigation": {
+        "fallback": "/one/finance?tab=analysis",
+        "routes": [
+          "/one/finance?tab=analysis"
+        ],
+        "screens": [
+          "kai_analysis"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [],
+        "mounted_surface_required": false,
+        "requires_signed_in": false,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "analysis",
+        "research"
+      ],
+      "settlement_proof": "validated_route_settlement",
+      "side_effect": {
+        "classification": "navigation"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Open Analysis History",
+        "open analysis history",
+        "show past analysis"
+      ],
+      "authorization": {
+        "guard_ids": [],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "route.analysis_history",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Navigates to analysis page history context.",
+      "execution": {
+        "binding_ref": "route:history",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "NAVIGATE",
+        "target": {
+          "path": "kai_command",
+          "status": "wired",
+          "target": "history"
+        }
+      },
+      "goal_id": "goal.route.analysis_history",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Open Analysis History",
+      "navigation": {
+        "fallback": "history",
+        "routes": [
+          "/one/finance?tab=analysis",
+          "/one/finance?tab=analysis&view=history"
+        ],
+        "screens": [
+          "kai_analysis"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [],
+        "mounted_surface_required": false,
+        "requires_signed_in": false,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "analysis history",
+        "history"
+      ],
+      "settlement_proof": "validated_route_settlement",
+      "side_effect": {
+        "classification": "navigation"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Start Stock Analysis",
+        "analyze stock",
+        "start stock analysis",
+        "research stock"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "analysis_idle_required"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "analysis_idle_required"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "analysis.start",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Opens the stock comparison preview so the user can confirm context before the debate starts.",
+      "execution": {
+        "binding_ref": "render:analysis.start",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "EXECUTE",
+        "target": {
+          "path": "kai_command",
+          "status": "wired",
+          "target": "analyze"
+        }
+      },
+      "goal_id": "goal.analysis.start_debate",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "pickSource": {
+            "description": "Which list should One use for this debate?",
+            "type": "string",
+            "x-hushh-resolver": "kai_pick_source"
+          },
+          "symbol": {
+            "description": "Which stock should I analyze?",
+            "type": "string",
+            "x-hushh-resolver": "ticker_symbol"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "pickSource": {
+            "description": "Which list should One use for this debate?",
+            "type": "string",
+            "x-hushh-resolver": "kai_pick_source"
+          },
+          "symbol": {
+            "description": "Which stock should I analyze?",
+            "type": "string",
+            "x-hushh-resolver": "ticker_symbol"
+          }
+        },
+        "required": [
+          "symbol"
+        ],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Start Stock Analysis",
+      "navigation": {
+        "fallback": "analyze",
+        "routes": [
+          "/one/finance?tab=analysis"
+        ],
+        "screens": [
+          "kai_analysis"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "analysis_idle_required"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": false,
+        "requires_vault": false
+      },
+      "render_surface": "render.entity_picker",
+      "required_entities": [
+        "entity.security"
+      ],
+      "search_keywords": [
+        "analyze",
+        "analysis",
+        "stock"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Resume Active Analysis Run",
+        "resume analysis",
+        "open active analysis"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "active_analysis_required",
+          "vault_unlocked"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "active_analysis_required"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "vault_unlocked"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "analysis.resume_active",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Attaches to currently running debate task and opens focused analysis route.",
+      "execution": {
+        "binding_ref": "render:analysis.resume_active",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "EXECUTE",
+        "target": {
+          "path": "voice_tool",
+          "status": "wired",
+          "target": "resume_active_analysis"
+        }
+      },
+      "goal_id": "goal.analysis.resume_active",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Resume Active Analysis Run",
+      "navigation": {
+        "fallback": "resume_active_analysis",
+        "routes": [
+          "/one/finance?tab=analysis",
+          "/one/finance?tab=analysis&focus=active"
+        ],
+        "screens": [
+          "kai_analysis"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "active_analysis_required",
+          "vault_unlocked"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": false,
+        "requires_vault": false
+      },
+      "render_surface": null,
+      "required_entities": [],
+      "search_keywords": [
+        "resume",
+        "active analysis"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
+        "Cancel Active Analysis Run",
+        "cancel analysis",
+        "stop analysis"
+      ],
+      "authorization": {
+        "guard_ids": [
+          "active_analysis_required",
+          "explicit_user_confirmation",
+          "manual_user_execution"
+        ],
+        "ownership": "server_resolved_for_target_entity",
+        "predicates": [
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "active_analysis_required"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "explicit_user_confirmation"
+          },
+          {
+            "authority": "server",
+            "effect": "required",
+            "id": "manual_user_execution"
+          }
+        ],
+        "server_revalidation": "identity_consent_and_domain_service"
+      },
+      "availability": {
+        "feature_flags": [],
+        "product_available": true
+      },
+      "capability_id": "analysis.cancel_active",
+      "confirmation": {
+        "mode": "none",
+        "required": false,
+        "requires_trusted_tap": false,
+        "surface": null
+      },
+      "description": "Cancels running debate task and returns to history view.",
+      "execution": {
+        "binding_ref": "render:analysis.cancel_active",
+        "executor": {
+          "kind": "typed_render",
+          "settlement": "directive_ledger_settlement"
+        },
+        "mode": "client_directive",
+        "outcome": "RENDER",
+        "target": {
+          "path": "voice_tool",
+          "status": "wired",
+          "target": "cancel_active_analysis"
+        }
+      },
+      "goal_id": "goal.analysis.cancel_active",
+      "idempotency": {
+        "scope": "action_and_normalized_slots",
+        "strategy": "action_directive_ledger"
+      },
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "kind": "action",
+      "label": "Cancel Active Analysis Run",
+      "navigation": {
+        "fallback": "cancel_active_analysis",
+        "routes": [
+          "/one/finance?tab=analysis"
+        ],
+        "screens": [
+          "kai_analysis"
+        ]
+      },
+      "outputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "output_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "type": "object"
+      },
+      "preconditions": {
+        "guard_ids": [
+          "active_analysis_required",
+          "explicit_user_confirmation",
+          "manual_user_execution"
+        ],
+        "mounted_surface_required": true,
+        "requires_signed_in": false,
+        "requires_vault": false
+      },
+      "render_surface": "render.data_card",
+      "required_entities": [],
+      "search_keywords": [
+        "cancel",
+        "stop analysis"
+      ],
+      "settlement_proof": "approved_render_acknowledgement",
+      "side_effect": {
+        "classification": "render_or_guidance"
+      },
+      "supported_entrypoints": [
+        "voice",
+        "chat",
+        "typed_search",
+        "command_bar",
+        "ui"
+      ],
+      "technical_interaction": {
+        "allowed_types": [
+          "oauth",
+          "native_permission"
+        ],
+        "policy": "platform_required_only",
+        "requires_user_interaction": false
+      },
+      "telemetry_event": "app_intelligence.action",
+      "version": 1
+    },
+    {
+      "aliases": [
         "Visit merchant",
         "visit merchant",
         "visit merchant website"
@@ -6813,772 +7579,6 @@
       "settlement_proof": "validated_route_settlement",
       "side_effect": {
         "classification": "navigation"
-      },
-      "supported_entrypoints": [
-        "voice",
-        "chat",
-        "typed_search",
-        "command_bar",
-        "ui"
-      ],
-      "technical_interaction": {
-        "allowed_types": [
-          "oauth",
-          "native_permission"
-        ],
-        "policy": "platform_required_only",
-        "requires_user_interaction": false
-      },
-      "telemetry_event": "app_intelligence.action",
-      "version": 1
-    },
-    {
-      "aliases": [
-        "Open Analysis Surface",
-        "open analysis",
-        "go to analysis",
-        "open stocks",
-        "go to stocks",
-        "company facts"
-      ],
-      "authorization": {
-        "guard_ids": [],
-        "ownership": "server_resolved_for_target_entity",
-        "predicates": [],
-        "server_revalidation": "identity_consent_and_domain_service"
-      },
-      "availability": {
-        "feature_flags": [],
-        "product_available": true
-      },
-      "capability_id": "route.kai_analysis",
-      "confirmation": {
-        "mode": "none",
-        "required": false,
-        "requires_trusted_tap": false,
-        "surface": null
-      },
-      "description": "Navigates directly to the Kai analysis workspace and history route.",
-      "execution": {
-        "binding_ref": "route:/one/kai?tab=analysis",
-        "executor": {
-          "kind": "existing_route",
-          "settlement": "directive_ledger_settlement"
-        },
-        "mode": "client_directive",
-        "outcome": "NAVIGATE",
-        "target": {
-          "path": "route",
-          "status": "wired",
-          "target": "/one/kai?tab=analysis"
-        }
-      },
-      "goal_id": "goal.route.kai_analysis",
-      "idempotency": {
-        "scope": "action_and_normalized_slots",
-        "strategy": "action_directive_ledger"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "kind": "action",
-      "label": "Open Analysis Surface",
-      "navigation": {
-        "fallback": "/one/kai?tab=analysis",
-        "routes": [
-          "/one/kai?tab=analysis"
-        ],
-        "screens": [
-          "kai_analysis"
-        ]
-      },
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "preconditions": {
-        "guard_ids": [],
-        "mounted_surface_required": false,
-        "requires_signed_in": false,
-        "requires_vault": false
-      },
-      "render_surface": null,
-      "required_entities": [],
-      "search_keywords": [
-        "analysis",
-        "research"
-      ],
-      "settlement_proof": "validated_route_settlement",
-      "side_effect": {
-        "classification": "navigation"
-      },
-      "supported_entrypoints": [
-        "voice",
-        "chat",
-        "typed_search",
-        "command_bar",
-        "ui"
-      ],
-      "technical_interaction": {
-        "allowed_types": [
-          "oauth",
-          "native_permission"
-        ],
-        "policy": "platform_required_only",
-        "requires_user_interaction": false
-      },
-      "telemetry_event": "app_intelligence.action",
-      "version": 1
-    },
-    {
-      "aliases": [
-        "Open Analysis History",
-        "open analysis history",
-        "show past analysis"
-      ],
-      "authorization": {
-        "guard_ids": [],
-        "ownership": "server_resolved_for_target_entity",
-        "predicates": [],
-        "server_revalidation": "identity_consent_and_domain_service"
-      },
-      "availability": {
-        "feature_flags": [],
-        "product_available": true
-      },
-      "capability_id": "route.analysis_history",
-      "confirmation": {
-        "mode": "none",
-        "required": false,
-        "requires_trusted_tap": false,
-        "surface": null
-      },
-      "description": "Navigates to analysis page history context.",
-      "execution": {
-        "binding_ref": "route:history",
-        "executor": {
-          "kind": "typed_render",
-          "settlement": "directive_ledger_settlement"
-        },
-        "mode": "client_directive",
-        "outcome": "NAVIGATE",
-        "target": {
-          "path": "kai_command",
-          "status": "wired",
-          "target": "history"
-        }
-      },
-      "goal_id": "goal.route.analysis_history",
-      "idempotency": {
-        "scope": "action_and_normalized_slots",
-        "strategy": "action_directive_ledger"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "kind": "action",
-      "label": "Open Analysis History",
-      "navigation": {
-        "fallback": "history",
-        "routes": [
-          "/one/kai?tab=analysis",
-          "/one/kai?tab=analysis&view=history"
-        ],
-        "screens": [
-          "kai_analysis"
-        ]
-      },
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "preconditions": {
-        "guard_ids": [],
-        "mounted_surface_required": false,
-        "requires_signed_in": false,
-        "requires_vault": false
-      },
-      "render_surface": null,
-      "required_entities": [],
-      "search_keywords": [
-        "analysis history",
-        "history"
-      ],
-      "settlement_proof": "validated_route_settlement",
-      "side_effect": {
-        "classification": "navigation"
-      },
-      "supported_entrypoints": [
-        "voice",
-        "chat",
-        "typed_search",
-        "command_bar",
-        "ui"
-      ],
-      "technical_interaction": {
-        "allowed_types": [
-          "oauth",
-          "native_permission"
-        ],
-        "policy": "platform_required_only",
-        "requires_user_interaction": false
-      },
-      "telemetry_event": "app_intelligence.action",
-      "version": 1
-    },
-    {
-      "aliases": [
-        "Start Stock Analysis",
-        "analyze stock",
-        "start stock analysis",
-        "research stock"
-      ],
-      "authorization": {
-        "guard_ids": [
-          "analysis_idle_required"
-        ],
-        "ownership": "server_resolved_for_target_entity",
-        "predicates": [
-          {
-            "authority": "server",
-            "effect": "required",
-            "id": "analysis_idle_required"
-          }
-        ],
-        "server_revalidation": "identity_consent_and_domain_service"
-      },
-      "availability": {
-        "feature_flags": [],
-        "product_available": true
-      },
-      "capability_id": "analysis.start",
-      "confirmation": {
-        "mode": "none",
-        "required": false,
-        "requires_trusted_tap": false,
-        "surface": null
-      },
-      "description": "Opens the stock comparison preview so the user can confirm context before the debate starts.",
-      "execution": {
-        "binding_ref": "render:analysis.start",
-        "executor": {
-          "kind": "typed_render",
-          "settlement": "directive_ledger_settlement"
-        },
-        "mode": "client_directive",
-        "outcome": "EXECUTE",
-        "target": {
-          "path": "kai_command",
-          "status": "wired",
-          "target": "analyze"
-        }
-      },
-      "goal_id": "goal.analysis.start_debate",
-      "idempotency": {
-        "scope": "action_and_normalized_slots",
-        "strategy": "action_directive_ledger"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "pickSource": {
-            "description": "Which list should One use for this debate?",
-            "type": "string",
-            "x-hushh-resolver": "kai_pick_source"
-          },
-          "symbol": {
-            "description": "Which stock should I analyze?",
-            "type": "string",
-            "x-hushh-resolver": "ticker_symbol"
-          }
-        },
-        "required": [
-          "symbol"
-        ],
-        "type": "object"
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "pickSource": {
-            "description": "Which list should One use for this debate?",
-            "type": "string",
-            "x-hushh-resolver": "kai_pick_source"
-          },
-          "symbol": {
-            "description": "Which stock should I analyze?",
-            "type": "string",
-            "x-hushh-resolver": "ticker_symbol"
-          }
-        },
-        "required": [
-          "symbol"
-        ],
-        "type": "object"
-      },
-      "kind": "action",
-      "label": "Start Stock Analysis",
-      "navigation": {
-        "fallback": "analyze",
-        "routes": [
-          "/one/kai?tab=analysis"
-        ],
-        "screens": [
-          "kai_analysis"
-        ]
-      },
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "preconditions": {
-        "guard_ids": [
-          "analysis_idle_required"
-        ],
-        "mounted_surface_required": true,
-        "requires_signed_in": false,
-        "requires_vault": false
-      },
-      "render_surface": "render.entity_picker",
-      "required_entities": [
-        "entity.security"
-      ],
-      "search_keywords": [
-        "analyze",
-        "analysis",
-        "stock"
-      ],
-      "settlement_proof": "approved_render_acknowledgement",
-      "side_effect": {
-        "classification": "render_or_guidance"
-      },
-      "supported_entrypoints": [
-        "voice",
-        "chat",
-        "typed_search",
-        "command_bar",
-        "ui"
-      ],
-      "technical_interaction": {
-        "allowed_types": [
-          "oauth",
-          "native_permission"
-        ],
-        "policy": "platform_required_only",
-        "requires_user_interaction": false
-      },
-      "telemetry_event": "app_intelligence.action",
-      "version": 1
-    },
-    {
-      "aliases": [
-        "Resume Active Analysis Run",
-        "resume analysis",
-        "open active analysis"
-      ],
-      "authorization": {
-        "guard_ids": [
-          "active_analysis_required",
-          "vault_unlocked"
-        ],
-        "ownership": "server_resolved_for_target_entity",
-        "predicates": [
-          {
-            "authority": "server",
-            "effect": "required",
-            "id": "active_analysis_required"
-          },
-          {
-            "authority": "server",
-            "effect": "required",
-            "id": "vault_unlocked"
-          }
-        ],
-        "server_revalidation": "identity_consent_and_domain_service"
-      },
-      "availability": {
-        "feature_flags": [],
-        "product_available": true
-      },
-      "capability_id": "analysis.resume_active",
-      "confirmation": {
-        "mode": "none",
-        "required": false,
-        "requires_trusted_tap": false,
-        "surface": null
-      },
-      "description": "Attaches to currently running debate task and opens focused analysis route.",
-      "execution": {
-        "binding_ref": "render:analysis.resume_active",
-        "executor": {
-          "kind": "typed_render",
-          "settlement": "directive_ledger_settlement"
-        },
-        "mode": "client_directive",
-        "outcome": "EXECUTE",
-        "target": {
-          "path": "voice_tool",
-          "status": "wired",
-          "target": "resume_active_analysis"
-        }
-      },
-      "goal_id": "goal.analysis.resume_active",
-      "idempotency": {
-        "scope": "action_and_normalized_slots",
-        "strategy": "action_directive_ledger"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "kind": "action",
-      "label": "Resume Active Analysis Run",
-      "navigation": {
-        "fallback": "resume_active_analysis",
-        "routes": [
-          "/one/kai?tab=analysis",
-          "/one/kai?tab=analysis&focus=active"
-        ],
-        "screens": [
-          "kai_analysis"
-        ]
-      },
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "preconditions": {
-        "guard_ids": [
-          "active_analysis_required",
-          "vault_unlocked"
-        ],
-        "mounted_surface_required": true,
-        "requires_signed_in": false,
-        "requires_vault": false
-      },
-      "render_surface": null,
-      "required_entities": [],
-      "search_keywords": [
-        "resume",
-        "active analysis"
-      ],
-      "settlement_proof": "approved_render_acknowledgement",
-      "side_effect": {
-        "classification": "render_or_guidance"
-      },
-      "supported_entrypoints": [
-        "voice",
-        "chat",
-        "typed_search",
-        "command_bar",
-        "ui"
-      ],
-      "technical_interaction": {
-        "allowed_types": [
-          "oauth",
-          "native_permission"
-        ],
-        "policy": "platform_required_only",
-        "requires_user_interaction": false
-      },
-      "telemetry_event": "app_intelligence.action",
-      "version": 1
-    },
-    {
-      "aliases": [
-        "Cancel Active Analysis Run",
-        "cancel analysis",
-        "stop analysis"
-      ],
-      "authorization": {
-        "guard_ids": [
-          "active_analysis_required",
-          "explicit_user_confirmation",
-          "manual_user_execution"
-        ],
-        "ownership": "server_resolved_for_target_entity",
-        "predicates": [
-          {
-            "authority": "server",
-            "effect": "required",
-            "id": "active_analysis_required"
-          },
-          {
-            "authority": "server",
-            "effect": "required",
-            "id": "explicit_user_confirmation"
-          },
-          {
-            "authority": "server",
-            "effect": "required",
-            "id": "manual_user_execution"
-          }
-        ],
-        "server_revalidation": "identity_consent_and_domain_service"
-      },
-      "availability": {
-        "feature_flags": [],
-        "product_available": true
-      },
-      "capability_id": "analysis.cancel_active",
-      "confirmation": {
-        "mode": "none",
-        "required": false,
-        "requires_trusted_tap": false,
-        "surface": null
-      },
-      "description": "Cancels running debate task and returns to history view.",
-      "execution": {
-        "binding_ref": "render:analysis.cancel_active",
-        "executor": {
-          "kind": "typed_render",
-          "settlement": "directive_ledger_settlement"
-        },
-        "mode": "client_directive",
-        "outcome": "RENDER",
-        "target": {
-          "path": "voice_tool",
-          "status": "wired",
-          "target": "cancel_active_analysis"
-        }
-      },
-      "goal_id": "goal.analysis.cancel_active",
-      "idempotency": {
-        "scope": "action_and_normalized_slots",
-        "strategy": "action_directive_ledger"
-      },
-      "inputSchema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {},
-        "required": [],
-        "type": "object"
-      },
-      "kind": "action",
-      "label": "Cancel Active Analysis Run",
-      "navigation": {
-        "fallback": "cancel_active_analysis",
-        "routes": [
-          "/one/kai?tab=analysis"
-        ],
-        "screens": [
-          "kai_analysis"
-        ]
-      },
-      "outputSchema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "output_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "action_id": {
-            "type": "string"
-          },
-          "message": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "status"
-        ],
-        "type": "object"
-      },
-      "preconditions": {
-        "guard_ids": [
-          "active_analysis_required",
-          "explicit_user_confirmation",
-          "manual_user_execution"
-        ],
-        "mounted_surface_required": true,
-        "requires_signed_in": false,
-        "requires_vault": false
-      },
-      "render_surface": "render.data_card",
-      "required_entities": [],
-      "search_keywords": [
-        "cancel",
-        "stop analysis"
-      ],
-      "settlement_proof": "approved_render_acknowledgement",
-      "side_effect": {
-        "classification": "render_or_guidance"
       },
       "supported_entrypoints": [
         "voice",
@@ -47850,7 +47850,7 @@
       "navigation": {
         "fallback": "finance_recommend_advisor",
         "routes": [
-          "/one/kai/portfolio/analysis"
+          "/one/finance/portfolio/analysis"
         ],
         "screens": [
           "kai_portfolio_analysis"
@@ -47990,7 +47990,7 @@
       "navigation": {
         "fallback": "analysis.back_to_history",
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -48127,7 +48127,7 @@
       "navigation": {
         "fallback": "analysis.open_debate_tab",
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -48264,7 +48264,7 @@
       "navigation": {
         "fallback": "analysis.open_summary_tab",
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -48401,7 +48401,7 @@
       "navigation": {
         "fallback": "analysis.open_detailed_tab",
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -48554,7 +48554,7 @@
         "fallback": "analysis.confirm_preview",
         "routes": [
           "/",
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "chat",
@@ -48704,7 +48704,7 @@
       "navigation": {
         "fallback": "analysis_stock_quote_retry",
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -48844,8 +48844,8 @@
       "navigation": {
         "fallback": "navigate_back",
         "routes": [
-          "/one/kai?tab=market",
-          "/one/kai?tab=analysis",
+          "/one/finance?tab=market",
+          "/one/finance?tab=analysis",
           "/one/profile"
         ],
         "screens": [
@@ -48949,7 +48949,7 @@
       },
       "description": "Navigates to the market news feed.",
       "execution": {
-        "binding_ref": "route:/one/kai/news",
+        "binding_ref": "route:/one/finance/news",
         "executor": {
           "kind": "existing_route",
           "settlement": "directive_ledger_settlement"
@@ -48959,7 +48959,7 @@
         "target": {
           "path": "route",
           "status": "wired",
-          "target": "/one/kai/news"
+          "target": "/one/finance/news"
         }
       },
       "goal_id": "goal.route.kai_news",
@@ -48982,9 +48982,9 @@
       "kind": "action",
       "label": "Open Market News",
       "navigation": {
-        "fallback": "/one/kai/news",
+        "fallback": "/one/finance/news",
         "routes": [
-          "/one/kai/news"
+          "/one/finance/news"
         ],
         "screens": [
           "kai_market_news"
@@ -49086,7 +49086,7 @@
       },
       "description": "Navigates to the portfolio holdings breakdown -- every position held, not the general portfolio dashboard.",
       "execution": {
-        "binding_ref": "route:/one/kai/portfolio/holdings",
+        "binding_ref": "route:/one/finance/portfolio/holdings",
         "executor": {
           "kind": "existing_route",
           "settlement": "directive_ledger_settlement"
@@ -49096,7 +49096,7 @@
         "target": {
           "path": "route",
           "status": "wired",
-          "target": "/one/kai/portfolio/holdings"
+          "target": "/one/finance/portfolio/holdings"
         }
       },
       "goal_id": "goal.route.kai_portfolio_holdings",
@@ -49119,10 +49119,10 @@
       "kind": "action",
       "label": "Show Holdings",
       "navigation": {
-        "fallback": "/one/kai/portfolio/holdings",
+        "fallback": "/one/finance/portfolio/holdings",
         "routes": [
-          "/one/kai/portfolio/holdings",
-          "/one/kai?tab=portfolio"
+          "/one/finance/portfolio/holdings",
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_holdings",
@@ -49226,7 +49226,7 @@
       },
       "description": "Navigates to the portfolio allocation breakdown.",
       "execution": {
-        "binding_ref": "route:/one/kai/portfolio/allocation",
+        "binding_ref": "route:/one/finance/portfolio/allocation",
         "executor": {
           "kind": "existing_route",
           "settlement": "directive_ledger_settlement"
@@ -49236,7 +49236,7 @@
         "target": {
           "path": "route",
           "status": "wired",
-          "target": "/one/kai/portfolio/allocation"
+          "target": "/one/finance/portfolio/allocation"
         }
       },
       "goal_id": "goal.route.kai_portfolio_allocation",
@@ -49259,10 +49259,10 @@
       "kind": "action",
       "label": "Show Allocation",
       "navigation": {
-        "fallback": "/one/kai/portfolio/allocation",
+        "fallback": "/one/finance/portfolio/allocation",
         "routes": [
-          "/one/kai/portfolio/allocation",
-          "/one/kai?tab=portfolio"
+          "/one/finance/portfolio/allocation",
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_allocation",
@@ -49365,7 +49365,7 @@
       },
       "description": "Navigates to the portfolio performance breakdown.",
       "execution": {
-        "binding_ref": "route:/one/kai/portfolio/performance",
+        "binding_ref": "route:/one/finance/portfolio/performance",
         "executor": {
           "kind": "existing_route",
           "settlement": "directive_ledger_settlement"
@@ -49375,7 +49375,7 @@
         "target": {
           "path": "route",
           "status": "wired",
-          "target": "/one/kai/portfolio/performance"
+          "target": "/one/finance/portfolio/performance"
         }
       },
       "goal_id": "goal.route.kai_portfolio_performance",
@@ -49398,10 +49398,10 @@
       "kind": "action",
       "label": "Show Performance",
       "navigation": {
-        "fallback": "/one/kai/portfolio/performance",
+        "fallback": "/one/finance/portfolio/performance",
         "routes": [
-          "/one/kai/portfolio/performance",
-          "/one/kai?tab=portfolio"
+          "/one/finance/portfolio/performance",
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_performance",
@@ -49504,7 +49504,7 @@
       },
       "description": "Opens the source-backed portfolio analysis.",
       "execution": {
-        "binding_ref": "route:/one/kai/portfolio/analysis",
+        "binding_ref": "route:/one/finance/portfolio/analysis",
         "executor": {
           "kind": "existing_route",
           "settlement": "directive_ledger_settlement"
@@ -49514,7 +49514,7 @@
         "target": {
           "path": "route",
           "status": "wired",
-          "target": "/one/kai/portfolio/analysis"
+          "target": "/one/finance/portfolio/analysis"
         }
       },
       "goal_id": "goal.route.kai_portfolio_analysis",
@@ -49537,9 +49537,9 @@
       "kind": "action",
       "label": "Show portfolio analysis",
       "navigation": {
-        "fallback": "/one/kai/portfolio/analysis",
+        "fallback": "/one/finance/portfolio/analysis",
         "routes": [
-          "/one/kai/portfolio/analysis"
+          "/one/finance/portfolio/analysis"
         ],
         "screens": [
           "kai_portfolio_analysis"
@@ -49643,7 +49643,7 @@
       },
       "description": "Navigates to the portfolio's connected data sources.",
       "execution": {
-        "binding_ref": "route:/one/kai/portfolio/sources",
+        "binding_ref": "route:/one/finance/portfolio/sources",
         "executor": {
           "kind": "existing_route",
           "settlement": "directive_ledger_settlement"
@@ -49653,7 +49653,7 @@
         "target": {
           "path": "route",
           "status": "wired",
-          "target": "/one/kai/portfolio/sources"
+          "target": "/one/finance/portfolio/sources"
         }
       },
       "goal_id": "goal.route.kai_portfolio_sources",
@@ -49676,10 +49676,10 @@
       "kind": "action",
       "label": "Show Connected Sources",
       "navigation": {
-        "fallback": "/one/kai/portfolio/sources",
+        "fallback": "/one/finance/portfolio/sources",
         "routes": [
-          "/one/kai/portfolio/sources",
-          "/one/kai?tab=portfolio"
+          "/one/finance/portfolio/sources",
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_sources",
@@ -49783,7 +49783,7 @@
       },
       "description": "Navigates to portfolio dashboard, the overview above holdings/allocation/performance/sources.",
       "execution": {
-        "binding_ref": "route:/one/kai?tab=portfolio",
+        "binding_ref": "route:/one/finance?tab=portfolio",
         "executor": {
           "kind": "existing_route",
           "settlement": "directive_ledger_settlement"
@@ -49793,7 +49793,7 @@
         "target": {
           "path": "route",
           "status": "wired",
-          "target": "/one/kai?tab=portfolio"
+          "target": "/one/finance?tab=portfolio"
         }
       },
       "goal_id": "goal.route.kai_dashboard",
@@ -49816,9 +49816,9 @@
       "kind": "action",
       "label": "Open Portfolio Dashboard",
       "navigation": {
-        "fallback": "/one/kai?tab=portfolio",
+        "fallback": "/one/finance?tab=portfolio",
         "routes": [
-          "/one/kai?tab=portfolio"
+          "/one/finance?tab=portfolio"
         ],
         "screens": [
           "kai_portfolio_dashboard"
@@ -49954,7 +49954,7 @@
       "navigation": {
         "fallback": "import",
         "routes": [
-          "/one/kai/import"
+          "/one/finance/import"
         ],
         "screens": [
           "kai_portfolio_dashboard",
@@ -50057,7 +50057,7 @@
       },
       "description": "Navigates to the Investor Kai market home surface.",
       "execution": {
-        "binding_ref": "route:/one/kai?tab=market",
+        "binding_ref": "route:/one/finance?tab=market",
         "executor": {
           "kind": "existing_route",
           "settlement": "directive_ledger_settlement"
@@ -50067,7 +50067,7 @@
         "target": {
           "path": "route",
           "status": "wired",
-          "target": "/one/kai?tab=market"
+          "target": "/one/finance?tab=market"
         }
       },
       "goal_id": "goal.route.kai_home",
@@ -50090,9 +50090,9 @@
       "kind": "action",
       "label": "Open Market Home",
       "navigation": {
-        "fallback": "/one/kai?tab=market",
+        "fallback": "/one/finance?tab=market",
         "routes": [
-          "/one/kai?tab=market"
+          "/one/finance?tab=market"
         ],
         "screens": [
           "kai_market"
@@ -50237,7 +50237,7 @@
       "navigation": {
         "fallback": "kai_market_sector_period",
         "routes": [
-          "/one/kai?tab=market"
+          "/one/finance?tab=market"
         ],
         "screens": [
           "kai_market"
@@ -50384,7 +50384,7 @@
       "navigation": {
         "fallback": "kai_market_sector_period",
         "routes": [
-          "/one/kai?tab=market"
+          "/one/finance?tab=market"
         ],
         "screens": [
           "kai_market"
@@ -50531,7 +50531,7 @@
       "navigation": {
         "fallback": "kai_market_sector_scope",
         "routes": [
-          "/one/kai?tab=market"
+          "/one/finance?tab=market"
         ],
         "screens": [
           "kai_market"
@@ -50677,7 +50677,7 @@
       "navigation": {
         "fallback": "kai_market_sector_scope",
         "routes": [
-          "/one/kai?tab=market"
+          "/one/finance?tab=market"
         ],
         "screens": [
           "kai_market"
@@ -50823,7 +50823,7 @@
       "navigation": {
         "fallback": "kai_stocks_retry",
         "routes": [
-          "/one/kai?tab=analysis"
+          "/one/finance?tab=analysis"
         ],
         "screens": [
           "kai_analysis"
@@ -59599,7 +59599,7 @@
         }
       ],
       "platform": "ios",
-      "projection_digest": "874179c1bfe9eff2e5d740e49b10736c99b00522a3ec5fe9669a505cff1e52c5",
+      "projection_digest": "a1f0737c3d6611c4759c7fd62c04a1f3e62ad0bbf543bb429a34217276449823",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -59609,7 +59609,7 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "e703707a075af934b64eba75bba0cd77a4e2bc7744a36441a11ecdd87ee249b4",
+        "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
         "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
         "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
@@ -59618,7 +59618,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "34a722ea05e05cc1",
+      "source_revision": "9998b41466ab7c95",
       "supported_entrypoints": [
         "typed",
         "voice",
@@ -61136,7 +61136,7 @@
       ]
     },
     "schema_version": "one.capability_platform_projection.v1",
-    "source_revision": "34a722ea05e05cc1",
+    "source_revision": "9998b41466ab7c95",
     "web": {
       "actions": [
         {
@@ -61179,7 +61179,7 @@
         }
       ],
       "platform": "web",
-      "projection_digest": "2fbcb2139402a440c2883165eec40b6e400c03e0064e35c6ffe533d86b808d3b",
+      "projection_digest": "0e014e5a265290fa0b67560aa2c6ea868d65310e0f96f463769e9fcf3a5c0177",
       "render_surfaces": [
         {
           "capability_id": "render.one_location_workflow_card",
@@ -61189,7 +61189,7 @@
       ],
       "schema_version": "one.capability_platform_projection.v1",
       "source_digests": {
-        "capability_graph_evolution": "e703707a075af934b64eba75bba0cd77a4e2bc7744a36441a11ecdd87ee249b4",
+        "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
         "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
         "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
         "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
@@ -61198,7 +61198,7 @@
         "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
         "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
       },
-      "source_revision": "34a722ea05e05cc1",
+      "source_revision": "9998b41466ab7c95",
       "supported_entrypoints": [
         "typed",
         "voice"
@@ -62755,7 +62755,7 @@
       "renderer_key": "one_location_workflow_card"
     }
   ],
-  "revision": "34a722ea05e05cc1",
+  "revision": "9998b41466ab7c95",
   "schema_version": "one.capability_graph.v1",
   "screens": [
     {
@@ -63259,6 +63259,273 @@
     },
     {
       "action_ids": [
+        "analysis.back_to_history",
+        "analysis.cancel_active",
+        "analysis.confirm_preview",
+        "analysis.open_debate_tab",
+        "analysis.open_detailed_tab",
+        "analysis.open_summary_tab",
+        "analysis.resume_active",
+        "analysis.start",
+        "market.sectors.show_all",
+        "market.sectors.show_day",
+        "market.sectors.show_highlights",
+        "market.sectors.show_week",
+        "market.stock.quote.retry",
+        "market.stocks.retry",
+        "route.back",
+        "route.kai_home",
+        "route.kai_portfolio_allocation",
+        "route.kai_portfolio_holdings",
+        "route.kai_portfolio_performance",
+        "route.kai_portfolio_sources"
+      ],
+      "capability_id": "screen:/one/finance",
+      "kind": "screen",
+      "label": "kai_market",
+      "route_pattern": "/one/finance",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "analysis.cancel_active",
+        "analysis.resume_active",
+        "analysis.start",
+        "route.analysis_history",
+        "route.kai_analysis"
+      ],
+      "capability_id": "screen:/one/finance/analysis",
+      "kind": "screen",
+      "label": "kai_analysis",
+      "route_pattern": "/one/finance/analysis",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "route.kai_import"
+      ],
+      "capability_id": "screen:/one/finance/import",
+      "kind": "screen",
+      "label": "import",
+      "route_pattern": "/one/finance/import",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "route.kai_news"
+      ],
+      "capability_id": "screen:/one/finance/news",
+      "kind": "screen",
+      "label": "kai_market_news",
+      "route_pattern": "/one/finance/news",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [],
+      "capability_id": "screen:/one/finance/plaid/oauth/return",
+      "kind": "screen",
+      "label": "kai_plaid_oauth_return",
+      "route_pattern": "/one/finance/plaid/oauth/return",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [],
+      "capability_id": "screen:/one/finance/portfolio",
+      "kind": "screen",
+      "label": "kai_portfolio_dashboard",
+      "route_pattern": "/one/finance/portfolio",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "route.kai_portfolio_allocation"
+      ],
+      "capability_id": "screen:/one/finance/portfolio/allocation",
+      "kind": "screen",
+      "label": "kai_portfolio_allocation",
+      "route_pattern": "/one/finance/portfolio/allocation",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "finance.advisor.recommend",
+        "route.kai_portfolio_analysis"
+      ],
+      "capability_id": "screen:/one/finance/portfolio/analysis",
+      "kind": "screen",
+      "label": "kai_portfolio_analysis",
+      "route_pattern": "/one/finance/portfolio/analysis",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "route.kai_portfolio_holdings"
+      ],
+      "capability_id": "screen:/one/finance/portfolio/holdings",
+      "kind": "screen",
+      "label": "kai_portfolio_holdings",
+      "route_pattern": "/one/finance/portfolio/holdings",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "route.kai_portfolio_performance"
+      ],
+      "capability_id": "screen:/one/finance/portfolio/performance",
+      "kind": "screen",
+      "label": "kai_portfolio_performance",
+      "route_pattern": "/one/finance/portfolio/performance",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "route.kai_portfolio_sources"
+      ],
+      "capability_id": "screen:/one/finance/portfolio/sources",
+      "kind": "screen",
+      "label": "kai_portfolio_sources",
+      "route_pattern": "/one/finance/portfolio/sources",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "analysis.back_to_history",
+        "analysis.cancel_active",
+        "analysis.confirm_preview",
+        "analysis.open_debate_tab",
+        "analysis.open_detailed_tab",
+        "analysis.open_summary_tab",
+        "analysis.resume_active",
+        "analysis.start",
+        "market.sectors.show_all",
+        "market.sectors.show_day",
+        "market.sectors.show_highlights",
+        "market.sectors.show_week",
+        "market.stock.quote.retry",
+        "market.stocks.retry",
+        "route.analysis_history",
+        "route.back",
+        "route.kai_analysis",
+        "route.kai_home",
+        "route.kai_portfolio_allocation",
+        "route.kai_portfolio_holdings",
+        "route.kai_portfolio_performance",
+        "route.kai_portfolio_sources"
+      ],
+      "capability_id": "screen:/one/finance?tab=analysis",
+      "kind": "screen",
+      "label": "kai_analysis",
+      "route_pattern": "/one/finance?tab=analysis",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "analysis.back_to_history",
+        "analysis.cancel_active",
+        "analysis.confirm_preview",
+        "analysis.open_debate_tab",
+        "analysis.open_detailed_tab",
+        "analysis.open_summary_tab",
+        "analysis.resume_active",
+        "analysis.start",
+        "market.sectors.show_all",
+        "market.sectors.show_day",
+        "market.sectors.show_highlights",
+        "market.sectors.show_week",
+        "market.stock.quote.retry",
+        "market.stocks.retry",
+        "route.analysis_history",
+        "route.back",
+        "route.kai_analysis",
+        "route.kai_home",
+        "route.kai_portfolio_allocation",
+        "route.kai_portfolio_holdings",
+        "route.kai_portfolio_performance",
+        "route.kai_portfolio_sources"
+      ],
+      "capability_id": "screen:/one/finance?tab=analysis&focus=active",
+      "kind": "screen",
+      "label": "kai_analysis",
+      "route_pattern": "/one/finance?tab=analysis&focus=active",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "analysis.back_to_history",
+        "analysis.cancel_active",
+        "analysis.confirm_preview",
+        "analysis.open_debate_tab",
+        "analysis.open_detailed_tab",
+        "analysis.open_summary_tab",
+        "analysis.resume_active",
+        "analysis.start",
+        "market.sectors.show_all",
+        "market.sectors.show_day",
+        "market.sectors.show_highlights",
+        "market.sectors.show_week",
+        "market.stock.quote.retry",
+        "market.stocks.retry",
+        "route.analysis_history",
+        "route.back",
+        "route.kai_analysis",
+        "route.kai_home",
+        "route.kai_portfolio_allocation",
+        "route.kai_portfolio_holdings",
+        "route.kai_portfolio_performance",
+        "route.kai_portfolio_sources"
+      ],
+      "capability_id": "screen:/one/finance?tab=analysis&view=history",
+      "kind": "screen",
+      "label": "kai_analysis",
+      "route_pattern": "/one/finance?tab=analysis&view=history",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "analysis.back_to_history",
+        "analysis.cancel_active",
+        "analysis.confirm_preview",
+        "analysis.open_debate_tab",
+        "analysis.open_detailed_tab",
+        "analysis.open_summary_tab",
+        "analysis.resume_active",
+        "analysis.start",
+        "market.sectors.show_all",
+        "market.sectors.show_day",
+        "market.sectors.show_highlights",
+        "market.sectors.show_week",
+        "market.stock.quote.retry",
+        "market.stocks.retry",
+        "route.back",
+        "route.kai_home",
+        "route.kai_portfolio_allocation",
+        "route.kai_portfolio_holdings",
+        "route.kai_portfolio_performance",
+        "route.kai_portfolio_sources"
+      ],
+      "capability_id": "screen:/one/finance?tab=portfolio",
+      "kind": "screen",
+      "label": "kai_portfolio_dashboard",
+      "route_pattern": "/one/finance?tab=portfolio",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
         "route.kyc_requests",
         "route.one_gmail_kyc",
         "route.profile_receipts"
@@ -63291,28 +63558,7 @@
       "version": 1
     },
     {
-      "action_ids": [
-        "analysis.back_to_history",
-        "analysis.cancel_active",
-        "analysis.confirm_preview",
-        "analysis.open_debate_tab",
-        "analysis.open_detailed_tab",
-        "analysis.open_summary_tab",
-        "analysis.resume_active",
-        "analysis.start",
-        "market.sectors.show_all",
-        "market.sectors.show_day",
-        "market.sectors.show_highlights",
-        "market.sectors.show_week",
-        "market.stock.quote.retry",
-        "market.stocks.retry",
-        "route.back",
-        "route.kai_home",
-        "route.kai_portfolio_allocation",
-        "route.kai_portfolio_holdings",
-        "route.kai_portfolio_performance",
-        "route.kai_portfolio_sources"
-      ],
+      "action_ids": [],
       "capability_id": "screen:/one/kai",
       "kind": "screen",
       "label": "kai_market",
@@ -63321,13 +63567,7 @@
       "version": 1
     },
     {
-      "action_ids": [
-        "analysis.cancel_active",
-        "analysis.resume_active",
-        "analysis.start",
-        "route.analysis_history",
-        "route.kai_analysis"
-      ],
+      "action_ids": [],
       "capability_id": "screen:/one/kai/analysis",
       "kind": "screen",
       "label": "kai_analysis",
@@ -63345,9 +63585,7 @@
       "version": 1
     },
     {
-      "action_ids": [
-        "route.kai_import"
-      ],
+      "action_ids": [],
       "capability_id": "screen:/one/kai/import",
       "kind": "screen",
       "label": "import",
@@ -63374,9 +63612,7 @@
       "version": 1
     },
     {
-      "action_ids": [
-        "route.kai_news"
-      ],
+      "action_ids": [],
       "capability_id": "screen:/one/kai/news",
       "kind": "screen",
       "label": "kai_market_news",
@@ -63421,9 +63657,7 @@
       "version": 1
     },
     {
-      "action_ids": [
-        "route.kai_portfolio_allocation"
-      ],
+      "action_ids": [],
       "capability_id": "screen:/one/kai/portfolio/allocation",
       "kind": "screen",
       "label": "kai_portfolio_allocation",
@@ -63432,10 +63666,7 @@
       "version": 1
     },
     {
-      "action_ids": [
-        "finance.advisor.recommend",
-        "route.kai_portfolio_analysis"
-      ],
+      "action_ids": [],
       "capability_id": "screen:/one/kai/portfolio/analysis",
       "kind": "screen",
       "label": "kai_portfolio_analysis",
@@ -63444,9 +63675,7 @@
       "version": 1
     },
     {
-      "action_ids": [
-        "route.kai_portfolio_holdings"
-      ],
+      "action_ids": [],
       "capability_id": "screen:/one/kai/portfolio/holdings",
       "kind": "screen",
       "label": "kai_portfolio_holdings",
@@ -63455,9 +63684,7 @@
       "version": 1
     },
     {
-      "action_ids": [
-        "route.kai_portfolio_performance"
-      ],
+      "action_ids": [],
       "capability_id": "screen:/one/kai/portfolio/performance",
       "kind": "screen",
       "label": "kai_portfolio_performance",
@@ -63466,139 +63693,11 @@
       "version": 1
     },
     {
-      "action_ids": [
-        "route.kai_portfolio_sources"
-      ],
+      "action_ids": [],
       "capability_id": "screen:/one/kai/portfolio/sources",
       "kind": "screen",
       "label": "kai_portfolio_sources",
       "route_pattern": "/one/kai/portfolio/sources",
-      "telemetry_event": "app_intelligence.navigation",
-      "version": 1
-    },
-    {
-      "action_ids": [
-        "analysis.back_to_history",
-        "analysis.cancel_active",
-        "analysis.confirm_preview",
-        "analysis.open_debate_tab",
-        "analysis.open_detailed_tab",
-        "analysis.open_summary_tab",
-        "analysis.resume_active",
-        "analysis.start",
-        "market.sectors.show_all",
-        "market.sectors.show_day",
-        "market.sectors.show_highlights",
-        "market.sectors.show_week",
-        "market.stock.quote.retry",
-        "market.stocks.retry",
-        "route.analysis_history",
-        "route.back",
-        "route.kai_analysis",
-        "route.kai_home",
-        "route.kai_portfolio_allocation",
-        "route.kai_portfolio_holdings",
-        "route.kai_portfolio_performance",
-        "route.kai_portfolio_sources"
-      ],
-      "capability_id": "screen:/one/kai?tab=analysis",
-      "kind": "screen",
-      "label": "kai_analysis",
-      "route_pattern": "/one/kai?tab=analysis",
-      "telemetry_event": "app_intelligence.navigation",
-      "version": 1
-    },
-    {
-      "action_ids": [
-        "analysis.back_to_history",
-        "analysis.cancel_active",
-        "analysis.confirm_preview",
-        "analysis.open_debate_tab",
-        "analysis.open_detailed_tab",
-        "analysis.open_summary_tab",
-        "analysis.resume_active",
-        "analysis.start",
-        "market.sectors.show_all",
-        "market.sectors.show_day",
-        "market.sectors.show_highlights",
-        "market.sectors.show_week",
-        "market.stock.quote.retry",
-        "market.stocks.retry",
-        "route.analysis_history",
-        "route.back",
-        "route.kai_analysis",
-        "route.kai_home",
-        "route.kai_portfolio_allocation",
-        "route.kai_portfolio_holdings",
-        "route.kai_portfolio_performance",
-        "route.kai_portfolio_sources"
-      ],
-      "capability_id": "screen:/one/kai?tab=analysis&focus=active",
-      "kind": "screen",
-      "label": "kai_analysis",
-      "route_pattern": "/one/kai?tab=analysis&focus=active",
-      "telemetry_event": "app_intelligence.navigation",
-      "version": 1
-    },
-    {
-      "action_ids": [
-        "analysis.back_to_history",
-        "analysis.cancel_active",
-        "analysis.confirm_preview",
-        "analysis.open_debate_tab",
-        "analysis.open_detailed_tab",
-        "analysis.open_summary_tab",
-        "analysis.resume_active",
-        "analysis.start",
-        "market.sectors.show_all",
-        "market.sectors.show_day",
-        "market.sectors.show_highlights",
-        "market.sectors.show_week",
-        "market.stock.quote.retry",
-        "market.stocks.retry",
-        "route.analysis_history",
-        "route.back",
-        "route.kai_analysis",
-        "route.kai_home",
-        "route.kai_portfolio_allocation",
-        "route.kai_portfolio_holdings",
-        "route.kai_portfolio_performance",
-        "route.kai_portfolio_sources"
-      ],
-      "capability_id": "screen:/one/kai?tab=analysis&view=history",
-      "kind": "screen",
-      "label": "kai_analysis",
-      "route_pattern": "/one/kai?tab=analysis&view=history",
-      "telemetry_event": "app_intelligence.navigation",
-      "version": 1
-    },
-    {
-      "action_ids": [
-        "analysis.back_to_history",
-        "analysis.cancel_active",
-        "analysis.confirm_preview",
-        "analysis.open_debate_tab",
-        "analysis.open_detailed_tab",
-        "analysis.open_summary_tab",
-        "analysis.resume_active",
-        "analysis.start",
-        "market.sectors.show_all",
-        "market.sectors.show_day",
-        "market.sectors.show_highlights",
-        "market.sectors.show_week",
-        "market.stock.quote.retry",
-        "market.stocks.retry",
-        "route.back",
-        "route.kai_home",
-        "route.kai_portfolio_allocation",
-        "route.kai_portfolio_holdings",
-        "route.kai_portfolio_performance",
-        "route.kai_portfolio_sources"
-      ],
-      "capability_id": "screen:/one/kai?tab=portfolio",
-      "kind": "screen",
-      "label": "kai_portfolio_dashboard",
-      "route_pattern": "/one/kai?tab=portfolio",
       "telemetry_event": "app_intelligence.navigation",
       "version": 1
     },
@@ -64140,6 +64239,19 @@
       "kind": "screen",
       "label": "profile_preferences",
       "route_pattern": "/one/profile/preferences/device",
+      "telemetry_event": "app_intelligence.navigation",
+      "version": 1
+    },
+    {
+      "action_ids": [
+        "help.open_examples",
+        "route.profile_preferences_panel",
+        "route.voice_settings"
+      ],
+      "capability_id": "screen:/one/profile/preferences/finance",
+      "kind": "screen",
+      "label": "profile_preferences",
+      "route_pattern": "/one/profile/preferences/finance",
       "telemetry_event": "app_intelligence.navigation",
       "version": 1
     },
@@ -64880,16 +64992,100 @@
   ],
   "semantic_diff": {
     "added": [
-      "actions:messages.ask_question",
-      "actions:messages.request_card"
+      "screens:screen:/one/finance",
+      "screens:screen:/one/finance/analysis",
+      "screens:screen:/one/finance/import",
+      "screens:screen:/one/finance/news",
+      "screens:screen:/one/finance/plaid/oauth/return",
+      "screens:screen:/one/finance/portfolio",
+      "screens:screen:/one/finance/portfolio/allocation",
+      "screens:screen:/one/finance/portfolio/analysis",
+      "screens:screen:/one/finance/portfolio/holdings",
+      "screens:screen:/one/finance/portfolio/performance",
+      "screens:screen:/one/finance/portfolio/sources",
+      "screens:screen:/one/finance?tab=analysis",
+      "screens:screen:/one/finance?tab=analysis&focus=active",
+      "screens:screen:/one/finance?tab=analysis&view=history",
+      "screens:screen:/one/finance?tab=portfolio",
+      "screens:screen:/one/profile/preferences/finance"
     ],
     "breaking": [],
-    "changed": [],
+    "changed": [
+      "actions:analysis.back_to_history",
+      "actions:analysis.cancel_active",
+      "actions:analysis.confirm_preview",
+      "actions:analysis.open_debate_tab",
+      "actions:analysis.open_detailed_tab",
+      "actions:analysis.open_summary_tab",
+      "actions:analysis.resume_active",
+      "actions:analysis.start",
+      "actions:finance.advisor.recommend",
+      "actions:market.sectors.show_all",
+      "actions:market.sectors.show_day",
+      "actions:market.sectors.show_highlights",
+      "actions:market.sectors.show_week",
+      "actions:market.stock.quote.retry",
+      "actions:market.stocks.retry",
+      "actions:route.analysis_history",
+      "actions:route.back",
+      "actions:route.kai_analysis",
+      "actions:route.kai_dashboard",
+      "actions:route.kai_home",
+      "actions:route.kai_import",
+      "actions:route.kai_news",
+      "actions:route.kai_portfolio_allocation",
+      "actions:route.kai_portfolio_analysis",
+      "actions:route.kai_portfolio_holdings",
+      "actions:route.kai_portfolio_performance",
+      "actions:route.kai_portfolio_sources",
+      "screens:screen:/one/kai",
+      "screens:screen:/one/kai/analysis",
+      "screens:screen:/one/kai/import",
+      "screens:screen:/one/kai/news",
+      "screens:screen:/one/kai/portfolio/allocation",
+      "screens:screen:/one/kai/portfolio/analysis",
+      "screens:screen:/one/kai/portfolio/holdings",
+      "screens:screen:/one/kai/portfolio/performance",
+      "screens:screen:/one/kai/portfolio/sources"
+    ],
     "compatible": [],
-    "deprecated": [],
-    "from_revision": "878ac330d76a473e",
+    "deprecated": [
+      "actions:analysis.back_to_history",
+      "actions:analysis.cancel_active",
+      "actions:analysis.confirm_preview",
+      "actions:analysis.open_debate_tab",
+      "actions:analysis.open_detailed_tab",
+      "actions:analysis.open_summary_tab",
+      "actions:analysis.resume_active",
+      "actions:analysis.start",
+      "actions:finance.advisor.recommend",
+      "actions:market.sectors.show_all",
+      "actions:market.sectors.show_day",
+      "actions:market.sectors.show_highlights",
+      "actions:market.sectors.show_week",
+      "actions:market.stock.quote.retry",
+      "actions:market.stocks.retry",
+      "actions:route.analysis_history",
+      "actions:route.back",
+      "actions:route.kai_analysis",
+      "actions:route.kai_dashboard",
+      "actions:route.kai_home",
+      "actions:route.kai_import",
+      "actions:route.kai_news",
+      "actions:route.kai_portfolio_allocation",
+      "actions:route.kai_portfolio_analysis",
+      "actions:route.kai_portfolio_holdings",
+      "actions:route.kai_portfolio_performance",
+      "actions:route.kai_portfolio_sources"
+    ],
+    "from_revision": "34a722ea05e05cc1",
     "migrated": [],
-    "removed": []
+    "removed": [
+      "screens:screen:/one/kai?tab=analysis",
+      "screens:screen:/one/kai?tab=analysis&focus=active",
+      "screens:screen:/one/kai?tab=analysis&view=history",
+      "screens:screen:/one/kai?tab=portfolio"
+    ]
   },
   "services": [
     {
@@ -67258,21 +67454,21 @@
     }
   ],
   "source_digests": {
-    "capability_graph_evolution": "e703707a075af934b64eba75bba0cd77a4e2bc7744a36441a11ecdd87ee249b4",
+    "capability_graph_evolution": "9e25ed07de228c2544524e6ee3d225c7ac8d2b5b4f226dbb2a5ba3a383fd34c9",
     "capability_runtime_compiler": "c827f7763a22fb248fc2335dcb5ef3a2e45308ebcaa7cfa60a4c6c0061cd8575",
     "capability_runtime_policy": "5ceb1c742ad929a90b4876944de12b974f36cb040130d4cd6d863b984c8210a4",
-    "kai_action_gateway": "cb1daed3f1cbd1ab7acd399e414c88776b6132681151a1212908b43b19af1757",
+    "kai_action_gateway": "7624d0e820ab0ac32dd9d9b21b6faaf43e4e2eb6cd0ba75111ee13de74a0db84",
     "location_agent_manifest": "4601fc2eb55fd36d1ed1b2998a96212b96f7174e238555bdecec24c8f8595632",
     "location_knowledge_package": "e031532858d6191e2a579ba08fcb098fc94b6afafe6da7c76d2b19ec8eaf34a4",
     "location_onboarding_runtime": "cd911f5e2e0f09352aeb89a74180a66fab79553423b126583f181d858459ae62",
     "location_workflow_api_contract": "4e65e07107cbf9a571c0a471005f18e3b31366fea6a1176b0d745e47a5b3d383",
-    "product_agent_registry": "738697452cb5a62c094dd6fdfd12c7d38758dc2817bb1430446c8eba97415b3d",
-    "route_orchestration_index": "0cae9f61a6df7c78c5ff6763e5b9ebe510c114723efcfabf8db66741d8fbebe9",
+    "product_agent_registry": "44f454fb426c0efec69ec52eab0df86f085efa5df74f692d82aca2853b0e7316",
+    "route_orchestration_index": "554baea374b55c5cce8270b99c1d53c91a9011843f594276310afbff73c165f5",
     "service_knowledge_packages": "7fe68d2c936a08ddaa146d47eda54bd85a40863c76fb05e1b19f4a2427abe6ef"
   },
-  "source_revision": "34a722ea05e05cc1",
+  "source_revision": "9998b41466ab7c95",
   "workflow_revision_compatibility": {
-    "current_graph_revision": "34a722ea05e05cc1",
+    "current_graph_revision": "9998b41466ab7c95",
     "schema_version": "one.workflow_revision_compatibility.v1",
     "workflows": [
       {
@@ -67398,6 +67594,7 @@
           "33155b599f7caa5f",
           "33bd4a2385238d02",
           "33c82ddd26652153",
+          "34a722ea05e05cc1",
           "34ab4e29e27a1679",
           "34c319a792160d01",
           "3517edf6fbef27c9",
@@ -68084,6 +68281,7 @@
           "329aa425edaeda92",
           "33bd4a2385238d02",
           "33c82ddd26652153",
+          "34a722ea05e05cc1",
           "34c319a792160d01",
           "3517edf6fbef27c9",
           "354b635d33714f9a",
@@ -68532,6 +68730,7 @@
           "329aa425edaeda92",
           "33bd4a2385238d02",
           "33c82ddd26652153",
+          "34a722ea05e05cc1",
           "34c319a792160d01",
           "3517edf6fbef27c9",
           "354b635d33714f9a",
@@ -69273,6 +69472,7 @@
           "33155b599f7caa5f",
           "33bd4a2385238d02",
           "33c82ddd26652153",
+          "34a722ea05e05cc1",
           "34ab4e29e27a1679",
           "34c319a792160d01",
           "3517edf6fbef27c9",
@@ -69935,6 +70135,7 @@
           "329aa425edaeda92",
           "33bd4a2385238d02",
           "33c82ddd26652153",
+          "34a722ea05e05cc1",
           "3517edf6fbef27c9",
           "354b635d33714f9a",
           "359a5d0d17e20b3f",
@@ -70733,6 +70934,7 @@
           "33155b599f7caa5f",
           "33bd4a2385238d02",
           "33c82ddd26652153",
+          "34a722ea05e05cc1",
           "34ab4e29e27a1679",
           "34c319a792160d01",
           "3517edf6fbef27c9",
@@ -71460,6 +71662,7 @@
           "33155b599f7caa5f",
           "33bd4a2385238d02",
           "33c82ddd26652153",
+          "34a722ea05e05cc1",
           "34ab4e29e27a1679",
           "34c319a792160d01",
           "3517edf6fbef27c9",
@@ -72185,6 +72388,7 @@
           "33155b599f7caa5f",
           "33bd4a2385238d02",
           "33c82ddd26652153",
+          "34a722ea05e05cc1",
           "34ab4e29e27a1679",
           "34c319a792160d01",
           "3517edf6fbef27c9",

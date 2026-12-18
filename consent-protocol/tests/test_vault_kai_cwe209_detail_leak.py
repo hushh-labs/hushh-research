@@ -16,9 +16,9 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 import api.routes.db_proxy as db_proxy_module
-import api.routes.kai.chat as kai_chat_module
+import api.routes.finance.chat as kai_chat_module
 from api.routes.db_proxy import router as db_proxy_router
-from api.routes.kai.chat import router as kai_chat_router
+from api.routes.finance.chat import router as kai_chat_router
 
 _SENTINEL = "SENTINEL_INTERNAL_DETAIL_XYZ"
 

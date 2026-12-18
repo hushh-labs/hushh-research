@@ -258,7 +258,7 @@ expectNotIncludes(
 );
 
 for (const repoPath of [
-  "components/kai/shared/kai-typography.ts",
+  "components/finance/shared/finance-typography.ts",
   "components/dashboard/one-agent-roster.tsx",
 ]) {
   const source = read(repoPath);

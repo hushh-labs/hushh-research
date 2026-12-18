@@ -140,7 +140,7 @@ _BACKGROUND_TASKS: set[asyncio.Task[Any]] = set()
 # these words came from rather than presenting them as the adviser's own.
 PROFILE_SOURCE_LABEL = "form_adv_part2"
 
-_KAI_MANIFEST_PATH = Path(__file__).resolve().parents[1] / "agents" / "kai" / "agent.yaml"
+_KAI_MANIFEST_PATH = Path(__file__).resolve().parents[1] / "agents" / "finance" / "agent.yaml"
 _RIA_BROCHURE_GENE_ID = "agent_ria_brochure"
 _RIA_BROCHURE_SCHEMA: dict[str, object] = {
     "type": "OBJECT",
