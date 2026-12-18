@@ -62,12 +62,20 @@ _OFFLINE_ENV = {
 }
 
 
+FIXED_TURN_STARTED_AT = 1_773_853_200.0  # 2026-03-18T17:00:00Z, a Wednesday
+
+
 def scenarios() -> list[tuple[str, tuple[str, ...], tuple[str, ...]]]:
     from hushh_mcp.one_adk.tool_scoping import TOOL_FAMILIES
 
     return [
         ("a_nothing_connected", (), ()),
-        ("b_gmail_calendar_used", ("gmail", "calendar"), ("gmail", "calendar")),
+        ("b_gmail_calendar_read", ("gmail", "calendar"), ("gmail_read", "calendar_read")),
+        (
+            "b2_gmail_calendar_read_write",
+            ("gmail", "calendar"),
+            ("gmail_read", "calendar_read", "gmail_write", "calendar_write"),
+        ),
         ("c_everything_connected", _WORKSPACE, ()),
         ("d_everything_used", _WORKSPACE, tuple(TOOL_FAMILIES)),
     ]
@@ -121,6 +129,8 @@ async def capture_scenarios(profiles: list[Profile] | None = None) -> list[dict[
         def capture(_callback_context: Any, llm_request: Any) -> Any:
             if label == "before":
                 captured["instruction"] = str(llm_request.config.system_instruction or "")
+            if label == "after":
+                # The runtime tail (clock, timezone) is injected after scoping.
                 captured["tail"] = "\n".join(
                     part.text
                     for content in llm_request.contents
@@ -179,6 +189,8 @@ async def capture_scenarios(profiles: list[Profile] | None = None) -> list[dict[
                     STATE_CONNECTED_WORKSPACE_PROVIDERS: list(connected),
                     STATE_NATIVE_VISUAL_CHAT: True,
                     "temp:hussh:split_dynamic_context": True,
+                    # Fixed synthetic turn clock, as typed chat always sends one.
+                    "temp:hussh:turn_started_at": FIXED_TURN_STARTED_AT,
                 }
             )
             await sessions.create_session(

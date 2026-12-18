@@ -536,7 +536,7 @@ async def test_nonblocking_telemetry_and_owner_display_name_and_tool_scoping(mon
     # 1. No lexical pruning on any model: a Japanese calendar request with no
     #    calendar family in use declares the same list as any other wording, and
     #    the callable table is never narrowed.
-    names = sorted(tool_scoping.TOOL_FAMILIES["calendar"][1])[:20]
+    names = sorted(tool_scoping.TOOL_FAMILIES["calendar_read"][1])[:20]
     decls = [types.FunctionDeclaration(name=name) for name in names]
 
     def _request(text: str) -> SimpleNamespace:

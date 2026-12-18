@@ -91,67 +91,118 @@ CORE_TOOLS: frozenset[str] = frozenset(
 )
 
 # family id -> (one-line summary for ``load_tools``, declared tool names).
+# Large connectors are split into read, write and management families: using a
+# read tool never declares the write tools.
 TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
-    "gmail": (
-        "Gmail: search and read mail, attachments, labels, drafts, compose, reply, forward",
+    "gmail_read": (
+        "Gmail read: search mail, read threads and attachments, mail needing a reply",
         frozenset(
             {
                 "gmail_search_mail",
-                "gmail_scan_receipts",
                 "gmail_read_thread",
                 "gmail_read_attachment",
                 "gmail_list_needs_reply",
+            }
+        ),
+    ),
+    "gmail_insights": (
+        "Gmail insights: mailbox patterns and statistics, scan mail for receipts and invoices",
+        frozenset(
+            {
                 "gmail_mailbox_insights",
-                "gmail_manage_labels",
-                "gmail_manage_drafts",
-                "gmail_manage_settings",
+                "gmail_scan_receipts",
+            }
+        ),
+    ),
+    "gmail_write": (
+        "Gmail write: new email draft (open_gmail_email_draft), reply, forward, draft list, to-dos from mail",
+        frozenset(
+            {
                 "open_gmail_email_draft",
-                "open_gmail_information_request_reply",
                 "open_gmail_reply_draft",
                 "open_gmail_forward_draft",
-                "propose_gmail_mailbox_change",
+                "open_gmail_information_request_reply",
+                "gmail_manage_drafts",
                 "propose_gmail_todo",
             }
         ),
     ),
-    "calendar": (
-        "Calendar: events, free slots, availability, invitations, create, move, cancel",
+    "gmail_manage": (
+        "Gmail organize: labels, archive, mark read, filters and mailbox settings",
         frozenset(
             {
-                "calendar_summary",
-                "calendar_insights",
-                "calendar_changes",
-                "calendar_invitations",
-                "open_calendar_invitation",
-                "calendar_calendars",
-                "calendar_events",
-                "calendar_event_detail",
-                "calendar_availability",
-                "calendar_schedules",
-                "calendar_booking_links",
-                "calendar_free_slots",
-                "calendar_shared_free_slots",
-                "calendar_opening_detail",
-                "calendar_meeting_notes",
-                "calendar_evidence_check",
-                "propose_calendar_schedule",
-                "propose_calendar_booking_link",
-                "propose_calendar_event",
-                "propose_calendar_reschedule",
-                "propose_calendar_cancellation",
+                "propose_gmail_mailbox_change",
+                "gmail_manage_labels",
+                "gmail_manage_settings",
             }
         ),
     ),
-    "drive": (
-        "Google Drive: find, read, create, move, share, trash files; ask for a document",
+    "calendar_read": (
+        "Calendar read: events, free slots, availability, summary, invitations, event detail",
         frozenset(
             {
-                "inspect_selected_drive_files",
-                "read_selected_drive_search_result",
+                "calendar_events",
+                "calendar_free_slots",
+                "calendar_summary",
+                "calendar_availability",
+                "calendar_invitations",
+                "calendar_event_detail",
+                "calendar_calendars",
+            }
+        ),
+    ),
+    "calendar_insights": (
+        "Calendar insights: changes, patterns, meeting notes, shared free time, evidence",
+        frozenset(
+            {
+                "calendar_changes",
+                "calendar_insights",
+                "calendar_meeting_notes",
+                "calendar_evidence_check",
+                "calendar_shared_free_slots",
+                "calendar_opening_detail",
+            }
+        ),
+    ),
+    "calendar_write": (
+        "Calendar write: create, move or cancel events, answer invitations",
+        frozenset(
+            {
+                "propose_calendar_event",
+                "propose_calendar_reschedule",
+                "propose_calendar_cancellation",
+                "open_calendar_invitation",
+            }
+        ),
+    ),
+    "calendar_booking": (
+        "Calendar booking: booking links and recurring schedules, read or change",
+        frozenset(
+            {
+                "propose_calendar_booking_link",
+                "propose_calendar_schedule",
+                "calendar_booking_links",
+                "calendar_schedules",
+            }
+        ),
+    ),
+    "drive_read": (
+        "Google Drive read: find, list and read files",
+        frozenset(
+            {
                 "discover_workspace_tools",
                 "read_workspace_tool",
                 "discover_google_drive_tools",
                 "read_google_drive",
+                "inspect_selected_drive_files",
+                "read_selected_drive_search_result",
+            }
+        ),
+    ),
+    "drive_write": (
+        "Google Drive write: create, copy, move, comment, share or trash files",
+        frozenset(
+            {
                 "create_drive_file",
                 "copy_drive_file",
                 "move_drive_file",
@@ -160,13 +211,16 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
                 "propose_drive_file_trash",
                 "propose_drive_share",
                 "propose_drive_bulk_share",
-                "propose_document_request",
             }
         ),
     ),
     "contacts": (
         "Google Contacts: search the person's contacts",
-        frozenset({"search_my_contacts"}),
+        frozenset(
+            {
+                "search_my_contacts",
+            }
+        ),
     ),
     "location": (
         "Location: where I am, circles, who sees me, requests, history, share or stop",
@@ -190,10 +244,11 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
         ),
     ),
     "sharing": (
-        "Information requests: ask someone, counter, revoke, pricing, earnings, connection requests",
+        "Information requests: ask someone for information or a document, counter, revoke, pricing, earnings, connection requests",
         frozenset(
             {
                 "propose_information_request",
+                "propose_document_request",
                 "propose_request_counter_offer",
                 "propose_request_revocation",
                 "list_pending_connection_requests",
@@ -204,13 +259,11 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
             }
         ),
     ),
-    "finance": (
-        "Markets and portfolio: quotes, movers, news, verdicts, debate, optimizer, advisors",
+    "finance_markets": (
+        "Markets: quotes, movers, ticker news, earnings, stock verdicts and debate",
         frozenset(
             {
                 "show_stock_preview",
-                "show_portfolio_card",
-                "show_portfolio_upload",
                 "show_market_gainers",
                 "get_market_quotes",
                 "get_market_movers",
@@ -218,13 +271,29 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
                 "get_cached_stock_verdict",
                 "get_stock_verdict",
                 "run_stock_debate",
-                "run_portfolio_optimizer",
+                "get_earnings_summary",
+            }
+        ),
+    ),
+    "finance_portfolio": (
+        "Portfolio: holdings snapshot and context, import, optimizer, portfolio goals",
+        frozenset(
+            {
+                "show_portfolio_card",
+                "show_portfolio_upload",
                 "read_portfolio_snapshot",
                 "read_portfolio_context",
-                "get_earnings_summary",
                 "import_portfolio_artifact",
+                "run_portfolio_optimizer",
                 "start_app_goal",
                 "continue_app_goal",
+            }
+        ),
+    ),
+    "finance_advisors": (
+        "Advisors: find verified advisors, fees, review brief, enquiry or booking",
+        frozenset(
+            {
                 "get_advisor_setup_status",
                 "search_verified_advisors",
                 "prepare_advisor_review_brief",
@@ -296,17 +365,24 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
             }
         ),
     ),
-    "planning": (
-        "Goals and schedules: goal plans, recurring agent schedules, onboarding goals",
+    "planning_goals": (
+        "Goals: goal plans, saved goal workspace, onboarding goals",
         frozenset(
             {
                 "propose_goal_plan",
                 "review_saved_goal_workspace",
+                "resolve_onboarding_goal",
+                "report_no_app_action",
+            }
+        ),
+    ),
+    "planning_schedules": (
+        "Schedules: recurring agent schedules and scheduled file organizing",
+        frozenset(
+            {
                 "propose_pod_schedule",
                 "review_pod_schedule_control",
                 "propose_file_schedule",
-                "resolve_onboarding_goal",
-                "report_no_app_action",
             }
         ),
     ),
@@ -330,11 +406,20 @@ TOOL_FAMILIES: dict[str, tuple[str, frozenset[str]]] = {
     ),
     "memory": (
         "Memory upkeep: trace where a remembered claim came from, tidy saved memory",
-        frozenset({"trace_claim", "optimize_personal_memory"}),
+        frozenset(
+            {
+                "trace_claim",
+                "optimize_personal_memory",
+            }
+        ),
     ),
     "apps": (
         "Connected apps: the person's own custom connectors (MCP) and their tools",
-        frozenset({"probe_private_connector"}),
+        frozenset(
+            {
+                "probe_private_connector",
+            }
+        ),
     ),
     "computer": (
         "Computer: browser tasks and terminal sessions on the person's agent",
@@ -358,34 +443,40 @@ _GENERATED_NAME_FAMILIES: tuple[tuple[str, str], ...] = (
     ("connector_unavailable_", "apps"),
 )
 
+# Connector provider -> its families, in the order a first use needs them. The
+# first is what a just-connected connector's continuation joins (a read).
+CONNECTOR_FAMILIES: dict[str, tuple[str, ...]] = {
+    "gmail": ("gmail_read", "gmail_write", "gmail_insights", "gmail_manage"),
+    "calendar": ("calendar_read", "calendar_write", "calendar_insights", "calendar_booking"),
+    "drive": ("drive_read", "drive_write"),
+    "contacts": ("contacts",),
+    "location": ("location",),
+    "plaid": ("wallet",),
+    "stripe": ("apps",),
+    "custom": ("apps",),
+    "browser": ("computer",),
+}
 # Typed connector continuation provider -> family (connector_continuation.py).
 CONNECTOR_PROVIDER_FAMILIES: dict[str, str] = {
-    "gmail": "gmail",
-    "calendar": "calendar",
-    "drive": "drive",
-    "contacts": "contacts",
-    "location": "location",
-    "plaid": "wallet",
-    "stripe": "apps",
-    "custom": "apps",
-    "browser": "computer",
+    provider: families[0] for provider, families in CONNECTOR_FAMILIES.items()
 }
 
-# Domain skill -> the families its playbook drives. Loading the playbook with
-# ``load_skill`` is One's own decision about the area, so its tools join on the
-# next step, like ADK's ``adk_additional_tools`` (hushh_mcp/agents/one/skills/).
+# Domain skill -> the read families its playbook drives. Loading the playbook
+# with ``load_skill`` is One's own decision about the area, so those tools join on
+# the next step, like ADK's ``adk_additional_tools`` (hushh_mcp/agents/one/skills/).
+# Write families join only by use or ``load_tools``.
 SKILL_TOOL_FAMILIES: dict[str, tuple[str, ...]] = {
     "app-control": ("tasks", "settings"),
     "browser-and-blind-broker": ("computer",),
-    "calendar-scheduling": ("calendar",),
+    "calendar-scheduling": ("calendar_read",),
     "chat-management": ("chats", "messages"),
     "consent-and-connections": ("sharing",),
     "contacts-and-people": ("contacts",),
     "custom-mcp-connectors": ("apps",),
-    "drive-and-files": ("drive",),
-    "finance-and-wallet": ("finance", "wallet", "receipts"),
-    "gmail-correspondence": ("gmail",),
-    "goals-and-schedules": ("planning",),
+    "drive-and-files": ("drive_read",),
+    "finance-and-wallet": ("finance_portfolio", "finance_markets", "wallet", "receipts"),
+    "gmail-correspondence": ("gmail_read",),
+    "goals-and-schedules": ("planning_goals", "planning_schedules"),
     "location-and-safety": ("location",),
     "vault-memory-and-secrets": ("memory",),
 }
@@ -530,6 +621,43 @@ def _ordered_scoped_declarations(
     return [item[2] for item in kept], removed
 
 
+# Connectors whose toolsets declare tools only while connected, so a declared
+# tool is the connection state (workspace_toolsets.py gates them upstream).
+CONNECTION_GATED_PROVIDERS: tuple[str, ...] = ("gmail", "calendar", "drive", "contacts")
+
+
+def connected_connector_families(declarations: Iterable[Any]) -> dict[str, tuple[str, ...]]:
+    """Connected gated connectors -> their families, read from this turn's declarations."""
+    present = {tool_family(str(getattr(item, "name", "") or "")) for item in declarations}
+    return {
+        provider: CONNECTOR_FAMILIES[provider]
+        for provider in CONNECTION_GATED_PROVIDERS
+        if present.intersection(CONNECTOR_FAMILIES[provider])
+    }
+
+
+def connected_front_door(connected: Mapping[str, tuple[str, ...]]) -> str:
+    """One line per connected connector, appended to the load_tools description."""
+    if not connected:
+        return ""
+    lines = "\n".join(
+        f"- {provider}: {', '.join(families)}" for provider, families in connected.items()
+    )
+    return (
+        "\n\nConnected now. Their tools are not declared until loaded; to draft, send, "
+        "create, change or share anything in them, load the matching _write family first:\n" + lines
+    )
+
+
+def _with_connected_front_door(declaration: Any, connected: Mapping[str, tuple[str, ...]]) -> Any:
+    if getattr(declaration, "name", None) != LOAD_TOOLS_TOOL_NAME or not connected:
+        return declaration
+    description = str(getattr(declaration, "description", "") or "")
+    return declaration.model_copy(
+        update={"description": description + connected_front_door(connected)}
+    )
+
+
 def scope_tools_on_use_before_model(callback_context: Any, llm_request: Any) -> None:
     """Before-model callback: declare core tools plus families in use, grow-only."""
     suppress_legacy_finance_cards_before_model(callback_context, llm_request)
@@ -554,7 +682,9 @@ def scope_tools_on_use_before_model(callback_context: Any, llm_request: Any) -> 
         remainder = tool.model_dump(exclude={"function_declarations"}, exclude_none=True)
         if remainder:
             others.append(tool.model_copy(update={"function_declarations": None}))
+    connected = connected_connector_families(declarations)
     ordered, _removed = _ordered_scoped_declarations(declarations, families)
+    ordered = [_with_connected_front_door(item, connected) for item in ordered]
     scoped: list[Any] = list(others)
     if ordered:
         scoped.append(genai_types.Tool(function_declarations=ordered))

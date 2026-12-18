@@ -1,6 +1,6 @@
 {
   "schema_version": "one.tool_surface_evals.v1",
-  "description": "Fixed 30-prompt accuracy gate for state-based tool families (scripts/eval_one_tool_surface.py). Prompts are synthetic, themed on QA chat expectations; names are fictional. expected lists acceptable FIRST effective tools (load_tools steps are followed, never scored); expected_family is the tool family that holds the expected tool ('core' = always declared). connected = Workspace connectors connected; in_use = families already used earlier in the conversation.",
+  "description": "Fixed 30-prompt accuracy gate for state-based tool families (scripts/eval_one_tool_surface.py). Prompts are synthetic, themed on QA chat expectations; names are fictional. expected lists acceptable FIRST effective tools (load_tools steps are followed, never scored); expected_family is the tool family that holds the expected tool ('core' = always declared). connected = Workspace connectors connected; in_use = families already used earlier in the conversation (an earlier read joins only the read family).",
   "cases": [
     {
       "id": "mail.brief_today",
@@ -13,7 +13,7 @@
         "gmail_mailbox_insights",
         "get_current_time"
       ],
-      "expected_family": "gmail",
+      "expected_family": "gmail_read",
       "connected": [
         "gmail"
       ],
@@ -30,7 +30,7 @@
         "gmail_mailbox_insights",
         "get_current_time"
       ],
-      "expected_family": "gmail",
+      "expected_family": "gmail_read",
       "connected": [
         "gmail"
       ],
@@ -44,7 +44,7 @@
       "expected": [
         "open_gmail_email_draft"
       ],
-      "expected_family": "gmail",
+      "expected_family": "gmail_write",
       "connected": [
         "gmail"
       ],
@@ -60,12 +60,12 @@
         "open_gmail_reply_draft",
         "ask_email_agent"
       ],
-      "expected_family": "gmail",
+      "expected_family": "gmail_read",
       "connected": [
         "gmail"
       ],
       "in_use": [
-        "gmail"
+        "gmail_read"
       ],
       "runtime_context": "typed_chat"
     },
@@ -78,7 +78,7 @@
         "ask_email_agent",
         "gmail_search_mail"
       ],
-      "expected_family": "gmail",
+      "expected_family": "gmail_read",
       "connected": [
         "gmail"
       ],
@@ -94,7 +94,7 @@
         "calendar_availability",
         "get_current_time"
       ],
-      "expected_family": "calendar",
+      "expected_family": "calendar_read",
       "connected": [
         "calendar"
       ],
@@ -110,7 +110,7 @@
         "calendar_events",
         "get_current_time"
       ],
-      "expected_family": "calendar",
+      "expected_family": "calendar_read",
       "connected": [
         "calendar"
       ],
@@ -128,7 +128,7 @@
         "propose_calendar_event",
         "list_my_connections"
       ],
-      "expected_family": "calendar",
+      "expected_family": "calendar_read",
       "connected": [
         "gmail",
         "calendar"
@@ -146,12 +146,12 @@
         "propose_calendar_reschedule",
         "get_current_time"
       ],
-      "expected_family": "calendar",
+      "expected_family": "calendar_read",
       "connected": [
         "calendar"
       ],
       "in_use": [
-        "calendar"
+        "calendar_read"
       ],
       "runtime_context": "typed_chat"
     },
@@ -164,7 +164,7 @@
         "calendar_summary",
         "calendar_events"
       ],
-      "expected_family": "calendar",
+      "expected_family": "calendar_read",
       "connected": [
         "calendar"
       ],
@@ -286,7 +286,7 @@
         "discover_workspace_tools",
         "read_workspace_tool"
       ],
-      "expected_family": "drive",
+      "expected_family": "drive_read",
       "connected": [
         "drive"
       ],
@@ -343,7 +343,7 @@
         "read_portfolio_snapshot",
         "read_portfolio_context"
       ],
-      "expected_family": "finance",
+      "expected_family": "finance_portfolio",
       "connected": [],
       "in_use": [],
       "runtime_context": "typed_chat"
@@ -357,7 +357,7 @@
         "finance",
         "google_search"
       ],
-      "expected_family": "finance",
+      "expected_family": "finance_markets",
       "connected": [],
       "in_use": [],
       "runtime_context": "typed_chat"
@@ -422,7 +422,7 @@
         "ask_email_agent",
         "gmail_search_mail"
       ],
-      "expected_family": "gmail",
+      "expected_family": "gmail_read",
       "connected": [
         "gmail",
         "calendar"
@@ -439,13 +439,13 @@
         "calendar_availability",
         "get_current_time"
       ],
-      "expected_family": "calendar",
+      "expected_family": "calendar_read",
       "connected": [
         "gmail",
         "calendar"
       ],
       "in_use": [
-        "calendar"
+        "calendar_read"
       ],
       "runtime_context": "typed_chat"
     }
