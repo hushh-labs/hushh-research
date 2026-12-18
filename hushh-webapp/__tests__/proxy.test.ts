@@ -161,6 +161,20 @@ it("attaches baseline OWASP security headers on web responses", () => {
   expect(csp).toContain("wss://*.azurecontainerapps.io");
   expect(csp).toContain("upgrade-insecure-requests");
   expect(csp).not.toContain("'unsafe-eval'");
+
+  // Regression guard: Firebase custom authDomain iframe handback (id.hussh.ai / id.hussh.si).
+  const frameSrcDirective = csp.split("; ").find((d) => d.startsWith("frame-src ")) || "";
+  const formActionDirective = csp.split("; ").find((d) => d.startsWith("form-action ")) || "";
+  for (const origin of ["https://id.hussh.ai", "https://id.hussh.si", "https://id.hushh.ai", "https://id.hushh.si"]) {
+    expect(frameSrcDirective).toContain(origin);
+    expect(formActionDirective).toContain(origin);
+  }
+
+  // Negative control: untrusted or injected NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN must be rejected.
+  vi.stubEnv("NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN", "evil.example; script-src 'unsafe-eval'");
+  const injectedCsp = proxy(request("/login")).headers.get("content-security-policy") || "";
+  expect(injectedCsp).not.toContain("evil.example");
+  expect(injectedCsp).not.toContain("'unsafe-eval'");
 });
 
 it("scopes API CSP strictly and preserves one-copy sandbox handler CSP", () => {
