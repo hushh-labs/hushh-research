@@ -213,6 +213,14 @@ describe("Top app bar responsive contract", () => {
     expect(source).not.toContain("AgentSectionDropdown");
   });
 
+  it("draws no back arrow on a tab root", () => {
+    const source = read("components/app-ui/top-app-bar.tsx");
+
+    expect(source).toContain("showsTopShellBackArrow(normalizedPathname, topShellBreadcrumb)");
+    expect(source).toContain("{showBackArrow ? (");
+    expect(source).not.toContain("{topShellBreadcrumb && !topShellBreadcrumb.hideBack ? (");
+  });
+
   it("renders the One home brand in the left slot without duplicating navigation", () => {
     const source = read("components/app-ui/top-app-bar.tsx");
 
