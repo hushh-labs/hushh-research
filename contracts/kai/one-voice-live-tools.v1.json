@@ -2284,6 +2284,7 @@
               "manage_links",
               "check_in",
               "nearby_check_in",
+              "checkout_nearby",
               "view_self",
               "sharing_history",
               "forget_location_history",
