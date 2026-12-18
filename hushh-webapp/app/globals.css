@@ -1000,9 +1000,14 @@ html.native-keyboard-inset.kb-open
   --top-systembar-row-gap: 4px;
   /* One top veil for every scrolled surface, matched to a native feel: a soft
    * tint plus a light progressive blur that ends just below the floating bar. */
-  --top-veil-dim: 0.12;
-  --top-veil-dim-dark: 0.32;
-  --top-veil-blur: 8px;
+  /* Top edge (Muse style, dim only): scrolled content runs to the screen edge
+   * under a light dark tint. No blur and no alpha erase. */
+  --top-veil-dim: 0.16;
+  --top-veil-dim-dark: 0.38;
+  /* Matte finish: a faint wash of the page color flattens content contrast
+   * under the bar, so it reads evenly muted rather than glossy dark. */
+  --top-veil-matte: 50%;
+  --top-veil-matte-dark: 40%;
   --top-veil-skirt: 12px;
   --top-shell-row-gap: var(--top-systembar-row-gap);
   --top-shell-reserved-height: calc(
@@ -7284,11 +7289,11 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   --ambient-chrome-tail-wash: 0%;
 }
 
-/* Seamless edge-to-edge top dimming veil unified with Agent Chat (.agent-chat-header::before):
- * 0% dim at rest (scrollTop = 0), transitioning smoothly into a noticeably darker
- * subtle color-neutral dim with a light progressive blur (--top-veil-*), held
- * under the status bar and controls and gone 12px below the bar, so scrolled
- * content recedes without a heavy band. Controls carry their own contrast. */
+/* Edge-to-edge top dim, shared with Agent Chat (.agent-chat-header::before):
+ * nothing at rest (scrollTop = 0); once content scrolls under the bar, a light
+ * color-neutral dim (--top-veil-*) holds under the status bar and controls and
+ * fades out 12px below the bar. Content stays fully visible to the screen
+ * edge, like Muse. No blur. Controls carry their own contrast. */
 .ambient-chrome-mask--top::after {
   content: "";
   position: absolute;
@@ -7297,22 +7302,27 @@ html:not([data-ambient-chrome-primed="true"]) .ambient-chrome-mask {
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  --top-chrome-dim: var(--top-veil-dim, 0.12);
-  background: linear-gradient(
-    to bottom,
-    rgb(0 0 0 / var(--top-chrome-dim)) 0%,
-    rgb(0 0 0 / var(--top-chrome-dim)) 34%,
-    rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.45)) 68%,
-    rgb(0 0 0 / 0) 100%
-  );
-  -webkit-backdrop-filter: blur(var(--top-veil-blur, 8px));
-  backdrop-filter: blur(var(--top-veil-blur, 8px));
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
+  --top-chrome-dim: var(--top-veil-dim, 0.16);
+  --top-chrome-matte: var(--top-veil-matte, 50%);
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--app-layout-surface, var(--background)) var(--top-chrome-matte), transparent) 0%,
+      color-mix(in srgb, var(--app-layout-surface, var(--background)) var(--top-chrome-matte), transparent) 76%,
+      transparent 100%
+    ),
+    linear-gradient(
+      to bottom,
+      rgb(0 0 0 / var(--top-chrome-dim)) 0%,
+      rgb(0 0 0 / var(--top-chrome-dim)) 76%,
+      rgb(0 0 0 / calc(var(--top-chrome-dim) * 0.4)) 90%,
+      rgb(0 0 0 / 0) 100%
+    );
 }
 
 .dark .ambient-chrome-mask--top::after {
-  --top-chrome-dim: var(--top-veil-dim-dark, 0.32);
+  --top-chrome-dim: var(--top-veil-dim-dark, 0.38);
+  --top-chrome-matte: var(--top-veil-matte-dark, 40%);
 }
 
 .ambient-chrome-mask--top-with-tabs {
@@ -7558,13 +7568,13 @@ html.dark [data-app-shell-root="true"]:has([data-calendar-account-board]) {
   --infinity-cut-2: 1;
   --infinity-cut-3: 0.92;
   --infinity-cut-4: 0.45;
-  /* Top edge only: content stays faintly visible under the floating bar and
-   * the top veil (tint plus blur) does the receding, as on native. */
-  --infinity-top-cut-0: 0.72;
-  --infinity-top-cut-1: 0.6;
-  --infinity-top-cut-2: 0.42;
-  --infinity-top-cut-3: 0.22;
-  --infinity-top-cut-4: 0.08;
+  /* Top edge only: content stays fully visible under the floating bar, to the
+   * screen edge; the top dim alone does the receding, as on native. */
+  --infinity-top-cut-0: 0;
+  --infinity-top-cut-1: 0;
+  --infinity-top-cut-2: 0;
+  --infinity-top-cut-3: 0;
+  --infinity-top-cut-4: 0;
 }
 
 .dark {
@@ -12587,30 +12597,25 @@ html.native-android [data-agent-settled-row="true"] {
   pointer-events: none;
   opacity: var(--infinity-shell-top-edge, 0);
   transition: opacity 180ms cubic-bezier(0.22, 1, 0.36, 1);
-  /* App surface rule 30, Muse-style: the status-bar band stays nearly solid
-   * chat canvas so system icons never sit on moving text; below it a light
-   * tint and progressive blur (--top-veil-*) keep scrolled messages faintly
-   * visible under the floating controls and end 12px below the bar. */
-  --chat-header-dim: var(--top-veil-dim, 0.12);
+  /* App surface rule 30, Muse style: messages scroll to the screen edge under
+   * the same light dim as every other route (--top-veil-*), held under the
+   * status bar and controls and gone 12px below the bar. No blur. */
+  --chat-header-dim: var(--top-veil-dim, 0.16);
+  --chat-header-matte: var(--top-veil-matte, 50%);
   background:
     linear-gradient(
       to bottom,
-      color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) 88%, transparent) 0,
-      color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) 88%, transparent)
-        var(--agent-chat-header-safe-top, 0px),
-      transparent calc(var(--agent-chat-header-safe-top, 0px) + 16px)
+      color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) var(--chat-header-matte), transparent) 0%,
+      color-mix(in srgb, var(--one-chat-canvas, var(--app-layout-surface)) var(--chat-header-matte), transparent) 76%,
+      transparent 100%
     ),
     linear-gradient(
       to bottom,
       rgb(0 0 0 / var(--chat-header-dim)) 0%,
-      rgb(0 0 0 / var(--chat-header-dim)) 34%,
-      rgb(0 0 0 / calc(var(--chat-header-dim) * 0.45)) 68%,
+      rgb(0 0 0 / var(--chat-header-dim)) 76%,
+      rgb(0 0 0 / calc(var(--chat-header-dim) * 0.4)) 90%,
       rgb(0 0 0 / 0) 100%
-  );
-  -webkit-backdrop-filter: blur(var(--top-veil-blur, 8px));
-  backdrop-filter: blur(var(--top-veil-blur, 8px));
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 0%, #000 45%, transparent 100%);
+    );
 }
 
 [data-one-chat-split-section="true"][data-agent-surface-mode="puppy"] > .agent-chat-header::before {
@@ -12618,7 +12623,8 @@ html.native-android [data-agent-settled-row="true"] {
 }
 
 .dark [data-one-chat-split-section="true"] > .agent-chat-header::before {
-  --chat-header-dim: var(--top-veil-dim-dark, 0.32);
+  --chat-header-dim: var(--top-veil-dim-dark, 0.38);
+  --chat-header-matte: var(--top-veil-matte-dark, 40%);
 }
 
 [data-one-chat-split-section="true"] > .agent-chat-header > :first-child,
@@ -14342,9 +14348,3 @@ input[type="password"]::-ms-clear,
   }
 }
 
-/* Android WebViews pay for backdrop blur on the main thread: keep the tint only. */
-html.native-android .ambient-chrome-mask--top::after,
-html.native-android [data-one-chat-split-section="true"] > .agent-chat-header::before {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
