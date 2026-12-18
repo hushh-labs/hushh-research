@@ -14,7 +14,6 @@ import {
   type ChatSosDelivery, type ChatSosReview,
 } from "@/lib/one-location/chat-sos";
 import { resolveCircleRecipientSelection } from "@/lib/one-location/circle-recipient-selection";
-import { LocationBus } from "@/lib/one-location/location-bus";
 import { readOneLocationControlState, updateOneLocationControlState } from "@/lib/one-location/location-control-state";
 import { subscribeToOneLocationStateChanges } from "@/lib/one-location/one-location-state-events";
 import { OneLocationService } from "@/lib/one-location/service";
@@ -75,6 +74,7 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   const [alertNote, setAlertNote] = useState(() => initialNote?.trim() ?? "");
   const [permissionIssue, setPermissionIssue] = useState<ChatLocationPermissionIssue>(null);
   const [deviceReady, setDeviceReady] = useState(false);
+  const [permissionGranted, setPermissionGranted] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const busy = useRef<symbol | null>(null);
@@ -137,8 +137,12 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       if (typeof OneLocationService.getPermissionState !== "function") return;
       const perm = await OneLocationService.getPermissionState().catch(() => null);
       if (!active || perm?.state !== "granted") return;
-      if (typeof LocationBus.ensure === "function") {
-        void LocationBus.ensure({ maxAgeMs: 25_000, fastNetworkFallback: true }).catch(() => undefined);
+      setPermissionGranted(true);
+      if (typeof OneLocationService.captureCurrentPosition === "function") {
+        void OneLocationService.captureCurrentPosition({
+          maxAgeMs: 25_000,
+          fastNetworkFallback: true,
+        }).catch(() => undefined);
       }
     })();
     return () => {
@@ -180,10 +184,13 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
       return await perform(release);
     } catch (caught) {
       if (isCurrent() && busy.current === operation) {
-        setError(message(caught));
         const issue = chatLocationPermissionIssue(caught);
+        setError(message(caught, permissionGranted && !issue));
         setPermissionIssue(issue);
-        if (issue) setDeviceReady(false);
+        if (issue) {
+          setDeviceReady(false);
+          setPermissionGranted(false);
+        }
       }
       return undefined;
     } finally {
@@ -518,8 +525,17 @@ export function LocationChatSafety({ sendHost, action, ownerId, token, allowRevi
   </div>;
 }
 
-function message(error: unknown) {
+function message(error: unknown, knownPermissionGranted = false) {
   if (!navigator.onLine) return "You’re offline. Reconnect and try again.";
   if (chatLocationPermissionIssue(error) === "denied") return "Location permission was denied.";
-  return error instanceof Error ? error.message : "Couldn’t complete this Location action. Try again.";
+  if (error instanceof Error) {
+    if (
+      knownPermissionGranted &&
+      /turn on location for your device\/browser/i.test(error.message)
+    ) {
+      return "Location is on, but your browser couldn’t get a fresh fix right now. Try again in a moment.";
+    }
+    return error.message;
+  }
+  return "Couldn’t complete this Location action. Try again.";
 }
