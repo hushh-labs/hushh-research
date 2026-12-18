@@ -23,6 +23,11 @@
  * on the chosen row. Scoped here so Mail's own liquid-glass menu is unchanged.
  */
 .pill.pill[data-testid="calendar-account-chip"] { font-size: var(--one-type-label-size, 14px); line-height: 20px; font-weight: 600; }
+@media (max-width: 620px) {
+  .pill.pill[data-testid="calendar-account-chip"] {
+    max-width: min(172px, calc(100vw - 224px));
+  }
+}
 .pillDot { width: 8px; height: 8px; flex: none; border-radius: 999px; background: var(--dot, #2563eb); }
 .menu.menu[data-slot="dropdown-menu-content"][data-state] {
   width: min(310px, calc(100vw - 24px));
