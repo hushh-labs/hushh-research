@@ -14,18 +14,21 @@ import {
   subscribeVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { DirectMessagePreferencesService } from "@/lib/services/direct-message-preferences-service";
+import { morphyToast } from "@/lib/morphy-ux/morphy";
 
 type State = { scope: object; phase: "loading" | "saving" | "ready" | "error" | "retired"; muted?: boolean };
 
 /** Mounted only in the open chat menu; reopening always confirms current server state. */
-export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken }: {
+export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken, onMutedChanged }: {
   ownerId: string;
   conversationId: string;
   getIdToken: () => Promise<string>;
+  onMutedChanged?: (muted: boolean) => void;
 }) {
   const scope = useMemo(() => ({ ownerId, conversationId }), [ownerId, conversationId]);
   const latestScope = useRef(scope); latestScope.current = scope;
   const token = useRef(getIdToken); token.current = getIdToken;
+  const onMutedChangedRef = useRef(onMutedChanged); onMutedChangedRef.current = onMutedChanged;
   const request = useRef<{ controller: AbortController; pending: boolean } | null>(null);
   const [state, setState] = useState<State>({ scope, phase: "loading" });
   const perform = useCallback(async (muted?: boolean) => {
@@ -48,7 +51,13 @@ export function MessageMuteMenuItem({ ownerId, conversationId, getIdToken }: {
       const value = await (muted === undefined
         ? DirectMessagePreferencesService.get(input)
         : DirectMessagePreferencesService.setMuted({ ...input, muted }));
-      if (current()) setState({ scope, phase: "ready", muted: value.muted });
+      if (current()) {
+        setState({ scope, phase: "ready", muted: value.muted });
+        onMutedChangedRef.current?.(value.muted);
+        if (muted !== undefined) {
+          morphyToast.success(value.muted ? "Chat muted" : "Chat unmuted");
+        }
+      }
     } catch {
       // A failed response may follow an accepted write: read again before another toggle.
       if (current()) setState({ scope, phase: "error" });
