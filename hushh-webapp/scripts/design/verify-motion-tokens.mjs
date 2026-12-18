@@ -23,7 +23,10 @@
  * count } }. A run fails when a file's count exceeds its entry (new or worse
  * debt) and when an entry exceeds the actual count (debt shrank: tighten the
  * allowlist), so the list can only shrink. `--write-allowlist` rewrites it
- * from the current tree. Runs from the web app root, like the other
+ * from the current tree. It also fails any import of a retired path
+ * (`@/lib/morphy-ux/...`, `@/lib/motion/closed-form-spring`, `gesture-frame`,
+ * `use-swipe-to-dismiss`) and names the `@hushh/morphy` import to use.
+ * Runs from the web app root, like the other
  * verifiers, so a test can point it at a fixture tree.
  */
 import fs from "node:fs";
@@ -137,6 +140,46 @@ for (const ruleId of Object.keys(RULES)) {
     if (n < limit) failures.push(`${ruleId}: ${rel} dropped to ${n} (allowlist ${limit}). Tighten scripts/design/motion-token-allowlist.json (node ./scripts/design/verify-motion-tokens.mjs --write-allowlist).`);
   }
 }
+// Retired import paths: Morphy and its physics moved into @hushh/morphy with no
+// re-export shims, so an old path (often from a branch cut before the move)
+// must fail here with the new import named, not only as a tsc error.
+const RETIRED_IMPORT =
+  /["'`](?:@\/|(?:\.\.?\/)+)lib\/(morphy-ux(?:\/([\w./-]+))?|motion\/(closed-form-spring|gesture-frame|use-swipe-to-dismiss))["'`]/g;
+const PACKAGE_SRC = path.join(root, "packages/morphy/src");
+function newImportFor(morphyRest, motionName) {
+  if (motionName) return `@hushh/morphy/physics/${motionName}`;
+  if (!morphyRest) return "@hushh/morphy";
+  for (const candidate of [morphyRest, `ui/${morphyRest}`, `tokens/${morphyRest}`]) {
+    const base = path.join(PACKAGE_SRC, candidate);
+    if (["", ".ts", ".tsx", ".css", ".mjs"].some((ext) => fs.existsSync(base + ext))) return `@hushh/morphy/${candidate}`;
+  }
+  return "@hushh/morphy/ui, @hushh/morphy/tokens or @hushh/morphy/physics";
+}
+const IMPORT_SKIP = new Set(["node_modules", ".next", ".next-native-uat", "out", "public", "morphy"]);
+function walkImports(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) {
+      if (!IMPORT_SKIP.has(entry.name)) walkImports(path.join(dir, entry.name), out);
+    } else if (/\.(tsx?|jsx?|mjs|cjs)$/.test(entry.name)) {
+      out.push(path.join(dir, entry.name));
+    }
+  }
+  return out;
+}
+for (const dir of [...SCAN_DIRS, "__tests__", "e2e"]) {
+  for (const file of walkImports(path.join(root, dir))) {
+    const rel = path.relative(root, file).split(path.sep).join("/");
+    const lines = fs.readFileSync(file, "utf8").split("\n");
+    lines.forEach((line, i) => {
+      if (!/\b(?:import|from|require|mock|importActual)\b/.test(line)) return;
+      for (const match of line.matchAll(RETIRED_IMPORT)) {
+        failures.push(`retired-import: ${rel}:${i + 1} imports ${match[0]}. Use ${newImportFor(match[2], match[3])} (Morphy lives in hushh-webapp/packages/morphy).`);
+      }
+    });
+  }
+}
+
 if (failures.length) {
   console.error(`motion-tokens: ${failures.length} problem(s)\n${failures.map((f) => `  - ${f}`).join("\n")}`);
   process.exit(1);
