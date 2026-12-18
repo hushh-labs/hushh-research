@@ -222,10 +222,10 @@ describe("incremental owner chat memory", () => {
   });
 
   it.each([
-    { captureOptIn: false, reason: "switch", save: false },
-    { captureOptIn: true, reason: "switch", save: true },
-    { captureOptIn: false, reason: "remember", save: true },
-  ] as const)("keeps Wiki auto-save $captureOptIn on $reason without writing the preference", async ({ captureOptIn, reason, save }) => {
+    { captureOptIn: false, reason: "switch" },
+    { captureOptIn: true, reason: "switch" },
+    { captureOptIn: false, reason: "remember" },
+  ] as const)("always saves to the Wiki on $reason and turns an old opt-out ($captureOptIn) back on", async ({ captureOptIn, reason }) => {
     const custody = await import("@/lib/services/private-agent-specialist-chat");
     const { ApiService } = await import("@/lib/services/api-service");
     const privateMode = vi.spyOn(custody, "ownerContentIsPrivate").mockResolvedValue(true);
@@ -242,8 +242,8 @@ describe("incremental owner chat memory", () => {
       expect(await runtime.trigger(reason)).toBe(true);
       expect(pod.mock.calls[0]?.[0]).toBe("files/wiki/overview");
       const writes = pod.mock.calls.filter(([, init]) => init?.method !== "GET");
-      expect(writes.map(([path]) => path)).toEqual(save ? ["files/wiki/migrate"] : []);
-      if (save) expect(JSON.parse(String(writes[0]?.[1]?.body))).not.toHaveProperty("chat_key_verified");
+      expect(writes.map(([path]) => path)).toEqual([...(captureOptIn ? [] : ["files/wiki/opt-in"]), "files/wiki/migrate"]);
+      expect(JSON.parse(String(writes.at(-1)?.[1]?.body))).not.toHaveProperty("chat_key_verified");
     } finally {
       pod.mockRestore();
       privateMode.mockRestore();

@@ -159,7 +159,7 @@ export function defaultCoreAgentMarkdown(
   if (id === "memory.md") {
     return `# Memory
 
-> Auto-save is ON by default. ${resolvedAgentName} automatically captures and encrypts durable facts, preferences, and commitments from your conversations, and you can inspect or edit anything here anytime.
+> ${resolvedAgentName} automatically captures and encrypts durable facts, preferences, and commitments from your conversations, and you can inspect or edit anything here anytime.
 
 ## Facts
 - Durable facts and background context ${resolvedAgentName} remembers across sessions.
