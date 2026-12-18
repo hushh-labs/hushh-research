@@ -144,6 +144,7 @@ Core release authority, blocking policies, managed-provider readiness, and the d
 | --- | --- |
 | [CI Gates, Lanes & Local Checks](ci-gates-and-checks.md) | Trigger matrix, global gates, branch lanes, frontend/backend/streaming/UI-contract check definitions, local reproduction commands, and DB launch gates. |
 | [Manual Deployment Paths & Release History](ci-release-history.md) | Manual dispatch runbooks and recorded production/release-chain restoration reviews. |
+| [Cloud Build Compute Mirror](../ci/cloud-build-compute-mirror.md) | Backup Linux lane compute on Cloud Build with Actions as the only verdict issuer, parallel queues, developer access, and full outage mode. |
 
 ## Queue response and build limits
 

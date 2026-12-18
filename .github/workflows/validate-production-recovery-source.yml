@@ -54,6 +54,16 @@ jobs:
   functional:
     name: Exact recovery CI
     needs: [source, deployment-security]
+    # ci.yml's backup compute planner and Cloud Build Lanes request id-token:
+    # write; a called workflow can never exceed its caller's grant, so the
+    # default GitHub-compute run needs it declared here too (unused unless
+    # vars.CI_COMPUTE_BACKEND opts in).
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+      security-events: read
+      id-token: write
     uses: ./.github/workflows/ci.yml
     with:
       scope: all

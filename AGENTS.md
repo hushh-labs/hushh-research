@@ -48,6 +48,7 @@ All portable engineering sources belong in **`.agents/`**. Never create `.claude
 | Inspect open PR inbox (read-only) | `./bin/hushh agents pr-inbox [--base dev\|uat\|main] [--author <login>] [--json\|--text]` |
 | Governed owner-merge preflight | `./bin/hushh agents admin-merge --pr <number> --sha <head> --receipt <path>` |
 | Verify or bump uniform `YY.M.N` version | `./bin/hushh release verify-versions` / `./bin/hushh release bump <YY.M.N\|--next>` |
+| Backup CI compute | `./bin/hushh ci cloudbuild --pr <number> --lane <lane\|all>` ([rules](docs/operations/ci/cloud-build-compute-mirror.md)) |
 
 ## One system design map
 
