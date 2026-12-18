@@ -15,6 +15,7 @@ import { isValidatedAuthSessionOwnerCurrent, snapshotValidatedAuthSessionOwner }
 import { CacheService } from "@/lib/services/cache-service";
 import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { calendarRefreshKey, notifyCalendarChanged } from "@/lib/calendar/calendar-refresh";
+import { calendarEventPeople } from "@/lib/calendar/calendar-hussh-people";
 import { invitationResourceKey } from "@/lib/calendar/calendar-invitations-resource";
 import { bookingWindow, dismissEmailMeeting, readEmailMeetings, senderName, type EmailMeeting } from "@/lib/calendar/calendar-invitation-email";
 import type { FollowupRequest } from "@/lib/services/calendar-followups-service";
@@ -149,6 +150,8 @@ export function CalendarInvitationsBoard(props: Props) {
   useEffect(() => { if (data) CacheService.getInstance().set<Snapshot>(resourceKey, { data, offers, checks, email }, SNAPSHOT_TTL); }, [resourceKey, data, offers, checks, email]);
 
   const emailOf = data?.account_email || accountEmail;
+  // Only verified profile photos the read already returned; anyone without one gets their generated cartoon.
+  const people = useMemo(() => calendarEventPeople(new Map(), data?.people, userId), [data?.people, userId]);
   // Check the day's invitations that still need a reply, a few at a time, against every connected
   // calendar. Other days are checked when they are opened, so a long list costs nothing up front.
   useEffect(() => {
@@ -320,7 +323,7 @@ export function CalendarInvitationsBoard(props: Props) {
     if (view === "failed") return "failed";
     return availabilityFor(view, { start: Date.parse(opening.start_at), end: Date.parse(opening.end_at) });
   };
-  const card = (row: typeof rows[number]) => <li key={row.key}><InvitationCard event={row.event} zone={zone} accountEmail={emailOf} status={row.status as InvitationStatus | null} check={row.check} checkFailed={row.failed} hold={row.hold} canOffer={canOffer} busy={working || Boolean(busy)} dot={accountDot} availability={availabilityOf(row)}
+  const card = (row: typeof rows[number]) => <li key={row.key}><InvitationCard event={row.event} zone={zone} organizerPhoto={people.get(row.event.organizer?.email?.trim().toLowerCase() || "")?.photoUrl} accountEmail={emailOf} status={row.status as InvitationStatus | null} check={row.check} checkFailed={row.failed} hold={row.hold} canOffer={canOffer} busy={working || Boolean(busy)} dot={accountDot} availability={availabilityOf(row)}
     onSchedule={onSchedule} onOriginal={() => setSheet({ kind: "original", event: row.event })} onOverlaps={() => setSheet({ kind: "overlaps", event: row.event })} onRetry={() => retryCheck(row.key)}
     onOffer={() => setSheet({ kind: "suggest", event: row.event })} onPropose={opening => void draft(row.event, offerReason(row.event.title), opening)}
     onDeclineSend={reason => void decline(row.event, reason)} onDeclineByEmail={reason => setSheet({ kind: "decline", event: row.event, reason })} onAccept={() => void accept(row.event)} onWithdraw={() => setSheet({ kind: "withdraw", event: row.event })} /></li>;

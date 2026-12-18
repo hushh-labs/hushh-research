@@ -14,14 +14,17 @@ from hushh_mcp.services.calendar_availability_rules import (
     Model,
     Text,
     candidate_slots,
+    default_link_title,
     zone,
 )
 from hushh_mcp.services.calendar_booking_store import (
+    SHORT_CODE,
     BookingStore,
     capability,
     identifier,
     open_capability,
     refusal,
+    short_code,
 )
 from hushh_mcp.services.calendar_link_provider import GoogleLinkProvider, resolve
 from hushh_mcp.services.google_connection_contract import GoogleConnectionError
@@ -94,9 +97,15 @@ def project(link):
         origin = _recipient_origin(get_app_runtime_settings().app_frontend_origin)
     except GoogleConnectionError:
         origin = ""
+    # A link made with a short code is shared as /b/<code>; older links keep their full address.
+    path = (
+        f"/b/{link['id']}"
+        if SHORT_CODE.fullmatch(link["id"])
+        else "/calendar/book#" + link["public_token"]
+    )
     return {
         **{k: link[k] for k in ("id", "event", "public_token", "uses")},
-        "url": origin + "/calendar/book#" + link["public_token"],
+        "url": origin + path,
     }
 
 
@@ -245,8 +254,11 @@ class BookingLinks:
                 "schedule",
                 AvailabilitySchedule.booking_default(q.time_zone).model_dump(mode="json"),
             )
-        elif AvailabilitySchedule.is_first_provisioned(saved[0]):
-            # Owners who never chose hours were given weekday office hours on dev. Widen only that value.
+        elif AvailabilitySchedule.is_first_provisioned(
+            saved[0]
+        ) or AvailabilitySchedule.is_legacy_booking_default(saved[0]):
+            # Owners who never chose hours were given weekday office hours, or the 08:00 to 22:00 daily
+            # default. Widen only those exact values to the whole day.
             await db.put(
                 "schedule",
                 AvailabilitySchedule.booking_default(saved[0]["time_zone"]).model_dump(mode="json"),
@@ -279,7 +291,7 @@ class BookingLinks:
                 "revision": old and old["revision"],
                 "private_pod": pod_id,
                 "private_accounts": accounts if pod_id else None,
-                "target_link": q.id or identifier(),
+                "target_link": q.id or await self.new_link_code(),
                 "target_revision": identifier(),
             }
             if q.schedule:
@@ -287,6 +299,11 @@ class BookingLinks:
                 review.update(schedule=q.schedule.model_dump(mode="json"), previous=current)
             else:
                 draft = q.event or EventType()
+                if not old and "title" not in draft.model_fields_set:
+                    # One source for the words and the length: an untitled new link is named by its duration.
+                    draft = draft.model_copy(
+                        update={"title": default_link_title(draft.duration_minutes)}
+                    )
                 if old:
                     draft = EventType.model_validate(
                         {**old["event"], **draft.model_dump(exclude_unset=True, mode="json")}
@@ -357,7 +374,7 @@ class BookingLinks:
         if any(review["grants"].get(k) != v for k, v in grants.items()):
             raise refusal()
         settings = event.model_dump(mode="json")
-        key = review.get("target_link") or review["link_id"] or identifier()
+        key = review.get("target_link") or review["link_id"] or await self.new_link_code()
         revision = review.get("target_revision") or identifier()
         if old and old["revision"] != review["revision"]:
             raise refusal()
@@ -492,6 +509,24 @@ class BookingLinks:
             except GoogleConnectionError:
                 pass
         return result
+
+    async def new_link_code(self):
+        """A short code no owner's link already uses. The unique index is the final guard."""
+        for _ in range(5):
+            code = short_code()
+            if await self.store.link_owner(code) is None:
+                return code
+        raise refusal()
+
+    async def capability_for(self, value: str) -> str:
+        """The sealed capability a guest holds: pass one through, or mint it for a short /b/<code>."""
+        if not SHORT_CODE.fullmatch(value):
+            return value
+        owner = await self.store.link_owner(value)
+        if owner is None:
+            raise refusal("booking_unavailable", "This booking link is no longer available.", 410)
+        sealed: str = capability(owner, value)
+        return sealed
 
     async def page(self, token, tz, month=None, *, receipt_only=False):
         claims = open_capability(token)
