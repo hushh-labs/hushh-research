@@ -11,7 +11,7 @@ import { usePacketPublications, PacketPublicationsView } from "@/components/cons
 import { useNativeConnectors } from "@/components/profile/use-native-connectors";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 import { advanceVaultSessionEpoch } from "@/lib/vault/session-epoch";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import type { ConnectorsPanelPresentation } from "@/components/agent/connectors-panel";
 import type { NativeDrawerChoice } from "@/lib/capacitor/native-drawers";
 const preference = { enabled: true, revision: 0, disclosure: "drive-financial-summary-default-v1" as const };

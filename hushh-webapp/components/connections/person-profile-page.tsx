@@ -29,7 +29,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuIte
 import { AppPageShell } from "@/components/app-ui/app-page-shell";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import styles from "./person-profile-page.module.css";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { navigateDirectMessage } from "@/lib/direct-messages/navigate-direct-message";
 import { useAuth } from "@/hooks/use-auth";
 import { useVault } from "@/lib/vault/vault-context";
@@ -48,7 +48,7 @@ import { FCM_MESSAGE_EVENT } from "@/lib/notifications";
 import {
   SectionCard,
   StatusPill,
-} from "@/lib/morphy-ux/ui/surface-primitives";
+} from "@hushh/morphy/ui/surface-primitives";
 import { PersonProfileHero, PersonProfileTaskContent, PersonProfileEmptyState } from "./person-profile-hero";
 import {
   PersonRequestHistorySheet,

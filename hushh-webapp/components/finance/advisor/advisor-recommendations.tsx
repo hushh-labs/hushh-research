@@ -6,7 +6,7 @@ import { KaiControlSurface } from "@/components/app-ui/finance-control-surface";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { SettingsGroup, SettingsRow } from "@/components/app-ui/settings-ui";
 import { Input } from "@/components/ui/input";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { BarChart3, Landmark, FileText, Map as MapPinIcon, ScrollText } from "@/components/icons";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { KaiProfileService } from "@/lib/services/finance-profile-service";

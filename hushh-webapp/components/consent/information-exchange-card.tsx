@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useId, useState } from "react";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { BodyText, HelperText, MediumRowLabel } from "@/components/app-ui/typography";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";

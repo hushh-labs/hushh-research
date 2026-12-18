@@ -42,7 +42,7 @@ vi.mock("@/lib/services/api-service", () => ({
     getByocSetupStatus: mocks.setupStatus,
   },
 }));
-vi.mock("@/lib/morphy-ux/morphy", async (original) => ({
+vi.mock("@hushh/morphy/ui/morphy", async (original) => ({
   ...(await original<object>()),
   morphyToast: { promise: mocks.promiseToast, dismiss: vi.fn() },
 }));

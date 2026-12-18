@@ -9,7 +9,7 @@ import { ApiService } from "@/lib/services/api-service";
 import { LegalAcceptanceService } from "@/lib/services/legal-acceptance-service";
 import { useAuth } from "@/lib/firebase/auth-context";
 import { isWeb } from "@/lib/capacitor/platform";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { trackEvent } from "@/lib/observability/client";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";

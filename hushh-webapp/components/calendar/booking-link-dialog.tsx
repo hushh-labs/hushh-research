@@ -12,7 +12,7 @@ import {
 } from "@/lib/calendar/calendar-booking-link-model";
 import type { Link } from "@/lib/services/calendar-booking-links";
 import { isShareCancellationError, shareLink } from "@/lib/share/share-link";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import presentationStyles from "./calendar-presentation.module.css";
 import styles from "./booking-link-dialog.module.css";
 

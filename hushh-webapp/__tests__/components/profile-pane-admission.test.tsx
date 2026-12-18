@@ -5,7 +5,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ProfilePane } from "@/components/app-ui/profile-pane";
 import { previewProfilePane } from "@/lib/navigation/profile-pane";
-import { sampleClosedFormSpring, SPRING_PRESETS } from "@/lib/motion/closed-form-spring";
+import { sampleClosedFormSpring, SPRING_PRESETS } from "@hushh/morphy/physics/closed-form-spring";
 import { installAnimationStub } from "./drawer-motion-test-kit";
 
 const vault = vi.hoisted(() => ({ isVaultUnlocked: false }));

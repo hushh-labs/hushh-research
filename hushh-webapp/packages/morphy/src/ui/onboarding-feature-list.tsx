@@ -3,9 +3,9 @@
 import * as React from "react";
 import type { LucideIcon } from "@/components/icons";
 
-import { useFeatureRailTrail } from "@/lib/morphy-ux/hooks/use-feature-rail-trail";
-import { FeatureRail } from "@/lib/morphy-ux/ui/feature-rail";
-import { IconChip, type IconChipTone } from "@/lib/morphy-ux/ui/icon-chip";
+import { useFeatureRailTrail } from "./hooks/use-feature-rail-trail";
+import { FeatureRail } from "./feature-rail";
+import { IconChip, type IconChipTone } from "./icon-chip";
 
 export interface OnboardingFeatureItem {
   tone: IconChipTone;

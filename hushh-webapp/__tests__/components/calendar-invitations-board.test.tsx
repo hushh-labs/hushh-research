@@ -21,7 +21,7 @@ vi.mock("@/lib/calendar/calendar-invitation-email", async original => ({
   ...(await original<typeof import("@/lib/calendar/calendar-invitation-email")>()),
   readEmailMeetings: mock.readEmailMeetings, dismissEmailMeeting: mock.dismissEmailMeeting,
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: mock.toast }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: mock.toast }));
 import { CalendarInvitationsBoard } from "@/components/calendar/calendar-invitations-board";
 import { CacheService } from "@/lib/services/cache-service";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";

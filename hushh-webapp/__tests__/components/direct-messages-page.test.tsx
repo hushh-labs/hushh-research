@@ -190,7 +190,7 @@ vi.mock("@/lib/agent/agent-voice-settings", () => ({
     mocks.requestAgentConversationAfterRoute(...args),
 }));
 
-vi.mock("@/lib/morphy-ux/morphy", () => ({
+vi.mock("@hushh/morphy/ui/morphy", () => ({
   morphyToast: mocks.morphyToast,
 }));
 vi.mock("@/lib/utils/clipboard", () => ({ copyToClipboard: mocks.copyClipboard }));

@@ -87,7 +87,7 @@ test.beforeAll(async () => {
             "e2e/fixtures/lost-vault-delete-boundaries.tsx",
           ),
         })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {

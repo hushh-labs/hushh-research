@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { FlowActionGroup } from "@/components/app-ui/flow-actions";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import {
   WalletCardAccessService,

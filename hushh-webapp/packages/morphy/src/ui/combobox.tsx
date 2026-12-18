@@ -8,7 +8,7 @@
  * - Any app-specific behavior, styling, or bug fixes must live here.
  *
  * This file provides a stable import path for feature code:
- *   import { Combobox, ... } from "@/lib/morphy-ux/ui/combobox";
+ *   import { Combobox, ... } from "./combobox";
  */
 
 import * as React from "react";

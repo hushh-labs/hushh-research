@@ -2,8 +2,8 @@
 
 import type { ReactNode } from "react";
 import { connectionAvatarInitials as personInitials } from "@/components/connections/connection-person-avatar";
-import { MUTED_TEXT, SUBCARD_SURFACE } from "@/lib/morphy-ux/tokens/surfaces";
-import { AvatarBubble } from "@/lib/morphy-ux/ui/surface-primitives";
+import { MUTED_TEXT, SUBCARD_SURFACE } from "@hushh/morphy/tokens/surfaces";
+import { AvatarBubble } from "@hushh/morphy/ui/surface-primitives";
 import { cn } from "@/lib/utils";
 
 export function RequestRow({

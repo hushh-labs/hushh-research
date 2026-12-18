@@ -21,7 +21,7 @@ import {
   MediumRowLabel,
   SectionLabel,
 } from "@/components/app-ui/typography";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { normalizeTodoDate, taskSort, TODO_SOURCE_LABELS, type TodoItem } from "@/lib/todos/todo-list-model";
 import { formatLocalDateTime } from "@/lib/utils/local-date-time";
 import { cn } from "@/lib/utils";

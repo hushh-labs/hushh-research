@@ -1,0 +1,17 @@
+{
+  "name": "@hushh/morphy",
+  "version": "26.12.5",
+  "private": true,
+  "description": "Morphy design system: design tokens, the physics library and primitive components for Hussh surfaces.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./tokens": "./src/tokens/index.ts",
+    "./tokens/*": "./src/tokens/*",
+    "./physics": "./src/physics/index.ts",
+    "./physics/*": "./src/physics/*",
+    "./ui": "./src/ui/index.ts",
+    "./ui/*": "./src/ui/*"
+  }
+}

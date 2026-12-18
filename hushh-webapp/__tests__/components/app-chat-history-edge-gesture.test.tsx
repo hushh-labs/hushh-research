@@ -3,7 +3,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AppChatHistoryEdgeGesture } from "@/components/app-ui/app-chat-history-edge-gesture";
-import { SPRING_PRESETS } from "@/lib/motion/closed-form-spring";
+import { SPRING_PRESETS } from "@hushh/morphy/physics/closed-form-spring";
 import { installDrawerMotionKit } from "./drawer-motion-test-kit";
 
 const native = vi.hoisted(() => ({ blocked: false, dragging: false, coherent: false }));

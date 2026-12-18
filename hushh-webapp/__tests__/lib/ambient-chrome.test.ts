@@ -11,7 +11,7 @@ import {
   parseCssColor,
   parseCssRgb,
   parseGradientSurface,
-} from "@/lib/morphy-ux/ambient-chrome";
+} from "@hushh/morphy/ui/ambient-chrome";
 
 describe("ambient chrome", () => {
   afterEach(() => {

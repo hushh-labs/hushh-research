@@ -5,7 +5,7 @@ import { TopBarRouteAccessory } from "@/components/app-ui/top-bar-route-accessor
 import { Check, ChevronDown, Plus, SlidersHorizontal, Users } from "@/components/icons";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { TaskDialogContent, TaskSurfaceBody, TaskSurfaceFooter } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskDialogContent, TaskSurfaceBody, TaskSurfaceFooter } from "@hushh/morphy/ui/task-surfaces";
 import { MAX_CALENDAR_ACCOUNTS, calendarMenuAccountLimit } from "@/lib/calendar/calendar-account-status";
 import type { GoogleCalendarAccount, GoogleCalendarStatus } from "@/lib/services/google-calendar-service";
 import styles from "@/components/gmail/mail-brief.module.css";

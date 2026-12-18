@@ -13,8 +13,8 @@
 
 import { useMemo } from "react";
 import { TrendingUp, TrendingDown } from "@/components/icons";
-import { Card, CardContent, CardHeader, CardTitle } from "@/lib/morphy-ux/card";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Card, CardContent, CardHeader, CardTitle } from "@hushh/morphy/ui/card";
+import { Icon } from "@hushh/morphy/ui";
 
 interface Holding {
   symbol: string;

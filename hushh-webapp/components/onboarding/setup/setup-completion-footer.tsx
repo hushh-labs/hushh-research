@@ -2,8 +2,8 @@
 
 import { Loader2 } from "@/components/icons";
 
-import { Button } from "@/lib/morphy-ux/button";
-import type { ColorVariant, ComponentEffect } from "@/lib/morphy-ux/types";
+import { Button } from "@hushh/morphy/ui/button";
+import type { ColorVariant, ComponentEffect } from "@hushh/morphy/ui/types";
 import { cn } from "@/lib/utils";
 
 type SetupCompletionFooterProps = {

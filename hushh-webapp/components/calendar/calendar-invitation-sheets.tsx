@@ -5,8 +5,8 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import {
   MorphyCombobox,
   type MorphyComboboxOption,
-} from "@/lib/morphy-ux/ui/searchable-combobox";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+} from "@hushh/morphy/ui/searchable-combobox";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { CalendarInvitation } from "@/lib/services/google-calendar-service";
 import { MAX_REASON, type MailDraft } from "@/lib/calendar/calendar-invitation-replies";
 import { clockLabel } from "@/lib/calendar/calendar-schedule-model";

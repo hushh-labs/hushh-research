@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { SurfaceCard } from "@/components/app-ui/surfaces";
 import { copyWhenReady, isFreshOneUseLink, isOneUse, linkAddress } from "@/lib/calendar/calendar-booking-link-model";
-import { MorphyCombobox, type MorphyComboboxOption } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { MorphyCombobox, type MorphyComboboxOption } from "@hushh/morphy/ui/searchable-combobox";
 import { ownerRequest, type Account, type Link, type Review, type Schedule, type Settings, type Shift } from "@/lib/services/calendar-booking-links";
 
 const control = "rounded-xl border bg-background px-3 py-2 w-full mt-1";

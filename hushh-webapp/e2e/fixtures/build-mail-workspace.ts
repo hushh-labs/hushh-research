@@ -57,7 +57,7 @@ export async function buildMailWorkspaceFixture(
         })) : []),
         ...stubbed.map(find => ({ find: new RegExp(`^${find.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`), replacement: boundaries })),
         { find: '@/lib/services/mail-receipt-resource-service', replacement: receiptResource },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {

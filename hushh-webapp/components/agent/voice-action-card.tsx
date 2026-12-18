@@ -17,7 +17,7 @@ import {
   type VoiceCardRequest,
   type VoiceDisambiguationCandidate,
 } from "@/lib/finance/actions/voice-action-card";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 
 /** The row treatment shared by both shapes: avatar, name, detail beneath. */
 function SubjectRow({

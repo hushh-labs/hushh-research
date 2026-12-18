@@ -1,6 +1,6 @@
 "use client";
 
-import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   FilesMarkdownDocumentSheet,

@@ -1,8 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { cn } from "@/lib/morphy-ux";
-import { StreamingAccordion } from "@/lib/morphy-ux/streaming-accordion";
+import { cn } from "@hushh/morphy";
+import { StreamingAccordion } from "@hushh/morphy/ui/streaming-accordion";
 import {
   CheckCircle2,
   Loader2,
@@ -21,7 +21,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { Separator } from "@/components/ui/separator";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import { formatDebateAnalysisForDisplay } from "@/lib/finance/format-debate-analysis";
 
 export type StreamingStage = "idle" | "active" | "complete" | "error";

@@ -2,7 +2,7 @@
 
 import { useState, type CSSProperties } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
+import { useLongPress } from "@hushh/morphy/ui/hooks/use-long-press";
 import styles from "./mail-brief.module.css";
 
 type Identity = { label: string; initials: string; hue: number; photoUrl?: string | null };

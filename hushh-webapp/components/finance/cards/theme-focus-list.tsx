@@ -2,7 +2,7 @@
 
 import { Cpu, Percent, Zap, type LucideIcon } from "@/components/icons";
 
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import { SurfaceCard, SurfaceCardContent } from "@/components/app-ui/surfaces";
 import {
   marketCardClassName,

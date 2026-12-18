@@ -78,11 +78,11 @@ import {
 } from "@/lib/cache/cache-context";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
 import { Button } from "@/components/ui/button";
-import { TaskAlertDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { TaskAlertDialogContent } from "@hushh/morphy/ui/task-surfaces";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { Input } from "@/components/ui/input";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import { DataTable } from "@/components/app-ui/data-table";
 import {
   AlertDialog,

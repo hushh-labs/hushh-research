@@ -232,7 +232,7 @@ class UiGateTests(unittest.TestCase):
             shutil.copyfile(ROOT / "hushh-webapp/scripts/architecture/verify-design-system.mjs", script)
             sources = {
                 "components/ui/button.tsx": "export const Button = () => <button />;",
-                "lib/morphy-ux/index.ts": "export {};",
+                "packages/morphy/src/index.ts": "export {};",
                 "components/profile/profile-workspace-page.tsx": "export {};",
                 "components/profile/pkm-data-manager.tsx": "const SummaryTile = () => null;",
                 "components/dashboard/one-agent-roster.tsx": '<section aria-label="One agents" />',

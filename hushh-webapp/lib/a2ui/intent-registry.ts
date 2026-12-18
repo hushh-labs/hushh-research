@@ -10,7 +10,7 @@ import {
   promoteChatAttachmentToFiles,
   unpromoteChatAttachmentFromFiles,
 } from "@/lib/agent/chat-attachments";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import {
   openProfilePane,
   profileConnectorsLocation,

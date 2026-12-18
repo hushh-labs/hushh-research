@@ -21,7 +21,7 @@ import {
   isValidatedAuthSessionOwnerCurrent,
   snapshotValidatedAuthSessionOwner,
 } from "@/lib/auth/session-owner";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { registerPeriodicTask } from "@/lib/perf/idle-scheduler";
 import { cn } from "@/lib/utils";
 import {

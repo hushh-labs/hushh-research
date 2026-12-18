@@ -462,7 +462,7 @@ def test_profile_and_shortcut_inputs_schedule_connections_browser_pack() -> None
         "hushh-webapp/lib/navigation/web-history-back.ts",
         "hushh-webapp/lib/connections/person-profile-preview.ts",
         "hushh-webapp/lib/navigation/profile-pane.ts",
-        "hushh-webapp/lib/morphy-ux/hooks/use-shortcut-icon-motion.ts",
+        "hushh-webapp/packages/morphy/src/ui/hooks/use-shortcut-icon-motion.ts",
         "hushh-webapp/app/globals.css",
         "hushh-webapp/e2e/profile-confirmation-back.spec.ts",
         "hushh-webapp/e2e/shortcut-icons.motion.spec.ts",

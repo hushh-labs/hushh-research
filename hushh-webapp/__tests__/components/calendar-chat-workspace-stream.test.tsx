@@ -11,7 +11,7 @@ import { CalendarInvitationChat } from "@/components/calendar/calendar-invitatio
 import { AgentChatWorkspace } from "@/components/agent/agent-chat-workspace";
 import { AgentDockProvider, AgentDockVoiceBoundary } from "@/components/agent/agent-dock";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { OwnerPodEnrollmentError } from "@/lib/services/owner-pod-crypto";
 import { ApiService } from "@/lib/services/api-service";
 import { GoogleCalendarService, GoogleCalendarError } from "@/lib/services/google-calendar-service";
@@ -1311,7 +1311,7 @@ it.each(["navigation", "vault lock", "owner change", "verification required"])(
 
 it.each(["capture", "read", "locked"] as const)("keeps a background memory %s failure out of the answer unless the vault is locked", async failure => {
   const [{ morphyToast }, observability] = await Promise.all([
-    import("@/lib/morphy-ux/morphy"), import("@/lib/observability/client")]);
+    import("@hushh/morphy/ui/morphy"), import("@/lib/observability/client")]);
   const memory = await chatMemoryPorts();
   const [failureToast, track] = [vi.spyOn(morphyToast, "error"), vi.spyOn(observability, "trackEvent")];
   Object.assign(fixture, { captureReady: true, memoryReadFails: failure !== "capture" });
@@ -1541,7 +1541,7 @@ it("keeps the selected Calendar zone in the wire while the visible request uses 
 
 it("does not retry a restored Calendar day search in the device time zone", async () => {
   const { noteChatKeyAccepted } = await import("@/lib/vault/one-chat-key");
-  const { morphyToast } = await import("@/lib/morphy-ux/morphy");
+  const { morphyToast } = await import("@hushh/morphy/ui/morphy");
   noteChatKeyAccepted();
   const notice = vi.spyOn(morphyToast, "info");
   const { rememberInAppChat } = await import("@/lib/agent/in-app-chat-selection");

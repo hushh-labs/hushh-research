@@ -3,7 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { TaskDialogContent, TaskSurfaceBody, TaskSurfaceFooter } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskDialogContent, TaskSurfaceBody, TaskSurfaceFooter } from "@hushh/morphy/ui/task-surfaces";
 import type { ReleaseNotice } from "@/lib/agent/managed-app-release";
 import { resolveProfilePaneUrlState } from "@/lib/navigation/profile-pane";
 

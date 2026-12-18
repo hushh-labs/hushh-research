@@ -25,7 +25,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { useOwnerPresentationState } from "@/hooks/use-owner-presentation-state";
-import { morphyToast } from "@/lib/morphy-ux/morphy";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
 import { useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES, normalizeStaticExportPathname } from "@/lib/navigation/routes";
 import { useProfilePanePresentation } from "@/lib/navigation/use-profile-pane-presentation";

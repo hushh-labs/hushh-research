@@ -38,7 +38,7 @@ import { clearPuppySetupTiming, markPuppyFirstLocalText } from "@/lib/agent/pupp
 import { usePuppyConnectionCheck } from "@/lib/agent/use-puppy-connection-check";
 import { cn } from "@/lib/utils";
 import { PuppyLocalControls } from "@/components/agent/puppy-local-controls";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { AgentBarSurface } from "@/components/agent/agent-bar-surface";
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { AgentDockPortal, useAgentDockHost } from "@/components/agent/agent-dock";

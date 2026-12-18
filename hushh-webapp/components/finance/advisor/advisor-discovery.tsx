@@ -21,8 +21,8 @@ import {
 import { buildPersonProfileRoute } from "@/lib/navigation/routes";
 import type { FinanceShareContext } from "@/lib/services/finance-sharing-service";
 import type { AdvisorSearchResult } from "@/lib/services/advisor-directory-service";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { SegmentedTabs } from "@hushh/morphy/ui";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import {
   ADVISOR_LOCATION_COUNTRY_OPTIONS,
   AdvisorRecommendations,

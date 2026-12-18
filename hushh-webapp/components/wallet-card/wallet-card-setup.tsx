@@ -3,11 +3,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ChevronDown } from "@/components/icons";
 
-import { SegmentedControl } from "@/lib/morphy-ux/ui/segmented-control";
+import { SegmentedControl } from "@hushh/morphy/ui/segmented-control";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { cn } from "@/lib/utils";
 import presentationStyles from "@/components/wallet/wallet-connect-presentation.module.css";
 import {

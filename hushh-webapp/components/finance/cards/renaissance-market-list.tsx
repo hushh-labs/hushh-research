@@ -11,7 +11,7 @@ import styles from "@/components/finance/shared/finance-workspace.module.css";
 import { StockListToolbar } from "@/components/finance/cards/stock-list-toolbar";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { SymbolAvatar, symbolAvatarFallback } from "@/components/finance/shared/symbol-avatar";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
+import { MaterialRipple } from "@hushh/morphy/ui/material-ripple";
 import { Button } from "@/components/ui/button";
 import { SettingsGroup } from "@/components/profile/settings-ui";
 import { marketSettingsGroupClassName } from "@/components/finance/shared/market-surface-theme";

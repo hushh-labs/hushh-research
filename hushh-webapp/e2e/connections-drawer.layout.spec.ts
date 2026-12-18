@@ -84,7 +84,7 @@ test.beforeAll(async () => {
           find: /^\.\/(?:api-service|auth-service)$/,
           replacement: path.join(root, "e2e/fixtures/connections-boundaries.tsx"),
         },
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ],
     },
     define: {

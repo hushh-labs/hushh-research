@@ -1,9 +1,9 @@
 "use client";
 
-import { Card, CardContent, CardHeader, CardTitle } from "@/lib/morphy-ux/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@hushh/morphy/ui/card";
 import { TrendingUp, ShieldAlert, Crown } from "@/components/icons";
 import { cn } from "@/lib/utils";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 
 interface TrinityCardsProps {
   bullCase?: string;

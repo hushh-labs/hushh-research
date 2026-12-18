@@ -42,7 +42,7 @@ vi.mock("@/lib/vault/vault-context", () => ({
   useVault: () => ({ vaultOwnerToken: "owner-token", vaultKey: "vault-key" }),
 }));
 vi.mock("@/lib/one-location/service", () => ({ OneLocationService: service }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: toast }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: toast }));
 vi.mock("@/lib/finance/actions/voice-surface-metadata", () => ({
   usePublishVoiceSurfaceMetadata: vi.fn(),
 }));

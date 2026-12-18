@@ -6,10 +6,10 @@ import {
   buttonVariants as stockButtonVariants,
 } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { type MorphyButtonBaseProps } from "@/lib/morphy-ux/types";
-import { getVariantStyles } from "@/lib/morphy-ux/utils";
-import { MaterialRipple } from "@/lib/morphy-ux/material-ripple";
-import { useIconWeight } from "@/lib/morphy-ux/icon-theme-context";
+import { type MorphyButtonBaseProps } from "./types";
+import { getVariantStyles } from "./utils";
+import { MaterialRipple } from "./material-ripple";
+import { useIconWeight } from "./icon-theme-context";
 
 type MorphyButtonSize =
   | "sm"

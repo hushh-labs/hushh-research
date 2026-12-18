@@ -4,7 +4,7 @@ import { SurfaceInset } from "@/components/app-ui/surfaces";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useGmailNudges } from "@/lib/gmail/use-gmail-nudges";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { type GmailNudge } from "@/lib/services/gmail-receipts-service";
 
 type Props = {

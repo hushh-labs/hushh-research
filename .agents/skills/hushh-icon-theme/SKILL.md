@@ -127,7 +127,7 @@ tinted tile with a white or tinted glyph. Consent is always `ConsentAgentIcon`
 (the /one Consent capability), whatever the card. A person is their face or
 initials (`ConnectionPersonAvatar`), not a silhouette on a tile. Status lines
 use registry outline glyphs in a semantic role from
-`hushh-webapp/lib/morphy-ux/tokens/semantic-roles.ts`: success for a settled
+`hushh-webapp/packages/morphy/src/tokens/semantic-roles.ts`: success for a settled
 positive fact (shared), neutral for absence and time (not shared, access ends).
 
 There is no sparkle glyph (founder directive, 2026-09-28). "AI did this" is not

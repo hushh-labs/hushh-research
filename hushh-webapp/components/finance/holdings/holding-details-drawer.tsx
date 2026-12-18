@@ -6,7 +6,7 @@ import { Drawer, DrawerClose, DrawerContent, DrawerDescription, DrawerFooter, Dr
 import { ShellActionSurface } from "@/components/app-ui/shell-action-surface";
 import { ArrowRight, BarChart3, Scale, ShieldCheck, TrendingDown, TrendingUp, XIcon } from "@/components/icons";
 import financeStyles from "@/components/finance/shared/finance-workspace.module.css";
-import { Button as MorphyButton } from "@/lib/morphy-ux/button";
+import { Button as MorphyButton } from "@hushh/morphy/ui/button";
 import { formatSavedPortfolioMoney } from "@/lib/finance/market-value-format";
 import { buildHoldingPlainVerdict } from "@/lib/finance/holding-verdict";
 import { resolveEquitySector } from "@/lib/finance/sector-classification";

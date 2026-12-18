@@ -6,7 +6,7 @@ import {
   MessageSquareText,
   Loader2,
 } from "@/components/icons";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Icon } from "@hushh/morphy/ui";
 import { Badge } from "@/components/ui/badge";
 // Search is provided globally via Kai layout (bottom bar)
 import {
@@ -35,7 +35,7 @@ import {
   SurfaceCardTitle,
   SurfaceInset,
 } from "@/components/app-ui/surfaces";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { HushhLoader } from "@/components/app-ui/hushh-loader";
 import { PersonalKnowledgeModelService } from "@/lib/services/personal-knowledge-model-service";
 import { CacheService, CACHE_KEYS } from "@/lib/services/cache-service";

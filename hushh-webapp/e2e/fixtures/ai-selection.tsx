@@ -1,7 +1,7 @@
 import React from "react";
 import { createRoot } from "react-dom/client";
 import { GeminiRuntimeConfigurationPage } from "../../components/connections/gemini-runtime-configuration-page";
-import { Button } from "../../lib/morphy-ux/button";
+import { Button } from "../../packages/morphy/src/ui/button";
 import { publishValidatedAuthSessionPrincipal } from "@/lib/auth/session-owner";
 publishValidatedAuthSessionPrincipal({ firebaseUid: "fixture", ownerId: "fixture", accountGeneration: 0 });
 // Observe the production navigation request; this fixture has no application router.

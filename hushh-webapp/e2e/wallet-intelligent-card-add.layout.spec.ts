@@ -36,7 +36,7 @@ test.beforeAll(async () => {
   await build({ configFile: false, publicDir: false, logLevel: "error",
     plugins: [{ name: "styles", transform(source, id) { if (!id.includes("node_modules") && /\.[tj]sx?$/.test(id)) for (const candidate of scanner.scanFiles([{ content: source, extension: "tsx" }])) candidates.add(candidate); } }],
     oxc: { jsx: { runtime: "automatic", development: false } },
-    resolve: { alias: [...boundaries.map(find => ({ find: new RegExp(`^${find.replaceAll(".", "\\.")}$`), replacement: path.join(root, "e2e/fixtures/wallet-intelligent-boundaries.tsx") })), { find: "@", replacement: root }] },
+    resolve: { alias: [...boundaries.map(find => ({ find: new RegExp(`^${find.replaceAll(".", "\\.")}$`), replacement: path.join(root, "e2e/fixtures/wallet-intelligent-boundaries.tsx") })), { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root }] },
     define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
     build: { outDir: dir, emptyOutDir: false, lib: { entry: path.join(root, "e2e/fixtures/wallet-intelligent-card-add.tsx"), name: "Fixture", formats: ["iife"], fileName: () => "fixture.js" } },
   });

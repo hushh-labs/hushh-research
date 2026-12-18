@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@/lib/morphy-ux/morphy";
+import { Button } from "@hushh/morphy/ui/morphy";
 import { useAzureSignIn } from "@/lib/one/azure-sign-in";
 
 /**

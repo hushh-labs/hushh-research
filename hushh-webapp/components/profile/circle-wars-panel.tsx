@@ -8,7 +8,7 @@ import styles from "./circle-wars.module.css";
 import { CreateCircleFlow } from "@/components/one-location/redesign/circles/named-circle-flows";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { CacheSyncService } from "@/lib/cache/cache-sync-service";
-import { Button, morphyToast } from "@/lib/morphy-ux/morphy";
+import { Button, morphyToast } from "@hushh/morphy/ui/morphy";
 import { unwindBackLayer, useBackLayer } from "@/lib/navigation/back-layers";
 import { ROUTES } from "@/lib/navigation/routes";
 import { circleWarsClock, circleWarsRemainingMs, type CircleWarsClock } from "@/lib/referral/circle-wars-clock";

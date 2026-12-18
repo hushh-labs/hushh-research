@@ -37,7 +37,7 @@ import { RiaSurface } from "@/components/ria/ria-page-shell";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/hooks/use-auth";
 import { resolveAppEnvironment } from "@/lib/app-env";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 import { Button as ActionButton } from "@/components/ui/button";
 import {
   isMarketplaceInvestorConnectable,

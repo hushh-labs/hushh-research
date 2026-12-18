@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { TaskDialogContent, TaskSurfaceBody } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskDialogContent, TaskSurfaceBody } from "@hushh/morphy/ui/task-surfaces";
 import {
   AnswerRequestService,
   type OwnerLiveFileGrant,

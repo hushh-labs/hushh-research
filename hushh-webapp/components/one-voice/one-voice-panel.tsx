@@ -16,8 +16,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Minimize2, X } from "@/components/icons";
 
-import { morphyToast } from "@/lib/morphy-ux/morphy";
-import { roleClasses } from "@/lib/morphy-ux/tokens/semantic-roles";
+import { morphyToast } from "@hushh/morphy/ui/morphy";
+import { roleClasses } from "@hushh/morphy/tokens/semantic-roles";
 import {
   NAME_EDIT_FEATURE,
   SOS_PUBLISH_PURPOSE,

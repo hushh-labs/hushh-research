@@ -28,8 +28,8 @@ import {
   snapshotVaultSessionEpoch,
 } from "@/lib/vault/session-epoch";
 import { useCoarseClock, usePeriodicTask } from "@/lib/perf/use-periodic-task";
-import { Button } from "@/lib/morphy-ux/button";
-import { MorphyCombobox } from "@/lib/morphy-ux/ui/searchable-combobox";
+import { Button } from "@hushh/morphy/ui/button";
+import { MorphyCombobox } from "@hushh/morphy/ui/searchable-combobox";
 import { cn } from "@/lib/utils";
 import {
   BodyText,

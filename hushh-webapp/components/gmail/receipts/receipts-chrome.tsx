@@ -4,7 +4,7 @@ import type { ComponentType, ReactNode } from "react";
 
 import { TopBarRouteExtension } from "@/components/app-ui/top-bar-route-extension";
 import { Clock, CreditCard, FileText, Home, Landmark, Phone, Receipt, Wifi, Zap } from "@/components/icons";
-import { SegmentedTabs } from "@/lib/morphy-ux/ui/segmented-tabs";
+import { SegmentedTabs } from "@hushh/morphy/ui/segmented-tabs";
 import { cn } from "@/lib/utils";
 import mailStyles from "../mail-workspace.module.css";
 import styles from "./receipts.module.css";

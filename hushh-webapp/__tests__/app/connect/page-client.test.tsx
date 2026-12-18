@@ -8,7 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import connectTypography from "@/lib/morphy-ux/ui/connect-type-scale.module.css";
+import connectTypography from "@hushh/morphy/ui/connect-type-scale.module.css";
 import type { NativeWorkspaceChoice } from "@/lib/capacitor/native-workspace";
 import { publishValidatedAuthSessionOwner } from "@/lib/auth/session-owner";
 

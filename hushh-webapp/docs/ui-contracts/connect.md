@@ -794,7 +794,7 @@ not a live measurement of that account.
 | Global overlays | Sheet scrim711/content712; Dialog800/801; menu10100 | Replace-code explicit nested scrim713/content714. Local header/close layers sit within own stacking context, not arbitrary global3D coordinates. |
 
 Source dimensions come from the linked components, [workspace](../../app/connect/page-client.tsx),
-[task CSS](../../lib/morphy-ux/ui/task-surfaces.module.css) and their adjacent
+[task CSS](../../packages/morphy/src/ui/task-surfaces.module.css) and their adjacent
 modules. UIKit/provider dialogs retain native measurements; browser CSS does
 not establish those frames.
 

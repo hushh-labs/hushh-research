@@ -35,7 +35,7 @@ test.beforeAll(async () => {
           "@/lib/one-marketplace/service"].map(find => ({
           find, replacement: path.join(root, "e2e/fixtures/answer-profile-photo-boundaries.tsx"),
         })),
-        { find: "@", replacement: root },
+        { find: "@hushh/morphy", replacement: root + "/packages/morphy/src" }, { find: "@", replacement: root },
       ] },
       define: { "process.env.NODE_ENV": JSON.stringify("production"), "process.env": "{}" },
       build: { outDir, emptyOutDir: false,

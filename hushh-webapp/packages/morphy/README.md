@@ -64,7 +64,7 @@ Morphy adopts the Apple web design principles as enforceable grammar
 1. **Press physics.** A press is flat: a colour or opacity state change plus
    the md-ripple from the pointerdown point, clipped to the control's shape.
    No press scale, spring, or bounce anywhere (`active:scale-*` included).
-   Both Buttons (`components/ui/button.tsx`, `lib/morphy-ux/button.tsx`) ship
+   Both Buttons (`components/ui/button.tsx`, `packages/morphy/src/ui/button.tsx`) ship
    the ripple on by default; a plain `<button>` adds `<MaterialRipple />` and
    `relative`. Under `prefers-reduced-motion` the ripple becomes an
    opacity-only press layer. The legacy `.press-scale` utility is now a flat

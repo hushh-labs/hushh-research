@@ -9,7 +9,7 @@ import {
   ONE_TYPOGRAPHY,
   oneTypeClass,
   oneTypeRoleProps,
-} from "@/lib/morphy-ux/tokens/one-typography";
+} from "@hushh/morphy/tokens/one-typography";
 
 /**
  * Single-source One Agent typography scale contract (Apple Design §15).
@@ -64,7 +64,7 @@ describe("One Agent single-source typography scale", () => {
   });
 
   it("wires all 6 semantic roles into Tailwind v4 @theme inline utilities and @source", () => {
-    expect(globals).toContain('@source "../lib/morphy-ux/tokens/one-typography.ts";');
+    expect(globals).toContain('@source "../packages/morphy/src/tokens/one-typography.ts";');
     for (const role of ONE_TYPE_ROLES) {
       const vars = ONE_TYPE_CSS_VARS[role];
       expect(globals).toContain(`--text-one-${role}: var(${vars.size});`);

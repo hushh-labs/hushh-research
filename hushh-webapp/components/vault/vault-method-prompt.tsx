@@ -15,8 +15,8 @@ import {
 import { VaultMethodPromptLocalService } from "@/lib/services/vault-method-prompt-local-service";
 import { KaiNavTourLocalService } from "@/lib/services/finance-nav-tour-local-service";
 import { resolvePasskeyRpId } from "@/lib/vault/passkey-rp";
-import { Button } from "@/lib/morphy-ux/button";
-import { Icon } from "@/lib/morphy-ux/ui";
+import { Button } from "@hushh/morphy/ui/button";
+import { Icon } from "@hushh/morphy/ui";
 import { useHostname } from "@/lib/hooks/use-hostname";
 import { KAI_MARKET_PATH, ROUTES } from "@/lib/navigation/routes";
 import {
@@ -26,7 +26,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { TaskDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { nativeFeedbackToast as toast } from "@/lib/capacitor/native-feedback";
 
 interface VaultMethodPromptProps {

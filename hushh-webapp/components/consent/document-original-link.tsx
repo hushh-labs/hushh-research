@@ -1,5 +1,5 @@
 import { ExternalLink } from "@/components/icons";
-import { Button } from "@/lib/morphy-ux/button";
+import { Button } from "@hushh/morphy/ui/button";
 
 /** Keep provider navigation separate from authenticated hosted-content reads. */
 export function DocumentOriginalLink({ url, googleEmail }: { url: string; googleEmail: string | null }) {

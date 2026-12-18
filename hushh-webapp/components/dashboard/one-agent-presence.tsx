@@ -11,7 +11,7 @@ import { useState } from "react";
 import { useAuth } from "@/lib/firebase/auth-context";
 
 import { ApiService } from "@/lib/services/api-service";
-import { morphyToast as toast } from "@/lib/morphy-ux/morphy";
+import { morphyToast as toast } from "@hushh/morphy/ui/morphy";
 import { ownerCloudProvider } from "@/lib/one/owner-cloud";
 import { useVault } from "@/lib/vault/vault-context";
 import { useAgentDeploymentFollow } from "@/lib/feed/use-agent-deployment-follow";

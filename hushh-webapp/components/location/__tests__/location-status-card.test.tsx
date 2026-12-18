@@ -45,7 +45,7 @@ vi.mock("@/lib/location/account-settings", () => ({
   locationSettingsErrorCode: (error: unknown) =>
     error instanceof FakeApiError ? error.code : null,
 }));
-vi.mock("@/lib/morphy-ux/morphy", () => ({ morphyToast: harness.toast }));
+vi.mock("@hushh/morphy/ui/morphy", () => ({ morphyToast: harness.toast }));
 vi.mock("@/lib/one-location/service", () => ({
   OneLocationService: { openAppSettings: harness.openAppSettings },
 }));

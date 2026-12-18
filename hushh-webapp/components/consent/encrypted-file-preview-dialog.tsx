@@ -10,7 +10,7 @@ import {
   UnifiedFilePreviewContent,
 } from "@/components/files/files-media-preview-sheet";
 import { Badge } from "@/components/ui/badge";
-import { TaskDialogContent } from "@/lib/morphy-ux/ui/task-surfaces";
+import { TaskDialogContent } from "@hushh/morphy/ui/task-surfaces";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
