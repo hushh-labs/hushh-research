@@ -1,11 +1,11 @@
 "use client";
 
 import { useState, type CSSProperties } from "react";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { PersonAvatar as FaceAvatar } from "@/components/app-ui/person-avatar";
 import { useLongPress } from "@/lib/morphy-ux/hooks/use-long-press";
 import styles from "./mail-brief.module.css";
 
-type Identity = { label: string; initials: string; hue: number; photoUrl?: string | null };
+type Identity = { label: string; initials: string; hue: number; seed?: string | null; photoUrl?: string | null };
 
 function PersonAvatar({ identity, testId, onOpen }: {
   identity: Identity;
@@ -42,10 +42,16 @@ function PersonAvatar({ identity, testId, onOpen }: {
           }
         }}
       >
-        <Avatar className={styles.person} data-testid={testId} style={{ "--mail-avatar-hue": identity.hue } as CSSProperties}>
-          {identity.photoUrl ? <AvatarImage src={identity.photoUrl} alt="" referrerPolicy="no-referrer" draggable={false} /> : null}
-          <AvatarFallback className={styles.personFallback} aria-hidden="true">{identity.initials}</AvatarFallback>
-        </Avatar>
+        <FaceAvatar
+          className={styles.person}
+          data-testid={testId}
+          style={{ "--mail-avatar-hue": identity.hue } as CSSProperties}
+          name={identity.label}
+          seed={identity.seed}
+          initials={identity.initials}
+          photoUrl={identity.photoUrl}
+          decorative
+        />
       </button>
       {show ? <span className={styles.avatarIdentity} aria-hidden="true">{identity.label}</span> : null}
     </span>

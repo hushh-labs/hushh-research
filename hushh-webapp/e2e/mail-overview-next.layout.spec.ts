@@ -326,20 +326,23 @@ for (const width of [360, 393, 768, 1440]) {
       expect(count).toBeGreaterThanOrEqual(2);
       await expect(cards.getByTestId("mail-origin")).toHaveCount(0);
       const firstTwo: string[] = [];
+      const faces = new Map<string, string>();
       for (const card of (await cards.all()).slice(0, 2)) {
         const sender = card.getByTestId("attention-sender");
         await expect(sender).not.toContainText(/neha@hushh\.ai|neha\.personal@example\.com/);
         const senderAvatar = card.getByTestId("attention-sender-avatar");
         const mailboxAvatar = card.getByTestId("attention-mailbox-avatar");
-        await expect(senderAvatar.locator('[data-slot="avatar-fallback"]')).toHaveText("PS");
+        await expect(senderAvatar.locator('[data-person-avatar="cartoon"]')).toHaveCount(1);
         await expect(card.getByTestId("attention-people").locator("img")).toHaveCount(0);
-        const mailboxInitials = await mailboxAvatar.innerText();
+        const mailboxFace = await mailboxAvatar.innerHTML();
         await card.getByTestId("attention-open").click();
         const origin = page.getByTestId("attention-detail").getByTestId("mail-origin");
         await expect(origin.getByText("Mailbox", { exact: true })).toBeVisible();
         const mailbox = (await origin.innerText()).replace(/^Mailbox\s*/, "").trim();
-        expect(mailboxInitials).toBe(mailbox === "neha@hushh.ai" ? "NE" : "NP");
-        await expect(page.getByTestId("attention-detail").getByTestId("attention-mailbox-avatar")).toHaveText(mailboxInitials);
+        expect(mailboxFace).toContain("<svg");
+        faces.set(mailbox, mailboxFace);
+        // The mailbox keeps the same face in the card and in its details.
+        expect(await page.getByTestId("attention-detail").getByTestId("attention-mailbox-avatar").innerHTML()).toBe(mailboxFace);
         await expect(page.getByTestId("attention-detail").getByRole("button", { name: new RegExp(mailbox.replaceAll(".", "\\.")) })).toBeVisible();
         firstTwo.push(mailbox);
         await page.keyboard.press("Escape");
@@ -349,6 +352,8 @@ for (const width of [360, 393, 768, 1440]) {
         }
       }
       expect(new Set(firstTwo)).toEqual(new Set(["neha@hushh.ai", "neha.personal@example.com"]));
+      // Two different mailboxes are told apart by their faces.
+      expect(new Set(faces.values()).size).toBe(2);
       const legacy = cards.filter({ hasText: "Confirm the venue booking" });
       await expect(legacy.getByTestId("attention-sender-avatar").locator("img")).toHaveCount(0);
       for (const row of await page.getByTestId("update-row").all()) await expect(row.getByTestId("mail-origin")).toHaveCount(1);

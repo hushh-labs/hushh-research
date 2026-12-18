@@ -270,28 +270,66 @@ class PostgresNearbyPresenceStore:
         return result.data or []
 
     def _expire_due(self) -> int:
-        row = self._execute_one(
-            """
-            WITH changed AS (
-              UPDATE one_location_nearby_presences
-              SET
-                status = 'expired',
-                anchor_ciphertext = NULL,
-                anchor_iv = NULL,
-                anchor_tag = NULL,
-                anchor_algorithm = NULL,
-                anchor_key_id = NULL,
-                anchor_cell_epoch = NULL,
-                anchor_cell_token = NULL,
-                version = version + 1,
-                updated_at = NOW()
-              WHERE status = 'active' AND expires_at <= NOW()
-              RETURNING id
+        from sqlalchemy import text
+
+        with get_db().engine.begin() as connection:
+            expired = (
+                connection.execute(
+                    text(
+                        """
+                        WITH due AS MATERIALIZED (
+                          SELECT id, owner_user_id, expires_at, rating_visit_id
+                          FROM one_location_nearby_presences
+                          WHERE status = 'active' AND expires_at <= NOW()
+                          FOR UPDATE SKIP LOCKED
+                        ),
+                        changed AS (
+                          UPDATE one_location_nearby_presences p
+                          SET
+                            status = 'expired',
+                            anchor_ciphertext = NULL,
+                            anchor_iv = NULL,
+                            anchor_tag = NULL,
+                            anchor_algorithm = NULL,
+                            anchor_key_id = NULL,
+                            anchor_cell_epoch = NULL,
+                            anchor_cell_token = NULL,
+                            version = p.version + 1,
+                            updated_at = NOW()
+                          FROM due
+                          WHERE p.id = due.id
+                          RETURNING p.id, due.owner_user_id, due.expires_at,
+                                    due.rating_visit_id AS prev_rating_visit_id
+                        )
+                        SELECT id, owner_user_id, expires_at, prev_rating_visit_id
+                        FROM changed
+                        """
+                    )
+                )
+                .mappings()
+                .all()
             )
-            SELECT COUNT(*) AS count FROM changed
-            """
-        )
-        return int((row or {}).get("count") or 0)
+            if expired:
+                from hushh_mcp.services.one_location_place_rating_service import (
+                    PostgresPlaceRatingStore,
+                )
+
+                rating_store = PostgresPlaceRatingStore()
+                for item in expired:
+                    visit_id = item.get("prev_rating_visit_id")
+                    if not visit_id:
+                        continue
+                    try:
+                        with _optional_rating_write(connection):
+                            rating_store.end_exact_visit(
+                                connection=connection,
+                                user_id=str(item["owner_user_id"]),
+                                visit_id=str(visit_id),
+                                ended_at=item["expires_at"],
+                            )
+                    except Exception:
+                        logger.warning("nearby_presence.expire_visit_failed", exc_info=False)
+        return len(expired)
 
     def get_verified_profile(self, user_id: str) -> dict[str, Any] | None:
         return self._execute_one(

@@ -1,3 +1,4 @@
+import { avatarSeed } from "@/lib/avatar/cartoon-avatar";
 import type { MailOrigin } from "./mail-brief-client";
 
 export type MailboxPortrait = {
@@ -29,6 +30,8 @@ export function mailAvatarIdentity(name?: string | null, email?: string | null) 
   let hash = 0;
   for (const character of key) hash = (Math.imul(hash, 31) + (character.codePointAt(0) ?? 0)) >>> 0;
   return {
+    // The same seed Calendar uses for this person, so one face follows them across both.
+    seed: avatarSeed(address, labelName),
     label: [labelName, address].filter(Boolean).join(" · ") || "Unknown",
     initials: Array.from(letters.join("").toUpperCase()).slice(0, 2).join("") || "?",
     hue: (hash % 12) * 30,

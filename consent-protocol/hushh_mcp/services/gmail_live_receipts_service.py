@@ -2434,6 +2434,9 @@ class GmailLiveReceiptsService:
                 model=self._model,
                 timeout_seconds=self._batch_timeout_seconds(deadline),
                 max_parallel_batches=1 if has_active_chat_turn(authority.user_id) else None,
+                # Sequential waves re-read the clock, so a later wave never
+                # overruns the page deadline on the first wave's snapshot.
+                remaining_seconds=partial(_usable_seconds, deadline),
             )
 
         quarantine_refs: list[str] = []
@@ -2475,6 +2478,13 @@ class GmailLiveReceiptsService:
             _logger.warning(
                 "live_receipt_batch_fallback kind=%s refs=%d", branch.failure_kind, len(branch.refs)
             )
+            if branch.failure_kind == "timeout" and not self._quarantine_fits(deadline):
+                # No single call could start in budget, so quarantine would only
+                # defer these refs; defer them here so a large timed-out branch
+                # cannot trip the quarantine cap and fail the verified ones.
+                for ref in branch.refs:
+                    results[by_ref[ref][0]] = (None, by_ref[ref][2], _DEFERRED_TIMEOUT)
+                continue
             quarantine_refs.extend(branch.refs)
 
         if branches and failed == len(branches):
@@ -2504,6 +2514,12 @@ class GmailLiveReceiptsService:
             consent_token=consent_token,
             deadline=deadline,
         )
+
+    @staticmethod
+    def _quarantine_fits(deadline: float | None) -> bool:
+        """Whether one quarantine call could still start inside the page budget."""
+        usable = _usable_seconds(deadline)
+        return usable is None or usable >= _QUARANTINE_TIMEOUT_SECONDS
 
     @staticmethod
     def _batch_timeout_seconds(deadline: float | None) -> float:

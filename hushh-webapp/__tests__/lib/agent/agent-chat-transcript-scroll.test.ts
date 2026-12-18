@@ -1,11 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { sendsAsNextTurn, type QueuedAgentPrompt } from "@/lib/agent/agent-chat-prompt-queue";
 import {
+  advanceTurnSettleReveal,
   countUnseenTranscriptMessages,
   findLatestUserTurn,
+  holdTranscriptAnchor,
   formatTranscriptMessageCount,
   findPendingAssistantTurn,
   measureTranscriptReveal,
@@ -14,6 +17,7 @@ import {
   transcriptRevealScrollTop,
   type TranscriptFollowState,
   type TranscriptRevealGeometry,
+  type TurnSettleRevealPhase,
 } from "@/lib/agent/agent-chat-transcript-scroll";
 
 /**
@@ -124,6 +128,164 @@ describe("transcriptFollowsLatest", () => {
   });
 });
 
+/**
+ * Founder iPhone report (TestFlight 211, One tab): after returning to One or
+ * unlocking the vault the thread painted at its latest message, then moved
+ * about 125 pt one to three seconds later when the history refresh and late
+ * rows landed. The old open pin held for 320 ms and was torn down by the next
+ * `messages` change.
+ */
+describe("holdTranscriptAnchor", () => {
+  type Layout = { scrollHeight: number; clientHeight: number };
+  let observers: Array<{ callback: () => void; targets: Element[]; disconnected: boolean }> = [];
+
+  class FakeResizeObserver {
+    private readonly entry: (typeof observers)[number];
+    constructor(callback: () => void) {
+      this.entry = { callback, targets: [], disconnected: false };
+      observers.push(this.entry);
+    }
+    observe(target: Element) { this.entry.targets.push(target); }
+    disconnect() { this.entry.disconnected = true; }
+    unobserve() {}
+  }
+
+  function transcriptWith(layout: Layout) {
+    const transcript = document.createElement("div");
+    transcript.appendChild(document.createElement("div"));
+    document.body.appendChild(transcript);
+    Object.defineProperty(transcript, "scrollHeight", { get: () => layout.scrollHeight });
+    Object.defineProperty(transcript, "clientHeight", { get: () => layout.clientHeight });
+    return transcript;
+  }
+
+  /** The browser delivering a layout change to every live observer. */
+  function layoutChanged() {
+    for (const observer of observers) if (!observer.disconnected) observer.callback();
+  }
+
+  function hold(transcript: HTMLElement, onReaderInterrupt = vi.fn()) {
+    const writes: number[] = [];
+    const release = holdTranscriptAnchor({
+      transcript,
+      target: () => transcript.scrollHeight - transcript.clientHeight,
+      write: (top) => {
+        writes.push(top);
+        transcript.scrollTop = top;
+      },
+      onReaderInterrupt,
+    });
+    return { writes, release, onReaderInterrupt };
+  }
+
+  beforeEach(() => {
+    observers = [];
+    vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    document.body.innerHTML = "";
+  });
+
+  it("keeps the latest message settled while late rows land seconds after the open", () => {
+    const layout = { scrollHeight: 3_000, clientHeight: 800 };
+    const transcript = transcriptWith(layout);
+    const { writes } = hold(transcript);
+    // The first frame already sits at the latest message.
+    expect(transcript.scrollTop).toBe(2_200);
+    // It observes the scroller and its content column.
+    expect(observers[0]!.targets).toEqual([transcript, transcript.firstElementChild]);
+
+    // The history refresh lands 1 to 3 s later and adds 125 px of rows.
+    layout.scrollHeight += 125;
+    layoutChanged();
+    expect(transcript.scrollTop).toBe(2_325);
+    // Negative control: without a live hold the measured defect returns,
+    // the end sits 125 px below the fold.
+    expect(layout.scrollHeight - layout.clientHeight - 2_200).toBe(125);
+    expect(writes).toEqual([2_200, 2_325]);
+  });
+
+  it("yields to the reader's first touch and never pulls them back", () => {
+    const layout = { scrollHeight: 3_000, clientHeight: 800 };
+    const transcript = transcriptWith(layout);
+    const { onReaderInterrupt } = hold(transcript);
+    transcript.dispatchEvent(new Event("touchstart"));
+    expect(onReaderInterrupt).toHaveBeenCalledTimes(1);
+    transcript.scrollTop = 1_400;
+    layout.scrollHeight += 400;
+    layoutChanged();
+    expect(transcript.scrollTop).toBe(1_400);
+  });
+
+  it("does nothing while the tab is hidden, and stops on release", () => {
+    const layout = { scrollHeight: 3_000, clientHeight: 0 };
+    const transcript = transcriptWith(layout);
+    transcript.scrollTop = 900;
+    const { writes, release } = hold(transcript);
+    // A hidden tab has no layout box: writing would lose the reader's place.
+    expect(writes).toEqual([]);
+    layout.clientHeight = 800;
+    layoutChanged();
+    expect(transcript.scrollTop).toBe(2_200);
+    release();
+    layout.scrollHeight += 300;
+    layoutChanged();
+    expect(transcript.scrollTop).toBe(2_200);
+    expect(observers[0]!.disconnected).toBe(true);
+  });
+});
+
+/**
+ * Founder iPhone report: a finished answer ended behind the composer with the
+ * "Jump to latest" pill over its last line. Streaming never moves the thread;
+ * the settled turn is revealed once.
+ */
+describe("advanceTurnSettleReveal", () => {
+  const run = (phase: TurnSettleRevealPhase, live: boolean[]) =>
+    live.reduce<{ phase: TurnSettleRevealPhase; reveals: number }>((state, turnLive) => {
+      const step = advanceTurnSettleReveal(state.phase, turnLive);
+      return { phase: step.phase, reveals: state.reveals + Number(step.reveal) };
+    }, { phase, reveals: 0 });
+
+  it("reveals a sent turn exactly once, when it settles", () => {
+    expect(run("armed", [false, true, true, true, false])).toEqual({ phase: "idle", reveals: 1 });
+    expect(run("armed", [true, false, false])).toEqual({ phase: "idle", reveals: 1 });
+  });
+
+  it("never reveals while streaming, before the turn starts, or without a send", () => {
+    expect(run("armed", [true, true])).toEqual({ phase: "live", reveals: 0 });
+    // A refused send never went live: nothing to reveal.
+    expect(run("armed", [false, false])).toEqual({ phase: "armed", reveals: 0 });
+    // A turn the person did not send (a reattached run) settles untouched.
+    expect(run("idle", [true, false])).toEqual({ phase: "idle", reveals: 0 });
+  });
+});
+
+/**
+ * Founder iPhone report: after Send the thread stayed mid-history about
+ * 2.5 s before the person's own message appeared, because the bubble was
+ * first written by the turn runner after the queue's readiness waits.
+ */
+describe("sendsAsNextTurn", () => {
+  const typed: QueuedAgentPrompt = {
+    id: "p1", text: "What is on today?", createdAtMs: 1_000, joinable: true, placement: "waiting",
+  };
+  const idle = { prompt: typed, turnLive: false, agentWaking: false, queuedAhead: 0 };
+
+  it("shows plain typed text as sent from the tap when it goes out next", () => {
+    expect(sendsAsNextTurn(idle)).toBe(true);
+  });
+
+  it("keeps the queued stack for anything that waits or carries its own authority", () => {
+    expect(sendsAsNextTurn({ ...idle, turnLive: true })).toBe(false);
+    expect(sendsAsNextTurn({ ...idle, agentWaking: true })).toBe(false);
+    expect(sendsAsNextTurn({ ...idle, queuedAhead: 1 })).toBe(false);
+    expect(sendsAsNextTurn({ ...idle, prompt: { ...typed, joinable: false } })).toBe(false);
+    expect(sendsAsNextTurn({ ...idle, prompt: { ...typed, driveSearchSelection: { jobId: "j", position: 0 } } })).toBe(false);
+  });
+});
+
 describe("findLatestUserTurn and findPendingAssistantTurn", () => {
   it("measures topInsetPx into visibleTop and clamps negative values to viewportTop", () => {
     const transcript = document.createElement("div");
@@ -223,6 +385,26 @@ describe("chat workspace send path", () => {
     expect(source).toContain("if (endTargetTop <= transcript.scrollTop + 4)");
     expect(source).toContain("const [isAwayFromBottom, setIsAwayFromBottom] = useState(false);");
     expect(source).toContain('"Jump to latest"');
+  });
+
+  it("holds the open pin until the reader takes over, and reveals the settled turn once", () => {
+    // The 320 ms timed hold, torn down by the next messages change, is gone.
+    expect(source).not.toContain("initialBottomPinHoldUntilRef");
+    expect(source).toContain("anchorTranscript(() => element.scrollHeight - element.clientHeight);");
+    // A returning tab re-applies the held anchor before its first paint.
+    expect(source).toContain("if (target && !transcriptAnchorReleaseRef.current) anchorTranscript(target);");
+    expect(source).toContain('turnSettleRevealPhaseRef.current = "armed";');
+    expect(source).toContain("advanceTurnSettleReveal(turnSettleRevealPhaseRef.current, transcriptTurnLive)");
+  });
+
+  it("shows the sent bubble from the tap and lands the stored turn under the same id", () => {
+    expect(source).toContain("const latestMessageId = transcriptMessages[transcriptMessages.length - 1]?.id ?? null;");
+    expect(source).toContain("if (sendsAsNextTurn({");
+    expect(source).toContain("outgoingPromptId: current.outgoing ? current.id : undefined,");
+    expect(source).toContain(
+      "id: options.outgoingPromptId ? outgoingPromptMessageId(options.outgoingPromptId) : `msg-${turnId}-user`,",
+    );
+    expect(source).toContain("prompts={queuedStackPrompts}");
   });
 });
 

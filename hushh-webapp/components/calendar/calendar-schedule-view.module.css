@@ -292,6 +292,14 @@
 .dayLayout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0fr); column-gap: 0; align-items: start; margin-top: .5rem; min-width: 0; transition: grid-template-columns 300ms cubic-bezier(.22, 1, .36, 1), column-gap 300ms cubic-bezier(.22, 1, .36, 1); }
 .dayLayout[data-split="true"] { grid-template-columns: minmax(0, 57fr) minmax(0, 43fr); column-gap: 12px; }
 .dayMain { min-width: 0; }
+/* Split: the timeline card and the side column share one row and one bottom edge. The row is as tall as the
+   taller of the two (never under the card's 460px); the timeline scrolls inside its card, so its 24 hours never
+   set the height, and the Free time card stretches to the same edge. */
+.dayLayout[data-split="true"] { align-items: stretch; }
+.dayLayout[data-split="true"] .dayMain { display: flex; flex-direction: column; }
+.dayLayout[data-split="true"] .dayMain > [data-calendar-timeline] { flex: 1 1 auto; height: auto; min-height: 460px; }
+.dayLayout[data-split="true"] .dayMain [data-calendar-timeline-scroll] { position: absolute; inset: 0; height: auto; }
+.dayLayout[data-split="true"] .daySide > div { height: 100%; align-content: stretch; grid-template-rows: auto minmax(0, 1fr); }
 .daySide { min-width: 0; overflow: hidden; padding-bottom: 14px; margin-bottom: -14px; opacity: 0; transition: opacity 200ms cubic-bezier(.22, 1, .36, 1) 80ms; }
 .dayLayout[data-split="true"] .daySide { opacity: 1; }
 .freeBelow { margin-top: 12px; }

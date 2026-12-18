@@ -601,6 +601,23 @@ describe("CalendarAgentPage", () => {
     }
   });
 
+  // First frame vs settled frame: the Calendar tab used to go spinner, then
+  // the schedule skeleton, then the timeline. The connection check stays
+  // neutral (it may still end on setup) but draws no spinner of its own: it is
+  // announced, and the first visible shape is the schedule's own placeholder.
+  it("checks the connection on the Calendar tab without a spinner step", async () => {
+    let resolveStatus!: (value: unknown) => void;
+    mocks.status.mockImplementationOnce(() => new Promise((resolve) => { resolveStatus = resolve; }));
+    render(<CalendarAgentPage journeyVariant="workspace" />);
+    const check = screen.getByRole("status");
+    expect(check.textContent).toBe("Checking Calendar connection…");
+    expect(check.querySelector(".animate-spin")).toBeNull();
+    expect(check.querySelector(".sr-only")).not.toBeNull();
+    await waitFor(() => expect(mocks.status).toHaveBeenCalledOnce());
+    await act(async () => resolveStatus({ configured: true, connected: false, status: "disconnected", scope_csv: "" }));
+    expect(screen.getByTestId("calendar-connect-hero")).toBeTruthy();
+  });
+
   it.each([true, false])("waits for auth or disables connection without an owner (auth loading=%s)", (authLoading) => {
     mocks.ownerId = null;
     mocks.authLoading = authLoading;
